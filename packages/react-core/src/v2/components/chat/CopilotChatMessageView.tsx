@@ -1044,11 +1044,9 @@ export function CopilotChatMessageView({
   );
   const assistantSlotPropsWithFeedback = useMemo(() => {
     const onThumbsUp = assistantSlotProps?.onThumbsUp as
-      | ((message: CopilotChatFeedbackMessage) => void)
-      | undefined;
+      ((message: CopilotChatFeedbackMessage) => void) | undefined;
     const onThumbsDown = assistantSlotProps?.onThumbsDown as
-      | ((message: CopilotChatFeedbackMessage) => void)
-      | undefined;
+      ((message: CopilotChatFeedbackMessage) => void) | undefined;
     if (!onThumbsUp && !onThumbsDown) return assistantSlotProps;
 
     const withRawEvent = (
@@ -1270,11 +1268,40 @@ export function CopilotChatMessageView({
   // Prepending older history changes the first message ID without changing
   // the thread, so the first message ID is only the fallback for threadless
   // usage — keying on it would discard a still-valid cache on every prepend.
+  // A wholesale replacement can keep the configured thread ID, though, so the
+  // key alone cannot tell the two apart: a prepend moves the old head down
+  // the list, a replacement removes it. The list epoch counts both kinds of
+  // change, and everything below guards on it.
+  // React can render a list it then throws away (a suspended transition),
+  // and a discarded render must not advance the identity: the thread still
+  // on screen would lose its measurements, and its re-render would count as
+  // yet another list. So the committed identity only moves in a layout
+  // effect, and during render the epoch is computed against it.
   const firstMessageId = deduplicatedMessages[0]?.id;
   const messageListKey = threadId ?? firstMessageId;
-  const measuredThreadRef = React.useRef(messageListKey);
-  if (measuredThreadRef.current !== messageListKey) {
-    measuredThreadRef.current = messageListKey;
+  const committedListRef = React.useRef({
+    key: messageListKey,
+    head: firstMessageId,
+    epoch: 0,
+  });
+  const committedList = committedListRef.current;
+  const isNewList =
+    committedList.key !== messageListKey ||
+    (committedList.head !== firstMessageId &&
+      !deduplicatedMessages.some(
+        (message) => message.id === committedList.head,
+      ));
+  const listEpoch = isNewList ? committedList.epoch + 1 : committedList.epoch;
+  useLayoutEffect(() => {
+    committedListRef.current = {
+      key: messageListKey,
+      head: firstMessageId,
+      epoch: listEpoch,
+    };
+  }, [messageListKey, firstMessageId, listEpoch]);
+  const measuredEpochRef = React.useRef(listEpoch);
+  if (measuredEpochRef.current !== listEpoch) {
+    measuredEpochRef.current = listEpoch;
     resizeAnchorRef.current = null;
     heldOffsetRef.current = 0;
     // Estimates are reset by the scroll-to-bottom effect instead, once the
@@ -1775,13 +1802,13 @@ export function CopilotChatMessageView({
   // on every streaming chunk even if they've scrolled up to read history.
   // Keying on the first message ID would also yank on every history prepend,
   // which changes the head of the list while the thread stays the same.
-  const lastEndAlignedThreadRef = React.useRef<string | undefined>(undefined);
+  const lastEndAlignedEpochRef = React.useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (!shouldVirtualize || !rows.length) return;
     // Resizing a hidden host can temporarily disable virtualization. Do not
     // align again when the same message list becomes measurable once more.
-    if (lastEndAlignedThreadRef.current === messageListKey) return;
-    lastEndAlignedThreadRef.current = messageListKey;
+    if (lastEndAlignedEpochRef.current === listEpoch) return;
+    lastEndAlignedEpochRef.current = listEpoch;
     // The first layout of a thread runs before any of its rows is measured,
     // so every row was kept at the flat fallback. The rows mounted since have
     // been measured, so lay the thread out again from their mean, once, while
@@ -1815,7 +1842,7 @@ export function CopilotChatMessageView({
       align: "end",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shouldVirtualize, messageListKey]);
+  }, [shouldVirtualize, listEpoch]);
 
   // Map each Intelligence-using turn's anchor message → stable turn id. One
   // indicator is emitted per turn (keyed by the turn id) at its anchor, so it
@@ -2026,18 +2053,51 @@ export function CopilotChatMessageView({
     if (!anchor || anchorIndex === -1) {
       // No row anchors across this change. If the previous head is gone too,
       // the whole list was swapped under the same thread (e.g. a refetch
-      // replacing every message): the cached measurements describe unrelated
-      // rows, so drop them (the pinned path keeps scrolling from the bottom),
-      // and align to the newest row the way a thread change would.
+      // replacing every message): the list epoch above already counted it as
+      // an identity change, so the measurements were reset during render and
+      // the end-alignment effect re-laid the list out and aligned it to the
+      // newest row, the way a thread change would.
       const oldHeadKey = prev.first
         ? (rowRenderKeys.get(prev.first) ?? prev.first)
         : undefined;
       if (!oldHeadKey || !rowKeysRef.current.includes(oldHeadKey)) {
-        measuredRef.current = { total: 0, sizes: new Map() };
-        virtualizer.measure();
-        if (!isPinnedToBottomRef.current) {
-          virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
-        }
+        // Estimates for the unmeasured replacement rows are off by enough to
+        // leave the view hundreds of pixels short of the bottom, and the
+        // bottom pin only follows growth, not a shrink - so settle onto the
+        // real bottom over a few frames instead of trusting one
+        // scrollToIndex. The reader still takes over on any navigation
+        // gesture.
+        cancelAnimationFrame(prependRefineFrameRef.current);
+        const stopSettle = () => {
+          cancelAnimationFrame(prependRefineFrameRef.current);
+          element.removeEventListener("wheel", stopSettle);
+          element.removeEventListener("touchstart", stopSettle);
+          element.removeEventListener("keydown", stopSettle);
+        };
+        element.addEventListener("wheel", stopSettle, { passive: true });
+        element.addEventListener("touchstart", stopSettle, { passive: true });
+        element.addEventListener("keydown", stopSettle);
+        let attempts = 0;
+        let stableFrames = 0;
+        const settleToBottom = () => {
+          const max = element.scrollHeight - element.clientHeight;
+          if (Math.abs(element.scrollTop - max) > 0.5) {
+            element.scrollTop = max;
+            stableFrames = 0;
+          } else {
+            stableFrames += 1;
+          }
+          // Keep correcting for a minimum dwell: right after the swap the
+          // view can sit at the old bottom for a frame or two before the
+          // replacement rows re-measure and move it.
+          if (++attempts < 60 && (attempts < 15 || stableFrames < 3)) {
+            prependRefineFrameRef.current =
+              requestAnimationFrame(settleToBottom);
+          } else {
+            stopSettle();
+          }
+        };
+        prependRefineFrameRef.current = requestAnimationFrame(settleToBottom);
       }
       return;
     }
@@ -2099,7 +2159,12 @@ export function CopilotChatMessageView({
           stableFrames += 1;
         }
       }
-      if (++attempts < 60 && stableFrames < 3) {
+      // The cap bounds work, not convergence: on a busy or slow tab a React
+      // commit can take several frames, and a trim/prepend far from the
+      // anchor needs measurement passes in between. 180 frames (~3s at
+      // 60fps) covers that without risking an unbounded loop - navigation
+      // gestures still cancel immediately via stopRefinement.
+      if (++attempts < 180 && stableFrames < 3) {
         prependRefineFrameRef.current = requestAnimationFrame(refine);
       } else {
         stopRefinement();
@@ -2257,7 +2322,7 @@ export function CopilotChatMessageView({
       element.removeEventListener("touchstart", interrupt);
       element.removeEventListener("keydown", interrupt);
     };
-  }, [scrollElementFromCtx, virtualizer, messageListKey]);
+  }, [scrollElementFromCtx, virtualizer, listEpoch]);
 
   // Queued messages wait on the current run, so they sit below it.
   const queuedMessageElements = queuedMessages.map((message) => (

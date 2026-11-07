@@ -137,9 +137,14 @@ describe("CopilotChatMessageView history prepend", () => {
     const measure = vi.spyOn(capture.current!, "measure");
 
     act(() => replace!());
-    expect(scrollToIndex).toHaveBeenCalledWith(79, { align: "end" });
     // Measurements belong to the replaced rows and must not leak across.
     expect(measure).toHaveBeenCalled();
+    // A wholesale replacement counts as a new list epoch, so the
+    // end-alignment effect re-lays the list out and aligns to the newest
+    // row, the way a thread change would. The settle loop then keeps the
+    // view on the real bottom over the next frames while the replacement
+    // rows measure; the real-browser fixture covers the landing position.
+    expect(scrollToIndex).toHaveBeenCalledWith(79, { align: "end" });
     await drainAnimationFrames();
   });
 });
