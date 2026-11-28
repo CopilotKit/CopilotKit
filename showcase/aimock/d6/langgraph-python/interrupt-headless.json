@@ -6,7 +6,7 @@
   },
   "fixtures": [
     {
-      "_comment": "interrupt-headless sales-call pill — second leg: confirmation after user picks a slot. Placed BEFORE first-leg so toolCallId matching takes precedence over toolName matching.",
+      "_comment": "interrupt-headless sales-call pill — second leg: confirm the slot after receiving this call's tool result.",
       "match": {
         "userMessage": "intro call with the sales team",
         "toolCallId": "call_d5_schedule_sales_001",
@@ -17,7 +17,7 @@
       }
     },
     {
-      "_comment": "interrupt-headless alice-1on1 pill — second leg: confirmation after user picks a slot. Placed BEFORE first-leg so toolCallId matching takes precedence.",
+      "_comment": "interrupt-headless alice-1on1 pill — second leg: confirm the slot after receiving this call's tool result.",
       "match": {
         "userMessage": "1:1 with Alice",
         "toolCallId": "call_d5_schedule_alice_001",
@@ -28,10 +28,11 @@
       }
     },
     {
-      "_comment": "interrupt-headless sales-call pill — first leg: schedule_meeting tool call triggers interrupt(...). Same agent/prompts as gen-ui-interrupt but different frontend (useHeadlessInterrupt renders in app surface pane, not inline).",
+      "_comment": "interrupt-headless sales-call pill — first leg: call schedule_meeting before the current turn has a tool result.",
       "match": {
         "userMessage": "intro call with the sales team",
         "toolName": "schedule_meeting",
+        "hasToolResult": false,
         "context": "langgraph-python"
       },
       "response": {
@@ -53,10 +54,11 @@
       }
     },
     {
-      "_comment": "interrupt-headless alice-1on1 pill — first leg: schedule_meeting tool call.",
+      "_comment": "interrupt-headless alice-1on1 pill — first leg: call schedule_meeting before the current turn has a tool result.",
       "match": {
         "userMessage": "1:1 with Alice",
         "toolName": "schedule_meeting",
+        "hasToolResult": false,
         "context": "langgraph-python"
       },
       "response": {
