@@ -81,7 +81,7 @@ const THEMES: Record<EarlyAccessChannelId, Theme> = {
   },
   sms: {
     screen: "bg-white dark:bg-black",
-    threadLabel: "Text Message",
+    threadLabel: "Text Message • SMS",
     incoming: APPLE_INCOMING,
     outgoing: "relative rounded-[1.15rem] bg-[#1d7f39] text-white",
     tail: {
@@ -96,7 +96,7 @@ const THEMES: Record<EarlyAccessChannelId, Theme> = {
     cardAction: "",
     composer:
       "border-[#d1d1d6] text-[#6e6e73] dark:border-[#3a3a3c] dark:text-[#8e8e93]",
-    composerLabel: "Text Message",
+    composerLabel: "Text Message • SMS",
     stamps: null,
   },
   whatsapp: {
@@ -330,9 +330,9 @@ export function ConversationPreview({
               aria-hidden="true"
               className="mb-2 text-center text-[0.6875rem] leading-tight text-[#6e6e73] dark:text-[#8e8e93]"
             >
-              <span className="font-semibold">{theme.threadLabel}</span>
+              {theme.threadLabel}
               <br />
-              Today 9:41 AM
+              <span className="font-semibold">Today</span> 9:41 AM
             </li>
           ) : null}
           {messages.map((message, index) => (
@@ -389,18 +389,23 @@ export function RcsCard({
       )}
     >
       {media}
-      <div className="flex flex-col gap-0.5 px-3.5 py-3">
-        {title ? <p className="font-medium">{title}</p> : null}
-        {body ? (
-          <p className="text-[#444746] dark:text-[#c4c7c5]">{body}</p>
-        ) : null}
-      </div>
+      {title || body ? (
+        <div className="flex flex-col gap-0.5 px-3.5 py-3">
+          {title ? <p className="font-medium">{title}</p> : null}
+          {body ? (
+            <p className="text-[#444746] dark:text-[#c4c7c5]">{body}</p>
+          ) : null}
+        </div>
+      ) : null}
       {actions.length ? (
         // One group with large outer corners; a thin gap of the card's own
         // color parts the rows, not a line.
         <ul
           aria-label="Card actions"
-          className="mx-3 mb-3 flex flex-col gap-0.5 overflow-hidden rounded-[1.1rem]"
+          className={cn(
+            "mx-3 mb-3 flex flex-col gap-0.5 overflow-hidden rounded-[1.1rem]",
+            !title && !body && "mt-3",
+          )}
         >
           {actions.map((action) => {
             const row = typeof action === "string" ? { label: action } : action;
@@ -680,9 +685,11 @@ function Header({
       <span className={cn(round, "left-3")}>
         <ChevronLeft className="size-5" />
       </span>
-      <span className={cn(round, "right-3")}>
-        <Video className="size-4" />
-      </span>
+      {channel === "imessage" ? (
+        <span className={cn(round, "right-3")}>
+          <Video className="size-4" />
+        </span>
+      ) : null}
       <Avatar
         contact={contact}
         className="size-10 bg-[#a4a4ab] text-base text-white dark:bg-[#5b5b60]"

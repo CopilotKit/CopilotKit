@@ -145,7 +145,8 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
                 {item.visual ? (
                   <FeatureVisual channel={id} kind={item.visual} />
                 ) : null}
-                <div className="p-5">
+                {/* Room for two lines, so a row's titles sit level. */}
+                <div className="min-h-[7.5rem] p-5">
                   <h3 className="text-base leading-6 font-semibold">
                     {item.title}
                   </h3>
