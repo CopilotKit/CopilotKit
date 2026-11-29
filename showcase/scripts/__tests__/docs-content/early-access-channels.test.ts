@@ -221,8 +221,8 @@ describe("the channel pages' words", () => {
       expect(items.length).toBeLessThanOrEqual(6);
       for (const item of items) {
         expect(item.body.length, item.title).toBeLessThanOrEqual(80);
-        // Every channel but SMS, which is text only, shows each feature.
-        expect(!!item.visual, item.title).toBe(id !== "sms");
+        // Every feature has its picture.
+        expect(item.visual, item.title).toBeTruthy();
       }
     }
   });

@@ -5,9 +5,13 @@ import {
   CheckCheck,
   Globe,
   Mic,
+  Phone,
   Plane,
   Play,
+  QrCode,
+  Signal,
   UserRound,
+  WifiOff,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -24,8 +28,8 @@ import type { ChannelLook } from "./conversation";
 
 // A small picture of one channel feature, drawn in HTML and CSS to match the
 // platform's own screenshots: Apple's support and newsroom images of Messages
-// (iOS 26), Meta's Cloud API docs for WhatsApp, and Google's RCS Business
-// Messaging docs for Google Messages. Redraw one only against a reference
+// (iOS 26, for iMessage and for SMS), Meta's Cloud API docs for WhatsApp,
+// and Google's RCS Business Messaging docs for Google Messages. Redraw one only against a reference
 // image, never from memory. They are illustrations with made-up details that
 // match the phone preview's (./conversation), not captures of a real
 // conversation. They are decoration: the card's title and line say what each
@@ -347,6 +351,93 @@ function IMessageVisual({
   }
 }
 
+/** The line Messages sets over a thread of plain texts. */
+function SmsThreadLabel() {
+  return (
+    <span className="mb-1 self-center text-center text-[0.625rem] leading-tight text-[#6e6e73] dark:text-[#8e8e93]">
+      Text Message • SMS
+      <br />
+      <span className="font-semibold">Today</span> 9:41 AM
+    </span>
+  );
+}
+
+function SmsVisual({
+  kind,
+  look,
+}: {
+  kind: FeatureVisualKind;
+  look: ChannelLook;
+}) {
+  switch (kind) {
+    case "phone":
+      return (
+        // The same text on a basic phone: a small one-color screen with its
+        // two soft keys.
+        <div className="flex w-[72%] flex-col gap-1.5 self-center rounded-xl border-4 border-[#3a3a3c] bg-[#c9d3b5] px-2.5 py-2 text-[#1c2710] dark:border-[#5b5b60]">
+          <span className="flex items-center justify-between text-[0.625rem] leading-none">
+            <Signal className="size-3" />
+            Message 1 of 1
+          </span>
+          <span className="leading-snug">
+            Dispatch: Next job 2:30 PM at 9 Birch Ave. Gate code 2741.
+          </span>
+          <span className="flex items-center justify-between text-[0.625rem] leading-none font-semibold">
+            <span>Reply</span>
+            <span>Back</span>
+          </span>
+        </div>
+      );
+    case "thread":
+      return (
+        // A thread in the phone's own Messages app: nothing was installed.
+        <>
+          <SmsThreadLabel />
+          <Bubble look={look} mine tail>
+            Is my technician on the way?
+          </Bubble>
+          <Bubble look={look} tail>
+            Yes. Sam arrives at 2:30 PM.
+          </Bubble>
+        </>
+      );
+    case "signal":
+      return (
+        // Signal bars and no internet: the text still goes out and back.
+        <>
+          <span className="mb-1 flex items-center gap-1.5 self-center rounded-full bg-black/5 px-2.5 py-1 text-[0.625rem] leading-none text-[#6e6e73] dark:bg-white/10 dark:text-[#98989d]">
+            <Signal className="size-3" />
+            <WifiOff className="size-3" />
+            No internet connection
+          </span>
+          <Bubble look={look} mine tail>
+            Running 20 min late
+          </Bubble>
+          <Bubble look={look} tail>
+            Got it. I told the customer.
+          </Bubble>
+        </>
+      );
+    case "menu":
+      return (
+        // No buttons in a text: the agent offers numbered choices in words.
+        <>
+          <Bubble look={look} tail>
+            Thursday at 8:30 AM or 2:00 PM? Reply 1 or 2.
+          </Bubble>
+          <Bubble look={look} mine tail>
+            2
+          </Bubble>
+          <Bubble look={look} tail>
+            Booked: Thursday, 2:00 PM.
+          </Bubble>
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
 /** A small time, as WhatsApp sets one in the corner of every bubble. */
 function Stamp({
   look,
@@ -561,26 +652,38 @@ function RcsVisual({
   switch (kind) {
     case "card":
       return (
+        // The whole anatomy: a picture, a title, a line, and two rows (a
+        // reply, and an action with its glyph).
         <RcsCard
           look={look}
-          media={<FlightPhoto className="h-14" />}
+          media={<FlightPhoto className="h-16" />}
           title="SFO to DEN, 7:05 AM"
-          body="Nonstop. Same fare."
-          actions={["Switch to this flight"]}
+          body="Nonstop. Same fare as your ticket."
+          actions={[
+            "Switch to this flight",
+            {
+              label: "Call the travel desk",
+              icon: <Phone className="size-3.5" />,
+            },
+          ]}
         />
       );
     case "carousel":
       return (
-        // The next card runs off the screen's edge, as a carousel's does.
+        // Narrow cards in a row; the last one runs off the screen's edge.
         <div className="-me-4 flex items-stretch gap-2 overflow-hidden">
-          {["7:05 AM", "9:40 AM"].map((time) => (
+          {[
+            { time: "7:05 AM", fare: "Same fare" },
+            { time: "9:40 AM", fare: "$40 more" },
+            { time: "12:15 PM", fare: "$25 less" },
+          ].map((flight) => (
             <RcsCard
-              key={time}
+              key={flight.time}
               look={look}
-              className="w-[62%] shrink-0"
-              media={<FlightPhoto className="h-12" />}
-              title={time}
-              body="Nonstop"
+              className="w-[44%] shrink-0"
+              media={<FlightPhoto className="h-10" />}
+              title={flight.time}
+              body={flight.fare}
               actions={["Switch"]}
             />
           ))}
@@ -633,7 +736,7 @@ function RcsVisual({
         // with the verified seal, and its own line, on a blue-grey band over
         // the white sheet of the conversation.
         <>
-          <div className="-mx-4 -mt-6 flex flex-col items-center gap-1 bg-[#f0f4f9] pt-4 pb-6 dark:bg-[#1e1f20]">
+          <div className="-mx-4 -mt-6 flex flex-1 flex-col items-center justify-end gap-1 bg-[#f0f4f9] pt-4 pb-6 dark:bg-[#1e1f20]">
             <span className="flex size-10 items-center justify-center rounded-xl bg-white text-base font-semibold text-[#0b57d0] dark:bg-[#131314] dark:text-[#a8c7fa]">
               T
             </span>
@@ -652,25 +755,41 @@ function RcsVisual({
       );
     case "ui":
       return (
-        // The agent's component, rendered as the card's image; its actions
-        // are rows in the card, each with its glyph.
+        // The agent's component, rendered as the card's image: a boarding
+        // pass with its own layout, which no stock card has. Its actions are
+        // rows in the card, each with its glyph.
         <RcsCard
           look={look}
           media={
-            <span className="flex items-end justify-between gap-3 bg-[#0b57d0] px-3.5 py-3 text-white dark:bg-[#0842a0]">
-              <span className="flex flex-col leading-tight">
-                <span className="text-xs opacity-80">Boarding pass</span>
-                <span className="text-base font-semibold">SFO to DEN</span>
-                <span className="text-xs">7:05 AM, seat 14C</span>
+            <span className="flex flex-col gap-2.5 bg-[#0b57d0] px-3.5 py-3 text-white dark:bg-[#0842a0]">
+              <span className="flex items-center justify-between text-xs opacity-85">
+                <span>Boarding pass</span>
+                <span>Flight 482</span>
               </span>
-              <span className="flex h-9 items-stretch gap-[2px]">
-                {[2, 1, 3, 1, 2, 1, 1, 3, 2, 1].map((width, bar) => (
-                  <span key={bar} className="bg-current" style={{ width }} />
+              <span className="flex items-center gap-2 text-lg leading-none font-semibold">
+                SFO
+                <span className="h-px flex-1 bg-white/50" />
+                <Plane className="size-4 fill-current" />
+                <span className="h-px flex-1 bg-white/50" />
+                DEN
+              </span>
+              <span className="flex items-end gap-3">
+                {[
+                  ["Boards", "6:25 AM"],
+                  ["Gate", "B12"],
+                  ["Seat", "14C"],
+                ].map(([label, value]) => (
+                  <span key={label} className="flex flex-col leading-tight">
+                    <span className="text-[0.625rem] opacity-75">{label}</span>
+                    <span className="font-semibold">{value}</span>
+                  </span>
                 ))}
+                <span className="ms-auto rounded-md bg-white p-1 text-[#0b57d0]">
+                  <QrCode className="size-6" />
+                </span>
               </span>
             </span>
           }
-          body="Boarding starts 6:25 AM, gate B12."
           actions={[
             {
               label: "Add to calendar",
@@ -703,12 +822,15 @@ export function FeatureVisual({
       ? WhatsAppVisual
       : channel === "rcs"
         ? RcsVisual
-        : IMessageVisual;
+        : channel === "sms"
+          ? SmsVisual
+          : IMessageVisual;
   return (
     <div
       aria-hidden="true"
       className={cn(
-        "relative flex min-h-40 flex-col justify-end gap-1.5 overflow-hidden border-b p-4 pt-6 text-[0.8125rem] leading-snug",
+        // It fills its card above the caption, so the captions in a row line up.
+        "relative flex min-h-40 flex-1 flex-col justify-end gap-1.5 overflow-hidden border-b p-4 pt-6 text-[0.8125rem] leading-snug",
         look.screen,
       )}
     >

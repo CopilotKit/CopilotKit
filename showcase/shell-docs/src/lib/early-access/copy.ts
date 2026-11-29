@@ -53,7 +53,11 @@ export type FeatureVisualKind =
   | "card"
   | "carousel"
   | "replies"
-  | "sender";
+  | "sender"
+  | "phone"
+  | "thread"
+  | "signal"
+  | "menu";
 
 /** A link on words in a line of copy: the first `text` in the line links to `href` (a docs path). */
 export interface TextLink {
@@ -97,7 +101,7 @@ export interface EarlyAccessChannelCopy {
   beyond: {
     title: string;
     items: { title: string; body: string; visual?: FeatureVisualKind }[];
-  }; // 4-6 things a person sees in the channel, each one short line, with a picture where there is something to show
+  }; // 4-6 things a person sees in the channel, each one short line under a picture of it
   note?: { text: string; links?: TextLink[] }; // one line under the list, where the channel also works another way today
   closing: { title: string; body: string };
 }
@@ -318,18 +322,22 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         {
           title: "Any mobile phone",
           body: "From a new smartphone to a basic flip phone.",
+          visual: "phone",
         },
         {
           title: "Nothing to install",
           body: "No app, no account, no setup.",
+          visual: "thread",
         },
         {
           title: "Works without data",
           body: "Texts get through where mobile data doesn't.",
+          visual: "signal",
         },
         {
           title: "Plain text",
           body: "Your agent asks and confirms in words.",
+          visual: "menu",
         },
       ],
     },
@@ -413,7 +421,7 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         },
         {
           title: "Generative UI",
-          body: "Your agent's components on rich cards, with buttons and in-chat web views.",
+          body: "Your agent's components on cards, with buttons and web views.",
           visual: "ui",
         },
       ],
