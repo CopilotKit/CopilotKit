@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import {
-  CalendarCheck,
   CalendarPlus,
+  Check,
   CheckCheck,
   Globe,
   Mic,
@@ -117,6 +117,57 @@ function AppleTyping({ look }: { look: ChannelLook }) {
         ))}
       </span>
     </div>
+  );
+}
+
+/** Rows 12 to 15 of a cabin: free, taken, and the chosen seat. */
+const SEAT_ROWS = [12, 13, 14, 15];
+const SEAT_LETTERS = ["A", "B", "C", "", "D", "E", "F"];
+const SEATS_TAKEN = new Set(["12A", "12B", "13D", "13E", "13F", "14A", "15C"]);
+const SEAT_CHOSEN = "14C";
+
+/** A seat map: a block of seats on each side of the aisle, one seat chosen. */
+function SeatMap() {
+  return (
+    <span className="flex flex-col gap-1 rounded-xl bg-[#f2f2f7] px-2.5 py-2 dark:bg-[#2c2c2e]">
+      <span className="flex items-center gap-1 text-[0.5625rem] leading-none text-[#8e8e93]">
+        <span className="w-4" />
+        {SEAT_LETTERS.map((letter, column) => (
+          <span key={column} className="flex-1 text-center">
+            {letter}
+          </span>
+        ))}
+      </span>
+      {SEAT_ROWS.map((row) => (
+        <span key={row} className="flex items-center gap-1">
+          <span className="w-4 text-[0.5625rem] leading-none text-[#8e8e93]">
+            {row}
+          </span>
+          {SEAT_LETTERS.map((letter, column) => {
+            const seat = `${row}${letter}`;
+            return (
+              <span
+                key={column}
+                className={cn(
+                  "flex h-4 flex-1 items-center justify-center rounded-[5px] rounded-t-lg",
+                  letter === ""
+                    ? ""
+                    : seat === SEAT_CHOSEN
+                      ? "bg-[#0068e0] text-white"
+                      : SEATS_TAKEN.has(seat)
+                        ? "bg-[#d1d1d6] dark:bg-[#48484a]"
+                        : "bg-[#bcd3ff] dark:bg-[#27406b]",
+                )}
+              >
+                {seat === SEAT_CHOSEN ? (
+                  <Check className="size-2.5" strokeWidth={3} />
+                ) : null}
+              </span>
+            );
+          })}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -244,24 +295,52 @@ function IMessageVisual({
         </>
       );
     }
-    case "app":
-      return (
-        // An app's message, as Messages draws Apple Cash's: a dark bubble
-        // with the app's name in its corner, the content centered, and a
-        // white button.
-        <div className="relative flex w-[62%] flex-col items-center self-start rounded-[1.15rem] bg-[#303032] px-3 pt-2 pb-3 text-white">
-          <span className="flex items-center gap-1 self-start text-[0.6875rem] font-semibold">
-            <CalendarCheck className="size-3" />
-            Service center
-          </span>
-          <span className="mt-2 text-[0.9375rem]">Thursday, 2:00 PM</span>
-          <span className="text-xs font-semibold">Oil change</span>
-          <span className="mt-2.5 rounded-full bg-white px-5 py-1 text-black">
-            Confirm
-          </span>
-          <BubbleTail shape="apple" className="fill-[#303032]" />
-        </div>
+    case "app": {
+      // An iMessage app: the agent's card in the thread, and the app's own
+      // panel open under the conversation with an airline's seat map. A
+      // bubble takes simple taps; anything richer opens in the app's panel,
+      // as here. The person has the app's Messages extension installed (the
+      // business's, or a host app's). The airline is made up.
+      const brand = (
+        <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-[#12305c] text-white">
+          <Plane className="size-3 fill-current" />
+        </span>
       );
+      const quiet = "text-[#6e6e73] dark:text-[#98989d]";
+      return (
+        <>
+          <Bubble look={look} tail className="flex flex-col gap-1 py-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold">
+              {brand}
+              Skyline Air
+            </span>
+            Choose your seat to Denver.
+          </Bubble>
+          <div className="relative mt-1.5 -mx-4 -mb-4 flex flex-col gap-2 rounded-t-2xl bg-white px-3 pt-1.5 pb-3 shadow-[0_-1px_0_rgb(0_0_0/0.08),0_-8px_20px_rgb(0_0_0/0.08)] dark:bg-[#1c1c1e] dark:shadow-[0_-1px_0_rgb(255_255_255/0.1)]">
+            <span className="mx-auto h-1 w-8 rounded-full bg-black/15 dark:bg-white/20" />
+            <span className="flex items-center gap-1.5 px-1">
+              {brand}
+              <span className="font-semibold">Skyline Air</span>
+              <span className={cn("ms-auto text-xs", quiet)}>
+                SFO to DEN · 7:05 AM
+              </span>
+            </span>
+            <SeatMap />
+            <span className="flex items-center gap-2 px-1">
+              <span className="flex flex-col leading-tight">
+                <span className="font-semibold">Seat 14C</span>
+                <span className={cn("text-xs", quiet)}>
+                  Aisle, no extra cost
+                </span>
+              </span>
+              <span className="ms-auto rounded-full bg-[#0068e0] px-4 py-1 font-medium text-white">
+                Confirm
+              </span>
+            </span>
+          </div>
+        </>
+      );
+    }
     default:
       return null;
   }
