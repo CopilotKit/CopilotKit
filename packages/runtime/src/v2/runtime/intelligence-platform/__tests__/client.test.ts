@@ -1133,6 +1133,40 @@ describe("CopilotKitIntelligence", () => {
         "X-Cpki-Channel-Delivery-Id": "dlv_delivery_1",
       });
     });
+    it("sends after when given and returns the platform's after field", async () => {
+      const payload = {
+        messages: [{ id: "m-3", role: "assistant", content: "Newer" }],
+        after: { messageId: "m 2", found: true },
+      };
+      fetchMock.mockReturnValue(jsonResponse(payload));
+
+      const result = await client.getThreadMessages({
+        threadId: "t-1",
+        userId: "user-1",
+        after: "m 2",
+      });
+
+      expect(result).toEqual(payload);
+      const [url] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "https://api.example.com/api/threads/t-1/messages?userId=user-1&after=m+2",
+      );
+    });
+
+    it("does not send after when it is undefined", async () => {
+      fetchMock.mockReturnValue(jsonResponse({ messages: [] }));
+
+      await client.getThreadMessages({
+        threadId: "t-1",
+        userId: "user-1",
+        after: undefined,
+      });
+
+      const [url] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "https://api.example.com/api/threads/t-1/messages?userId=user-1",
+      );
+    });
   });
 
   describe("ɵgetThreadMessageIds", () => {

@@ -576,6 +576,141 @@ describe("thread handlers", () => {
       );
     });
 
+    it("forwards a valid after query param to intelligence.getThreadMessages", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m-41",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        after: "m-41",
+      });
+    });
+
+    it.each([
+      ["empty", "?after="],
+      ["longer than 256 characters", `?after=${"x".repeat(257)}`],
+    ])(
+      "does not forward an after query param that is %s",
+      async (_label, query) => {
+        const intelligence = {
+          getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        };
+        const runtime = createIntelligenceRuntime({ intelligence });
+
+        await handleGetThreadMessages({
+          runtime,
+          request: new Request(
+            `https://example.com/threads/thread-1/messages${query}`,
+          ),
+          threadId: "thread-1",
+        });
+
+        const [params] = intelligence.getThreadMessages.mock.calls[0];
+        expect(params).toEqual({ threadId: "thread-1", userId: "user-1" });
+        expect(params).not.toHaveProperty("after");
+      },
+    );
+
+    it("forwards an after query param of exactly 256 characters", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+      const after = "x".repeat(256);
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          `https://example.com/threads/thread-1/messages?after=${after}`,
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        after,
+      });
+    });
+
+    it("does not pass after when the query param is absent", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request("https://example.com/threads/thread-1/messages"),
+        threadId: "thread-1",
+      });
+
+      const [params] = intelligence.getThreadMessages.mock.calls[0];
+      expect(params).not.toHaveProperty("after");
+    });
+
+    it("passes the platform's after field through to the response", async () => {
+      const payload = {
+        messages: [{ id: "m-42", role: "assistant", content: "Newer" }],
+        after: { messageId: "m-41", found: true },
+      };
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue(payload),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      const response = await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m-41",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual(payload);
+    });
+
+    it("ignores after on the in-memory runner and returns the full transcript", async () => {
+      const runner = new InMemoryAgentRunner();
+      vi.spyOn(runner, "getThreadMessages").mockReturnValue([
+        { id: "m1", role: "user", content: "hello" } as never,
+        { id: "m2", role: "assistant", content: "hi there" } as never,
+      ]);
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
+
+      const response = await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m1",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.messages.map((m: { id: string }) => m.id)).toEqual([
+        "m1",
+        "m2",
+      ]);
+      expect(body).not.toHaveProperty("after");
+    });
+
     it("returns 500 when identifyUser throws for getThreadMessages", async () => {
       const intelligence = {
         getThreadMessages: vi.fn(),
