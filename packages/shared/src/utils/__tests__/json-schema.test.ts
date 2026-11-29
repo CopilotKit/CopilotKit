@@ -701,7 +701,7 @@ describe("jsonSchemaToActionParameters", () => {
   });
 
   it("should handle untyped array without items property", () => {
-    const jsonSchema: any = {
+    const jsonSchema: JSONSchema = {
       type: "object",
       properties: {
         tags: {

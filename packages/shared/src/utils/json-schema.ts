@@ -26,7 +26,7 @@ export type JSONSchemaObject = {
 
 export type JSONSchemaArray = {
   type: "array";
-  items: JSONSchema;
+  items?: JSONSchema;
   description?: string;
 };
 
