@@ -129,7 +129,7 @@ const SEAT_CHOSEN = "14C";
 /** A seat map: a block of seats on each side of the aisle, one seat chosen. */
 function SeatMap() {
   return (
-    <span className="flex flex-col gap-1 rounded-xl bg-[#f2f2f7] px-2.5 py-2 dark:bg-[#2c2c2e]">
+    <span className="flex flex-col gap-1 rounded-xl bg-white px-2.5 py-2 dark:bg-[#1c1c1e]">
       <span className="flex items-center gap-1 text-[0.5625rem] leading-none text-[#8e8e93]">
         <span className="w-4" />
         {SEAT_LETTERS.map((letter, column) => (
@@ -296,48 +296,49 @@ function IMessageVisual({
       );
     }
     case "app": {
-      // An iMessage app: the agent's card in the thread, and the app's own
-      // panel open under the conversation with an airline's seat map. A
-      // bubble takes simple taps; anything richer opens in the app's panel,
-      // as here. The person has the app's Messages extension installed (the
+      // An iMessage app in the thread: an airline's seat picker as a live
+      // card between two ordinary messages, showing the seat just chosen.
+      // A bubble takes simple taps; a whole cabin would open in the app's
+      // panel. The person has the app's Messages extension installed (the
       // business's, or a host app's). The airline is made up.
-      const brand = (
-        <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-[#12305c] text-white">
-          <Plane className="size-3 fill-current" />
-        </span>
-      );
       const quiet = "text-[#6e6e73] dark:text-[#98989d]";
       return (
         <>
-          <Bubble look={look} tail className="flex flex-col gap-1 py-2">
-            <span className="flex items-center gap-1.5 text-xs font-semibold">
-              {brand}
-              Skyline Air
-            </span>
-            Choose your seat to Denver.
+          <Bubble look={look} mine tail>
+            An aisle seat, please.
           </Bubble>
-          <div className="relative mt-1.5 -mx-4 -mb-4 flex flex-col gap-2 rounded-t-2xl bg-white px-3 pt-1.5 pb-3 shadow-[0_-1px_0_rgb(0_0_0/0.08),0_-8px_20px_rgb(0_0_0/0.08)] dark:bg-[#1c1c1e] dark:shadow-[0_-1px_0_rgb(255_255_255/0.1)]">
-            <span className="mx-auto h-1 w-8 rounded-full bg-black/15 dark:bg-white/20" />
-            <span className="flex items-center gap-1.5 px-1">
-              {brand}
+          <div
+            className={cn(
+              "mt-1 flex w-[88%] flex-col gap-2 self-start p-2",
+              look.incoming,
+            )}
+          >
+            <span className="flex items-center gap-1.5 px-1 pt-0.5">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-[#12305c] text-white">
+                <Plane className="size-3 fill-current" />
+              </span>
               <span className="font-semibold">Skyline Air</span>
               <span className={cn("ms-auto text-xs", quiet)}>
                 SFO to DEN · 7:05 AM
               </span>
             </span>
             <SeatMap />
-            <span className="flex items-center gap-2 px-1">
+            <span className="flex items-center gap-2 px-1 pb-0.5">
               <span className="flex flex-col leading-tight">
                 <span className="font-semibold">Seat 14C</span>
-                <span className={cn("text-xs", quiet)}>
-                  Aisle, no extra cost
+                <span className="flex items-center gap-0.5 text-xs font-medium text-[#1d7f39] dark:text-[#30d158]">
+                  <Check className="size-3" strokeWidth={3} />
+                  Confirmed
                 </span>
               </span>
-              <span className="ms-auto rounded-full bg-[#0068e0] px-4 py-1 font-medium text-white">
-                Confirm
+              <span className="ms-auto rounded-full bg-white px-3.5 py-1 font-medium text-[#0068e0] dark:bg-[#3a3a3c] dark:text-[#4d9fff]">
+                Change
               </span>
             </span>
           </div>
+          <Bubble look={look} tail>
+            You&apos;re in 14C. Boarding pass sent.
+          </Bubble>
         </>
       );
     }
