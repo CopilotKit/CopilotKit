@@ -339,6 +339,20 @@ export async function handleDeleteThread({
   }
 }
 
+/** Longest `after` message id the runtime forwards to the platform. */
+const MAX_AFTER_MESSAGE_ID_LENGTH = 256;
+
+/**
+ * Reads the optional `after` message id from the request's query string.
+ * Returns it only when it is a non-empty string of at most
+ * {@link MAX_AFTER_MESSAGE_ID_LENGTH} characters; any other value is ignored.
+ */
+function readAfterMessageId(request: Request): string | undefined {
+  const after = new URL(request.url).searchParams.get("after");
+  if (!after || after.length > MAX_AFTER_MESSAGE_ID_LENGTH) return undefined;
+  return after;
+}
+
 export async function handleGetThreadMessages({
   runtime,
   request,
@@ -350,10 +364,14 @@ export async function handleGetThreadMessages({
       const user = await resolveIntelligenceUser({ runtime, request });
       if (isHandlerResponse(user)) return user;
 
+      const after = readAfterMessageId(request);
       const data = await runtime.intelligence.getThreadMessages({
         threadId,
         userId: user.id,
+        ...(after ? { after } : {}),
       });
+      // Pass the platform body through as is, so its `after` field reaches
+      // the app.
       return Response.json(data);
     } catch (error) {
       logger.error({ err: error, threadId }, "Error fetching thread messages");
@@ -361,7 +379,9 @@ export async function handleGetThreadMessages({
     }
   }
 
-  // Local in-memory fallback — useful for local development without Intelligence
+  // Local in-memory fallback — useful for local development without Intelligence.
+  // It ignores `after` and returns the full transcript with no `after` field,
+  // which is what an older platform does, so apps handle it the same way.
   if (supportsLocalThreadEndpoints(runtime.runner)) {
     const ownerId = await resolveLocalThreadOwner({
       runtime,

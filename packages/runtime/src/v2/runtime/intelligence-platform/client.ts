@@ -653,6 +653,14 @@ export interface ThreadMessage {
 /** Response from {@link CopilotKitIntelligence.getThreadMessages}. */
 export interface ThreadMessagesResponse {
   messages: ThreadMessage[];
+  /**
+   * Present only when the request sent `after` and the platform knows the
+   * parameter. With `found: true`, `messages` holds only the messages after
+   * `messageId`. With `found: false`, `messages` holds the full transcript.
+   * Older platforms ignore `after`, return the full transcript and leave
+   * this field out.
+   */
+  after?: { messageId: string; found: boolean };
 }
 
 /**
@@ -2224,16 +2232,27 @@ export class CopilotKitIntelligence {
   /**
    * Fetch the full message history for a thread.
    *
+   * With `after`, sends `after=<messageId>` so the platform can return only
+   * the messages after that id. The response then carries an `after` field
+   * that says whether the id was found. Platform versions that do not know
+   * the parameter ignore it and return the full transcript with no `after`
+   * field.
+   *
    * @returns All persisted messages in chronological order.
    * @throws {@link PlatformRequestError} on non-2xx responses.
    */
   async getThreadMessages(params: {
     threadId: string;
     userId: string;
+    /** Return only the messages after this message id, when the platform supports it. */
+    after?: string;
     /** Internal managed-Channel delivery context for shared Thread access. */
     channelDeliveryId?: string;
   }): Promise<ThreadMessagesResponse> {
-    const qs = new URLSearchParams({ userId: params.userId }).toString();
+    const qs = new URLSearchParams({
+      userId: params.userId,
+      ...(params.after ? { after: params.after } : {}),
+    }).toString();
     return this.#request<ThreadMessagesResponse>(
       "GET",
       `/api/threads/${encodeURIComponent(params.threadId)}/messages?${qs}`,
