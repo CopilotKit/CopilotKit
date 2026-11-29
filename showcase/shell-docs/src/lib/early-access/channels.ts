@@ -55,6 +55,13 @@ export interface EarlyAccessChannel {
   ref: `docs_${EarlyAccessChannelId}_early_access`;
   /** Where to book when the page's own booker can't. */
   fallbackUrl: string;
+  /**
+   * The channel's wait list, where "Get early access" leads: a page behind
+   * sign-in on CopilotKit's Ops app (`/early-access/channels` in
+   * CopilotKit/intelligence, `apps/ops-frontend`). It carries the same ref
+   * as the channel's bookings.
+   */
+  waitlistUrl: string;
 }
 
 /**
@@ -67,6 +74,9 @@ export type ChannelDemoEvent =
 
 /** The website's booking page, where the fallback links go. */
 const BOOKING_PAGE = "https://www.copilotkit.ai/talk-to-an-engineer";
+/** Ops' wait-list page for the channels in early access. */
+const WAITLIST_PAGE =
+  "https://dashboard.operations.copilotkit.ai/early-access/channels";
 
 export const EARLY_ACCESS_CHANNELS: readonly EarlyAccessChannel[] =
   FRONTENDS.flatMap(({ id, name, summary }): EarlyAccessChannel[] =>
@@ -79,6 +89,7 @@ export const EARLY_ACCESS_CHANNELS: readonly EarlyAccessChannel[] =
             event: "talk_to_engineer",
             ref: `docs_${id}_early_access`,
             fallbackUrl: `${BOOKING_PAGE}?ref=docs_${id}_early_access`,
+            waitlistUrl: `${WAITLIST_PAGE}?platform=${id}&ref=docs_${id}_early_access`,
           },
         ]
       : [],
