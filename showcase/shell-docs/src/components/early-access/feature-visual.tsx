@@ -79,6 +79,32 @@ function Photo({ className }: { className?: string }) {
   );
 }
 
+/** What a person sends besides text: a photo, a voice note, a file. */
+function Media({ look, photo }: { look: ChannelLook; photo: string }) {
+  return (
+    <>
+      <Photo className={cn("h-14 w-20 self-end", photo)} />
+      <Bubble look={look} mine className="flex items-center gap-2">
+        <Play className="size-4 shrink-0 fill-current" />
+        <span className="flex h-5 items-center gap-[3px]">
+          {[8, 14, 10, 18, 12, 6, 16, 9, 13, 7, 11, 5].map((height, bar) => (
+            <span
+              key={bar}
+              className="w-[2px] rounded-full bg-current opacity-60"
+              style={{ height }}
+            />
+          ))}
+        </span>
+        <span className="text-xs opacity-70">0:12</span>
+      </Bubble>
+      <Bubble look={look} mine className="flex items-center gap-2">
+        <FileText className="size-4 shrink-0" />
+        receipt.pdf
+      </Bubble>
+    </>
+  );
+}
+
 const muted = "text-[#6e6e73] dark:text-[#98989d]";
 
 function IMessageVisual({
@@ -118,15 +144,8 @@ function IMessageVisual({
           <Typing look={look} />
         </>
       );
-    case "image":
-      return (
-        <>
-          <Photo className="h-20 w-28 self-end rounded-[1.15rem]" />
-          <Bubble look={look} mine>
-            Is this the right part?
-          </Bubble>
-        </>
-      );
+    case "media":
+      return <Media look={look} photo="rounded-[1.15rem]" />;
     case "poll":
       return (
         <div
@@ -233,53 +252,43 @@ function WhatsAppVisual({
         </div>
       );
     case "media":
-      return (
-        <>
-          <Photo className="h-14 w-20 self-end rounded-lg" />
-          <Bubble look={look} mine className="flex items-center gap-2">
-            <Play className="size-4 shrink-0 fill-current" />
-            <span className="flex h-5 items-center gap-[3px]">
-              {[8, 14, 10, 18, 12, 6, 16, 9, 13, 7, 11, 5].map(
-                (height, bar) => (
-                  <span
-                    key={bar}
-                    className="w-[2px] rounded-full bg-current opacity-60"
-                    style={{ height }}
-                  />
-                ),
-              )}
-            </span>
-            <span className="text-xs opacity-70">0:12</span>
-          </Bubble>
-          <Bubble look={look} mine className="flex items-center gap-2">
-            <FileText className="size-4 shrink-0" />
-            receipt.pdf
-          </Bubble>
-        </>
-      );
+      return <Media look={look} photo="rounded-lg" />;
     case "ui":
       return (
         <div
           className={cn(
-            "flex w-[80%] flex-col self-start overflow-hidden px-3 pt-2",
+            "flex w-[80%] flex-col self-start overflow-hidden",
             look.cardSurface,
           )}
         >
-          <span className="font-semibold">Order 2391</span>
-          <span className="opacity-75">Arrives Friday, 9 AM to 1 PM</span>
-          <span className="-mx-3 mt-2 flex flex-col">
-            {["Track order", "Change delivery"].map((action) => (
-              <span
-                key={action}
-                className={cn(
-                  "border-t border-black/10 py-1.5 text-center font-medium dark:border-white/10",
-                  look.cardAction,
-                )}
-              >
-                {action}
-              </span>
-            ))}
+          {/* The agent's component, rendered as the message's image. */}
+          <span className="m-1 flex flex-col gap-2 rounded-md bg-[#e7f6ee] px-3 py-2.5 text-[#0b4f3a] dark:bg-[#103529] dark:text-[#d1f4e3]">
+            <span className="font-semibold">Order 2391</span>
+            <span className="flex items-center">
+              <span className="size-2 rounded-full bg-current" />
+              <span className="h-0.5 flex-1 bg-current" />
+              <span className="size-2 rounded-full bg-current" />
+              <span className="h-0.5 flex-1 bg-current opacity-30" />
+              <span className="size-2 rounded-full bg-current opacity-30" />
+            </span>
+            <span className="flex justify-between text-[0.6875rem] opacity-80">
+              <span>Packed</span>
+              <span>Shipped</span>
+              <span>Friday</span>
+            </span>
           </span>
+          <span className="px-3 pt-1 pb-2">Arrives Friday, 9 AM to 1 PM.</span>
+          {["Track order", "Change delivery"].map((action) => (
+            <span
+              key={action}
+              className={cn(
+                "border-t border-black/10 py-1.5 text-center font-medium dark:border-white/10",
+                look.cardAction,
+              )}
+            >
+              {action}
+            </span>
+          ))}
         </div>
       );
     default:
@@ -389,16 +398,30 @@ function RcsVisual({
         <>
           <span
             className={cn(
-              "flex w-[80%] flex-col self-start px-3 py-2",
+              "flex w-[80%] flex-col self-start overflow-hidden",
               look.cardSurface,
             )}
           >
-            <span className={cn("text-xs", secondary)}>Boarding pass</span>
-            <span className="font-semibold">SFO to DEN</span>
-            <span className={secondary}>7:05 AM, seat 14C, gate B12</span>
+            {/* The agent's component, rendered as the card's image. */}
+            <span className="flex items-end justify-between gap-3 bg-[#d3e3fd] px-3 py-2.5 text-[#0b57d0] dark:bg-[#0842a0] dark:text-[#d3e3fd]">
+              <span className="flex flex-col leading-tight">
+                <span className="text-xs opacity-80">Boarding pass</span>
+                <span className="text-base font-semibold">SFO to DEN</span>
+                <span className="text-xs">7:05 AM, seat 14C</span>
+              </span>
+              <span className="flex h-9 items-stretch gap-[2px]">
+                {[2, 1, 3, 1, 2, 1, 1, 3, 2, 1].map((width, bar) => (
+                  <span key={bar} className="bg-current" style={{ width }} />
+                ))}
+              </span>
+            </span>
+            <span className={cn("px-3 py-2", secondary)}>
+              Boarding starts 6:25 AM, gate B12.
+            </span>
           </span>
           <span className="flex flex-wrap gap-1.5">
-            <span className={look.chip}>Add to wallet</span>
+            <span className={look.chip}>Add to calendar</span>
+            <span className={look.chip}>Choose seat</span>
           </span>
         </>
       );

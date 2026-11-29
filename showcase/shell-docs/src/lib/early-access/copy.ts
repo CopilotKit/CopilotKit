@@ -10,10 +10,12 @@
     channel (typing indicators, reactions, cards) and little else. AG-UI is named once, where the page says any
     agent works; the hero doesn't name it.
   - The example conversations are illustrative, not customer data.
-  - iMessage, SMS, and RCS have not shipped. Their lists name the channel features early access is built to
-    support (set by the docs owner, November 2026); the copy never promises dates, prices, carriers, or coverage.
-  - WhatsApp has an adapter today (@copilotkit/channels/whatsapp); managed WhatsApp on CopilotKit Intelligence is
-    in early access. Its list names only what the adapter does now.
+  - iMessage, SMS, and RCS have not shipped, and managed WhatsApp on CopilotKit Intelligence is in early access
+    (its adapter, @copilotkit/channels/whatsapp, ships today). The lists name what early access is built to
+    support (set by the docs owner, November 2026). Each feature was checked against the platform's own API docs
+    (WhatsApp Cloud API, Google's RCS Business Messaging, Apple Messages for Business and the iMessage providers):
+    list only what the platform lets a business send. WhatsApp has no polls and no message edits, so neither is
+    here. The copy never promises dates, prices, carriers, or coverage.
 */
 
 import { EARLY_ACCESS_CHANNEL_NAMES, EARLY_ACCESS_LABEL } from "./channels";
@@ -42,7 +44,6 @@ export type FeatureVisualKind =
   | "typing"
   | "reaction"
   | "chunks"
-  | "image"
   | "poll"
   | "app"
   | "buttons"
@@ -112,11 +113,11 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     meta: {
       title: "Bring your AI agent to iMessage (early access) | CopilotKit",
       description:
-        "Connect any agent to iMessage and go beyond text: typing indicators, reactions, images, polls, and generative UI.",
+        "Connect any agent to iMessage and go beyond text: typing indicators, reactions, photos, voice notes, polls, and generative UI.",
     },
     hero: {
       title: "Bring your agent to iMessage",
-      lede: "Connect any agent to iMessage, and go beyond text: typing indicators, reactions, images, polls, and generative UI.",
+      lede: "Connect any agent to iMessage, and go beyond text: typing indicators, reactions, photos, voice notes, polls, and generative UI.",
     },
     booking: {
       heading: "Book a 25-minute iMessage demo",
@@ -164,9 +165,9 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
           visual: "chunks",
         },
         {
-          title: "Images",
-          body: "Send and receive photos and screenshots.",
-          visual: "image",
+          title: "Photos, voice, and files",
+          body: "Send and receive photos, voice notes, and documents.",
+          visual: "media",
         },
         {
           title: "Polls",
@@ -251,7 +252,7 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         },
         {
           title: "Generative UI",
-          body: "Your agent's interface, as native buttons and lists.",
+          body: "Your agent's components as images, with buttons and forms attached.",
           visual: "ui",
         },
       ],
@@ -412,7 +413,7 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         },
         {
           title: "Generative UI",
-          body: "Your agent's interface, as native cards and replies.",
+          body: "Your agent's components on rich cards, with buttons and in-chat web views.",
           visual: "ui",
         },
       ],
