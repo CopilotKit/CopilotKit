@@ -34,6 +34,26 @@ export type ConversationMessage =
       actions: string[];
     };
 
+/**
+ * The picture over a "Beyond text" card (src/components/early-access/feature-visual.tsx):
+ * an illustration of the feature in the channel's own look, not a capture of a real conversation.
+ */
+export type FeatureVisualKind =
+  | "typing"
+  | "reaction"
+  | "chunks"
+  | "image"
+  | "poll"
+  | "app"
+  | "buttons"
+  | "list"
+  | "media"
+  | "ui"
+  | "card"
+  | "carousel"
+  | "replies"
+  | "sender";
+
 /** A link on words in a line of copy: the first `text` in the line links to `href` (a docs path). */
 export interface TextLink {
   text: string;
@@ -73,7 +93,10 @@ export interface EarlyAccessChannelCopy {
     buildingPlaceholder: string;
   };
   conversation: { contact: string; messages: ConversationMessage[] }; // 4-6 messages, a realistic use case, channel-appropriate kinds only (SMS and iMessage: text only; WhatsApp: text + choices; RCS: text + card + choices)
-  beyond: { title: string; items: { title: string; body: string }[] }; // 4-6 things a person sees in the channel, each one short line
+  beyond: {
+    title: string;
+    items: { title: string; body: string; visual?: FeatureVisualKind }[];
+  }; // 4-6 things a person sees in the channel, each one short line, with a picture where there is something to show
   note?: { text: string; links?: TextLink[] }; // one line under the list, where the channel also works another way today
   closing: { title: string; body: string };
 }
@@ -128,26 +151,32 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         {
           title: "Typing indicators",
           body: "People see when your agent is working.",
+          visual: "typing",
         },
         {
           title: "Reactions",
           body: "Tapbacks, to and from your agent.",
+          visual: "reaction",
         },
         {
           title: "Streaming replies",
           body: "Long answers arrive in chunks, not as one wall of text.",
+          visual: "chunks",
         },
         {
           title: "Images",
           body: "Send and receive photos and screenshots.",
+          visual: "image",
         },
         {
           title: "Polls",
           body: "Ask a question and get a tap back.",
+          visual: "poll",
         },
         {
           title: "iMessage apps",
           body: "Generative UI: your agent's own interface, inside the conversation.",
+          visual: "app",
         },
       ],
     },
@@ -208,18 +237,22 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         {
           title: "Reply buttons",
           body: "A choice takes one tap.",
+          visual: "buttons",
         },
         {
           title: "Lists",
           body: "Up to ten options in one menu.",
+          visual: "list",
         },
         {
           title: "Photos, voice, and files",
           body: "Customers send them, and your agent reads them.",
+          visual: "media",
         },
         {
           title: "Generative UI",
           body: "Your agent's interface, as native buttons and lists.",
+          visual: "ui",
         },
       ],
     },
@@ -355,26 +388,32 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         {
           title: "Rich cards",
           body: "An image, text, and buttons in one message.",
+          visual: "card",
         },
         {
           title: "Carousels",
           body: "Several cards, side by side.",
+          visual: "carousel",
         },
         {
           title: "Suggested replies",
           body: "A choice takes one tap.",
+          visual: "replies",
         },
         {
           title: "Typing indicators",
           body: "People see when your agent is working.",
+          visual: "typing",
         },
         {
           title: "Verified sender",
           body: "Your brand's name and logo on every message.",
+          visual: "sender",
         },
         {
           title: "Generative UI",
           body: "Your agent's interface, as native cards and replies.",
+          visual: "ui",
         },
       ],
     },
@@ -393,6 +432,7 @@ export const SHARED_EARLY_ACCESS_COPY: {
   bookingNote: string; // one line under the booker's heading: who the call is with
   conversationTitle: string; // section heading over the phone preview
   conversationLede: string; // one line under it
+  more: { text: string; links: TextLink[] }; // the line that ends the list: everything else, as links only
   agents: {
     title: string; // "Backed by any agent", over the frameworks' marks
     lede: string; // the one place the page names AG-UI
@@ -408,6 +448,13 @@ export const SHARED_EARLY_ACCESS_COPY: {
   conversationTitle: "Meet your users where they are",
   conversationLede:
     "One agent across web, mobile, Slack, Teams, iMessage, WhatsApp, and more.",
+  more: {
+    text: "And much more: every feature of CopilotKit and CopilotKit Intelligence.",
+    links: [
+      { text: "CopilotKit", href: "/" },
+      { text: "CopilotKit Intelligence", href: "/intelligence/overview" },
+    ],
+  },
   agents: {
     title: "Backed by any agent",
     lede: "Keep the agent you already built. CopilotKit connects to it over AG-UI, on any of these frameworks or your own.",

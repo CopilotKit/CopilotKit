@@ -221,7 +221,17 @@ describe("the channel pages' words", () => {
       expect(items.length).toBeLessThanOrEqual(6);
       for (const item of items) {
         expect(item.body.length, item.title).toBeLessThanOrEqual(80);
+        // Every channel but SMS, which is text only, shows each feature.
+        expect(!!item.visual, item.title).toBe(id !== "sms");
       }
+    }
+  });
+
+  test("each list ends with everything else, as links only", () => {
+    for (const id of EARLY_ACCESS_CHANNEL_IDS) {
+      expect(channelPageMarkdown(id)).toContain(
+        "And much more: every feature of [CopilotKit](/) and [CopilotKit Intelligence](/intelligence/overview).",
+      );
     }
   });
 });

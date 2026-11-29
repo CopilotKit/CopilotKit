@@ -112,6 +112,16 @@ const THEMES: Record<EarlyAccessChannelId, Theme> = {
   },
 };
 
+/** A channel's colors and shapes, for the feature pictures (./feature-visual). */
+export type ChannelLook = Pick<
+  Theme,
+  "screen" | "incoming" | "outgoing" | "chip" | "cardSurface" | "cardAction"
+>;
+
+export function channelLook(channel: EarlyAccessChannelId): ChannelLook {
+  return THEMES[channel];
+}
+
 /** The times the transcript shows: a minute apart from 9:41. */
 const stamp = (index: number) => `9:${String(41 + index).padStart(2, "0")}`;
 

@@ -6,6 +6,7 @@ import { EarlyAccessBadge } from "@/components/early-access/badge";
 import { BookCta } from "@/components/early-access/book-cta";
 import { ChannelDemoBooker } from "@/components/early-access/booker";
 import { ConversationPreview } from "@/components/early-access/conversation";
+import { FeatureVisual } from "@/components/early-access/feature-visual";
 import { FrameworkLogo } from "@/components/icons/framework-icons";
 import { FrontendLogo, frontendGlyph } from "@/components/icons/frontend-logo";
 import { useIntegrationClickTracking } from "@/components/telemetry/homepage";
@@ -131,19 +132,32 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
           <h2 id="channel-beyond" className={sectionTitle}>
             {copy.beyond.title}
           </h2>
-          {/* What a person sees in the channel: short cards, two across. */}
+          {/* What a person sees in the channel: short cards, two across,
+              each under a picture of the feature in the channel's look. */}
           <ul className="grid gap-4 sm:grid-cols-2">
             {copy.beyond.items.map((item) => (
-              <li key={item.title} className={cn(card, "p-5")}>
-                <h3 className="text-base leading-6 font-semibold">
-                  {item.title}
-                </h3>
-                <p className="mt-1 leading-relaxed text-muted-foreground">
-                  {item.body}
-                </p>
+              <li
+                key={item.title}
+                className={cn(card, "flex flex-col overflow-hidden")}
+              >
+                {item.visual ? (
+                  <FeatureVisual channel={id} kind={item.visual} />
+                ) : null}
+                <div className="p-5">
+                  <h3 className="text-base leading-6 font-semibold">
+                    {item.title}
+                  </h3>
+                  <p className="mt-1 leading-relaxed text-muted-foreground">
+                    {item.body}
+                  </p>
+                </div>
               </li>
             ))}
           </ul>
+          {/* Everything else, as links only. */}
+          <p className="leading-relaxed text-muted-foreground">
+            <Linked text={shared.more.text} links={shared.more.links} />
+          </p>
           {/* Where the channel also runs another way today (WhatsApp's
               adapter): a quiet aside, as a docs callout. */}
           {copy.note ? (

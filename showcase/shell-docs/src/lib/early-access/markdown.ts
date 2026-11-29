@@ -65,6 +65,8 @@ export function channelPageMarkdown(id: EarlyAccessChannelId): string {
     "",
     ...copy.beyond.items.map((item) => `- **${item.title}.** ${item.body}`),
     "",
+    linked(shared.more.text, shared.more.links),
+    "",
     ...(copy.note ? [linked(copy.note.text, copy.note.links), ""] : []),
     `## ${shared.agents.title}`,
     "",
