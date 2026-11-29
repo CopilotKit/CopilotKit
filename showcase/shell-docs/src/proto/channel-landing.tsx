@@ -1,19 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
-import { ArrowDown, ArrowRight, Info } from "lucide-react";
+import { ArrowRight, Info } from "lucide-react";
 import { EarlyAccessBadge } from "@/components/early-access/badge";
 import { BookCta } from "@/components/early-access/book-cta";
 import { ChannelDemoBooker } from "@/components/early-access/booker";
 import { ConversationPreview } from "@/components/early-access/conversation";
 import { FrameworkLogo } from "@/components/icons/framework-icons";
 import { FrontendLogo, frontendGlyph } from "@/components/icons/frontend-logo";
-import {
-  AgentGlyph,
-  ChannelsSdkGlyph,
-  IntelligenceGlyph,
-} from "@/components/icons/glyphs";
 import { useIntegrationClickTracking } from "@/components/telemetry/homepage";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -31,7 +25,7 @@ import { DFooter } from "./home-d";
 import { LinkCard, Tray } from "./link-card";
 import { useStackHref } from "./stack-href";
 
-/** How Channels works today: the Slack guide, and the Channels overview. */
+/** The Channels overview. */
 const CHANNELS_OVERVIEW = "/slack";
 
 const sectionTitle = "text-2xl leading-tight font-medium tracking-[-0.03em]";
@@ -59,9 +53,9 @@ function Linked({ text, links }: { text: string; links?: TextLink[] }) {
 
 /**
  * An early-access channel's landing page (/imessage, /whatsapp, /sms, /rcs),
- * built like copilotkit.ai/clif: the pitch with the demo booker beside it, a
- * conversation in the channel's own look, what CopilotKit brings, how it
- * works, what sets the channel apart, a second way to book, and the other
+ * kept short: the pitch with the demo booker beside it, a conversation in
+ * the channel's own look next to what the channel does beyond text, the agent
+ * frameworks a reader can bring, a second way to book, and the other
  * channels. One template; the words are the channel's record in
  * src/lib/early-access/copy.ts.
  */
@@ -73,12 +67,6 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
   const trackAgentClick = useIntegrationClickTracking();
   // A frontend with no brand mark (SMS) takes the accent, as a card glyph does.
   const glyph = frontendGlyph(id);
-  const stepGlyphs: ReactNode[] = [
-    <FrontendLogo key="channel" icon={id} size={22} />,
-    <IntelligenceGlyph key="intelligence" />,
-    <ChannelsSdkGlyph key="sdk" />,
-    <AgentGlyph key="agent" />,
-  ];
 
   return (
     <div className="mx-auto flex w-full max-w-[72rem] flex-col gap-20 px-5 pt-8 pb-24 md:gap-24 md:px-8 md:pt-12">
@@ -137,24 +125,38 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
           />
         </section>
         <section
-          aria-labelledby="channel-features"
+          aria-labelledby="channel-beyond"
           className="flex flex-col gap-6"
         >
-          <h2 id="channel-features" className={sectionTitle}>
-            {fill(shared.featuresTitle, name)}
+          <h2 id="channel-beyond" className={sectionTitle}>
+            {copy.beyond.title}
           </h2>
-          <ul className="flex flex-col gap-4">
-            {copy.features.map((feature) => (
-              <li key={feature.title} className={cn(card, "p-5 sm:p-6")}>
+          {/* What a person sees in the channel: short cards, two across. */}
+          <ul className="grid gap-4 sm:grid-cols-2">
+            {copy.beyond.items.map((item) => (
+              <li key={item.title} className={cn(card, "p-5")}>
                 <h3 className="text-base leading-6 font-semibold">
-                  {feature.title}
+                  {item.title}
                 </h3>
-                <p className="mt-1.5 leading-relaxed text-muted-foreground">
-                  {feature.body}
+                <p className="mt-1 leading-relaxed text-muted-foreground">
+                  {item.body}
                 </p>
               </li>
             ))}
           </ul>
+          {/* Where the channel also runs another way today (WhatsApp's
+              adapter): a quiet aside, as a docs callout. */}
+          {copy.note ? (
+            <p className="flex gap-2.5 text-sm leading-relaxed text-muted-foreground">
+              <Info
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-primary"
+              />
+              <span>
+                <Linked text={copy.note.text} links={copy.note.links} />
+              </span>
+            </p>
+          ) : null}
         </section>
       </div>
 
@@ -164,7 +166,7 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
             {shared.agents.title}
           </h2>
           <p className="leading-relaxed text-muted-foreground">
-            {shared.agents.lede}
+            <Linked text={shared.agents.lede} links={shared.agents.ledeLinks} />
           </p>
         </div>
         {/* Every agent framework's mark, small, each opening its docs on the
@@ -179,116 +181,6 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
                 <FrameworkLogo slug={f.id} size={18} />
                 {f.name}
               </Link>
-            </li>
-          ))}
-        </ul>
-        <div className="flex flex-col gap-5">
-          <p className="leading-relaxed text-muted-foreground">
-            {shared.agents.extrasLede}
-          </p>
-          <ul className="grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
-            {shared.agents.extras.map((extra) => (
-              <li
-                key={extra.title}
-                className="flex flex-col gap-1.5 border-t pt-4"
-              >
-                <h3 className="text-sm leading-6 font-semibold">
-                  {extra.title}
-                </h3>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  {extra.body}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-
-      <section aria-labelledby="channel-how" className="flex flex-col gap-8">
-        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between md:gap-10">
-          <div className="flex max-w-[44rem] flex-col gap-3">
-            <h2 id="channel-how" className={sectionTitle}>
-              {fill(shared.howItWorks.title, name)}
-            </h2>
-            <p className="leading-relaxed text-muted-foreground">
-              {fill(shared.howItWorks.lede, name)}
-            </p>
-            {/* Where the channel also runs another way today (WhatsApp's
-                adapter): a quiet aside, as a docs callout. */}
-            {copy.howItWorksNote ? (
-              <p className="flex gap-2.5 text-sm leading-relaxed text-muted-foreground">
-                <Info
-                  aria-hidden="true"
-                  className="mt-0.5 size-4 shrink-0 text-primary"
-                />
-                <span>
-                  <Linked
-                    text={copy.howItWorksNote.text}
-                    links={copy.howItWorksNote.links}
-                  />
-                </span>
-              </p>
-            ) : null}
-          </div>
-          <Link
-            href={CHANNELS_OVERVIEW}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            Read the Channels overview
-            <ArrowRight className="size-4" aria-hidden="true" />
-          </Link>
-        </div>
-        <ol className="grid gap-7 md:grid-cols-2 md:gap-4 lg:grid-cols-4 lg:gap-8">
-          {shared.howItWorks.steps.map((step, index, steps) => (
-            <li
-              key={step.title}
-              className={cn(card, "relative flex flex-col gap-3 p-5")}
-            >
-              <span
-                aria-hidden="true"
-                className="flex size-6 items-center text-primary [&_svg]:size-[22px]"
-              >
-                {stepGlyphs[index]}
-              </span>
-              <h3 className="leading-6 font-semibold">
-                {fill(step.title, name)}
-              </h3>
-              <p className="text-sm leading-relaxed text-muted-foreground">
-                {fill(step.body, name)}
-              </p>
-              {index < steps.length - 1 ? (
-                // The path a message takes: down the steps on a phone, across
-                // them on wide screens (in two columns it would mislead).
-                <>
-                  <ArrowDown
-                    aria-hidden="true"
-                    className="absolute -bottom-[1.375rem] left-1/2 size-4 -translate-x-1/2 text-muted-foreground md:hidden"
-                  />
-                  <ArrowRight
-                    aria-hidden="true"
-                    className="absolute top-1/2 -right-6 hidden size-4 -translate-y-1/2 text-muted-foreground lg:block"
-                  />
-                </>
-              ) : null}
-            </li>
-          ))}
-        </ol>
-      </section>
-
-      <section
-        aria-labelledby="channel-specifics"
-        className="flex flex-col gap-8"
-      >
-        <h2 id="channel-specifics" className={sectionTitle}>
-          {fill(shared.specificsTitle, name)}
-        </h2>
-        <ul className="grid gap-8 md:grid-cols-3">
-          {copy.specifics.map((fact) => (
-            <li key={fact.title} className="flex flex-col gap-2 border-t pt-5">
-              <h3 className="leading-6 font-semibold">{fact.title}</h3>
-              <p className="leading-relaxed text-muted-foreground">
-                <Linked text={fact.body} links={fact.links} />
-              </p>
             </li>
           ))}
         </ul>

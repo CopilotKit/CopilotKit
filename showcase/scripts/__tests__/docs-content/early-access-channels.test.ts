@@ -201,9 +201,27 @@ describe("the channel pages' words", () => {
     }
   });
 
-  test("iMessage's Markdown links the Android channels", () => {
-    expect(channelPageMarkdown("imessage")).toContain(
-      "For Android phones, see [SMS](/sms) and [RCS](/rcs).",
-    );
+  test("each page names AG-UI once, where it says any agent works, and never in its hero", () => {
+    for (const id of EARLY_ACCESS_CHANNEL_IDS) {
+      const copy = EARLY_ACCESS_CHANNEL_COPY[id];
+      expect(copy.hero.title).not.toContain("AG-UI");
+      expect(copy.hero.lede).not.toContain("AG-UI");
+      expect(copy.meta.title).not.toContain("AG-UI");
+      expect(copy.meta.description).not.toContain("AG-UI");
+      const markdown = channelPageMarkdown(id);
+      expect(markdown.split("AG-UI").length - 1).toBe(1);
+      expect(markdown).toContain("over [AG-UI](/ag-ui),");
+    }
+  });
+
+  test("each page lists what a person sees in the channel, in short lines", () => {
+    for (const id of EARLY_ACCESS_CHANNEL_IDS) {
+      const { items } = EARLY_ACCESS_CHANNEL_COPY[id].beyond;
+      expect(items.length).toBeGreaterThanOrEqual(4);
+      expect(items.length).toBeLessThanOrEqual(6);
+      for (const item of items) {
+        expect(item.body.length, item.title).toBeLessThanOrEqual(80);
+      }
+    }
   });
 });

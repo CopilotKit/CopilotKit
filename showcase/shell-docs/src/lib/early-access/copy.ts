@@ -6,11 +6,14 @@
   - Write for the reader, a developer with an agent: what they get, in their words. Leave out how we got here
     (what a channel "builds on", which channels shipped first) and don't repeat that a page is in early access:
     the picker's badge and the "Get early access" button already say it.
+  - Keep it short. Every line is a claim someone has to keep true, so the page says what a person sees in the
+    channel (typing indicators, reactions, cards) and little else. AG-UI is named once, where the page says any
+    agent works; the hero doesn't name it.
   - The example conversations are illustrative, not customer data.
-  - iMessage, SMS, and RCS have not shipped. Each hero names the channel features early access is built to
-    support (set by the docs owner, November 27 2026); the copy never promises dates, prices, carriers, or coverage.
+  - iMessage, SMS, and RCS have not shipped. Their lists name the channel features early access is built to
+    support (set by the docs owner, November 2026); the copy never promises dates, prices, carriers, or coverage.
   - WhatsApp has an adapter today (@copilotkit/channels/whatsapp); managed WhatsApp on CopilotKit Intelligence is
-    in early access. Its feature copy describes what the adapter does now.
+    in early access. Its list names only what the adapter does now.
 */
 
 import { EARLY_ACCESS_CHANNEL_NAMES, EARLY_ACCESS_LABEL } from "./channels";
@@ -63,16 +66,15 @@ export interface EarlyAccessChannelCopy {
   id: EarlyAccessChannelId;
   name: string; // "iMessage", "WhatsApp", "SMS", "RCS": from ./channels
   meta: { title: string; description: string }; // title <= 60 chars, description <= 132 chars (the social card cuts it there)
-  hero: { title: string; lede: string }; // H1 <= 8 words; lede 1-2 sentences: connect any agent, then what the channel supports
+  hero: { title: string; lede: string }; // H1 <= 8 words; lede is one sentence: connect any agent, then what the channel does
   booking: {
     heading: string; // "Book a 25-minute iMessage demo"
     buildingLabel: string; // the optional question, e.g. "What should your agent do in iMessage?"
     buildingPlaceholder: string;
   };
   conversation: { contact: string; messages: ConversationMessage[] }; // 4-6 messages, a realistic use case, channel-appropriate kinds only (SMS and iMessage: text only; WhatsApp: text + choices; RCS: text + card + choices)
-  features: { title: string; body: string }[]; // exactly 3: what you get with CopilotKit in this channel
-  specifics: { title: string; body: string; links?: TextLink[] }[]; // exactly 3: facts unique to this channel
-  howItWorksNote?: { text: string; links?: TextLink[] }; // one line under "How it works", where the channel also works another way today
+  beyond: { title: string; items: { title: string; body: string }[] }; // 4-6 things a person sees in the channel, each one short line
+  note?: { text: string; links?: TextLink[] }; // one line under the list, where the channel also works another way today
   closing: { title: string; body: string };
 }
 
@@ -87,11 +89,11 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     meta: {
       title: "Bring your AI agent to iMessage (early access) | CopilotKit",
       description:
-        "Connect any agent to iMessage with AG-UI: typing indicators, reactions, polls, images, and generative UI. Book a demo.",
+        "Connect any agent to iMessage and go beyond text: typing indicators, reactions, images, polls, and generative UI.",
     },
     hero: {
       title: "Bring your agent to iMessage",
-      lede: "Connect any agent to iMessage with AG-UI. It supports typing indicators, emoji reactions, polls, images, generative UI, and more.",
+      lede: "Connect any agent to iMessage, and go beyond text: typing indicators, reactions, images, polls, and generative UI.",
     },
     booking: {
       heading: "Book a 25-minute iMessage demo",
@@ -120,38 +122,35 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         },
       ],
     },
-    features: [
-      {
-        title: "Actions in your systems",
-        body: "Your agent calls your own code. It can look up a booking, check open times, and move an appointment.",
-      },
-      {
-        title: "Knows who is asking",
-        body: "Map each sender to a user in your app, so your agent knows whose appointment it is.",
-      },
-      {
-        title: "One agent, every channel",
-        body: "The agent that answers in iMessage is the one in your web app, your mobile app, Slack, and Teams. You build it once.",
-      },
-    ],
-    specifics: [
-      {
-        title: "Built into Apple devices",
-        body: "Messages comes with every iPhone, iPad, and Mac. There is no app to download and no account to create.",
-      },
-      {
-        title: "The app they already text from",
-        body: "Your agent's conversation sits in the same Messages list as everyone else they text, not in a separate app or portal.",
-      },
-      {
-        title: "For people on Apple devices",
-        body: "iMessage runs between Apple devices. For Android phones, see SMS and RCS.",
-        links: [
-          { text: "SMS", href: "/sms" },
-          { text: "RCS", href: "/rcs" },
-        ],
-      },
-    ],
+    beyond: {
+      title: "Beyond text",
+      items: [
+        {
+          title: "Typing indicators",
+          body: "People see when your agent is working.",
+        },
+        {
+          title: "Reactions",
+          body: "Tapbacks, to and from your agent.",
+        },
+        {
+          title: "Streaming replies",
+          body: "Long answers arrive in chunks, not as one wall of text.",
+        },
+        {
+          title: "Images",
+          body: "Send and receive photos and screenshots.",
+        },
+        {
+          title: "Polls",
+          body: "Ask a question and get a tap back.",
+        },
+        {
+          title: "iMessage apps",
+          body: "Generative UI: your agent's own interface, inside the conversation.",
+        },
+      ],
+    },
     closing: {
       title: "Messages is already on every iPhone, iPad, and Mac",
       body: "Book a demo and talk through what your agent should do in iMessage.",
@@ -166,11 +165,11 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     meta: {
       title: "Bring your AI agent to WhatsApp | CopilotKit",
       description:
-        "Connect any agent to WhatsApp with AG-UI: reply buttons, lists, approvals, photos, and voice messages. Book a demo.",
+        "Connect any agent to WhatsApp and go beyond text: reply buttons, lists, photos, voice messages, and generative UI.",
     },
     hero: {
       title: "Bring your agent to WhatsApp",
-      lede: "Connect any agent to WhatsApp with AG-UI. It supports reply buttons, lists, approvals, photos, voice messages, generative UI, and more.",
+      lede: "Connect any agent to WhatsApp, and go beyond text: reply buttons, lists, photos, voice messages, and generative UI.",
     },
     booking: {
       heading: "Book a 25-minute WhatsApp demo",
@@ -203,35 +202,28 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         },
       ],
     },
-    features: [
-      {
-        title: "Reply buttons and lists",
-        body: "Your agent's choices appear as reply buttons, or as a list when there are more than three.",
-      },
-      {
-        title: "Approvals in the chat",
-        body: "When your agent needs a yes before it acts, it posts the choice as buttons and carries on with the customer's answer.",
-      },
-      {
-        title: "Photos, voice, and files",
-        body: "Customers can send photos, voice messages, and documents, and your agent can read them.",
-      },
-    ],
-    specifics: [
-      {
-        title: "The 24-hour window",
-        body: "A customer's message opens a 24-hour window for replies. Messages you start outside it need approved templates.",
-      },
-      {
-        title: "A business phone number",
-        body: "Customers write to your business phone number on WhatsApp, like any other contact.",
-      },
-      {
-        title: "Replies arrive whole",
-        body: "WhatsApp can't edit a sent message, so your agent's reply arrives complete, not word by word.",
-      },
-    ],
-    howItWorksNote: {
+    beyond: {
+      title: "Beyond text",
+      items: [
+        {
+          title: "Reply buttons",
+          body: "A choice takes one tap.",
+        },
+        {
+          title: "Lists",
+          body: "Up to ten options in one menu.",
+        },
+        {
+          title: "Photos, voice, and files",
+          body: "Customers send them, and your agent reads them.",
+        },
+        {
+          title: "Generative UI",
+          body: "Your agent's interface, as native buttons and lists.",
+        },
+      ],
+    },
+    note: {
       text: "Prefer to hold the WhatsApp credentials yourself? The WhatsApp adapter is available today.",
       links: [
         {
@@ -253,11 +245,11 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     meta: {
       title: "Bring your AI agent to SMS (early access) | CopilotKit",
       description:
-        "Connect any agent to SMS with AG-UI and reach any mobile phone, with no app to install. Book a demo.",
+        "Connect any agent to SMS and reach any mobile phone, with no app to install and no account to create.",
     },
     hero: {
       title: "Bring your agent to SMS",
-      lede: "Connect any agent to SMS with AG-UI. It reaches any mobile phone, with no app to install and no account to create.",
+      lede: "Connect any agent to SMS and reach any mobile phone, with no app to install and no account to create.",
     },
     booking: {
       heading: "Book a 25-minute SMS demo",
@@ -286,34 +278,27 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         },
       ],
     },
-    features: [
-      {
-        title: "Real work, by text",
-        body: "Your agent calls your own code. It can log a finished job, read the schedule, and move the next arrival.",
-      },
-      {
-        title: "Context in every reply",
-        body: "Each conversation keeps its history, so a two-word reply still lands in context.",
-      },
-      {
-        title: "Knows who is texting",
-        body: "Map each sender to a person in your system. The agent then answers with their jobs, their schedule, and their permissions.",
-      },
-    ],
-    specifics: [
-      {
-        title: "Any mobile phone",
-        body: "SMS reaches any mobile phone, from a new smartphone to a basic flip phone, with nothing to install.",
-      },
-      {
-        title: "No data connection needed",
-        body: "Texts travel over the cellular network rather than mobile data, so they get through where data is slow or unavailable.",
-      },
-      {
-        title: "Plain text only",
-        body: "SMS has no buttons or cards. The agent asks and confirms in words, so short, clear replies matter.",
-      },
-    ],
+    beyond: {
+      title: "Every phone, no app",
+      items: [
+        {
+          title: "Any mobile phone",
+          body: "From a new smartphone to a basic flip phone.",
+        },
+        {
+          title: "Nothing to install",
+          body: "No app, no account, no setup.",
+        },
+        {
+          title: "Works without data",
+          body: "Texts get through where mobile data doesn't.",
+        },
+        {
+          title: "Plain text",
+          body: "Your agent asks and confirms in words.",
+        },
+      ],
+    },
     closing: {
       title: "Every mobile phone can already text",
       body: "Book a demo and talk through what your agent should do over SMS.",
@@ -328,11 +313,11 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     meta: {
       title: "Bring your AI agent to RCS (early access) | CopilotKit",
       description:
-        "Connect any agent to RCS with AG-UI: rich cards, carousels, suggested replies, and generative UI. Book a demo.",
+        "Connect any agent to RCS and go beyond text: rich cards, carousels, suggested replies, and generative UI.",
     },
     hero: {
       title: "Bring your agent to RCS",
-      lede: "Connect any agent to RCS with AG-UI. It supports rich cards, carousels, suggested replies, typing indicators, images, generative UI, and more.",
+      lede: "Connect any agent to RCS, and go beyond text: rich cards, carousels, suggested replies, and generative UI.",
     },
     booking: {
       heading: "Book a 25-minute RCS demo",
@@ -364,34 +349,35 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
         },
       ],
     },
-    features: [
-      {
-        title: "Answers from your systems",
-        body: "Your agent calls your own code. It can search flights, hold a seat, and change a booking.",
-      },
-      {
-        title: "A yes before it acts",
-        body: "Your agent can pause for an approval, then carry on with the person's answer.",
-      },
-      {
-        title: "Generative UI, natively",
-        body: "Describe a message once. It appears as a rich card or suggested replies in RCS, and as native UI in every other channel.",
-      },
-    ],
-    specifics: [
-      {
-        title: "Rich cards and carousels",
-        body: "A business message can be a rich card with an image, text, and buttons. Several cards can sit side by side in a carousel.",
-      },
-      {
-        title: "Suggested replies",
-        body: "People can tap a suggested reply instead of typing, so a choice takes one tap.",
-      },
-      {
-        title: "Verified business senders",
-        body: "On Android, business messages come from a verified sender that shows the brand's name and logo.",
-      },
-    ],
+    beyond: {
+      title: "Beyond text",
+      items: [
+        {
+          title: "Rich cards",
+          body: "An image, text, and buttons in one message.",
+        },
+        {
+          title: "Carousels",
+          body: "Several cards, side by side.",
+        },
+        {
+          title: "Suggested replies",
+          body: "A choice takes one tap.",
+        },
+        {
+          title: "Typing indicators",
+          body: "People see when your agent is working.",
+        },
+        {
+          title: "Verified sender",
+          body: "Your brand's name and logo on every message.",
+        },
+        {
+          title: "Generative UI",
+          body: "Your agent's interface, as native cards and replies.",
+        },
+      ],
+    },
     closing: {
       title: "RCS was built for more than plain text",
       body: "Book a demo and talk through what your agent should do in RCS.",
@@ -407,19 +393,11 @@ export const SHARED_EARLY_ACCESS_COPY: {
   bookingNote: string; // one line under the booker's heading: who the call is with
   conversationTitle: string; // section heading over the phone preview
   conversationLede: string; // one line under it
-  featuresTitle: string;
   agents: {
     title: string; // "Backed by any agent", over the frameworks' marks
-    lede: string;
-    extrasLede: string; // one line over the small items
-    extras: { title: string; body: string }[]; // 4 small items: what else comes with CopilotKit
+    lede: string; // the one place the page names AG-UI
+    ledeLinks: TextLink[];
   };
-  howItWorks: {
-    title: string;
-    lede: string;
-    steps: { title: string; body: string }[];
-  }; // 4 steps: person in {channel} -> CopilotKit Intelligence -> the Channels SDK -> your agent
-  specificsTitle: string; // e.g. "Why {channel}"
   otherChannelsTitle: string;
 } = {
   eyebrow: EARLY_ACCESS_LABEL,
@@ -428,53 +406,12 @@ export const SHARED_EARLY_ACCESS_COPY: {
   bookingNote: "Talk through your use case with a CopilotKit engineer.",
   /* `{channel}` never follows "a" or "an": "an SMS" and "a WhatsApp" need different articles. */
   conversationTitle: "Meet your users where they are",
-  conversationLede: "With a unified interface for your agent.",
-  featuresTitle: "What CopilotKit brings to {channel}",
+  conversationLede:
+    "One agent across web, mobile, Slack, Teams, iMessage, WhatsApp, and more.",
   agents: {
     title: "Backed by any agent",
     lede: "Keep the agent you already built. CopilotKit connects to it over AG-UI, on any of these frameworks or your own.",
-    extrasLede: "The rest of CopilotKit comes with it.",
-    extras: [
-      {
-        title: "Generative UI",
-        body: "Your agent replies with real UI, not just text.",
-      },
-      {
-        title: "Observability",
-        body: "See how people use your agent, how reliable it is, and what it costs.",
-      },
-      {
-        title: "Evals",
-        body: "Evaluate your agent on real tasks.",
-      },
-      {
-        title: "Automatic learning",
-        body: "Your agent learns from real workflows and gets better over time.",
-      },
-    ],
+    ledeLinks: [{ text: "AG-UI", href: "/ag-ui" }],
   },
-  howItWorks: {
-    title: "How it works",
-    lede: "The Channels SDK brings your agent to messaging apps, for one experience across web, mobile, Slack, Teams, iMessage, WhatsApp, and more. Your agent, its tools, and your data stay in your infrastructure.",
-    steps: [
-      {
-        title: "The {channel} conversation",
-        body: "A person messages your agent the way they message anyone else.",
-      },
-      {
-        title: "CopilotKit Intelligence",
-        body: "Holds the {channel} connection and its credentials, and delivers each message to your process.",
-      },
-      {
-        title: "The Channels SDK",
-        body: "Runs in your process. It runs your agent, calls your tools, and sends the reply back.",
-      },
-      {
-        title: "Your agent",
-        body: "On any framework, or your own code. Its tools and business logic stay with you.",
-      },
-    ],
-  },
-  specificsTitle: "What makes {channel} different",
   otherChannelsTitle: "Other channels",
 };
