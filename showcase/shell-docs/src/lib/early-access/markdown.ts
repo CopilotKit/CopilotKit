@@ -1,4 +1,5 @@
 import { withBasePath } from "@/lib/base-path";
+import { AGENT_FRAMEWORKS } from "@/proto/data";
 import {
   EARLY_ACCESS_CHANNELS,
   earlyAccessChannel,
@@ -41,9 +42,6 @@ export function channelPageMarkdown(id: EarlyAccessChannelId): string {
   const shared = SHARED_EARLY_ACCESS_COPY;
   const name = copy.name;
   const channel = earlyAccessChannel(id);
-  const statusLink = copy.statusLink
-    ? ` [${copy.statusLink.label}](${withBasePath(copy.statusLink.href)}).`
-    : "";
   const lines = [
     `# ${copy.hero.title}`,
     "",
@@ -51,47 +49,38 @@ export function channelPageMarkdown(id: EarlyAccessChannelId): string {
     "",
     copy.hero.lede,
     "",
-    `**${shared.eyebrow}:** ${copy.status}${statusLink}`,
-    "",
     `## ${copy.booking.heading}`,
     "",
-    `${copy.booking.note} Pick a time on [this page](${withBasePath(earlyAccessHref(id))}), or book with the team on [copilotkit.ai](${channel?.fallbackUrl}).`,
+    `${shared.bookingNote} Pick a time on [this page](${withBasePath(earlyAccessHref(id))}), or book with the team on [copilotkit.ai](${channel?.fallbackUrl}).`,
     "",
     `## ${fill(shared.conversationTitle, name)}`,
+    "",
+    shared.conversationLede,
     "",
     copy.conversation.messages
       .map((message) => transcriptLine(message, copy.conversation.contact))
       .join("\n>\n"),
     "",
-    `## ${fill(shared.featuresTitle, name)}`,
+    `## ${copy.beyond.title}`,
     "",
-    ...copy.features.map((f) => `- **${f.title}.** ${f.body}`),
+    ...copy.beyond.items.map((item) => `- **${item.title}.** ${item.body}`),
     "",
-    `## ${fill(shared.howItWorks.title, name)}`,
+    linked(shared.more.text, shared.more.links),
     "",
-    fill(shared.howItWorks.lede, name),
+    ...(copy.note ? [linked(copy.note.text, copy.note.links), ""] : []),
+    `## ${shared.agents.title}`,
     "",
-    ...(copy.howItWorksNote ? [copy.howItWorksNote, ""] : []),
-    ...shared.howItWorks.steps.map(
-      (step, index) =>
-        `${index + 1}. **${fill(step.title, name)}.** ${fill(step.body, name)}`,
-    ),
+    linked(shared.agents.lede, shared.agents.ledeLinks),
     "",
-    `Read the [Channels overview](${withBasePath("/slack")}).`,
-    "",
-    `## ${fill(shared.specificsTitle, name)}`,
-    "",
-    ...copy.specifics.map(
-      (f) => `- **${f.title}.** ${linked(f.body, f.links)}`,
-    ),
+    AGENT_FRAMEWORKS.map(
+      (f) => `[${f.name}](${withBasePath(`/${f.id}`)})`,
+    ).join(", "),
     "",
     `## ${copy.closing.title}`,
     "",
     copy.closing.body,
     "",
     `## ${shared.otherChannelsTitle}`,
-    "",
-    shared.gaChannelsNote,
     "",
     ...EARLY_ACCESS_CHANNELS.filter((c) => c.id !== id).map(
       (c) =>
@@ -148,12 +137,9 @@ export function channelPageSearchText(id: EarlyAccessChannelId): {
     description: copy.meta.description,
     contents: [
       copy.hero.lede,
-      copy.status,
       copy.booking.heading,
-      copy.booking.note,
-      ...copy.features.map((f) => `${f.title}. ${f.body}`),
-      ...(copy.howItWorksNote ? [copy.howItWorksNote] : []),
-      ...copy.specifics.map((f) => `${f.title}. ${f.body}`),
+      ...copy.beyond.items.map((item) => `${item.title}. ${item.body}`),
+      ...(copy.note ? [copy.note.text] : []),
       copy.closing.title,
       copy.closing.body,
     ],
