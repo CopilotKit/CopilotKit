@@ -1,0 +1,35 @@
+<Steps>
+  <Step>
+    ### Keep the task filter in the app
+
+    Start with the runtime from the [React Native quickstart](/quickstart).
+    Keep its `default` agent and the same runtime URL. The `BuiltInAgent` in
+    that quickstart makes the app's tool definitions available to the model
+    on each run. Register `filter_tasks` with `useFrontendTool` in
+    `TaskScreen` below, not in the server's `tools` list. A server tool
+    with the same name would take precedence.
+
+  </Step>
+  <Step>
+    ### Tell the agent when to filter tasks
+
+    In the quickstart's `server.ts`, replace the `default` agent
+    configuration with this entry. Keep the rest of the server as it is.
+
+    ```ts title="server.ts"
+    default: new BuiltInAgent({
+      model: "openai:gpt-6-luna",
+      prompt: `You help the user manage the tasks shown in their app.
+    When they ask to filter the task list, call the frontend filter_tasks tool.
+    Set status to "all" for all tasks, "open" for unfinished tasks, or "done"
+    for completed tasks. Confirm the change after the app reports it applied.`,
+    }),
+    ```
+
+    Restart the runtime after changing the prompt. With the app below open,
+    ask, "Show only open tasks." The agent should call `filter_tasks` with
+    `status: "open"`. The list only shows open tasks after the app handles
+    the call.
+
+  </Step>
+</Steps>
