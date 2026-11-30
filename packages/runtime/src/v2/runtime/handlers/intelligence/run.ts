@@ -23,6 +23,7 @@ import { getPlatformErrorStatus } from "../shared/intelligence-utils";
 import { startThreadLockHeartbeat } from "../../intelligence-platform/thread-lock-heartbeat";
 import { normalizeAnalyticsContext } from "../../intelligence-platform/analytics-context";
 import type { ThreadSummary } from "../../intelligence-platform";
+import { fillFromStoredThread, wantsThreadHistoryFill } from "./thread-history";
 
 /**
  * Builds browser-facing realtime connection metadata owned by the runtime.
@@ -288,7 +289,7 @@ export async function handleIntelligenceRun({
     );
   }
 
-  const canonicalInput: RunAgentInput = {
+  let canonicalInput: RunAgentInput = {
     ...input,
     threadId: canonicalThreadId,
     runId: canonicalRunId,
@@ -297,12 +298,35 @@ export async function handleIntelligenceRun({
   let persistedInputMessages: Message[] | undefined;
   if (Array.isArray(input.messages)) {
     try {
-      const historicMessageIds = new Set(
-        await runtime.intelligence.ɵgetThreadMessageIds({
+      let historicMessageIds: Set<string>;
+      if (wantsThreadHistoryFill(input)) {
+        // The client may have sent only the newest part of the conversation.
+        // One read gives both the stored ids and the history it lacks.
+        const stored = await runtime.intelligence.getThreadMessages({
           threadId: canonicalThreadId,
           userId,
-        }),
-      );
+        });
+        historicMessageIds = new Set(
+          stored.messages.map((message) => message.id),
+        );
+        const messages = await fillFromStoredThread(
+          stored.messages,
+          input.messages,
+          runtime.intelligence,
+        );
+        if (messages !== input.messages) {
+          // The agent builds its run input from its own messages.
+          agent.setMessages(messages);
+          canonicalInput = { ...canonicalInput, messages };
+        }
+      } else {
+        historicMessageIds = new Set(
+          await runtime.intelligence.ɵgetThreadMessageIds({
+            threadId: canonicalThreadId,
+            userId,
+          }),
+        );
+      }
       persistedInputMessages = input.messages.filter(
         (message) => !historicMessageIds.has(message.id),
       );
