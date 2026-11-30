@@ -187,7 +187,7 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     },
     closing: {
       title: "Messages is already on every iPhone, iPad, and Mac",
-      body: "Book a demo and talk through what your agent should do in iMessage.",
+      body: "Join the waitlist, or book a call to skip it.",
     },
   },
 
@@ -272,7 +272,7 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     },
     closing: {
       title: "Your agent can answer on WhatsApp today",
-      body: "Book a demo and talk through what your agent should do on WhatsApp.",
+      body: "Join the waitlist, or book a call to skip it.",
     },
   },
 
@@ -343,7 +343,7 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     },
     closing: {
       title: "Every mobile phone can already text",
-      body: "Book a demo and talk through what your agent should do over SMS.",
+      body: "Join the waitlist, or book a call to skip it.",
     },
   },
 
@@ -428,7 +428,7 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
     },
     closing: {
       title: "RCS was built for more than plain text",
-      body: "Book a demo and talk through what your agent should do in RCS.",
+      body: "Join the waitlist, or book a call to skip it.",
     },
   },
 };
@@ -436,9 +436,9 @@ export const EARLY_ACCESS_CHANNEL_COPY: Record<
 /** Copy shared by all four pages. `{channel}` is replaced with the channel name. */
 export const SHARED_EARLY_ACCESS_COPY: {
   eyebrow: string; // "Early access"
-  primaryCta: string; // "Get early access"
+  primaryCta: string; // "Get early access": joins the channel's wait list, behind sign-in
   secondaryCta: string; // link to the Channels overview
-  bookingNote: string; // one line under the booker's heading: who the call is with
+  bookingNote: string; // one line under the booker's heading: a call skips the wait list
   conversationTitle: string; // section heading over the phone preview
   conversationLede: string; // one line under it
   more: { text: string; links: TextLink[] }; // the line that ends the list: everything else, as links only
@@ -452,7 +452,8 @@ export const SHARED_EARLY_ACCESS_COPY: {
   eyebrow: EARLY_ACCESS_LABEL,
   primaryCta: "Get early access",
   secondaryCta: "Explore the Channels SDK",
-  bookingNote: "Talk through your use case with a CopilotKit engineer.",
+  bookingNote:
+    "Skip the waitlist: talk through your use case with a CopilotKit engineer.",
   /* `{channel}` never follows "a" or "an": "an SMS" and "a WhatsApp" need different articles. */
   conversationTitle: "Meet your users where they are",
   conversationLede:
