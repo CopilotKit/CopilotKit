@@ -2,13 +2,19 @@ import { useId } from "react";
 import type { ReactNode } from "react";
 import {
   ArrowLeft,
+  AudioLines,
   BadgeCheck,
   BatteryFull,
   ChevronLeft,
+  ChevronRight,
+  CirclePlus,
+  EllipsisVertical,
+  Image as ImageIcon,
+  List,
   Mic,
-  Phone,
   Plus,
   Signal,
+  Smile,
   Video,
   Wifi,
 } from "lucide-react";
@@ -18,7 +24,11 @@ import type { ConversationMessage } from "@/lib/early-access/copy";
 
 // A phone-style transcript in each channel's own look: iMessage's blue
 // bubbles, SMS's green ones, WhatsApp's bubbles with reply buttons, and an
-// RCS rich card with suggested replies. Plain HTML and CSS: the transcript is
+// RCS rich card with suggested replies. Each look is drawn from the
+// platform's own screenshots, not from memory: Apple's support and newsroom
+// images of Messages (iOS 26), Meta's Cloud API docs (WhatsApp's current iOS
+// design), and Google's RCS Business Messaging docs (Google Messages).
+// Change one only against a reference image. Plain HTML and CSS: the transcript is
 // real text in the DOM, read in order, with who said what; the phone's chrome
 // (status bar, header, composer, timestamps) is hidden from screen readers.
 // The channels' colors are deepened where needed so every bubble's text
@@ -40,17 +50,25 @@ interface Theme {
   composerLabel: string;
   /** Small times inside each bubble, as WhatsApp shows them. */
   stamps: string | null;
+  /** The tail at a bubble's bottom corner, on the sender's side, and its fill. */
+  tail?: { shape: "apple" | "whatsapp"; incoming: string; outgoing: string };
 }
 
 const APPLE_INCOMING =
-  "rounded-[1.15rem] bg-[#e9e9eb] text-black dark:bg-[#262628] dark:text-white";
+  "relative rounded-[1.15rem] bg-[#e9e9eb] text-black dark:bg-[#262628] dark:text-white";
+const APPLE_INCOMING_TAIL = "fill-[#e9e9eb] dark:fill-[#262628]";
 
 const THEMES: Record<EarlyAccessChannelId, Theme> = {
   imessage: {
     screen: "bg-white dark:bg-black",
     threadLabel: "iMessage",
     incoming: APPLE_INCOMING,
-    outgoing: "rounded-[1.15rem] bg-[#0068e0] text-white",
+    outgoing: "relative rounded-[1.15rem] bg-[#0068e0] text-white",
+    tail: {
+      shape: "apple",
+      incoming: APPLE_INCOMING_TAIL,
+      outgoing: "fill-[#0068e0]",
+    },
     choices: "chips",
     chip: "rounded-full border border-[#0068e0]/35 px-3 py-1 text-[#0068e0] dark:border-[#4d9fff]/45 dark:text-[#4d9fff]",
     card: "bubble",
@@ -63,9 +81,14 @@ const THEMES: Record<EarlyAccessChannelId, Theme> = {
   },
   sms: {
     screen: "bg-white dark:bg-black",
-    threadLabel: "Text Message",
+    threadLabel: "Text Message • SMS",
     incoming: APPLE_INCOMING,
-    outgoing: "rounded-[1.15rem] bg-[#1d7f39] text-white",
+    outgoing: "relative rounded-[1.15rem] bg-[#1d7f39] text-white",
+    tail: {
+      shape: "apple",
+      incoming: APPLE_INCOMING_TAIL,
+      outgoing: "fill-[#1d7f39]",
+    },
     choices: "numbered",
     chip: "",
     card: "text",
@@ -73,21 +96,29 @@ const THEMES: Record<EarlyAccessChannelId, Theme> = {
     cardAction: "",
     composer:
       "border-[#d1d1d6] text-[#6e6e73] dark:border-[#3a3a3c] dark:text-[#8e8e93]",
-    composerLabel: "Text Message",
+    composerLabel: "Text Message • SMS",
     stamps: null,
   },
   whatsapp: {
-    screen: "bg-[#efeae2] dark:bg-[#0b141a]",
+    screen: "bg-[#f4f1ec] dark:bg-[#0b141a]",
+    // One large radius; the corner beside the tail is tighter.
     incoming:
-      "rounded-lg rounded-tl-none bg-white text-[#111b21] shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-[#202c33] dark:text-[#e9edef]",
+      "relative rounded-[1.05rem] rounded-bl-[0.3rem] bg-white text-[#111b21] shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-[#202c33] dark:text-[#e9edef]",
     outgoing:
-      "rounded-lg rounded-tr-none bg-[#d9fdd3] text-[#111b21] shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-[#005c4b] dark:text-[#e9edef]",
+      "relative rounded-[1.05rem] rounded-br-[0.3rem] bg-[#d9fdd3] text-[#111b21] shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-[#005c4b] dark:text-[#e9edef]",
+    tail: {
+      shape: "whatsapp",
+      incoming: "fill-white dark:fill-[#202c33]",
+      outgoing: "fill-[#d9fdd3] dark:fill-[#005c4b]",
+    },
     choices: "buttons",
-    chip: "rounded-lg bg-white py-2 text-center font-medium text-[#008069] shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-[#202c33] dark:text-[#00a884]",
+    // A button row inside the bubble. The green is WhatsApp's own on Android
+    // (#198755), which clears 4.5:1 on white; iOS draws it lighter.
+    chip: "flex items-center justify-center gap-1.5 border-t border-black/15 py-2 text-[#198755] dark:border-white/10 dark:text-[#21c063]",
     card: "bubble",
     cardSurface:
-      "rounded-lg rounded-tl-none bg-white text-[#111b21] dark:bg-[#202c33] dark:text-[#e9edef]",
-    cardAction: "text-[#008069] dark:text-[#00a884]",
+      "rounded-[1.05rem] rounded-bl-[0.3rem] bg-white text-[#111b21] shadow-[0_1px_0.5px_rgb(11_20_26/0.13)] dark:bg-[#202c33] dark:text-[#e9edef]",
+    cardAction: "text-[#198755] dark:text-[#21c063]",
     composer:
       "border-transparent bg-white text-[#667781] dark:bg-[#202c33] dark:text-[#8696a0]",
     composerLabel: "Message",
@@ -95,25 +126,167 @@ const THEMES: Record<EarlyAccessChannelId, Theme> = {
   },
   rcs: {
     screen: "bg-white dark:bg-[#131314]",
+    // Google Messages: pill bubbles in a blue-grey, no tails.
     incoming:
-      "rounded-[1.25rem] rounded-bl-md bg-[#e9eef6] text-[#1f1f1f] dark:bg-[#2d2f31] dark:text-[#e3e3e3]",
+      "rounded-[1.25rem] bg-[#f0f4f9] text-[#1f1f1f] dark:bg-[#2d2f31] dark:text-[#e3e3e3]",
     outgoing:
-      "rounded-[1.25rem] rounded-br-md bg-[#0b57d0] text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]",
+      "rounded-[1.25rem] bg-[#0b57d0] text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]",
     choices: "chips",
-    chip: "rounded-full border border-[#747775] px-3 py-1.5 font-medium text-[#0b57d0] dark:border-[#8e918f] dark:text-[#a8c7fa]",
+    // Suggestion chips: a light outline and grey text, never blue.
+    chip: "flex items-center gap-1.5 rounded-full border border-[#c4c7c5] px-3 py-1.5 text-[#444746] dark:border-[#444746] dark:text-[#c4c7c5]",
     card: "rich",
+    // A rich card: filled, with no outline; its actions are white rows in it.
     cardSurface:
-      "rounded-2xl border border-[#c4c7c5] bg-white text-[#1f1f1f] dark:border-[#444746] dark:bg-[#1e1f20] dark:text-[#e3e3e3]",
-    cardAction: "text-[#0b57d0] dark:text-[#a8c7fa]",
+      "rounded-[1.25rem] bg-[#f0f4f9] text-[#1f1f1f] dark:bg-[#2d2f31] dark:text-[#e3e3e3]",
+    cardAction: "bg-white dark:bg-[#131314]",
     composer:
-      "border-transparent bg-[#e9eef6] text-[#444746] dark:bg-[#2d2f31] dark:text-[#c4c7c5]",
+      "border-transparent bg-[#f0f4f9] text-[#444746] dark:bg-[#2d2f31] dark:text-[#c4c7c5]",
     composerLabel: "RCS message",
     stamps: null,
   },
 };
 
+/** A channel's colors and shapes, for the feature pictures (./feature-visual). */
+export type ChannelLook = Pick<
+  Theme,
+  | "screen"
+  | "incoming"
+  | "outgoing"
+  | "chip"
+  | "cardSurface"
+  | "cardAction"
+  | "stamps"
+  | "tail"
+>;
+
+export function channelLook(channel: EarlyAccessChannelId): ChannelLook {
+  return THEMES[channel];
+}
+
 /** The times the transcript shows: a minute apart from 9:41. */
-const stamp = (index: number) => `9:${String(41 + index).padStart(2, "0")}`;
+const stamp = (index: number) => `9:${String(41 + index).padStart(2, "0")} AM`;
+
+/**
+ * The tail at the bottom corner of a bubble, on the sender's side: Messages'
+ * hook, which runs into the bubble's round corner, or WhatsApp's small wedge.
+ */
+export function BubbleTail({
+  shape = "whatsapp",
+  mine,
+  className,
+}: {
+  shape?: "apple" | "whatsapp";
+  mine?: boolean;
+  className: string;
+}) {
+  if (shape === "apple") {
+    return (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 20 14"
+        className={cn(
+          "absolute bottom-0 h-3.5 w-5",
+          mine ? "-right-[6px] -scale-x-100" : "-left-[6px]",
+          className,
+        )}
+      >
+        <path d="M6 1c0 6.5-2 10.5-6 13 6 .6 13-1 18-3.5V1z" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 8 10"
+      className={cn(
+        "absolute bottom-0 h-2.5 w-2",
+        mine ? "-right-[5px] -scale-x-100" : "-left-[5px]",
+        className,
+      )}
+    >
+      <path d="M8 0c0 5.5-3 9-8 10h8z" />
+    </svg>
+  );
+}
+
+/** WhatsApp's reply arrow, the outline that leads each reply button. */
+function ReplyArrow() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinejoin="round"
+      className="size-4 shrink-0"
+    >
+      <path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z" />
+    </svg>
+  );
+}
+
+/**
+ * A WhatsApp interactive message: one bubble holding an optional image
+ * header, the text with its time, then a hairline and a row per button.
+ * The buttons are part of the bubble, not rows under it.
+ */
+export function WhatsAppInteractive({
+  look,
+  header,
+  time,
+  buttons,
+  buttonKind = "reply",
+  label = "Reply buttons",
+  className,
+  children,
+}: {
+  look: ChannelLook;
+  /** The message's image header, inset in the bubble. */
+  header?: ReactNode;
+  time: string;
+  buttons: string[];
+  /** A reply button leads with the reply arrow; a list button with the list glyph. */
+  buttonKind?: "reply" | "list";
+  label?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn("relative w-[80%] self-start", className)}>
+      <div className={cn("overflow-hidden", look.cardSurface)}>
+        {header ? (
+          <div className="m-1 overflow-hidden rounded-[0.8rem]">{header}</div>
+        ) : null}
+        <div className="px-3 py-[0.4375rem] break-words">
+          {children}
+          <span
+            aria-hidden="true"
+            className={cn(
+              "float-right ms-2 mt-1.5 translate-y-1 text-[0.6875rem] leading-none",
+              look.stamps,
+            )}
+          >
+            {time}
+          </span>
+        </div>
+        <ul aria-label={label} className="clear-both flex flex-col">
+          {buttons.map((button) => (
+            <li key={button} className={look.chip}>
+              {buttonKind === "list" ? (
+                <List aria-hidden="true" className="size-4 shrink-0" />
+              ) : (
+                <ReplyArrow />
+              )}
+              {button}
+            </li>
+          ))}
+        </ul>
+      </div>
+      {look.tail ? <BubbleTail className={look.tail.incoming} /> : null}
+    </div>
+  );
+}
 
 export function ConversationPreview({
   channel,
@@ -157,9 +330,9 @@ export function ConversationPreview({
               aria-hidden="true"
               className="mb-2 text-center text-[0.6875rem] leading-tight text-[#6e6e73] dark:text-[#8e8e93]"
             >
-              <span className="font-semibold">{theme.threadLabel}</span>
+              {theme.threadLabel}
               <br />
-              Today 9:41 AM
+              <span className="font-semibold">Today</span> 9:41 AM
             </li>
           ) : null}
           {messages.map((message, index) => (
@@ -171,12 +344,101 @@ export function ConversationPreview({
               time={stamp(index)}
               // Messages from the same side sit close; a new speaker gets room.
               spaced={index > 0 && messages[index - 1].from !== message.from}
+              tailed={messages[index + 1]?.from !== message.from}
             />
           ))}
         </ol>
-        <Composer theme={theme} />
+        <Composer channel={channel} theme={theme} />
       </div>
     </figure>
+  );
+}
+
+/** A button row in an RCS rich card: a label, or a labelled action. */
+export type RcsCardAction =
+  | string
+  | { label: string; icon?: ReactNode; detail?: string };
+
+/**
+ * An RCS rich card as Google Messages draws it: a filled card with no
+ * outline, its media edge to edge at the top, a title and a grey line, then
+ * its replies and actions as white rows inside the card.
+ */
+export function RcsCard({
+  look,
+  media,
+  title,
+  body,
+  actions = [],
+  className,
+}: {
+  look: ChannelLook;
+  /** The card's image, edge to edge under its top corners. */
+  media?: ReactNode;
+  title?: string;
+  body?: string;
+  actions?: RcsCardAction[];
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex flex-col overflow-hidden",
+        look.cardSurface,
+        className,
+      )}
+    >
+      {media}
+      {title || body ? (
+        <div className="flex flex-col gap-0.5 px-3.5 py-3">
+          {title ? <p className="font-medium">{title}</p> : null}
+          {body ? (
+            <p className="text-[#444746] dark:text-[#c4c7c5]">{body}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {actions.length ? (
+        // One group with large outer corners; a thin gap of the card's own
+        // color parts the rows, not a line.
+        <ul
+          aria-label="Card actions"
+          className={cn(
+            "mx-3 mb-3 flex flex-col gap-0.5 overflow-hidden rounded-[1.1rem]",
+            !title && !body && "mt-3",
+          )}
+        >
+          {actions.map((action) => {
+            const row = typeof action === "string" ? { label: action } : action;
+            return (
+              <li
+                key={row.label}
+                className={cn(
+                  "flex min-h-10 items-center gap-2.5 rounded-[4px] px-3.5 py-2",
+                  look.cardAction,
+                )}
+              >
+                {row.icon ? (
+                  <span
+                    aria-hidden="true"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#f0f4f9] text-[#444746] dark:bg-[#2d2f31] dark:text-[#c4c7c5]"
+                  >
+                    {row.icon}
+                  </span>
+                ) : null}
+                <span className="flex min-w-0 flex-col leading-tight">
+                  {row.label}
+                  {row.detail ? (
+                    <span className="truncate text-xs text-[#444746] dark:text-[#c4c7c5]">
+                      {row.detail}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 
@@ -186,12 +448,15 @@ function Message({
   contact,
   time,
   spaced,
+  tailed,
 }: {
   message: ConversationMessage;
   theme: Theme;
   contact: string;
   time: string;
   spaced: boolean;
+  /** The last bubble of a run from one sender carries the tail. */
+  tailed: boolean;
 }) {
   const mine = message.from === "person";
   const speaker = <span className="sr-only">{mine ? "You" : contact}: </span>;
@@ -217,6 +482,13 @@ function Message({
           {time}
         </span>
       ) : null}
+      {theme.tail && tailed ? (
+        <BubbleTail
+          shape={theme.tail.shape}
+          mine={mine}
+          className={mine ? theme.tail.outgoing : theme.tail.incoming}
+        />
+      ) : null}
     </div>
   );
 
@@ -240,22 +512,18 @@ function Message({
           </>,
         )
       ) : theme.choices === "buttons" ? (
-        // Reply buttons hang under the message, as wide as it.
-        <div className="flex w-[80%] flex-col gap-1 self-start">
-          {bubble(message.text, "w-full max-w-full")}
-          <ul aria-label="Reply buttons" className="flex flex-col gap-1">
-            {message.choices.map((choice) => (
-              <li key={choice} className={theme.chip}>
-                {choice}
-              </li>
-            ))}
-          </ul>
-        </div>
+        // Reply buttons are rows inside the message's own bubble.
+        <WhatsAppInteractive look={theme} time={time} buttons={message.choices}>
+          {message.text}
+        </WhatsAppInteractive>
       ) : (
-        // Suggested replies run across the screen under the message.
+        // Suggested replies run under the message, from the screen's far edge.
         <div className="flex flex-col gap-2">
           {bubble(message.text)}
-          <ul aria-label="Suggested replies" className="flex flex-wrap gap-1.5">
+          <ul
+            aria-label="Suggested replies"
+            className="flex flex-wrap justify-end gap-1.5"
+          >
             {message.choices.map((choice) => (
               <li key={choice} className={theme.chip}>
                 {choice}
@@ -279,48 +547,29 @@ function Message({
         ) : null}
       </>,
     );
-  } else {
+  } else if (theme.card === "rich") {
     body = (
-      <div
-        className={cn(
-          "w-[80%] self-start overflow-hidden",
-          theme.cardSurface,
-          theme.card === "bubble" && "px-3 pt-2",
-        )}
-      >
-        <div className={cn(theme.card === "rich" && "px-3.5 pt-3 pb-2.5")}>
-          <p className="font-semibold">{message.title}</p>
-          <p
-            className={cn(
-              "mt-0.5",
-              theme.card === "rich" && "text-[#444746] dark:text-[#c4c7c5]",
-            )}
-          >
-            {message.body}
-          </p>
-        </div>
+      <RcsCard
+        look={theme}
+        title={message.title}
+        body={message.body}
+        actions={message.actions}
+      />
+    );
+  } else {
+    // A card on a channel with no card of its own: a bubble with its actions.
+    body = bubble(
+      <>
+        <span className="font-semibold">{message.title}</span>
+        <br />
+        {message.body}
         {message.actions.length ? (
-          <ul
-            aria-label="Card actions"
-            className={cn(
-              "flex flex-col",
-              theme.card === "bubble" && "mt-2 -mx-3",
-            )}
-          >
-            {message.actions.map((action) => (
-              <li
-                key={action}
-                className={cn(
-                  "border-t border-black/10 py-2 text-center font-medium dark:border-white/10",
-                  theme.cardAction,
-                )}
-              >
-                {action}
-              </li>
-            ))}
-          </ul>
+          <>
+            <br />
+            {message.actions.join(" · ")}
+          </>
         ) : null}
-      </div>
+      </>,
     );
   }
 
@@ -337,10 +586,8 @@ function StatusBar({ channel }: { channel: EarlyAccessChannelId }) {
     <div
       aria-hidden="true"
       className={cn(
-        "flex h-9 shrink-0 items-center justify-between px-6 pt-1 text-[0.75rem] font-semibold",
-        channel === "whatsapp"
-          ? "bg-[#008069] text-white dark:bg-[#202c33] dark:text-[#e9edef]"
-          : "text-black dark:text-white",
+        "flex h-9 shrink-0 items-center justify-between px-6 pt-1 text-[0.75rem] font-semibold text-black dark:text-white",
+        channel === "rcs" && "bg-[#f0f4f9] dark:bg-[#1e1f20]",
       )}
     >
       <span>9:41</span>
@@ -380,57 +627,124 @@ function Header({
   contact: string;
 }) {
   if (channel === "whatsapp") {
+    // The current iOS chat header: light, over the chat's own background.
+    const pill =
+      "flex h-8 items-center justify-center rounded-full bg-white text-[#111b21] shadow-[0_1px_2px_rgb(11_20_26/0.1)] dark:bg-[#202c33] dark:text-[#e9edef]";
     return (
       <div
         aria-hidden="true"
-        className="flex h-12 shrink-0 items-center gap-2 bg-[#008069] px-2 text-white dark:bg-[#202c33] dark:text-[#e9edef]"
+        className="flex h-12 shrink-0 items-center gap-2 px-3 text-[#111b21] dark:text-[#e9edef]"
       >
-        <ArrowLeft className="size-5" />
+        <span className={cn(pill, "w-8")}>
+          <ChevronLeft className="size-5" />
+        </span>
         <Avatar
           contact={contact}
           className="size-8 bg-[#dfe5e7] text-sm text-[#54656f]"
         />
         <span className="min-w-0 flex-1 truncate font-semibold">{contact}</span>
-        <Video className="size-[1.125rem]" />
-        <Phone className="ms-3 me-1 size-4" />
-      </div>
-    );
-  }
-  if (channel === "rcs") {
-    return (
-      <div
-        aria-hidden="true"
-        className="flex h-12 shrink-0 items-center gap-2.5 border-b border-[#e3e3e3] px-3 text-[#1f1f1f] dark:border-[#2d2f31] dark:text-[#e3e3e3]"
-      >
-        <ArrowLeft className="size-5" />
-        <Avatar
-          contact={contact}
-          className="size-8 bg-[#0b57d0] text-sm text-white dark:bg-[#a8c7fa] dark:text-[#062e6f]"
-        />
-        <span className="flex min-w-0 flex-1 items-center gap-1 font-semibold">
-          <span className="truncate">{contact}</span>
-          <BadgeCheck className="size-4 shrink-0 text-[#0b57d0] dark:text-[#a8c7fa]" />
+        <span className={cn(pill, "w-11")}>
+          <Video className="size-[1.125rem]" />
         </span>
       </div>
     );
   }
-  // iMessage and SMS share Messages' centered header.
+  if (channel === "rcs") {
+    // Google Messages: a blue-grey band with the brand's logo (a rounded
+    // square), its name, and the filled verified seal; the conversation is a
+    // white sheet with round top corners under it.
+    return (
+      <div
+        aria-hidden="true"
+        className="shrink-0 bg-[#f0f4f9] dark:bg-[#1e1f20]"
+      >
+        <div className="flex h-12 items-center gap-2.5 px-3 text-[#1f1f1f] dark:text-[#e3e3e3]">
+          <ArrowLeft className="size-5" />
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-[0.6rem] bg-white text-sm font-semibold text-[#0b57d0] dark:bg-[#131314] dark:text-[#a8c7fa]">
+            {contact.trim().charAt(0).toUpperCase()}
+          </span>
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="truncate">{contact}</span>
+            <VerifiedSeal className="size-4" />
+          </span>
+          <EllipsisVertical className="size-5" />
+        </div>
+        <div className="h-4 rounded-t-[1.25rem] bg-white dark:bg-[#131314]" />
+      </div>
+    );
+  }
+  // iMessage and SMS share Messages' header (iOS 26): round buttons at the
+  // corners, the contact's picture in the middle, and the name in a pill.
+  const round =
+    "absolute top-1 flex size-8 items-center justify-center rounded-full bg-white text-black shadow-[0_1px_4px_rgb(0_0_0/0.14)] ring-1 ring-black/5 dark:bg-[#1c1c1e] dark:text-white dark:ring-white/10";
   return (
     <div
       aria-hidden="true"
-      className="relative flex shrink-0 flex-col items-center gap-1 border-b border-black/10 bg-[#f6f6f6]/90 pt-1 pb-2 text-black dark:border-white/10 dark:bg-[#1c1c1e] dark:text-white"
+      className="relative flex shrink-0 flex-col items-center pt-1 pb-2 text-black dark:text-white"
     >
-      <ChevronLeft className="absolute top-3 left-2 size-6 text-[#0068e0] dark:text-[#4d9fff]" />
+      <span className={cn(round, "left-3")}>
+        <ChevronLeft className="size-5" />
+      </span>
+      {channel === "imessage" ? (
+        <span className={cn(round, "right-3")}>
+          <Video className="size-4" />
+        </span>
+      ) : null}
       <Avatar
         contact={contact}
         className="size-10 bg-[#a4a4ab] text-base text-white dark:bg-[#5b5b60]"
       />
-      <span className="text-[0.6875rem] leading-none">{contact}</span>
+      <span className="-mt-1.5 flex items-center gap-0.5 rounded-full bg-white px-2 py-0.5 text-[0.6875rem] leading-none font-semibold shadow-[0_1px_4px_rgb(0_0_0/0.14)] ring-1 ring-black/5 dark:bg-[#1c1c1e] dark:ring-white/10">
+        {contact}
+        <ChevronRight className="size-2.5 opacity-50" />
+      </span>
     </div>
   );
 }
 
-function Composer({ theme }: { theme: Theme }) {
+/** Google Messages' verified badge: a filled seal with a white check. */
+export function VerifiedSeal({ className }: { className?: string }) {
+  return (
+    <BadgeCheck
+      className={cn(
+        "shrink-0 fill-[#0b57d0] stroke-white dark:fill-[#a8c7fa] dark:stroke-[#062e6f]",
+        className,
+      )}
+    />
+  );
+}
+
+function Composer({
+  channel,
+  theme,
+}: {
+  channel: EarlyAccessChannelId;
+  theme: Theme;
+}) {
+  if (channel === "rcs") {
+    // Google Messages: one blue-grey field, and a round microphone button.
+    return (
+      <div
+        aria-hidden="true"
+        className="flex shrink-0 items-center gap-2 px-3 pt-1 pb-5"
+      >
+        <span
+          className={cn(
+            "flex h-10 flex-1 items-center gap-2 rounded-full border px-3 text-[0.8125rem]",
+            theme.composer,
+          )}
+        >
+          <CirclePlus className="size-[1.125rem]" />
+          <span className="flex-1">{theme.composerLabel}</span>
+          <Smile className="size-[1.125rem]" />
+          <ImageIcon className="size-[1.125rem]" />
+        </span>
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#c4eed0] text-[#0f5223] dark:bg-[#0f5223] dark:text-[#c4eed0]">
+          <AudioLines className="size-[1.125rem]" />
+        </span>
+      </div>
+    );
+  }
   return (
     <div
       aria-hidden="true"
