@@ -41,7 +41,7 @@ import {
   VOICE_SYSTEM_PROMPT,
 } from "./prompts";
 import { reasoningChainTools } from "./reasoning";
-import { scheduleMeetingTool } from "./scheduling";
+import { meetingChoice, scheduleMeetingTool } from "./scheduling";
 import { showcaseTools } from "./tools";
 import type { ShowcaseState } from "./tools";
 
@@ -219,13 +219,15 @@ export class A2uiRecovery extends DeclarativeGenUi {}
 // @region[backend-interrupt-tool]
 /**
  * gen-ui-interrupt and interrupt-headless: `schedule_meeting` pauses for the
- * user's pick (AI SDK `toolApproval`, an AG-UI interrupt). The pages resume
- * with the picked slot, which approves the call, and the tool reads it from
- * the run (see ./scheduling.ts).
+ * user's pick (AI SDK `toolApproval`, an AG-UI interrupt). Its approval
+ * carries the picked slot (`approvalValues`): the pages approve with it, or
+ * deny the call from Cancel, and the tool reads it from the run (see
+ * ./scheduling.ts).
  */
 export class Interrupt extends ShowcaseAgentBase {
   protected readonly prompt = INTERRUPT_SYSTEM_PROMPT;
   protected readonly approvalRequired = ["schedule_meeting"];
+  approvalValues = { schedule_meeting: meetingChoice };
 
   protected tools(run: Run): ToolSet {
     return { schedule_meeting: scheduleMeetingTool(run) };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CANCELLED_REASON, scheduleMeetingTool } from "./scheduling";
+import { meetingChoice, scheduleMeetingTool } from "./scheduling";
 import type { MeetingChoice } from "./scheduling";
 import { toolOptions } from "./test-support/mock-model";
 
@@ -8,36 +8,38 @@ const SLOT = {
   chosen_label: "Thu 10:00 AM",
 };
 
-/** The tool's `execute`, on a run whose resume answered `call-1` with `answer`. */
-function executeAnswered(answer?: MeetingChoice) {
-  const answers = new Map<string, MeetingChoice>();
-  if (answer) answers.set("call-1", answer);
+/** The tool's `execute`, on a run that approved `call-1` with `value`. */
+function executeApproved(value: MeetingChoice) {
   const run = {
-    resumePayload: <T>(toolCallId: string) =>
-      answers.get(toolCallId) as T | undefined,
+    approvalValue: <T>(toolCallId: string) =>
+      (toolCallId === "call-1" ? value : undefined) as T | undefined,
   };
   const execute = scheduleMeetingTool(run).execute!;
   return (topic: string) => execute({ topic }, toolOptions("call-1"));
 }
 
 describe("scheduleMeetingTool", () => {
-  it("reports the slot the picker chose", async () => {
-    await expect(executeAnswered(SLOT)("Sales intro")).resolves.toBe(
+  it("reports the slot the picker approved", async () => {
+    await expect(executeApproved(SLOT)("Sales intro")).resolves.toBe(
       "Meeting scheduled for Thu 10:00 AM: Sales intro",
     );
   });
 
-  it("says a cancelled booking was cancelled", async () => {
-    const result = await executeAnswered({ cancelled: true })("Sales intro");
-    expect(result).toContain(CANCELLED_REASON);
-    expect(CANCELLED_REASON).toContain("cancelled");
+  it("names the slot by its time when it has no label", async () => {
+    await expect(
+      executeApproved({ chosen_time: SLOT.chosen_time })("Sales intro"),
+    ).resolves.toBe(`Meeting scheduled for ${SLOT.chosen_time}: Sales intro`);
+  });
+});
+
+describe("meetingChoice", () => {
+  it("accepts the picker's slot", () => {
+    expect(meetingChoice.safeParse(SLOT).success).toBe(true);
   });
 
-  it("does not claim a booking without a picked slot", async () => {
-    for (const answer of [undefined, {}]) {
-      const result = await executeAnswered(answer)("Sales intro");
-      expect(result).toContain("NOT scheduled");
-      expect(result).not.toContain("cancelled");
+  it("refuses an answer without a picked time", () => {
+    for (const answer of [{}, { cancelled: true }, { chosen_label: "Thu" }]) {
+      expect(meetingChoice.safeParse(answer).success).toBe(false);
     }
   });
 });

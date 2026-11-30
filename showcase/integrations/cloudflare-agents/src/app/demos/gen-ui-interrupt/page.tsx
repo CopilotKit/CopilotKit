@@ -10,6 +10,7 @@ import {
 import type { TimeSlot } from "./_components/time-picker-card";
 import { TimePickerCard } from "./_components/time-picker-card";
 import { generateFallbackSlots } from "../_shared/interrupt-fallback-slots";
+import { approveSlot, cancelBooking } from "../_shared/interrupt-approval";
 import { useGenUiInterruptSuggestions } from "./suggestions";
 
 // What the picker shows: the paused `schedule_meeting` call's arguments. The
@@ -79,9 +80,9 @@ function InterruptChat({
   useGenUiInterruptSuggestions();
 
   // Native interrupt path. The run finishes with `outcome.type ===
-  // "interrupt"` before `schedule_meeting` runs. `resolve(...)` sends the
-  // picked slot as the resume payload, which approves the call; the tool
-  // reads the slot from the run (src/agent/scheduling.ts).
+  // "interrupt"` before `schedule_meeting` runs. `resolve(...)` approves the
+  // call with the picked slot as its value, which the tool reads from the run
+  // (src/agent/scheduling.ts), or denies it when the user cancels.
   useInterrupt({
     agentId: "gen-ui-interrupt",
     renderInChat: true,
@@ -106,7 +107,9 @@ function InterruptChat({
             // resume would leave the user reading a success that never
             // happened.
             window.setTimeout(() => {
-              void resolve(result).catch((error: unknown) => {
+              const answer =
+                "cancelled" in result ? cancelBooking() : approveSlot(result);
+              void resolve(answer).catch((error: unknown) => {
                 setResumeFailed(true);
                 queueMicrotask(() => {
                   throw error;
