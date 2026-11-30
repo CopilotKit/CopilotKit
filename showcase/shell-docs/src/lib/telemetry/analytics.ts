@@ -16,9 +16,76 @@ export type AnalyticsProperties = Record<string, unknown>;
 // PostHog is initialized once the browser has its key (fetched after
 // hydration), so events fired before that wait here and go out in order, with
 // their original timestamps. Dropped if telemetry turns out to be disabled.
+//
+// The queue is also kept in sessionStorage, so an event still waiting when
+// the tab leaves the page (a click on a link out of the docs) is sent by the
+// next docs page view in the same tab. Storage holds every waiting event it
+// could take; `pending` is this page view's own, each marked with whether
+// storage took it.
 const MAX_PENDING = 100;
-let pending: { name: string; props?: AnalyticsProperties; at: Date }[] | null =
-  [];
+const STORED_KEY = "cpk-docs-pending-events";
+// A stored event older than this is dropped, so a tab left open for a long
+// time does not report old clicks.
+const MAX_STORED_AGE_MS = 30 * 60 * 1000;
+
+type QueuedEvent = { name: string; props?: AnalyticsProperties; at: number };
+
+let pending: (QueuedEvent & { stored: boolean })[] | null = [];
+
+function isQueuedEvent(value: unknown): value is QueuedEvent {
+  if (typeof value !== "object" || value === null) return false;
+  const { name, props, at } = value as Record<string, unknown>;
+  return (
+    typeof name === "string" &&
+    typeof at === "number" &&
+    Number.isFinite(at) &&
+    (props === undefined ||
+      (typeof props === "object" && props !== null && !Array.isArray(props)))
+  );
+}
+
+/**
+ * The stored queue, without entries that are malformed or too old. Throws
+ * when storage is missing or blocked, or holds something else.
+ */
+function readStored(): QueuedEvent[] {
+  const raw = window.sessionStorage.getItem(STORED_KEY);
+  const entries: unknown = raw === null ? [] : JSON.parse(raw);
+  if (!Array.isArray(entries)) throw new Error("not a queue");
+  const oldest = Date.now() - MAX_STORED_AGE_MS;
+  return entries.filter(
+    (entry): entry is QueuedEvent => isQueuedEvent(entry) && entry.at >= oldest,
+  );
+}
+
+/** Add an event to the stored queue. False when storage did not take it. */
+function store(event: QueuedEvent): boolean {
+  try {
+    const stored = readStored();
+    if (stored.length >= MAX_PENDING) return false;
+    stored.push(event);
+    window.sessionStorage.setItem(STORED_KEY, JSON.stringify(stored));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Empty the stored queue, returning its events: null when it can't be read. */
+function takeStored(): QueuedEvent[] | null {
+  let stored: QueuedEvent[] | null = null;
+  try {
+    stored = readStored();
+  } catch {
+    // Missing, blocked or corrupt: this page view's events go from memory.
+  }
+  try {
+    window.sessionStorage.removeItem(STORED_KEY);
+  } catch {
+    // Nothing to clear, or no way to.
+  }
+  return stored;
+}
 
 /**
  * Send a PostHog event. Never throws: analytics must not break the page.
@@ -29,7 +96,8 @@ export function trackEvent(name: string, props?: AnalyticsProperties): void {
     if (posthog.__loaded) {
       posthog.capture(name, props);
     } else if (pending && pending.length < MAX_PENDING) {
-      pending.push({ name, props, at: new Date() });
+      const event: QueuedEvent = { name, props, at: Date.now() };
+      pending.push({ ...event, stored: store(event) });
     }
   } catch {
     // Blocked or failed analytics must never interrupt the reader.
@@ -37,8 +105,10 @@ export function trackEvent(name: string, props?: AnalyticsProperties): void {
 }
 
 /**
- * Initialize PostHog with shell-docs' settings, then flush queued events. An
- * empty key means analytics is off in this environment: the queue is dropped.
+ * Initialize PostHog with shell-docs' settings, then flush queued events:
+ * this page view's, and those an earlier page view in this tab left in
+ * storage. An empty key means analytics is off in this environment: both
+ * queues are dropped.
  */
 export function initPostHog(key: string): void {
   if (typeof window === "undefined" || posthog.__loaded) return;
@@ -68,10 +138,20 @@ export function initPostHog(key: string): void {
   }
   const queued = pending ?? [];
   pending = null;
+  const stored = takeStored();
   if (!posthog.__loaded) return;
-  for (const event of queued) {
+  // An event that storage took is sent from storage only. If it is gone from
+  // there, another page view in this tab has sent it already (this page came
+  // back from the back/forward cache), so it must not go out again.
+  const events = stored
+    ? [...stored, ...queued.filter((event) => !event.stored)]
+    : queued;
+  events.sort((a, b) => a.at - b.at);
+  for (const event of events) {
     try {
-      posthog.capture(event.name, event.props, { timestamp: event.at });
+      posthog.capture(event.name, event.props, {
+        timestamp: new Date(event.at),
+      });
     } catch {
       // Ignore; see trackEvent.
     }
