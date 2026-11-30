@@ -36,7 +36,10 @@ import {
   EARLY_ACCESS_CHANNEL_IDS as REDIRECTED_CHANNEL_IDS,
   nextConfigRedirects,
 } from "../../../shell-docs/src/lib/redirects/next-config-redirects.mjs";
-import { EARLY_ACCESS_CHANNEL_IDS } from "../../../shell-docs/src/lib/early-access/channels";
+import {
+  EARLY_ACCESS_CHANNEL_IDS,
+  earlyAccessChannel,
+} from "../../../shell-docs/src/lib/early-access/channels";
 import { EARLY_ACCESS_CHANNEL_COPY } from "../../../shell-docs/src/lib/early-access/copy";
 import {
   channelMarkdownResponse,
@@ -224,6 +227,14 @@ describe("the channel pages' words", () => {
         // Every feature has its picture.
         expect(item.visual, item.title).toBeTruthy();
       }
+    }
+  });
+
+  test("Get early access leads to the channel's wait list, named by one key", () => {
+    for (const id of EARLY_ACCESS_CHANNEL_IDS) {
+      const url = `https://dashboard.operations.copilotkit.ai/early-access/channels-${id}`;
+      expect(earlyAccessChannel(id)?.waitlistUrl).toBe(url);
+      expect(channelPageMarkdown(id)).toContain(`[Get early access](${url})`);
     }
   });
 
