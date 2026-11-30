@@ -42,6 +42,11 @@ import { Text, View } from "react-native";
 import { useFrontendTool } from "@copilotkit/react-native/headless";
 import { z } from "zod";
 
+const tasks = [
+  { id: "1", title: "Write the project brief", status: "open" },
+  { id: "2", title: "Set up the project", status: "done" },
+] as const;
+
 export function TaskScreen() {
   const [filter, setFilter] = useState<"all" | "open" | "done">("all");
 
@@ -57,9 +62,16 @@ export function TaskScreen() {
     },
   });
 
+  const visibleTasks = tasks.filter(
+    (task) => filter === "all" || task.status === filter,
+  );
+
   return (
     <View style={{ padding: 16 }}>
       <Text>Current filter: {filter}</Text>
+      {visibleTasks.map((task) => (
+        <Text key={task.id}>{task.title}</Text>
+      ))}
     </View>
   );
 }
@@ -94,7 +106,7 @@ export default function App() {
   `@copilotkit/react-native/components` needs `@gorhom/bottom-sheet`, `react-native-gesture-handler`, `react-native-reanimated`, and `react-native-streamdown`. If you only use the hooks, import from `/headless` and skip them. See [Import surfaces](/quickstart#import-surfaces).
 </Callout>
 
-Ask the agent to show only open tasks. "Current filter" changes to `open`, and the agent replies after it reads the `{ applied: true }` result.
+Ask the agent to show only open tasks. "Current filter" changes to `open` and the list shows only "Write the project brief." The agent can confirm after it reads the tool result.
 
 ## Handlers read the values from registration
 

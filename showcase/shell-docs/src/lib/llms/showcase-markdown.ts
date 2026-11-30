@@ -44,8 +44,15 @@ export function expandFrameworkSetups(
   return replaceTags(body, "FrameworkSetup", (attrs) => {
     const framework = scope.framework ?? text(attrs.currentFramework);
     const concept = text(attrs.concept);
-    // Nothing bundled is a deliberate "no setup needed here", as on the page.
-    return (framework && concept && getSetupSource(framework, concept)) || "";
+    const preferredConcept = text(attrs.preferredConcept);
+    if (!framework || !concept) return "";
+
+    // Match the setup rendered on the page, or keep the shared fallback.
+    return (
+      (preferredConcept && getSetupSource(framework, preferredConcept)) ??
+      getSetupSource(framework, concept) ??
+      ""
+    );
   });
 }
 
