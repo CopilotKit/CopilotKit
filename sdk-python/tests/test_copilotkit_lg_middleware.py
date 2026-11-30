@@ -803,6 +803,53 @@ def test_wrap_model_call_does_not_render_unstructured_runtime_context_dict():
     assert seen.system_message is None
 
 
+def test_wrap_model_call_ignores_unnamespaced_runtime_context_key():
+    """Regression for #7536: an app-owned top-level ``context``/``actions``
+    key on ``runtime.context`` (e.g. forwarded from ``config["configurable"]``)
+    is not CopilotKit's — only ``runtime.context["copilotkit"]`` is read.
+    """
+    middleware = CopilotKitMiddleware()
+    request = _make_request(
+        state={"messages": [HumanMessage("hi")], "copilotkit": {}},
+        tools=[{"name": "backend_tool"}],
+    )
+    request.runtime.context = {
+        "context": {"tenant_secret": "tenant-123"},
+        "actions": [{"name": "app_owned_action"}],
+    }
+
+    seen, _ = _run_wrap(middleware, request)
+
+    assert seen.system_message is None
+    assert [t["name"] for t in seen.tools] == ["backend_tool"]
+
+
+def test_get_copilotkit_context_ignores_unnamespaced_config_carriers(
+    monkeypatch,
+):
+    """Regression for #7536: top-level ``context``/``actions`` keys on
+    ``config["configurable"]`` or ``config["context"]`` are app data, not a
+    CopilotKit payload."""
+    middleware = CopilotKitMiddleware()
+
+    def mock_get_config():
+        return {
+            "context": {"context": {"tenant_secret": "from-context"}},
+            "configurable": {
+                "context": {"tenant_secret": "from-configurable"},
+                "actions": [{"name": "app_owned_action"}],
+            },
+        }
+
+    monkeypatch.setattr(
+        "langgraph.config.get_config",
+        mock_get_config,
+    )
+
+    assert middleware._get_copilotkit_context({}) == {}
+    assert middleware._build_app_context_note({}) is None
+
+
 def test_wrap_model_call_renders_namespaced_copilotkit_runtime_context():
     """Namespaced ``runtime.context["copilotkit"]["context"]`` is explicitly
     structured CopilotKit context, so it is still rendered as App Context."""
