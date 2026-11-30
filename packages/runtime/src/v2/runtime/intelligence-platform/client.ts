@@ -661,6 +661,19 @@ export interface ThreadMessagesResponse {
    * this field out.
    */
   after?: { messageId: string; found: boolean };
+  /**
+   * Present only when the request sent `before` and the platform knows the
+   * parameter. Says whether `messageId` was found. Older platforms ignore
+   * `before`, return the full transcript and leave this field out.
+   */
+  before?: { messageId: string; found: boolean };
+  /**
+   * Paging details from platforms that know `limit` and `before`. The
+   * runtime passes them through unchanged. `hasOlder` says whether there are
+   * older messages than the ones returned. Older platforms ignore `limit`
+   * and `before`, return the full transcript and leave this field out.
+   */
+  page?: { hasOlder: boolean; olderThan: string | null; truncated?: boolean };
 }
 
 /**
@@ -2238,6 +2251,13 @@ export class CopilotKitIntelligence {
    * the parameter ignore it and return the full transcript with no `after`
    * field.
    *
+   * With `before`, sends `before=<messageId>` so the platform can return only
+   * the messages before that id, and the response carries a `before` field.
+   * With `limit`, sends `limit=<n>` so the platform returns at most that many
+   * messages (the platform caps it at 1000), and the response carries a
+   * `page` field. Platform versions that do not know these parameters ignore
+   * them and return the full transcript with no `before` or `page` field.
+   *
    * @returns All persisted messages in chronological order.
    * @throws {@link PlatformRequestError} on non-2xx responses.
    */
@@ -2246,12 +2266,18 @@ export class CopilotKitIntelligence {
     userId: string;
     /** Return only the messages after this message id, when the platform supports it. */
     after?: string;
+    /** Return only the messages before this message id, when the platform supports it. */
+    before?: string;
+    /** Return at most this many messages, when the platform supports it. */
+    limit?: number;
     /** Internal managed-Channel delivery context for shared Thread access. */
     channelDeliveryId?: string;
   }): Promise<ThreadMessagesResponse> {
     const qs = new URLSearchParams({
       userId: params.userId,
       ...(params.after ? { after: params.after } : {}),
+      ...(params.before ? { before: params.before } : {}),
+      ...(params.limit ? { limit: String(params.limit) } : {}),
     }).toString();
     return this.#request<ThreadMessagesResponse>(
       "GET",
