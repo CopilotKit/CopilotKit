@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { ArrowRight, Info } from "lucide-react";
 import { EarlyAccessBadge } from "@/components/early-access/badge";
-import { BookCta } from "@/components/early-access/book-cta";
+import { EarlyAccessCta } from "@/components/early-access/early-access-cta";
 import { ChannelDemoBooker } from "@/components/early-access/booker";
 import { ConversationPreview } from "@/components/early-access/conversation";
 import { FeatureVisual } from "@/components/early-access/feature-visual";
@@ -87,7 +87,9 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <BookCta>{shared.primaryCta}</BookCta>
+            <EarlyAccessCta channel={id} location="hero">
+              {shared.primaryCta}
+            </EarlyAccessCta>
             <Button
               variant="outline"
               nativeButton={false}
@@ -221,7 +223,9 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
         <p className="max-w-[34rem] text-lg leading-[1.5] text-muted-foreground">
           {copy.closing.body}
         </p>
-        <BookCta className="mt-2">{shared.primaryCta}</BookCta>
+        <EarlyAccessCta channel={id} location="closing" className="mt-2">
+          {shared.primaryCta}
+        </EarlyAccessCta>
       </section>
 
       <section aria-labelledby="channel-others" className="flex flex-col gap-5">

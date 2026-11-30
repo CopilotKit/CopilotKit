@@ -49,6 +49,8 @@ export function channelPageMarkdown(id: EarlyAccessChannelId): string {
     "",
     copy.hero.lede,
     "",
+    `[${shared.primaryCta}](${channel?.waitlistUrl}): join the ${name} waitlist.`,
+    "",
     `## ${copy.booking.heading}`,
     "",
     `${shared.bookingNote} Pick a time on [this page](${withBasePath(earlyAccessHref(id))}), or book with the team on [copilotkit.ai](${channel?.fallbackUrl}).`,
