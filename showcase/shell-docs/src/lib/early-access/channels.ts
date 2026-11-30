@@ -57,9 +57,10 @@ export interface EarlyAccessChannel {
   fallbackUrl: string;
   /**
    * The channel's wait list, where "Get early access" leads: a page behind
-   * sign-in on CopilotKit's Ops app (`/early-access/channels` in
-   * CopilotKit/intelligence, `apps/ops-frontend`). It carries the same ref
-   * as the channel's bookings.
+   * sign-in on CopilotKit's Ops app (`/early-access/channels-<channel>` in
+   * CopilotKit/intelligence, `apps/ops-frontend`). The link has one
+   * argument, the program's key (`channels-imessage`), which is also what
+   * HubSpot records for the join.
    */
   waitlistUrl: string;
 }
@@ -74,7 +75,7 @@ export type ChannelDemoEvent =
 
 /** The website's booking page, where the fallback links go. */
 const BOOKING_PAGE = "https://www.copilotkit.ai/talk-to-an-engineer";
-/** Ops' wait-list page for the channels in early access. */
+/** Ops' wait-list pages for the channels in early access, one per channel. */
 const WAITLIST_PAGE =
   "https://dashboard.operations.copilotkit.ai/early-access/channels";
 
@@ -89,7 +90,7 @@ export const EARLY_ACCESS_CHANNELS: readonly EarlyAccessChannel[] =
             event: "talk_to_engineer",
             ref: `docs_${id}_early_access`,
             fallbackUrl: `${BOOKING_PAGE}?ref=docs_${id}_early_access`,
-            waitlistUrl: `${WAITLIST_PAGE}?platform=${id}&ref=docs_${id}_early_access`,
+            waitlistUrl: `${WAITLIST_PAGE}-${id}`,
           },
         ]
       : [],

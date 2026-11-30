@@ -230,9 +230,9 @@ describe("the channel pages' words", () => {
     }
   });
 
-  test("Get early access leads to the channel's wait list, with the channel's ref", () => {
+  test("Get early access leads to the channel's wait list, named by one key", () => {
     for (const id of EARLY_ACCESS_CHANNEL_IDS) {
-      const url = `https://dashboard.operations.copilotkit.ai/early-access/channels?platform=${id}&ref=docs_${id}_early_access`;
+      const url = `https://dashboard.operations.copilotkit.ai/early-access/channels-${id}`;
       expect(earlyAccessChannel(id)?.waitlistUrl).toBe(url);
       expect(channelPageMarkdown(id)).toContain(`[Get early access](${url})`);
     }
