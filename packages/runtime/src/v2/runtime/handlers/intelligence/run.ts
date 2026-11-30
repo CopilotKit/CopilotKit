@@ -23,7 +23,13 @@ import { getPlatformErrorStatus } from "../shared/intelligence-utils";
 import { startThreadLockHeartbeat } from "../../intelligence-platform/thread-lock-heartbeat";
 import { normalizeAnalyticsContext } from "../../intelligence-platform/analytics-context";
 import type { ThreadSummary } from "../../intelligence-platform";
-import { fillFromStoredThread, wantsThreadHistoryFill } from "./thread-history";
+import {
+  FILL_THREAD_HISTORY_FORWARDED_PROP,
+  FILL_THREAD_HISTORY_THROUGH_FORWARDED_PROP,
+  fillFromStoredThread,
+  keepStoredThrough,
+  readThreadHistoryFill,
+} from "./thread-history";
 
 /**
  * Builds browser-facing realtime connection metadata owned by the runtime.
@@ -222,6 +228,19 @@ export async function handleIntelligenceRun({
     }
   }
 
+  // Check the fill fields before taking the lock, so a bad request holds
+  // nothing.
+  const historyFill = readThreadHistoryFill(input);
+  if (historyFill.kind === "invalid") {
+    return Response.json(
+      {
+        error: "Invalid thread history fork point",
+        message: `With ${FILL_THREAD_HISTORY_FORWARDED_PROP} on, set ${FILL_THREAD_HISTORY_THROUGH_FORWARDED_PROP} to the id of the last stored message to keep, or to null to keep none.`,
+      },
+      { status: 400 },
+    );
+  }
+
   let canonicalThreadId = input.threadId;
   let canonicalRunId = input.runId;
   let joinToken: string | undefined;
@@ -299,8 +318,8 @@ export async function handleIntelligenceRun({
   if (Array.isArray(input.messages)) {
     try {
       let historicMessageIds: Set<string>;
-      if (wantsThreadHistoryFill(input)) {
-        // The client may have sent only the newest part of the conversation.
+      if (historyFill.kind === "on") {
+        // The client sends only what comes after the fork point it names.
         // One read gives both the stored ids and the history it lacks.
         const stored = await runtime.intelligence.getThreadMessages({
           threadId: canonicalThreadId,
@@ -309,8 +328,26 @@ export async function handleIntelligenceRun({
         historicMessageIds = new Set(
           stored.messages.map((message) => message.id),
         );
+        const kept = keepStoredThrough(stored.messages, historyFill.through);
+        if (kept === undefined) {
+          // The client's view of the thread does not match the stored one.
+          // Do not guess what the agent should see.
+          logger.warn(
+            { threadId: canonicalThreadId, through: historyFill.through },
+            "Thread history fork point not found",
+          );
+          await cleanupLock("thread-history-fork-point-not-found");
+          return Response.json(
+            {
+              error: "Thread history fork point not found",
+              message: `The stored thread has no message "${historyFill.through}". Load the stored thread again and name a message in it.`,
+            },
+            // Not 409: CopilotKit core reads a 409 on a run as a locked thread.
+            { status: 422 },
+          );
+        }
         const messages = await fillFromStoredThread(
-          stored.messages,
+          kept,
           input.messages,
           runtime.intelligence,
         );

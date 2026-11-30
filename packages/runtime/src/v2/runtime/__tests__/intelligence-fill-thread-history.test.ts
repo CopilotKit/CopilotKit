@@ -8,7 +8,10 @@ import { CopilotKitIntelligence } from "../intelligence-platform/client";
 import { IntelligenceAgentRunner } from "../runner/intelligence";
 import type { AgentRunnerRunRequest } from "../runner/agent-runner";
 import { handleIntelligenceRun } from "../handlers/intelligence/run";
-import { FILL_THREAD_HISTORY_FORWARDED_PROP } from "../handlers/intelligence/thread-history";
+import {
+  FILL_THREAD_HISTORY_FORWARDED_PROP,
+  FILL_THREAD_HISTORY_THROUGH_FORWARDED_PROP,
+} from "../handlers/intelligence/thread-history";
 
 class TestAgent extends AbstractAgent {
   run() {
@@ -114,11 +117,17 @@ function setup(
   return { runtime, agent, run, transport, seen };
 }
 
+/** A run with the fill on, kept through `through`. */
+function fill(through: string | null): Record<string, unknown> {
+  return {
+    [FILL_THREAD_HISTORY_FORWARDED_PROP]: true,
+    [FILL_THREAD_HISTORY_THROUGH_FORWARDED_PROP]: through,
+  };
+}
+
 function runInput(
   messages: Message[],
-  forwardedProps: Record<string, unknown> = {
-    [FILL_THREAD_HISTORY_FORWARDED_PROP]: true,
-  },
+  forwardedProps: Record<string, unknown>,
 ): RunAgentInput {
   return {
     threadId,
@@ -152,6 +161,12 @@ function historyUrls(fixture: ReturnType<typeof setup>): URL[] {
     .filter((url) => url.pathname.endsWith("/messages"));
 }
 
+function lockRequests(fixture: ReturnType<typeof setup>, method: string) {
+  return fixture.transport.mock.calls.filter(
+    ([url, init]) => String(url).endsWith("/lock") && init?.method === method,
+  );
+}
+
 describe("intelligence run fills history from the stored thread", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -162,6 +177,10 @@ describe("intelligence run fills history from the stored thread", () => {
     [
       "a flag that is not exactly true",
       { [FILL_THREAD_HISTORY_FORWARDED_PROP]: "true" },
+    ],
+    [
+      "a fork point but no flag",
+      { [FILL_THREAD_HISTORY_THROUGH_FORWARDED_PROP]: "a2" },
     ],
   ])("leaves the input unchanged with %s", async (_name, forwardedProps) => {
     const fixture = setup(() =>
@@ -192,14 +211,13 @@ describe("intelligence run fills history from the stored thread", () => {
     ]);
   });
 
-  it("gives the agent the stored history before a tail the client sent", async () => {
+  it("normal send: gives the agent the stored thread through the last message, then the new one", async () => {
     const fixture = setup();
-    const tail: Message[] = [
-      { id: "a3", role: "assistant", content: "It says three things." },
-      newUserMessage,
-    ];
 
-    const response = await startRun(fixture, runInput(tail));
+    const response = await startRun(
+      fixture,
+      runInput([newUserMessage], fill("a3")),
+    );
 
     expect(response.status).toBe(200);
     const urls = historyUrls(fixture);
@@ -214,10 +232,14 @@ describe("intelligence run fills history from the stored thread", () => {
     ]);
   });
 
-  it("gives the agent the whole stored thread when the client sends only new messages", async () => {
+  it("normal send with a tail that repeats stored messages: no duplicates", async () => {
     const fixture = setup();
+    const tail: Message[] = [
+      { id: "a3", role: "assistant", content: "It says three things." },
+      newUserMessage,
+    ];
 
-    await startRun(fixture, runInput([newUserMessage]));
+    await startRun(fixture, runInput(tail, fill("a3")));
 
     expect(fixture.seen.agentMessages).toEqual([
       ...storedAsAgentMessages,
@@ -232,7 +254,7 @@ describe("intelligence run fills history from the stored thread", () => {
     const fixture = setup();
     const full = [...storedAsAgentMessages, newUserMessage];
 
-    await startRun(fixture, runInput(full));
+    await startRun(fixture, runInput(full, fill("a3")));
 
     const urls = historyUrls(fixture);
     expect(urls).toHaveLength(1);
@@ -242,6 +264,69 @@ describe("intelligence run fills history from the stored thread", () => {
     expect(fixture.seen.request?.persistedInputMessages).toEqual([
       newUserMessage,
     ]);
+  });
+
+  it("edit: drops the stored messages after the fork point and uses the edited message", async () => {
+    const fixture = setup();
+    // The user edits u2. The app names the message before it.
+    const edited: Message = {
+      id: "u2-edit",
+      role: "user",
+      content: "Summarise it in one line",
+    };
+
+    const response = await startRun(fixture, runInput([edited], fill("a2")));
+
+    expect(response.status).toBe(200);
+    expect(fixture.seen.agentMessages).toEqual([
+      ...storedAsAgentMessages.slice(0, 4),
+      edited,
+    ]);
+    expect(fixture.seen.agentMessages?.some((m) => m.id === "a3")).toBe(false);
+    expect(fixture.seen.request?.persistedInputMessages).toEqual([edited]);
+  });
+
+  it("edit of the first message: a null fork point keeps no stored message", async () => {
+    const fixture = setup();
+    const edited: Message = { id: "u1-edit", role: "user", content: "Hi" };
+
+    await startRun(fixture, runInput([edited], fill(null)));
+
+    expect(fixture.seen.agentMessages).toEqual([edited]);
+    expect(fixture.seen.request?.persistedInputMessages).toEqual([edited]);
+  });
+
+  it("first send on a new thread: a null fork point and an empty stored thread", async () => {
+    const fixture = setup(() => Response.json({ messages: [] }));
+
+    await startRun(fixture, runInput([newUserMessage], fill(null)));
+
+    expect(fixture.seen.agentMessages).toEqual([newUserMessage]);
+    expect(fixture.seen.request?.persistedInputMessages).toEqual([
+      newUserMessage,
+    ]);
+  });
+
+  it.each([
+    [
+      "names the message before the retried one and sends it again",
+      "a2",
+      [storedAsAgentMessages[4]!],
+    ],
+    ["names the retried user message and sends nothing", "u2", []],
+  ])("retry: %s", async (_name, through: string, clientMessages: Message[]) => {
+    const fixture = setup();
+
+    const response = await startRun(
+      fixture,
+      runInput(clientMessages, fill(through)),
+    );
+
+    expect(response.status).toBe(200);
+    expect(fixture.seen.agentMessages).toEqual(
+      storedAsAgentMessages.slice(0, 5),
+    );
+    expect(fixture.seen.request?.persistedInputMessages).toEqual([]);
   });
 
   it("keeps the client's copy and order from its first stored message on", async () => {
@@ -274,7 +359,7 @@ describe("intelligence run fills history from the stored thread", () => {
     } as Message;
     const tail: Message[] = [clientAssistant, realResult];
 
-    await startRun(fixture, runInput(tail));
+    await startRun(fixture, runInput(tail, fill("t-placeholder")));
 
     expect(fixture.seen.agentMessages).toEqual([
       storedAsAgentMessages[0],
@@ -287,13 +372,71 @@ describe("intelligence run fills history from the stored thread", () => {
     expect(fixture.seen.request?.persistedInputMessages).toEqual([realResult]);
   });
 
+  it("returns 422, persists nothing and releases the lock when the fork point is not stored", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const fixture = setup();
+
+    const response = await startRun(
+      fixture,
+      runInput([newUserMessage], fill("not-stored")),
+    );
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "Thread history fork point not found",
+      message:
+        'The stored thread has no message "not-stored". Load the stored thread again and name a message in it.',
+    });
+    const cleanupCalls = lockRequests(fixture, "DELETE");
+    expect(cleanupCalls).toHaveLength(1);
+    expect(JSON.parse(String(cleanupCalls[0]?.[1]?.body))).toEqual({
+      runId: "run-1",
+    });
+    expect(fixture.run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no fork point", { [FILL_THREAD_HISTORY_FORWARDED_PROP]: true }],
+    ["an empty fork point", fill("")],
+    [
+      "a fork point that is not a string",
+      {
+        [FILL_THREAD_HISTORY_FORWARDED_PROP]: true,
+        [FILL_THREAD_HISTORY_THROUGH_FORWARDED_PROP]: 3,
+      },
+    ],
+  ])(
+    "returns 400 before taking the lock when the fill is on with %s",
+    async (_name, forwardedProps) => {
+      const fixture = setup();
+
+      const response = await startRun(
+        fixture,
+        runInput([newUserMessage], forwardedProps),
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "Invalid thread history fork point",
+        message:
+          "With __copilotkitFillThreadHistory on, set __copilotkitFillThreadHistoryThrough to the id of the last stored message to keep, or to null to keep none.",
+      });
+      expect(lockRequests(fixture, "POST")).toHaveLength(0);
+      expect(historyUrls(fixture)).toHaveLength(0);
+      expect(fixture.run).not.toHaveBeenCalled();
+    },
+  );
+
   it("returns 502 and releases the lock when the thread read fails", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     const fixture = setup(() =>
       Response.json({ code: "INTERNAL" }, { status: 500 }),
     );
 
-    const response = await startRun(fixture, runInput([newUserMessage]));
+    const response = await startRun(
+      fixture,
+      runInput([newUserMessage], fill("a3")),
+    );
 
     expect(response.status).toBe(502);
     const urls = historyUrls(fixture);
@@ -302,10 +445,7 @@ describe("intelligence run fills history from the stored thread", () => {
     expect(await response.json()).toEqual({
       error: "Thread history lookup failed",
     });
-    const cleanupCall = fixture.transport.mock.calls.find(
-      ([url, init]) =>
-        String(url).endsWith("/lock") && init?.method === "DELETE",
-    );
+    const cleanupCall = lockRequests(fixture, "DELETE")[0];
     expect(JSON.parse(String(cleanupCall?.[1]?.body))).toEqual({
       runId: "run-1",
     });
