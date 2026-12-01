@@ -699,6 +699,16 @@ export function createStack({
           "bootstrap-disk": ["exec", node, "df", "-h", "/var/lib/rancher/k3s"],
           "bootstrap-containers": ["exec", node, "k3s", "crictl", "ps", "-a"],
           "bootstrap-pods": [...kubectl, "get", "pods,pvc", "-o", "wide"],
+          "bootstrap-pod-logs": [
+            ...kubectl,
+            "logs",
+            "--selector=app.kubernetes.io/instance=cpki",
+            "--all-containers",
+            "--ignore-errors",
+            "--prefix",
+            "--tail=100",
+            "--limit-bytes=32768",
+          ],
           "bootstrap-events": [
             ...kubectl,
             "get",
