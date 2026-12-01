@@ -384,7 +384,7 @@ export function SavedChat({ threadId }: { threadId: string }) {
 }
 ```
 
-Send several turns to an enrolled Thread and reopen it. Once the conversation exceeds a page, use the earlier-messages control to load older turns. Your runtime's `GET /api/copilotkit/info` response reports `intelligence.threadTransport` as `http`. The chat reads and follows runs over HTTP. For an installation that uses Phoenix, keep the default transport and its WebSocket URLs.
+Send several turns to an enrolled Thread and reopen it. Once the conversation exceeds a page, use the earlier-messages control to load older turns. Your runtime's `GET /api/copilotkit/info` response reports `intelligence.threadTransport` as `http`. The chat follows an active run over HTTP until it finishes. An idle HTTP view stops reading. If someone sends a turn from another tab or device, reopen the Thread to see that turn. For an installation that uses Phoenix, keep the default transport and its WebSocket URLs.
 
 </Tab>
 <Tab value="Python">
