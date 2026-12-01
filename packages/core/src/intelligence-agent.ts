@@ -56,6 +56,7 @@ import {
   COPILOTKIT_VERSION,
   phoenixExponentialBackoff,
   stripIntelligenceRoutingFields,
+  randomUUID,
 } from "@copilotkit/shared";
 import { ɵconnectWithoutEventVerification } from "./utils/connect-replay";
 import {
@@ -1057,7 +1058,7 @@ export class IntelligenceAgent extends AbstractAgent {
     if (signal.aborted) throw new Error("Page request cancelled");
     const input: RunAgentInput = {
       threadId,
-      runId: crypto.randomUUID(),
+      runId: randomUUID(),
       state: {},
       messages: [],
       tools: [],

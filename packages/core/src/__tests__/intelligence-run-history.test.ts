@@ -86,6 +86,10 @@ describe("Intelligence run history", () => {
     live.serverPush("stream_idle", {});
     await connect;
     expect(store.getSnapshot().hasOlder).toBe(true);
+    // Hermes and older web engines can fill random bytes without crypto.randomUUID.
+    vi.stubGlobal("crypto", {
+      getRandomValues: crypto.getRandomValues.bind(crypto),
+    });
     const older = store.loadOlder();
     const concurrent = store.loadOlder();
     const previous = await joinedChannel(1);
