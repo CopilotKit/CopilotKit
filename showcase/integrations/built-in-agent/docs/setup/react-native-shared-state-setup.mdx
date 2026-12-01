@@ -1,0 +1,50 @@
+<Steps>
+  <Step>
+    ### No backend setup in config mode
+
+    Keep the `default` agent from the [React Native quickstart](/quickstart).
+    A `BuiltInAgent` created from configuration adds two tools:
+    `AGUISendStateSnapshot` replaces state and `AGUISendStateDelta` patches it.
+    The runtime sends these updates to your app. If you create the agent from
+    a factory, you must provide your own state tools.
+
+  </Step>
+  <Step>
+    ### Seed the state so the model sees its shape
+
+    The built-in agent includes non-empty state in its system prompt. Mount
+    `<SeedNotesState />` inside `CopilotKitProvider`, beside `<NotesCard />`
+    and your chat for the `default` agent. The seed waits for the agent to be
+    ready, then adds the first note only if `notes` isn't already set. An
+    empty list stays empty.
+
+    ```tsx title="src/SeedNotesState.tsx"
+    import { useEffect } from "react";
+    import { useAgent, UseAgentUpdate } from "@copilotkit/react-native/headless";
+
+    export function SeedNotesState() {
+      const { agent, isReady } = useAgent({
+        agentId: "default",
+        updates: [UseAgentUpdate.OnStateChanged],
+      });
+      const notes = agent.state?.notes;
+
+      useEffect(() => {
+        if (!isReady || notes !== undefined) return;
+
+        const state = agent.state ?? {};
+        if (state.notes === undefined) {
+          agent.setState({ ...state, notes: ["Try the agent"] });
+        }
+      }, [agent, isReady, notes]);
+
+      return null;
+    }
+    ```
+
+    Once `NotesCard` shows “Try the agent,” ask the agent to add a second note
+    to the shared `notes` list. The card shows the updated list when the agent
+    sends the new state.
+
+  </Step>
+</Steps>
