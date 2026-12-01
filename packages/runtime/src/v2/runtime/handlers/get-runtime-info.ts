@@ -192,9 +192,10 @@ export async function handleGetRuntimeInfo({
       suggestions: webEnabled,
       ...(isIntelligenceRuntime(runtime) && webEnabled
         ? {
-            intelligence: {
-              wsUrl: runtime.intelligence.ɵgetClientWsUrl(),
-            },
+            intelligence:
+              runtime.threadTransport === "http"
+                ? { threadTransport: "http" }
+                : { wsUrl: runtime.intelligence.ɵgetClientWsUrl() },
             inspectorMetadata: true,
             ...(hasLearningContainerConfiguration(runtime)
               ? { inspectorLearning: true }
@@ -265,6 +266,7 @@ function resolveThreadEndpointInfo(
     list: available("list"),
     inspect: available("read"),
     mutations: managedThreadMetadata,
-    realtimeMetadata: managedThreadMetadata,
+    realtimeMetadata:
+      managedThreadMetadata && runtime.threadTransport !== "http",
   };
 }

@@ -31,6 +31,7 @@ test("forwards Intelligence options through the package-root runtime", () => {
     memory,
     channels,
     ɵlearning: learning,
+    threadTransport: "http",
     generateThreadNames: false,
     maxReconnectMs: 2_500,
     maxRejoinMs: 3_500,
@@ -50,6 +51,7 @@ test("forwards Intelligence options through the package-root runtime", () => {
   expect(runtime.generateThreadNames).toBe(false);
   expect(runtime.lockTtlSeconds).toBe(45);
   expect(runtime.lockKeyPrefix).toBe("test-lock");
+  expect(runtime.threadTransport).toBe("http");
   expect(runtime.lockHeartbeatIntervalSeconds).toBe(12);
   expect(runtime.exposeMemoryRoutes).toBe(true);
   expect(Reflect.get(runtime.runner, "options")).toMatchObject({

@@ -2768,7 +2768,7 @@ function warnOnPartialHostOverride(
     logger.warn(
       `CopilotKitIntelligence: apiUrl is set to "${apiUrl}" but wsUrl is not, ` +
         `so wsUrl falls back to the managed default "${MANAGED_INTELLIGENCE_WS_URL}". ` +
-        `The API and realtime planes are separate hosts — set both when pointing at a self-hosted deployment.`,
+        `HTTP Thread transport uses only apiUrl. Set wsUrl when using self-hosted WebSocket features.`,
     );
     return;
   }

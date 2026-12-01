@@ -1,9 +1,6 @@
-import type {
-  AbstractAgent,
-  BaseEvent,
-  Message,
-  RunAgentInput,
-} from "@ag-ui/client";
+import { prepareThreadInput } from "./prepare-thread-input";
+import { startHttpThreadRun } from "./http-run";
+import type { AbstractAgent, BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import type { CopilotIntelligenceRuntimeLike } from "../../core/runtime";
 import { generateThreadNameForNewThread } from "./thread-names";
@@ -23,32 +20,6 @@ import { getPlatformErrorStatus } from "../shared/intelligence-utils";
 import { startThreadLockHeartbeat } from "../../intelligence-platform/thread-lock-heartbeat";
 import { normalizeAnalyticsContext } from "../../intelligence-platform/analytics-context";
 import type { ThreadSummary } from "../../intelligence-platform";
-
-/** Restore streamed reasoning at its original position around the submitted, editable messages. */
-function restoreHiddenReasoning(
-  stored: Message[],
-  submitted: Message[],
-  deleted: unknown[],
-): Message[] {
-  const supplied = new Set(submitted.map((message) => message.id));
-  const excluded = new Set(deleted);
-  const following = new Map<string, Message[]>();
-  const restored: Message[] = [];
-  let group = restored;
-  for (const message of stored) {
-    if (supplied.has(message.id)) {
-      group = [];
-      following.set(message.id, group);
-    } else if (message.role === "reasoning" && !excluded.has(message.id)) {
-      group.push(message);
-    }
-  }
-  for (const message of submitted) {
-    restored.push(message);
-    for (const hidden of following.get(message.id) ?? []) restored.push(hidden);
-  }
-  return restored;
-}
 
 /**
  * Builds browser-facing realtime connection metadata owned by the runtime.
@@ -125,6 +96,15 @@ export async function handleIntelligenceRun({
     return user;
   }
   const userId = user.id;
+  if (
+    runtime.threadTransport === "http" &&
+    (await request.clone().json()).threadTransport !== "http"
+  ) {
+    return Response.json(
+      { error: "This runtime requires an HTTP-capable Intelligence client" },
+      { status: 426 },
+    );
+  }
 
   const proxyRequest = (
     input.forwardedProps as Record<string, unknown> | undefined
@@ -247,6 +227,10 @@ export async function handleIntelligenceRun({
     }
   }
 
+  if (runtime.threadTransport === "http") {
+    return startHttpThreadRun(runtime, agent, agentId, thread, userId, input);
+  }
+
   let canonicalThreadId = input.threadId;
   let canonicalRunId = input.runId;
   let joinToken: string | undefined;
@@ -314,95 +298,23 @@ export async function handleIntelligenceRun({
     );
   }
 
-  let canonicalInput: RunAgentInput = {
-    ...input,
-    threadId: canonicalThreadId,
-    runId: canonicalRunId,
-  };
-
-  let persistedInputMessages: Message[] | undefined;
-  if (Array.isArray(input.messages)) {
-    try {
-      const { __copilotkitRunHistory: history, ...forwardedProps } =
-        input.forwardedProps ?? {};
-      let historicMessageIds: Set<string>;
-      if (
-        history?.version === 1 &&
-        (history.fromMessageId === null ||
-          typeof history.fromMessageId === "string")
-      ) {
-        // Page reads keep older messages out of the browser. Restore only the
-        // unseen prefix: the submitted portion can contain edits or removals.
-        const platform = runtime.intelligence;
-        const stored = await platform.ɵgetThreadModelMessages(
-          canonicalThreadId,
-          userId,
-        );
-        historicMessageIds = new Set(stored.map((message) => message.id));
-        const supplied = new Set(input.messages.map((message) => message.id));
-        // A state-only page carries the last message of its hidden prefix.
-        const deleted = history.deletedReasoningIds;
-        const inclusive =
-          history.fromMessageId === null &&
-          Object.hasOwn(history, "prefixThroughMessageId");
-        const boundary = inclusive
-          ? history.prefixThroughMessageId
-          : history.fromMessageId;
-        let prefixLength = stored.findIndex(
-          (message) => message.id === boundary,
-        );
-        if (
-          boundary === null &&
-          (inclusive || Array.isArray(deleted) || !stored.length)
-        )
-          prefixLength = 0;
-        else if (inclusive && prefixLength >= 0) prefixLength++;
-        if (prefixLength < 0) {
-          await cleanupLock("stale-run-history");
-          return Response.json(
-            {
-              error:
-                "Thread history changed. Reload the thread before sending.",
-            },
-            { status: 412 },
-          );
-        }
-        const prefix = stored
-          .slice(0, prefixLength)
-          .filter(
-            (message) =>
-              message.role !== "activity" && !supplied.has(message.id),
-          );
-        canonicalInput = {
-          ...canonicalInput,
-          messages: Array.isArray(deleted)
-            ? restoreHiddenReasoning(stored, input.messages, deleted)
-            : [...prefix, ...input.messages],
-          forwardedProps,
-        };
-        agent.setMessages(canonicalInput.messages);
-      } else {
-        historicMessageIds = new Set(
-          await runtime.intelligence.ɵgetThreadMessageIds({
-            threadId: canonicalThreadId,
-            userId,
-          }),
-        );
-      }
-      persistedInputMessages = input.messages.filter(
-        (message) => !historicMessageIds.has(message.id),
-      );
-    } catch (error) {
-      logger.error("Thread history lookup failed:", error);
-      await cleanupLock("thread-history-lookup-failed");
-      return Response.json(
-        {
-          error: "Thread history lookup failed",
-        },
-        { status: 502 },
-      );
-    }
+  const prepared = await prepareThreadInput(
+    runtime.intelligence,
+    agent,
+    input,
+    userId,
+    canonicalThreadId,
+    canonicalRunId,
+  );
+  if (prepared instanceof Response) {
+    await cleanupLock(
+      prepared.status === 412
+        ? "stale-run-history"
+        : "thread-history-lookup-failed",
+    );
+    return prepared;
   }
+  const { canonicalInput, persistedInputMessages } = prepared;
 
   runtimeTelemetry.capture("oss.runtime.agent_execution_stream_started", {});
 
