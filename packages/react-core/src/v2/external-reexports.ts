@@ -19,6 +19,7 @@ export {
   INSPECTOR_THREAD_BRIDGE_PLUGIN_ID,
   IntelligenceAgent,
   IntelligenceReplayFailedError,
+  IntelligenceThreadHistoryChangedError,
   MEMORY_ERROR_REGISTRY,
   MemoryError,
   ProxiedCopilotRuntimeAgent,

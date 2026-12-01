@@ -73,6 +73,8 @@ export interface UseAttachmentsReturn {
    * No-ops if the queue is already empty (no state update triggered).
    */
   consumeAttachments: () => Attachment[];
+  /** Put already-uploaded attachments back into a rejected draft. */
+  restoreAttachments: (items: Attachment[]) => void;
 }
 
 /**
@@ -359,6 +361,16 @@ export function useAttachments({
     return ready;
   }, []);
 
+  const restoreAttachments = useCallback((items: Attachment[]) => {
+    if (items.length)
+      setAttachments((current) => [
+        ...items.filter(
+          (item) => !current.some((existing) => existing.id === item.id),
+        ),
+        ...current,
+      ]);
+  }, []);
+
   return {
     attachments,
     enabled,
@@ -372,5 +384,6 @@ export function useAttachments({
     handleDrop,
     removeAttachment,
     consumeAttachments,
+    restoreAttachments,
   };
 }

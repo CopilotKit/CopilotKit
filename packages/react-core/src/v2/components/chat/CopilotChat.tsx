@@ -15,10 +15,15 @@ import {
   randomUUID,
   TranscriptionErrorCode,
 } from "@copilotkit/shared";
-import type { AttachmentsConfig, InputContent } from "@copilotkit/shared";
+import type {
+  Attachment,
+  AttachmentsConfig,
+  InputContent,
+} from "@copilotkit/shared";
 import type { Suggestion } from "@copilotkit/core";
 import {
   CopilotKitCoreErrorCode,
+  IntelligenceThreadHistoryChangedError,
   CopilotKitCoreRuntimeConnectionStatus,
   getIntelligenceRunHistory,
   mergeIntelligenceRunHistoryMessages,
@@ -61,6 +66,14 @@ import {
 
 const subscribeToNoHistory = () => () => {};
 const noRunHistory = () => null;
+
+type RejectedDraft = {
+  text: string;
+  files: Attachment[];
+  /** A newer draft already occupied the composer when this request failed. */
+  separate: boolean;
+  refreshFailed: boolean;
+};
 
 export type CopilotChatProps = Omit<
   CopilotChatViewProps,
@@ -256,6 +269,19 @@ export function CopilotChat({
   const [transcribeMode, setTranscribeMode] =
     useState<CopilotChatInputMode>("input");
   const [inputValue, setInputValue] = useState("");
+  const inputValueRef = useRef(inputValue);
+  inputValueRef.current = inputValue;
+  const [rejectedDraft, updateRejectedDraft] = useState<RejectedDraft | null>(
+    null,
+  );
+  const rejectedDraftRef = useRef<RejectedDraft | null>(null);
+  const queuedDrafts = useRef<Pick<RejectedDraft, "text" | "files">[]>([]);
+  const setRejectedDraft = useCallback((draft: RejectedDraft | null) => {
+    rejectedDraftRef.current = draft;
+    updateRejectedDraft(draft);
+  }, []);
+  const [refreshingDraft, setRefreshingDraft] = useState(false);
+  const retryInFlight = useRef<RejectedDraft | null>(null);
   const [transcriptionError, setTranscriptionError] = useState<string | null>(
     null,
   );
@@ -274,6 +300,7 @@ export function CopilotChat({
     handleDrop,
     removeAttachment,
     consumeAttachments,
+    restoreAttachments,
   } = useAttachments({ config: attachmentsConfig });
 
   // onSubmitInput awaits an in-flight run before sending the new message, so
@@ -349,6 +376,7 @@ export function CopilotChat({
           }
         });
       pendingConnectionsRef.current.set(connectingAgent, pending);
+      return pending;
     },
     [copilotkit],
   );
@@ -483,6 +511,17 @@ export function CopilotChat({
       active: true,
     };
     previousThreadRef.current = selection;
+    if (previousThread && (threadChanged || previousThread.agent !== agent)) {
+      const previousDraft = rejectedDraftRef.current;
+      if (previousDraft && !previousDraft.separate) {
+        setInputValue("");
+        previousDraft.files.forEach((file) => removeAttachment(file.id));
+      }
+      setRejectedDraft(null);
+      setRefreshingDraft(false);
+      retryInFlight.current = null;
+      queuedDrafts.current = [];
+    }
     submissionQueueRef.current = Promise.resolve();
     failedConnectionsRef.current.delete(agent);
     const discardedThreadId =
@@ -936,11 +975,19 @@ export function CopilotChat({
   }, []);
 
   const onSubmitInput = useCallback(
-    async (value: string) => {
+    async (value: string, retry: RejectedDraft | null = null) => {
+      if (retryInFlight.current) return;
+      const selection = previousThreadRef.current;
+      const originalText = retry?.separate
+        ? retry.text
+        : inputValueRef.current || value;
+      const separate = retry?.separate === true;
+      const filesAtSubmit = selectedAttachmentsRef.current;
       // Block if uploads in progress (fast fail against current state before
       // the value is committed — re-checked against live state after the
       // await below, since an upload can start during the wait).
       if (
+        !separate &&
         selectedAttachmentsRef.current.some((a) => a.status === "uploading")
       ) {
         console.error(
@@ -955,11 +1002,74 @@ export function CopilotChat({
       // run. If the post-await guard later BLOCKS the send (e.g. an upload
       // starts during the await), the typed text is RESTORED to the composer
       // below so it is never silently lost.
-      setInputValue("");
+      if (retry) {
+        retryInFlight.current = retry;
+        setRefreshingDraft(true);
+      }
+      const retryFiles = retry
+        ? separate
+          ? retry.files
+          : consumeAttachments()
+        : undefined;
+      if (!separate) {
+        inputValueRef.current = "";
+        setInputValue("");
+      }
+
+      const restoreDraft = (
+        files: Attachment[],
+        refreshFailed: boolean,
+        text = originalText,
+      ) => {
+        // Preserve a newer draft independently, including files added during the request.
+        const keepSeparate =
+          separate ||
+          Boolean(inputValueRef.current) ||
+          selectedAttachmentsRef.current.some(
+            (file) => !files.some((sent) => sent.id === file.id),
+          );
+        if (!keepSeparate) {
+          setInputValue(text);
+          restoreAttachments(files);
+        }
+        setRejectedDraft({
+          text,
+          files,
+          separate: keepSeparate,
+          refreshFailed,
+        });
+      };
 
       await enqueueSubmission(async () => {
+        const rejected = rejectedDraftRef.current;
+        if (!retry && rejected) {
+          // This Enter was queued before the preceding send failed. Keep the turn
+          // for the user to review, without running it against the stale view.
+          const files = filesAtSubmit.filter(
+            (file) =>
+              file.status === "ready" &&
+              !rejected.files.some((previous) => previous.id === file.id),
+          );
+          files.forEach((file) => removeAttachment(file.id));
+          queuedDrafts.current.push({ text: originalText, files });
+          return;
+        }
         // If a run is already in flight, let it finish before sending the new
         // message instead of pre-empting it (see waitForActiveRunToSettle).
+        if (retry) {
+          await trackConnection(agent, async () => {
+            await copilotkit.connectAgent({
+              agent,
+              intelligenceRunHistory: "paged",
+            });
+          });
+          if (!selection?.active || previousThreadRef.current !== selection)
+            return;
+          if (failedConnectionsRef.current.has(agent)) {
+            restoreDraft(retryFiles ?? [], true);
+            return;
+          }
+        }
         const ready = await waitForActiveRunToSettle();
         if (ready !== true) {
           if (ready === "failed") setInputValue(value);
@@ -974,6 +1084,7 @@ export function CopilotChat({
         // lost, and surface a user-visible banner — console.error alone is
         // invisible to the user.
         if (
+          !retryFiles &&
           selectedAttachmentsRef.current.some((a) => a.status === "uploading")
         ) {
           console.error(
@@ -984,7 +1095,8 @@ export function CopilotChat({
           return;
         }
 
-        const readyAttachments = consumeAttachments();
+        const readyAttachments = retryFiles ?? consumeAttachments();
+        const messageId = randomUUID();
 
         if (readyAttachments.length > 0) {
           const contentParts: InputContent[] = [];
@@ -995,13 +1107,13 @@ export function CopilotChat({
             contentParts.push(createAttachmentContent(att));
           }
           agent.addMessage({
-            id: randomUUID(),
+            id: messageId,
             role: "user",
             content: contentParts,
           });
         } else {
           agent.addMessage({
-            id: randomUUID(),
+            id: messageId,
             role: "user",
             content: value,
           });
@@ -1019,7 +1131,28 @@ export function CopilotChat({
             agent,
             ...(localRunId !== undefined ? { runId: localRunId } : {}),
           });
+          if (
+            retry &&
+            selection?.active &&
+            previousThreadRef.current === selection
+          ) {
+            const next = queuedDrafts.current.shift();
+            if (next) restoreDraft(next.files, false, next.text);
+            else setRejectedDraft(null);
+          }
         } catch (error) {
+          if (
+            error instanceof IntelligenceThreadHistoryChangedError &&
+            error.threadId === selection?.threadId
+          ) {
+            agent.setMessages(
+              agent.messages.filter((message) => message.id !== messageId),
+            );
+            if (!selection.active || previousThreadRef.current !== selection)
+              return;
+            restoreDraft(readyAttachments, false);
+            return;
+          }
           console.error("CopilotChat: runAgent failed", error);
         } finally {
           if (localRunId) {
@@ -1039,12 +1172,20 @@ export function CopilotChat({
           }
         }
       });
+      if (retry && retryInFlight.current === retry) {
+        retryInFlight.current = null;
+        setRefreshingDraft(false);
+      }
     },
     // copilotkit is intentionally excluded — it is a stable ref that never changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       agent,
       consumeAttachments,
+      restoreAttachments,
+      removeAttachment,
+      setRejectedDraft,
+      trackConnection,
       waitForActiveRunToSettle,
       enqueueSubmission,
       hasNativeIntelligenceRunActivity,
@@ -1388,7 +1529,12 @@ export function CopilotChat({
     // `onSubmitMessage` disables the send control (canSend keys off it) and
     // makes Enter a no-op that preserves the composer text until the real
     // agent is bound.
-    onSubmitMessage: isReady ? onSubmitInput : undefined,
+    onSubmitMessage:
+      !isReady || refreshingDraft || rejectedDraft?.separate
+        ? undefined
+        : rejectedDraft
+          ? (value) => onSubmitInput(value, rejectedDraft)
+          : onSubmitInput,
     onStop: effectiveStopHandler,
     inputMode: effectiveMode,
     inputValue,
@@ -1436,6 +1582,37 @@ export function CopilotChat({
           />
         )}
         {!isChatLicensed && <InlineFeatureWarning featureName="Chat" />}
+        {rejectedDraft && (
+          <div className="cpk:shrink-0 cpk:px-4 cpk:py-2 cpk:text-sm">
+            <p role="alert">
+              {rejectedDraft.refreshFailed
+                ? "Couldn’t refresh the conversation. Your message still hasn’t been sent."
+                : "This conversation changed. Your message wasn’t sent."}
+            </p>
+            {rejectedDraft.separate && (
+              <p className="cpk:whitespace-pre-wrap">{rejectedDraft.text}</p>
+            )}
+            <button
+              type="button"
+              className="cpk:underline"
+              disabled={
+                refreshingDraft ||
+                (!rejectedDraft.separate && !inputValue.trim())
+              }
+              onClick={() =>
+                onSubmitInput(
+                  (rejectedDraft.separate
+                    ? rejectedDraft.text
+                    : inputValue
+                  ).trim(),
+                  rejectedDraft,
+                )
+              }
+            >
+              Refresh and send
+            </button>
+          </div>
+        )}
         {transcriptionError && (
           <div
             style={{

@@ -142,6 +142,12 @@ const response = await ChatOpenAI({ model: "gpt-6-luna" }).invoke(
   </a>
 </p>
 
+## Recover a rejected send in React v2
+
+If another viewer changes an Intelligence conversation before your message is accepted, the standard `CopilotChat` composer keeps your draft and its uploaded files. Choose **Refresh and send** to load the current conversation and send once. You can edit the restored text first. If you already started a new draft, the recovery action sends the earlier message and leaves the new draft in the composer.
+
+The draft stays in the mounted chat. Refreshing the browser or switching threads ends recovery for that draft.
+
 ## Documentation
 
 To get started with CopilotKit, please check out the [documentation](https://docs.copilotkit.ai).
