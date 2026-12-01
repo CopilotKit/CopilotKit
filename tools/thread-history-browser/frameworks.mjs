@@ -54,6 +54,10 @@ try {
         let count = 0,
           olderRelease,
           sendLive;
+        let releaseSwitchedThread;
+        const switchPending = new Promise((resolve) => {
+          releaseSwitchedThread = resolve;
+        });
         page.on("pageerror", (e) => {
           errors.push(e.message);
           console.log("pageerror", e.message);
@@ -72,18 +76,20 @@ try {
             },
           }),
         );
-        await page.route("**/agent/default/connect", (r) => {
+        await page.route("**/agent/default/connect", async (r) => {
           count++;
-          if (count === 2)
+          const { threadId } = r.request().postDataJSON();
+          if (!legacy && count === 2)
             return r.fulfill({ status: 503, body: "test failure" });
+          if (threadId === "second-history-thread") await switchPending;
           return r.fulfill({
             json: {
-              threadId: "history-browser-thread",
+              threadId,
               runId: null,
               joinToken: "test",
               realtime: {
                 clientUrl: origin.replace("http:", "ws:") + "/client",
-                topic: "thread:history-browser-thread",
+                topic: "thread:" + threadId,
               },
               ...(legacy ? {} : { runHistoryVersion: 1 }),
             },
@@ -98,7 +104,12 @@ try {
             if (e !== "phx_join") return;
             const before = p.run_history?.before;
             joins.push(before ? "before" : p.run_history ? "latest" : "full");
-            const id = before ? "earlier" : "newest";
+            const id =
+              t === "thread:second-history-thread"
+                ? "second-thread-row"
+                : before
+                  ? "earlier"
+                  : "newest";
             const release = () => {
               send("ag_ui_event", {
                 type: "MESSAGES_SNAPSHOT",
@@ -177,6 +188,41 @@ try {
             errors.length
           )
             throw new Error("Unexpected history result");
+          const firstThreadRequests = count;
+          const firstThreadJoins = [...joins];
+          let threadSwitch;
+          if (framework === "vue") {
+            await Promise.all([
+              page.waitForRequest(
+                (request) =>
+                  request.url().endsWith("/agent/default/connect") &&
+                  request.postDataJSON()?.threadId === "second-history-thread",
+              ),
+              page.getByRole("button", { name: "Switch thread" }).click(),
+            ]);
+            await page
+              .getByRole("listitem")
+              .first()
+              .waitFor({ state: "detached" });
+            releaseSwitchedThread();
+            await page
+              .getByText("second-thread-row", { exact: true })
+              .waitFor();
+            const switchedRows = await page
+              .getByRole("listitem")
+              .allTextContents();
+            const newJoins = joins.slice(firstThreadJoins.length);
+            if (
+              switchedRows.join(",") !== "second-thread-row" ||
+              count !== firstThreadRequests + 1 ||
+              newJoins.join(",") !== (legacy ? "full" : "latest") ||
+              errors.length
+            )
+              throw new Error(
+                "Switching threads must replace the transcript with one new connection",
+              );
+            threadSwitch = { joins: newJoins, orderedRows: switchedRows };
+          }
           await page.getByRole("button", { name: "Close view" }).click();
           await page
             .getByRole("listitem")
@@ -186,9 +232,10 @@ try {
             framework,
             engine: "Chromium " + browser.version(),
             mode: legacy ? "legacy" : "paged",
-            credentialRequests: count,
-            joins,
+            credentialRequests: firstThreadRequests,
+            joins: firstThreadJoins,
             orderedRows: ids,
+            ...(threadSwitch && { threadSwitch }),
             observed: legacy
               ? ["full fallback"]
               : ["loading", "error", "retry", "end", "live"],
@@ -209,6 +256,7 @@ try {
           });
           throw e;
         } finally {
+          releaseSwitchedThread();
           await page.close();
         }
       }

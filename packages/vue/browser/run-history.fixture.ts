@@ -3,6 +3,7 @@ import {
   computed,
   defineComponent,
   h,
+  ref,
   shallowRef,
   watch,
 } from "vue";
@@ -20,17 +21,19 @@ import type { IntelligenceRunHistorySnapshot } from "@copilotkit/core";
 const SavedThread = defineComponent({
   setup() {
     const { copilotkit } = useCopilotKit();
+    const threadId = ref(
+      new URLSearchParams(location.search).get("thread") ??
+        "history-browser-thread",
+    );
     const { agent } = useAgent({
       agentId: "history-view",
       runtimeAgentId: "default",
-      threadId:
-        new URLSearchParams(location.search).get("thread") ??
-        "history-browser-thread",
+      threadId,
     });
     const page = shallowRef<IntelligenceRunHistorySnapshot | undefined>();
     watch(
-      () => agent.value,
-      (current, _, cleanup) => {
+      [() => agent.value, threadId],
+      ([current], _, cleanup) => {
         if (!current) return;
         const history = getIntelligenceRunHistory(current);
         const stop = history?.subscribe(() => {
@@ -55,6 +58,11 @@ const SavedThread = defineComponent({
     );
     return () =>
       h("section", [
+        h(
+          "button",
+          { onClick: () => (threadId.value = "second-history-thread") },
+          "Switch thread",
+        ),
         page.value?.hasOlder
           ? h(
               "button",

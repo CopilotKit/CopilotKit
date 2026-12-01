@@ -197,9 +197,10 @@ For multi-user applications, configure the runtime to [scope Rich Threads to the
 ## Page through a selected thread
 
 The built-in Vue chat opens its full connected history. For a custom
-transcript, use the scoped `useAgent({ agentId, runtimeAgentId, threadId })`
-composable and watch `() => agent.value`. This tracks changes to the selected
-agent's identity while its ordinary message updates continue to render.
+transcript, pass the selected thread ID as a Vue `ref` to
+`useAgent({ agentId, runtimeAgentId, threadId })`. Watch
+`[() => agent.value, threadId]` with `{ immediate: true }`. This connects on
+mount and reconnects when the user selects another thread on the same agent.
 
 Get the controller with `getIntelligenceRunHistory(currentAgent)` from
 `@copilotkit/core`. Subscribe before calling
@@ -208,7 +209,8 @@ Store the snapshot in a `shallowRef`. In a `computed`, combine its
 `olderMessages` with `agent.value.messages` using
 `mergeIntelligenceRunHistoryMessages`. The snapshot exposes `hasOlder`,
 `loadingOlder` and `olderError`. A failed `loadOlder()` rejects and leaves the
-same page available to retry. The watcher's cleanup should unsubscribe and
-detach the agent when the view closes.
+same page available to retry. In the watcher's cleanup, unsubscribe and call
+`currentAgent.detachActiveRun()`. Vue runs this cleanup before connecting the
+next selection and when the view closes.
 
 [Open the tested Vue component](https://github.com/CopilotKit/CopilotKit/blob/main/packages/vue/browser/run-history.fixture.ts).
