@@ -448,7 +448,6 @@ reasoning after the first visible message.
 node tools/runtime-conformance/run.mjs --filter runner.live-snapshot-retains-only-hidden-reasoning -- node tools/runtime-conformance/typescript-driver.mjs
 ```
 
-
 ## Gateway-free HTTP threads
 
 With the runtime in HTTP mode, the four `http-thread.` cases exercise the public

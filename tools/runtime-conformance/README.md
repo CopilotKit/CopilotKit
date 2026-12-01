@@ -35,22 +35,22 @@ An empty case selection is an error.
 
 ## Driver configuration
 
-| Key                   | Purpose                                                        |
-| --------------------- | -------------------------------------------------------------- |
-| `port`                | Listen on this loopback port. Zero requests an available port. |
+| Key                   | Purpose                                                           |
+| --------------------- | ----------------------------------------------------------------- |
+| `port`                | Listen on this loopback port. Zero requests an available port.    |
 | `threadTransport`     | Set to `http` for gateway-free threads. The default uses Phoenix. |
-| `apiUrl`              | Platform HTTP base URL                                         |
-| `runnerUrl`           | Phoenix runner base URL, ending in `/runner`                   |
-| `clientUrl`           | Browser realtime base URL, ending in `/client`                 |
-| `apiKey`              | Fixture project key                                            |
-| `agentUrl`            | Fixture AG-UI HTTP agent                                       |
-| `telemetryUrl`        | Fixture analytics collector                                    |
-| `telemetrySampleRate` | One for deterministic lifecycle assertions                     |
-| `telemetryDisabled`   | Explicit analytics opt-out                                     |
-| `telemetryId`         | Header-only analytics identity                                 |
-| `licenseToken`        | Legacy token with an analytics identity claim                  |
-| `a2ui`                | A2UI configuration for the selected case                       |
-| `mcpApps`             | MCP server configuration for the selected case                 |
+| `apiUrl`              | Platform HTTP base URL                                            |
+| `runnerUrl`           | Phoenix runner base URL, ending in `/runner`                      |
+| `clientUrl`           | Browser realtime base URL, ending in `/client`                    |
+| `apiKey`              | Fixture project key                                               |
+| `agentUrl`            | Fixture AG-UI HTTP agent                                          |
+| `telemetryUrl`        | Fixture analytics collector                                       |
+| `telemetrySampleRate` | One for deterministic lifecycle assertions                        |
+| `telemetryDisabled`   | Explicit analytics opt-out                                        |
+| `telemetryId`         | Header-only analytics identity                                    |
+| `licenseToken`        | Legacy token with an analytics identity claim                     |
+| `a2ui`                | A2UI configuration for the selected case                          |
+| `mcpApps`             | MCP server configuration for the selected case                    |
 
 Each driver configures agent `default` and a trusted identity callback.
 The callback uses `x-test-user-id` and `x-test-user-name`, with defaults `test-user` and `Test User`.
