@@ -178,6 +178,7 @@ for (const rows of [48, 50, 52]) {
     const responseAt = Date.now();
     server.release();
     await expect(page.getByText("Start of conversation")).toBeAttached();
+    await expect(page.getByText("Start of conversation")).not.toBeFocused();
     const pageMs = Date.now() - responseAt;
     await expect
       .poll(async () => (await geometry(page, before.key)).key)
@@ -221,4 +222,22 @@ test("an earlier Intelligence server loads its history in one connection", async
   expect(server.requests()).toBe(1);
   expect(server.requested).toHaveLength(1);
   expect(server.requested[0]).not.toHaveProperty("run_history");
+});
+
+test("keeps the keyboard reader at the history control through the final page", async ({
+  page,
+}) => {
+  const server = await serve(page, 8);
+  await page.goto("/run-history");
+  const button = page.getByRole("button", { name: "Load earlier messages" });
+  await button.evaluate((element) =>
+    (element as HTMLElement).focus({ preventScroll: true }),
+  );
+  await page.keyboard.press("Enter");
+  await expect.poll(() => server.requested.length).toBe(2);
+  await expect(
+    page.getByRole("button", { name: "Loading earlier messages" }),
+  ).toBeFocused();
+  server.release();
+  await expect(page.getByText("Start of conversation")).toBeFocused();
 });

@@ -18,6 +18,18 @@ export function EarlierMessages() {
   const labels =
     useCopilotChatConfiguration()?.labels ?? CopilotChatDefaultLabels;
   const [failed, setFailed] = useState(false);
+  const button = React.useRef<HTMLButtonElement | null>(null);
+  const focusStart = React.useRef(false);
+  const bindButton = React.useCallback((node: HTMLButtonElement | null) => {
+    if (!node) focusStart.current = button.current?.matches(":focus") ?? false;
+    button.current = node;
+  }, []);
+  const bindStart = React.useCallback((node: HTMLSpanElement | null) => {
+    if (node && focusStart.current) {
+      focusStart.current = false;
+      node.focus({ preventScroll: true });
+    }
+  }, []);
   const history = page?.history;
   const hasOlder = page?.snapshot.hasOlder;
   const loading = page?.snapshot.loadingOlder;
@@ -49,7 +61,8 @@ export function EarlierMessages() {
         <button
           type="button"
           onClick={load}
-          disabled={loading}
+          ref={bindButton}
+          aria-disabled={loading || undefined}
           className="cpk:px-3 cpk:py-1 cpk:rounded-md cpk:hover:bg-muted cpk:focus-visible:outline-2"
         >
           {failed
@@ -59,7 +72,9 @@ export function EarlierMessages() {
               : labels.chatLoadEarlierMessagesLabel}
         </button>
       ) : (
-        <span>{labels.chatStartOfConversationLabel}</span>
+        <span ref={bindStart} tabIndex={-1}>
+          {labels.chatStartOfConversationLabel}
+        </span>
       )}
     </div>
   );
