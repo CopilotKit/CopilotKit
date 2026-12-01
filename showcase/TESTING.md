@@ -141,7 +141,8 @@ showcase-iso<N>-aimock` + DOM/probe text):
    | `turnIndex`     | integer: count of `role:"assistant"` messages                                                                      |
    | `context`       | equality vs `x-aimock-context` header                                                                              |
 
-   First-match-wins. Order entries specific-before-generic.
+   Give each tool phase distinct match criteria. Order more specific entries
+   first when overlapping matches have the same positional criteria.
 
 7. **aimock caches fixtures at container startup.** Editing a fixture in a live
    stack requires `docker restart showcase-iso<N>-aimock` to reload. Fresh
