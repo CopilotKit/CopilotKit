@@ -115,10 +115,10 @@ export interface CopilotKitProviderProps {
    * When `true`, every frontend tool that has a `handler` and a `description`
    * is registered with WebMCP, unless the tool sets `webmcp: false`.
    * Human-in-the-loop tools and render-only tools are not included. When
-   * `false`, only tools that set `webmcp` themselves are registered. Does
-   * nothing in browsers without WebMCP support. Turn it on only when every
-   * handler checks its own authorization: any browser agent on the page can
-   * call an exposed tool.
+   * `false`, only tools that set `webmcp: true` or `webmcp: { annotations }`
+   * are registered. Does nothing in browsers without WebMCP support. Turn it
+   * on only when every handler checks its own authorization: any browser
+   * agent on the page can call an exposed tool.
    *
    * ```vue
    * <CopilotKitProvider runtime-url="/api/copilotkit" defaultWebMCPTools />

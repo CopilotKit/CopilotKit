@@ -71,7 +71,7 @@ React Native does not expose `document.modelContext`, so WebMCP registration is 
 
 ## How CopilotKit connects WebMCP
 
-1. Your app registers a CopilotKit frontend tool that sets `webmcp`, or `defaultWebMCPTools` is on.
+1. Your app registers a CopilotKit frontend tool that sets `webmcp: true` or `webmcp: { annotations }`, or `defaultWebMCPTools` is on.
 2. CopilotKit mirrors the tool's name, description, JSON Schema, annotations, and handler onto `document.modelContext`.
 3. A compatible browser agent discovers the tool and calls the same JavaScript handler while the page is open.
 4. CopilotKit unregisters the WebMCP tool when the frontend tool is removed or becomes unavailable, and unregisters all tools when the provider unmounts.

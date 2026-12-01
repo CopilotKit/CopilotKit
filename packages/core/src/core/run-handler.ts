@@ -2137,7 +2137,7 @@ export class RunHandler {
    * `defaultWebMCPTools` (see `isWebMCPTool`); the same availability rules as
    * `buildFrontendTools` apply. WebMCP tools are page-level, so unlike the
    * agent tool list they are not filtered by agentId. On a name collision
-   * across agentIds, the first tool that set `webmcp` itself wins; without
+   * across agentIds, the first tool that opted in with `webmcp` itself wins; without
    * one, the first registration wins.
    */
   private syncWebMCP(): void {
