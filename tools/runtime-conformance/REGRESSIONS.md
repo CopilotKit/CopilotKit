@@ -447,3 +447,35 @@ reasoning after the first visible message.
 ```sh
 node tools/runtime-conformance/run.mjs --filter runner.live-snapshot-retains-only-hidden-reasoning -- node tools/runtime-conformance/typescript-driver.mjs
 ```
+
+
+## Gateway-free HTTP threads
+
+With the runtime in HTTP mode, the four `http-thread.` cases exercise the public
+`/info`, `/connect`, `/run` and `/stop` routes with both Phoenix endpoints disabled.
+Before the transport change, Go and Python failed the discovery assertion. Both
+then failed on two legal 4.5 MiB deltas because their SSE readers rejected the
+first large frame. Each check passed after the runtime changes.
+
+The durable run test compares all 50 generated text deltas, event IDs, sequence
+numbers and the single terminal event. It drops a start response and an append
+response after the fixture commits each operation. It also checks the admitted
+model session ID, the canonical thread stored with events and the submitted
+parent run. The size test verifies an 8 MiB write budget and a new batch after
+a definite 413, including a small terminal error when a singleton is too large.
+
+A second runtime process attaches to a quiet producer, fails to stop it as
+another user, observes two proof renewals and stops it as the owner. The
+fixture records one model invocation, one durable terminal event and no
+Phoenix grants or joins. An independent engineering review checked the
+assertions, atomic fixture append and separate process launch. In a separate
+local integration run against the real App API, the owner invoked the model
+once, the second runtime invoked it zero times, the wrong owner received 404,
+and the stop produced a durable terminal event.
+
+Run the focused cases with a built driver:
+
+```sh
+go -C packages/runtime-go build -o /tmp/copilotkit-go-driver ./cmd/conformance
+node tools/runtime-conformance/run.mjs --filter http-thread. -- /tmp/copilotkit-go-driver
+```

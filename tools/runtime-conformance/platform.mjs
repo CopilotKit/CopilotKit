@@ -1,3 +1,4 @@
+import { createHttpThreadPlatform } from "./http-thread-platform.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -8,14 +9,16 @@ import { LLMock, MCPMock } from "@copilotkit/aimock";
 import { createClientGateway } from "./client-gateway.mjs";
 
 /** Read bounded JSON from an actual request, preserving empty bodies. */
-async function readBody(request) {
-  let text = "";
+async function readBody(request, maxBytes = 2_000_000) {
+  const chunks = [];
+  let bytes = 0;
   for await (const chunk of request) {
-    text += chunk;
-    if (text.length > 2_000_000)
-      throw new Error("Fixture request exceeded 2 MB");
+    bytes += chunk.length;
+    if (bytes <= maxBytes) chunks.push(chunk);
   }
-  return text ? JSON.parse(text) : undefined;
+  if (bytes > maxBytes)
+    throw new RangeError("Fixture request exceeded its body limit");
+  return bytes ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined;
 }
 
 /** Send the same JSON framing as the real platform. */
@@ -51,6 +54,12 @@ export async function startPlatform() {
   const memories = new Map();
   const requests = [];
   const events = [];
+  const httpThreads = createHttpThreadPlatform({
+    threads,
+    locks,
+    events,
+    json,
+  });
   const attempts = [];
   const joins = [];
   const telemetry = [];
@@ -155,7 +164,21 @@ export async function startPlatform() {
   /** Apply platform state changes only through authenticated wire operations. */
   async function handle(request, response) {
     const url = new URL(request.url, "http://fixture.local");
-    const body = await readBody(request);
+    let body;
+    try {
+      body = await readBody(
+        request,
+        /^\/api\/v2\/runtime\/threads\/[^/]+\/agent-runs\/[^/]+\/events$/.test(
+          url.pathname,
+        )
+          ? 9 * 1024 * 1024
+          : undefined,
+      );
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      json(response, 413, { code: "REQUEST_TOO_LARGE" });
+      return;
+    }
     const record = {
       method: request.method,
       path: url.pathname,
@@ -279,6 +302,7 @@ export async function startPlatform() {
       json(response, fault.status, fault.body);
       return;
     }
+    if (httpThreads.handle(request, response, url, body)) return;
     if (url.pathname === "/api/entitlements/runtime") {
       json(response, 200, {
         status: "ready",
@@ -725,6 +749,7 @@ export async function startPlatform() {
       for (const acknowledge of heldAcknowledgements.splice(0)) acknowledge();
     },
     seedThread,
+    httpThreads,
     /** Await an observable protocol condition with a bounded diagnostic timeout. */
     async waitFor(predicate, timeoutMs = 5000) {
       const deadline = Date.now() + timeoutMs;
