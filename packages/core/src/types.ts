@@ -139,8 +139,8 @@ export type FrontendTool<
    * - `true` — register with default annotations.
    * - `{ annotations }` — register with the given WebMCP annotations.
    * - `false` — do not register.
-   * - `undefined` — follow the core's `defaultWebMCPTools` setting (on by
-   *   default). The default covers tools that have a `handler` and a
+   * - `undefined` — follow the core's `defaultWebMCPTools` setting (off by
+   *   default). When it is on, it covers tools that have a `handler` and a
    *   `description` and are not human-in-the-loop tools.
    *
    * The tool's `handler` runs when a browser agent calls the tool; the handler

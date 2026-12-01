@@ -10,8 +10,8 @@ import type { CopilotKitCoreVue } from "../../lib/vue-core";
 /**
  * The `defaultWebMCPTools` prop. The registration rules themselves are tested
  * in `packages/core/src/core/__tests__/run-handler-webmcp.test.ts`; these
- * assert that the prop reaches the core, including Vue's boolean-prop casting
- * (an absent boolean prop is `false` unless it has a default).
+ * assert that the prop reaches the core, including through the v1 wrapper,
+ * and that the provider releases its registrations when it unmounts.
  */
 let registered: Map<string, unknown>;
 // Every registration ever made, including ones that were later removed.
@@ -70,15 +70,25 @@ function mountProvider(
 }
 
 describe("CopilotKitProvider defaultWebMCPTools", () => {
-  it("exposes tools without a webmcp flag by default", () => {
+  it("only exposes opted-in tools by default", () => {
     const { getCore } = mountProvider(CopilotKitProvider);
+
+    expect(getCore().defaultWebMCPTools).toBe(false);
+    // Never registered, not registered and then removed.
+    expect(registerCalls).not.toContain("searchOrders");
+  });
+
+  it("exposes tools without a webmcp flag when set to true", () => {
+    const { getCore } = mountProvider(CopilotKitProvider, {
+      defaultWebMCPTools: true,
+    });
 
     expect(getCore().defaultWebMCPTools).toBe(true);
     expect(registered.has("searchOrders")).toBe(true);
   });
 
-  it("keeps the default on through the v1 CopilotKit wrapper", () => {
-    const { getCore } = mountProvider(CopilotKit);
+  it("passes the setting through the v1 CopilotKit wrapper", () => {
+    const { getCore } = mountProvider(CopilotKit, { defaultWebMCPTools: true });
 
     expect(getCore().defaultWebMCPTools).toBe(true);
     expect(registered.has("searchOrders")).toBe(true);
@@ -90,8 +100,6 @@ describe("CopilotKitProvider defaultWebMCPTools", () => {
     });
 
     expect(getCore().defaultWebMCPTools).toBe(false);
-    expect(registered.has("searchOrders")).toBe(false);
-    // Never registered, not registered and then removed.
     expect(registerCalls).not.toContain("searchOrders");
   });
 
@@ -108,6 +116,7 @@ describe("CopilotKitProvider defaultWebMCPTools", () => {
 
   it("removes every registration when the provider unmounts", () => {
     const { wrapper } = mountProvider(CopilotKitProvider, {
+      defaultWebMCPTools: true,
       frontendTools: [
         {
           name: "providerTool",
@@ -143,7 +152,11 @@ describe("CopilotKitProvider defaultWebMCPTools", () => {
         return { frontendTools };
       },
       template: `
-        <CopilotKitProvider :key="providerKey" :frontend-tools="frontendTools" />
+        <CopilotKitProvider
+          :key="providerKey"
+          :frontend-tools="frontendTools"
+          :defaultWebMCPTools="true"
+        />
       `,
     });
     const wrapper = mount(Host, { props: { providerKey: "a" } });

@@ -202,18 +202,20 @@ export interface CopilotKitProviderProps {
   humanInTheLoop?: ReactHumanInTheLoop[];
   /**
    * Expose your frontend tools to browser agents through WebMCP
-   * (`document.modelContext`), not only to your own agent. Defaults to `true`.
+   * (`document.modelContext`), not only to your own agent. Defaults to `false`.
    *
    * When `true`, every frontend tool that has a `handler` and a `description`
    * is registered with WebMCP, unless the tool sets `webmcp: false`.
-   * Human-in-the-loop tools and render-only tools are not registered by
-   * default. When `false`, only tools that set `webmcp` themselves are
-   * registered. Does nothing in browsers without WebMCP support.
+   * Human-in-the-loop tools and render-only tools are not included. When
+   * `false`, only tools that set `webmcp` themselves are registered. Does
+   * nothing in browsers without WebMCP support. Turn it on only when every
+   * handler checks its own authorization: any browser agent on the page can
+   * call an exposed tool.
    *
    * @example
    * ```tsx
-   * // Only tools with `webmcp: true` are exposed to browser agents.
-   * <CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools={false}>
+   * // Every tool with a handler and a description is exposed to browser agents.
+   * <CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools>
    * ```
    */
   defaultWebMCPTools?: boolean;
@@ -464,7 +466,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   renderCustomMessages,
   frontendTools,
   humanInTheLoop,
-  defaultWebMCPTools = true,
+  defaultWebMCPTools = false,
   openGenerativeUI,
   enableInspector,
   agentId,

@@ -39,6 +39,12 @@ function createRunHandler(): RunHandler {
   return new RunHandler({} as CopilotKitCore);
 }
 
+function createDefaultOnRunHandler(): RunHandler {
+  const runHandler = createRunHandler();
+  runHandler.setDefaultWebMCPTools(true);
+  return runHandler;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -415,7 +421,7 @@ const handler = async () => "ok";
 describe("RunHandler WebMCP default (defaultWebMCPTools)", () => {
   it("registers a tool with a handler and description when webmcp is unset", () => {
     const modelContext = stubWebMCP();
-    const runHandler = createRunHandler();
+    const runHandler = createDefaultOnRunHandler();
 
     runHandler.addTool({
       name: "searchOrders",
@@ -428,11 +434,12 @@ describe("RunHandler WebMCP default (defaultWebMCPTools)", () => {
 
   it("registers provider tools passed to initialize", () => {
     const modelContext = stubWebMCP();
-    const runHandler = createRunHandler();
+    const runHandler = createDefaultOnRunHandler();
 
-    runHandler.initialize([
-      { name: "providerTool", description: "from props", handler },
-    ]);
+    runHandler.initialize(
+      [{ name: "providerTool", description: "from props", handler }],
+      { defaultWebMCPTools: true },
+    );
 
     expect(modelContext.registered.has("providerTool")).toBe(true);
   });
@@ -440,7 +447,7 @@ describe("RunHandler WebMCP default (defaultWebMCPTools)", () => {
   it("leaves out tools a browser agent cannot call on its own", () => {
     const modelContext = stubWebMCP();
     const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
-    const runHandler = createRunHandler();
+    const runHandler = createDefaultOnRunHandler();
 
     runHandler.addTool({ name: "displayOnly", description: "No handler" });
     runHandler.addTool({ name: "noDescription", handler });
@@ -462,9 +469,9 @@ describe("RunHandler WebMCP default (defaultWebMCPTools)", () => {
     expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("WebMCP"));
   });
 
-  it("registers nothing by default when defaultWebMCPTools is false", () => {
+  it("registers only explicit tools when defaultWebMCPTools is false", () => {
     const modelContext = stubWebMCP();
-    const runHandler = createRunHandler();
+    const runHandler = createDefaultOnRunHandler();
     runHandler.initialize(
       [{ name: "providerTool", description: "from props", handler }],
       { defaultWebMCPTools: false },
@@ -483,7 +490,7 @@ describe("RunHandler WebMCP default (defaultWebMCPTools)", () => {
 
   it("adds and removes default registrations when the setting changes", () => {
     const modelContext = stubWebMCP();
-    const runHandler = createRunHandler();
+    const runHandler = createDefaultOnRunHandler();
 
     runHandler.addTool({
       name: "defaultTool",
@@ -514,7 +521,7 @@ describe("RunHandler WebMCP default (defaultWebMCPTools)", () => {
   it("prefers a tool that set webmcp itself over a default-only tool with the same name", () => {
     const modelContext = stubWebMCP();
     const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
-    const runHandler = createRunHandler();
+    const runHandler = createDefaultOnRunHandler();
 
     runHandler.addTool({
       name: "search",
@@ -542,7 +549,7 @@ describe("RunHandler WebMCP default (defaultWebMCPTools)", () => {
   it("does not warn when same-named agent-scoped tools only use the default", () => {
     const modelContext = stubWebMCP();
     const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
-    const runHandler = createRunHandler();
+    const runHandler = createDefaultOnRunHandler();
 
     runHandler.addTool({
       name: "dup",
@@ -569,6 +576,7 @@ describe("CopilotKitCore startWebMCP / stopWebMCP", () => {
     const modelContext = stubWebMCP();
     const core = new CopilotKitCore({
       tools: [{ name: "providerTool", description: "from config", handler }],
+      defaultWebMCPTools: true,
       deferWebMCP: true,
     });
     core.addTool({ name: "hookTool", description: "Hook", handler });
@@ -588,6 +596,7 @@ describe("CopilotKitCore startWebMCP / stopWebMCP", () => {
     const modelContext = stubWebMCP();
     const core = new CopilotKitCore({
       tools: [{ name: "providerTool", description: "from config", handler }],
+      defaultWebMCPTools: true,
     });
     expect(modelContext.registered.has("providerTool")).toBe(true);
 
@@ -608,12 +617,14 @@ describe("CopilotKitCore startWebMCP / stopWebMCP", () => {
 describe("CopilotKitCore defaultWebMCPTools", () => {
   const tool = { name: "searchOrders", description: "Search", handler };
 
-  it("is on by default", () => {
+  it("is off by default", () => {
     const modelContext = stubWebMCP();
-    const core = new CopilotKitCore({ tools: [tool] });
+    const core = new CopilotKitCore({
+      tools: [tool, { ...tool, name: "explicitTool", webmcp: true }],
+    });
 
-    expect(core.defaultWebMCPTools).toBe(true);
-    expect(modelContext.registered.has("searchOrders")).toBe(true);
+    expect(core.defaultWebMCPTools).toBe(false);
+    expect([...modelContext.registered.keys()]).toEqual(["explicitTool"]);
   });
 
   it("follows the config and the setter", () => {

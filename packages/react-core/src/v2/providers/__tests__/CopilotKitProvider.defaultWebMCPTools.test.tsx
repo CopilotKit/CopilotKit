@@ -9,7 +9,8 @@ import type { CopilotKitCoreReact } from "../../lib/react-core";
  * The `defaultWebMCPTools` prop. The registration rules themselves are tested
  * in `packages/core/src/core/__tests__/run-handler-webmcp.test.ts`; these
  * assert that the prop reaches the core on mount and on every change, and that
- * a hook tool without `webmcp` reaches `document.modelContext` by default.
+ * a hook tool without `webmcp` reaches `document.modelContext` only when the
+ * prop is on.
  */
 let registered: Map<string, unknown>;
 // Every registration ever made, including ones that were later removed.
@@ -72,8 +73,16 @@ function renderProvider(defaultWebMCPTools?: boolean) {
 }
 
 describe("CopilotKitProvider defaultWebMCPTools", () => {
-  it("exposes tools without a webmcp flag by default", () => {
+  it("only exposes opted-in tools by default", () => {
     const { getCore } = renderProvider();
+
+    expect(getCore().defaultWebMCPTools).toBe(false);
+    // Never registered, not registered and then removed.
+    expect(registerCalls).not.toContain("searchOrders");
+  });
+
+  it("exposes tools without a webmcp flag when set to true", () => {
+    const { getCore } = renderProvider(true);
 
     expect(getCore().defaultWebMCPTools).toBe(true);
     expect(registered.has("searchOrders")).toBe(true);
@@ -83,8 +92,6 @@ describe("CopilotKitProvider defaultWebMCPTools", () => {
     const { getCore } = renderProvider(false);
 
     expect(getCore().defaultWebMCPTools).toBe(false);
-    expect(registered.has("searchOrders")).toBe(false);
-    // Never registered, not registered and then removed.
     expect(registerCalls).not.toContain("searchOrders");
   });
 
@@ -117,7 +124,7 @@ describe("CopilotKitProvider WebMCP lifecycle", () => {
     }
 
     render(
-      <CopilotKitProvider frontendTools={providerTools}>
+      <CopilotKitProvider frontendTools={providerTools} defaultWebMCPTools>
         <RenderProbe />
       </CopilotKitProvider>,
     );
@@ -128,7 +135,7 @@ describe("CopilotKitProvider WebMCP lifecycle", () => {
 
   it("removes every registration when the provider unmounts", () => {
     const ui = render(
-      <CopilotKitProvider frontendTools={providerTools}>
+      <CopilotKitProvider frontendTools={providerTools} defaultWebMCPTools>
         <Tool />
       </CopilotKitProvider>,
     );
@@ -145,7 +152,7 @@ describe("CopilotKitProvider WebMCP lifecycle", () => {
   it("keeps the tools registered under StrictMode", () => {
     render(
       <React.StrictMode>
-        <CopilotKitProvider frontendTools={providerTools}>
+        <CopilotKitProvider frontendTools={providerTools} defaultWebMCPTools>
           <Tool />
         </CopilotKitProvider>
       </React.StrictMode>,

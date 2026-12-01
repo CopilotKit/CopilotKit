@@ -112,8 +112,9 @@ export interface CopilotKitCoreConfig {
   /** Ordered collection of frontend tools available to the core. */
   tools?: FrontendTool<any>[];
   /**
-   * Expose frontend tools to browser agents through WebMCP
-   * (`document.modelContext`) by default. Defaults to `true`.
+   * Expose all frontend tools to browser agents through WebMCP
+   * (`document.modelContext`), not only tools that opt in one by one.
+   * Defaults to `false`.
    *
    * When `true`, every tool that has a `handler` and a `description`, is not a
    * human-in-the-loop tool, and does not set `webmcp` itself is registered with
@@ -549,7 +550,7 @@ export class CopilotKitCore {
     properties = {},
     agents__unsafe_dev_only = {},
     tools = [],
-    defaultWebMCPTools = true,
+    defaultWebMCPTools = false,
     deferWebMCP = false,
     suggestionsConfig = [],
     debug,

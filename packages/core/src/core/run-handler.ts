@@ -308,7 +308,7 @@ export class RunHandler {
    * Whether tools that do not set `webmcp` themselves are registered with
    * WebMCP. See `CopilotKitCoreConfig.defaultWebMCPTools`.
    */
-  private _defaultWebMCPTools = true;
+  private _defaultWebMCPTools = false;
 
   /**
    * Tracks the threadId of the most recent `connectAgent` call so we
@@ -441,7 +441,7 @@ export class RunHandler {
     tools: FrontendTool<any>[],
     options: { defaultWebMCPTools?: boolean; deferWebMCP?: boolean } = {},
   ): void {
-    this._defaultWebMCPTools = options.defaultWebMCPTools ?? true;
+    this._defaultWebMCPTools = options.defaultWebMCPTools ?? false;
     this._webmcpStarted = !options.deferWebMCP;
     // Copied, like `setTools` does: the merged view is memoized, so holding the
     // caller's array would let an in-place mutation of it go unnoticed. (It

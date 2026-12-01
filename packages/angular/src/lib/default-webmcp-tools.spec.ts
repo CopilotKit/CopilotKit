@@ -24,14 +24,14 @@ afterEach(() => {
 });
 
 describe("provideCopilotKit defaultWebMCPTools", () => {
-  it("is on by default", () => {
-    expect(createCopilotKit().core.defaultWebMCPTools).toBe(true);
+  it("is off by default", () => {
+    expect(createCopilotKit().core.defaultWebMCPTools).toBe(false);
   });
 
-  it("can be turned off", () => {
+  it("can be turned on", () => {
     expect(
-      createCopilotKit({ defaultWebMCPTools: false }).core.defaultWebMCPTools,
-    ).toBe(false);
+      createCopilotKit({ defaultWebMCPTools: true }).core.defaultWebMCPTools,
+    ).toBe(true);
   });
 
   it("removes the WebMCP registrations when the injector is destroyed", () => {
@@ -48,6 +48,7 @@ describe("provideCopilotKit defaultWebMCPTools", () => {
     };
 
     createCopilotKit({
+      defaultWebMCPTools: true,
       tools: [
         {
           name: "configTool",

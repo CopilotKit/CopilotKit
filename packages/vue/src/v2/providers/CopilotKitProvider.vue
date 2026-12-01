@@ -106,8 +106,6 @@ const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   selfManagedAgents: () => ({}),
   frontendTools: () => [],
   humanInTheLoop: () => [],
-  // Vue casts an absent boolean prop to `false`; the WebMCP default is on.
-  defaultWebMCPTools: true,
   renderCustomMessages: () => [],
   renderActivityMessages: () => [],
   openGenerativeUI: undefined,
