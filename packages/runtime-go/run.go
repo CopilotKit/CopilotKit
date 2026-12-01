@@ -54,6 +54,16 @@ func (a *HTTPAgent) Description() string { return a.DescriptionText }
 
 // Run executes an AG-UI SSE request with bounded event frames and cancellation.
 func (a *HTTPAgent) Run(ctx context.Context, input map[string]any, emit func(Event) error) error {
+	limit := 4 << 20
+	if ctx.Value(httpAgentFrameBudget{}) == httpBodyBudget {
+		limit = httpBodyBudget
+	}
+	return a.stream(ctx, input, emit, limit)
+}
+
+type httpAgentFrameBudget struct{}
+
+func (a *HTTPAgent) stream(ctx context.Context, input map[string]any, emit func(Event) error, limit int) error {
 	data, e := json.Marshal(input)
 	if e != nil {
 		return e
@@ -80,7 +90,8 @@ func (a *HTTPAgent) Run(ctx context.Context, input map[string]any, emit func(Eve
 		return errors.New("Agent HTTP request failed")
 	}
 	scanner := bufio.NewScanner(res.Body)
-	scanner.Buffer(make([]byte, 4096), 4<<20)
+	scanner.Buffer(make([]byte, 4096), limit)
+	frameBytes := 0
 	var lines []string
 	flush := func() error {
 		if len(lines) == 0 {
@@ -88,6 +99,7 @@ func (a *HTTPAgent) Run(ctx context.Context, input map[string]any, emit func(Eve
 		}
 		raw := strings.Join(lines, "\n")
 		lines = nil
+		frameBytes = 0
 		if raw == "[DONE]" {
 			return nil
 		}
@@ -107,10 +119,18 @@ func (a *HTTPAgent) Run(ctx context.Context, input map[string]any, emit func(Eve
 				return e
 			}
 		} else if strings.HasPrefix(line, "data:") {
-			lines = append(lines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
+			data := strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ")
+			frameBytes += len(data) + 1
+			if frameBytes > limit {
+				return errEventTooLarge
+			}
+			lines = append(lines, data)
 		}
 	}
 	if e := scanner.Err(); e != nil {
+		if errors.Is(e, bufio.ErrTooLong) && limit == httpBodyBudget {
+			return errEventTooLarge
+		}
 		return e
 	}
 	return flush()
@@ -188,18 +208,40 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 			return
 		}
 	}
-	lock, e := r.platform(req.Context(), "POST", path+"/lock", body, nil)
-	if e != nil {
-		status := 502
-		if statusOf(e) == 409 {
-			status = 409
+	var canonicalThread, canonicalRun, token string
+	var direct *directRun
+	if r.config.ThreadTransport == "http" {
+		var attached bool
+		direct, attached, e = r.startDirect(ctx, thread, runID, u.ID, agentID, input["parentRunId"])
+		if e != nil {
+			httpFailure(w, e)
+			return
 		}
-		bad(w, status, "Thread lock denied")
-		return
+		canonicalThread, canonicalRun = direct.thread, direct.run
+		if attached {
+			reply(w, 200, httpThreadAck(canonicalThread, canonicalRun))
+			return
+		}
+	} else {
+		lock, err := r.platform(ctx, "POST", path+"/lock", body, nil)
+		if err != nil {
+			status := 502
+			if statusOf(err) == 409 {
+				status = 409
+			}
+			bad(w, status, "Thread lock denied")
+			return
+		}
+		credentials := object(lock)
+		canonicalThread, canonicalRun, token = str(credentials["threadId"]), str(credentials["runId"]), str(credentials["joinToken"])
 	}
-	credentials := object(lock)
-	canonicalThread, canonicalRun, token := str(credentials["threadId"]), str(credentials["runId"]), str(credentials["joinToken"])
 	cleanup := func() {
+		if direct != nil {
+			if !transferred {
+				direct.abandon()
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		cleanupThread, cleanupRun := canonicalThread, canonicalRun
@@ -211,7 +253,7 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 		}
 		r.platform(ctx, "DELETE", "/api/threads/"+url.PathEscape(cleanupThread)+"/lock", map[string]any{"runId": cleanupRun}, nil)
 	}
-	if !identifier(canonicalThread) || !identifier(canonicalRun) || token == "" {
+	if !identifier(canonicalThread) || !identifier(canonicalRun) || (direct == nil && token == "") {
 		cleanup()
 		bad(w, 502, "Missing run credentials")
 		return
@@ -233,14 +275,23 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 	heartbeatDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
-		ticker := time.NewTicker(r.config.HeartbeatInterval)
+		interval := r.config.HeartbeatInterval
+		if direct != nil {
+			interval = time.Second
+		}
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_, err := r.platform(ctx, "PATCH", "/api/threads/"+url.PathEscape(canonicalThread)+"/lock", map[string]any{"runId": canonicalRun, "ttlSeconds": int(r.config.LockTTL.Seconds())}, nil)
+				var err error
+				if direct != nil {
+					err = direct.maintain(ctx, stop)
+				} else {
+					_, err = r.platform(ctx, "PATCH", "/api/threads/"+url.PathEscape(canonicalThread)+"/lock", map[string]any{"runId": canonicalRun, "ttlSeconds": int(r.config.LockTTL.Seconds())}, nil)
+				}
 				if err != nil {
 					cancelCause(errLockLost)
 					return
@@ -368,7 +419,12 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 			cancelPublisher()
 		}
 	}()
-	pub, e := newPublisher(publisherContext, r.config.RunnerURL, r.config.APIKey, canonicalThread, canonicalRun, stop)
+	var pub *publisher
+	if direct != nil {
+		pub = newDirectPublisher(publisherContext, direct)
+	} else {
+		pub, e = newPublisher(publisherContext, r.config.RunnerURL, r.config.APIKey, canonicalThread, canonicalRun, stop)
+	}
 	if e != nil {
 		cancel()
 		cleanup()
@@ -425,6 +481,9 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 				for k, v := range base {
 					copyInput[k] = v
 				}
+				if direct != nil {
+					copyInput["threadId"], copyInput["runId"] = canonicalThread, canonicalRun
+				}
 				copyInput["messages"] = fresh
 				event["input"] = copyInput
 			}
@@ -440,8 +499,15 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 			return nil
 		}
 		e := ctx.Err()
+		if direct != nil && direct.backend != "" {
+			input["threadId"] = direct.backend
+		}
 		if e == nil {
-			e = agent.Run(ctx, input, func(event Event) error {
+			modelContext := ctx
+			if direct != nil {
+				modelContext = context.WithValue(ctx, httpAgentFrameBudget{}, httpBodyBudget)
+			}
+			e = agent.Run(modelContext, input, func(event Event) error {
 				if !started && str(event["type"]) != "RUN_STARTED" {
 					if err := emit(Event{"type": "RUN_STARTED"}); err != nil {
 						return err
@@ -487,5 +553,9 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 			r.capture("oss.runtime.agent_execution_stream_ended", map[string]any{})
 		}
 	}()
+	if direct != nil {
+		reply(w, 200, httpThreadAck(canonicalThread, canonicalRun))
+		return
+	}
 	reply(w, 200, map[string]any{"threadId": canonicalThread, "runId": canonicalRun, "joinToken": token, "runHistoryVersion": 1, "realtime": r.realtime(canonicalThread)})
 }

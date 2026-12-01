@@ -274,6 +274,14 @@ Point your CopilotKit frontend at `http://127.0.0.1:3000/copilotkit` and supply
 the app authentication headers with its requests. The default mount is
 `/copilotkit`. `BasePath` changes that prefix.
 
+### Page and run threads over HTTP
+
+Set `ThreadTransport: "http"` in `copilotkit.Config` when your Intelligence
+deployment provides the v2 thread replay and agent-run write APIs. CopilotChat
+pages history, sends runs, and stops an active run through the runtime's HTTP
+endpoint. The runtime derives the app user through `IdentifyUser` and keeps
+write credentials on the server. The default transport uses Realtime Gateway.
+
 ### Use an HTTP agent
 
 Replace the agent registration with an AG-UI SSE endpoint:
