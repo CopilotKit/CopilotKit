@@ -768,3 +768,35 @@ for (const clusterFailure of [false, true]) {
     }
   });
 }
+
+test("bootstrap diagnostics record each bounded probe even when Kubernetes is unavailable", async () => {
+  const calls = [];
+  const stack = createStack({
+    directory: "/tmp/unused",
+    pins,
+    modelPort: 1,
+    yaml: {},
+    run: async (file, args, options) => {
+      calls.push({ file, args, ...options });
+      if (options.step === "stack-owner") return stack.id;
+      if (args.includes("kubectl")) throw new Error("API unavailable");
+      return "";
+    },
+  });
+  const result = await stack.collectEvidence({ bootstrapFailed: true });
+  assert.deepEqual(result.bootstrapDiagnostics, {
+    "bootstrap-node": "collected",
+    "bootstrap-disk": "collected",
+    "bootstrap-containers": "collected",
+    "bootstrap-pods": "unavailable",
+    "bootstrap-events": "unavailable",
+  });
+  assert.equal(calls[0].step, "stack-owner");
+  for (const call of calls.slice(1)) {
+    assert.equal(call.file, "docker");
+    assert.ok(call.timeoutMs > 0 && call.timeoutMs <= 10_000);
+    if (call.args.includes("kubectl"))
+      assert.ok(call.args.includes("--request-timeout=5s"));
+  }
+  await assert.rejects(stack.collectEvidence(), /API unavailable/);
+});
