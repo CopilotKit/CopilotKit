@@ -329,7 +329,7 @@ All runtimes default to cloud-hosted Intelligence. For self-hosting, replace the
 <Tabs groupId="runtime_language" persist default="TypeScript" items={["TypeScript", "Python", "Go", "Ruby", "C#/.NET"]}>
 <Tab value="TypeScript">
 
-Set both `apiUrl` and `wsUrl` on `CopilotKitIntelligence`. Pass a bare WebSocket base; the client appends `/runner` and `/client`.
+For the default Phoenix transport, set both `apiUrl` and `wsUrl` on `CopilotKitIntelligence`. Pass a bare WebSocket base. The client appends `/runner` and `/client`.
 
 ```ts
 const intelligence = new CopilotKitIntelligence({
@@ -338,6 +338,53 @@ const intelligence = new CopilotKitIntelligence({
   apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
 });
 ```
+
+### Run CopilotChat over HTTP
+
+Use `threadTransport: "http"` when your Intelligence installation serves chat through App API. Your operator must enable v2 run writes and enroll the project in archive storage to page through earlier turns.
+
+Pass your registered agent and session lookup to this server-side function. Mount the returned handler at `/api/copilotkit`, behind your application's authentication middleware.
+
+```ts title="http-chat-runtime.ts"
+import type { AbstractAgent } from "@ag-ui/client";
+import {
+  CopilotKitIntelligence,
+  CopilotRuntime,
+  createCopilotRuntimeHandler,
+} from "@copilotkit/runtime/v2";
+
+export function createChatHandler(
+  agent: AbstractAgent,
+  identifyUser: (request: Request) => Promise<{ id: string; name: string }>,
+) {
+  const runtime = new CopilotRuntime({
+    agents: { default: agent },
+    intelligence: new CopilotKitIntelligence({
+      apiUrl: "https://api.intelligence.internal",
+      apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+    }),
+    identifyUser,
+    threadTransport: "http",
+  });
+  return createCopilotRuntimeHandler({ runtime, basePath: "/api/copilotkit" });
+}
+```
+
+In React, give the saved Thread ID to `CopilotChat`. The browser uses your runtime URL and application session. The project key stays on the server.
+
+```tsx title="SavedChat.tsx"
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+
+export function SavedChat({ threadId }: { threadId: string }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" useSingleEndpoint={false}>
+      <CopilotChat threadId={threadId} />
+    </CopilotKitProvider>
+  );
+}
+```
+
+Send several turns to an enrolled Thread and reopen it. Once the conversation exceeds a page, use the earlier-messages control to load older turns. Your runtime's `GET /api/copilotkit/info` response reports `intelligence.threadTransport` as `http`. The chat reads and follows runs over HTTP. For an installation that uses Phoenix, keep the default transport and its WebSocket URLs.
 
 </Tab>
 <Tab value="Python">
