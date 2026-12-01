@@ -553,13 +553,12 @@ describe("Intelligence run history", () => {
   });
   it("keeps archive observers and watermark allocation off an old server's replay", async () => {
     const { agent, fetch } = setup(false);
-    const { runHistoryVersion, ...oldCredentials } = credentials;
-    fetch.mockResolvedValue(Response.json(oldCredentials));
+    fetch.mockResolvedValue(
+      Response.json({ ...credentials, runHistoryVersion: undefined }),
+    );
     const store = agent.intelligenceRunHistory as RunHistoryStore;
     const watermark = vi.spyOn(store, "delivered");
-    const beforeSubscribers = agent.subscribers
-      .map((subscriber) => subscriber.onEvent)
-      .filter(Boolean);
+    const onSnapshot = vi.spyOn(store, "authoritativeMessages");
     const opened = agent.connectAgent({ intelligenceRunHistory: "paged" });
     const channel = await joinedChannel(0);
     channel.serverPush("ag_ui_event", {
@@ -571,8 +570,21 @@ describe("Intelligence run history", () => {
     channel.serverPush("stream_idle", {});
     await opened;
     expect(agent.messages.map((message) => message.id)).toEqual(["full"]);
-    expect(beforeSubscribers).toHaveLength(0);
+    expect(onSnapshot).not.toHaveBeenCalled();
     expect(watermark).not.toHaveBeenCalled();
+    fetch.mockImplementation(async () => Response.json(credentials));
+    const negotiated = agent.connectAgent({ intelligenceRunHistory: "paged" });
+    const current = await joinedChannel(1);
+    current.serverPush("replay_complete", history(null, "new"));
+    current.serverPush("ag_ui_event", {
+      ...snapshot("new"),
+      runId: "new",
+      metadata: { cpki_event_id: "new-frame" },
+    });
+    current.serverPush("stream_idle", {});
+    await negotiated;
+    expect(onSnapshot).toHaveBeenCalledOnce();
+    expect(watermark).toHaveBeenCalledOnce();
   });
   it("keeps the default direct and core connection on the full compact stream", async () => {
     const { agent } = setup(false);
@@ -732,6 +744,175 @@ describe("Intelligence run history", () => {
       ),
     ).toEqual(["today"]);
   });
+  it.each([503, 204])(
+    "retains a stale view and its retry when the replacement returns HTTP %i",
+    async (status) => {
+      const { agent, fetch } = setup();
+      const store = agent.intelligenceRunHistory;
+      const connect = agent.connectAgent();
+      const live = await joinedChannel(0);
+      live.serverPush("ag_ui_event", {
+        ...snapshot("prior"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      live.serverPush("replay_complete", history("before-prior", "prior-run"));
+      live.serverPush("stream_idle", {});
+      await connect;
+
+      const failed = expect(store.loadOlder()).rejects.toThrow();
+      const page = await joinedChannel(1);
+      fetch.mockResolvedValueOnce(new Response(null, { status }));
+      page.serverPush("replay_complete", {
+        runHistory: { ...history(null, "new-run").runHistory, resetView: true },
+      });
+      await failed;
+      expect(store.getSnapshot()).toMatchObject({
+        negotiated: true,
+        hasOlder: true,
+        loadingOlder: false,
+        olderError: expect.any(Error),
+      });
+      expect(agent.messages.map((m) => m.id)).toEqual(["prior"]);
+      await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+      expect(fetch).toHaveBeenCalledTimes(3);
+
+      const retry = store.loadOlder();
+      const samePage = await joinedChannel(2);
+      expect(samePage.params.run_history).toMatchObject({
+        before: "before-prior",
+      });
+      samePage.serverPush("replay_complete", {
+        runHistory: { ...history(null, "new-run").runHistory, resetView: true },
+      });
+      const fresh = await joinedChannel(3);
+      expect(fresh.params.run_history).toEqual({ version: 1 });
+      fresh.serverPush("ag_ui_event", {
+        ...snapshot("new"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      fresh.serverPush("replay_complete", history("before-new", "new-run"));
+      fresh.serverPush("stream_idle", {});
+      await retry;
+      expect(agent.messages.map((m) => m.id)).toEqual(["new"]);
+      expect(store.getSnapshot()).toMatchObject({
+        olderError: null,
+        hasOlder: true,
+        loadingOlder: false,
+      });
+      fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+      await expect(agent.runAgent()).rejects.toThrow("locked");
+      expect(
+        JSON.parse(String(fetch.mock.calls.at(-1)?.[1].body)).forwardedProps
+          .__copilotkitRunHistory,
+      ).toMatchObject({ fromMessageId: "new" });
+    },
+  );
+  it("restores a cleared view after a state-only page acquires messages", async () => {
+    const { agent } = setup();
+    const open = agent.connectAgent();
+    const stateOnly = await joinedChannel(0);
+    stateOnly.serverPush("ag_ui_event", {
+      type: "MESSAGES_SNAPSHOT",
+      messages: [],
+      metadata: {
+        cpki_run_history_page: "replace",
+        cpki_run_history_model_tail: "prior",
+      },
+    });
+    stateOnly.serverPush("replay_complete", history("before", "state-run"));
+    stateOnly.serverPush("stream_idle", {});
+    await open;
+    const resume = agent.connectAgent();
+    const append = await joinedChannel(1);
+    expect(append.params.run_history).toEqual({
+      version: 1,
+      after: "state-run",
+    });
+    append.serverPush("ag_ui_event", {
+      ...snapshot("m1"),
+      metadata: { cpki_run_history_page: "append" },
+    });
+    append.serverPush("replay_complete", history(null, "m1-run"));
+    append.serverPush("stream_idle", {});
+    await resume;
+    expect(agent.messages.map((m) => m.id)).toEqual(["m1"]);
+    agent.setMessages([]);
+    const restore = agent.connectAgent();
+    const restored = await joinedChannel(2);
+    expect(restored.params.run_history).toEqual({ version: 1 });
+    restored.serverPush("ag_ui_event", {
+      ...snapshot("m1"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    restored.serverPush("replay_complete", history("before", "m1-run"));
+    restored.serverPush("stream_idle", {});
+    await restore;
+    expect(agent.messages.map((m) => m.id)).toEqual(["m1"]);
+  });
+  it.each([false, true])(
+    "applies live activity snapshots with replace=%s to older rows and new IDs to live input",
+    async (replace) => {
+      const { agent } = setup();
+      const store = agent.intelligenceRunHistory;
+      const original = {
+        id: "progress",
+        role: "activity" as const,
+        activityType: "progress",
+        content: { pct: 75 },
+        metadata: { origin: "old" },
+      };
+      const existing = {
+        type: "ACTIVITY_SNAPSHOT",
+        messageId: "progress",
+        activityType: "progress",
+        content: { pct: 0 },
+        replace,
+        metadata: { source: "refresh" },
+      };
+      const upcoming = {
+        ...existing,
+        messageId: "other",
+        content: { pct: 11 },
+      };
+      const connection = agent.connectAgent();
+      const live = await joinedChannel(0);
+      live.serverPush("ag_ui_event", {
+        ...snapshot("current"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      live.serverPush("replay_complete", history("old", "new"));
+      await vi.waitFor(() => expect(store.getSnapshot().hasOlder).toBe(true));
+      const loading = store.loadOlder();
+      const earlier = await joinedChannel(1);
+      earlier.serverPush("ag_ui_event", {
+        type: "MESSAGES_SNAPSHOT",
+        messages: [original],
+      });
+      earlier.serverPush("replay_complete", history(null, "old"));
+      await loading;
+      live.serverPush("ag_ui_event", existing);
+      live.serverPush("ag_ui_event", upcoming);
+      live.serverPush("stream_idle", {});
+      await connection;
+      const baseline = setup(false).agent;
+      baseline.setMessages([
+        original,
+        ...agent.messages.filter((m) => m.id === "current"),
+      ]);
+      const full = baseline.connectAgent();
+      const raw = await joinedChannel(2);
+      raw.serverPush("ag_ui_event", existing);
+      raw.serverPush("ag_ui_event", upcoming);
+      raw.serverPush("replay_complete", {});
+      raw.serverPush("stream_idle", {});
+      await full;
+      expect(agent.messages.map((m) => m.id)).toEqual(["current", "other"]);
+      expect([...store.getSnapshot().olderMessages, ...agent.messages]).toEqual(
+        baseline.messages,
+      );
+      expect(baseline.messages[0]?.content).toEqual({ pct: replace ? 0 : 75 });
+    },
+  );
   it("publishes a page failure and retries the same older cursor", async () => {
     const { agent } = setup();
     const store = agent.intelligenceRunHistory;

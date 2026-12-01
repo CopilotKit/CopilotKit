@@ -465,7 +465,6 @@ export class RunHistoryStore implements IntelligenceRunHistory {
 
   accept(threadId: string, page: RunHistoryPage) {
     if (this.threadId !== threadId) return;
-    if (page.resetView) this.reset(threadId);
     this.revision = page.revision;
     if (!this.snapshot.negotiated) {
       this.older = page.olderCursor;

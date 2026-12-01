@@ -6,6 +6,8 @@ import type {
   AgentSubscriber,
   BaseEvent,
   ActivityDeltaEvent,
+  ActivitySnapshotEvent,
+  Message,
 } from "@ag-ui/client";
 import {
   AbstractAgent,
@@ -330,6 +332,7 @@ export class IntelligenceAgent extends AbstractAgent {
       this.readOlderPage(threadId, before, signal, revision),
     async (threadId, signal) => {
       const owner = this.viewOwner;
+      this.staleModelBoundary = threadId;
       // A page read owns neither a live run nor its reducer. Finish that run
       // before a fresh connect applies the replacement to the visible agent.
       const completions = ([this, owner] as unknown[]).filter(
@@ -339,12 +342,14 @@ export class IntelligenceAgent extends AbstractAgent {
         completions.map((agent) => agent.activeRunCompletionPromise),
       );
       if (signal.aborted || owner.threadId !== threadId) return;
-      this.clearReconnectCursor(threadId);
       const parameters = {
         intelligenceRunHistory: "paged" as const,
         tools: [],
       };
       await owner.connectAgent(parameters);
+      if (!signal.aborted && this.staleModelBoundary === threadId) {
+        throw new Error("Run history replacement did not complete");
+      }
     },
   );
 
@@ -380,29 +385,17 @@ export class IntelligenceAgent extends AbstractAgent {
   }
 
   private readonly historyObserver: AgentSubscriber = {
+    // AG-UI skips its typed delta callback for IDs outside the live message list.
     onEvent: ({ event, messages, input }) => {
-      if (event.type !== EventType.ACTIVITY_DELTA) return;
-      const { messageId } = event as ActivityDeltaEvent;
-      const older = this.history.getSnapshot().olderMessages;
-      if (!older.length || messages.some((message) => message.id === messageId))
-        return;
-      const original = older.find(
-        (message) => message.id === messageId && message.role === "activity",
-      );
-      if (!original) return;
-      // The live AG-UI reducer ignores deltas for messages outside its window.
-      // Use its public reducer on just the displayed activity, preserving metadata.
-      const scratch = new IntelligenceAgent(this.config);
-      scratch.setMessages([original]);
-      return firstValueFrom(
-        defaultApplyEvents({ ...input, state: {} }, of(event), scratch, []),
-        { defaultValue: undefined },
-      ).then((update) => {
-        const next = update?.messages?.[0];
-        if (next)
-          this.history.replaceOlderMessage(input.threadId, original, next);
-      });
+      if (event.type === EventType.ACTIVITY_DELTA)
+        return this.applyOlderActivity(
+          event as ActivityDeltaEvent,
+          messages,
+          input,
+        );
     },
+    onActivitySnapshotEvent: ({ event, messages, input }) =>
+      this.applyOlderActivity(event, messages, input),
     onMessagesSnapshotEvent: ({ event, messages, input }) => {
       if (!event.metadata?.cpki_run_history_page)
         this.history.authoritativeMessages(input.threadId, event, messages);
@@ -412,6 +405,36 @@ export class IntelligenceAgent extends AbstractAgent {
         this.history.deliveredReasoning(event.messageId);
     },
   };
+
+  /** Reduce an activity in its historical position without adding it to bounded model input. */
+  private applyOlderActivity(
+    event: ActivityDeltaEvent | ActivitySnapshotEvent,
+    messages: readonly Message[],
+    input: RunAgentInput,
+  ) {
+    const older = this.history.getSnapshot().olderMessages;
+    if (
+      !older.length ||
+      messages.some((message) => message.id === event.messageId)
+    )
+      return;
+    const original = older.find(
+      (message) =>
+        message.id === event.messageId && message.role === "activity",
+    );
+    if (!original) return;
+    const scratch = new IntelligenceAgent(this.config);
+    scratch.setMessages([original]);
+    return firstValueFrom(
+      defaultApplyEvents({ ...input, state: {} }, of(event), scratch, []),
+      { defaultValue: undefined },
+    ).then((update) => {
+      const next = update?.messages?.[0];
+      if (next)
+        this.history.replaceOlderMessage(input.threadId, original, next);
+      return { stopPropagation: true as const };
+    });
+  }
 
   /** @internal Apply view-only updates during a run that follows a negotiated connection. */
   async ɵwithRunHistoryObserver<T>(
@@ -682,12 +705,11 @@ export class IntelligenceAgent extends AbstractAgent {
     // A host can reuse the same logical agent after clearing its UI. An
     // incremental cursor cannot reconstruct an empty view.
     if (
-      this.staleModelBoundary === input.threadId ||
-      (this.history.hasView(input.threadId) &&
-        !this.messages.length &&
-        this.history.fromMessageId !== null)
+      this.history.hasView(input.threadId) &&
+      !this.messages.length &&
+      !this.history.knownEmptyView
     ) {
-      this.clearReconnectCursor(input.threadId);
+      this.staleModelBoundary = input.threadId;
     }
     this.history.select(input.threadId);
     // A server that stops negotiating must send the full legacy baseline.
@@ -1266,6 +1288,9 @@ export class IntelligenceAgent extends AbstractAgent {
       let reconnectCursor = this.readDurableEventId(
         options.replayCursor ?? this.getReconnectCursor(input),
       );
+      let replacingView =
+        options.streamMode === "connect" &&
+        this.staleModelBoundary === input.threadId;
       const initialParams = this.createThreadChannelParams(
         input,
         options.channelMode ?? options.streamMode,
@@ -1391,11 +1416,18 @@ export class IntelligenceAgent extends AbstractAgent {
       // Hand on the held history before the phase changes (these events are
       // history, and a RUN_ERROR among them must not count as live) and before
       // the control frame's cursor is saved, which covers them.
+      const commitReplacement = () => {
+        this.clearReconnectCursor(input.threadId);
+        if (replacingView) {
+          this.staleModelBoundary = undefined;
+          replacingView = false;
+        }
+      };
       const rollbackToFullHistory = () => {
         if (options.streamMode !== "connect") return;
         activeCursor = advanceCursor;
-        if (this.history.hasView(input.threadId)) {
-          this.clearReconnectCursor(input.threadId);
+        if (replacingView || this.history.hasView(input.threadId)) {
+          commitReplacement();
           options.lifecycle?.onFullHistory?.();
         }
       };
@@ -1406,11 +1438,19 @@ export class IntelligenceAgent extends AbstractAgent {
         controlCursor,
         sessionCursor,
         (payload) => {
-          if (
-            options.paged &&
-            credentials.runHistoryVersion === 1 &&
-            readRunHistoryPage(payload)
-          ) {
+          const page =
+            options.paged && credentials.runHistoryVersion === 1
+              ? readRunHistoryPage(payload)
+              : undefined;
+          if (page) {
+            if (
+              options.streamMode === "connect" &&
+              (replacingView || page.resetView)
+            ) {
+              // The gateway has confirmed a replacement. Until now the prior
+              // committed view, model boundary, and older-page retry remained valid.
+              commitReplacement();
+            }
             activeCursor = advanceArchiveCursor;
             options.lifecycle?.onRunHistory?.(this.historyObserver);
             options.lifecycle?.onRunHistory?.(this.history.projection);
@@ -1446,12 +1486,6 @@ export class IntelligenceAgent extends AbstractAgent {
                 throw new ContinueRunHistory();
               }
             }
-          }
-          if (
-            options.streamMode === "connect" &&
-            this.staleModelBoundary === input.threadId
-          ) {
-            this.staleModelBoundary = undefined;
           }
           replayFinished = true;
           scheduleIdleWarning();
@@ -1767,7 +1801,10 @@ export class IntelligenceAgent extends AbstractAgent {
           : cursor,
     };
     if (runHistoryVersion !== 1) return params;
-    const history = this.history.request();
+    const history =
+      !followsActiveRun && this.staleModelBoundary === input.threadId
+        ? { version: 1 }
+        : this.history.request();
     const position = this.sharedState.lastSeenEventSeqs?.get(input.threadId);
     // A brand-new thread can start streaming its first run before a history
     // page has ever been negotiated. Its first reconnect still needs raw frames.
