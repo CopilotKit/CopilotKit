@@ -97,6 +97,13 @@ module CopilotKit
 
     private
 
+    def observed_tail_changed?(marker, history)
+      return false unless marker.key?('observedThroughMessageId')
+
+      tail = history.reverse_each.find { |message| message['role'] != 'activity' }
+      marker['observedThroughMessageId'] != tail&.dig('id')
+    end
+
     def restore_hidden_reasoning(stored, submitted, deleted)
       supplied = submitted.to_h { |message| [message['id'], true] }
       excluded = deleted.to_h { |id| [id, true] }
@@ -429,7 +436,7 @@ module CopilotKit
           elsif inclusive && first
             first += 1
           end
-          if first.nil?
+          if first.nil? || observed_tail_changed?(marker, history)
             raise Error.new(412, 'Thread history changed. Reload the thread before sending.')
           end
           prefix = history.take(first).reject { |message| message['role'] == 'activity' || supplied.key?(message['id']) }
