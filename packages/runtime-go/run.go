@@ -21,6 +21,33 @@ type HTTPAgent struct {
 }
 
 // Description returns the text exposed by runtime discovery.
+// restoreHiddenReasoning keeps omitted reasoning in its original position around the caller's edited messages.
+func restoreHiddenReasoning(stored, submitted, deleted []any) []any {
+	following := map[string][]any{}
+	supplied, excluded := map[string]bool{}, map[string]bool{}
+	for _, m := range submitted {
+		supplied[str(object(m)["id"])] = true
+	}
+	for _, id := range deleted {
+		excluded[str(id)] = true
+	}
+	anchor := ""
+	for _, m := range stored {
+		id := str(object(m)["id"])
+		if supplied[id] {
+			anchor = id
+		} else if object(m)["role"] == "reasoning" && !excluded[id] {
+			following[anchor] = append(following[anchor], m)
+		}
+	}
+	restored := append([]any{}, following[""]...)
+	for _, m := range submitted {
+		restored = append(restored, m)
+		restored = append(restored, following[str(object(m)["id"])]...)
+	}
+	return restored
+}
+
 func (a *HTTPAgent) Description() string { return a.DescriptionText }
 
 // Run executes an AG-UI SSE request with bounded event frames and cancellation.
@@ -295,7 +322,8 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 			boundary = tail
 		}
 		first := -1
-		if boundary == nil && (inclusive || len(stored) == 0) {
+		deleted, reasoningOnly := marker["deletedReasoningIds"].([]any)
+		if boundary == nil && (inclusive || reasoningOnly || len(stored) == 0) {
 			first = 0
 		} else if id, ok := boundary.(string); ok {
 			for index, message := range stored {
@@ -319,7 +347,11 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 				prefix = append(prefix, m)
 			}
 		}
-		input["messages"] = append(prefix, messages...)
+		if reasoningOnly {
+			input["messages"] = restoreHiddenReasoning(stored, messages, deleted)
+		} else {
+			input["messages"] = append(prefix, messages...)
+		}
 		delete(props, "__copilotkitRunHistory")
 	}
 	input["threadId"], input["runId"] = canonicalThread, canonicalRun

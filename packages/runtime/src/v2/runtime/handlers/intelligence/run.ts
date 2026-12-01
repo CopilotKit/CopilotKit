@@ -24,6 +24,32 @@ import { startThreadLockHeartbeat } from "../../intelligence-platform/thread-loc
 import { normalizeAnalyticsContext } from "../../intelligence-platform/analytics-context";
 import type { ThreadSummary } from "../../intelligence-platform";
 
+/** Restore streamed reasoning at its original position around the submitted, editable messages. */
+function restoreHiddenReasoning(
+  stored: Message[],
+  submitted: Message[],
+  deleted: unknown[],
+): Message[] {
+  const supplied = new Set(submitted.map((message) => message.id));
+  const excluded = new Set(deleted);
+  const following = new Map<string, Message[]>();
+  const restored: Message[] = [];
+  let group = restored;
+  for (const message of stored) {
+    if (supplied.has(message.id)) {
+      group = [];
+      following.set(message.id, group);
+    } else if (message.role === "reasoning" && !excluded.has(message.id)) {
+      group.push(message);
+    }
+  }
+  for (const message of submitted) {
+    restored.push(message);
+    for (const hidden of following.get(message.id) ?? []) restored.push(hidden);
+  }
+  return restored;
+}
+
 /**
  * Builds browser-facing realtime connection metadata owned by the runtime.
  */
@@ -315,6 +341,7 @@ export async function handleIntelligenceRun({
         historicMessageIds = new Set(stored.map((message) => message.id));
         const supplied = new Set(input.messages.map((message) => message.id));
         // A state-only page carries the last message of its hidden prefix.
+        const deleted = history.deletedReasoningIds;
         const inclusive =
           history.fromMessageId === null &&
           Object.hasOwn(history, "prefixThroughMessageId");
@@ -324,7 +351,10 @@ export async function handleIntelligenceRun({
         let prefixLength = stored.findIndex(
           (message) => message.id === boundary,
         );
-        if (boundary === null && (inclusive || !stored.length))
+        if (
+          boundary === null &&
+          (inclusive || Array.isArray(deleted) || !stored.length)
+        )
           prefixLength = 0;
         else if (inclusive && prefixLength >= 0) prefixLength++;
         if (prefixLength < 0) {
@@ -345,7 +375,9 @@ export async function handleIntelligenceRun({
           );
         canonicalInput = {
           ...canonicalInput,
-          messages: [...prefix, ...input.messages],
+          messages: Array.isArray(deleted)
+            ? restoreHiddenReasoning(stored, input.messages, deleted)
+            : [...prefix, ...input.messages],
           forwardedProps,
         };
         agent.setMessages(canonicalInput.messages);

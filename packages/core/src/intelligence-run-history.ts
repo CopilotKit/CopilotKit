@@ -1,10 +1,18 @@
-import type { AbstractAgent, AgentSubscriber, Message } from "@ag-ui/client";
+import { authoritativeActivityTypes } from "@ag-ui/client";
+import type {
+  AbstractAgent,
+  AgentSubscriber,
+  Message,
+  MessagesSnapshotEvent,
+} from "@ag-ui/client";
 
 /** View-only older messages. Live agent state and reconnect positions stay independent. */
 export interface IntelligenceRunHistorySnapshot {
   readonly negotiated: boolean;
   readonly hasOlder: boolean;
   readonly loadingOlder: boolean;
+  /** Most recent older-page failure. Call loadOlder again to retry the same page. */
+  readonly olderError: Error | null;
   readonly olderMessages: readonly Message[];
 }
 
@@ -22,6 +30,34 @@ export function getIntelligenceRunHistory(
   return (
     agent as AbstractAgent & { intelligenceRunHistory?: IntelligenceRunHistory }
   ).intelligenceRunHistory;
+}
+
+/**
+ * Combine view-only older rows with current agent messages without changing either list.
+ * A live replacement keeps the historical position of its ID.
+ */
+export function mergeIntelligenceRunHistoryMessages(
+  olderMessages: readonly Message[],
+  currentMessages: Message[],
+): Message[];
+export function mergeIntelligenceRunHistoryMessages(
+  olderMessages: readonly Message[],
+  currentMessages: readonly Message[],
+): readonly Message[];
+export function mergeIntelligenceRunHistoryMessages(
+  olderMessages: readonly Message[],
+  currentMessages: readonly Message[],
+): readonly Message[] {
+  if (olderMessages.length === 0) return currentMessages;
+  const current = new Map(
+    currentMessages.map((message) => [message.id, message]),
+  );
+  const merged = olderMessages.map((message) => {
+    const replacement = current.get(message.id);
+    current.delete(message.id);
+    return replacement ?? message;
+  });
+  return [...merged, ...current.values()];
 }
 
 export interface RunWatermark {
@@ -82,8 +118,146 @@ const empty: IntelligenceRunHistorySnapshot = {
   negotiated: false,
   hasOlder: false,
   loadingOlder: false,
+  olderError: null,
   olderMessages: [],
 };
+
+/** Keep subscriptions made before a proxy discovers its transport. */
+export class ProxyRunHistory implements IntelligenceRunHistory {
+  private readonly listeners = new Set<() => void>();
+  private bound?: IntelligenceRunHistory;
+  private unsubscribe?: () => void;
+
+  constructor(
+    private readonly current: () => IntelligenceRunHistory | undefined,
+  ) {}
+
+  getSnapshot = () => this.current()?.getSnapshot() ?? empty;
+  loadOlder = () => this.current()?.loadOlder() ?? Promise.resolve();
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    this.bind();
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.listeners.size) {
+        this.unsubscribe?.();
+        this.unsubscribe = undefined;
+        this.bound = undefined;
+      }
+    };
+  };
+
+  bind() {
+    const source = this.current();
+    if (this.bound === source || !this.listeners.size) return;
+    this.unsubscribe?.();
+    this.bound = source;
+    this.unsubscribe = source?.subscribe(this.notify);
+    this.notify();
+  }
+
+  private notify = () => {
+    for (const listener of this.listeners) listener();
+  };
+}
+
+type HiddenRoleScope = {
+  ordinary: boolean;
+  reasoning: boolean;
+  ownedActivities: Set<string> | null;
+};
+
+/**
+ * Apply the same snapshot authority as AG-UI to rows outside the live reducer.
+ * A matching ID updates at its old position. A deleted row cannot reclaim that
+ * position if a later snapshot adds the same ID as a new message.
+ */
+class HiddenSnapshotRows {
+  private untouched: HiddenRoleScope = {
+    ordinary: true,
+    reasoning: true,
+    ownedActivities: new Set(),
+  };
+  private touched = new Map<
+    string,
+    { original: HiddenRoleScope; current?: Message }
+  >();
+
+  private retained(message: Message, scope: HiddenRoleScope) {
+    if (message.role === "reasoning") return scope.reasoning;
+    if (message.role === "activity")
+      return (
+        scope.ownedActivities !== null &&
+        !scope.ownedActivities.has(message.activityType)
+      );
+    return scope.ordinary;
+  }
+
+  snapshot(event: MessagesSnapshotEvent) {
+    const owned = authoritativeActivityTypes(event);
+    const ownsAll =
+      owned === null ||
+      (owned === undefined &&
+        event.messages.some((m) => m.role === "activity"));
+    const scope = {
+      ordinary: false,
+      reasoning: !event.messages.some((m) => m.role === "reasoning"),
+      ownedActivities: ownsAll ? null : new Set(owned),
+    };
+    const incoming = new Map(event.messages.map((m) => [m.id, m]));
+    for (const [id, position] of this.touched) {
+      if (position.current) {
+        position.current =
+          incoming.get(id) ??
+          (this.retained(position.current, scope)
+            ? position.current
+            : undefined);
+      }
+    }
+    for (const message of event.messages) {
+      if (!this.touched.has(message.id))
+        this.touched.set(message.id, {
+          original: this.untouched,
+          current: message,
+        });
+    }
+    this.untouched = {
+      ordinary: false,
+      reasoning: this.untouched.reasoning && scope.reasoning,
+      ownedActivities:
+        this.untouched.ownedActivities && scope.ownedActivities
+          ? new Set([
+              ...this.untouched.ownedActivities,
+              ...scope.ownedActivities,
+            ])
+          : null,
+    };
+    return (message: Message) =>
+      incoming.get(message.id) ??
+      (this.retained(message, scope) ? message : undefined);
+  }
+
+  page(messages: Message[]): Message[] {
+    return messages.flatMap((message) => {
+      const position = this.touched.get(message.id);
+      if (position)
+        return position.current && this.retained(message, position.original)
+          ? [position.current]
+          : [];
+      return this.retained(message, this.untouched) ? [message] : [];
+    });
+  }
+
+  clone() {
+    const copy = new HiddenSnapshotRows();
+    copy.untouched = this.untouched;
+    copy.touched = new Map(
+      Array.from(this.touched, ([id, position]) => [id, { ...position }]),
+    );
+    return copy;
+  }
+}
 
 /** Owns one displayed thread. Its scroll requests never advance the live checkpoint. */
 export class RunHistoryStore implements IntelligenceRunHistory {
@@ -95,6 +269,9 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   private watermark: RunWatermark | null = null;
   private work?: { controller: AbortController; promise: Promise<void> };
   private truncatedInput = false;
+  private hiddenRows?: HiddenSnapshotRows;
+  private reasoningOnly = false;
+  private visibleReasoning = new Set<string>();
   fromMessageId: string | null = null;
   prefixThroughMessageId?: string | null;
   knownEmptyView = false;
@@ -106,6 +283,10 @@ export class RunHistoryStore implements IntelligenceRunHistory {
       const mode = event.metadata?.cpki_run_history_page;
       if (mode === "replace") {
         this.knownEmptyView = !event.messages.length;
+        this.visibleReasoning.clear();
+        this.rememberReasoning(event.messages);
+        this.reasoningOnly = false;
+        this.hiddenRows = undefined;
         this.fromMessageId =
           event.messages.find((message) => message.role !== "activity")?.id ??
           null;
@@ -115,6 +296,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
         return { messages: event.messages, stopPropagation: true };
       }
       if (mode === "append") {
+        this.rememberReasoning(event.messages);
         this.knownEmptyView = !messages.length && !event.messages.length;
         const incoming = new Map(
           event.messages.map((message) => [message.id, message]),
@@ -133,6 +315,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   };
 
   constructor(
+    private readonly currentThread: () => string,
     private readonly read: (
       threadId: string,
       before: string,
@@ -145,7 +328,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     ) => Promise<void>,
   ) {}
 
-  getSnapshot = () => this.snapshot;
+  getSnapshot = () =>
+    this.threadId === this.currentThread() ? this.snapshot : empty;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -162,6 +346,9 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.watermark = null;
     this.revision = undefined;
     this.truncatedInput = false;
+    this.hiddenRows = undefined;
+    this.reasoningOnly = false;
+    this.visibleReasoning.clear();
     this.fromMessageId = null;
     this.prefixThroughMessageId = undefined;
     this.knownEmptyView = false;
@@ -180,6 +367,9 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     copy.watermark = this.watermark;
     copy.revision = this.revision;
     copy.truncatedInput = this.truncatedInput;
+    copy.hiddenRows = this.hiddenRows?.clone();
+    copy.reasoningOnly = this.reasoningOnly;
+    copy.visibleReasoning = new Set(this.visibleReasoning);
     copy.fromMessageId = this.fromMessageId;
     copy.prefixThroughMessageId = this.prefixThroughMessageId;
     copy.knownEmptyView = this.knownEmptyView;
@@ -190,8 +380,29 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     if (this.threadId !== threadId) this.reset(threadId);
   }
 
-  needsModelHistory(threadId: string) {
-    return this.threadId === threadId && this.truncatedInput;
+  private rememberReasoning(messages: readonly Message[]) {
+    for (const message of messages)
+      if (message.role === "reasoning") this.visibleReasoning.add(message.id);
+  }
+
+  deliveredReasoning(id: string) {
+    this.visibleReasoning.add(id);
+  }
+
+  modelHistory(threadId: string, messages: Message[]) {
+    if (this.threadId !== threadId || !this.truncatedInput) return undefined;
+    this.rememberReasoning(messages);
+    const present = new Set(messages.map((message) => message.id));
+    return {
+      version: 1,
+      fromMessageId: this.fromMessageId,
+      prefixThroughMessageId: this.prefixThroughMessageId,
+      ...(this.reasoningOnly && {
+        deletedReasoningIds: Array.from(this.visibleReasoning).filter(
+          (id) => !present.has(id),
+        ),
+      }),
+    };
   }
 
   request() {
@@ -206,22 +417,34 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     };
   }
 
-  /** A raw AG-UI snapshot replaces the whole canonical message list, including hidden pages. */
-  authoritativeMessages(threadId: string, emptyView: boolean) {
+  /** Reconcile live snapshots with rows held outside the AG-UI reducer. */
+  authoritativeMessages(
+    threadId: string,
+    event: MessagesSnapshotEvent,
+    visible: readonly Message[],
+  ) {
     if (!this.hasView(threadId)) return;
     this.work?.controller.abort();
     this.work = undefined;
-    this.older = null;
-    this.fromMessageId = null;
+    const rows = this.hiddenRows ?? new HiddenSnapshotRows();
+    const apply = rows.snapshot(event);
+    this.hiddenRows = this.older ? rows : undefined;
+    const olderMessages = this.snapshot.olderMessages.flatMap(
+      (message) => apply(message) ?? [],
+    );
+    this.rememberReasoning(visible);
+    if (event.messages.some((message) => message.role === "reasoning")) {
+      this.truncatedInput = false;
+      this.visibleReasoning.clear();
+    }
+    this.rememberReasoning(event.messages);
+    this.reasoningOnly = this.truncatedInput;
+    this.fromMessageId =
+      event.messages.find((message) => message.role !== "activity")?.id ?? null;
     this.prefixThroughMessageId = undefined;
-    this.truncatedInput = false;
-    this.knownEmptyView = emptyView;
-    this.publish({
-      negotiated: true,
-      hasOlder: false,
-      loadingOlder: false,
-      olderMessages: [],
-    });
+    this.knownEmptyView =
+      !event.messages.length && !visible.some((message) => apply(message));
+    this.publish({ ...this.snapshot, loadingOlder: false, olderMessages });
   }
 
   delivered(threadId: string, watermark: RunWatermark) {
@@ -251,7 +474,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     if (this.work) return this.work.promise;
     const before = this.older;
     const threadId = this.threadId;
-    if (!before || !threadId) return Promise.resolve();
+    if (!before || !threadId || threadId !== this.currentThread())
+      return Promise.resolve();
     const controller = new AbortController();
     const promise = Promise.resolve().then(async () => {
       try {
@@ -276,10 +500,19 @@ export class RunHistoryStore implements IntelligenceRunHistory {
           ...this.snapshot,
           hasOlder: this.older !== null,
           olderMessages: [
-            ...messages.filter((message) => !ids.has(message.id)),
+            ...(this.hiddenRows?.page(messages) ?? messages).filter(
+              (message) => !ids.has(message.id),
+            ),
             ...this.snapshot.olderMessages,
           ],
         });
+        if (!this.older) this.hiddenRows = undefined;
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        const olderError =
+          cause instanceof Error ? cause : new Error(String(cause));
+        this.publish({ ...this.snapshot, olderError });
+        throw olderError;
       } finally {
         if (!controller.signal.aborted) {
           this.work = undefined;
@@ -288,7 +521,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
       }
     });
     this.work = { controller, promise };
-    this.publish({ ...this.snapshot, loadingOlder: true });
+    this.publish({ ...this.snapshot, loadingOlder: true, olderError: null });
     return promise;
   };
 

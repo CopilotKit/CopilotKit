@@ -294,13 +294,15 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
                 var inclusive = marker!["fromMessageId"] is null && marker.ContainsKey("prefixThroughMessageId");
                 var boundary = marker[inclusive ? "prefixThroughMessageId" : "fromMessageId"]?.GetValue<string>();
                 var prefixLength = historic.ToList().FindIndex(message => message?["id"]?.GetValue<string>() == boundary);
-                if (boundary is null && (inclusive || historic.Count == 0)) prefixLength = 0;
+                var deleted = marker["deletedReasoningIds"] as JsonArray;
+                if (boundary is null && (inclusive || deleted is not null || historic.Count == 0)) prefixLength = 0;
                 else if (inclusive && prefixLength >= 0) prefixLength++;
                 if (prefixLength < 0)
                     throw new RuntimeRequestException(412, "Thread history changed. Reload the thread before sending.");
                 var prefix = historic.Take(prefixLength)
                     .Where(message => message?["role"]?.GetValue<string>() != "activity" && !supplied.Contains(message?["id"]?.GetValue<string>()));
-                canonical["messages"] = new JsonArray(prefix.Concat(messages).Select(message => message?.DeepClone()).ToArray());
+                canonical["messages"] = deleted is not null ? RestoreHiddenReasoning(historic, messages, deleted)
+                    : new JsonArray(prefix.Concat(messages).Select(message => message?.DeepClone()).ToArray());
                 props!.Remove("__copilotkitRunHistory");
             }
             var current = state;
@@ -319,6 +321,27 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             else { if (publisher is not null) await publisher.DisposeAsync(); await CleanupLockAsync(thread, run); }
             throw;
         }
+    }
+
+    private static JsonArray RestoreHiddenReasoning(JsonArray stored, JsonArray submitted, JsonArray deleted)
+    {
+        var supplied = submitted.Select(message => message!["id"]!.GetValue<string>()).ToHashSet();
+        var excluded = deleted.Select(id => id!.GetValue<string>()).ToHashSet();
+        var following = new Dictionary<string, List<JsonNode?>>();
+        var restored = new List<JsonNode?>();
+        var group = restored;
+        foreach (var message in stored)
+        {
+            var id = message!["id"]!.GetValue<string>();
+            if (supplied.Contains(id)) group = following[id] = new();
+            else if (message["role"]?.GetValue<string>() == "reasoning" && !excluded.Contains(id)) group.Add(message);
+        }
+        foreach (var message in submitted)
+        {
+            restored.Add(message);
+            if (following.TryGetValue(message!["id"]!.GetValue<string>(), out var after)) restored.AddRange(after);
+        }
+        return new JsonArray(restored.Select(message => message?.DeepClone()).ToArray());
     }
 
     private async Task ExecuteRunAsync(IRuntimeAgent agent, JsonObject input, JsonArray persisted, PhoenixPublisher publisher, ActiveRun state, string thread, string run)

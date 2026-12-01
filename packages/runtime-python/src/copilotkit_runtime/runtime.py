@@ -41,6 +41,26 @@ LearningSelector = Callable[[User, str, Json], Awaitable[str | None] | str | Non
 ErrorHandler = Callable[[Exception, str], Awaitable[None]]
 
 
+def _restore_hidden_reasoning(
+    stored: list[dict[str, Any]], submitted: list[dict[str, Any]], deleted: list[str]
+) -> list[dict[str, Any]]:
+    supplied = {message["id"] for message in submitted}
+    excluded = set(deleted)
+    following: dict[str, list[dict[str, Any]]] = {}
+    restored: list[dict[str, Any]] = []
+    group = restored
+    for message in stored:
+        if message["id"] in supplied:
+            group = []
+            following[message["id"]] = group
+        elif message.get("role") == "reasoning" and message["id"] not in excluded:
+            group.append(message)
+    for message in submitted:
+        restored.append(message)
+        restored.extend(following.get(message["id"], []))
+    return restored
+
+
 @dataclass
 class _Lease:
     """Transfer lock supervision from startup to execution without resetting its clock."""
@@ -517,7 +537,8 @@ class IntelligenceRuntime:
                 )
                 boundary = marker.get("prefixThroughMessageId" if inclusive else "fromMessageId")
                 start = next((i for i, m in enumerate(stored) if m["id"] == boundary), None)
-                if boundary is None and (inclusive or not stored):
+                deleted = marker.get("deletedReasoningIds")
+                if boundary is None and (inclusive or isinstance(deleted, list) or not stored):
                     start = 0
                 elif inclusive and start is not None:
                     start += 1
@@ -530,7 +551,11 @@ class IntelligenceRuntime:
                     for m in stored[:start]
                     if m["id"] not in supplied and m.get("role") != "activity"
                 ]
-                input["messages"] = [*prefix, *submitted]
+                input["messages"] = (
+                    _restore_hidden_reasoning(stored, submitted, deleted)
+                    if isinstance(deleted, list)
+                    else [*prefix, *submitted]
+                )
                 input["forwardedProps"] = {
                     k: v for k, v in props.items() if k != "__copilotkitRunHistory"
                 }

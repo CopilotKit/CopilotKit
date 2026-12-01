@@ -5,7 +5,6 @@ import type {
   RunAgentResult,
   AgentSubscriber,
   BaseEvent,
-  MessagesSnapshotEvent,
 } from "@ag-ui/client";
 import { AbstractAgent, EventType, structuredClone_ } from "@ag-ui/client";
 
@@ -290,6 +289,8 @@ export function isRunCompletionAware(
 }
 
 export interface IntelligenceAgentConfig {
+  /** Select a paged view for direct connectAgent calls. Defaults to full compact history. */
+  intelligenceRunHistory?: "paged" | "full";
   /** Phoenix websocket URL, e.g. "ws://localhost:4000/socket" */
   url: string;
   /** Runtime base URL, e.g. "http://localhost:4000" */
@@ -317,6 +318,7 @@ export class IntelligenceAgent extends AbstractAgent {
   private staleModelBoundary?: string;
   private viewOwner: AbstractAgent = this;
   private readonly history = new RunHistoryStore(
+    () => this.threadId,
     (threadId, before, signal, revision) =>
       this.readOlderPage(threadId, before, signal, revision),
     async (threadId, signal) => {
@@ -331,7 +333,11 @@ export class IntelligenceAgent extends AbstractAgent {
       );
       if (signal.aborted || owner.threadId !== threadId) return;
       this.clearReconnectCursor(threadId);
-      await owner.connectAgent();
+      const parameters = {
+        intelligenceRunHistory: "paged" as const,
+        tools: [],
+      };
+      await owner.connectAgent(parameters);
     },
   );
 
@@ -343,6 +349,7 @@ export class IntelligenceAgent extends AbstractAgent {
   /** @internal The proxy owns the visible agent and any active run. */
   ɵbindHistoryView(owner: AbstractAgent): void {
     this.viewOwner = owner;
+    this.history.select(owner.threadId);
   }
 
   /**
@@ -363,6 +370,16 @@ export class IntelligenceAgent extends AbstractAgent {
     super();
     this.config = config;
     this.sharedState = sharedState;
+    this.subscribe({
+      onMessagesSnapshotEvent: ({ event, messages, input }) => {
+        if (!event.metadata?.cpki_run_history_page)
+          this.history.authoritativeMessages(input.threadId, event, messages);
+      },
+      onReasoningMessageStartEvent: ({ event, input }) => {
+        if (this.history.hasView(input.threadId))
+          this.history.deliveredReasoning(event.messageId);
+      },
+    });
   }
 
   /**
@@ -449,7 +466,9 @@ export class IntelligenceAgent extends AbstractAgent {
    * the self-hosted `/connect` path shares for the same reason.
    */
   override async connectAgent(
-    parameters?: RunAgentParameters,
+    parameters?: RunAgentParameters & {
+      intelligenceRunHistory?: "paged" | "full";
+    },
     subscriber?: AgentSubscriber,
   ): Promise<RunAgentResult> {
     // A run already in flight owns the canonical run id; reuse it so the
@@ -466,7 +485,8 @@ export class IntelligenceAgent extends AbstractAgent {
       this,
       effectiveParameters,
       subscriber,
-      (input, lifecycle) => this.connect(input, lifecycle),
+      (input, lifecycle) =>
+        this.connect(input, lifecycle, parameters?.intelligenceRunHistory),
     );
   }
 
@@ -574,6 +594,7 @@ export class IntelligenceAgent extends AbstractAgent {
         return this.observeThread$(canonicalInput, credentials, {
           completeOnRunError: false,
           streamMode: "run",
+          paged: true,
         });
       }),
     );
@@ -599,6 +620,7 @@ export class IntelligenceAgent extends AbstractAgent {
   protected connect(
     input: RunAgentInput,
     lifecycle?: ConnectionReplayLifecycle,
+    mode = this.config.intelligenceRunHistory ?? "full",
   ): Observable<BaseEvent> {
     this.runGeneration += 1;
     this.threadId = input.threadId;
@@ -639,6 +661,7 @@ export class IntelligenceAgent extends AbstractAgent {
         return this.observeThread$(canonicalInput, credentials, {
           completeOnRunError: false,
           streamMode: "connect",
+          paged: mode === "paged",
           replayCursor,
           lifecycle,
         });
@@ -704,20 +727,20 @@ export class IntelligenceAgent extends AbstractAgent {
           );
         }
         const requestFetch = this.config.fetch ?? globalFetch;
+        const modelHistory =
+          mode === "run"
+            ? this.history.modelHistory(input.threadId, input.messages)
+            : undefined;
         const body = {
           ...input,
           ...(mode === "connect" && this.history.getSnapshot().negotiated
             ? { messages: [], state: {}, tools: [], context: [] }
             : {}),
-          ...(mode === "run" && this.history.needsModelHistory(input.threadId)
+          ...(modelHistory
             ? {
                 forwardedProps: {
                   ...input.forwardedProps,
-                  __copilotkitRunHistory: {
-                    version: 1,
-                    fromMessageId: this.history.fromMessageId,
-                    prefixThroughMessageId: this.history.prefixThroughMessageId,
-                  },
+                  __copilotkitRunHistory: modelHistory,
                 },
               }
             : {}),
@@ -759,11 +782,7 @@ export class IntelligenceAgent extends AbstractAgent {
           return null;
         }
 
-        if (
-          response.status === 412 &&
-          mode === "run" &&
-          this.history.needsModelHistory(input.threadId)
-        ) {
+        if (response.status === 412 && mode === "run" && modelHistory) {
           this.staleModelBoundary = input.threadId;
           throw new Error(
             "Thread history changed. Reopen the thread before sending.",
@@ -868,6 +887,7 @@ export class IntelligenceAgent extends AbstractAgent {
     credentials: ThreadJoinCredentials,
     options: {
       completeOnRunError: boolean;
+      paged: boolean;
       streamMode: "run" | "connect";
       lifecycle?: ConnectionReplayLifecycle;
       channelMode?: "run" | "connect";
@@ -1100,6 +1120,7 @@ export class IntelligenceAgent extends AbstractAgent {
     credentials: ThreadJoinCredentials,
     options: {
       completeOnRunError: boolean;
+      paged: boolean;
       streamMode: "run" | "connect";
       lifecycle?: ConnectionReplayLifecycle;
       channelMode?: "run" | "connect";
@@ -1166,7 +1187,7 @@ export class IntelligenceAgent extends AbstractAgent {
         input,
         options.channelMode ?? options.streamMode,
         options.replayCursor,
-        credentials.runHistoryVersion,
+        options.paged ? credentials.runHistoryVersion : undefined,
         options.streamMode === "run",
       );
       let pageRequest = initialParams;
@@ -1188,7 +1209,7 @@ export class IntelligenceAgent extends AbstractAgent {
           input,
           "connect",
           sessionCursor.latest,
-          credentials.runHistoryVersion,
+          options.paged ? credentials.runHistoryVersion : undefined,
           options.streamMode === "run",
         );
         return pageRequest;
@@ -1305,6 +1326,7 @@ export class IntelligenceAgent extends AbstractAgent {
         sessionCursor,
         (payload) => {
           if (
+            options.paged &&
             credentials.runHistoryVersion === 1 &&
             readRunHistoryPage(payload)
           ) {
@@ -1318,6 +1340,7 @@ export class IntelligenceAgent extends AbstractAgent {
         // Notify before idle completion can unsubscribe other observers.
         tap((payload) => {
           if (
+            options.paged &&
             credentials.runHistoryVersion === 1 &&
             options.streamMode === "connect"
           ) {
@@ -1523,17 +1546,6 @@ export class IntelligenceAgent extends AbstractAgent {
           return false;
         }),
         tap((payload) => {
-          if (
-            payload.type === EventType.MESSAGES_SNAPSHOT &&
-            !payload.metadata?.cpki_run_history_page &&
-            this.history.hasView(threadId) &&
-            Array.isArray((payload as MessagesSnapshotEvent).messages)
-          ) {
-            this.history.authoritativeMessages(
-              threadId,
-              (payload as MessagesSnapshotEvent).messages.length === 0,
-            );
-          }
           if (this.updateLastSeenEventId(threadId, payload)) {
             sessionCursor.latest = this.readEventId(payload);
           }

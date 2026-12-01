@@ -434,3 +434,16 @@ runs these three cases against a real runtime and its model input.
 ```sh
 node tools/runtime-conformance/run.mjs --filter runner.empty-model-window-keeps-only-the-proven-prefix -- node tools/runtime-conformance/typescript-driver.mjs
 ```
+
+## Live snapshots and hidden reasoning
+
+A text-only AG-UI message snapshot retains reasoning omitted by the backend.
+The browser records which visible reasoning messages the caller deleted. The
+runtime uses the same scoped history read to restore the remaining hidden
+reasoning in its original position. An unknown snapshot anchor returns 412.
+At `46432c1201` the driver restored a deleted user message and dropped
+reasoning after the first visible message.
+
+```sh
+node tools/runtime-conformance/run.mjs --filter runner.live-snapshot-retains-only-hidden-reasoning -- node tools/runtime-conformance/typescript-driver.mjs
+```

@@ -36,6 +36,8 @@ import type {
   ResolvedDebugConfig,
 } from "@copilotkit/shared";
 import { IntelligenceAgent } from "./intelligence-agent";
+import { ProxyRunHistory } from "./intelligence-run-history";
+import type { IntelligenceRunHistory } from "./intelligence-run-history";
 import type { CopilotRuntimeTransport } from "./types";
 import { runtimeInfoError } from "./utils/runtime-info-error";
 import type { RuntimeRequestInit } from "./utils/runtime-request";
@@ -147,6 +149,7 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
   private intelligence?: IntelligenceRuntimeInfo;
   private _capabilities?: AgentCapabilities;
   private delegate?: AbstractAgent;
+  private historyView?: ProxyRunHistory;
   private runtimeInfoPromise?: Promise<void>;
   private connectionAttempt?: object;
   private _messageFilter?: CopilotKitMessageFilter;
@@ -245,6 +248,7 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     this.runtimeInfoPromise = undefined;
     const staleDelegate = this.delegate;
     this.delegate = undefined;
+    this.historyView?.bind();
     if (staleDelegate) {
       staleDelegate.abortRun();
     }
@@ -544,7 +548,9 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
   }
 
   override async connectAgent(
-    parameters?: RunAgentParameters,
+    parameters?: RunAgentParameters & {
+      intelligenceRunHistory?: "paged" | "full";
+    },
     subscriber?: AgentSubscriber,
   ): Promise<RunAgentResult> {
     const detached = this.detachActiveRun();
@@ -899,15 +905,18 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     );
   }
 
-  /** Available after this proxy resolves its Intelligence transport. */
-  get intelligenceRunHistory() {
-    if (
-      !(this.delegate instanceof IntelligenceAgent) ||
-      this.delegate.threadId !== this.threadId
-    )
+  /** Subscribe before transport discovery. A pending connection starts with an empty snapshot. */
+  get intelligenceRunHistory(): IntelligenceRunHistory | undefined {
+    if (this.runtimeMode === RUNTIME_MODE_SSE && this.transport !== "auto")
       return undefined;
-    this.delegate.ɵbindHistoryView(this);
-    return this.delegate.intelligenceRunHistory;
+    return (this.historyView ??= new ProxyRunHistory(() => {
+      if (
+        this.delegate instanceof IntelligenceAgent &&
+        this.delegate.threadId === this.threadId
+      )
+        return this.delegate.intelligenceRunHistory;
+      return undefined;
+    }));
   }
 
   private async resolveDelegate(): Promise<RunnableAgent> {
@@ -1115,6 +1124,8 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     delegate.agentId = this.routedAgentId();
     delegate.description = this.description;
     delegate.threadId = this.threadId;
+    if (delegate instanceof IntelligenceAgent) delegate.ɵbindHistoryView(this);
+    this.historyView?.bind();
     delegate.debugLogger = this.debugLogger;
     delegate.setMessages(this.messages);
     delegate.setState(this.state);

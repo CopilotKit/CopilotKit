@@ -94,6 +94,27 @@ module CopilotKit
 
     private
 
+    def restore_hidden_reasoning(stored, submitted, deleted)
+      supplied = submitted.to_h { |message| [message['id'], true] }
+      excluded = deleted.to_h { |id| [id, true] }
+      following = {}
+      restored = []
+      group = restored
+      stored.each do |message|
+        if supplied.key?(message['id'])
+          group = following[message['id']] = []
+        elsif message['role'] == 'reasoning' && !excluded.key?(message['id'])
+          group << message
+        end
+      end
+      submitted.each do |message|
+        restored << message
+        restored.concat(following.fetch(message['id'], []))
+      end
+      restored
+    end
+
+
     def dispatch(method, path, env)
       return [204, nil] if method == 'OPTIONS'
       if path == '/info'
@@ -366,7 +387,8 @@ module CopilotKit
           inclusive = marker['fromMessageId'].nil? && marker.key?('prefixThroughMessageId')
           boundary = inclusive ? marker['prefixThroughMessageId'] : marker['fromMessageId']
           first = history.index { |message| message['id'] == boundary }
-          if boundary.nil? && (inclusive || history.empty?)
+          deleted = marker['deletedReasoningIds']
+          if boundary.nil? && (inclusive || deleted.is_a?(Array) || history.empty?)
             first = 0
           elsif inclusive && first
             first += 1
@@ -375,7 +397,7 @@ module CopilotKit
             raise Error.new(412, 'Thread history changed. Reload the thread before sending.')
           end
           prefix = history.take(first).reject { |message| message['role'] == 'activity' || supplied.key?(message['id']) }
-          canonical['messages'] = prefix + input['messages']
+          canonical['messages'] = deleted.is_a?(Array) ? restore_hidden_reasoning(history, input['messages'], deleted) : prefix + input['messages']
           canonical['forwardedProps'] = props.reject { |key, _| key == '__copilotkitRunHistory' }
         end
         runner.prepare_input(canonical, fresh)

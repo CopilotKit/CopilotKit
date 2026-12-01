@@ -409,6 +409,67 @@ export const runnerCases = [
     },
   },
   {
+    id: "runner.live-snapshot-retains-only-hidden-reasoning",
+    async run({ platform, request }) {
+      const [h1, h2, removed] = ["h1", "h2", "locally-removed"].map((id) => ({
+        id,
+        role: "reasoning",
+        content: id,
+        encryptedValue: "signed-" + id,
+      }));
+      const anchor = {
+        id: "anchor",
+        role: "assistant",
+        content: "server version",
+      };
+      const obsolete = {
+        id: "old-human",
+        role: "user",
+        content: "omitted by snapshot",
+      };
+      for (const [index, boundary] of [anchor.id, "stale"].entries()) {
+        const body = input();
+        body.threadId += "-" + index;
+        const fresh = body.messages[0],
+          edited = { ...anchor, content: "client edit" };
+        platform.seedThread(body.threadId, "test-user", {
+          messages: [h1, obsolete, anchor, h2, removed],
+        });
+        body.messages = [edited, fresh];
+        body.forwardedProps = {
+          __copilotkitRunHistory: {
+            version: 1,
+            fromMessageId: boundary,
+            deletedReasoningIds: [removed.id],
+          },
+        };
+        const result = await request("POST", "/agent/default/run", body);
+        if (index === 1) {
+          assert.equal(result.status, 412);
+          assert.equal(platform.locks.has(body.threadId), false);
+          assert.equal(platform.agentInputs.length, 1);
+        } else {
+          assert.equal(result.status, 200);
+          await platform.waitFor(() => platform.agentInputs.length === 1);
+          assert.deepEqual(platform.agentInputs[0].messages, [
+            h1,
+            edited,
+            h2,
+            fresh,
+          ]);
+        }
+        const reads = platform.requests.filter((entry) =>
+          entry.path.endsWith(body.threadId + "/messages"),
+        );
+        assert.equal(reads.length, 1);
+        assert.deepEqual(reads[0].query, {
+          userId: "test-user",
+          format: "agui",
+        });
+      }
+    },
+  },
+  {
     id: "runner.empty-model-window-keeps-only-the-proven-prefix",
     async run({ platform, request }) {
       const first = {

@@ -14,7 +14,10 @@ export * from "./inspector-thread-bridge";
 export * from "./a2ui-markdown";
 export type { RunErrorPhase } from "./utils/connect-replay";
 
-export { getIntelligenceRunHistory } from "./intelligence-run-history";
+export {
+  getIntelligenceRunHistory,
+  mergeIntelligenceRunHistoryMessages,
+} from "./intelligence-run-history";
 export type {
   IntelligenceRunHistory,
   IntelligenceRunHistorySnapshot,

@@ -59,3 +59,24 @@ See the
 and
 [`CopilotKitCoreSubscriber` reference](https://docs.copilotkit.ai/reference/core/types/CopilotKitCoreSubscriber)
 for the full API.
+
+## Intelligence thread history
+
+The v2 React chat pages older runs automatically. A custom chat can request the
+same view with `copilotkit.connectAgent({ agent, intelligenceRunHistory: "paged" })`.
+Get the controller with `getIntelligenceRunHistory(agent)` from `@copilotkit/core`.
+Subscribe to it and to the agent's message changes. For each render, pass
+`controller.getSnapshot().olderMessages` and `agent.messages` to
+`mergeIntelligenceRunHistoryMessages`. The helper preserves updated messages at
+their original positions.
+
+Show the earlier-page action when `hasOlder` is true. Call `loadOlder()` to
+fetch a page. The snapshot publishes `loadingOlder` and `olderError`. A retry
+uses the same method and cursor. A non-Intelligence agent can omit the
+controller. A server using the previous protocol returns `negotiated: false`
+and supplies its normal full replay.
+
+The v1 bridge and headless `connectAgent({ agent })` receive the existing full
+compact event stream. Use this default or `intelligenceRunHistory: "full"` for
+custom subscribers that depend on historical events such as PredictState.
+Inspector's scoped event history provides access to the original recorded events.

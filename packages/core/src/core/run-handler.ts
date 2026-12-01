@@ -97,6 +97,8 @@ export interface CopilotKitCoreRunAgentParams {
 
 export interface CopilotKitCoreConnectAgentParams {
   agent: AbstractAgent;
+  /** The v2 chat requests paged Intelligence history. Other clients receive the full compact replay by default. */
+  intelligenceRunHistory?: "paged" | "full";
 }
 
 export interface CopilotKitCoreGetToolParams {
@@ -611,6 +613,7 @@ export class RunHandler {
    */
   async connectAgent({
     agent,
+    intelligenceRunHistory,
   }: CopilotKitCoreConnectAgentParams): Promise<RunAgentResult> {
     const connection = {};
     this._connectionGenerations.set(agent, connection);
@@ -714,6 +717,7 @@ export class RunHandler {
 
       const runAgentResult = await agent.connectAgent(
         {
+          ...(intelligenceRunHistory && { intelligenceRunHistory }),
           forwardedProps: this._internal.getPropertiesForAgent(agent.agentId),
           tools: this.buildFrontendTools(agent.agentId),
           context: this._internal.getContextForAgent(
