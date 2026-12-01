@@ -79,7 +79,14 @@ export async function prepareThreadInput(
         )
           prefixLength = 0;
         else if (inclusive && prefixLength >= 0) prefixLength++;
-        if (prefixLength < 0) {
+        // Compare the saved server-side tail under this run's lease. The user's
+        // submitted messages may intentionally edit or delete that same row.
+        const changedTail =
+          Object.hasOwn(history, "observedThroughMessageId") &&
+          history.observedThroughMessageId !==
+            (stored.findLast((message) => message.role !== "activity")?.id ??
+              null);
+        if (prefixLength < 0 || changedTail) {
           return Response.json(
             {
               error:

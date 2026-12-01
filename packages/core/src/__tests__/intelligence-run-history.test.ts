@@ -850,6 +850,7 @@ describe("Intelligence run history", () => {
               version: 1,
               fromMessageId: null,
               prefixThroughMessageId: "known-prefix",
+              observedThroughMessageId: "known-prefix",
             }
           : undefined,
       );
@@ -1673,6 +1674,7 @@ describe("Intelligence run history", () => {
       version: 1,
       fromMessageId: null,
       prefixThroughMessageId: "previous-answer",
+      observedThroughMessageId: "previous-answer",
     });
   });
   it("keeps archive observers and watermark allocation off an old server's replay", async () => {
@@ -1726,6 +1728,72 @@ describe("Intelligence run history", () => {
       expect(agent.intelligenceRunHistory.getSnapshot().negotiated).toBe(false);
     }
   });
+  it("uses the durable order after a raw snapshot when local edits removed the previous tail", async () => {
+    const { agent, fetch } = setup();
+    const open = agent.connectAgent();
+    const live = await joinedChannel(0);
+    live.serverPush("ag_ui_event", {
+      type: "MESSAGES_SNAPSHOT",
+      metadata: {
+        cpki_run_history_page: "replace",
+        cpki_run_history_model_tail: "thought",
+      },
+      messages: [
+        ...snapshot("answer").messages,
+        { id: "thought", role: "reasoning", content: "reason" },
+      ],
+    });
+    live.serverPush("replay_complete", history("before", "now"));
+    await vi.waitFor(() => expect(agent.messages).toHaveLength(2));
+    agent.setMessages(
+      agent.messages.filter((message) => message.id !== "thought"),
+    );
+    live.serverPush("ag_ui_event", snapshot("answer"));
+    live.serverPush("stream_idle", {});
+    await open;
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("locked");
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)).forwardedProps
+        .__copilotkitRunHistory.observedThroughMessageId,
+    ).toBe("thought");
+  });
+  it.each(["last", undefined])(
+    "keeps the last proved append tail when an existing earlier message changes (%s)",
+    async (tail) => {
+      const { agent, fetch } = setup();
+      const open = agent.connectAgent();
+      const live = await joinedChannel(0);
+      live.serverPush("ag_ui_event", {
+        ...snapshot("first"),
+        metadata: {
+          cpki_run_history_page: "replace",
+          cpki_run_history_model_tail: "first",
+        },
+      });
+      live.serverPush("replay_complete", history("older", "now"));
+      live.serverPush("stream_idle", {});
+      await open;
+      const refresh = agent.connectAgent();
+      const resumed = await joinedChannel(1);
+      resumed.serverPush("ag_ui_event", {
+        ...snapshot("first"),
+        metadata: {
+          cpki_run_history_page: "append",
+          ...(tail !== undefined && { cpki_run_history_model_tail: tail }),
+        },
+      });
+      resumed.serverPush("replay_complete", history("older", "later"));
+      resumed.serverPush("stream_idle", {});
+      await refresh;
+      fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+      await expect(agent.runAgent()).rejects.toThrow("locked");
+      expect(
+        JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)).forwardedProps
+          .__copilotkitRunHistory.observedThroughMessageId,
+      ).toBe(tail ?? "first");
+    },
+  );
   it("preserves earlier activity/reasoning when a live snapshot omits their roles just as AG-UI does", async () => {
     const firstPage = [
       { id: "old-thought", role: "reasoning", content: "retained thought" },

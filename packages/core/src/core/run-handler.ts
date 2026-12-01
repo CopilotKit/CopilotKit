@@ -15,7 +15,10 @@ import {
 } from "@copilotkit/shared";
 import type { CopilotKitCore, CopilotKitCoreFriendsAccess } from "./core";
 import { CopilotKitCoreErrorCode } from "./core";
-import { AgentThreadLockedError } from "../intelligence-agent";
+import {
+  AgentThreadLockedError,
+  IntelligenceThreadHistoryChangedError,
+} from "../intelligence-agent";
 import type { FrontendTool } from "../types";
 import { isAbortError } from "../utils/abort-error";
 import { ɵgetConnectRunErrorPhase } from "../utils/connect-replay";
@@ -1043,6 +1046,7 @@ export class RunHandler {
         code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
         context,
       });
+      if (error instanceof IntelligenceThreadHistoryChangedError) throw error;
       return { result: undefined, newMessages: [] };
     } finally {
       const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;

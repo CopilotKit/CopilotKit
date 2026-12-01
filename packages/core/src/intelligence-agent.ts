@@ -284,6 +284,14 @@ function isMcpResourceRead(input: RunAgentInput): boolean {
   );
 }
 
+/** Sending from this saved view requires a fresh connect before a model can run. */
+export class IntelligenceThreadHistoryChangedError extends Error {
+  constructor(readonly threadId: string) {
+    super("Thread history changed. Reopen the thread before sending.");
+    this.name = "IntelligenceThreadHistoryChangedError";
+  }
+}
+
 export class AgentThreadLockedError extends Error {
   constructor(threadId?: string) {
     super(threadId ? `Thread ${threadId} is locked` : "Thread is locked");
@@ -455,7 +463,35 @@ export class IntelligenceAgent extends AbstractAgent {
       if (!event.metadata?.cpki_run_history_page)
         this.history.authoritativeMessages(input.threadId, event, messages);
     },
+    onRunStartedEvent: ({ event, input }) =>
+      this.history.deliveredInput(input.threadId, event.input?.messages),
+    onTextMessageStartEvent: ({ event, input }) =>
+      this.history.deliveredNewId(input.threadId, event.messageId),
+    onToolCallStartEvent: ({ event, input, messages }) => {
+      const parent = messages.find(
+        (message) => message.id === event.parentMessageId,
+      );
+      if (
+        parent?.role !== "assistant" &&
+        !messages.some(
+          (message) =>
+            message.role === "assistant" &&
+            message.toolCalls?.some((call) => call.id === event.toolCallId),
+        )
+      )
+        this.history.deliveredNewId(
+          input.threadId,
+          parent
+            ? event.toolCallId
+            : (event.parentMessageId ?? event.toolCallId),
+        );
+    },
+    onNewMessage: ({ message, messages, input }) => {
+      if (input && message.role === "tool")
+        this.history.deliveredToolResult(input.threadId, message, messages);
+    },
     onReasoningMessageStartEvent: ({ event, input }) => {
+      this.history.deliveredNewId(input.threadId, event.messageId, "reasoning");
       if (this.history.hasView(input.threadId))
         this.history.deliveredReasoning(event.messageId);
     },
@@ -928,9 +964,7 @@ export class IntelligenceAgent extends AbstractAgent {
           (this.pendingBaselineThreads?.has(input.threadId) ||
             this.history.hasPendingCatchup(input.threadId))
         ) {
-          throw new Error(
-            "Thread history changed. Reopen the thread before sending.",
-          );
+          throw new IntelligenceThreadHistoryChangedError(input.threadId);
         }
         const modelHistory =
           mode === "run"
@@ -975,9 +1009,7 @@ export class IntelligenceAgent extends AbstractAgent {
 
         if (response.status === 412 && mode === "run" && modelHistory) {
           this.requireFreshBaseline(input.threadId);
-          throw new Error(
-            "Thread history changed. Reopen the thread before sending.",
-          );
+          throw new IntelligenceThreadHistoryChangedError(input.threadId);
         }
 
         if (response.status === 409 && mode === "run") {
@@ -1020,7 +1052,10 @@ export class IntelligenceAgent extends AbstractAgent {
           this.requireFullReplayIfTruncated(credentials.threadId);
         return credentials;
       } catch (error) {
-        if (error instanceof AgentThreadLockedError) {
+        if (
+          error instanceof AgentThreadLockedError ||
+          error instanceof IntelligenceThreadHistoryChangedError
+        ) {
           throw error;
         }
         throw new Error(

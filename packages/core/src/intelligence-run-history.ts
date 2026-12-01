@@ -273,6 +273,10 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   private hiddenRows?: HiddenSnapshotRows;
   private reasoningOnly = false;
   private visibleReasoning = new Set<string>();
+  // Only the server can establish this boundary. Client edits and older-page
+  // loads must never move it. Undefined denotes an older or ambiguous view.
+  private observedThroughMessageId?: string | null;
+  private observedRoles = new Map<string, Message["role"] | undefined>();
   fromMessageId: string | null = null;
   prefixThroughMessageId?: string | null;
   knownEmptyView = false;
@@ -282,6 +286,27 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   readonly projection: AgentSubscriber = {
     onMessagesSnapshotEvent: ({ event, messages }) => {
       const mode = event.metadata?.cpki_run_history_page;
+      if (mode === "replace" || mode === "append") {
+        const tail = event.metadata?.cpki_run_history_model_tail;
+        if (mode === "replace") this.observedRoles.clear();
+        if (cursor(tail)) {
+          this.observedThroughMessageId = tail;
+        } else if (mode === "replace") {
+          this.observedThroughMessageId = undefined;
+        }
+        if (this.observedThroughMessageId !== undefined) {
+          for (const message of event.messages)
+            if (message.role !== "activity")
+              this.observedRoles.set(message.id, message.role);
+          // A state-only window can prove the ID without revealing its role.
+          if (this.observedThroughMessageId !== null) {
+            const id = this.observedThroughMessageId;
+            const role = this.observedRoles.get(id);
+            this.observedRoles.delete(id);
+            this.observedRoles.set(id, role);
+          }
+        }
+      }
       if (mode === "replace") {
         this.knownEmptyView = !event.messages.length;
         this.visibleReasoning.clear();
@@ -351,6 +376,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.hiddenRows = undefined;
     this.reasoningOnly = false;
     this.visibleReasoning.clear();
+    this.observedThroughMessageId = undefined;
+    this.observedRoles.clear();
     this.fromMessageId = null;
     this.prefixThroughMessageId = undefined;
     this.knownEmptyView = false;
@@ -373,6 +400,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     copy.hiddenRows = this.hiddenRows?.clone();
     copy.reasoningOnly = this.reasoningOnly;
     copy.visibleReasoning = new Set(this.visibleReasoning);
+    copy.observedThroughMessageId = this.observedThroughMessageId;
+    copy.observedRoles = new Map(this.observedRoles);
     copy.fromMessageId = this.fromMessageId;
     copy.prefixThroughMessageId = this.prefixThroughMessageId;
     copy.knownEmptyView = this.knownEmptyView;
@@ -386,6 +415,64 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   private rememberReasoning(messages: readonly Message[]) {
     for (const message of messages)
       if (message.role === "reasoning") this.visibleReasoning.add(message.id);
+  }
+
+  /** A persisted RUN_STARTED carries the newly stored input. A repeated ID keeps its place. */
+  deliveredInput(threadId: string, messages: readonly Message[] | undefined) {
+    if (!this.hasView(threadId) || this.observedThroughMessageId === undefined)
+      return;
+    for (const message of messages ?? []) {
+      if (message.role !== "activity")
+        this.deliveredNewId(threadId, message.id, message.role);
+    }
+  }
+
+  /** A streamed message starts once. Updating one already in the view does not append it. */
+  deliveredNewId(
+    threadId: string,
+    id: string,
+    role: Message["role"] = "assistant",
+  ) {
+    if (
+      !this.hasView(threadId) ||
+      this.observedThroughMessageId === undefined ||
+      this.observedRoles.has(id)
+    )
+      return;
+    this.observedRoles.set(id, role);
+    this.observedThroughMessageId = id;
+  }
+
+  /** AG-UI positions tool results after their parent, which can be earlier than the tail. */
+  deliveredToolResult(
+    threadId: string,
+    message: Message,
+    messages: readonly Message[],
+  ) {
+    if (
+      !this.hasView(threadId) ||
+      this.observedThroughMessageId === undefined ||
+      this.observedRoles.has(message.id)
+    )
+      return;
+    const prior = this.observedThroughMessageId;
+    const end = messages.findIndex((item) => item.id === prior);
+    const inserted = messages.findIndex((item) => item.id === message.id);
+    if (prior === null || (end >= 0 && inserted > end)) {
+      this.deliveredNewId(threadId, message.id, message.role);
+      return;
+    }
+    // Preserve the tool's actual position for later raw snapshots. A local
+    // edit may have removed the tail, so it cannot prove a new final row.
+    const successor = messages
+      .slice(inserted + 1)
+      .find((row) => this.observedRoles.has(row.id));
+    const order = new Map<string, Message["role"] | undefined>();
+    for (const [id, role] of this.observedRoles) {
+      if (id === (successor?.id ?? prior)) order.set(message.id, message.role);
+      order.set(id, role);
+    }
+    this.observedRoles = order;
   }
 
   deliveredReasoning(id: string) {
@@ -406,12 +493,25 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   }
 
   modelHistory(threadId: string, messages: Message[]) {
-    if (!this.hasTruncatedInput(threadId)) return undefined;
+    if (!this.hasView(threadId)) return undefined;
+    if (!this.truncatedInput) {
+      return this.observedThroughMessageId === undefined
+        ? undefined
+        : {
+            version: 1,
+            fromMessageId: null,
+            prefixThroughMessageId: null,
+            observedThroughMessageId: this.observedThroughMessageId,
+          };
+    }
     this.rememberReasoning(messages);
     const present = new Set(messages.map((message) => message.id));
     return {
       version: 1,
       fromMessageId: this.fromMessageId,
+      ...(this.observedThroughMessageId !== undefined && {
+        observedThroughMessageId: this.observedThroughMessageId,
+      }),
       prefixThroughMessageId: this.prefixThroughMessageId,
       ...(this.reasoningOnly && {
         deletedReasoningIds: Array.from(this.visibleReasoning).filter(
@@ -449,7 +549,37 @@ export class RunHistoryStore implements IntelligenceRunHistory {
       (message) => apply(message) ?? [],
     );
     this.rememberReasoning(visible);
-    if (event.messages.some((message) => message.role === "reasoning")) {
+    const hasReasoning = event.messages.some(
+      (message) => message.role === "reasoning",
+    );
+    if (this.observedThroughMessageId !== undefined) {
+      // AG-UI keeps matching IDs in their previous order and appends new
+      // IDs. A model-only snapshot also keeps earlier reasoning in place.
+      // Use server-confirmed roles and order, independently of local edits.
+      const supplied = new Map(
+        event.messages.map((message) => [message.id, message]),
+      );
+      for (const [id, role] of this.observedRoles) {
+        const next = supplied.get(id);
+        if (
+          next?.role === "activity" ||
+          (!next && (hasReasoning || role !== "reasoning"))
+        )
+          this.observedRoles.delete(id);
+      }
+      for (const message of event.messages) {
+        if (message.role !== "activity")
+          this.observedRoles.set(message.id, message.role);
+      }
+      let last: string | undefined;
+      for (const id of this.observedRoles.keys()) last = id;
+      if (last !== undefined) this.observedThroughMessageId = last;
+      else if (!this.truncatedInput || hasReasoning)
+        this.observedThroughMessageId = null;
+      // With an unseen prefix, an empty snapshot can retain hidden reasoning.
+      // Keep the last proved value so the runtime checks it under the lease.
+    }
+    if (hasReasoning) {
       this.truncatedInput = false;
       this.visibleReasoning.clear();
     }
@@ -522,16 +652,22 @@ export class RunHistoryStore implements IntelligenceRunHistory {
         const ids = new Set(
           this.snapshot.olderMessages.map((message) => message.id),
         );
+        const olderRows = (this.hiddenRows?.page(messages) ?? messages).filter(
+          (message) => !ids.has(message.id),
+        );
+        if (this.observedThroughMessageId !== undefined) {
+          const order = new Map<string, Message["role"] | undefined>();
+          for (const m of olderRows)
+            if (m.role !== "activity" && !this.observedRoles.has(m.id))
+              order.set(m.id, m.role);
+          for (const [id, role] of this.observedRoles) order.set(id, role);
+          this.observedRoles = order;
+        }
         this.older = page.olderCursor;
         this.publish({
           ...this.snapshot,
           hasOlder: this.older !== null,
-          olderMessages: [
-            ...(this.hiddenRows?.page(messages) ?? messages).filter(
-              (message) => !ids.has(message.id),
-            ),
-            ...this.snapshot.olderMessages,
-          ],
+          olderMessages: [...olderRows, ...this.snapshot.olderMessages],
         });
         if (!this.older) this.hiddenRows = undefined;
       } catch (cause) {

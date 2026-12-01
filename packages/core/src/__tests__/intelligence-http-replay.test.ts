@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { IntelligenceAgent } from "../intelligence-agent";
+import { CopilotKitCore } from "../core";
 import { ProxiedCopilotRuntimeAgent } from "../agent";
 
 const page = (events: unknown[], patch: Record<string, unknown> = {}) => ({
@@ -121,7 +122,18 @@ describe("Intelligence HTTP thread replay", () => {
   it("uses canonical run admission, streams only the exclusive suffix, and keeps bounded model input", async () => {
     const { fetch, calls } = fixture([
       Response.json(
-        page([rows("latest")], { runHistory: checkpoint("previous", "r1") }),
+        page(
+          [
+            {
+              ...rows("latest"),
+              metadata: {
+                cpki_run_history_page: "replace",
+                cpki_run_history_model_tail: "latest",
+              },
+            },
+          ],
+          { runHistory: checkpoint("previous", "r1") },
+        ),
       ),
       Response.json({
         threadId: "t",
@@ -158,6 +170,7 @@ describe("Intelligence HTTP thread replay", () => {
           { latestEventId: "e6" },
         ),
       ),
+      new Response(null, { status: 409 }),
     ]);
     const agent = new IntelligenceAgent({
       runtimeUrl: "https://runtime.test/api",
@@ -186,6 +199,14 @@ describe("Intelligence HTTP thread replay", () => {
       { streamMode: "run", runId: "canonical" },
       { streamMode: "run", runId: "canonical", lastSeenEventId: "e3" },
     ]);
+    agent.setMessages(
+      agent.messages.filter((message) => message.id !== "answer"),
+    );
+    await expect(agent.runAgent()).rejects.toThrow();
+    expect(
+      calls.at(-1)!.body.forwardedProps.__copilotkitRunHistory
+        .observedThroughMessageId,
+    ).toBe("answer");
   });
   it.each(["rest", "single"] as const)(
     "stops the canonical HTTP run and aborts its pending read (%s)",
@@ -345,6 +366,135 @@ describe("Intelligence HTTP thread replay", () => {
     await agent.detachActiveRun();
     await open;
     expect(agent.messages.map((m) => m.id)).toEqual(["present"]);
+  });
+  it.each(["older", null])(
+    "keeps the observed durable tail after local edits, then refreshes it after a stale-send rejection (%s)",
+    async (older) => {
+      const view = (id: string) => ({
+        ...rows(id),
+        metadata: {
+          cpki_run_history_page: "replace",
+          cpki_run_history_model_tail: id,
+        },
+      });
+      const { fetch, calls } = fixture([
+        Response.json(
+          page([view("observed")], { runHistory: checkpoint(older, "r1") }),
+        ),
+        new Response(null, { status: 412 }),
+        Response.json(
+          page([view("other-answer")], { runHistory: checkpoint(older, "r2") }),
+        ),
+        new Response(null, { status: 409 }),
+      ]);
+      const agent = new IntelligenceAgent({
+        runtimeUrl: "https://runtime.test",
+        agentId: "a",
+        threadTransport: "http",
+        intelligenceRunHistory: "paged",
+        fetch,
+      });
+      agent.threadId = "t";
+      await agent.connectAgent();
+      agent.setMessages([
+        { id: "new", role: "user", content: "my next question" },
+      ]);
+      const core = new CopilotKitCore({});
+      const errors = vi.fn();
+      core.subscribe({ onError: errors });
+      await expect(core.runAgent({ agent })).rejects.toMatchObject({
+        name: "IntelligenceThreadHistoryChangedError",
+        threadId: "t",
+      });
+      expect(errors).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: expect.objectContaining({
+            name: "IntelligenceThreadHistoryChangedError",
+          }),
+        }),
+      );
+      expect(
+        calls[1]!.body.forwardedProps.__copilotkitRunHistory
+          ?.observedThroughMessageId,
+      ).toBe("observed");
+      await agent.connectAgent();
+      await expect(agent.runAgent()).rejects.toThrow();
+      expect(
+        calls[3]!.body.forwardedProps.__copilotkitRunHistory
+          .observedThroughMessageId,
+      ).toBe("other-answer");
+    },
+  );
+
+  it("advances a known empty model tail only when the server replays accepted input on a state-only run", async () => {
+    const persisted = {
+      id: "saved-input",
+      role: "user" as const,
+      content: "change state",
+    };
+    const { fetch, calls } = fixture([
+      Response.json(
+        page(
+          [
+            {
+              type: "MESSAGES_SNAPSHOT",
+              messages: [],
+              metadata: {
+                cpki_run_history_page: "replace",
+                cpki_run_history_model_tail: null,
+              },
+            },
+          ],
+          { runHistory: checkpoint(null, "r1") },
+        ),
+      ),
+      Response.json({
+        threadId: "t",
+        runId: "canonical",
+        runHistoryVersion: 1,
+        transport: "http",
+      }),
+      Response.json(
+        page(
+          [
+            raw("RUN_STARTED", "e1", {
+              threadId: "t",
+              runId: "canonical",
+              input: {
+                threadId: "t",
+                runId: "canonical",
+                messages: [persisted],
+              },
+            }),
+            raw("STATE_SNAPSHOT", "e2", { snapshot: { saved: true } }),
+            raw("RUN_FINISHED", "e3", { threadId: "t", runId: "canonical" }),
+          ],
+          { latestEventId: "e3" },
+        ),
+      ),
+      new Response(null, { status: 409 }),
+    ]);
+    const agent = new IntelligenceAgent({
+      agentId: "a",
+      runtimeUrl: "https://runtime.test",
+      threadTransport: "http",
+      intelligenceRunHistory: "paged",
+      fetch,
+    });
+    agent.threadId = "t";
+    await agent.connectAgent();
+    agent.addMessage(persisted);
+    await agent.runAgent();
+    expect(
+      calls[1]?.body.forwardedProps.__copilotkitRunHistory
+        .observedThroughMessageId,
+    ).toBeNull();
+    agent.setMessages([]);
+    await expect(agent.runAgent()).rejects.toThrow("locked");
+    expect(
+      calls[3]?.body.forwardedProps.__copilotkitRunHistory
+        .observedThroughMessageId,
+    ).toBe("saved-input");
   });
   it("keeps a malformed HTTP replacement from unlocking partial model input", async () => {
     const { fetch, calls } = fixture([

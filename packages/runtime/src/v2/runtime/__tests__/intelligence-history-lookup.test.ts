@@ -173,6 +173,40 @@ describe("intelligence run history lookup", () => {
     ).toHaveLength(1);
   });
 
+  it("rejects the stale model view of an idle reader after another reader finishes a turn", async () => {
+    const stored = [
+      { id: "first", role: "user", content: "old" },
+      { id: "visible", role: "assistant", content: "seen" },
+      { id: "other-question", role: "user", content: "from another reader" },
+      { id: "other-answer", role: "assistant", content: "answer" },
+      { id: "activity", role: "activity", activityType: "status", content: {} },
+    ];
+    const fixture = setup(() =>
+      Response.json({ format: "agui", messages: stored }),
+    );
+    const send = (observedThroughMessageId: string) =>
+      handleIntelligenceRun({
+        runtime: fixture.runtime,
+        agent: fixture.agent,
+        agentId: "test",
+        request: new Request("https://runtime.example/run"),
+        input: {
+          ...runInput(),
+          forwardedProps: {
+            __copilotkitRunHistory: {
+              version: 1,
+              fromMessageId: "visible",
+              observedThroughMessageId,
+            },
+          },
+        },
+      });
+    expect((await send("visible")).status).toBe(412);
+    expect(fixture.run).not.toHaveBeenCalled();
+    expect((await send("other-answer")).status).toBe(200);
+    expect(fixture.run).toHaveBeenCalledTimes(1);
+  });
+
   it("returns 502 and releases the lock when the lookup fails", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     const fixture = setup(() =>
