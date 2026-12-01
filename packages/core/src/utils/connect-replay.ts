@@ -173,8 +173,14 @@ export async function ɵconnectWithoutEventVerification(
 
     // Only an explicitly live error changes busy state. Connection lifetime
     // remains owned by the transport (Intelligence idle or HTTP EOF).
+    let archiveObservers: Set<AgentSubscriber> | undefined;
     const lifecycle: ConnectionReplayLifecycle = {
       onFullHistory: () => {
+        for (const observer of archiveObservers ?? []) {
+          const index = subscribers.indexOf(observer);
+          if (index >= 0) subscribers.splice(index, 1);
+        }
+        archiveObservers = undefined;
         agent.setMessages([]);
         agent.setState({});
         agent.pendingInterrupts = [];
@@ -189,7 +195,10 @@ export async function ɵconnectWithoutEventVerification(
         subscribers.unshift(reset);
       },
       onRunHistory: (projection) => {
-        if (!subscribers.includes(projection)) subscribers.push(projection);
+        if (!subscribers.includes(projection)) {
+          subscribers.push(projection);
+          (archiveObservers ??= new Set()).add(projection);
+        }
       },
       onReplayStarted: () => {
         reportsReplayPhase = true;

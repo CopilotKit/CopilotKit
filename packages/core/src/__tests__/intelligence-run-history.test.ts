@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockSocket } from "./test-utils";
+import type { RunHistoryStore } from "../intelligence-run-history";
 import { ɵInterruptState, ɵgetAgentInterruptState } from "../interrupt-state";
 
 const sockets: MockSocket[] = [];
@@ -139,6 +140,28 @@ describe("Intelligence run history", () => {
     third.serverPush("stream_idle", {});
     await catchup;
     expect(agent.messages.map((m) => m.id)).toEqual(["middle", "last"]);
+  });
+  it("stops a cached join when the server claims another page without advancing", async () => {
+    const { agent, fetch } = setup();
+    const first = agent.connectAgent();
+    const cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", {
+      ...snapshot("current"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    cold.serverPush("replay_complete", history(null, "8"));
+    cold.serverPush("stream_idle", {});
+    await first;
+    const expected = expect(agent.connectAgent()).rejects.toThrow(
+      "did not advance",
+    );
+    const cached = await joinedChannel(1);
+    expect(cached.params.run_history).toEqual({ version: 1, after: "8" });
+    cached.serverPush("replay_complete", history(null, "8", true));
+    await expected;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(sockets).toHaveLength(2);
+    expect(agent.messages.map((message) => message.id)).toEqual(["current"]);
   });
   it("merges append pages, replaces a revised view, and resumes a live frame by run and sequence", async () => {
     const { agent } = setup();
@@ -528,6 +551,29 @@ describe("Intelligence run history", () => {
       prefixThroughMessageId: "previous-answer",
     });
   });
+  it("keeps archive observers and watermark allocation off an old server's replay", async () => {
+    const { agent, fetch } = setup(false);
+    const { runHistoryVersion, ...oldCredentials } = credentials;
+    fetch.mockResolvedValue(Response.json(oldCredentials));
+    const store = agent.intelligenceRunHistory as RunHistoryStore;
+    const watermark = vi.spyOn(store, "delivered");
+    const beforeSubscribers = agent.subscribers
+      .map((subscriber) => subscriber.onEvent)
+      .filter(Boolean);
+    const opened = agent.connectAgent({ intelligenceRunHistory: "paged" });
+    const channel = await joinedChannel(0);
+    channel.serverPush("ag_ui_event", {
+      ...snapshot("full"),
+      runId: "legacy-run",
+      metadata: { cpki_event_id: "old-frame" },
+    });
+    channel.serverPush("replay_complete", { latestEventId: "old-frame" });
+    channel.serverPush("stream_idle", {});
+    await opened;
+    expect(agent.messages.map((message) => message.id)).toEqual(["full"]);
+    expect(beforeSubscribers).toHaveLength(0);
+    expect(watermark).not.toHaveBeenCalled();
+  });
   it("keeps the default direct and core connection on the full compact stream", async () => {
     const { agent } = setup(false);
     const core = new CopilotKitCore({});
@@ -651,6 +697,33 @@ describe("Intelligence run history", () => {
     expect(full.messages[0]?.content).toEqual({ task: { completed: 2 } });
     expect(store.getSnapshot().olderMessages).toEqual(full.messages);
     expect(agent.messages.map((m) => m.id)).toEqual(["today"]);
+    fetch.mockResolvedValueOnce(
+      Response.json({ ...credentials, runId: "next-run" }),
+    );
+    const next = agent.runAgent({ runId: "next-run" });
+    const nextChannel = await joinedChannel(3);
+    nextChannel.serverPush("ag_ui_event", {
+      type: "RUN_STARTED",
+      threadId: "t",
+      runId: "next-run",
+    });
+    nextChannel.serverPush("ag_ui_event", {
+      ...delta,
+      patch: [{ op: "replace", path: "/task/completed", value: 3 }],
+    });
+    nextChannel.serverPush("ag_ui_event", {
+      type: "RUN_FINISHED",
+      threadId: "t",
+      runId: "next-run",
+    });
+    await next;
+    expect(store.getSnapshot().olderMessages[0]?.content).toEqual({
+      task: { completed: 3 },
+    });
+    expect(
+      agent.subscribers.filter((observer) => observer.onEvent),
+    ).toHaveLength(0);
+
     fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
     await expect(agent.runAgent()).rejects.toThrow("locked");
     expect(

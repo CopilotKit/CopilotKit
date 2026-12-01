@@ -692,6 +692,16 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     return this.#connectViaHttp(input);
   }
 
+  override runAgent(
+    parameters?: RunAgentParameters,
+    subscriber?: AgentSubscriber,
+  ): Promise<RunAgentResult> {
+    const run = () => super.runAgent(parameters, subscriber);
+    return this.delegate instanceof IntelligenceAgent
+      ? this.delegate.ɵwithRunHistoryObserver(this, run)
+      : run();
+  }
+
   public run(input: RunAgentInput): Observable<BaseEvent> {
     if (
       this.runtimeMode === "pending" ||

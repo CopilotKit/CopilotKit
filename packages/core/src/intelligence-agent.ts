@@ -377,42 +377,63 @@ export class IntelligenceAgent extends AbstractAgent {
     super();
     this.config = config;
     this.sharedState = sharedState;
-    this.subscribe({
-      onEvent: ({ event, messages, input }) => {
-        if (event.type !== EventType.ACTIVITY_DELTA) return;
-        const { messageId } = event as ActivityDeltaEvent;
-        const older = this.history.getSnapshot().olderMessages;
-        if (
-          !older.length ||
-          messages.some((message) => message.id === messageId)
-        )
-          return;
-        const original = older.find(
-          (message) => message.id === messageId && message.role === "activity",
-        );
-        if (!original) return;
-        // The live AG-UI reducer ignores deltas for messages outside its window.
-        // Use its public reducer on just the displayed activity, preserving metadata.
-        const scratch = new IntelligenceAgent(this.config);
-        scratch.setMessages([original]);
-        return firstValueFrom(
-          defaultApplyEvents({ ...input, state: {} }, of(event), scratch, []),
-          { defaultValue: undefined },
-        ).then((update) => {
-          const next = update?.messages?.[0];
-          if (next)
-            this.history.replaceOlderMessage(input.threadId, original, next);
-        });
-      },
-      onMessagesSnapshotEvent: ({ event, messages, input }) => {
-        if (!event.metadata?.cpki_run_history_page)
-          this.history.authoritativeMessages(input.threadId, event, messages);
-      },
-      onReasoningMessageStartEvent: ({ event, input }) => {
-        if (this.history.hasView(input.threadId))
-          this.history.deliveredReasoning(event.messageId);
-      },
-    });
+  }
+
+  private readonly historyObserver: AgentSubscriber = {
+    onEvent: ({ event, messages, input }) => {
+      if (event.type !== EventType.ACTIVITY_DELTA) return;
+      const { messageId } = event as ActivityDeltaEvent;
+      const older = this.history.getSnapshot().olderMessages;
+      if (!older.length || messages.some((message) => message.id === messageId))
+        return;
+      const original = older.find(
+        (message) => message.id === messageId && message.role === "activity",
+      );
+      if (!original) return;
+      // The live AG-UI reducer ignores deltas for messages outside its window.
+      // Use its public reducer on just the displayed activity, preserving metadata.
+      const scratch = new IntelligenceAgent(this.config);
+      scratch.setMessages([original]);
+      return firstValueFrom(
+        defaultApplyEvents({ ...input, state: {} }, of(event), scratch, []),
+        { defaultValue: undefined },
+      ).then((update) => {
+        const next = update?.messages?.[0];
+        if (next)
+          this.history.replaceOlderMessage(input.threadId, original, next);
+      });
+    },
+    onMessagesSnapshotEvent: ({ event, messages, input }) => {
+      if (!event.metadata?.cpki_run_history_page)
+        this.history.authoritativeMessages(input.threadId, event, messages);
+    },
+    onReasoningMessageStartEvent: ({ event, input }) => {
+      if (this.history.hasView(input.threadId))
+        this.history.deliveredReasoning(event.messageId);
+    },
+  };
+
+  /** @internal Apply view-only updates during a run that follows a negotiated connection. */
+  async ɵwithRunHistoryObserver<T>(
+    owner: AbstractAgent,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.history.hasView(owner.threadId)) return run();
+    const subscription = owner.subscribe(this.historyObserver);
+    try {
+      return await run();
+    } finally {
+      subscription.unsubscribe();
+    }
+  }
+
+  override runAgent(
+    parameters?: RunAgentParameters,
+    subscriber?: AgentSubscriber,
+  ): Promise<RunAgentResult> {
+    return this.ɵwithRunHistoryObserver(this, () =>
+      super.runAgent(parameters, subscriber),
+    );
   }
 
   /**
@@ -1213,6 +1234,35 @@ export class IntelligenceAgent extends AbstractAgent {
         latest: null,
         delivered: { runs: new Map(), unnumberedIds: new Set<string>() },
       };
+      const advanceCursor = (event: BaseEvent) => {
+        if (!this.updateLastSeenEventId(input.threadId, event)) return false;
+        sessionCursor.latest = this.readEventId(event);
+        return true;
+      };
+      const advanceArchiveCursor = (event: BaseEvent) => {
+        if (!advanceCursor(event) || !sessionCursor.latest) return;
+        const position = this.readEventSequencePosition(event);
+        const source = event as BaseEvent & { run_id?: string; runId?: string };
+        const runId = position?.runId ?? source.run_id ?? source.runId;
+        if (runId)
+          this.history.delivered(input.threadId, {
+            runId,
+            eventId: sessionCursor.latest,
+            ...(position && { seq: position.seq }),
+          });
+      };
+      let activeCursor =
+        options.streamMode === "run" && this.history.hasView(input.threadId)
+          ? advanceArchiveCursor
+          : advanceCursor;
+      // Old credentials bind the original cursor callback once. Its hot path reads no archive state.
+      const track = this.trackDelivered(
+        input.threadId,
+        sessionCursor,
+        options.paged && credentials.runHistoryVersion === 1
+          ? (event) => activeCursor(event)
+          : advanceCursor,
+      );
       let reconnectCursor = this.readDurableEventId(
         options.replayCursor ?? this.getReconnectCursor(input),
       );
@@ -1260,10 +1310,9 @@ export class IntelligenceAgent extends AbstractAgent {
       );
       let latestObservedReplayCursor: string | null = null;
       const threadEvents$ = this.observeThreadEvents$(
-        input.threadId,
         channel$,
         options,
-        sessionCursor,
+        track,
       ).pipe(
         tap((payload) => {
           latestObservedReplayCursor =
@@ -1343,10 +1392,9 @@ export class IntelligenceAgent extends AbstractAgent {
       // history, and a RUN_ERROR among them must not count as live) and before
       // the control frame's cursor is saved, which covers them.
       const rollbackToFullHistory = () => {
-        if (
-          options.streamMode === "connect" &&
-          this.history.hasView(input.threadId)
-        ) {
+        if (options.streamMode !== "connect") return;
+        activeCursor = advanceCursor;
+        if (this.history.hasView(input.threadId)) {
           this.clearReconnectCursor(input.threadId);
           options.lifecycle?.onFullHistory?.();
         }
@@ -1363,6 +1411,8 @@ export class IntelligenceAgent extends AbstractAgent {
             credentials.runHistoryVersion === 1 &&
             readRunHistoryPage(payload)
           ) {
+            activeCursor = advanceArchiveCursor;
+            options.lifecycle?.onRunHistory?.(this.historyObserver);
             options.lifecycle?.onRunHistory?.(this.history.projection);
           } else {
             rollbackToFullHistory();
@@ -1513,7 +1563,7 @@ export class IntelligenceAgent extends AbstractAgent {
         options.streamMode === "connect"
           ? replayHold
               .through(threadEvents$.pipe(takeUntil(streamIdleCompletion$)))
-              .pipe(this.trackDelivered(input.threadId, sessionCursor))
+              .pipe(track)
           : threadEvents$.pipe(takeUntil(streamIdleCompletion$)),
         streamIdleCompletion$.pipe(
           ignoreElements(),
@@ -1562,6 +1612,7 @@ export class IntelligenceAgent extends AbstractAgent {
   private trackDelivered(
     threadId: string,
     sessionCursor: ThreadSessionCursorState,
+    advance: (event: BaseEvent) => void,
   ): MonoTypeOperatorFunction<BaseEvent> {
     return (events$) =>
       events$.pipe(
@@ -1578,11 +1629,7 @@ export class IntelligenceAgent extends AbstractAgent {
           );
           return false;
         }),
-        tap((payload) => {
-          if (this.updateLastSeenEventId(threadId, payload)) {
-            sessionCursor.latest = this.readEventId(payload);
-          }
-        }),
+        tap(advance),
       );
   }
 
@@ -1593,17 +1640,16 @@ export class IntelligenceAgent extends AbstractAgent {
    * hold drops were never delivered, and the gateway must send them again.
    */
   private observeThreadEvents$(
-    threadId: string,
     channel$: Observable<ɵPhoenixChannelSession>,
     options: { completeOnRunError: boolean; streamMode: "run" | "connect" },
-    sessionCursor: ThreadSessionCursorState,
+    track: MonoTypeOperatorFunction<BaseEvent>,
   ): Observable<BaseEvent> {
     return channel$.pipe(
       switchMapOperator(({ channel }) =>
         this.observeChannelEvent$<BaseEvent>(channel, CLIENT_AG_UI_EVENT),
       ),
       options.streamMode === "run"
-        ? this.trackDelivered(threadId, sessionCursor)
+        ? track
         : (events$: Observable<BaseEvent>) => events$,
       // Only the run stream goes through AG-UI 1.0 enforcement, which would
       // strip these fields with a warning each. Replays stay as sent.
@@ -1797,14 +1843,6 @@ export class IntelligenceAgent extends AbstractAgent {
     }
 
     this.advanceLastSeenEventId(threadId, eventId);
-    const event = payload as BaseEvent & { run_id?: string; runId?: string };
-    const runId = position?.runId ?? event.run_id ?? event.runId;
-    if (runId)
-      this.history.delivered(threadId, {
-        runId,
-        eventId,
-        ...(position ? { seq: position.seq } : {}),
-      });
     if (position) {
       seqs?.set(threadId, position);
     } else {
