@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockSocket } from "./test-utils";
+import type { AbstractAgent } from "@ag-ui/client";
 import type { RunHistoryStore } from "../intelligence-run-history";
 import { ɵInterruptState, ɵgetAgentInterruptState } from "../interrupt-state";
 
@@ -305,6 +306,92 @@ describe("Intelligence run history", () => {
     await fromCopy;
     expect(copy.messages.map((m) => m.id)).toEqual(["restored"]);
   });
+  it("keeps an applied interrupt when a proxy detaches and reuses its checkpoint", async () => {
+    const { fetch } = setup();
+    const proxy = new ProxiedCopilotRuntimeAgent({
+      runtimeUrl: "https://example",
+      agentId: "a",
+      runtimeMode: "intelligence",
+      transport: "rest",
+      intelligence: { wsUrl: "ws://example" },
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    proxy.threadId = "t";
+    const paged = { intelligenceRunHistory: "paged" as const };
+    let delegate: AbstractAgent | undefined;
+    const open = proxy.connectAgent(paged, {
+      onRunFinishedEvent: ({ agent }) => {
+        delegate = agent;
+      },
+    });
+    const cold = await joinedChannel(0);
+    const run = { threadId: "t", runId: "r1" };
+    const interrupt = { id: "decision", reason: "review" };
+    cold.serverPush("ag_ui_event", { type: "RUN_STARTED", ...run });
+    cold.serverPush("ag_ui_event", projectedSnapshot("visible"));
+    cold.serverPush("ag_ui_event", {
+      type: "RUN_FINISHED",
+      ...run,
+      outcome: { type: "interrupt", interrupts: [interrupt] },
+    });
+    cold.serverPush("replay_complete", history("older", "r1"));
+    await vi.waitFor(() =>
+      expect(delegate?.pendingInterrupts.map((i) => i.id)).toEqual([
+        "decision",
+      ]),
+    );
+    await proxy.detachActiveRun();
+    await open;
+    const restore = proxy.connectAgent(paged);
+    const ch = await joinedChannel(1);
+    expect(ch.sentJoinParams?.run_history).toEqual({ version: 1, after: "r1" });
+    ch.serverPush("replay_complete", history("older", "r1"));
+    ch.serverPush("stream_idle", {});
+    await restore;
+    expect(proxy.pendingInterrupts.map((i) => i.id)).toEqual(["decision"]);
+  });
+
+  it("finishes applying a confirmed page after a legacy connection refreshes into paged history", async () => {
+    const { agent, fetch } = setup();
+    fetch.mockResolvedValueOnce(
+      Response.json({ ...credentials, runHistoryVersion: undefined }),
+    );
+    let release!: () => void;
+    const pause = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entered = vi.fn();
+    const open = agent.connectAgent(
+      {},
+      {
+        onMessagesSnapshotEvent: async () => {
+          entered();
+          await pause;
+        },
+      },
+    );
+    const failure = vi.fn();
+    const done = open.catch(failure);
+    const legacy = await joinedChannel(0);
+    expect(legacy.sentJoinParams?.run_history).toBeUndefined();
+    for (let i = 0; i < 5; i++)
+      sockets[0]!.triggerError(new Error("reconnect"));
+    const upgraded = await joinedChannel(1);
+    expect(upgraded.sentJoinParams?.run_history).toEqual({ version: 1 });
+    fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    upgraded.serverPush("ag_ui_event", projectedSnapshot("accepted"));
+    upgraded.serverPush("replay_complete", history("before", "r2", true));
+    try {
+      await vi.waitFor(() => expect(entered).toHaveBeenCalled());
+      expect(failure).not.toHaveBeenCalled();
+    } finally {
+      release();
+      await done;
+    }
+    expect(failure).toHaveBeenCalledOnce();
+    expect(agent.messages.map((m) => m.id)).toEqual(["accepted"]);
+  });
+
   it("requires a fresh baseline after an accepted page fails inside an AG-UI subscriber", async () => {
     const { agent } = setup();
     agent.setMessages(snapshot("prior").messages as never);
@@ -338,7 +425,14 @@ describe("Intelligence run history", () => {
     await restore;
     expect(copy.messages.map((m) => m.id)).toEqual(["replacement"]);
   });
-  it.each(["silent", "progress", "rejoin", "confirmed"] as const)(
+  it.each([
+    "silent",
+    "progress",
+    "rejoin",
+    "confirmed",
+    "clock rollback",
+    "normal close",
+  ] as const)(
     "bounds an unconfirmed join by replay inactivity (%s)",
     async (mode) => {
       const { agent } = setup();
@@ -354,6 +448,13 @@ describe("Intelligence run history", () => {
         const channel = sockets[0]!.channels[0]!;
         expect(channel.joinCount).toBe(1);
         channel.triggerJoin("ok");
+        if (mode === "clock rollback") {
+          vi.setSystemTime(Date.now() - 600_000);
+        }
+        if (mode === "normal close") {
+          channel.serverPush("phx_error", {});
+          sockets[0]!.triggerClose({ code: 1000 });
+        }
         if (mode === "progress") {
           for (let frame = 0; frame < 3; frame++) {
             await vi.advanceTimersByTimeAsync(45_000);

@@ -120,11 +120,11 @@ class RunHistoryCheckpointDeadline {
   constructor(private readonly expired: () => void) {}
   start() {
     this.stop();
-    this.lastProgress = Date.now();
+    this.lastProgress = performance.now();
     this.timer = setTimeout(this.check, RUN_HISTORY_CHECKPOINT_TIMEOUT_MS);
   }
   progress() {
-    if (this.timer !== undefined) this.lastProgress = Date.now();
+    if (this.timer !== undefined) this.lastProgress = performance.now();
   }
   stop() {
     clearTimeout(this.timer);
@@ -132,7 +132,7 @@ class RunHistoryCheckpointDeadline {
   }
   private check = () => {
     const remaining =
-      this.lastProgress + RUN_HISTORY_CHECKPOINT_TIMEOUT_MS - Date.now();
+      this.lastProgress + RUN_HISTORY_CHECKPOINT_TIMEOUT_MS - performance.now();
     if (remaining > 0) this.timer = setTimeout(this.check, remaining);
     else {
       this.timer = undefined;
@@ -635,6 +635,9 @@ export class IntelligenceAgent extends AbstractAgent {
       // A detached proxy no longer mirrors its delegate. A last queued update
       // can still drain into the delegate after this call.
       const { messages, state, pendingInterrupts } = this;
+      // The proxy mirrors interrupts at finalize, which a detach skips.
+      if (this.viewOwner.threadId === this.applyingHistory.threadId)
+        this.viewOwner.pendingInterrupts = structuredClone_(pendingInterrupts);
       this.applyingHistory.missedProxyUpdate = () =>
         this.messages !== messages ||
         this.state !== state ||
@@ -807,8 +810,7 @@ export class IntelligenceAgent extends AbstractAgent {
         });
         if (
           !lifecycle?.onHistorySourceError ||
-          (!(mode === "paged" && credentials.runHistoryVersion === 1) &&
-            !this.history.hasView(input.threadId))
+          (mode !== "paged" && !this.history.hasView(input.threadId))
         )
           return events$;
         const failAfterApply = lifecycle.onHistorySourceError;
@@ -1687,9 +1689,11 @@ export class IntelligenceAgent extends AbstractAgent {
         ),
       ).pipe(
         tap(() => {
+          // A normal transport close can emit phx_error without a rejoin.
+          // Keep the active deadline; a previously confirmed page starts one now.
+          if (replayFinished) deadline?.start();
           replayFinished = false;
           startingAttempt = true;
-          deadline?.stop();
           warnedAboutIdle = false;
           clearIdleWarning();
           // Phoenix rejoins from the last event passed on (see `params`), and
