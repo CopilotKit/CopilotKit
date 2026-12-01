@@ -2,6 +2,7 @@ import XCTest
 final class Open: XCTestCase {
   func testOpenLocalExpoProject() throws {
     let expo = XCUIApplication(bundleIdentifier:"host.exp.Exponent")
+    if expo.state != .notRunning { expo.terminate() }
     let springboard = XCUIApplication(bundleIdentifier:"com.apple.springboard")
     XCUIDevice.shared.system.open(URL(string:"exp://127.0.0.1:15195")!)
     let open = springboard.buttons["Open"]
