@@ -38,7 +38,6 @@ import type {
 } from "rxjs";
 import {
   catchError,
-  delay,
   endWith,
   filter,
   finalize,
@@ -104,6 +103,7 @@ const REPLAY_FAILED_EVENT = "replay_failed";
 const STREAM_IDLE_EVENT = "stream_idle";
 const STOP_RUN_EVENT = "stop_run";
 const CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS = 100;
+const RUN_HISTORY_CHECKPOINT_TIMEOUT_MS = 60_000;
 const CONNECT_IDLE_WARNING_MS = 30_000;
 // Credential refreshes allowed in a row for sockets that never opened. Past this,
 // the run fails instead of waiting on a realtime endpoint that is not answering.
@@ -327,7 +327,7 @@ export class IntelligenceAgent extends AbstractAgent {
   // The replay hold of the connect in flight, if any.
   private activeReplayHold: ReplayHold<BaseEvent> | null = null;
   private canonicalRunId: string | null = null;
-  private pendingBaselineThreadId?: string;
+  private pendingBaselineThreads?: Set<string>;
   private viewOwner: AbstractAgent = this;
   private readonly history = new RunHistoryStore(
     () => this.threadId,
@@ -350,7 +350,7 @@ export class IntelligenceAgent extends AbstractAgent {
         tools: [],
       };
       await owner.connectAgent(parameters);
-      if (!signal.aborted && this.pendingBaselineThreadId === threadId) {
+      if (!signal.aborted && this.pendingBaselineThreads?.has(threadId)) {
         throw new Error("Run history replacement did not complete");
       }
     },
@@ -522,7 +522,8 @@ export class IntelligenceAgent extends AbstractAgent {
           }
         : this.sharedState,
     );
-    copy.pendingBaselineThreadId = this.pendingBaselineThreadId;
+    if (this.pendingBaselineThreads)
+      copy.pendingBaselineThreads = new Set(this.pendingBaselineThreads);
     if (!hasView) {
       if (
         this.history.hasTruncatedInput(this.threadId) ||
@@ -805,7 +806,7 @@ export class IntelligenceAgent extends AbstractAgent {
         if (
           mode === "run" &&
           !isMcpResourceRead(input) &&
-          (this.pendingBaselineThreadId === input.threadId ||
+          (this.pendingBaselineThreads?.has(input.threadId) ||
             this.history.hasPendingCatchup(input.threadId))
         ) {
           throw new Error(
@@ -868,7 +869,7 @@ export class IntelligenceAgent extends AbstractAgent {
           if (!this.history.hasPendingCatchup(input.threadId))
             this.requireFullReplayIfTruncated(input.threadId);
           if (
-            this.pendingBaselineThreadId === input.threadId ||
+            this.pendingBaselineThreads?.has(input.threadId) ||
             this.history.hasPendingCatchup(input.threadId)
           )
             throw new Error("Run history replacement did not complete");
@@ -1214,7 +1215,7 @@ export class IntelligenceAgent extends AbstractAgent {
           ),
         ),
         takeUntil(fromEvent(signal, "abort")),
-        timeout({ first: 60_000 }),
+        timeout({ first: RUN_HISTORY_CHECKPOINT_TIMEOUT_MS }),
       ),
     );
     const scratch = new IntelligenceAgent(this.config);
@@ -1332,7 +1333,7 @@ export class IntelligenceAgent extends AbstractAgent {
       );
       let replacingView =
         options.streamMode === "connect" &&
-        this.pendingBaselineThreadId === input.threadId;
+        this.pendingBaselineThreads?.has(input.threadId);
       const initialParams = this.createThreadChannelParams(
         input,
         options.channelMode ?? options.streamMode,
@@ -1341,6 +1342,8 @@ export class IntelligenceAgent extends AbstractAgent {
         options.streamMode === "run",
       );
       let pageRequest = initialParams;
+      const needsPageCheckpoint =
+        options.streamMode === "connect" && Boolean(initialParams.run_history);
       // phoenix.js calls this on the first join and again on every rejoin of
       // the same channel (after `phx_error`, or after the socket reconnects on
       // its own). Re-sending the first join's params would ask the gateway to
@@ -1392,10 +1395,8 @@ export class IntelligenceAgent extends AbstractAgent {
         applied: null,
         replayFailed: false,
       };
-      // A connect holds its replayed history and passes it on in one burst
-      // when the replay ends (see ReplayHold). It is released on
-      // replay_complete or stream_idle, and when the stream ends; a rejoin
-      // drops what is held and holds the replay that follows.
+      // A connect releases confirmed replay in one burst. Only a full join can
+      // use the legacy idle fallback. A rejoin drops the previous epoch's hold.
       const replayHold = new ReplayHold<BaseEvent>(
         options.streamMode === "connect",
       );
@@ -1470,7 +1471,7 @@ export class IntelligenceAgent extends AbstractAgent {
         this.history.reset(input.threadId);
         this.clearDurablePosition(input.threadId);
         if (replacingView) {
-          this.pendingBaselineThreadId = undefined;
+          this.pendingBaselineThreads?.delete(input.threadId);
           replacingView = false;
         }
       };
@@ -1538,9 +1539,13 @@ export class IntelligenceAgent extends AbstractAgent {
         controlCursor,
         sessionCursor,
         () => {
-          // An early idle may precede replay_complete. Keep a cached view's
-          // frames held until the server declares whether it honored the page.
-          if (replayFinished || !this.history.hasView(input.threadId))
+          // Idle can precede the checkpoint. Neither those frames nor the
+          // idle's raw cursor belong to a confirmed page yet.
+          if (!replayFinished && needsPageCheckpoint) return false;
+          if (
+            replayFinished ||
+            (!replacingView && !this.history.hasView(input.threadId))
+          )
             replayHold.release();
         },
       ).pipe(share());
@@ -1583,16 +1588,35 @@ export class IntelligenceAgent extends AbstractAgent {
                   ]),
                   streamIdle$.pipe(
                     take(1),
-                    filter((payload) =>
-                      this.canFallbackCompleteConnect(
-                        payload,
-                        reconnectCursor,
-                        latestObservedReplayCursor,
+                    filter(
+                      (payload) =>
+                        needsPageCheckpoint ||
+                        this.canFallbackCompleteConnect(
+                          payload,
+                          reconnectCursor,
+                          latestObservedReplayCursor,
+                        ),
+                    ),
+                    // A paged join requires its checkpoint, whether idle arrived
+                    // first or not. Full joins retain the legacy short grace period.
+                    switchMap(() =>
+                      timer(
+                        needsPageCheckpoint
+                          ? RUN_HISTORY_CHECKPOINT_TIMEOUT_MS
+                          : CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS,
                       ),
                     ),
-                    delay(CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS),
                     tap(() => {
                       if (!replayFinished) {
+                        if (needsPageCheckpoint) {
+                          replayHold.discard();
+                          if (this.history.hasView(input.threadId))
+                            this.history.awaitCatchup(input.threadId);
+                          else this.requireFreshBaseline(input.threadId);
+                          throw new Error(
+                            "Gateway did not confirm the run history checkpoint",
+                          );
+                        }
                         rollbackToFullHistory();
                         replayHold.release();
                       }
@@ -1743,8 +1767,8 @@ export class IntelligenceAgent extends AbstractAgent {
   }
 
   /**
-   * A control frame of `eventName`, after `beforeCursor` ran and the frame's
-   * cursor was saved.
+   * Observe a control frame. An unconfirmed idle returns false from beforeCursor
+   * so it cannot advance the durable position before the matching checkpoint.
    */
   private observeControlEvent$(
     threadId: string,
@@ -1752,14 +1776,14 @@ export class IntelligenceAgent extends AbstractAgent {
     eventName: string,
     controlCursor: ControlCursorState,
     sessionCursor: ThreadSessionCursorState,
-    beforeCursor?: (payload: unknown) => void,
+    beforeCursor?: (payload: unknown) => boolean | void,
   ): Observable<unknown> {
     return channel$.pipe(
       switchMapOperator(({ channel }) =>
         this.observeChannelEvent$<unknown>(channel, eventName),
       ),
       tap((payload) => {
-        beforeCursor?.(payload);
+        if (beforeCursor?.(payload) === false) return;
         const applied = this.updateLastSeenEventIdFromControl(
           threadId,
           payload,
@@ -1840,7 +1864,7 @@ export class IntelligenceAgent extends AbstractAgent {
     };
     if (runHistoryVersion !== 1) return params;
     const history =
-      !followsActiveRun && this.pendingBaselineThreadId === input.threadId
+      !followsActiveRun && this.pendingBaselineThreads?.has(input.threadId)
         ? { version: 1 }
         : this.history.request();
     const position = this.sharedState.lastSeenEventSeqs?.get(input.threadId);
@@ -1890,7 +1914,7 @@ export class IntelligenceAgent extends AbstractAgent {
 
   /** Keep the visible page, retry cursor, and model guard until a valid replacement arrives. */
   private requireFreshBaseline(threadId: string): void {
-    this.pendingBaselineThreadId = threadId;
+    (this.pendingBaselineThreads ??= new Set()).add(threadId);
   }
 
   /** A full-only peer cannot rebuild a partial model input from a browser marker. */
@@ -1905,7 +1929,7 @@ export class IntelligenceAgent extends AbstractAgent {
   /** A connect using run history must also work against an older peer that replays by event ID. */
   private connectReplayCursor(input: RunAgentInput): string | null {
     if (
-      this.pendingBaselineThreadId === input.threadId ||
+      this.pendingBaselineThreads?.has(input.threadId) ||
       this.history.hasView(input.threadId)
     )
       return null;
@@ -1932,7 +1956,8 @@ export class IntelligenceAgent extends AbstractAgent {
     this.clearDurablePosition(threadId);
     if (this.threadId !== threadId) return;
     this.requireFullReplayIfTruncated(threadId);
-    if (this.pendingBaselineThreadId !== threadId) this.history.reset(threadId);
+    if (!this.pendingBaselineThreads?.has(threadId))
+      this.history.reset(threadId);
   }
 
   private clearDurablePosition(threadId: string): void {

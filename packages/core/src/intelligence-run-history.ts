@@ -269,7 +269,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   private watermark: RunWatermark | null = null;
   private work?: { controller: AbortController; promise: Promise<void> };
   private truncatedInput = false;
-  private moreRecentPages = false;
+  private catchupIncomplete = false;
   private hiddenRows?: HiddenSnapshotRows;
   private reasoningOnly = false;
   private visibleReasoning = new Set<string>();
@@ -347,7 +347,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.watermark = null;
     this.revision = undefined;
     this.truncatedInput = false;
-    this.moreRecentPages = false;
+    this.catchupIncomplete = false;
     this.hiddenRows = undefined;
     this.reasoningOnly = false;
     this.visibleReasoning.clear();
@@ -369,7 +369,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     copy.watermark = this.watermark;
     copy.revision = this.revision;
     copy.truncatedInput = this.truncatedInput;
-    copy.moreRecentPages = this.moreRecentPages;
+    copy.catchupIncomplete = this.catchupIncomplete;
     copy.hiddenRows = this.hiddenRows?.clone();
     copy.reasoningOnly = this.reasoningOnly;
     copy.visibleReasoning = new Set(this.visibleReasoning);
@@ -392,8 +392,13 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.visibleReasoning.add(id);
   }
 
+  /** A missed checkpoint leaves the previous cursor usable but the model input unconfirmed. */
+  awaitCatchup(threadId: string): void {
+    if (this.threadId === threadId) this.catchupIncomplete = true;
+  }
+
   hasPendingCatchup(threadId: string): boolean {
-    return this.threadId === threadId && this.moreRecentPages;
+    return this.threadId === threadId && this.catchupIncomplete;
   }
 
   hasTruncatedInput(threadId: string): boolean {
@@ -477,7 +482,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   accept(threadId: string, page: RunHistoryPage) {
     if (this.threadId !== threadId) return;
     this.revision = page.revision;
-    this.moreRecentPages = page.hasNewer;
+    this.catchupIncomplete = page.hasNewer;
     if (!this.snapshot.negotiated) {
       this.older = page.olderCursor;
       this.truncatedInput = this.older !== null;

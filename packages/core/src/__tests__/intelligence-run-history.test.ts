@@ -589,16 +589,20 @@ describe("Intelligence run history", () => {
       runId,
       metadata: { cpki_event_id: "live-1", cpki_event_seq: 1 },
     });
-    expect(run.params.run_history).toMatchObject({
-      watermark: { eventId: "live-1" },
+    for (let i = 0; i < 5; i++)
+      sockets[1]!.triggerError(new Error("test disconnect"));
+    const resumed = await joinedChannel(2);
+    expect(resumed.sentJoinParams).toMatchObject({
+      stream_mode: "connect",
+      run_history: { watermark: { eventId: "live-1" } },
     });
-    run.serverPush("replay_failed", {
+    resumed.serverPush("replay_failed", {
       reason: "archive_watermark_unknown",
       retryable: false,
     });
     await lost;
     await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(agent.intelligenceRunHistory.getSnapshot().hasOlder).toBe(true);
   });
   it.each(["503", "204", "detach"])(
@@ -758,6 +762,209 @@ describe("Intelligence run history", () => {
     expect(agent.intelligenceRunHistory.getSnapshot()).toBe(prior);
     expect(agent.messages.map((m) => m.id)).toEqual(["partial"]);
     fetch.mockImplementation(async () => new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it("holds a legacy view through an early idle and a rejected replacement checkpoint", async () => {
+    const { agent, fetch } = setup(false);
+    fetch.mockResolvedValueOnce(
+      Response.json({ ...credentials, runHistoryVersion: undefined }),
+    );
+    const initial = agent.connectAgent(),
+      prior = await joinedChannel(0);
+    prior.serverPush("ag_ui_event", snapshot("legacy"));
+    prior.serverPush("replay_complete", { latestEventId: "v0" });
+    prior.serverPush("stream_idle", {});
+    await initial;
+    const failed = expect(
+      agent.connectAgent({ intelligenceRunHistory: "paged" }),
+    ).rejects.toThrow("Invalid run history checkpoint");
+    const expired = await joinedChannel(1);
+    expect(expired.params.last_seen_event_id).toBe("v0");
+    expired.serverPush("replay_failed", {
+      reason: "archive_watermark_unknown",
+      retryable: false,
+    });
+    const replacing = await joinedChannel(2);
+    replacing.serverPush("ag_ui_event", {
+      ...snapshot("unconfirmed"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    replacing.serverPush("stream_idle", {});
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const duringIdle = agent.messages.map((m) => m.id);
+    replacing.serverPush("replay_complete", {
+      runHistory: { version: 1, resetView: true },
+    });
+    await failed;
+    expect(duringIdle).toEqual(["legacy"]);
+    expect(agent.messages.map((m) => m.id)).toEqual(["legacy"]);
+  });
+  it("does not resume past a page detached after an unconfirmed idle", async () => {
+    const { agent } = setup();
+    const first = agent.connectAgent(),
+      ch = await joinedChannel(0);
+    ch.serverPush("ag_ui_event", {
+      ...snapshot("held"),
+      metadata: {
+        cpki_run_history_page: "replace",
+        cpki_event_id: "unconfirmed",
+      },
+    });
+    ch.serverPush("stream_idle", { latestEventId: "unconfirmed" });
+    await agent.detachActiveRun();
+    await first;
+    expect(agent.messages).toEqual([]);
+    const reopened = agent.connectAgent(),
+      fresh = await joinedChannel(1);
+    expect(fresh.sentJoinParams).toEqual({
+      stream_mode: "connect",
+      last_seen_event_id: null,
+      run_history: { version: 1 },
+    });
+    fresh.serverPush("ag_ui_event", {
+      ...snapshot("confirmed"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    fresh.serverPush("replay_complete", history("older", "latest"));
+    fresh.serverPush("stream_idle", {});
+    await reopened;
+    expect(agent.messages.map((m) => m.id)).toEqual(["confirmed"]);
+  });
+  it("accepts a paged checkpoint that follows idle after the legacy grace period", async () => {
+    const { agent } = setup();
+    const open = agent.connectAgent(),
+      ch = await joinedChannel(0);
+    ch.serverPush("ag_ui_event", {
+      ...snapshot("confirmed"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    vi.useFakeTimers();
+    try {
+      ch.serverPush("stream_idle", { latestEventId: "idle-id" });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(agent.messages).toEqual([]);
+      ch.serverPush("replay_complete", history("older", "latest"));
+      await vi.advanceTimersByTimeAsync(0);
+      await open;
+      expect(agent.messages.map((m) => m.id)).toEqual(["confirmed"]);
+      expect(agent.intelligenceRunHistory.getSnapshot().hasOlder).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("rejects an unconfirmed append after idle without treating it as a full legacy replay", async () => {
+    const { agent, fetch } = setup();
+    const opened = agent.connectAgent(),
+      cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", {
+      ...snapshot("one"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    cold.serverPush("replay_complete", history("r0", "r1"));
+    cold.serverPush("stream_idle", {});
+    await opened;
+    const view = agent.intelligenceRunHistory.getSnapshot(),
+      result = expect(agent.connectAgent()).rejects.toThrow(
+        /confirm|checkpoint/,
+      );
+    const next = await joinedChannel(1);
+    next.serverPush("ag_ui_event", {
+      ...snapshot("unconfirmed"),
+      metadata: { cpki_run_history_page: "append" },
+    });
+    vi.useFakeTimers();
+    try {
+      next.serverPush("stream_idle", {});
+      await vi.advanceTimersByTimeAsync(60_000);
+      await result;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(agent.messages.map((m) => m.id)).toEqual(["one"]);
+    expect(agent.intelligenceRunHistory.getSnapshot()).toBe(view);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch
+      .mockReset()
+      .mockImplementation(async () => Response.json(credentials));
+    const retry = agent.connectAgent(),
+      restored = await joinedChannel(2);
+    expect(restored.sentJoinParams?.run_history).toEqual({
+      version: 1,
+      after: "r1",
+    });
+    restored.serverPush("ag_ui_event", {
+      ...snapshot("two"),
+      metadata: { cpki_run_history_page: "append" },
+    });
+    restored.serverPush("replay_complete", history(null, "r2"));
+    restored.serverPush("stream_idle", {});
+    await retry;
+    expect(agent.messages.map((m) => m.id)).toEqual(["one", "two"]);
+  });
+  it("keeps a newer thread's guard when a detached older run returns 412", async () => {
+    const { agent, fetch } = setup();
+    let settle!: () => void;
+    const creds = (threadId: string) => ({
+      ...credentials,
+      threadId,
+      realtime: { ...credentials.realtime, topic: "thread:" + threadId },
+    });
+    for (const [index, threadId] of ["a", "b"].entries()) {
+      agent.threadId = threadId;
+      fetch.mockResolvedValueOnce(Response.json(creds(threadId)));
+      const open = agent.connectAgent(),
+        ch = await joinedChannel(index);
+      ch.serverPush("ag_ui_event", {
+        ...snapshot(threadId),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      ch.serverPush(
+        "replay_complete",
+        history("old-" + threadId, "new-" + threadId),
+      );
+      ch.serverPush("stream_idle", {});
+      await open;
+      if (threadId === "a") {
+        let finish!: (response: Response) => void;
+        fetch.mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              finish = resolve;
+            }),
+        );
+        const detached = agent.runAgent();
+        await vi.waitFor(() => expect(finish).toBeDefined());
+        await agent.detachActiveRun();
+        await detached;
+        settle = () => finish(new Response(null, { status: 412 }));
+      } else {
+        fetch.mockResolvedValueOnce(new Response(null, { status: 412 }));
+        await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+      }
+    }
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const sent = fetch.mock.calls.length;
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+    expect(fetch).toHaveBeenCalledTimes(sent);
+    fetch.mockReset().mockImplementation(async () => Response.json(creds("b")));
+    const restore = agent.connectAgent(),
+      confirmed = await joinedChannel(2);
+    expect(confirmed.sentJoinParams?.run_history).toEqual({ version: 1 });
+    confirmed.serverPush("ag_ui_event", {
+      ...snapshot("b2"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    confirmed.serverPush("replay_complete", history("b-old", "b2"));
+    confirmed.serverPush("stream_idle", {});
+    await restore;
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("locked");
+    agent.threadId = "a";
     await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
     expect(fetch).toHaveBeenCalledTimes(2);
   });
