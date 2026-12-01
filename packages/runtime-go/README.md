@@ -282,6 +282,11 @@ pages history, sends runs, and stops an active run through the runtime's HTTP
 endpoint. The runtime derives the app user through `IdentifyUser` and keeps
 write credentials on the server. The default transport uses Realtime Gateway.
 
+If another client adds messages after CopilotChat loads a page, the runtime
+returns HTTP 412 before it calls the agent. Reload the thread and retry the
+send to include the other client's turn. Local message edits and deletions
+still apply to the paged input.
+
 ### Use an HTTP agent
 
 Replace the agent registration with an AG-UI SSE endpoint:

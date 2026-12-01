@@ -499,3 +499,25 @@ Run the focused cases with a built driver:
 go -C packages/runtime-go build -o /tmp/copilotkit-go-driver ./cmd/conformance
 node tools/runtime-conformance/run.mjs --filter http-thread. -- /tmp/copilotkit-go-driver
 ```
+
+## Another tab appended messages after a paged view loaded
+
+On baseline `e7ba24e916`, Go and Python both returned 200 and ran the agent
+when a caller had missed a second tab's complete turn. Its earlier page
+boundary still existed. The two `paged-observed-tail` cases require 412 and
+no model invocation for the stale request on HTTP and Phoenix. The loopback
+message reader exposes the other writer's committed AG-UI snapshot.
+
+The optional v1 marker `observedThroughMessageId` identifies the last
+non-activity message the caller observed. Under the admitted run's lease,
+the runtime compares it with the same authorized history already used to
+restore model input. A fresh run after reload receives the peer turn.
+Intentional local deletion of the observed tail still works. Reasoning
+advances the tail, activity does not, and older callers can omit the marker.
+The 17 MiB model-history test also supplies a matching marker.
+
+```sh
+go -C packages/runtime-go build -o /tmp/copilotkit-go-driver ./cmd/conformance
+node tools/runtime-conformance/run.mjs --filter paged-observed-tail -- /tmp/copilotkit-go-driver
+node tools/runtime-conformance/run.mjs --filter paged-observed-tail -- packages/runtime-python/.venv/bin/python packages/runtime-python/examples/conformance.py
+```

@@ -42,6 +42,14 @@ LearningSelector = Callable[[User, str, Json], Awaitable[str | None] | str | Non
 ErrorHandler = Callable[[Exception, str], Awaitable[None]]
 
 
+def _matches_observed_history(marker: Json, stored: list[Json]) -> bool:
+    """Check the durable history the caller saw, including messages it later edited or removed."""
+    if "observedThroughMessageId" not in marker:
+        return True
+    tail = next((m["id"] for m in reversed(stored) if m.get("role") != "activity"), None)
+    return bool(marker["observedThroughMessageId"] == tail)
+
+
 def _restore_hidden_reasoning(
     stored: list[dict[str, Any]], submitted: list[dict[str, Any]], deleted: list[str]
 ) -> list[dict[str, Any]]:
@@ -601,7 +609,7 @@ class IntelligenceRuntime:
                     start = 0
                 elif inclusive and start is not None:
                     start += 1
-                if start is None:
+                if start is None or not _matches_observed_history(marker, stored):
                     raise RuntimeErrorResponse(
                         412, "Thread history changed. Reload the thread before sending."
                     )

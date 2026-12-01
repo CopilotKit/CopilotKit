@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { observedHistoryCases } from "./observed-history-cases.mjs";
 import { httpThreadCases } from "./http-thread-cases.mjs";
 import { uiCases } from "./ui-cases.mjs";
 import { telemetryCases } from "./telemetry-cases.mjs";
@@ -26,6 +27,7 @@ export function runInput(overrides = {}) {
 /** Inspect both the browser response and platform effects for every case. */
 export const cases = [
   ...httpThreadCases,
+  ...observedHistoryCases,
   ...entitlementCases,
   ...inspectorCases,
   ...accessCases,

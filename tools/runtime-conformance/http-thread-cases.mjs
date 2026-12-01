@@ -135,6 +135,7 @@ export const httpThreadCases = [
           version: 1,
           fromMessageId: null,
           prefixThroughMessageId: "earlier",
+          observedThroughMessageId: "earlier",
         },
       };
       platform.faults.agentEvents = ({ threadId, runId }) => [

@@ -22,7 +22,22 @@ type HTTPAgent struct {
 	DescriptionText string
 }
 
-// Description returns the text exposed by runtime discovery.
+// matchesObservedHistory checks the caller's durable view independently of local edits.
+func matchesObservedHistory(marker map[string]any, stored []any) bool {
+	observed, present := marker["observedThroughMessageId"]
+	if !present {
+		return true
+	}
+	for i := len(stored) - 1; i >= 0; i-- {
+		message := object(stored[i])
+		if message["role"] != "activity" {
+			id, ok := message["id"].(string)
+			return ok && observed == id
+		}
+	}
+	return observed == nil
+}
+
 // restoreHiddenReasoning keeps omitted reasoning in its original position around the caller's edited messages.
 func restoreHiddenReasoning(stored, submitted, deleted []any) []any {
 	following := map[string][]any{}
@@ -50,6 +65,7 @@ func restoreHiddenReasoning(stored, submitted, deleted []any) []any {
 	return restored
 }
 
+// Description returns the text exposed by runtime discovery.
 func (a *HTTPAgent) Description() string { return a.DescriptionText }
 
 // Run executes an AG-UI SSE request with bounded event frames and cancellation.
@@ -388,7 +404,7 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 				}
 			}
 		}
-		if first < 0 {
+		if first < 0 || !matchesObservedHistory(marker, stored) {
 			cleanup()
 			bad(w, 412, "Thread history changed. Reload the thread before sending.")
 			return
