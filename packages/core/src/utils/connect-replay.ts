@@ -24,6 +24,8 @@ export interface ConnectionReplayLifecycle {
   onRunHistory?: (subscriber: AgentSubscriber) => void;
   /** Begin a full legacy restore after a running client loses its negotiated page protocol. */
   onFullHistory?: () => void;
+  /** Deliver an accepted page to AG-UI before reporting a continuation failure. */
+  onCatchupFailed?: (error: unknown) => void;
   onReplayStarted?: () => void;
   onReplayFinished?: () => void;
 }
@@ -174,7 +176,11 @@ export async function ɵconnectWithoutEventVerification(
     // Only an explicitly live error changes busy state. Connection lifetime
     // remains owned by the transport (Intelligence idle or HTTP EOF).
     let archiveObservers: Set<AgentSubscriber> | undefined;
+    let catchupFailure: { error: unknown } | undefined;
     const lifecycle: ConnectionReplayLifecycle = {
+      onCatchupFailed: (error) => {
+        catchupFailure = { error };
+      },
       onFullHistory: () => {
         for (const observer of archiveObservers ?? []) {
           const index = subscribers.indexOf(observer);
@@ -246,27 +252,36 @@ export async function ɵconnectWithoutEventVerification(
     });
     const processed$ = self.processApplyEvents(input, applied$, subscribers);
 
+    const failConnect = (error: unknown) => {
+      if (self.activeRunDetach$ !== activeRunDetach$) return EMPTY;
+      agent.isRunning = false;
+      // An agent that doesn't implement connect() is not an error worth
+      // surfacing: the base pipeline swallows it, and callers rely on that.
+      // `CopilotKitCore` awaits `detachActiveRun()` before every run, which
+      // only resolves because this path still reaches the finalize block
+      // below (see the historical note in run-handler.ts). Routing it
+      // through onError would also fire run-failure callbacks on every
+      // subscriber for a benign condition.
+      if (error instanceof AGUIConnectNotImplementedError) {
+        return EMPTY;
+      }
+      return self.onError(input, error, subscribers);
+    };
+
     await lastValueFrom(
       processed$.pipe(
-        catchError((error: unknown) => {
-          if (self.activeRunDetach$ !== activeRunDetach$) return EMPTY;
-          agent.isRunning = false;
-          // An agent that doesn't implement connect() is not an error worth
-          // surfacing: the base pipeline swallows it, and callers rely on that.
-          // `CopilotKitCore` awaits `detachActiveRun()` before every run, which
-          // only resolves because this path still reaches the finalize block
-          // below (see the historical note in run-handler.ts). Routing it
-          // through onError would also fire run-failure callbacks on every
-          // subscriber for a benign condition.
-          if (error instanceof AGUIConnectNotImplementedError) {
-            return EMPTY;
-          }
-          return self.onError(input, error, subscribers);
+        catchError(failConnect),
+        finalize(() => {
+          if (!catchupFailure) finalizeRun();
         }),
-        finalize(() => finalizeRun()),
       ),
       { defaultValue: undefined },
     );
+    if (catchupFailure) {
+      await lastValueFrom(failConnect(catchupFailure.error), {
+        defaultValue: undefined,
+      });
+    }
 
     const newMessages = structuredClone_(agent.messages).filter(
       (m) => !previousMessageIds.has(m.id),

@@ -256,6 +256,511 @@ describe("Intelligence run history", () => {
     await retry;
     expect(agent.messages.map((message) => message.id)).toEqual(["fresh"]);
   });
+  it.each(["503", "204", "invalid checkpoint", "failed replay"])(
+    "keeps the last complete view when an unknown watermark refresh returns %s",
+    async (failure) => {
+      const { agent, fetch } = setup(),
+        store = agent.intelligenceRunHistory;
+      const initial = agent.connectAgent();
+      const first = await joinedChannel(0);
+      first.serverPush("ag_ui_event", {
+        ...snapshot("m1"),
+        metadata: {
+          cpki_run_history_page: "replace",
+          cpki_event_id: "old-durable",
+        },
+      });
+      first.serverPush("replay_complete", {
+        latestEventId: "old-durable",
+        runHistory: {
+          ...history("previous", "r1").runHistory,
+          watermark: { runId: "r2", eventId: "expired" },
+        },
+      });
+      first.serverPush("stream_idle", {});
+      await initial;
+      const prior = store.getSnapshot();
+      const fails = expect(agent.connectAgent()).rejects.toThrow();
+      const resumed = await joinedChannel(1);
+      expect(resumed.params.run_history.watermark.eventId).toBe("expired");
+      if (failure === "503" || failure === "204")
+        fetch.mockResolvedValueOnce(
+          new Response(null, { status: Number(failure) }),
+        );
+      resumed.serverPush("ag_ui_event", snapshot("unconfirmed"));
+      resumed.serverPush("replay_failed", {
+        reason: "archive_watermark_unknown",
+        retryable: false,
+      });
+      let next = 2;
+      if (failure === "invalid checkpoint" || failure === "failed replay") {
+        const broken = await joinedChannel(next++);
+        expect(broken.params.run_history).toEqual({ version: 1 });
+        broken.serverPush("ag_ui_event", {
+          ...snapshot("unconfirmed"),
+          metadata: { cpki_run_history_page: "replace" },
+        });
+        if (failure === "failed replay")
+          broken.serverPush("replay_failed", {
+            reason: "unavailable",
+            retryable: false,
+          });
+        else
+          broken.serverPush("replay_complete", {
+            runHistory: {
+              ...history(null, "invalid", true).runHistory,
+              newerCursor: null,
+            },
+          });
+      }
+      await fails;
+      expect(store.getSnapshot()).toBe(prior);
+      expect(agent.messages.map((m) => m.id)).toEqual(["m1"]);
+      expect(
+        JSON.parse(String(fetch.mock.calls[2]![1].body)).lastSeenEventId,
+      ).toBeNull();
+      const sent = fetch.mock.calls.length;
+      await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+      expect(fetch).toHaveBeenCalledTimes(sent);
+      const clone = agent.clone();
+      await expect(clone.runAgent()).rejects.toThrow("Reopen the thread");
+      expect(fetch).toHaveBeenCalledTimes(sent);
+      const older = store.loadOlder();
+      const old = await joinedChannel(next++);
+      expect(old.params.run_history).toMatchObject({ before: "previous" });
+      old.serverPush("ag_ui_event", snapshot("older"));
+      old.serverPush("replay_complete", history(null, "previous"));
+      await older;
+      expect(store.getSnapshot().olderMessages[0]?.id).toBe("older");
+      const reopened = agent.connectAgent();
+      const replacement = await joinedChannel(next++);
+      expect(replacement.params.run_history).toEqual({ version: 1 });
+      replacement.serverPush("ag_ui_event", {
+        ...snapshot("latest"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      replacement.serverPush(
+        "replay_complete",
+        history("new-previous", "new-latest"),
+      );
+      replacement.serverPush("stream_idle", {});
+      await reopened;
+      expect(store.getSnapshot().olderMessages).toEqual([]);
+      expect(agent.messages.map((m) => m.id)).toEqual(["latest"]);
+      fetch.mockResolvedValueOnce(
+        Response.json({ ...credentials, runId: "safe-run" }),
+      );
+      const safeRun = agent.runAgent({ runId: "safe-run" });
+      const runChannel = await joinedChannel(next++);
+      runChannel.serverPush("ag_ui_event", {
+        type: "RUN_STARTED",
+        threadId: "t",
+        runId: "safe-run",
+      });
+      runChannel.serverPush("ag_ui_event", {
+        type: "RUN_FINISHED",
+        threadId: "t",
+        runId: "safe-run",
+      });
+      await safeRun;
+      const input = JSON.parse(String(fetch.mock.calls.at(-1)![1].body));
+      expect(input.forwardedProps.__copilotkitRunHistory).toEqual({
+        version: 1,
+        fromMessageId: "latest",
+      });
+      expect(input.messages.map((m: { id: string }) => m.id)).toEqual([
+        "latest",
+      ]);
+    },
+  );
+  it.each(["empty page", "full replay", "full idle fallback"])(
+    "commits the %s after an expired watermark",
+    async (mode) => {
+      const { agent, fetch } = setup();
+      const opened = agent.connectAgent();
+      const initial = await joinedChannel(0);
+      initial.serverPush("ag_ui_event", {
+        ...snapshot("partial"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      initial.serverPush("replay_complete", {
+        runHistory: {
+          ...history("old", "new").runHistory,
+          watermark: { runId: "running", eventId: "expired" },
+        },
+      });
+      initial.serverPush("stream_idle", {});
+      await opened;
+      const restore = agent.connectAgent(),
+        expired = await joinedChannel(1);
+      if (mode !== "empty page")
+        fetch.mockResolvedValueOnce(
+          Response.json({ ...credentials, runHistoryVersion: undefined }),
+        );
+      expired.serverPush("replay_failed", {
+        reason: "archive_watermark_unknown",
+        retryable: false,
+      });
+      const next = await joinedChannel(2);
+      expect(next.params.last_seen_event_id).toBeNull();
+      if (mode === "empty page") {
+        expect(next.params.run_history).toEqual({ version: 1 });
+        next.serverPush("ag_ui_event", {
+          type: "MESSAGES_SNAPSHOT",
+          messages: [],
+          metadata: {
+            cpki_run_history_page: "replace",
+            cpki_run_history_model_tail: "known-prefix",
+          },
+        });
+        next.serverPush(
+          "replay_complete",
+          history("before-empty", "state-run"),
+        );
+      } else {
+        expect(next.params.run_history).toBeUndefined();
+        next.serverPush("ag_ui_event", snapshot("entire"));
+        if (mode === "full replay") next.serverPush("replay_complete", {});
+      }
+      next.serverPush("stream_idle", {});
+      await restore;
+      expect(agent.messages.map((m) => m.id)).toEqual(
+        mode === "empty page" ? [] : ["entire"],
+      );
+      const runId = "safe-after-restore";
+      fetch.mockResolvedValueOnce(Response.json({ ...credentials, runId }));
+      const run = agent.runAgent({ runId });
+      const ch = await joinedChannel(3);
+      const body = JSON.parse(String(fetch.mock.calls.at(-1)![1].body));
+      expect(body.forwardedProps.__copilotkitRunHistory).toEqual(
+        mode === "empty page"
+          ? {
+              version: 1,
+              fromMessageId: null,
+              prefixThroughMessageId: "known-prefix",
+            }
+          : undefined,
+      );
+      ch.serverPush("ag_ui_event", {
+        type: "RUN_STARTED",
+        threadId: "t",
+        runId,
+      });
+      ch.serverPush("ag_ui_event", {
+        type: "RUN_FINISHED",
+        threadId: "t",
+        runId,
+      });
+      await run;
+    },
+  );
+  it.each(["downgrade", "older page", "explicit full", "no credentials"])(
+    "blocks a truncated model input after an unsuccessful %s transition",
+    async (mode) => {
+      const { agent, fetch } = setup();
+      const store = agent.intelligenceRunHistory;
+      const prior = agent.connectAgent(),
+        cold = await joinedChannel(0);
+      cold.serverPush("ag_ui_event", {
+        ...snapshot("partial"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      cold.serverPush("replay_complete", history("before", "latest"));
+      cold.serverPush("stream_idle", {});
+      await prior;
+      const legacy = { ...credentials, runHistoryVersion: undefined };
+      fetch.mockResolvedValueOnce(
+        mode === "explicit full"
+          ? new Response(null, { status: 503 })
+          : mode === "no credentials"
+            ? new Response(null, { status: 204 })
+            : Response.json(legacy),
+      );
+      const failure = expect(
+        mode === "older page"
+          ? store.loadOlder()
+          : agent.connectAgent({
+              intelligenceRunHistory:
+                mode === "explicit full" ? "full" : "paged",
+            }),
+      ).rejects.toThrow();
+      if (mode === "downgrade") {
+        const ch = await joinedChannel(1);
+        expect(ch.params.run_history).toBeUndefined();
+        ch.serverPush("replay_failed", {
+          reason: "unavailable",
+          retryable: false,
+        });
+      }
+      await failure;
+      expect(agent.messages.map((m) => m.id)).toEqual(["partial"]);
+      expect(store.getSnapshot()).toMatchObject({
+        negotiated: true,
+        hasOlder: true,
+      });
+      const sent = fetch.mock.calls.length;
+      await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+      expect(fetch).toHaveBeenCalledTimes(sent);
+      fetch.mockResolvedValueOnce(Response.json(legacy));
+      const restore = agent.connectAgent();
+      const full = await joinedChannel(mode === "downgrade" ? 2 : 1);
+      expect(full.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: null,
+      });
+      full.serverPush("ag_ui_event", snapshot("complete"));
+      full.serverPush("replay_complete", {});
+      full.serverPush("stream_idle", {});
+      await restore;
+      fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+      await expect(agent.runAgent()).rejects.toThrow("locked");
+      const latest = JSON.parse(String(fetch.mock.calls.at(-1)![1].body));
+      expect(latest.messages.map((m: { id: string }) => m.id)).toEqual([
+        "complete",
+      ]);
+      expect(latest.forwardedProps.__copilotkitRunHistory).toBeUndefined();
+    },
+  );
+  it("recovers a raw event ID used as a watermark on the first upgraded join", async () => {
+    const { agent, fetch } = setup(false);
+    fetch.mockResolvedValueOnce(
+      Response.json({ ...credentials, runHistoryVersion: undefined }),
+    );
+    const prior = agent.connectAgent(),
+      old = await joinedChannel(0);
+    old.serverPush("ag_ui_event", snapshot("legacy"));
+    old.serverPush("replay_complete", { latestEventId: "legacy-id" });
+    old.serverPush("stream_idle", {});
+    await prior;
+    const failed = expect(
+      agent.connectAgent({ intelligenceRunHistory: "paged" }),
+    ).rejects.toThrow("503");
+    const upgraded = await joinedChannel(1);
+    expect(upgraded.params).toMatchObject({
+      last_seen_event_id: "legacy-id",
+      run_history: { version: 1 },
+    });
+    fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    upgraded.serverPush("replay_failed", {
+      reason: "archive_watermark_unknown",
+      retryable: false,
+    });
+    await failed;
+    expect(agent.messages.map((m) => m.id)).toEqual(["legacy"]);
+    expect(
+      JSON.parse(String(fetch.mock.calls[2]![1].body)).lastSeenEventId,
+    ).toBeNull();
+    const retry = agent.connectAgent({ intelligenceRunHistory: "paged" }),
+      fresh = await joinedChannel(2);
+    expect(fresh.params).toEqual({
+      stream_mode: "connect",
+      last_seen_event_id: null,
+      run_history: { version: 1 },
+    });
+    fresh.serverPush("ag_ui_event", {
+      ...snapshot("fresh"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    fresh.serverPush("replay_complete", history("before", "new"));
+    fresh.serverPush("stream_idle", {});
+    await retry;
+    expect(agent.messages.map((m) => m.id)).toEqual(["fresh"]);
+  });
+  it("ends the active run when its resume watermark expires and guards the next model call", async () => {
+    const { agent, fetch } = setup();
+    const open = agent.connectAgent(),
+      cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", {
+      ...snapshot("recent"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    cold.serverPush("replay_complete", history("before", "latest"));
+    cold.serverPush("stream_idle", {});
+    await open;
+    const runId = "live";
+    fetch.mockResolvedValueOnce(Response.json({ ...credentials, runId }));
+    const lost = expect(agent.runAgent({ runId })).rejects.toThrow(
+      "could not be replayed",
+    );
+    const run = await joinedChannel(1);
+    run.serverPush("ag_ui_event", {
+      type: "RUN_STARTED",
+      threadId: "t",
+      runId,
+      metadata: { cpki_event_id: "live-1", cpki_event_seq: 1 },
+    });
+    expect(run.params.run_history).toMatchObject({
+      watermark: { eventId: "live-1" },
+    });
+    run.serverPush("replay_failed", {
+      reason: "archive_watermark_unknown",
+      retryable: false,
+    });
+    await lost;
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(agent.intelligenceRunHistory.getSnapshot().hasOlder).toBe(true);
+  });
+  it.each(["503", "204", "detach"])(
+    "resumes at the last committed page before running a model after %s during catch-up",
+    async (mode) => {
+      const { agent, fetch } = setup();
+      const initial = agent.connectAgent(),
+        cold = await joinedChannel(0);
+      cold.serverPush("ag_ui_event", {
+        ...snapshot("one"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      cold.serverPush("replay_complete", history("older", "r1"));
+      cold.serverPush("stream_idle", {});
+      await initial;
+      const restore = agent.connectAgent(),
+        result =
+          mode === "detach" ? restore : expect(restore).rejects.toThrow();
+      const first = await joinedChannel(1);
+      expect(first.params.run_history.after).toBe("r1");
+      if (mode !== "detach")
+        fetch.mockResolvedValueOnce(
+          new Response(null, { status: Number(mode) }),
+        );
+      first.serverPush("ag_ui_event", {
+        ...snapshot("two"),
+        metadata: { cpki_run_history_page: "append" },
+      });
+      first.serverPush("replay_complete", history(null, "r2", true));
+      if (mode === "detach") {
+        await joinedChannel(2);
+        await agent.detachActiveRun();
+      }
+      await result;
+      expect(agent.messages.map((m) => m.id)).toEqual(["one", "two"]);
+      const sent = fetch.mock.calls.length;
+      fetch.mockImplementation(async () => new Response(null, { status: 409 }));
+      await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+      const resumed = agent.clone();
+      await expect(resumed.runAgent()).rejects.toThrow("Reopen the thread");
+      expect(fetch).toHaveBeenCalledTimes(sent);
+      fetch.mockImplementation(async () => Response.json(credentials));
+      const next = resumed.connectAgent();
+      const c = await joinedChannel(mode === "detach" ? 3 : 2);
+      expect(c.params.run_history).toEqual({ version: 1, after: "r2" });
+      c.serverPush("ag_ui_event", {
+        ...snapshot("three"),
+        metadata: { cpki_run_history_page: "append" },
+      });
+      c.serverPush("replay_complete", history(null, "r3"));
+      c.serverPush("stream_idle", {});
+      await next;
+      fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+      await expect(resumed.runAgent()).rejects.toThrow("locked");
+      const input = JSON.parse(String(fetch.mock.calls.at(-1)![1].body));
+      expect(input.messages.map((m: { id: string }) => m.id)).toEqual([
+        "one",
+        "two",
+        "three",
+      ]);
+      expect(input.forwardedProps.__copilotkitRunHistory).toMatchObject({
+        fromMessageId: "one",
+      });
+    },
+  );
+  it("clears only the requested raw cursor and retains a displayed prefix marker across explicit reset failures", async () => {
+    const { agent, fetch } = setup();
+    const opening = agent.connectAgent(),
+      cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", {
+      ...snapshot("partial"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    cold.serverPush("replay_complete", history("before", "today"));
+    cold.serverPush("stream_idle", {});
+    await opening;
+    const view = agent.intelligenceRunHistory.getSnapshot();
+    agent.clearReconnectCursor("another");
+    expect(agent.intelligenceRunHistory.getSnapshot()).toBe(view);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("locked");
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)![1].body)).forwardedProps
+        .__copilotkitRunHistory,
+    ).toMatchObject({ fromMessageId: "partial" });
+    agent.clearReconnectCursor("t");
+    fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(agent.connectAgent()).rejects.toThrow("503");
+    expect(agent.intelligenceRunHistory.getSnapshot()).toBe(view);
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+  });
+  it("finishes an admitted run when its reconnect credentials lose paging but blocks the next partial run", async () => {
+    const { agent, fetch } = setup();
+    const open = agent.connectAgent(),
+      cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", {
+      ...snapshot("partial"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    cold.serverPush("replay_complete", history("before", "latest"));
+    cold.serverPush("stream_idle", {});
+    await open;
+    const runId = "admitted";
+    fetch.mockResolvedValueOnce(Response.json({ ...credentials, runId }));
+    const run = agent.runAgent({ runId });
+    const active = await joinedChannel(1);
+    active.serverPush("ag_ui_event", {
+      type: "RUN_STARTED",
+      threadId: "t",
+      runId,
+      metadata: { cpki_event_id: "one", cpki_event_seq: 1 },
+    });
+    fetch.mockResolvedValueOnce(
+      Response.json({ ...credentials, runHistoryVersion: undefined }),
+    );
+    for (let i = 0; i < 5; i++)
+      sockets[1]!.triggerError(new Error("test disconnect"));
+    const resumed = await joinedChannel(2);
+    expect(resumed.params).toEqual({
+      stream_mode: "connect",
+      last_seen_event_id: "one",
+    });
+    resumed.serverPush("ag_ui_event", {
+      type: "RUN_FINISHED",
+      threadId: "t",
+      runId,
+    });
+    await run;
+    expect(agent.intelligenceRunHistory.getSnapshot().hasOlder).toBe(true);
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+  it("keeps a rejected malformed archive checkpoint from unblocking a partial model run", async () => {
+    const { agent, fetch } = setup();
+    const open = agent.connectAgent(),
+      cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", {
+      ...snapshot("partial"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    cold.serverPush("replay_complete", history("before", "latest"));
+    cold.serverPush("stream_idle", {});
+    await open;
+    const prior = agent.intelligenceRunHistory.getSnapshot();
+    const rejected = expect(agent.connectAgent()).rejects.toThrow(
+        "Invalid run history checkpoint",
+      ),
+      bad = await joinedChannel(1);
+    bad.serverPush("ag_ui_event", {
+      ...snapshot("bad"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    bad.serverPush("replay_complete", {
+      runHistory: { version: 1, resetView: true },
+    });
+    await rejected;
+    expect(agent.intelligenceRunHistory.getSnapshot()).toBe(prior);
+    expect(agent.messages.map((m) => m.id)).toEqual(["partial"]);
+    fetch.mockImplementation(async () => new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
   it("subscribes to an empty Intelligence proxy before runtime discovery and hides the previous thread immediately", async () => {
     const fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
       if (String(url).endsWith("/info"))

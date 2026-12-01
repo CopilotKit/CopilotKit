@@ -269,6 +269,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   private watermark: RunWatermark | null = null;
   private work?: { controller: AbortController; promise: Promise<void> };
   private truncatedInput = false;
+  private moreRecentPages = false;
   private hiddenRows?: HiddenSnapshotRows;
   private reasoningOnly = false;
   private visibleReasoning = new Set<string>();
@@ -346,6 +347,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.watermark = null;
     this.revision = undefined;
     this.truncatedInput = false;
+    this.moreRecentPages = false;
     this.hiddenRows = undefined;
     this.reasoningOnly = false;
     this.visibleReasoning.clear();
@@ -367,6 +369,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     copy.watermark = this.watermark;
     copy.revision = this.revision;
     copy.truncatedInput = this.truncatedInput;
+    copy.moreRecentPages = this.moreRecentPages;
     copy.hiddenRows = this.hiddenRows?.clone();
     copy.reasoningOnly = this.reasoningOnly;
     copy.visibleReasoning = new Set(this.visibleReasoning);
@@ -389,8 +392,16 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.visibleReasoning.add(id);
   }
 
+  hasPendingCatchup(threadId: string): boolean {
+    return this.threadId === threadId && this.moreRecentPages;
+  }
+
+  hasTruncatedInput(threadId: string): boolean {
+    return this.threadId === threadId && this.truncatedInput;
+  }
+
   modelHistory(threadId: string, messages: Message[]) {
-    if (this.threadId !== threadId || !this.truncatedInput) return undefined;
+    if (!this.hasTruncatedInput(threadId)) return undefined;
     this.rememberReasoning(messages);
     const present = new Set(messages.map((message) => message.id));
     return {
@@ -466,6 +477,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   accept(threadId: string, page: RunHistoryPage) {
     if (this.threadId !== threadId) return;
     this.revision = page.revision;
+    this.moreRecentPages = page.hasNewer;
     if (!this.snapshot.negotiated) {
       this.older = page.olderCursor;
       this.truncatedInput = this.older !== null;
