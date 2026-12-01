@@ -1133,6 +1133,95 @@ describe("CopilotKitIntelligence", () => {
         "X-Cpki-Channel-Delivery-Id": "dlv_delivery_1",
       });
     });
+    it("sends after when given and returns the platform's after field", async () => {
+      const payload = {
+        messages: [{ id: "m-3", role: "assistant", content: "Newer" }],
+        after: { messageId: "m 2", found: true },
+      };
+      fetchMock.mockReturnValue(jsonResponse(payload));
+
+      const result = await client.getThreadMessages({
+        threadId: "t-1",
+        userId: "user-1",
+        after: "m 2",
+      });
+
+      expect(result).toEqual(payload);
+      const [url] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "https://api.example.com/api/threads/t-1/messages?userId=user-1&after=m+2",
+      );
+    });
+
+    it("does not send after when it is undefined", async () => {
+      fetchMock.mockReturnValue(jsonResponse({ messages: [] }));
+
+      await client.getThreadMessages({
+        threadId: "t-1",
+        userId: "user-1",
+        after: undefined,
+      });
+
+      const [url] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "https://api.example.com/api/threads/t-1/messages?userId=user-1",
+      );
+    });
+
+    it("sends limit and before when given and returns the platform's before and page fields", async () => {
+      const payload = {
+        messages: [{ id: "m-1", role: "user", content: "Older" }],
+        before: { messageId: "m 2", found: true },
+        page: { hasOlder: true, olderThan: "m-1", truncated: false },
+      };
+      fetchMock.mockReturnValue(jsonResponse(payload));
+
+      const result = await client.getThreadMessages({
+        threadId: "t-1",
+        userId: "user-1",
+        limit: 50,
+        before: "m 2",
+      });
+
+      expect(result).toEqual(payload);
+      const [url] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "https://api.example.com/api/threads/t-1/messages?userId=user-1&before=m+2&limit=50",
+      );
+    });
+
+    it("sends after, before and limit together", async () => {
+      fetchMock.mockReturnValue(jsonResponse({ messages: [] }));
+
+      await client.getThreadMessages({
+        threadId: "t-1",
+        userId: "user-1",
+        after: "m-1",
+        before: "m-9",
+        limit: 2000,
+      });
+
+      const [url] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "https://api.example.com/api/threads/t-1/messages?userId=user-1&after=m-1&before=m-9&limit=2000",
+      );
+    });
+
+    it("does not send limit or before when they are undefined", async () => {
+      fetchMock.mockReturnValue(jsonResponse({ messages: [] }));
+
+      await client.getThreadMessages({
+        threadId: "t-1",
+        userId: "user-1",
+        before: undefined,
+        limit: undefined,
+      });
+
+      const [url] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        "https://api.example.com/api/threads/t-1/messages?userId=user-1",
+      );
+    });
   });
 
   describe("ɵgetThreadMessageIds", () => {

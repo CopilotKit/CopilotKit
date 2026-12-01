@@ -171,6 +171,18 @@ passing the key explicitly as `undefined`.
   for tools scoped to a component.
 </PropertyReference>
 
+<PropertyReference name="defaultWebMCPTools" type="boolean" default="false">
+  Exposes all your frontend tools to browser agents through
+  [WebMCP](/webmcp) (`document.modelContext`), not only to your own agent.
+  When `true`, every tool that has a `handler` and a `description` is
+  exposed, except tools that set `webmcp: false`. Human-in-the-loop tools are
+  left out unless they set `webmcp: true`. When `false`, only tools that set
+  `webmcp: true` or `webmcp: { annotations }` are exposed. A tool's own `webmcp` value always wins.
+  If tools for different agents share a name, only one is exposed: see
+  [WebMCP](/webmcp). Turn it on only when every handler checks its own
+  authorization.
+</PropertyReference>
+
 <PropertyReference name="defaultToolRendering" type="boolean" default="false">
   Opts into the text-only fallback renderer for otherwise unknown tool calls.
   Unknown tools are hidden when this is omitted or `false`.
