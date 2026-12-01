@@ -98,6 +98,12 @@ pages the reader has opened. The hook reports an earlier-page failure in
 `olderError` and lets the click handler finish. Call `loadOlder()` again to retry.
 The lower-level core controller also rejects its `loadOlder()` promise.
 
+If another view sent a turn first, the HTTP runtime can return 412 before the
+model runs. Catch `IntelligenceThreadHistoryChangedError` from `@copilotkit/core`
+in your send handler. Keep the draft and remove its optimistic row. When the
+reader retries, `await copilotkit.connectAgent({ agent, intelligenceRunHistory: "paged" })`,
+add the draft once, and call `copilotkit.runAgent({ agent })` again.
+
 ## Implementation
 
 <Steps>
