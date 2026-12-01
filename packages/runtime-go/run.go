@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/CopilotKit/CopilotKit/packages/runtime-go/intelligence"
 )
 
 // HTTPAgent streams AG-UI from a remote HTTP endpoint, preserving all extension events.
@@ -282,21 +284,26 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 	props := object(input["forwardedProps"])
 	marker := object(props["__copilotkitRunHistory"])
 	paged := marker["version"] == float64(1)
-	mode := "fields=id"
+	var stored []any
 	if paged {
-		mode = "format=agui"
+		stored, e = r.intelligence.GetThreadRunHistory(ctx, canonicalThread, u.ID)
+	} else {
+		var history any
+		history, e = r.platform(ctx, "GET", "/api/threads/"+url.PathEscape(canonicalThread)+"/messages?userId="+url.QueryEscape(u.ID)+"&fields=id", nil, nil)
+		stored, _ = object(history)["messages"].([]any)
 	}
-	history, e := r.platform(req.Context(), "GET", "/api/threads/"+url.PathEscape(canonicalThread)+"/messages?userId="+url.QueryEscape(u.ID)+"&"+mode, nil, nil)
 	if e != nil {
 		cleanup()
-		bad(w, 502, "Thread history lookup failed")
+		if errors.Is(e, intelligence.ErrThreadHistoryFormat) {
+			bad(w, 502, "Platform did not return negotiated AG-UI history")
+		} else {
+			bad(w, 502, "Thread history lookup failed")
+		}
 		return
 	}
 	seen := map[string]bool{}
-	if old, ok := object(history)["messages"].([]any); ok {
-		for _, v := range old {
-			seen[str(object(v)["id"])] = true
-		}
+	for _, v := range stored {
+		seen[str(object(v)["id"])] = true
 	}
 	fresh := []any{}
 	for _, m := range messages {
@@ -305,12 +312,6 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 		}
 	}
 	if paged {
-		stored, ok := object(history)["messages"].([]any)
-		if !ok || object(history)["format"] != "agui" {
-			cleanup()
-			bad(w, 502, "Platform did not return negotiated AG-UI history")
-			return
-		}
 		supplied := map[string]bool{}
 		for _, m := range messages {
 			supplied[str(object(m)["id"])] = true

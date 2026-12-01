@@ -220,22 +220,41 @@ func (c *Client) Request(ctx context.Context, method, path string, body any, hea
 
 // request closes explicitly absent responses before reading their bodies.
 func (c *Client) request(ctx context.Context, method, path string, body any, headers map[string]string, absentStatuses ...int) (json.RawMessage, error) {
+	var data json.RawMessage
+	err := c.readResponse(ctx, method, path, body, headers, func(reader io.Reader, encodedBody []byte) error {
+		const limit = 16 << 20
+		raw, err := io.ReadAll(io.LimitReader(reader, limit+1))
+		if err != nil {
+			return &Error{Status: 502, cause: err}
+		}
+		if len(raw) > limit || (len(raw) != 0 && !json.Valid(raw)) {
+			return &Error{Status: 502}
+		}
+		c.notifyThreadMutation(method, path, encodedBody, raw)
+		data = raw
+		return nil
+	}, absentStatuses...)
+	return data, err
+}
+
+// readResponse shares authentication, cancellation, status checks, and body cleanup across readers.
+func (c *Client) readResponse(ctx context.Context, method, path string, body any, headers map[string]string, read func(io.Reader, []byte) error, absentStatuses ...int) error {
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return nil, &Error{Status: 400}
+		return &Error{Status: 400}
 	}
 	var reader io.Reader
 	var encodedBody []byte
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return nil, &Error{Status: 400, cause: err}
+			return &Error{Status: 400, cause: err}
 		}
 		reader = bytes.NewReader(encoded)
 		encodedBody = encoded
 	}
 	request, err := http.NewRequestWithContext(ctx, method, c.config.APIURL+path, reader)
 	if err != nil {
-		return nil, &Error{Status: 400, cause: err}
+		return &Error{Status: 400, cause: err}
 	}
 	for key, value := range headers {
 		request.Header.Set(key, value)
@@ -244,29 +263,18 @@ func (c *Client) request(ctx context.Context, method, path string, body any, hea
 	request.Header.Set("Content-Type", "application/json")
 	response, err := c.httpClient.Do(request)
 	if err != nil {
-		return nil, &Error{Status: 502, cause: err}
+		return &Error{Status: 502, cause: err}
 	}
 	defer response.Body.Close()
 	for _, status := range absentStatuses {
 		if response.StatusCode == status {
-			return nil, nil
+			return nil
 		}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, &Error{Status: response.StatusCode}
+		return &Error{Status: response.StatusCode}
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, (16<<20)+1))
-	if err != nil {
-		return nil, &Error{Status: 502, cause: err}
-	}
-	if len(data) > 16<<20 {
-		return nil, &Error{Status: 502}
-	}
-	if len(data) != 0 && !json.Valid(data) {
-		return nil, &Error{Status: 502}
-	}
-	c.notifyThreadMutation(method, path, encodedBody, data)
-	return data, nil
+	return read(response.Body, encodedBody)
 }
 
 func object[T any](ctx context.Context, c *Client, method, path string, body any, headers map[string]string) (*T, error) {
