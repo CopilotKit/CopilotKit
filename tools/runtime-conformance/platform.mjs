@@ -425,7 +425,7 @@ export async function startPlatform() {
         json(response, 200, { kind: "snapshot", state: thread.state ?? {} });
       else if (request.method === "GET") {
         // Thread metadata and authorized AG-UI messages have separate product routes.
-        const { messages, state, ...metadata } = thread;
+        const { messages: _messages, state: _state, ...metadata } = thread;
         json(response, 200, { thread: metadata });
       } else if (request.method === "PATCH") {
         Object.assign(thread, body);

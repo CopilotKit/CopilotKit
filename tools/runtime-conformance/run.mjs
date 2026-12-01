@@ -122,6 +122,24 @@ async function startDriver(
   }
 }
 
+/** Call the mounted public endpoint of one independently running runtime. */
+const requestAt =
+  (instance) =>
+  async (method, path, body, headers = {}) => {
+    const response = await fetch(`${instance.url}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", ...headers },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(15000),
+    });
+    const text = await response.text();
+    return {
+      status: response.status,
+      body: text ? JSON.parse(text) : undefined,
+      headers: response.headers,
+    };
+  };
+
 /** Run each case in a fresh runtime/platform pair and report stable case IDs. */
 export async function runSuite(
   command,
@@ -147,22 +165,6 @@ export async function runSuite(
         configuration,
         spec.environment,
       );
-      const requestAt =
-        (instance) =>
-        async (method, path, body, headers = {}) => {
-          const response = await fetch(`${instance.url}${path}`, {
-            method,
-            headers: { "Content-Type": "application/json", ...headers },
-            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-            signal: AbortSignal.timeout(15000),
-          });
-          const text = await response.text();
-          return {
-            status: response.status,
-            body: text ? JSON.parse(text) : undefined,
-            headers: response.headers,
-          };
-        };
       if (spec.replica)
         peer = await startDriver(
           command,
