@@ -20,6 +20,8 @@ import { catchError, finalize, takeUntil, tap } from "rxjs/operators";
 
 /** Internal connection callbacks; HTTP connections keep their EOF behavior. */
 export interface ConnectionReplayLifecycle {
+  /** Install the reducer for a negotiated Intelligence projection on this connection. */
+  onRunHistory?: (subscriber: AgentSubscriber) => void;
   onReplayStarted?: () => void;
   onReplayFinished?: () => void;
 }
@@ -170,6 +172,9 @@ export async function ɵconnectWithoutEventVerification(
     // Only an explicitly live error changes busy state. Connection lifetime
     // remains owned by the transport (Intelligence idle or HTTP EOF).
     const lifecycle: ConnectionReplayLifecycle = {
+      onRunHistory: (projection) => {
+        if (!subscribers.includes(projection)) subscribers.push(projection);
+      },
       onReplayStarted: () => {
         reportsReplayPhase = true;
         isReplaying = true;

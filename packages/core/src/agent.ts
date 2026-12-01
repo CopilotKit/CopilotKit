@@ -890,6 +890,16 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     delegate?.clearReconnectCursor?.(threadId);
   }
 
+  /** @internal Whether a switch back can resume this already rendered thread. */
+  ɵhasRunHistoryView(threadId: string): boolean {
+    return (
+      this.messages.length > 0 &&
+      this.threadId === threadId &&
+      this.delegate instanceof IntelligenceAgent &&
+      this.delegate.ɵhasRunHistoryView(threadId)
+    );
+  }
+
   /** Available after this proxy resolves its Intelligence transport. */
   get intelligenceRunHistory() {
     if (
@@ -897,6 +907,7 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
       this.delegate.threadId !== this.threadId
     )
       return undefined;
+    this.delegate.ɵbindHistoryView(this);
     return this.delegate.intelligenceRunHistory;
   }
 

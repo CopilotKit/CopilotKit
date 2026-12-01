@@ -1,4 +1,4 @@
-import type { AbstractAgent, Message } from "@ag-ui/client";
+import type { AbstractAgent, AgentSubscriber, Message } from "@ag-ui/client";
 
 /** View-only older messages. Live agent state and reconnect positions stay independent. */
 export interface IntelligenceRunHistorySnapshot {
@@ -31,6 +31,8 @@ export interface RunWatermark {
 }
 export interface RunHistoryPage {
   version: 1;
+  revision?: string;
+  resetView?: boolean;
   olderCursor: string | null;
   newerCursor: string | null;
   watermark: RunWatermark | null;
@@ -63,7 +65,17 @@ export function readRunHistoryPage(
   ) {
     throw new Error("Invalid run history checkpoint");
   }
-  return { version: 1, olderCursor, newerCursor, watermark, hasNewer };
+  return {
+    version: 1,
+    olderCursor,
+    newerCursor,
+    watermark,
+    hasNewer,
+    ...(typeof page.revision === "string" && page.revision
+      ? { revision: page.revision }
+      : {}),
+    ...(page.resetView === true ? { resetView: true } : {}),
+  };
 }
 
 const empty: IntelligenceRunHistorySnapshot = {
@@ -84,20 +96,46 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   private work?: { controller: AbortController; promise: Promise<void> };
   private truncatedInput = false;
   fromMessageId: string | null = null;
+  private revision?: string;
 
-  captureFirstMessage(messages: readonly Readonly<Message>[]) {
-    if (this.truncatedInput && this.fromMessageId === null) {
-      this.fromMessageId =
-        messages.find((message) => message.role !== "activity")?.id ?? null;
-    }
-  }
+  /** Only generated page snapshots use this reducer. Raw snapshots keep their AG-UI semantics. */
+  readonly projection: AgentSubscriber = {
+    onMessagesSnapshotEvent: ({ event, messages }) => {
+      const mode = event.metadata?.cpki_run_history_page;
+      if (mode === "replace") {
+        this.fromMessageId =
+          event.messages.find((message) => message.role !== "activity")?.id ??
+          null;
+        return { messages: event.messages, stopPropagation: true };
+      }
+      if (mode === "append") {
+        const incoming = new Map(
+          event.messages.map((message) => [message.id, message]),
+        );
+        const merged = messages.map((message) => {
+          const next = incoming.get(message.id);
+          incoming.delete(message.id);
+          return next ?? message;
+        });
+        return {
+          messages: [...merged, ...incoming.values()],
+          stopPropagation: true,
+        };
+      }
+    },
+  };
 
   constructor(
     private readonly read: (
       threadId: string,
       before: string,
       signal: AbortSignal,
+      revision?: string,
     ) => Promise<{ page: RunHistoryPage; messages: Message[] }>,
+    private readonly refresh: (
+      threadId: string,
+      signal: AbortSignal,
+    ) => Promise<void>,
   ) {}
 
   getSnapshot = () => this.snapshot;
@@ -115,9 +153,26 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.older = null;
     this.newer = null;
     this.watermark = null;
+    this.revision = undefined;
     this.truncatedInput = false;
     this.fromMessageId = null;
     this.publish(empty);
+  }
+
+  hasView(threadId: string) {
+    return this.threadId === threadId && this.snapshot.negotiated;
+  }
+
+  /** Copy cursors together with the rendered data. Each clone advances independently. */
+  copyTo(copy: RunHistoryStore) {
+    copy.threadId = this.threadId;
+    copy.older = this.older;
+    copy.newer = this.newer;
+    copy.watermark = this.watermark;
+    copy.revision = this.revision;
+    copy.truncatedInput = this.truncatedInput;
+    copy.fromMessageId = this.fromMessageId;
+    copy.snapshot = { ...this.snapshot, loadingOlder: false };
   }
 
   select(threadId: string) {
@@ -131,6 +186,7 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   request() {
     return {
       version: 1,
+      ...(this.revision ? { revision: this.revision } : {}),
       ...(this.watermark
         ? { watermark: this.watermark }
         : this.newer
@@ -146,6 +202,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
 
   accept(threadId: string, page: RunHistoryPage) {
     if (this.threadId !== threadId) return;
+    if (page.resetView) this.reset(threadId);
+    this.revision = page.revision;
     if (!this.snapshot.negotiated) {
       this.older = page.olderCursor;
       this.truncatedInput = this.older !== null;
@@ -172,8 +230,13 @@ export class RunHistoryStore implements IntelligenceRunHistory {
           threadId,
           before,
           controller.signal,
+          this.revision,
         );
         if (controller.signal.aborted) return;
+        if (page.resetView) {
+          await this.refresh(threadId, controller.signal);
+          return;
+        }
         if (page.olderCursor === before)
           throw new Error("Run history page did not advance");
         const ids = new Set(

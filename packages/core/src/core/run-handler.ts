@@ -656,7 +656,15 @@ export class RunHandler {
       // messages/state are still the right view of the thread, and the
       // gateway can resume from `lastSeenEventId` instead of replaying
       // the full history.
-      if (isFreshRestore) {
+      const cachedAgent = agent as AbstractAgent & {
+        ɵhasRunHistoryView?: (threadId: string) => boolean;
+      };
+      if (
+        isFreshRestore &&
+        !(
+          incomingThreadId && cachedAgent.ɵhasRunHistoryView?.(incomingThreadId)
+        )
+      ) {
         agent.setMessages([]);
         agent.setState({});
         if (
