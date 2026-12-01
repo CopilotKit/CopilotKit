@@ -163,9 +163,17 @@ for (const rows of [48, 50, 52]) {
     const readyMs = Date.now() - server.firstResponseAt();
     await list.hover();
     // Hold the page response while the reader reaches the beginning.
-    await page.mouse.wheel(0, -40000);
+    // Some native wheel implementations clamp one event to one viewport.
+    await expect
+      .poll(
+        async () => {
+          await page.mouse.wheel(0, -40000);
+          return (await geometry(page)).top;
+        },
+        { intervals: [50, 100] },
+      )
+      .toBeLessThan(2);
     await expect.poll(() => server.requested.length).toBe(2);
-    await expect.poll(async () => (await geometry(page)).top).toBeLessThan(2);
     const before = await geometry(page);
     const responseAt = Date.now();
     server.release();
