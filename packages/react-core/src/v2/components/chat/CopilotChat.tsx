@@ -591,7 +591,10 @@ export function CopilotChat({
         if (ɵisHttpAgent(agentToConnect)) {
           agentToConnect.abortController = connectAbortController;
         }
-        await copilotkit.connectAgent({ agent: agentToConnect });
+        await copilotkit.connectAgent({
+          agent: agentToConnect,
+          intelligenceRunHistory: "paged",
+        });
       } catch (error) {
         // Ignore errors from aborted connections (e.g., React StrictMode cleanup)
         if (detached) return;
@@ -731,7 +734,10 @@ export function CopilotChat({
       }
       let didConnect = false;
       try {
-        await copilotkit.connectAgent({ agent });
+        await copilotkit.connectAgent({
+          agent,
+          intelligenceRunHistory: "paged",
+        });
         didConnect = true;
       } catch (error) {
         if (!detached) throw error;
