@@ -172,7 +172,9 @@ export async function startPlatform() {
           url.pathname,
         )
           ? 9 * 1024 * 1024
-          : undefined,
+          : url.pathname === "/agent"
+            ? 18 * 1024 * 1024
+            : undefined,
       );
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
@@ -421,8 +423,11 @@ export async function startPlatform() {
         });
       else if (operation === "state")
         json(response, 200, { kind: "snapshot", state: thread.state ?? {} });
-      else if (request.method === "GET") json(response, 200, { thread });
-      else if (request.method === "PATCH") {
+      else if (request.method === "GET") {
+        // Thread metadata and authorized AG-UI messages have separate product routes.
+        const { messages, state, ...metadata } = thread;
+        json(response, 200, { thread: metadata });
+      } else if (request.method === "PATCH") {
         Object.assign(thread, body);
         json(response, 200, { thread });
       } else if (request.method === "DELETE") {

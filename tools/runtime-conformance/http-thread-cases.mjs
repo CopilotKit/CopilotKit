@@ -8,6 +8,9 @@ const configuration = {
   clientUrl: "ws://127.0.0.1:1/client",
 };
 
+const historicalContent = () =>
+  "0123456789abcdef".repeat((17 * 1024 * 1024) / 16);
+
 const page = (threadId, threadReplay) =>
   runInput({ threadId, threadTransport: "http", threadReplay });
 
@@ -54,6 +57,37 @@ export const httpThreadCases = [
       );
       assert.equal(found.status, 200);
       assert.deepEqual(found.body, expected);
+      // One previously committed snapshot can exceed the size of a new append.
+      const content = historicalContent();
+      platform.httpThreads.pages.set(id, {
+        ...expected,
+        events: [
+          {
+            type: "MESSAGES_SNAPSHOT",
+            messages: [{ id: "long-history", role: "assistant", content }],
+          },
+        ],
+      });
+      const historical = await request(
+        "POST",
+        "/agent/default/connect",
+        page(id, { ...replay, limit: 1 }),
+      );
+      assert.equal(
+        historical.status,
+        200,
+        "one authorized 17 MiB historical snapshot must be readable",
+      );
+      assert.equal(historical.body.events.length, 1);
+      const [snapshot] = historical.body.events;
+      assert.equal(snapshot.type, "MESSAGES_SNAPSHOT");
+      assert.equal(snapshot.messages.length, 1);
+      assert.equal(snapshot.messages[0].id, "long-history");
+      assert.ok(
+        snapshot.messages[0].content === content,
+        "the whole historical message must reach the client",
+      );
+      assert.deepEqual(historical.body.runHistory, expected.runHistory);
       const foreign = await request(
         "POST",
         "/agent/default/connect",
@@ -93,7 +127,7 @@ export const httpThreadCases = [
       const first = {
         id: "earlier",
         role: "assistant",
-        content: "stored model context",
+        content: historicalContent(),
       };
       platform.seedThread(body.threadId, "test-user", { messages: [first] });
       body.forwardedProps = {
@@ -144,10 +178,26 @@ export const httpThreadCases = [
       );
       assert.equal(canonicalStart.input.threadId, body.threadId);
       assert.ok(platform.events.every((e) => e.threadId === body.threadId));
-      assert.deepEqual(platform.agentInputs[0].messages, [
-        first,
-        ...body.messages,
-      ]);
+      const [restored, ...submitted] = platform.agentInputs[0].messages;
+      assert.equal(restored?.id, first.id);
+      assert.equal(restored.role, first.role);
+      assert.ok(
+        restored.content === first.content,
+        "the complete hidden 17 MiB prefix must reach the model",
+      );
+      assert.deepEqual(submitted, body.messages);
+      assert.deepEqual(
+        canonicalStart.input.messages,
+        body.messages,
+        "only newly submitted messages should be persisted",
+      );
+      const historyReads = platform.requests.filter(
+        (r) =>
+          r.path === `/api/threads/${body.threadId}/messages` &&
+          r.query.format === "agui",
+      );
+      assert.equal(historyReads.length, 1);
+      assert.equal(historyReads[0].query.userId, "test-user");
       assert.equal(
         platform.agentInputs[0].forwardedProps?.__copilotkitRunHistory,
         undefined,

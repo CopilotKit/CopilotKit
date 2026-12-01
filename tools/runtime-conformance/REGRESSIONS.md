@@ -457,6 +457,27 @@ Before the transport change, Go and Python failed the discovery assertion. Both
 then failed on two legal 4.5 MiB deltas because their SSE readers rejected the
 first large frame. Each check passed after the runtime changes.
 
+The page test also sends one 17 MiB historical message in an authorized
+`MESSAGES_SNAPSHOT`, with a page limit of one. The original Go and .NET
+drivers returned 502 because their generic JSON caps rejected this valid read.
+The failure occurred on the initial Go HTTP implementation before
+`68a5d3eff5` and on .NET commit `542298556e`.
+The command below exercises the same public assertion after rebuilding the
+driver. It also passed against a packed TypeScript runtime, a Python wheel,
+and the Ruby gem through Rack and Rails. The fixture supplies a synthetic
+historical page on loopback.
+
+```sh
+go -C packages/runtime-go build -o /tmp/copilotkit-go-driver ./cmd/conformance
+node tools/runtime-conformance/run.mjs --filter http-thread.pages-scope-and-discovery -- /tmp/copilotkit-go-driver
+```
+
+The run test separately seeds a 17 MiB prefix on the authorized model-history
+route. It checks that the agent receives the whole stored message followed by
+the new user input, while the newly persisted run contains only new messages.
+The loopback agent accepts the larger input. The fixture keeps the existing
+platform append byte limits.
+
 The durable run test compares all 50 generated text deltas, event IDs, sequence
 numbers and the single terminal event. It drops a start response and an append
 response after the fixture commits each operation. It also checks the admitted
