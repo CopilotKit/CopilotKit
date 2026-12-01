@@ -471,19 +471,25 @@ HISTORY_RUN_BODY = {
 
 
 @pytest.mark.parametrize(
-    "history",
+    ("history", "forwarded_props"),
     [
-        pytest.param([{"id": "msg-existing"}], id="ids-only"),
+        pytest.param([{"id": "msg-existing"}], {}, id="ids-only"),
+        pytest.param(
+            [{"id": "msg-existing"}],
+            {"__copilotkitRunHistory": {"version": True}},
+            id="boolean-does-not-negotiate-v1",
+        ),
         pytest.param(
             [
                 {"id": "msg-existing", "role": "user", "content": "First turn"},
                 {"id": "msg-reply", "role": "assistant", "content": "Reply"},
             ],
+            {},
             id="full-transcript-from-server-ignoring-fields",
         ),
     ],
 )
-async def test_history_lookup_requests_only_message_ids(monkeypatch, history):
+async def test_history_lookup_requests_only_message_ids(monkeypatch, history, forwarded_props):
     from copilotkit_runtime.gateway import Gateway
     from copilotkit_runtime.runtime import IntelligenceRuntime
 
@@ -511,7 +517,8 @@ async def test_history_lookup_requests_only_message_ids(monkeypatch, history):
 
     app = runtime(platform)
     try:
-        response = await app._run("default", HISTORY_RUN_BODY, User("user"))
+        body = {**HISTORY_RUN_BODY, "forwardedProps": forwarded_props}
+        response = await app._run("default", body, User("user"))
         assert response.status_code == 200
         task, _, _ = app._runs["canonical"]
         await task

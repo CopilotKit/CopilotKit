@@ -284,11 +284,12 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             var mode = paged ? "&format=agui" : "&fields=id";
             var history = await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + mode, null, user, startup.Token);
             if (history?["messages"] is not JsonArray historic) throw new RuntimeRequestException(502, "Invalid thread history response");
+            if (paged && (history?["format"] is not JsonValue value || !value.TryGetValue<string>(out var format) || format != "agui"))
+                throw new RuntimeRequestException(502, "Platform did not return negotiated AG-UI history");
             var ids = historic.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
             var persisted = new JsonArray(input["messages"]!.AsArray().Where(message => !ids.Contains(message?["id"]?.GetValue<string>())).Select(message => message?.DeepClone()).ToArray());
             if (paged)
             {
-                if (history?["format"]?.GetValue<string>() != "agui") throw new RuntimeRequestException(502, "Platform did not return negotiated AG-UI history");
                 var messages = canonical["messages"]!.AsArray();
                 var supplied = messages.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
                 var inclusive = marker!["fromMessageId"] is null && marker.ContainsKey("prefixThroughMessageId");

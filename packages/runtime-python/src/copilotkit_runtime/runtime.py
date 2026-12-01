@@ -517,7 +517,10 @@ class IntelligenceRuntime:
             submitted = body.get("messages", [])
             props = body.get("forwardedProps")
             marker = props.get("__copilotkitRunHistory") if isinstance(props, dict) else None
-            paged = isinstance(marker, dict) and marker.get("version") == 1
+            version = marker.get("version") if isinstance(marker, dict) else None
+            paged = (
+                isinstance(version, (int, float)) and not isinstance(version, bool) and version == 1
+            )
             history = await self.platform.request(
                 "GET",
                 f"/api/threads/{segment(canonical_thread)}/messages",

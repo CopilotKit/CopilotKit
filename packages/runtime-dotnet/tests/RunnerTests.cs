@@ -18,6 +18,7 @@ internal static class RunnerTests
         await Task.WhenAll(ProjectOnlyMemoryMutationAsync("PATCH"), ProjectOnlyMemoryMutationAsync("DELETE"));
         await Task.WhenAll(StopAliasAsync(), StopAgentScopeAsync(), MalformedStopAsync(), InvalidMemoryPolicyAsync(), ProjectOnlyMemoryReadAsync(), MemoryCallbackFailureAsync());
         foreach (var mode in new[] { "error", "cancel-throws", "cancel-eof" }) await BeforeFirstYieldAsync(mode);
+        await MalformedHistoryFormatAsync();
         await LeaseFailureBeforeDispatchAsync();
         await Task.WhenAll(StartupLeaseAsync(), StartupDisposeAsync());
         await AbruptStreamAsync();
@@ -199,6 +200,21 @@ internal static class RunnerTests
         fixture.FailMemoryPolicy = true;
         var response = await fixture.ListMemoriesAsync();
         Check((int)response.StatusCode == 500 && fixture.Platform.MemoryCalls == 0 && !(await response.Content.ReadAsStringAsync()).Contains("PRIVATE_POLICY_ERROR", StringComparison.Ordinal), "memory callback failure returns safe500 before platform access");
+    }
+
+    private static async Task MalformedHistoryFormatAsync()
+    {
+        var agent = new TestAgent(false);
+        await using var fixture = await Fixture.CreateAsync(agent);
+        var forwardedProps = new { __copilotkitRunHistory = new { version = 1 } };
+        foreach (var format in new[] { "{}", "[]", "42", "true", "null" })
+        {
+            fixture.Platform.History = $$"""{"format":{{format}},"messages":[]}""";
+            using var response = await fixture.StartRequestAsync(forwardedProps: forwardedProps);
+            Check(response.StatusCode == System.Net.HttpStatusCode.BadGateway, "non-string platform history format returns 502: " + format);
+            Check(fixture.Platform.HistoryQuery == "?userId=user&format=agui" && agent.Invocations == 0, "malformed negotiated format prevents agent dispatch: " + format);
+            Check(fixture.Platform.LockRun is null, "malformed negotiated format releases the lease: " + format);
+        }
     }
 
     private static async Task BeforeFirstYieldAsync(string mode)
@@ -458,7 +474,7 @@ internal static class RunnerTests
             var result = await StartRequestAsync();
             Check(result.IsSuccessStatusCode, "runner fixture starts through authenticated HTTP boundary");
         }
-        public Task<HttpResponseMessage> StartRequestAsync(object[]? messages = null, string runId = "run", CancellationToken cancellationToken = default) => browser.PostAsJsonAsync("/copilotkit/agent/default/run", new { threadId = "thread", runId, messages = messages ?? Array.Empty<object>(), tools = Array.Empty<object>(), context = Array.Empty<object>(), state = new { }, forwardedProps = new { } }, cancellationToken);
+        public Task<HttpResponseMessage> StartRequestAsync(object[]? messages = null, string runId = "run", CancellationToken cancellationToken = default, object? forwardedProps = null) => browser.PostAsJsonAsync("/copilotkit/agent/default/run", new { threadId = "thread", runId, messages = messages ?? Array.Empty<object>(), tools = Array.Empty<object>(), context = Array.Empty<object>(), state = new { }, forwardedProps = forwardedProps ?? new { } }, cancellationToken);
         public Task StopRuntimeAsync() => runtime.DisposeAsync().AsTask();
         public async Task<bool> StopWithoutBodyAsync() => (await browser.PostAsync("/copilotkit/agent/default/stop/thread", null)).IsSuccessStatusCode;
         public Task<HttpResponseMessage> StopAsync(string thread, object body) => browser.PostAsJsonAsync("/copilotkit/agent/default/stop/" + thread, body);
