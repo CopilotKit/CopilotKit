@@ -309,3 +309,258 @@ test("a custom view shows the complete old-server stream without a paging contro
   ).toHaveCount(0);
   expect(peer.requested[0]).not.toHaveProperty("run_history");
 });
+
+test("a gateway-free CopilotChat keeps its scroll anchor and streams a new message over the runtime HTTP API", async ({
+  page,
+}) => {
+  const sockets: string[] = [],
+    metadata: string[] = [],
+    requests: Array<{ mode: string; body: any }> = [];
+  page.on("websocket", (s) => sockets.push(s.url()));
+  const idle = {
+    events: [],
+    nextCursor: null,
+    latestEventId: null,
+    activeRunId: null,
+    lockFree: true,
+    historyWindow: null,
+  };
+  let releaseEarlier!: () => void,
+    releaseTerminal!: () => void,
+    terminalReady = false;
+  const waitEarlier = new Promise<void>((r) => {
+    releaseEarlier = r;
+  });
+  const waitTerminal = new Promise<void>((r) => {
+    releaseTerminal = r;
+  });
+  await page.route("**/info", (r) =>
+    r.fulfill({
+      json: {
+        version: "1.0",
+        mode: "intelligence",
+        agents: { default: { description: "Chat", capabilities: {} } },
+        intelligence: { threadTransport: "http" },
+        threadEndpoints: {
+          list: false,
+          inspect: false,
+          mutations: false,
+          realtimeMetadata: false,
+        },
+      },
+    }),
+  );
+  await page.route("**/threads/subscribe", (r) => {
+    metadata.push("subscribe");
+    return r.fulfill({ status: 500 });
+  });
+  await page.route("**/agent/default/run", (r) => {
+    requests.push({ mode: "run", body: r.request().postDataJSON() });
+    return r.fulfill({
+      json: {
+        threadId,
+        runId: "canonical",
+        transport: "http",
+        runHistoryVersion: 1,
+      },
+    });
+  });
+  await page.route("**/agent/default/connect", async (r) => {
+    const body = r.request().postDataJSON(),
+      q = body.threadReplay;
+    requests.push({ mode: "connect", body });
+    if (q?.streamMode === "run") {
+      if (q.lastSeenEventId) {
+        terminalReady = true;
+        await waitTerminal;
+        return r.fulfill({
+          json: {
+            ...idle,
+            latestEventId: "e5",
+            events: [
+              {
+                type: "TEXT_MESSAGE_CONTENT",
+                messageId: "m",
+                delta: " reply.",
+              },
+              { type: "TEXT_MESSAGE_END", messageId: "m" },
+              { type: "RUN_FINISHED", threadId, runId: "canonical" },
+            ],
+          },
+        });
+      }
+      return r.fulfill({
+        json: {
+          ...idle,
+          activeRunId: "canonical",
+          lockFree: false,
+          latestEventId: "e2",
+          events: [
+            { type: "RUN_STARTED", threadId, runId: "canonical" },
+            { type: "TEXT_MESSAGE_START", role: "assistant", messageId: "m" },
+            {
+              type: "TEXT_MESSAGE_CONTENT",
+              messageId: "m",
+              delta: "Streaming HTTP",
+            },
+          ],
+        },
+      });
+    }
+    if (q?.runHistory?.before) await waitEarlier;
+    const old = !!q?.runHistory?.before;
+    return r.fulfill({
+      json: {
+        ...idle,
+        events: [
+          {
+            type: "MESSAGES_SNAPSHOT",
+            metadata: { cpki_run_history_page: "replace" },
+            messages: old ? transcript(0, 80) : transcript(80, 52),
+          },
+        ],
+        runHistory: {
+          version: 1,
+          olderCursor: old ? null : "r80",
+          newerCursor: old ? "r79" : "r131",
+          watermark: null,
+          hasNewer: false,
+          revision: "one",
+        },
+      },
+    });
+  });
+  await page.goto("/run-history?runtime=1");
+  const list = page.getByTestId("copilot-message-list");
+  await expect(list.locator("[data-scroll-anchor]").first()).toBeVisible();
+  await expect
+    .poll(async () => (await geometry(page)).top)
+    .toBeGreaterThan(1000);
+  await list.hover();
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.wheel(0, -40000);
+        return (await geometry(page)).top;
+      },
+      { intervals: [50, 100] },
+    )
+    .toBeLessThan(2);
+  await expect
+    .poll(
+      () =>
+        requests.filter((x) => x.body.threadReplay?.runHistory?.before).length,
+    )
+    .toBe(1);
+  const before = await geometry(page);
+  expect(before.key).toBeTruthy();
+  releaseEarlier();
+  await expect
+    .poll(async () => (await geometry(page, before.key)).top)
+    .toBeGreaterThan(200);
+  const after = await geometry(page, before.key);
+  expect(after.key).toBe(before.key);
+  expect(Math.abs(after.offset! - before.offset!)).toBeLessThanOrEqual(2);
+  await list.hover();
+  await page.getByRole("button", { name: "Scroll to bottom" }).click();
+  await expect.poll(async () => (await geometry(page)).bottom).toBeLessThan(4);
+  const input = page.getByRole("textbox").first();
+  await input.fill("Continue this thread");
+  await input.press("Enter");
+  await expect
+    .poll(() => requests.filter((r) => r.mode === "run").length)
+    .toBe(1);
+  await expect(page.getByText("Streaming HTTP", { exact: true })).toBeVisible();
+  await expect.poll(() => terminalReady).toBe(true);
+  releaseTerminal();
+  await expect(
+    page.getByText("Streaming HTTP reply.", { exact: true }),
+  ).toBeVisible();
+  const run = requests.find((x) => x.mode === "run")!.body;
+  expect(run.forwardedProps.__copilotkitRunHistory.fromMessageId).toBe(
+    "line-80",
+  );
+  expect(run.messages.some((m: any) => m.id === "line-0")).toBe(false);
+  expect(
+    requests
+      .filter((r) => r.body.threadReplay?.streamMode === "run")
+      .map((r) => r.body.threadReplay.lastSeenEventId),
+  ).toEqual([undefined, "e2"]);
+  expect(sockets).toEqual([]);
+  expect(metadata).toEqual([]);
+});
+
+test("a custom gateway-free view retries an HTTP page and ignores it after switching threads", async ({
+  page,
+}) => {
+  const sockets: string[] = [];
+  page.on("websocket", (socket) => sockets.push(socket.url()));
+  const calls: string[] = [];
+  let resume!: () => void;
+  const delayed = new Promise<void>((r) => {
+    resume = r;
+  });
+  await page.route("**/info", (r) =>
+    r.fulfill({
+      json: {
+        mode: "intelligence",
+        version: "1",
+        agents: { default: { description: "Chat", capabilities: {} } },
+        intelligence: { threadTransport: "http" },
+      },
+    }),
+  );
+  await page.route("**/agent/default/connect", async (r) => {
+    const body = r.request().postDataJSON();
+    const before = body.threadReplay?.runHistory?.before;
+    calls.push(body.threadId + ":" + (before ?? "latest"));
+    if (before && calls.length === 2)
+      return r.fulfill({ status: 503, body: "Page unavailable" });
+    if (before) await delayed;
+    const id = before ? "stale earlier reply" : body.threadId;
+    await r
+      .fulfill({
+        json: {
+          events: [
+            {
+              type: "MESSAGES_SNAPSHOT",
+              metadata: { cpki_run_history_page: "replace" },
+              messages: [{ id, role: "assistant", content: id }],
+            },
+          ],
+          nextCursor: null,
+          latestEventId: null,
+          activeRunId: null,
+          lockFree: true,
+          historyWindow: null,
+          runHistory: {
+            version: 1,
+            olderCursor: body.threadId === threadId && !before ? "prior" : null,
+            newerCursor: "last",
+            watermark: null,
+            hasNewer: false,
+          },
+        },
+      })
+      .catch(() => {});
+  });
+  await page.goto("/custom-run-history");
+  await expect(page.getByRole("listitem")).toHaveText(threadId);
+  await page.getByRole("button", { name: "Load earlier messages" }).click();
+  await expect(page.getByRole("alert")).toContainText("Page unavailable");
+  await page.getByRole("button", { name: "Retry earlier messages" }).click();
+  await expect(
+    page.getByRole("button", { name: "Loading earlier messages" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Switch thread" }).click();
+  await expect(page.getByRole("listitem")).toHaveText("other-thread");
+  resume();
+  await expect(page.getByText("stale earlier reply")).toHaveCount(0);
+  expect(calls).toEqual([
+    threadId + ":latest",
+    threadId + ":prior",
+    threadId + ":prior",
+    "other-thread:latest",
+  ]);
+  expect(sockets).toEqual([]);
+});

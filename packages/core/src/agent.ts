@@ -227,8 +227,7 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
    * configuration, so a later `ensureRuntimeConfiguration()` must re-ask
    * rather than treat that answer as current.
    *
-   * Only `wsUrl` is compared on the Intelligence metadata, because that is the
-   * one field the delegate bakes in at construction.
+   * Compare the Intelligence transport and socket URL the delegate uses.
    */
   adoptRuntimeMode(
     runtimeMode: ResolvedRuntimeMode,
@@ -236,7 +235,8 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
   ): void {
     const unchanged =
       this.runtimeMode === runtimeMode &&
-      this.intelligence?.wsUrl === intelligence?.wsUrl;
+      this.intelligence?.wsUrl === intelligence?.wsUrl &&
+      this.intelligence?.threadTransport === intelligence?.threadTransport;
 
     this.runtimeMode = runtimeMode;
     this.intelligence = intelligence;
@@ -1103,7 +1103,12 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
 
   private createIntelligenceDelegate(): AbstractAgent {
     const routedId = this.routedAgentId();
-    if (!this.runtimeUrl || !routedId || !this.intelligence?.wsUrl) {
+    if (
+      !this.runtimeUrl ||
+      !routedId ||
+      (!this.intelligence?.wsUrl &&
+        this.intelligence?.threadTransport !== "http")
+    ) {
       throw new Error(
         "Intelligence mode requires runtimeUrl, agentId, and intelligence websocket metadata",
       );
@@ -1112,7 +1117,9 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     const single = this.transport === "single";
 
     return new IntelligenceAgent({
-      url: this.intelligence.wsUrl,
+      ...(this.intelligence.threadTransport === "http"
+        ? { threadTransport: "http" as const }
+        : { url: this.intelligence.wsUrl }),
       // Single-route posts to the endpoint itself, so it needs the caller's URL
       // verbatim: a trailing slash can select a different proxy location
       // (issue #7028). REST needs the slash-stripped form, because it joins

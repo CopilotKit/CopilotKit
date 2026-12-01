@@ -1,3 +1,11 @@
+import {
+  httpThreadReplaySession,
+  ThreadReplayHttpError,
+} from "./utils/http-thread-replay";
+import type {
+  HttpThreadReplayRequest,
+  ThreadReplaySession,
+} from "./utils/http-thread-replay";
 import type { ConnectionReplayLifecycle } from "./utils/connect-replay";
 import type {
   RunAgentInput,
@@ -241,7 +249,14 @@ interface RealtimeConnectionInfo {
   topic: string;
 }
 
-interface ThreadJoinCredentials {
+interface HttpThreadCredentials {
+  transport: "http";
+  runHistoryVersion: 1;
+  threadId: string;
+  runId: string | null;
+}
+type ThreadJoinCredentials = PhoenixThreadCredentials | HttpThreadCredentials;
+interface PhoenixThreadCredentials {
   runHistoryVersion?: 1;
   threadId: string;
   runId: string | null;
@@ -338,7 +353,9 @@ export interface IntelligenceAgentConfig {
   /** Select a paged view for direct connectAgent calls. Defaults to full compact history. */
   intelligenceRunHistory?: "paged" | "full";
   /** Phoenix websocket URL, e.g. "ws://localhost:4000/socket" */
-  url: string;
+  url?: string;
+  /** Select HTTP replay against an explicitly configured gateway-free runtime. */
+  threadTransport?: "http" | "phoenix";
   /** Runtime base URL, e.g. "http://localhost:4000" */
   runtimeUrl: string;
   /** HTTP transport for run/connect requests. Defaults to REST. */
@@ -649,6 +666,26 @@ export class IntelligenceAgent extends AbstractAgent {
   abortRun(): void {
     const channel = this.activeChannel;
     const runId = this.canonicalRunId;
+    if (this.config.threadTransport === "http" && runId) {
+      const generation = this.runGeneration;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5_000);
+      this.postRuntime("stop", { runId }, controller.signal, this.threadId)
+        .then((response) => {
+          if (!response.ok)
+            throw new Error("Thread stop failed (" + response.status + ")");
+        })
+        .catch((error) =>
+          this.debugLogger?.lifecycle("INTELLIGENCE", "HTTP stop failed", {
+            error: String(error),
+          }),
+        )
+        .finally(() => {
+          clearTimeout(timeout);
+          if (generation === this.runGeneration) return this.detachActiveRun();
+        });
+      return;
+    }
     if (!channel || !runId) {
       void this.detachActiveRun();
       this.cleanup();
@@ -874,6 +911,15 @@ export class IntelligenceAgent extends AbstractAgent {
     input: RunAgentInput,
     replayCursor?: string | null,
   ): Observable<ThreadJoinCredentials | McpResourceReadResponse | null> {
+    // In HTTP mode the scoped replay operation is the connect request. A
+    // separate credential request would add a round trip without issuing a token.
+    if (mode === "connect" && this.config.threadTransport === "http")
+      return of({
+        transport: "http",
+        runHistoryVersion: 1,
+        threadId: input.threadId,
+        runId: null,
+      });
     return defer(async () => {
       try {
         if (
@@ -886,13 +932,15 @@ export class IntelligenceAgent extends AbstractAgent {
             "Thread history changed. Reopen the thread before sending.",
           );
         }
-        const requestFetch = this.config.fetch ?? globalFetch;
         const modelHistory =
           mode === "run"
             ? this.history.modelHistory(input.threadId, input.messages)
             : undefined;
         const body = {
           ...input,
+          ...(this.config.threadTransport === "http" && {
+            threadTransport: "http",
+          }),
           ...(mode === "connect" && this.history.getSnapshot().negotiated
             ? { messages: [], state: {}, tools: [], context: [] }
             : {}),
@@ -913,31 +961,7 @@ export class IntelligenceAgent extends AbstractAgent {
               }
             : {}),
         };
-        const single = this.config.transport === "single";
-        const response = await requestFetch(
-          single ? this.config.runtimeUrl : this.buildRuntimeUrl(mode),
-          {
-            method: "POST",
-            redirect: "error",
-            headers: {
-              "Content-Type": "application/json",
-              ...this.headers,
-            },
-            // Post the whole RunAgentInput rather than naming each field, so a
-            // protocol field such as `resume` cannot be dropped here again.
-            body: JSON.stringify(
-              single
-                ? {
-                    method: `agent/${mode}`,
-                    params: { agentId: this.config.agentId },
-                    body,
-                  }
-                : body,
-            ),
-            ...(this.credentials ? { credentials: this.credentials } : {}),
-          },
-        );
-
+        const response = await this.postRuntime(mode, body);
         if (response.status === 204 && mode === "connect") {
           if (!this.history.hasPendingCatchup(input.threadId))
             this.requireFullReplayIfTruncated(input.threadId);
@@ -1015,6 +1039,23 @@ export class IntelligenceAgent extends AbstractAgent {
       payload && typeof payload === "object"
         ? (payload as Record<string, unknown>)
         : null;
+    if (this.config.threadTransport === "http") {
+      if (
+        envelope?.transport !== "http" ||
+        envelope.runHistoryVersion !== 1 ||
+        typeof envelope.threadId !== "string" ||
+        !envelope.threadId ||
+        typeof envelope.runId !== "string" ||
+        !envelope.runId
+      )
+        throw new Error("Invalid HTTP run admission");
+      return {
+        transport: "http",
+        runHistoryVersion: 1,
+        threadId: envelope.threadId,
+        runId: envelope.runId,
+      };
+    }
     const realtime =
       envelope?.realtime && typeof envelope.realtime === "object"
         ? (envelope.realtime as Record<string, unknown>)
@@ -1139,7 +1180,10 @@ export class IntelligenceAgent extends AbstractAgent {
               ),
             );
           }
-          if (!this.isSocketReconnectExhaustedError(error)) {
+          if (
+            "transport" in credentials ||
+            !this.isSocketReconnectExhaustedError(error)
+          ) {
             return throwError(() => error);
           }
 
@@ -1173,7 +1217,7 @@ export class IntelligenceAgent extends AbstractAgent {
     });
   }
 
-  private openSocket$(credentials: ThreadJoinCredentials) {
+  private openSocket$(credentials: PhoenixThreadCredentials) {
     return ɵphoenixSocket$({
       url: credentials.realtime.clientUrl,
       options: {
@@ -1189,6 +1233,148 @@ export class IntelligenceAgent extends AbstractAgent {
         rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
       },
     });
+  }
+
+  /** Only the configured customer runtime receives browser headers and cookies. */
+  private postRuntime(
+    mode: "connect" | "run" | "stop",
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+    stopThreadId?: string,
+  ): Promise<Response> {
+    const single = this.config.transport === "single";
+    const path = single
+      ? this.config.runtimeUrl
+      : this.buildRuntimeUrl(mode) +
+        (stopThreadId ? "/" + encodeURIComponent(stopThreadId) : "");
+    return (this.config.fetch ?? globalFetch)(path, {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...this.headers },
+      ...(this.credentials ? { credentials: this.credentials } : {}),
+      ...(signal && { signal }),
+      body: JSON.stringify(
+        single
+          ? {
+              method: "agent/" + mode,
+              params: {
+                agentId: this.config.agentId,
+                ...(stopThreadId && { threadId: stopThreadId }),
+              },
+              body,
+            }
+          : body,
+      ),
+    });
+  }
+
+  private async readHttpReplay(
+    input: RunAgentInput,
+    query: HttpThreadReplayRequest,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const response = await this.postRuntime(
+      "connect",
+      {
+        threadId: input.threadId,
+        runId: input.runId,
+        messages: [],
+        state: {},
+        tools: [],
+        context: [],
+        forwardedProps: {},
+        threadTransport: "http",
+        threadReplay: query,
+      },
+      signal,
+    );
+    if (
+      (response.status === 404 || response.status === 204) &&
+      query.streamMode === "connect" &&
+      !query.cursor &&
+      !query.lastSeenEventId &&
+      !query.runHistory?.after &&
+      !query.runHistory?.before &&
+      !query.runHistory?.watermark &&
+      !this.history.hasView(input.threadId) &&
+      !this.pendingBaselineThreads?.has(input.threadId)
+    )
+      return {
+        events: [],
+        nextCursor: null,
+        latestEventId: null,
+        activeRunId: null,
+        lockFree: true,
+        historyWindow: null,
+      };
+    if (!response.ok || response.status === 204)
+      throw new ThreadReplayHttpError(
+        response.status,
+        (await response.text()) ||
+          "HTTP thread replay failed (" + response.status + ")",
+      );
+    return response.json();
+  }
+
+  private threadSession(
+    input: RunAgentInput,
+    credentials: ThreadJoinCredentials,
+    params: () => Record<string, unknown>,
+    own?: {
+      socket: (socket: Socket) => void;
+      channel: (channel: Channel) => void;
+      opened?: () => void;
+      active: (runId: string | null) => void;
+      httpRequest: (query: HttpThreadReplayRequest) => void;
+    },
+  ): ThreadReplaySession {
+    if ("transport" in credentials)
+      return httpThreadReplaySession(
+        () => {
+          const p = params();
+          return {
+            streamMode: p.stream_mode === "run" ? "run" : "connect",
+            ...(typeof p.run_id === "string" && { runId: p.run_id }),
+            ...(typeof p.last_seen_event_id === "string" && {
+              lastSeenEventId: p.last_seen_event_id,
+            }),
+            ...(p.run_history && typeof p.run_history === "object"
+              ? { runHistory: p.run_history as Record<string, unknown> }
+              : {}),
+          };
+        },
+        (query, signal) => this.readHttpReplay(input, query, signal),
+        (runId) => own?.active(runId),
+        (query) => own?.httpRequest(query),
+        () => {
+          if (own) this.history.awaitCatchup(input.threadId);
+        },
+      );
+    const socket$ = this.openSocket$(credentials).pipe(
+      tap(({ socket }) => own?.socket(socket as Socket)),
+      shareReplay({ bufferSize: 1, refCount: true }),
+    );
+    const channel$ = ɵphoenixChannel$({
+      socket$,
+      topic: credentials.realtime.topic,
+      params,
+    }).pipe(
+      tap(({ channel }) => own?.channel(channel as Channel)),
+      shareReplay({ bufferSize: 1, refCount: true }),
+    );
+    return {
+      observe: <T>(name: string) =>
+        channel$.pipe(
+          switchMapOperator(({ channel }) =>
+            this.observeChannelEvent$<T>(channel, name),
+          ),
+        ),
+      start$: this.joinThreadChannel$(channel$),
+      health$: this.observeSocketHealth$(socket$, own?.opened),
+      socketErrors$: ɵobservePhoenixSocketSignals$(socket$).pipe(
+        filter((signal) => signal.type === "error"),
+      ),
+    };
   }
 
   /** Acquire a fresh read credential and close this independent socket at the page boundary. */
@@ -1219,15 +1405,11 @@ export class IntelligenceAgent extends AbstractAgent {
     ) {
       throw new Error("Run history is unavailable for this thread");
     }
-    const channel$ = ɵphoenixChannel$({
-      socket$: this.openSocket$(credentials),
-      topic: credentials.realtime.topic,
-      params: {
-        stream_mode: "connect",
-        last_seen_event_id: null,
-        run_history: { version: 1, before, ...(revision ? { revision } : {}) },
-      },
-    });
+    const session = this.threadSession(input, credentials, () => ({
+      stream_mode: "connect",
+      last_seen_event_id: null,
+      run_history: { version: 1, before, ...(revision ? { revision } : {}) },
+    }));
     const events: BaseEvent[] = [];
     const failure$ = new Subject<never>();
     const deadline = new RunHistoryCheckpointDeadline(() =>
@@ -1235,53 +1417,49 @@ export class IntelligenceAgent extends AbstractAgent {
     );
     deadline.start();
     const page = await firstValueFrom(
-      channel$.pipe(
-        switchMap(({ channel, joinOutcome$ }) =>
-          merge(
-            this.observeChannelEvent$<BaseEvent>(
-              channel,
-              CLIENT_AG_UI_EVENT,
-            ).pipe(
-              tap((event) => {
-                deadline.progress();
-                events.push(event);
-              }),
-              ignoreElements(),
-            ),
-            this.observeChannelEvent$<unknown>(
-              channel,
-              REPLAY_FAILED_EVENT,
-            ).pipe(
-              mergeMap((payload) =>
-                throwError(
-                  () =>
-                    new Error(
-                      "Run history page failed (" +
-                        replayFailureReason(payload) +
-                        ")",
-                    ),
-                ),
-              ),
-            ),
-            this.observeChannelEvent$(channel, "phx_error").pipe(
-              mergeMap(() =>
-                throwError(() => new Error("Run history page disconnected")),
-              ),
-            ),
-            this.observeChannelEvent$(channel, REPLAY_COMPLETE_EVENT).pipe(
-              map((payload) => {
-                const checkpoint = readRunHistoryPage(payload);
-                if (!checkpoint)
-                  throw new Error(
-                    "Gateway did not confirm the run history page",
-                  );
-                return checkpoint;
-              }),
-            ),
-            failure$,
-            ɵjoinPhoenixChannel$(of({ channel, joinOutcome$ })),
-          ),
+      merge(
+        session.observe<BaseEvent>(CLIENT_AG_UI_EVENT).pipe(
+          tap((event) => {
+            deadline.progress();
+            events.push(event);
+          }),
+          ignoreElements(),
         ),
+        session
+          .observe(REPLAY_FAILED_EVENT)
+          .pipe(
+            mergeMap((payload) =>
+              throwError(
+                () =>
+                  new Error(
+                    "Run history page failed (" +
+                      replayFailureReason(payload) +
+                      ")",
+                  ),
+              ),
+            ),
+          ),
+        session
+          .observe("phx_error")
+          .pipe(
+            mergeMap(() =>
+              throwError(() => new Error("Run history page disconnected")),
+            ),
+          ),
+        session.observe(REPLAY_COMPLETE_EVENT).pipe(
+          map((payload) => {
+            const checkpoint = readRunHistoryPage(payload);
+            if (!checkpoint) {
+              this.requireFullReplayIfTruncated(threadId);
+              throw new Error("Gateway did not confirm the run history page");
+            }
+            return checkpoint;
+          }),
+        ),
+        failure$,
+        session.health$,
+        session.start$,
+      ).pipe(
         takeUntil(fromEvent(signal, "abort")),
         finalize(() => deadline.stop()),
       ),
@@ -1348,7 +1526,8 @@ export class IntelligenceAgent extends AbstractAgent {
       let ownSocket: Socket | null = null;
       let ownChannel: Channel | null = null;
       // The canonical run ID this pipeline joined under, set just before it.
-      const ownRunId = this.canonicalRunId;
+      let ownRunId = this.canonicalRunId;
+      const generation = this.runGeneration;
 
       // Silence after replay may mean a long-running agent or an unavailable
       // thread-lock lookup. Diagnose it without declaring an active run idle.
@@ -1377,13 +1556,6 @@ export class IntelligenceAgent extends AbstractAgent {
         }, CONNECT_IDLE_WARNING_MS);
       };
 
-      const socket$ = this.openSocket$(credentials).pipe(
-        tap(({ socket }) => {
-          ownSocket = socket as Socket;
-          this.socket = ownSocket;
-        }),
-        shareReplay({ bufferSize: 1, refCount: true }),
-      );
       const sessionCursor: ThreadSessionCursorState = {
         latest: null,
         delivered: { runs: new Map(), unnumberedIds: new Set<string>() },
@@ -1477,17 +1649,32 @@ export class IntelligenceAgent extends AbstractAgent {
         );
         return pageRequest;
       };
-      const channel$ = ɵphoenixChannel$({
-        socket$,
-        topic: credentials.realtime.topic,
-        params,
-      }).pipe(
-        tap(({ channel }) => {
-          ownChannel = channel as Channel;
-          this.activeChannel = ownChannel;
-        }),
-        shareReplay({ bufferSize: 1, refCount: true }),
-      );
+      const session = this.threadSession(input, credentials, params, {
+        httpRequest: (q) => {
+          pageRequest = {
+            stream_mode: q.streamMode,
+            last_seen_event_id: q.lastSeenEventId ?? null,
+            run_history: q.runHistory,
+          };
+        },
+        socket: (socket) => {
+          ownSocket = socket;
+          this.socket = socket;
+        },
+        channel: (channel) => {
+          ownChannel = channel;
+          this.activeChannel = channel;
+        },
+        opened: options.onSocketOpen,
+        active: (runId) => {
+          if (
+            options.streamMode === "connect" &&
+            this.threadId === input.threadId &&
+            generation === this.runGeneration
+          )
+            this.canonicalRunId = ownRunId = runId;
+        },
+      });
       let latestObservedReplayCursor: string | null = null;
       const observeReplayEvent = (payload: BaseEvent) => {
         latestObservedReplayCursor =
@@ -1495,7 +1682,7 @@ export class IntelligenceAgent extends AbstractAgent {
         scheduleIdleWarning();
       };
       const threadEvents$ = this.observeThreadEvents$(
-        channel$,
+        session.observe<BaseEvent>(CLIENT_AG_UI_EVENT),
         options,
         track,
       ).pipe(
@@ -1526,10 +1713,7 @@ export class IntelligenceAgent extends AbstractAgent {
       // the channel before anything else arrives; `observeThread$` then loads
       // the history again from that cursor. The gateway only repeats a cursor
       // it has, and a first open has none.
-      const replayFailed$ = channel$.pipe(
-        switchMapOperator(({ channel }) =>
-          this.observeChannelEvent$<unknown>(channel, REPLAY_FAILED_EVENT),
-        ),
+      const replayFailed$ = session.observe(REPLAY_FAILED_EVENT).pipe(
         tap((payload) => {
           controlCursor.replayFailed = true;
           replayHold.discard();
@@ -1543,11 +1727,14 @@ export class IntelligenceAgent extends AbstractAgent {
           // On the first paged join, the gateway treats a legacy event ID
           // without a before/after cursor as a watermark too.
           if (
-            history &&
-            (history.watermark ||
-              (pageRequest.last_seen_event_id &&
-                !history.before &&
-                !history.after)) &&
+            ((history &&
+              (history.watermark ||
+                (pageRequest.last_seen_event_id &&
+                  !history.before &&
+                  !history.after))) ||
+              ("transport" in credentials &&
+                options.streamMode === "run" &&
+                pageRequest.last_seen_event_id)) &&
             replayFailureReason(payload) === "archive_watermark_unknown"
           ) {
             this.requireFreshBaseline(input.threadId);
@@ -1605,8 +1792,7 @@ export class IntelligenceAgent extends AbstractAgent {
       let page: RunHistoryPage | undefined;
       const replayComplete$ = this.observeControlEvent$(
         input.threadId,
-        channel$,
-        REPLAY_COMPLETE_EVENT,
+        session.observe(REPLAY_COMPLETE_EVENT),
         controlCursor,
         sessionCursor,
         (payload) => {
@@ -1661,8 +1847,7 @@ export class IntelligenceAgent extends AbstractAgent {
       );
       const streamIdle$ = this.observeControlEvent$(
         input.threadId,
-        channel$,
-        STREAM_IDLE_EVENT,
+        session.observe(STREAM_IDLE_EVENT),
         controlCursor,
         sessionCursor,
         () => {
@@ -1679,14 +1864,11 @@ export class IntelligenceAgent extends AbstractAgent {
       const replayRestart$ = merge(
         this.observeControlEvent$(
           input.threadId,
-          channel$,
-          "phx_error",
+          session.observe("phx_error"),
           controlCursor,
           sessionCursor,
         ),
-        ɵobservePhoenixSocketSignals$(socket$).pipe(
-          filter((signal) => signal.type === "error"),
-        ),
+        session.socketErrors$,
       ).pipe(
         tap(() => {
           // A normal transport close can emit phx_error without a rejoin.
@@ -1762,10 +1944,8 @@ export class IntelligenceAgent extends AbstractAgent {
         // Install replay/idle observers before joining the channel.
         replayFailed$.pipe(ignoreElements(), takeUntil(terminal$)),
         replayComplete$.pipe(ignoreElements(), takeUntil(terminal$)),
-        this.joinThreadChannel$(channel$),
-        this.observeSocketHealth$(socket$, options.onSocketOpen).pipe(
-          takeUntil(terminal$),
-        ),
+        session.start$.pipe(takeUntil(terminal$)),
+        session.health$.pipe(takeUntil(terminal$)),
         // The reconnect cursor follows the events passed on, not the events
         // received: whatever the hold drops was never passed on, so the next
         // join asks for it again.
@@ -1852,14 +2032,11 @@ export class IntelligenceAgent extends AbstractAgent {
    * hold drops were never delivered, and the gateway must send them again.
    */
   private observeThreadEvents$(
-    channel$: Observable<ɵPhoenixChannelSession>,
+    events$: Observable<BaseEvent>,
     options: { completeOnRunError: boolean; streamMode: "run" | "connect" },
     track: MonoTypeOperatorFunction<BaseEvent>,
   ): Observable<BaseEvent> {
-    return channel$.pipe(
-      switchMapOperator(({ channel }) =>
-        this.observeChannelEvent$<BaseEvent>(channel, CLIENT_AG_UI_EVENT),
-      ),
+    return events$.pipe(
       options.streamMode === "run"
         ? track
         : (events$: Observable<BaseEvent>) => events$,
@@ -1888,16 +2065,12 @@ export class IntelligenceAgent extends AbstractAgent {
    */
   private observeControlEvent$(
     threadId: string,
-    channel$: Observable<ɵPhoenixChannelSession>,
-    eventName: string,
+    events$: Observable<unknown>,
     controlCursor: ControlCursorState,
     sessionCursor: ThreadSessionCursorState,
     beforeCursor?: (payload: unknown) => boolean | void,
   ): Observable<unknown> {
-    return channel$.pipe(
-      switchMapOperator(({ channel }) =>
-        this.observeChannelEvent$<unknown>(channel, eventName),
-      ),
+    return events$.pipe(
       tap((payload) => {
         if (beforeCursor?.(payload) === false) return;
         const applied = this.updateLastSeenEventIdFromControl(
@@ -1948,7 +2121,7 @@ export class IntelligenceAgent extends AbstractAgent {
     return [Notification.createNext(payload)];
   }
 
-  private buildRuntimeUrl(mode: "run" | "connect"): string {
+  private buildRuntimeUrl(mode: "run" | "connect" | "stop"): string {
     const path = `${this.config.runtimeUrl}/agent/${encodeURIComponent(this.config.agentId)}/${mode}`;
     const origin =
       typeof window !== "undefined" && window.location

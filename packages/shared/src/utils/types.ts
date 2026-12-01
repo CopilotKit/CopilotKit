@@ -32,9 +32,9 @@ export type RuntimeMode = "sse" | "intelligence";
 export const RUNTIME_MODE_SSE = "sse" as const;
 export const RUNTIME_MODE_INTELLIGENCE = "intelligence" as const;
 
-export interface IntelligenceRuntimeInfo {
-  wsUrl: string;
-}
+export type IntelligenceRuntimeInfo =
+  | { wsUrl: string; threadTransport?: "phoenix" }
+  | { wsUrl?: undefined; threadTransport: "http" };
 
 export interface ThreadEndpointRuntimeInfo {
   list: boolean;

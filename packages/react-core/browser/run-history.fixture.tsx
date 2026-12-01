@@ -15,7 +15,11 @@ const agent = new IntelligenceAgent({
   url: location.origin.replace("http", "ws") + "/client",
 });
 createRoot(document.getElementById("root")!).render(
-  <CopilotKitProvider agents__unsafe_dev_only={{ default: agent }}>
+  <CopilotKitProvider
+    {...(new URLSearchParams(location.search).has("runtime")
+      ? { runtimeUrl: location.origin, showDevConsole: false }
+      : { agents__unsafe_dev_only: { default: agent } })}
+  >
     <CopilotChat threadId={threadId} />
   </CopilotKitProvider>,
 );
