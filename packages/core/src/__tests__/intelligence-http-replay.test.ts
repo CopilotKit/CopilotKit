@@ -346,6 +346,39 @@ describe("Intelligence HTTP thread replay", () => {
     await open;
     expect(agent.messages.map((m) => m.id)).toEqual(["present"]);
   });
+  it("keeps a malformed HTTP replacement from unlocking partial model input", async () => {
+    const { fetch, calls } = fixture([
+      Response.json(
+        page([rows("prior")], { runHistory: checkpoint("before", "r1") }),
+      ),
+      Response.json(
+        page([rows("rejected")], {
+          runHistory: { version: 1, resetView: true },
+        }),
+      ),
+      Response.json(
+        page([rows("fresh")], { runHistory: checkpoint(null, "r2") }),
+      ),
+    ]);
+    const agent = new IntelligenceAgent({
+      runtimeUrl: "https://runtime.test",
+      agentId: "a",
+      threadTransport: "http",
+      intelligenceRunHistory: "paged",
+      fetch,
+    });
+    agent.threadId = "t";
+    await agent.connectAgent();
+    await expect(agent.connectAgent()).rejects.toThrow(
+      "Invalid run history checkpoint",
+    );
+    expect(agent.messages.map((m) => m.id)).toEqual(["prior"]);
+    await expect(agent.runAgent()).rejects.toThrow("Reopen the thread");
+    expect(calls).toHaveLength(2);
+    await agent.connectAgent();
+    expect(calls[2]!.body.threadReplay.runHistory).toEqual({ version: 1 });
+    expect(agent.messages.map((m) => m.id)).toEqual(["fresh"]);
+  });
   it("checks the exclusive suffix once after the lock clears during a read", async () => {
     const pos = { runId: "active", eventId: "e0", seq: 0 };
     const cp = { ...checkpoint("old", "r1"), watermark: pos };

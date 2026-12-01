@@ -84,7 +84,7 @@ async function readPage(
   query: HttpThreadReplayRequest,
   signal: AbortSignal,
   follow: boolean,
-): Promise<HttpReplayPage> {
+): Promise<unknown> {
   let response: unknown;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -104,7 +104,7 @@ async function readPage(
       if (signal.aborted) throw error;
     }
   }
-  return parsePage(response);
+  return response;
 }
 
 /** Continue the committed view or named run, independently of the cursor for its physical HTTP pages. */
@@ -134,7 +134,7 @@ export function httpThreadReplaySession(
   read: ReadPage,
   active: (runId: string | null) => void,
   requestStarted: (query: HttpThreadReplayRequest) => void,
-  incomplete: () => void,
+  unconfirmed: (reason: "incomplete" | "invalid") => void,
 ): ThreadReplaySession {
   const topics = new Map<string, Subject<unknown>>();
   const emit = (name: string, payload: unknown) =>
@@ -162,8 +162,9 @@ export function httpThreadReplaySession(
         const seen = new Set<string>();
         do {
           const query = cursor ? { ...request, cursor } : request;
+          let response: unknown;
           try {
-            page = await readPage(
+            response = await readPage(
               read,
               query,
               signal,
@@ -185,12 +186,20 @@ export function httpThreadReplaySession(
             throw error;
           }
           if (signal.aborted) return;
+          try {
+            page = parsePage(response);
+            if (page.nextCursor && seen.has(page.nextCursor))
+              throw new Error("HTTP thread replay cursor did not advance");
+          } catch (error) {
+            // No model input may use a partial view after its checkpoint was rejected.
+            if (request.streamMode === "connect" && request.runHistory)
+              unconfirmed("invalid");
+            throw error;
+          }
           cursor = page.nextCursor;
           if (cursor) {
-            if (seen.has(cursor))
-              throw new Error("HTTP thread replay cursor did not advance");
             seen.add(cursor);
-            if (held) incomplete();
+            if (held) unconfirmed("incomplete");
           }
           for (const event of page.events) {
             terminal ||=

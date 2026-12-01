@@ -1346,8 +1346,10 @@ export class IntelligenceAgent extends AbstractAgent {
         (query, signal) => this.readHttpReplay(input, query, signal),
         (runId) => own?.active(runId),
         (query) => own?.httpRequest(query),
-        () => {
-          if (own) this.history.awaitCatchup(input.threadId);
+        (reason) => {
+          if (!own) return;
+          if (reason === "invalid") this.requireFreshBaseline(input.threadId);
+          else this.history.awaitCatchup(input.threadId);
         },
       );
     const socket$ = this.openSocket$(credentials).pipe(
