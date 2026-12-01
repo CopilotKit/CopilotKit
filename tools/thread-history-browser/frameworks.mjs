@@ -55,8 +55,8 @@ try {
           olderRelease,
           sendLive;
         let releaseSwitchedThread;
-        const switchPending = new Promise((resolve) => {
-          releaseSwitchedThread = resolve;
+        const switchPending = new Promise((resume) => {
+          releaseSwitchedThread = resume;
         });
         page.on("pageerror", (e) => {
           errors.push(e.message);
