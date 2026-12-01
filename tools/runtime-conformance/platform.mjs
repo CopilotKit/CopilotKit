@@ -73,6 +73,7 @@ export async function startPlatform() {
     agentChunkDelayMs: 0,
     agentKeepOpen: false,
     batchCapability: false,
+    ignoreHistoryFormat: false,
     joinDrain: 0,
     plannedCloseAfterPersist: 0,
     holdFinalAcks: false,
@@ -383,7 +384,13 @@ export async function startPlatform() {
           joinToken: `run-token-${body.runId}`,
         });
       } else if (operation === "messages")
-        json(response, 200, { messages: thread.messages });
+        json(response, 200, {
+          messages: thread.messages,
+          ...(!faults.ignoreHistoryFormat &&
+          url.searchParams.get("format") === "agui"
+            ? { format: "agui" }
+            : {}),
+        });
       else if (operation === "events")
         json(response, 200, {
           events: events.filter((event) => event.threadId === id),

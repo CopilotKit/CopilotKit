@@ -20,7 +20,6 @@ import {
   resolveLearningContainerSelector,
 } from "../../core/learning";
 import { getPlatformErrorStatus } from "../shared/intelligence-utils";
-import { toAgentMessage } from "../../core/thread-run";
 import { startThreadLockHeartbeat } from "../../intelligence-platform/thread-lock-heartbeat";
 import { normalizeAnalyticsContext } from "../../intelligence-platform/analytics-context";
 import type { ThreadSummary } from "../../intelligence-platform";
@@ -309,31 +308,34 @@ export async function handleIntelligenceRun({
         // Page reads keep older messages out of the browser. Restore only the
         // unseen prefix: the submitted portion can contain edits or removals.
         const platform = runtime.intelligence;
-        const stored = await platform.getThreadMessages({
-          threadId: canonicalThreadId,
+        const stored = await platform.ɵgetThreadModelMessages(
+          canonicalThreadId,
           userId,
-        });
-        historicMessageIds = new Set(
-          stored.messages.map((message) => message.id),
         );
+        historicMessageIds = new Set(stored.map((message) => message.id));
         const supplied = new Set(input.messages.map((message) => message.id));
-        let firstVisible = stored.messages.findIndex(
+        const firstVisible = stored.findIndex(
           (message) => message.id === history.fromMessageId,
         );
-        if (firstVisible < 0)
-          firstVisible = stored.messages.findIndex((message) =>
-            supplied.has(message.id),
+        if (
+          firstVisible < 0 &&
+          (stored.length || history.fromMessageId !== null)
+        ) {
+          await cleanupLock("stale-run-history");
+          return Response.json(
+            {
+              error:
+                "Thread history changed. Reload the thread before sending.",
+            },
+            { status: 412 },
           );
-        const older = (
-          firstVisible < 0
-            ? stored.messages
-            : stored.messages.slice(0, firstVisible)
-        ).filter(
-          (message) => message.role !== "activity" && !supplied.has(message.id),
-        );
-        const prefix = await Promise.all(
-          older.map((message) => toAgentMessage(message, platform)),
-        );
+        }
+        const prefix = stored
+          .slice(0, Math.max(0, firstVisible))
+          .filter(
+            (message) =>
+              message.role !== "activity" && !supplied.has(message.id),
+          );
         canonicalInput = {
           ...canonicalInput,
           messages: [...prefix, ...input.messages],

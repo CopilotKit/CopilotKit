@@ -278,10 +278,28 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
                 await predecessor.Completion.WaitAsync(startup.Token);
             }
             var canonical = (JsonObject)input.DeepClone(); canonical["threadId"] = thread; canonical["runId"] = run;
-            var history = await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + "&fields=id", null, user, startup.Token);
+            var props = canonical["forwardedProps"] as JsonObject;
+            var marker = props?["__copilotkitRunHistory"] as JsonObject;
+            var paged = marker?["version"] is JsonValue version && version.TryGetValue<int>(out var supportedVersion) && supportedVersion == 1;
+            var mode = paged ? "&format=agui" : "&fields=id";
+            var history = await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + mode, null, user, startup.Token);
             if (history?["messages"] is not JsonArray historic) throw new RuntimeRequestException(502, "Invalid thread history response");
             var ids = historic.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
             var persisted = new JsonArray(input["messages"]!.AsArray().Where(message => !ids.Contains(message?["id"]?.GetValue<string>())).Select(message => message?.DeepClone()).ToArray());
+            if (paged)
+            {
+                if (history?["format"]?.GetValue<string>() != "agui") throw new RuntimeRequestException(502, "Platform did not return negotiated AG-UI history");
+                var messages = canonical["messages"]!.AsArray();
+                var supplied = messages.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
+                var boundary = marker!["fromMessageId"]?.GetValue<string>();
+                var first = historic.FirstOrDefault(message => message?["id"]?.GetValue<string>() == boundary);
+                if (first is null && (historic.Count > 0 || boundary is not null))
+                    throw new RuntimeRequestException(412, "Thread history changed. Reload the thread before sending.");
+                var prefix = historic.TakeWhile(message => message != first)
+                    .Where(message => message?["role"]?.GetValue<string>() != "activity" && !supplied.Contains(message?["id"]?.GetValue<string>()));
+                canonical["messages"] = new JsonArray(prefix.Concat(messages).Select(message => message?.DeepClone()).ToArray());
+                props!.Remove("__copilotkitRunHistory");
+            }
             var current = state;
             publisher = new PhoenixPublisher(options, thread, run, telemetry, () => current.Cancellation.Cancel());
             state.AbortPublisher = publisher.Abort;
@@ -550,7 +568,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
     private static string Escape(string value) => Uri.EscapeDataString(value);
     private static string ThreadPath(string thread) => "/api/threads/" + Escape(thread);
     private static string RequiredPlatformString(JsonNode? value, string field) => value?[field] is JsonValue item && item.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) ? text : throw new RuntimeRequestException(502, "Platform credentials unavailable");
-    private JsonObject ConnectionInfo(string thread, string token) => new() { ["threadId"] = thread, ["joinToken"] = token, ["realtime"] = new JsonObject { ["clientUrl"] = options.ClientUrl.ToString().TrimEnd('/'), ["topic"] = "thread:" + thread } };
+    private JsonObject ConnectionInfo(string thread, string token) => new() { ["threadId"] = thread, ["joinToken"] = token, ["runHistoryVersion"] = 1, ["realtime"] = new JsonObject { ["clientUrl"] = options.ClientUrl.ToString().TrimEnd('/'), ["topic"] = "thread:" + thread } };
     private static JsonObject Pick(JsonObject source, params string[] keys)
     {
         var result = new JsonObject(); foreach (var key in keys) if (source.ContainsKey(key)) result[key] = source[key]?.DeepClone(); return result;

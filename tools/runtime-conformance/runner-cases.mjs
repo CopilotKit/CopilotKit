@@ -332,6 +332,122 @@ export const runnerCases = [
     },
   },
   {
+    id: "runner.paged-history-restores-model-context",
+    async run({ platform, request }) {
+      const body = input();
+      const previous = [
+        {
+          id: "rich",
+          role: "user",
+          content: [{ type: "text", text: "earlier context" }],
+        },
+        {
+          id: "call",
+          role: "assistant",
+          toolCalls: [
+            {
+              id: "operation",
+              type: "function",
+              function: { name: "lookup", arguments: "{}" },
+            },
+          ],
+        },
+        {
+          id: "result",
+          role: "tool",
+          toolCallId: "operation",
+          content: "resolved",
+        },
+      ];
+      const original = {
+        id: "boundary",
+        role: "assistant",
+        content: "before edit",
+      };
+      const edited = { ...original, content: "after edit" };
+      const removed = {
+        id: "deleted-locally",
+        role: "user",
+        content: "removed from the visible window",
+      };
+      const fresh = body.messages[0];
+      platform.seedThread(body.threadId, "test-user", {
+        messages: [...previous, original, removed],
+      });
+      body.messages = [edited, fresh];
+      body.state = { counter: 3 };
+      body.forwardedProps = {
+        app: "preserve",
+        __copilotkitRunHistory: { version: 1, fromMessageId: original.id },
+      };
+      const result = await request("POST", "/agent/default/run", body);
+      assert.equal(result.status, 200);
+      await platform.waitFor(() => platform.agentInputs.length === 1);
+      const model = platform.agentInputs[0];
+      assert.deepEqual(
+        model.messages,
+        [...previous, edited, fresh],
+        "The model must receive exact earlier AG-UI messages plus the edited visible page",
+      );
+      assert.deepEqual(model.state, body.state);
+      assert.equal(model.forwardedProps.app, "preserve");
+      assert.equal(
+        Object.hasOwn(model.forwardedProps, "__copilotkitRunHistory"),
+        false,
+      );
+      assert.equal(result.body.runHistoryVersion, 1);
+      const connect = await request("POST", "/agent/default/connect", body);
+      assert.equal(connect.body.runHistoryVersion, 1);
+      await platform.waitFor(() =>
+        platform.events.some((event) => event.type === "RUN_FINISHED"),
+      );
+      assert.deepEqual(
+        platform.events.find((event) => event.type === "RUN_STARTED").input
+          .messages,
+        [fresh],
+      );
+    },
+  },
+  {
+    id: "runner.paged-history-rejects-stale-or-unknown-format",
+    async run({ platform, request }) {
+      for (const [ignoreFormat, expectedStatus] of [
+        [false, 412],
+        [true, 502],
+      ]) {
+        const body = input();
+        platform.seedThread(body.threadId, "test-user", {
+          messages: [
+            {
+              id: "different-view",
+              role: "assistant",
+              content: "prior snapshot",
+            },
+          ],
+        });
+        platform.faults.ignoreHistoryFormat = ignoreFormat;
+        body.forwardedProps = {
+          __copilotkitRunHistory: {
+            version: 1,
+            fromMessageId: "no-longer-visible",
+          },
+        };
+        const result = await request("POST", "/agent/default/run", body);
+        assert.equal(result.status, expectedStatus);
+        assert.equal(platform.agentInputs.length, 0);
+        assert.equal(platform.locks.has(body.threadId), false);
+        const reads = platform.requests.filter((entry) =>
+          entry.path.endsWith(body.threadId + "/messages"),
+        );
+        assert.equal(reads.length, 1);
+        assert.deepEqual(reads[0].query, {
+          userId: "test-user",
+          format: "agui",
+        });
+      }
+    },
+  },
+  {
     id: "runner.client-tool-history-is-preserved",
     async run(context) {
       const body = input();
@@ -352,6 +468,7 @@ export const runnerCases = [
         toolCallId: "prior-call",
         content: "rendered",
       };
+      context.platform.faults.ignoreHistoryFormat = true;
       const fresh = body.messages[0];
       body.messages = [prior, result, fresh];
       context.platform.seedThread(body.threadId, "test-user", {
@@ -373,6 +490,11 @@ export const runnerCases = [
       );
 
       assert.deepEqual(context.platform.agentInputs[0].messages, body.messages);
+      const reads = context.platform.requests.filter((entry) =>
+        entry.path.endsWith(body.threadId + "/messages"),
+      );
+      assert.equal(reads.length, 1);
+      assert.deepEqual(reads[0].query, { userId: "test-user", fields: "id" });
       await context.platform.waitFor(() =>
         context.platform.events.some((event) => event.type === "RUN_FINISHED"),
       );

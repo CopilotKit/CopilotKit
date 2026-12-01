@@ -252,7 +252,14 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 			return
 		}
 	}
-	history, e := r.platform(req.Context(), "GET", "/api/threads/"+url.PathEscape(canonicalThread)+"/messages?userId="+url.QueryEscape(u.ID)+"&fields=id", nil, nil)
+	props := object(input["forwardedProps"])
+	marker := object(props["__copilotkitRunHistory"])
+	paged := marker["version"] == float64(1)
+	mode := "fields=id"
+	if paged {
+		mode = "format=agui"
+	}
+	history, e := r.platform(req.Context(), "GET", "/api/threads/"+url.PathEscape(canonicalThread)+"/messages?userId="+url.QueryEscape(u.ID)+"&"+mode, nil, nil)
 	if e != nil {
 		cleanup()
 		bad(w, 502, "Thread history lookup failed")
@@ -269,6 +276,38 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 		if !seen[str(object(m)["id"])] {
 			fresh = append(fresh, m)
 		}
+	}
+	if paged {
+		stored, ok := object(history)["messages"].([]any)
+		if !ok || object(history)["format"] != "agui" {
+			cleanup()
+			bad(w, 502, "Platform did not return negotiated AG-UI history")
+			return
+		}
+		supplied := map[string]bool{}
+		for _, m := range messages {
+			supplied[str(object(m)["id"])] = true
+		}
+		first := len(stored)
+		for index, m := range stored {
+			if str(object(m)["id"]) == str(marker["fromMessageId"]) {
+				first = index
+				break
+			}
+		}
+		if first == len(stored) && (len(stored) > 0 || marker["fromMessageId"] != nil) {
+			cleanup()
+			bad(w, 412, "Thread history changed. Reload the thread before sending.")
+			return
+		}
+		prefix := make([]any, 0, first+len(messages))
+		for _, m := range stored[:first] {
+			if object(m)["role"] != "activity" && !supplied[str(object(m)["id"])] {
+				prefix = append(prefix, m)
+			}
+		}
+		input["messages"] = append(prefix, messages...)
+		delete(props, "__copilotkitRunHistory")
 	}
 	input["threadId"], input["runId"] = canonicalThread, canonicalRun
 	publisherContext, cancelPublisher := context.WithCancel(r.ctx)
@@ -402,5 +441,5 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 			r.capture("oss.runtime.agent_execution_stream_ended", map[string]any{})
 		}
 	}()
-	reply(w, 200, map[string]any{"threadId": canonicalThread, "runId": canonicalRun, "joinToken": token, "realtime": r.realtime(canonicalThread)})
+	reply(w, 200, map[string]any{"threadId": canonicalThread, "runId": canonicalRun, "joinToken": token, "runHistoryVersion": 1, "realtime": r.realtime(canonicalThread)})
 }

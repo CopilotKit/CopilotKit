@@ -137,7 +137,9 @@ describe("intelligence run history lookup", () => {
       { id: "msg-existing", role: "user", content: "Original" },
       { id: "removed", role: "assistant", content: "Removed by user" },
     ];
-    const fixture = setup(() => Response.json({ messages: stored }));
+    const fixture = setup(() =>
+      Response.json({ format: "agui", messages: stored }),
+    );
     const input = {
       ...runInput(),
       forwardedProps: {

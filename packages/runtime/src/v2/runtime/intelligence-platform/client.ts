@@ -1,3 +1,4 @@
+import type { Message } from "@ag-ui/client";
 import {
   learningRunSchema,
   learningCandidateSchema,
@@ -2317,6 +2318,24 @@ export class CopilotKitIntelligence {
         ? { "X-Cpki-Channel-Delivery-Id": params.channelDeliveryId }
         : undefined,
     );
+  }
+
+  /** @internal Read the canonical model messages when the browser holds one page. */
+  async ɵgetThreadModelMessages(
+    threadId: string,
+    userId: string,
+  ): Promise<Message[]> {
+    const query = new URLSearchParams({ userId, format: "agui" });
+    const result = await this.#request<{
+      format?: string;
+      messages: Message[];
+    }>("GET", `/api/threads/${encodeURIComponent(threadId)}/messages?${query}`);
+    if (result.format !== "agui" || !Array.isArray(result.messages)) {
+      throw new Error(
+        "The platform did not return the negotiated AG-UI history",
+      );
+    }
+    return result.messages;
   }
 
   /**

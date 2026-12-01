@@ -395,3 +395,30 @@ pnpm nx run runtime-conformance:conformance --args='--filter a2ui.action-history
 ```
 
 This is local socket conformance with the existing platform fixture, not live-model or deployed-service validation. No production runtime behavior changed.
+
+## Model context after loading a page of archived runs
+
+Baseline: `3fcde98715`. Shared cases: `runner.paged-history-restores-model-context` and
+`runner.paged-history-rejects-stale-or-unknown-format`.
+
+The browser sends the visible part of the conversation and its first message ID.
+Each runtime fills the missing prefix from the user's scoped, ordered AG-UI messages.
+The prefix includes rich content and tool calls. The visible window keeps the user's
+edits and deletions. An unknown boundary returns 412. A platform that cannot
+acknowledge the AG-UI format returns 502. Neither error starts the model.
+
+Before the fix Python, Go, Ruby and .NET omitted the archived prefix. TypeScript
+failed to deliver the expected tool call from the display DTO to the model. The
+stale-boundary case initially received 200 instead of 412. The existing
+`runner.client-tool-history-is-preserved` case also checks that clients using
+the previous protocol make one ID-only history request.
+
+The following command runs the positive test against the TypeScript driver.
+Substitute the second case ID to test both failure responses.
+
+```sh
+node tools/runtime-conformance/run.mjs --filter runner.paged-history-restores-model-context -- node tools/runtime-conformance/typescript-driver.mjs
+```
+
+All 134 cases passed locally on TypeScript, Python, Go, .NET, Ruby Rack and
+Ruby Rails over HTTP and Phoenix with the platform fixture.

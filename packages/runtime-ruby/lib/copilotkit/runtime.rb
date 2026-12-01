@@ -218,7 +218,7 @@ module CopilotKit
     end
 
     def credentials(result)
-      result.slice('threadId', 'runId', 'joinToken').merge('realtime' => { 'clientUrl' => @client_url, 'topic' => "thread:#{result['threadId']}" })
+      result.slice('threadId', 'runId', 'joinToken').merge('runHistoryVersion' => 1, 'realtime' => { 'clientUrl' => @client_url, 'topic' => "thread:#{result['threadId']}" })
     end
 
     def connect(thread_id, user, agent_id)
@@ -352,11 +352,25 @@ module CopilotKit
         agent = UIAgent.new(agent: @agents.fetch(agent_id), a2ui: a2ui, mcp_servers: servers)
         runner = Runner.new(platform: @platform, url: @runner_url, auth_token: @api_key, lock: lock, agent: agent, input: canonical, messages: [], telemetry: @telemetry, on_error: @on_error, heartbeat_interval: @lock_heartbeat_interval, lock_ttl: @lock_ttl)
         runner.start_lease
-        history = @platform.request('GET', "/api/threads/#{escaped(lock['threadId'])}/messages?userId=#{escaped(user['id'])}&fields=id").fetch('messages')
-        prior_ids = history.map { |message| message['id'] }
-        fresh = input['messages'].reject { |message| prior_ids.include?(message['id']) }
-        # Stored messages are projection DTOs, not AG-UI model input. Use their
-        # IDs only to avoid persisting messages twice; preserve the client input.
+        props = canonical['forwardedProps']
+        marker = props['__copilotkitRunHistory'] if props.is_a?(Hash)
+        paged = marker.is_a?(Hash) && marker['version'] == 1
+        mode = paged ? 'format=agui' : 'fields=id'
+        reply = @platform.request('GET', "/api/threads/#{escaped(lock['threadId'])}/messages?userId=#{escaped(user['id'])}&#{mode}")
+        history = reply.fetch('messages')
+        prior_ids = history.to_h { |message| [message['id'], true] }
+        fresh = input['messages'].reject { |message| prior_ids.key?(message['id']) }
+        if paged
+          raise Error.new(502, 'Platform did not return negotiated AG-UI history') unless reply['format'] == 'agui'
+          supplied = input['messages'].to_h { |message| [message['id'], true] }
+          first = history.index { |message| message['id'] == marker['fromMessageId'] }
+          if first.nil? && (!history.empty? || !marker['fromMessageId'].nil?)
+            raise Error.new(412, 'Thread history changed. Reload the thread before sending.')
+          end
+          prefix = history.take(first || 0).reject { |message| message['role'] == 'activity' || supplied.key?(message['id']) }
+          canonical['messages'] = prefix + input['messages']
+          canonical['forwardedProps'] = props.reject { |key, _| key == '__copilotkitRunHistory' }
+        end
         runner.prepare_input(canonical, fresh)
         runner.join_gateway
         @mutex.synchronize do

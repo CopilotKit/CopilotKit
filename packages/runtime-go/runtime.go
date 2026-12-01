@@ -525,7 +525,7 @@ func (r *Runtime) connect(w http.ResponseWriter, req *http.Request, u User, id s
 		return
 	}
 	m := object(v)
-	response := map[string]any{"threadId": m["threadId"], "joinToken": m["joinToken"], "realtime": r.realtime(str(m["threadId"]))}
+	response := map[string]any{"threadId": m["threadId"], "joinToken": m["joinToken"], "runHistoryVersion": 1, "realtime": r.realtime(str(m["threadId"]))}
 	if runID, ok := m["runId"]; ok {
 		response["runId"] = runID
 	}

@@ -294,6 +294,7 @@ class IntelligenceRuntime:
                         **({"runId": data["runId"]} if "runId" in data else {}),
                         "joinToken": data["joinToken"],
                         "realtime": self._realtime(data["threadId"]),
+                        "runHistoryVersion": 1,
                     },
                     headers={"Cache-Control": "no-cache"},
                 )
@@ -493,15 +494,41 @@ class IntelligenceRuntime:
             self._credentials(lock, run=True)
             lease = self._start_lease(gateway)
             self._gateways[canonical_thread] = gateway
+            submitted = body.get("messages", [])
+            props = body.get("forwardedProps")
+            marker = props.get("__copilotkitRunHistory") if isinstance(props, dict) else None
+            paged = isinstance(marker, dict) and marker.get("version") == 1
             history = await self.platform.request(
                 "GET",
                 f"/api/threads/{segment(canonical_thread)}/messages",
-                query={"userId": user.id, "fields": "id"},
+                query={"userId": user.id, **({"format": "agui"} if paged else {"fields": "id"})},
             )
             if not isinstance(history, dict) or not isinstance(history.get("messages"), list):
                 raise PlatformError(502, "Invalid thread history")
             ids = {message["id"] for message in history["messages"]}
             input = {**body, "threadId": canonical_thread, "runId": canonical_run}
+            if isinstance(marker, dict) and isinstance(props, dict) and paged:
+                if history.get("format") != "agui":
+                    raise PlatformError(502, "Platform did not return negotiated AG-UI history")
+                stored = history["messages"]
+                supplied = {message["id"] for message in submitted}
+                start = next(
+                    (i for i, m in enumerate(stored) if m["id"] == marker.get("fromMessageId")),
+                    None,
+                )
+                if start is None and (stored or marker.get("fromMessageId") is not None):
+                    raise RuntimeErrorResponse(
+                        412, "Thread history changed. Reload the thread before sending."
+                    )
+                prefix = [
+                    m
+                    for m in stored[:start]
+                    if m["id"] not in supplied and m.get("role") != "activity"
+                ]
+                input["messages"] = [*prefix, *submitted]
+                input["forwardedProps"] = {
+                    k: v for k, v in props.items() if k != "__copilotkitRunHistory"
+                }
             new_messages = [
                 message for message in body.get("messages", []) if message["id"] not in ids
             ]
@@ -537,6 +564,7 @@ class IntelligenceRuntime:
                 "runId": canonical_run,
                 "joinToken": lock["joinToken"],
                 "realtime": self._realtime(canonical_thread),
+                "runHistoryVersion": 1,
             },
             headers={"Cache-Control": "no-cache"},
         )

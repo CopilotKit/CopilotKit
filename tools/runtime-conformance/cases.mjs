@@ -97,6 +97,7 @@ export const cases = [
       assert.deepEqual(owned.body, {
         threadId: "owned",
         joinToken: "connect-token-owned",
+        runHistoryVersion: 1,
         realtime: {
           clientUrl: `${platform.wsUrl}/client`,
           topic: "thread:owned",
@@ -334,6 +335,7 @@ export const cases = [
         threadId: input.threadId,
         runId: input.runId,
         joinToken: `run-token-${input.runId}`,
+        runHistoryVersion: 1,
         realtime: {
           clientUrl: `${platform.wsUrl}/client`,
           topic: `thread:${input.threadId}`,
