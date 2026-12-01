@@ -170,6 +170,10 @@ as some Anthropic or TanStack integrations do, use a phase-specific matcher
 such as `turnIndex`. `hasToolResult: true` gives the same answer for every
 phase after the first result. See the [testing guidance](./TESTING.md#sop-turning-a-cell-red--green).
 
+If the opening `toolName` fixture omits `hasToolResult: false` and both
+fixtures can match the resume request at equal priority, list the
+`toolCallId` follow-up first.
+
 **MIRROR the canonical (langgraph-python) fixtures — never re-record per-integration.** D6 fixtures must be authored by copying the canonical `aimock/d6/langgraph-python/<cell>.json` (and `langgraph-typescript/`) and re-keying `match.context` to the integration slug. Do NOT run `aimock --record` against an integration to capture its live traffic: the matcher keys mainly on `userMessage` + `context` and does not gate on the system prompt or tool schema, so a recording bakes in whatever (possibly buggy) request the integration sent and replays it green forever. Recording launders request-side bugs; mirroring forces every integration onto one shared contract. (See "What Was Green But Still Wrong" #7.)
 
 **Common fix classes when mirroring (from LGP/LGT/ms-agent-dotnet):** Use
