@@ -10,6 +10,10 @@ import httpx
 from .models import Json
 
 
+class AgentEventTooLarge(ValueError):
+    """A single AG-UI event exceeds the stream reader's byte limit."""
+
+
 class Agent(Protocol):
     """Implement run as an async iterator; cancellation must close upstream work."""
 
@@ -28,10 +32,16 @@ class HttpAgent:
     description: str = ""
     headers: dict[str, str] = field(default_factory=dict, repr=False)
     timeout: float = 120
-    max_event_bytes: int = 2 * 1024 * 1024
+    max_event_bytes: int | None = None
 
     async def run(self, input: Json) -> AsyncIterator[Json]:
         """Parse multiline SSE data and stop on cancellation or malformed events."""
+        async for event in self.stream(input, 2 * 1024 * 1024):
+            yield event
+
+    async def stream(self, input: Json, default_max_bytes: int) -> AsyncIterator[Json]:
+        """Use the transport budget unless the host set a per-agent limit."""
+        limit = self.max_event_bytes if self.max_event_bytes is not None else default_max_bytes
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             async with client.stream(
                 "POST",
@@ -44,8 +54,8 @@ class HttpAgent:
                 size = 0
                 async for line in response.aiter_lines():
                     size += len(line.encode("utf-8"))
-                    if size > self.max_event_bytes:
-                        raise ValueError("Agent event exceeds configured limit")
+                    if size > limit:
+                        raise AgentEventTooLarge("Agent event exceeds configured limit")
                     if line == "":
                         if data:
                             raw = "\n".join(data)
