@@ -131,8 +131,10 @@ internal sealed class HttpThreadClient(IntelligenceClient platform, string threa
         if (page["events"] is not JsonArray || page["lockFree"] is not JsonValue availability || !availability.TryGetValue<bool>(out _) ||
             !page.ContainsKey("nextCursor") || (page["nextCursor"] is not null && (page["nextCursor"] is not JsonValue cursor || !cursor.TryGetValue<string>(out _))))
             throw InvalidReply();
-        return new JsonObject(page.Where(field => field.Key is "events" or "lockFree" or "nextCursor" or "latestEventId" or "activeRunId" or "historyWindow" or "runHistory")
-            .Select(field => new KeyValuePair<string, JsonNode?>(field.Key, field.Value?.DeepClone())));
+        var unknown = page.Select(field => field.Key).Where(key => key is not
+            ("events" or "lockFree" or "nextCursor" or "latestEventId" or "activeRunId" or "historyWindow" or "runHistory")).ToArray();
+        foreach (var field in unknown) page.Remove(field);
+        return page;
     }
 
     internal static JsonObject Reference(string thread, string? run) => new()

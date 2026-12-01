@@ -20,6 +20,9 @@ internal static class HttpThreadTests
         await ExpectStatus(502, () => client.StartAsync("run", null, default));
         await ExpectStatus(502, () => client.ReplayAsync(null, default));
         await ExpectStatus(400, () => client.ReplayAsync(new JsonObject { ["endUserId"] = "other" }, default));
+        var capped = new HttpThreadClient(platform, "capped", "server-user", "agent");
+        await ExpectStatus(502, () => capped.StartAsync("run", null, default));
+        await ExpectStatus(502, () => capped.ReplayAsync(null, default));
 
         using (var writer = new AppendHandler())
         using (var transport = new HttpClient(writer))
@@ -63,6 +66,12 @@ internal static class HttpThreadTests
             if ((int)response.StatusCode != expected || upstream.Calls != count)
                 throw new Exception($"Unexpected HTTP transport request on {path}: {(int)response.StatusCode}");
         }
+        var pageInput = new { threadId = "large", threadTransport = "http", threadReplay = new { streamMode = "connect", limit = 1 } };
+        using var largePage = await browser.PostAsJsonAsync("/copilotkit/agent/agent/connect", pageInput);
+        var snapshot = await largePage.Content.ReadFromJsonAsync<JsonObject>();
+        if (largePage.StatusCode != HttpStatusCode.OK || snapshot?["events"]?[0]?["type"]?.GetValue<string>() != "STATE_SNAPSHOT" ||
+            snapshot["events"]![0]!["snapshot"]!["context"]!.GetValue<string>() != PlatformHandler.LargeText)
+            throw new Exception("The HTTP connect route must return the complete negotiated state snapshot above 16 MiB: " + (int)largePage.StatusCode);
         await app.StopAsync();
         Console.WriteLine("PASS HTTP Thread admission receipt, missing API, replay identity and browser negotiation");
     }
@@ -90,10 +99,31 @@ internal static class HttpThreadTests
 
     private sealed class PlatformHandler : HttpMessageHandler
     {
+        internal static readonly string LargeText = new('x', 17 * 1024 * 1024);
         internal int Calls { get; private set; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Calls++;
+            if (request.RequestUri!.AbsolutePath.EndsWith("/capped/agent-runs", StringComparison.Ordinal))
+            {
+                var receipt = new HttpResponseMessage(HttpStatusCode.Created) { Content = JsonContent.Create(new {
+                    padding = LargeText, run = new { threadId = "capped", runId = "run" }, runnerWrite = new {
+                        proof = "test", renewalSecret = "test", proofExpiresAt = DateTimeOffset.UtcNow, leaseExpiresAt = DateTimeOffset.UtcNow
+                    }
+                }) };
+                receipt.Headers.Add("X-CPKI-Run-Attempt", request.Headers.GetValues("X-CPKI-Run-Attempt"));
+                return Task.FromResult(receipt);
+            }
+            if (request.RequestUri.AbsolutePath.EndsWith("/capped/replay-pages", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) {
+                    Content = JsonContent.Create(new { code = "THREAD_NOT_FOUND", padding = LargeText })
+                });
+            if (request.RequestUri.AbsolutePath.EndsWith("/large/replay-pages", StringComparison.Ordinal))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new
+                {
+                    events = new[] { new { type = "STATE_SNAPSHOT", snapshot = new { context = LargeText } } },
+                    lockFree = true, nextCursor = (string?)null
+                }) });
             if (request.RequestUri!.AbsolutePath.EndsWith("/agent-runs", StringComparison.Ordinal))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created) { Content = JsonContent.Create(new
                 {

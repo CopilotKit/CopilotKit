@@ -334,8 +334,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             var props = canonical["forwardedProps"] as JsonObject;
             var marker = props?["__copilotkitRunHistory"] as JsonObject;
             var paged = marker?["version"] is JsonValue version && version.TryGetValue<int>(out var supportedVersion) && supportedVersion == 1;
-            var mode = paged ? "&format=agui" : "&fields=id";
-            var history = await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + mode, null, user, startup.Token);
+            var history = await ReadAgentHistoryAsync(thread, user, paged, startup.Token);
             if (history?["messages"] is not JsonArray historic) throw new RuntimeRequestException(502, "Invalid thread history response");
             if (paged && (history?["format"] is not JsonValue value || !value.TryGetValue<string>(out var format) || format != "agui"))
                 throw new RuntimeRequestException(502, "Platform did not return negotiated AG-UI history");
@@ -389,6 +388,13 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             await ReleaseRunAsync(thread, run, state, publisher);
             throw;
         }
+    }
+
+    private async Task<JsonNode?> ReadAgentHistoryAsync(string thread, RuntimeUser user, bool paged, CancellationToken ct)
+    {
+        if (!paged) return await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + "&fields=id", null, user, ct);
+        try { return await Intelligence.RequestModelHistoryAsync(thread, user.Id, ct); }
+        catch (IntelligenceException error) { throw new RuntimeRequestException(error.StatusCode, "Intelligence thread history lookup failed"); }
     }
 
     private static JsonArray RestoreHiddenReasoning(JsonArray stored, JsonArray submitted, JsonArray deleted)

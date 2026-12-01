@@ -19,6 +19,7 @@ internal static class RunnerTests
         await Task.WhenAll(StopAliasAsync(), StopAgentScopeAsync(), MalformedStopAsync(), InvalidMemoryPolicyAsync(), ProjectOnlyMemoryReadAsync(), MemoryCallbackFailureAsync());
         foreach (var mode in new[] { "error", "cancel-throws", "cancel-eof" }) await BeforeFirstYieldAsync(mode);
         await MalformedHistoryFormatAsync();
+        await LargeModelHistoryAsync();
         await LeaseFailureBeforeDispatchAsync();
         await Task.WhenAll(StartupLeaseAsync(), StartupDisposeAsync());
         await AbruptStreamAsync();
@@ -202,6 +203,21 @@ internal static class RunnerTests
         Check((int)response.StatusCode == 500 && fixture.Platform.MemoryCalls == 0 && !(await response.Content.ReadAsStringAsync()).Contains("PRIVATE_POLICY_ERROR", StringComparison.Ordinal), "memory callback failure returns safe500 before platform access");
     }
 
+    private static async Task LargeModelHistoryAsync()
+    {
+        var agent = new TestAgent(false);
+        await using var fixture = await Fixture.CreateAsync(agent, TimeSpan.FromSeconds(10));
+        var content = new string('y', 17 * 1024 * 1024);
+        fixture.Platform.History = $$"""{"format":"agui","messages":[{"id":"prior","role":"assistant","content":"{{content}}"}]}""";
+        var marker = new { __copilotkitRunHistory = new { version = 1, fromMessageId = (string?)null, prefixThroughMessageId = "prior" } };
+        using var response = await fixture.StartRequestAsync(forwardedProps: marker);
+        Check(response.IsSuccessStatusCode, "authorized large history starts a run");
+        await WaitAsync(() => fixture.Events.Any(e => e["type"]?.GetValue<string>() == "RUN_STARTED"));
+        Check(agent.Input?["messages"]?[0]?["content"]?.GetValue<string>() == content, "the model receives the complete 17 MiB stored prefix");
+        var started = fixture.Events.First(e => e["type"]!.GetValue<string>() == "RUN_STARTED");
+        Check(started["input"]?["messages"] is JsonArray { Count: 0 }, "the new RUN_STARTED omits previously persisted content");
+    }
+
     private static async Task MalformedHistoryFormatAsync()
     {
         var agent = new TestAgent(false);
@@ -355,8 +371,10 @@ internal static class RunnerTests
         public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Invocations;
+        public JsonObject? Input;
         public async IAsyncEnumerable<JsonObject> RunAsync(JsonObject input, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            Input = input;
             Interlocked.Increment(ref Invocations);
             using var registration = blockCancellationCallback ? cancellationToken.Register(() => Release.Task.GetAwaiter().GetResult()) : default;
             try
@@ -429,7 +447,7 @@ internal static class RunnerTests
         public RuntimeOptions Options { get; private set; } = null!;
         public JsonObject? MemoryGrant { get; set; } = new() { ["user"] = "read-write", ["project"] = "read-write" };
         public bool FailMemoryPolicy;
-        public static async Task<Fixture> CreateAsync(IRuntimeAgent agent)
+        public static async Task<Fixture> CreateAsync(IRuntimeAgent agent, TimeSpan? requestTimeout = null)
         {
             var fixture = new Fixture();
             var builder = WebApplication.CreateBuilder(); builder.Logging.ClearProviders(); builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -462,7 +480,7 @@ internal static class RunnerTests
             });
             await fixture.app.StartAsync();
             var address = fixture.app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            fixture.Options = new RuntimeOptions { ApiUrl = new Uri(address), RunnerUrl = new Uri(address + "/runner"), ClientUrl = new Uri(address), ApiKey = "test", Agents = new Dictionary<string, IRuntimeAgent> { ["default"] = agent }, IdentifyUser = (_, _) => ValueTask.FromResult<RuntimeUser?>(new RuntimeUser("user")), MemoryGrant = (_, _, _) => fixture.FailMemoryPolicy ? throw new InvalidOperationException("PRIVATE_POLICY_ERROR") : ValueTask.FromResult(fixture.MemoryGrant), OnError = error => { if (error.Code == "RUN_SHUTDOWN_TIMEOUT") fixture.ShutdownTimedOut.TrySetResult(); }, TelemetryDisabled = true, RequestTimeout = TimeSpan.FromMilliseconds(300), LockHeartbeatInterval = TimeSpan.FromMilliseconds(30) };
+            fixture.Options = new RuntimeOptions { ApiUrl = new Uri(address), RunnerUrl = new Uri(address + "/runner"), ClientUrl = new Uri(address), ApiKey = "test", Agents = new Dictionary<string, IRuntimeAgent> { ["default"] = agent }, IdentifyUser = (_, _) => ValueTask.FromResult<RuntimeUser?>(new RuntimeUser("user")), MemoryGrant = (_, _, _) => fixture.FailMemoryPolicy ? throw new InvalidOperationException("PRIVATE_POLICY_ERROR") : ValueTask.FromResult(fixture.MemoryGrant), OnError = error => { if (error.Code == "RUN_SHUTDOWN_TIMEOUT") fixture.ShutdownTimedOut.TrySetResult(); }, TelemetryDisabled = true, RequestTimeout = requestTimeout ?? TimeSpan.FromMilliseconds(300), LockHeartbeatInterval = TimeSpan.FromMilliseconds(30) };
             fixture.platformHttp = new HttpClient(fixture.Platform); fixture.runtime = new IntelligenceRuntime(fixture.Options, fixture.platformHttp);
             var hostBuilder = WebApplication.CreateBuilder(); hostBuilder.Logging.ClearProviders(); hostBuilder.WebHost.UseUrls("http://127.0.0.1:0");
             fixture.host = hostBuilder.Build(); fixture.runtime.Map(fixture.host); await fixture.host.StartAsync();

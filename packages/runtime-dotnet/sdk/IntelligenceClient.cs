@@ -87,7 +87,12 @@ public sealed partial class IntelligenceClient : IDisposable
     internal async Task<JsonNode?> RequestHttpThreadAsync(HttpMethod method, string path, JsonNode? body,
         CancellationToken cancellationToken, Dictionary<string, string>? headers, Action<HttpResponseMessage>? receiptHeaders)
         => (await RequestResultAsync(method, path, body, cancellationToken, headers,
-            receiptHeaders: receiptHeaders, httpThreads: true)).Body;
+            receiptHeaders: receiptHeaders, httpThreads: true,
+            streamHistory: method == HttpMethod.Post && path.EndsWith("/replay-pages", StringComparison.Ordinal))).Body;
+
+    internal async Task<JsonNode?> RequestModelHistoryAsync(string thread, string user, CancellationToken ct)
+        => (await RequestResultAsync(HttpMethod.Get, "/api/threads/" + Segment(thread) + "/messages?userId=" + Uri.EscapeDataString(user) + "&format=agui",
+            cancellationToken: ct, headers: new() { ["x-cpki-user-id"] = user }, streamHistory: true)).Body;
 
     private async Task<ThreadSummary> RequestThreadAsync(HttpMethod method, string path, JsonNode? body = null,
         CancellationToken cancellationToken = default)
@@ -98,7 +103,7 @@ public sealed partial class IntelligenceClient : IDisposable
 
     private async Task<(JsonNode? Body, ThreadSummary? Thread)> RequestResultAsync(HttpMethod method, string path, JsonNode? body = null,
         CancellationToken cancellationToken = default, Dictionary<string, string>? headers = null,
-        bool inspectorMetadata = false, Action<HttpResponseMessage>? receiptHeaders = null, bool httpThreads = false)
+        bool inspectorMetadata = false, Action<HttpResponseMessage>? receiptHeaders = null, bool httpThreads = false, bool streamHistory = false)
     {
         EnsureActive();
         using var request = new HttpRequestMessage(method, options.ApiUrl.ToString().TrimEnd('/') + path);
@@ -122,6 +127,12 @@ public sealed partial class IntelligenceClient : IDisposable
                 {
                     RetryAfter = httpThreads && (status == 429 || status >= 500) ? retryAfter : null
                 };
+            // One authorized historical snapshot or model prefix can exceed the ordinary response limit.
+            if (streamHistory && response.IsSuccessStatusCode)
+            {
+                await using var history = await response.Content.ReadAsStreamAsync(timeout.Token);
+                return (await JsonNode.ParseAsync(history, cancellationToken: timeout.Token), null);
+            }
             var maxResponseBytes = readThreadProblem ? 8192 : 16 * 1024 * 1024;
             if (response.Content.Headers.ContentLength > maxResponseBytes)
                 throw new IntelligenceException(502, "Intelligence response exceeds 16 MiB");
