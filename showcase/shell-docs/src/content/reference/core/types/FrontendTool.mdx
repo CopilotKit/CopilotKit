@@ -81,7 +81,7 @@ type FrontendToolHandlerContext = {
 </PropertyReference>
 
 <PropertyReference name="agentId" type="string">
-  Optional agent ID to constrain this tool to a specific agent. If specified, the tool is only available to that agent. It does not limit [WebMCP](/webmcp): browser agents can still call the tool. Set `webmcp: false` to keep it private.
+  Optional agent ID to constrain this tool to a specific agent. If specified, the tool is only available to that agent. It does not limit [WebMCP](/webmcp): when the tool is exposed there, any browser agent on the page can call it.
 </PropertyReference>
 
 <PropertyReference name="available" type="boolean" default="true">
