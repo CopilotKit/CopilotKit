@@ -1,6 +1,9 @@
 {
   "implicitDependencies": ["@copilotkit/a11y-test-kit"],
   "targets": {
+    "test:browser": {
+      "dependsOn": ["build"]
+    },
     "test": {
       "inputs": [
         "default",

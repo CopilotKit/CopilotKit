@@ -15,6 +15,7 @@ import {
   useVirtualizer,
 } from "@tanstack/react-virtual";
 import type { Range, VirtualItem, Virtualizer } from "@tanstack/react-virtual";
+import { RunHistoryContext } from "./run-history";
 import { ScrollElementContext } from "./scroll-element-context";
 import { ScrollPinnedContext } from "./scroll-pinned-context";
 import type { WithSlots } from "../../lib/slots";
@@ -1075,6 +1076,7 @@ export function CopilotChatMessageView({
   // as state (not a ref) so this component re-renders reactively when the
   // container first mounts. clientHeight === 0 means no real layout (jsdom) —
   // skip virtualization so tests run the flat path.
+  const pagedHistory = useContext(RunHistoryContext) !== null;
   const scrollElementFromCtx = useContext(ScrollElementContext);
   const scrollElement =
     scrollElementFromCtx && scrollElementFromCtx.clientHeight > 0
@@ -1102,7 +1104,7 @@ export function CopilotChatMessageView({
   const shouldVirtualize =
     !!scrollElement &&
     !children &&
-    renderedMessages.length > VIRTUALIZE_THRESHOLD;
+    (pagedHistory || renderedMessages.length > VIRTUALIZE_THRESHOLD);
 
   // Warn once in dev when the `children` render prop is the only thing keeping
   // a long thread off the virtual path. Nothing else signals it: the chat just
@@ -1248,10 +1250,13 @@ export function CopilotChatMessageView({
   // layout effects — resetting there would discard the new thread's first
   // measurements instead of the old thread's. Read from the untransformed
   // list: a transform that hides or reorders the head is not a thread change.
+  // An older page changes the first message while the thread stays the same.
   const firstMessageId = deduplicatedMessages[0]?.id;
-  const measuredThreadRef = React.useRef(firstMessageId);
-  if (measuredThreadRef.current !== firstMessageId) {
-    measuredThreadRef.current = firstMessageId;
+  const scrollThreadKey =
+    firstMessageId && pagedHistory ? threadId : firstMessageId;
+  const measuredThreadRef = React.useRef(scrollThreadKey);
+  if (measuredThreadRef.current !== scrollThreadKey) {
+    measuredThreadRef.current = scrollThreadKey;
     resizeAnchorRef.current = null;
     heldOffsetRef.current = 0;
     measuredRef.current = { total: 0, sizes: new Map(), estimates: new Map() };
@@ -1593,6 +1598,7 @@ export function CopilotChatMessageView({
     scrollToFn: scrollToListOffset,
     estimateSize: estimateRowSize,
     getItemKey: getRowKey,
+    anchorTo: pagedHistory ? "end" : "start",
     overscan: 5,
     rangeExtractor,
     measureElement: measureRowElement,
@@ -1723,20 +1729,18 @@ export function CopilotChatMessageView({
   // on the virtualizer's total-size div — same as the flat path. Adding
   // renderedMessages.length here would forcibly yank the user to the bottom
   // on every streaming chunk even if they've scrolled up to read history.
-  const lastEndAlignedFirstMessageRef = React.useRef<string | undefined>(
-    undefined,
-  );
+  const lastEndAlignedThreadRef = React.useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!shouldVirtualize || !rows.length) return;
     // Resizing a hidden host can temporarily disable virtualization. Do not
     // align again when the same message list becomes measurable once more.
-    if (lastEndAlignedFirstMessageRef.current === firstMessageId) return;
-    lastEndAlignedFirstMessageRef.current = firstMessageId;
+    if (lastEndAlignedThreadRef.current === scrollThreadKey) return;
+    lastEndAlignedThreadRef.current = scrollThreadKey;
     virtualizer.scrollToIndex(rows.length - 1, {
       align: "end",
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shouldVirtualize, firstMessageId]);
+  }, [shouldVirtualize, scrollThreadKey]);
 
   // Map each Intelligence-using turn's anchor message → stable turn id. One
   // indicator is emitted per turn (keyed by the turn id) at its anchor, so it
@@ -2012,7 +2016,7 @@ export function CopilotChatMessageView({
       element.removeEventListener("touchstart", interrupt);
       element.removeEventListener("keydown", interrupt);
     };
-  }, [scrollElementFromCtx, virtualizer, firstMessageId]);
+  }, [scrollElementFromCtx, virtualizer, scrollThreadKey]);
 
   // Build the flat element list only when we're not virtualizing (avoids
   // creating 500 React elements that we'd immediately discard).

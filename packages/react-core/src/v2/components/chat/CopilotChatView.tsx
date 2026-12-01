@@ -36,6 +36,7 @@ import {
   CopilotChatDefaultLabels,
 } from "../../providers/CopilotChatConfigurationProvider";
 import { useKeyboardHeight } from "../../hooks/use-keyboard-height";
+import { EarlierMessages, RestorePageAnchor } from "./run-history";
 import { ScrollPinnedContext } from "./scroll-pinned-context";
 import { normalizeAutoScroll } from "./normalize-auto-scroll";
 import type { AutoScrollMode } from "./normalize-auto-scroll";
@@ -348,7 +349,9 @@ export function CopilotChatView({
       >
         <div className="cpk:max-w-3xl cpk:mx-auto">
           {BoundConnectingIndicator}
+          <EarlierMessages key={scrollThreadId} />
           {BoundMessageView}
+          <RestorePageAnchor key={`anchor-${scrollThreadId}`} />
           {hasSuggestions ? (
             <div className="cpk:pl-0 cpk:pr-4 cpk:@3xl:px-0 cpk:mt-4">
               {BoundSuggestionView}

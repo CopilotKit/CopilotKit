@@ -20,6 +20,7 @@ import type { Suggestion } from "@copilotkit/core";
 import {
   CopilotKitCoreErrorCode,
   CopilotKitCoreRuntimeConnectionStatus,
+  getIntelligenceRunHistory,
   isRunCompletionAware,
   ɵcreateThreadStore,
   ɵisHttpAgent,
@@ -31,6 +32,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   useCopilotKit,
@@ -45,6 +47,7 @@ import {
   transcribeAudio,
   TranscriptionError,
 } from "../../lib/transcription-client";
+import { RunHistoryContext } from "./run-history";
 import { LastUserMessageContext } from "./last-user-message-context";
 import type { LastUserMessageState } from "./last-user-message-context";
 import { useInspectorThreadOverride } from "../../providers/use-inspector-thread-override";
@@ -54,6 +57,9 @@ import {
   CopilotKitInspectorContextProvider,
   useCopilotKitInspector,
 } from "../CopilotKitInspectorContext";
+
+const subscribeToNoHistory = () => () => {};
+const noRunHistory = () => null;
 
 export type CopilotChatProps = Omit<
   CopilotChatViewProps,
@@ -1271,6 +1277,20 @@ export function CopilotChat({
     ? "processing"
     : transcribeMode;
 
+  const history = getIntelligenceRunHistory(agent);
+  const snapshot = useSyncExternalStore(
+    history?.subscribe ?? subscribeToNoHistory,
+    history?.getSnapshot ?? noRunHistory,
+    noRunHistory,
+  );
+  const runHistory = useMemo(
+    () =>
+      history && snapshot?.negotiated && agent.threadId === resolvedThreadId
+        ? { history, snapshot }
+        : null,
+    [history, snapshot, agent.threadId, resolvedThreadId],
+  );
+
   // Memoize messages array — only create a new reference when content changes.
   // We build a lightweight fingerprint instead of JSON.stringify to avoid
   // serializing large base64 attachment data on every render. The key captures:
@@ -1303,19 +1323,30 @@ export function CopilotChat({
       return `${m.id}:${m.role}:${contentKey}:${toolCallsKey}`;
     })
     .join(",");
-  const messages = useMemo(
+  const currentMessages = useMemo(
     () => [...agent.messages],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [messagesMemoKey],
   );
 
+  const earlierMessages = runHistory?.snapshot.olderMessages;
+  const messages = useMemo(() => {
+    if (!earlierMessages?.length) return currentMessages;
+    // The active run may update a message also present in an earlier snapshot.
+    const currentIds = new Set(currentMessages.map(({ id }) => id));
+    return [
+      ...earlierMessages.filter(({ id }) => !currentIds.has(id)),
+      ...currentMessages,
+    ];
+  }, [currentMessages, earlierMessages]);
+
   // Compute the ID of the last user message for scroll-pinning logic.
   const lastUserMessageId = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === "user") return messages[i].id;
+    for (let i = currentMessages.length - 1; i >= 0; i--) {
+      if (currentMessages[i].role === "user") return currentMessages[i].id;
     }
     return null;
-  }, [messages]);
+  }, [currentMessages]);
 
   // Track a nonce that increments each time a new user message ID appears.
   // Using useState ensures the context value propagates correctly on the
@@ -1420,7 +1451,9 @@ export function CopilotChat({
         <LastUserMessageContext.Provider value={lastUserMessageState}>
           <CopilotKitInspectorContextProvider value={inspectorContextValue}>
             <GenerativeUIChatSlotContext.Provider value={generativeUISurface}>
-              {RenderedChatView}
+              <RunHistoryContext.Provider value={runHistory}>
+                {RenderedChatView}
+              </RunHistoryContext.Provider>
             </GenerativeUIChatSlotContext.Provider>
           </CopilotKitInspectorContextProvider>
         </LastUserMessageContext.Provider>
