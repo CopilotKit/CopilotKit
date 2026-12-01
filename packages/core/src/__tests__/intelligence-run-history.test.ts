@@ -454,6 +454,91 @@ describe("Intelligence run history", () => {
       prefixThroughMessageId: "previous-answer",
     });
   });
+  it("removes previously paged rows after a live authoritative message snapshot", async () => {
+    const { agent } = setup();
+    const connect = agent.connectAgent();
+    const live = await joinedChannel(0);
+    live.serverPush("ag_ui_event", {
+      ...snapshot("live-message"),
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    live.serverPush("replay_complete", history("r2", "r3"));
+    await vi.waitFor(() =>
+      expect(agent.intelligenceRunHistory.getSnapshot().negotiated).toBe(true),
+    );
+    const loading = agent.intelligenceRunHistory.loadOlder();
+    const previous = await joinedChannel(1);
+    previous.serverPush("ag_ui_event", snapshot("removed"));
+    previous.serverPush("replay_complete", history("r0", "r1"));
+    await loading;
+    expect(
+      agent.intelligenceRunHistory.getSnapshot().olderMessages,
+    ).toHaveLength(1);
+    live.serverPush("ag_ui_event", snapshot("replacement"));
+    live.serverPush("stream_idle", {});
+    await connect;
+    expect(agent.messages.map((m) => m.id)).toEqual(["replacement"]);
+    expect(agent.intelligenceRunHistory.getSnapshot()).toMatchObject({
+      hasOlder: false,
+      olderMessages: [],
+    });
+  });
+  it.each(["runtime", "gateway"])(
+    "rebuilds the full legacy view in the same connection when the %s rolls back",
+    async (component) => {
+      const { agent, fetch } = setup();
+      const first = agent.connectAgent();
+      const cold = await joinedChannel(0);
+      cold.serverPush("ag_ui_event", {
+        ...snapshot("archived"),
+        metadata: { cpki_run_history_page: "replace" },
+      });
+      cold.serverPush("ag_ui_event", {
+        type: "STATE_SNAPSHOT",
+        snapshot: { obsolete: true },
+      });
+      cold.serverPush("replay_complete", {
+        ...history("earlier", "latest"),
+        latestEventId: "legacy-cursor",
+      });
+      cold.serverPush("stream_idle", {});
+      await first;
+      if (component === "runtime") {
+        fetch.mockResolvedValueOnce(
+          Response.json({ ...credentials, runHistoryVersion: undefined }),
+        );
+      }
+      const rollback = agent.connectAgent();
+      const full = await joinedChannel(1);
+      expect(full.params.last_seen_event_id).toBeNull();
+      expect(
+        JSON.parse(String(fetch.mock.calls[1]![1].body)).lastSeenEventId,
+      ).toBeNull();
+      expect(full.params.run_history).toEqual(
+        component === "runtime" ? undefined : { version: 1, after: "latest" },
+      );
+      full.serverPush("ag_ui_event", {
+        type: "RUN_STARTED",
+        threadId: "t",
+        runId: "earliest",
+        input: {
+          messages: [{ id: "legacy-first", role: "user", content: "restored" }],
+        },
+      });
+      full.serverPush("replay_complete", { latestEventId: "legacy-baseline" });
+      full.serverPush("stream_idle", {});
+      await rollback;
+      expect(agent.intelligenceRunHistory.getSnapshot().negotiated).toBe(false);
+      expect(agent.messages.map((m) => m.id)).toEqual(["legacy-first"]);
+      expect(agent.state).toEqual({});
+      expect(fetch).toHaveBeenCalledTimes(2);
+      fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+      await expect(agent.runAgent()).rejects.toThrow("locked");
+      expect(
+        JSON.parse(String(fetch.mock.calls[2]![1].body)).forwardedProps,
+      ).not.toHaveProperty("__copilotkitRunHistory");
+    },
+  );
   it("keeps the old gateway connection to one request, without exposing a page action", async () => {
     const { agent, fetch } = setup();
     const done = agent.connectAgent();

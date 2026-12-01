@@ -206,6 +206,24 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     };
   }
 
+  /** A raw AG-UI snapshot replaces the whole canonical message list, including hidden pages. */
+  authoritativeMessages(threadId: string, emptyView: boolean) {
+    if (!this.hasView(threadId)) return;
+    this.work?.controller.abort();
+    this.work = undefined;
+    this.older = null;
+    this.fromMessageId = null;
+    this.prefixThroughMessageId = undefined;
+    this.truncatedInput = false;
+    this.knownEmptyView = emptyView;
+    this.publish({
+      negotiated: true,
+      hasOlder: false,
+      loadingOlder: false,
+      olderMessages: [],
+    });
+  }
+
   delivered(threadId: string, watermark: RunWatermark) {
     if (this.threadId === threadId && this.snapshot.negotiated)
       this.watermark = watermark;

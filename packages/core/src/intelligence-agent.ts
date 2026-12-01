@@ -5,6 +5,7 @@ import type {
   RunAgentResult,
   AgentSubscriber,
   BaseEvent,
+  MessagesSnapshotEvent,
 } from "@ag-ui/client";
 import { AbstractAgent, EventType, structuredClone_ } from "@ag-ui/client";
 
@@ -613,7 +614,11 @@ export class IntelligenceAgent extends AbstractAgent {
       this.clearReconnectCursor(input.threadId);
     }
     this.history.select(input.threadId);
-    const replayCursor = this.getReconnectCursor(input);
+    // A server that stops negotiating must send the full legacy baseline.
+    // New gateways select the incremental window using run_history itself.
+    const replayCursor = this.history.hasView(input.threadId)
+      ? null
+      : this.getReconnectCursor(input);
 
     return defer(() =>
       this.requestJoinCredentials$("connect", input, replayCursor),
@@ -1283,6 +1288,15 @@ export class IntelligenceAgent extends AbstractAgent {
       // Hand on the held history before the phase changes (these events are
       // history, and a RUN_ERROR among them must not count as live) and before
       // the control frame's cursor is saved, which covers them.
+      const rollbackToFullHistory = () => {
+        if (
+          options.streamMode === "connect" &&
+          this.history.hasView(input.threadId)
+        ) {
+          this.clearReconnectCursor(input.threadId);
+          options.lifecycle?.onFullHistory?.();
+        }
+      };
       const replayComplete$ = this.observeControlEvent$(
         input.threadId,
         channel$,
@@ -1295,6 +1309,8 @@ export class IntelligenceAgent extends AbstractAgent {
             readRunHistoryPage(payload)
           ) {
             options.lifecycle?.onRunHistory?.(this.history.projection);
+          } else {
+            rollbackToFullHistory();
           }
           replayHold.release();
         },
@@ -1343,7 +1359,12 @@ export class IntelligenceAgent extends AbstractAgent {
         STREAM_IDLE_EVENT,
         controlCursor,
         sessionCursor,
-        () => replayHold.release(),
+        () => {
+          // An early idle may precede replay_complete. Keep a cached view's
+          // frames held until the server declares whether it honored the page.
+          if (replayFinished || !this.history.hasView(input.threadId))
+            replayHold.release();
+        },
       ).pipe(share());
       const replayRestart$ = merge(
         this.observeControlEvent$(
@@ -1393,6 +1414,10 @@ export class IntelligenceAgent extends AbstractAgent {
                     ),
                     delay(CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS),
                     tap(() => {
+                      if (!replayFinished) {
+                        rollbackToFullHistory();
+                        replayHold.release();
+                      }
                       this.debugLogger?.lifecycle(
                         "INTELLIGENCE",
                         "Completing connection on stream_idle fallback without replay_complete.",
@@ -1498,6 +1523,17 @@ export class IntelligenceAgent extends AbstractAgent {
           return false;
         }),
         tap((payload) => {
+          if (
+            payload.type === EventType.MESSAGES_SNAPSHOT &&
+            !payload.metadata?.cpki_run_history_page &&
+            this.history.hasView(threadId) &&
+            Array.isArray((payload as MessagesSnapshotEvent).messages)
+          ) {
+            this.history.authoritativeMessages(
+              threadId,
+              (payload as MessagesSnapshotEvent).messages.length === 0,
+            );
+          }
           if (this.updateLastSeenEventId(threadId, payload)) {
             sessionCursor.latest = this.readEventId(payload);
           }
@@ -1632,7 +1668,13 @@ export class IntelligenceAgent extends AbstractAgent {
       replayCursor === undefined
         ? this.getReconnectCursor(input)
         : replayCursor;
-    const params = { stream_mode: "connect", last_seen_event_id: cursor };
+    const params = {
+      stream_mode: "connect",
+      last_seen_event_id:
+        !followsActiveRun && this.history.hasView(input.threadId)
+          ? null
+          : cursor,
+    };
     if (runHistoryVersion !== 1) return params;
     const history = this.history.request();
     const position = this.sharedState.lastSeenEventSeqs?.get(input.threadId);

@@ -22,6 +22,8 @@ import { catchError, finalize, takeUntil, tap } from "rxjs/operators";
 export interface ConnectionReplayLifecycle {
   /** Install the reducer for a negotiated Intelligence projection on this connection. */
   onRunHistory?: (subscriber: AgentSubscriber) => void;
+  /** Begin a full legacy restore after a running client loses its negotiated page protocol. */
+  onFullHistory?: () => void;
   onReplayStarted?: () => void;
   onReplayFinished?: () => void;
 }
@@ -172,6 +174,20 @@ export async function ɵconnectWithoutEventVerification(
     // Only an explicitly live error changes busy state. Connection lifetime
     // remains owned by the transport (Intelligence idle or HTTP EOF).
     const lifecycle: ConnectionReplayLifecycle = {
+      onFullHistory: () => {
+        agent.setMessages([]);
+        agent.setState({});
+        agent.pendingInterrupts = [];
+        // apply() captured the prior data before opening the websocket. Reset its
+        // internal reducer on the first delivered frame of the full replay too.
+        const reset: AgentSubscriber = {
+          onEvent: () => {
+            delete reset.onEvent;
+            return { messages: [], state: {} };
+          },
+        };
+        subscribers.unshift(reset);
+      },
       onRunHistory: (projection) => {
         if (!subscribers.includes(projection)) subscribers.push(projection);
       },
