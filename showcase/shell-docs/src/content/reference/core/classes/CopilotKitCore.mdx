@@ -51,8 +51,8 @@ new CopilotKitCore(config: CopilotKitCoreConfig)
     Frontend tools available to the core. See [FrontendTool](/reference/core/types/FrontendTool).
   </PropertyReference>
 
-  <PropertyReference name="defaultWebMCPTools" type="boolean" default="true">
-    Exposes tools that have a `handler` and a `description` to browser agents through [WebMCP](/webmcp). A tool's own `webmcp` value always wins. See [CopilotKitCoreConfig](/reference/core/types/CopilotKitCoreConfig).
+  <PropertyReference name="defaultWebMCPTools" type="boolean" default="false">
+    When `true`, exposes all tools that have a `handler` and a `description` to browser agents through [WebMCP](/webmcp). A tool's own `webmcp` value always wins. See [CopilotKitCoreConfig](/reference/core/types/CopilotKitCoreConfig).
   </PropertyReference>
 
   <PropertyReference name="deferWebMCP" type="boolean" default="false">

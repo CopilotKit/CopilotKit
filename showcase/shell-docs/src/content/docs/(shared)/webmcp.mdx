@@ -1,7 +1,7 @@
 ---
 title: WebMCP
 icon: "lucide/Globe2"
-description: Every frontend tool you define is also a WebMCP tool, so any compatible browser agent on your site can call it.
+description: Expose your frontend tools to any compatible browser agent on your site, one tool at a time or all of them with one setting.
 ---
 
 
@@ -9,7 +9,7 @@ description: Every frontend tool you define is also a WebMCP tool, so any compat
 
 Browser agents that visit your site have to guess which buttons to click. WebMCP lets your site tell them what they can do. The agent discovers a named tool with a description, a typed input schema, and a JavaScript handler.
 
-With CopilotKit, every [frontend tool](/frontend-tools) you define is also a WebMCP tool by default. Your own agent can call it. Any compatible browser agent that visits your site can call it too.
+With CopilotKit, a [frontend tool](/frontend-tools) you define can also be a WebMCP tool. Your own agent can call it. Any compatible browser agent that visits your site can call it too.
 
 CopilotKit publishes the tool to [`document.modelContext`](https://webmachinelearning.github.io/webmcp/). The same handler runs for your agent and for browser agents. You write the tool once.
 
@@ -28,16 +28,25 @@ Use this pre-built prompt to add WebMCP to your project. Your coding agent will 
 
 <WebMCPSetupPrompt />
 
-## What is exposed by default
+## Choose what to expose
 
-CopilotKit registers a frontend tool with WebMCP when all of these are true:
+WebMCP is off until you turn it on. You have two choices:
+
+- **One tool at a time:** add `webmcp: true` to each tool. See [Expose one tool](#expose-one-tool).
+- **Every tool:** set `defaultWebMCPTools` on the provider. Every tool you define is then available to all agents that visit your site, not only to your own agent. See [Expose every tool](#expose-every-tool).
+
+A tool's own `webmcp` value always wins over `defaultWebMCPTools`.
+
+### What `defaultWebMCPTools` exposes
+
+When `defaultWebMCPTools` is on, CopilotKit registers a frontend tool with WebMCP when all of these are true:
 
 - The tool has a `handler`.
 - The tool has a non-empty `description`. WebMCP rejects tools without one.
 - The tool is available. A tool with `available: false` is removed from WebMCP until it is available again.
 - The tool does not set `webmcp: false`.
 
-These tools are never exposed by default:
+These tools are not included:
 
 - **Human-in-the-loop tools.** Their handler waits for a response from UI in your chat, and a browser agent never sees that UI.
 - **Render-only tools.** A tool with no `handler` has nothing for a browser agent to run.
@@ -53,7 +62,7 @@ Choose the smallest path that fits your app:
 
 | What your app has today | What to do |
 | --- | --- |
-| A CopilotKit frontend tool for the action | Nothing. The tool is already a WebMCP tool. Add annotations if they help. |
+| A CopilotKit frontend tool for the action | Add `webmcp: true` to it, or turn on `defaultWebMCPTools`. |
 | CopilotKit, but no frontend tool for the action | Wrap the smallest suitable browser-side action in a frontend tool. |
 | A backend agent | Keep it. The tool stays available to that agent, but WebMCP calls do not pass through it. |
 | No backend agent | Use `CopilotKitCore` directly in browser code, or add the appropriate frontend integration. Do not create an agent only for WebMCP. |
@@ -62,16 +71,16 @@ React Native does not expose `document.modelContext`, so WebMCP registration is 
 
 ## How CopilotKit connects WebMCP
 
-1. Your app registers a CopilotKit frontend tool.
+1. Your app registers a CopilotKit frontend tool that sets `webmcp`, or `defaultWebMCPTools` is on.
 2. CopilotKit mirrors the tool's name, description, JSON Schema, annotations, and handler onto `document.modelContext`.
 3. A compatible browser agent discovers the tool and calls the same JavaScript handler while the page is open.
 4. CopilotKit unregisters the WebMCP tool when the frontend tool is removed or becomes unavailable, and unregisters all tools when the provider unmounts.
 
 The WebMCP call stays in the browser unless your handler calls an API. CopilotKit does not route that call through a Runtime or backend agent.
 
-## Add annotations
+## Expose one tool
 
-Annotations tell browser agents how to treat a tool. For example, `readOnlyHint: true` says that the tool does not change anything. Set them in the `webmcp` option of the tool.
+Add `webmcp: true` to the frontend tool. To tell browser agents how to treat the tool, pass annotations instead. For example, `readOnlyHint: true` says that the tool does not change anything.
 
 <FrontendOnly frontend="react">
 
@@ -219,18 +228,55 @@ export const copilotkit = new CopilotKitCore({
 
 This path does not configure a Runtime or an agent. It only registers browser-side tools through the core. Call `copilotkit.stopWebMCP()` to unregister all of them, and `copilotkit.startWebMCP()` to register them again.
 
-## Keep tools private
+## Expose every tool
 
-Some tools must stay with your own agent. For example, a tool that deletes data can rely on your chat to ask the user first. A browser agent calls the handler directly and skips that step.
+Set `defaultWebMCPTools` on the provider. Every tool that has a handler and a description becomes a WebMCP tool. See [What `defaultWebMCPTools` exposes](#what-defaultwebmcptools-exposes).
 
-You have two controls:
+Before you turn it on, make sure that every handler checks its own authorization. Any browser agent on the page can then call every exposed tool.
 
-- **One tool:** set `webmcp: false` on the tool.
-- **All tools:** set `defaultWebMCPTools` to `false` on the provider. Then only tools with `webmcp: true` or `webmcp: { annotations }` are exposed.
+<FrontendOnly frontend="react">
 
-A tool's own `webmcp` value always wins over `defaultWebMCPTools`.
+```tsx title="layout.tsx"
+<CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools>
+  {children}
+</CopilotKitProvider>
+```
+
+</FrontendOnly>
+
+<FrontendOnly frontend="vue">
+
+```vue title="App.vue"
+<CopilotKitProvider runtime-url="/api/copilotkit" :defaultWebMCPTools="true">
+  <RouterView />
+</CopilotKitProvider>
+```
+
+</FrontendOnly>
+
+<FrontendOnly frontend="angular">
+
+```ts title="src/app/app.config.ts"
+import { ApplicationConfig } from "@angular/core";
+import { provideCopilotKit } from "@copilotkit/angular";
+
+export const appConfig: ApplicationConfig = {
+  providers: [
+    provideCopilotKit({
+      runtimeUrl: "/api/copilotkit",
+      defaultWebMCPTools: true,
+    }),
+  ],
+};
+```
+
+</FrontendOnly>
+
+For direct core usage, pass `defaultWebMCPTools: true` to `new CopilotKitCore()`. To change it later, call `copilotkit.setDefaultWebMCPTools(false)` or `copilotkit.setDefaultWebMCPTools(true)`.
 
 ### Keep one tool private
+
+Some tools must stay with your own agent. For example, a tool that deletes data can rely on your chat to ask the user first. A browser agent calls the handler directly and skips that step.
 
 Add `webmcp: false` to the tool. The tool stays available to your own agent.
 
@@ -255,50 +301,6 @@ export function DeleteOrder() {
 ```
 
 The option is the same for Vue `useFrontendTool`, Angular `registerFrontendTool`, and core tools.
-
-### Expose only the tools you choose
-
-Turn off the default on the provider. Then add `webmcp: true` to each tool that browser agents can call.
-
-<FrontendOnly frontend="react">
-
-```tsx title="layout.tsx"
-<CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools={false}>
-  {children}
-</CopilotKitProvider>
-```
-
-</FrontendOnly>
-
-<FrontendOnly frontend="vue">
-
-```vue title="App.vue"
-<CopilotKitProvider runtime-url="/api/copilotkit" :defaultWebMCPTools="false">
-  <RouterView />
-</CopilotKitProvider>
-```
-
-</FrontendOnly>
-
-<FrontendOnly frontend="angular">
-
-```ts title="src/app/app.config.ts"
-import { ApplicationConfig } from "@angular/core";
-import { provideCopilotKit } from "@copilotkit/angular";
-
-export const appConfig: ApplicationConfig = {
-  providers: [
-    provideCopilotKit({
-      runtimeUrl: "/api/copilotkit",
-      defaultWebMCPTools: false,
-    }),
-  ],
-};
-```
-
-</FrontendOnly>
-
-For direct core usage, pass `defaultWebMCPTools: false` to `new CopilotKitCore()`. To change it later, call `copilotkit.setDefaultWebMCPTools(false)`.
 
 ## Design tools agents can use reliably
 
@@ -329,7 +331,7 @@ For more, see Chrome's [WebMCP best practices](https://developer.chrome.com/docs
   are page-level, so `agentId` does not restrict browser-agent access. If
   multiple tools share a name across agent IDs, CopilotKit exposes only one.
   A tool that opts in with `webmcp: true` or `webmcp: { annotations }` wins
-  over one that only follows the default. Otherwise, the first one wins.
+  over one that only follows `defaultWebMCPTools`. Otherwise, the first one wins.
   `webmcp: false` keeps only that tool private. Another eligible tool with the
   same name is still exposed.
 </Callout>
@@ -355,7 +357,6 @@ If a tool does not appear, make sure that:
 1. The browser setup is complete.
 2. The tool has a `description`.
 3. The tool is available.
-4. The tool is in the default set (see [What is exposed by default](#what-is-exposed-by-default)), or it sets `webmcp: true`.
-5. If `defaultWebMCPTools` is `false`, the tool sets `webmcp: true`.
+4. The tool sets `webmcp: true`, or `defaultWebMCPTools` is on and the tool is in [its set](#what-defaultwebmcptools-exposes).
 
 When your tools appear in the inspector and its agent can call them, your site works with any WebMCP-aware browser agent.

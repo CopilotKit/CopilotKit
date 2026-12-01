@@ -94,7 +94,7 @@ export const MEMORY_SETUP_PROMPT =
   "recalling a memory for the signed-in user. Never reveal credentials.";
 
 export const WEBMCP_SETUP_PROMPT =
-  "Set up WebMCP in this project using https://docs.copilotkit.ai/webmcp. First inspect the app and extend its existing CopilotKit setup if present; do not add a backend agent solely for WebMCP. CopilotKit exposes every frontend tool that has a handler and a description to WebMCP by default, so list the tools that are already exposed and ask me which must stay private; set `webmcp: false` on those. If the app has no frontend tool, ask what I want to expose. If I don’t have one in mind, add a small, read-only demo tool that fits the app. Finish by verifying that a compatible browser can discover and call it.";
+  "Set up WebMCP in this project using https://docs.copilotkit.ai/webmcp. First inspect the app and extend its existing CopilotKit setup if present; do not add a backend agent solely for WebMCP. WebMCP is opt-in: add `webmcp: true` to each tool I want to expose, or set `defaultWebMCPTools` on the provider to expose every frontend tool that has a handler and a description. If the app already has frontend tools, list them and ask me which to expose; only suggest `defaultWebMCPTools` if I want all of them, and then set `webmcp: false` on any that must stay private. If the app has no frontend tool, ask what I want to expose. If I don’t have one in mind, add a small, read-only demo tool that fits the app. Finish by verifying that a compatible browser can discover and call it.";
 
 // ---------------------------------------------------------------------------
 // Argument sentences appended to the onboarding prompt

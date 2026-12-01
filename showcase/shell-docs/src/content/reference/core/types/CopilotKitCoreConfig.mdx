@@ -89,13 +89,14 @@ interface CopilotKitCoreConfig {
   Ordered collection of [frontend tools](/reference/core/types/FrontendTool) available to the core.
 </PropertyReference>
 
-<PropertyReference name="defaultWebMCPTools" type="boolean" default="true">
-  Exposes your frontend tools to browser agents through
+<PropertyReference name="defaultWebMCPTools" type="boolean" default="false">
+  Exposes all your frontend tools to browser agents through
   [WebMCP](/webmcp) (`document.modelContext`), not only to your own agent.
   When `true`, every tool that has a `handler` and a `description` is
   exposed, except human-in-the-loop tools and tools that set `webmcp: false`.
   When `false`, only tools that set `webmcp` themselves are exposed. A tool's
-  own `webmcp` value always wins. Change it later with `setDefaultWebMCPTools`.
+  own `webmcp` value always wins. Turn it on only when every handler checks its
+  own authorization. Change it later with `setDefaultWebMCPTools`.
 </PropertyReference>
 
 <PropertyReference name="deferWebMCP" type="boolean" default="false">

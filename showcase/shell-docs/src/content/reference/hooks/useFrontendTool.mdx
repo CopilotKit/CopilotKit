@@ -96,8 +96,8 @@ Controls whether browser agents can call this tool through the WebMCP API
     (`document.modelContext`). `true` exposes the tool. An object exposes it
     with WebMCP annotations. Both need a `description`: without one, the tool
     is skipped and a warning is logged. `false` keeps it private. When you leave it out,
-    the tool follows the provider's `defaultWebMCPTools` setting, which is on by
-    default and exposes tools that have a `handler` and a `description`. The
+    the tool follows the provider's `defaultWebMCPTools` setting. That setting is off
+    by default. When it is on, it exposes tools that have a `handler` and a `description`. The
     same `handler` runs when a browser agent calls the tool, and the context
     then has no `agent`. This does nothing where WebMCP is not available
     (SSR, React Native, or browsers without the API enabled).
