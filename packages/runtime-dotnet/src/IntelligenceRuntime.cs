@@ -338,6 +338,12 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             if (history?["messages"] is not JsonArray historic) throw new RuntimeRequestException(502, "Invalid thread history response");
             if (paged && (history?["format"] is not JsonValue value || !value.TryGetValue<string>(out var format) || format != "agui"))
                 throw new RuntimeRequestException(502, "Platform did not return negotiated AG-UI history");
+            if (paged && marker!.TryGetPropertyValue("observedThroughMessageId", out var observed))
+            {
+                var tail = historic.LastOrDefault(message => message?["role"]?.GetValue<string>() != "activity");
+                if (!JsonNode.DeepEquals(observed, tail?["id"]))
+                    throw new RuntimeRequestException(412, "Thread history changed. Reload the thread before sending.");
+            }
             var ids = historic.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
             var persisted = new JsonArray(input["messages"]!.AsArray().Where(message => !ids.Contains(message?["id"]?.GetValue<string>())).Select(message => message?.DeepClone()).ToArray());
             if (paged)
