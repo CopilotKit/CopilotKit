@@ -5,6 +5,22 @@ Ruby agents or an AG-UI HTTP agent. Rails and Sinatra are supported through Rack
 neither framework is required. The runtime uses the Intelligence Runner.
 It does not start a Node process.
 
+## Serve chat with zero Gateway replicas
+
+Set `thread_transport: :http` on the Runtime mounted in Rack or Rails. Use an Intelligence App API installation with public v2 replay pages, runner writes enabled and a configured runner receipt key. Set `api_url` to that installation and configure `identify_user` from the authenticated application session.
+
+```ruby
+runtime = CopilotKit::Runtime.new(
+  api_key: ENV.fetch('CPK_INTELLIGENCE_API_KEY'),
+  api_url: ENV.fetch('CPK_INTELLIGENCE_API_URL'),
+  thread_transport: :http,
+  identify_user: ->(env) { { 'id' => env.fetch('app.current_user').id.to_s } },
+  agents: { 'default' => support_agent }
+)
+```
+
+An HTTP-capable CopilotChat discovers the transport through `/info`. It calls the same Runtime for older turns, reconnects and stops. The project credential and rotating runner proofs stay on the server. Archive-backed threads can load earlier turns on demand. SQL-backed threads use the installation's history policy. The default transport is Phoenix.
+
 ## Use Intelligence without Rack or Rails
 
 The gem also includes a standalone SDK. `require 'copilotkit/intelligence'` does not load Runtime or Rack.

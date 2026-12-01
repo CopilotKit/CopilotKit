@@ -14,6 +14,43 @@ class RuntimeTest < Minitest::Test
     [status, chunks.empty? ? nil : JSON.parse(chunks.join)]
   end
 
+  def test_http_mode_rejects_unsupported_client_and_metadata_subscription_without_contacting_gateway
+    runtime = build_runtime(api_key: 'local-fixture', api_url: 'http://127.0.0.1:1', thread_transport: :http,
+      identify_user: ->(_) { { 'id' => 'alice' } }, agents: { 'default' => CopilotKit::Agent.new })
+    assert_equal 426, request(runtime, 'POST', '/agent/default/connect', 'threadId' => 'thread').first
+    assert_equal 404, request(runtime, 'POST', '/threads/subscribe').first
+    assert_equal 400, request(runtime, 'POST', '/agent/default/stop/thread', 'runID' => 'misspelled').first
+  ensure
+    runtime&.close
+  end
+
+  def test_http_busy_admission_keeps_its_key_and_executes_the_original_attempt
+    calls, sleeps = [], []
+    platform = Object.new
+    platform.define_singleton_method(:request) do |method, path, body, headers, &on_response|
+      calls << [method, path, body, headers]
+      raise CopilotKit::Error.new(409, 'Busy', 'V2_WRITE_BUSY', 0.25) if calls.length == 1
+      on_response.call('X-CPKI-Run-Attempt' => headers.fetch('X-CPKI-Run-Attempt'))
+      { 'run' => { 'threadId' => 'thread', 'runId' => 'run' }, 'runnerWrite' => {
+          'proof' => 'proof', 'renewalSecret' => 'renewal', 'proofExpiresAt' => (Time.now+30).iso8601,
+          'leaseExpiresAt' => (Time.now+60).iso8601 } }
+    end
+    client = CopilotKit::HttpThreads.new(platform, 'thread', 'alice', 'agent')
+    client.stub(:sleep, ->(delay) { sleeps << delay }) { assert_equal [nil, true], client.admit('run') }
+    assert_equal calls.first, calls.last
+    assert_equal [0.25], sleeps
+  end
+
+  def test_http_replay_distinguishes_unmounted_route_from_missing_thread
+    platform = Object.new
+    client = CopilotKit::HttpThreads.new(platform,'thread','alice','agent')
+    [ ['ROUTE_NOT_FOUND',502], ['THREAD_NOT_FOUND',404] ].each do |code,status|
+      platform.define_singleton_method(:request) { |*| raise CopilotKit::Error.new(404, 'Rejected', code) }
+      error = assert_raises(CopilotKit::Error) {client.replay('streamMode' => 'connect')}
+      assert_equal status,error.status
+    end
+  end
+
   def test_rejects_untrusted_identity_before_platform_access
     runtime = build_runtime(api_key: 'test-secret', identify_user: ->(_env) { nil })
     status, = runtime.call('REQUEST_METHOD' => 'GET', 'PATH_INFO' => '/threads', 'QUERY_STRING' => 'agentId=default', 'rack.input' => StringIO.new(''))

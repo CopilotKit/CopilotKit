@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+require 'time'
 require 'json'
 require 'net/http'
 require 'uri'
@@ -11,9 +12,9 @@ require_relative 'runtime_entitlements'
 module CopilotKit
   # Safe platform error. Response bodies and credentials are not included.
   class Error < StandardError
-    attr_reader :status
-    def initialize(status, message)
-      @status = status
+    attr_reader :status, :code, :retry_after
+    def initialize(status, message, code = nil, retry_after = 0)
+      @status, @code, @retry_after = status, code, retry_after
       super(message)
     end
   end
@@ -62,7 +63,29 @@ module CopilotKit
         return entitlement_response(http, request) if method == 'GET' && path == '/api/entitlements/runtime'
         http.request(request)
       end
-      raise Error.new(response.code.to_i, 'Intelligence platform request failed') unless response.code.to_i.between?(200, 299)
+      unless response.code.to_i.between?(200, 299)
+        code = nil
+        if response['content-type'].to_s.start_with?('application/problem+json')
+          begin
+            problem = JSON.parse(response.body.to_s)
+            code = problem['code'] if problem.is_a?(Hash) && problem['code'].is_a?(String)
+          rescue JSON::ParserError
+            # Keep the dependency status when a proxy returns a non-JSON error.
+          end
+        end
+        retry_after = response['retry-after']
+        delay = if retry_after.to_s.match?(/\A[0-9]+\z/)
+          retry_after.to_i
+        elsif retry_after
+          begin
+            [Time.httpdate(retry_after) - Time.now, 0].max
+          rescue ArgumentError
+            0
+          end
+        end
+        raise Error.new(response.code.to_i, 'Intelligence platform request failed', code, delay || 0)
+      end
+      yield response if block_given?
       response.body.nil? || response.body.empty? ? nil : JSON.parse(response.body)
     rescue JSON::ParserError
       if method == 'GET' && path == '/api/entitlements/runtime'
@@ -124,8 +147,8 @@ module CopilotKit
     end
 
     # Shared SDK transport used by Runtime. Credentials always come from this client.
-    def request(method, path, payload = nil, headers = {})
-      result = @transport.request(method, path, payload, headers)
+    def request(method, path, payload = nil, headers = {}, &on_response)
+      result = @transport.request(method, path, payload, headers, &on_response)
       notify_thread_mutation(method, path, payload, result)
       result
     end
