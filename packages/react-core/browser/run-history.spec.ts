@@ -228,8 +228,15 @@ test("an earlier Intelligence server loads its history in one connection", async
 test("keeps the keyboard reader at the history control through the final page", async ({
   page,
 }) => {
-  const server = await serve(page, 8);
+  // A short transcript can already be at the history threshold during layout.
+  // Start below the threshold so the keyboard action initiates this page.
+  const server = await serve(page, 28);
   await page.goto("/run-history");
+  const list = page.getByTestId("copilot-message-list");
+  await expect(list.locator("[data-scroll-anchor]").first()).toBeVisible();
+  await expect
+    .poll(async () => (await geometry(page)).top)
+    .toBeGreaterThan(500);
   const button = page.getByRole("button", { name: "Load earlier messages" });
   await button.evaluate((element) =>
     (element as HTMLElement).focus({ preventScroll: true }),
