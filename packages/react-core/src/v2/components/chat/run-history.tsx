@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect } from "react";
 import type { IntelligenceRunHistory } from "@copilotkit/core";
 import {
   useCopilotChatConfiguration,
@@ -17,7 +17,7 @@ export function EarlierMessages() {
   const scrollElement = useContext(ScrollElementContext);
   const labels =
     useCopilotChatConfiguration()?.labels ?? CopilotChatDefaultLabels;
-  const [failed, setFailed] = useState(false);
+  const failed = page?.snapshot.olderError;
   const button = React.useRef<HTMLButtonElement | null>(null);
   const focusStart = React.useRef(false);
   const bindButton = React.useCallback((node: HTMLButtonElement | null) => {
@@ -36,8 +36,7 @@ export function EarlierMessages() {
   const load = React.useCallback(() => {
     const snapshot = history?.getSnapshot();
     if (!history || !snapshot?.hasOlder || snapshot.loadingOlder) return;
-    setFailed(false);
-    history.loadOlder().catch(() => setFailed(true));
+    history.loadOlder().catch(() => {});
   }, [history]);
 
   useEffect(() => {

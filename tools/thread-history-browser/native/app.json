@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "Archived Thread",
+    "slug": "archive-native-evidence",
+    "version": "1.0.0",
+    "scheme": "archive-native-evidence",
+    "ios": { "bundleIdentifier": "local.synthetic.archivehistory" }
+  }
+}

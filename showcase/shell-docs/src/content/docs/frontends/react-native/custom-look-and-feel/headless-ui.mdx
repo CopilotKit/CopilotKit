@@ -196,3 +196,38 @@ Agents often answer in markdown. A plain `Text` shows it as-is. To render it, us
 ## Interrupts and approvals
 
 A headless chat also places the interrupt UI itself. Call `useInterrupt` with `renderInChat: false`, and render the element it returns, for example as the list's `ListFooterComponent`. See [Headless Interrupts](/human-in-the-loop/headless). To answer a pause from a button, see [Programmatic Control](/programmatic-control).
+
+
+## Open a saved conversation in a custom native screen
+
+The React Native headless entry exports both the native provider and
+`useAgentRunHistory`. Set `runtimeUrl` to an absolute URL the device can reach.
+The hook merges earlier and live messages and detaches when you switch threads.
+
+```tsx
+import { Button, FlatList, Text } from "react-native";
+import { CopilotKitProvider, useAgentRunHistory } from "@copilotkit/react-native/headless";
+
+function SavedThread({ threadId }: { threadId: string }) {
+  const page = useAgentRunHistory({ threadId });
+  return (
+    <FlatList
+      data={page.messages}
+      keyExtractor={message => message.id}
+      renderItem={({ item }) => <Text>{typeof item.content === "string" ? item.content : JSON.stringify(item.content)}</Text>}
+      ListHeaderComponent={page.hasOlder
+        ? <Button onPress={page.loadOlder} disabled={page.loadingOlder}
+            title={page.loadingOlder ? "Loading" : page.olderError ? "Retry" : "Load earlier messages"} />
+        : page.negotiated ? <Text>Start of conversation</Text> : null}
+    />
+  );
+}
+
+export function SavedConversation({ threadId, runtimeUrl }: { threadId: string; runtimeUrl: string }) {
+  return <CopilotKitProvider runtimeUrl={runtimeUrl}><SavedThread threadId={threadId} /></CopilotKitProvider>;
+}
+```
+
+The hook reports a failed page in `olderError`. Calling `loadOlder()` again
+retries it. A server that supports full replay supplies its messages through
+the same list. Use the returned `agent` with your existing run handler.

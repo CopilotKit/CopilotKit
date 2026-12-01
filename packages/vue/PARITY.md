@@ -165,6 +165,7 @@ This preserves semantic parity with React while avoiding a Vue API that requires
 ### Examples
 
 - Keep as composables: `useAgent`, `useAgentContext`, `useFrontendTool`, `useHumanInTheLoop`, `useSuggestions`, `useConfigureSuggestions`, `useThreads`.
+- Saved Intelligence threads keep full connected replay in the built-in Vue chat. Custom transcripts can opt into paged history with the shared core controller, a shallow snapshot ref, and `useAgent`. The browser fixture at `browser/run-history.fixture.ts` covers loading, retry, live updates, legacy replay and disposal. The React v2 chat also supplies automatic reverse scrolling.
 - Translate with this recipe: `useInterrupt`.
 - `useRenderTool`, `useDefaultRenderTool`, and `useComponent` are supported in Vue as secondary programmatic APIs; keep slots as the primary customization surface.
 

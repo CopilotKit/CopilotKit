@@ -40,6 +40,7 @@ export {
 // option), so it must be a value export — `export type` would strip its runtime
 // binding from this entry under isolatedModules, breaking consumers.
 export { useAgent, UseAgentUpdate } from "./hooks/use-agent";
+export { useAgentRunHistory } from "./hooks/use-agent-run-history";
 export { useFrontendTool } from "./hooks/use-frontend-tool";
 export { useFrontendTools } from "./hooks/use-frontend-tools";
 export { useComponent } from "./hooks/use-component";

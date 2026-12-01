@@ -28,7 +28,7 @@ The `useThreads` hook lists, creates, renames, archives, and deletes CopilotKit 
 ## Prerequisites
 
 - A CopilotKit application connected to CopilotKit Intelligence
-- `@copilotkit/react-core` v1.56 or later
+- `@copilotkit/react-core` v1.56 or later for the thread list. The paged React example requires matching core and React packages that export `useAgentRunHistory`.
 - A model provider key supported by your runtime
 
 For multi-user applications, configure the Runtime to
@@ -37,6 +37,66 @@ before exposing thread lists or lifecycle actions.
 
 Already have threads in LangGraph, ADK, Mastra, or Strands? See
 [Add AG-UI Streams to Existing Threads](/threads-import).
+
+## Build a custom paged thread view in React
+
+The thread list selects a saved `threadId`. Mount this view below
+`CopilotKitProvider`. The v2 web `CopilotChat` requests pages automatically.
+A custom view opts in by calling `useAgentRunHistory`. The hook subscribes to
+older pages and live messages, keeps edited rows in order, and detaches its
+connection when the view unmounts or the selected thread changes.
+
+```tsx title="SavedConversation.tsx"
+"use client";
+
+import { CopilotKitProvider } from "@copilotkit/react-core/v2";
+import { useAgentRunHistory } from "@copilotkit/react-core/v2/headless";
+
+function SavedThread({ threadId }: { threadId: string }) {
+  const {
+    messages, negotiated, hasOlder, loadingOlder, olderError, loadOlder,
+    connectionError,
+  } = useAgentRunHistory({ threadId, agentId: "default" });
+
+  return (
+    <section aria-label="Saved conversation">
+      {connectionError && <p role="alert">{connectionError.message}</p>}
+      {hasOlder ? (
+        <button type="button" onClick={loadOlder} aria-disabled={loadingOlder}>
+          {loadingOlder ? "Loading earlier messages"
+            : olderError ? "Retry earlier messages" : "Load earlier messages"}
+        </button>
+      ) : negotiated ? <p>Start of conversation</p> : null}
+      {olderError && <p role="alert">{olderError.message}</p>}
+      <ol>
+        {messages.map(message => (
+          <li key={message.id}>
+            {typeof message.content === "string"
+              ? message.content : JSON.stringify(message.content)}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+export function SavedConversation({ threadId }: { threadId: string }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit">
+      <SavedThread threadId={threadId} />
+    </CopilotKitProvider>
+  );
+}
+```
+
+Replace the list item's contents with your message, tool and activity renderers.
+With an older server, `messages` contains the full connected replay and the
+earlier-messages control stays hidden. To send a turn from this view, use the
+hook's `agent` with your existing `copilotkit.runAgent({ agent })` handler.
+The runtime restores the model's authorized context independently of which
+pages the reader has opened. The hook reports an earlier-page failure in
+`olderError` and lets the click handler finish. Call `loadOlder()` again to retry.
+The lower-level core controller also rejects its `loadOlder()` promise.
 
 ## Implementation
 

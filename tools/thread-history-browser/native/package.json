@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "name": "archive-react-native-proof",
+  "version": "1.0.0",
+  "main": "index.js",
+  "dependencies": {
+    "expo": "56.0.3",
+    "react": "19.2.3",
+    "react-native": "0.85.2",
+    "@copilotkit/react-native": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "~19.2.14",
+    "typescript": "~6.0.3"
+  }
+}

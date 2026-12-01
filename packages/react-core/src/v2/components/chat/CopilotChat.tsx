@@ -21,6 +21,7 @@ import {
   CopilotKitCoreErrorCode,
   CopilotKitCoreRuntimeConnectionStatus,
   getIntelligenceRunHistory,
+  mergeIntelligenceRunHistoryMessages,
   isRunCompletionAware,
   ɵcreateThreadStore,
   ɵisHttpAgent,
@@ -1336,19 +1337,14 @@ export function CopilotChat({
   );
 
   const earlierMessages = runHistory?.snapshot.olderMessages;
-  const messages = useMemo(() => {
-    if (!earlierMessages?.length) return currentMessages;
-    // An update to an older message retains that message's position.
-    const remaining = new Map(
-      currentMessages.map((message) => [message.id, message]),
-    );
-    const earlier = earlierMessages.map((message) => {
-      const updated = remaining.get(message.id);
-      remaining.delete(message.id);
-      return updated ?? message;
-    });
-    return [...earlier, ...remaining.values()];
-  }, [currentMessages, earlierMessages]);
+  const messages = useMemo(
+    () =>
+      mergeIntelligenceRunHistoryMessages(
+        earlierMessages ?? [],
+        currentMessages,
+      ),
+    [currentMessages, earlierMessages],
+  );
 
   // Compute the ID of the last user message for scroll-pinning logic.
   const lastUserMessageId = useMemo(() => {

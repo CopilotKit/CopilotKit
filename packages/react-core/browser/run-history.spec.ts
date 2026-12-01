@@ -55,6 +55,7 @@ async function serve(page: Page, rows: number, legacy = false) {
       const pushPage = () => {
         send("ag_ui_event", {
           type: "MESSAGES_SNAPSHOT",
+          ...(!legacy && { metadata: { cpki_run_history_page: "replace" } }),
           messages: before ? transcript(0, 80) : transcript(80, rows),
         });
         send("replay_complete", {
@@ -240,4 +241,71 @@ test("keeps the keyboard reader at the history control through the final page", 
   ).toBeFocused();
   server.release();
   await expect(page.getByText("Start of conversation")).toBeFocused();
+});
+
+test("a custom view opens a thread, retries a failed page, renders live messages, and switches threads", async ({
+  page,
+}) => {
+  const peer = await serve(page, 2);
+  await page.route("**/info", (route) =>
+    route.fulfill({
+      json: {
+        version: "1.0.0",
+        agents: { default: { description: "Assistant", capabilities: {} } },
+        mode: "intelligence",
+        intelligence: { wsUrl: "ws://127.0.0.1:15185/client" },
+      },
+    }),
+  );
+  let credentials = 0;
+  await page.route("**/agent/default/connect", async (route) => {
+    credentials++;
+    if (credentials === 2)
+      return route.fulfill({ status: 503, body: "Try again" });
+    if (credentials >= 4)
+      return route.fulfill({ status: 404, body: "Unknown thread" });
+    await route.fallback();
+  });
+  await page.goto("/custom-run-history");
+  await expect(page.getByText("Please check build 80.")).toBeVisible();
+  await page.getByRole("button", { name: "Load earlier messages" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Retry earlier messages" }).click();
+  await expect(
+    page.getByRole("button", { name: "Loading earlier messages" }),
+  ).toBeVisible();
+  await expect.poll(() => peer.requested.length).toBe(2);
+  peer.release();
+  await expect(page.getByText("Start of conversation")).toBeVisible();
+  await expect(page.getByRole("listitem")).toHaveCount(82);
+  await expect(page.getByRole("listitem").first()).toHaveText(
+    "Please check build 0.",
+  );
+  peer.live();
+  await expect(page.getByRole("listitem")).toHaveCount(83);
+  await page.getByRole("button", { name: "Switch thread" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(0);
+  await expect.poll(() => credentials).toBe(4);
+});
+
+test("a custom view shows the complete old-server stream without a paging control", async ({
+  page,
+}) => {
+  const peer = await serve(page, 2, true);
+  await page.route("**/info", (route) =>
+    route.fulfill({
+      json: {
+        version: "1.0.0",
+        agents: { default: { description: "Assistant", capabilities: {} } },
+        mode: "intelligence",
+        intelligence: { wsUrl: "ws://127.0.0.1:15185/client" },
+      },
+    }),
+  );
+  await page.goto("/custom-run-history");
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Load earlier messages" }),
+  ).toHaveCount(0);
+  expect(peer.requested[0]).not.toHaveProperty("run_history");
 });

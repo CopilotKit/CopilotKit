@@ -51,6 +51,7 @@ export {
   isAbortError,
   isInspectorThreadBridgeEnabled,
   isRunCompletionAware,
+  mergeIntelligenceRunHistoryMessages,
   ofType,
   on,
   onInspectorActiveThread,

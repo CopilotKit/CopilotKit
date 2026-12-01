@@ -116,28 +116,32 @@ with an earlier-messages control can request the newest page of runs with
 An older server still supplies the full connected replay.
 
 ```ts
-import { getIntelligenceRunHistory } from "@copilotkit/core";
+import {
+  getIntelligenceRunHistory,
+  mergeIntelligenceRunHistoryMessages,
+} from "@copilotkit/core";
 
-// Use the agent returned by core.getAgent() for the selected thread.
+// core is the connected CopilotKitCore. This view owns the selected agent.
+const agent = core.getAgent("default");
+if (!agent) throw new Error("The runtime has no default agent");
+agent.threadId = threadId;
 const history = getIntelligenceRunHistory(agent);
-earlierButton.hidden = true;
-const unsubscribe = history?.subscribe(() => {
-  const { olderMessages, hasOlder, loadingOlder } = history.getSnapshot();
-  renderHistory({ olderMessages, currentMessages: agent.messages });
-  earlierButton.hidden = !hasOlder;
-  earlierButton.disabled = loadingOlder;
-});
+function render() {
+  const page = history?.getSnapshot();
+  list.render(mergeIntelligenceRunHistoryMessages(page?.olderMessages ?? [], agent.messages));
+  earlierButton.hidden = !page?.hasOlder;
+  earlierButton.disabled = !!page?.loadingOlder;
+  earlierButton.textContent = page?.olderError ? "Retry" : "Load earlier messages";
+}
+const stopHistory = history?.subscribe(render);
+const live = agent.subscribe({ onMessagesChanged: render });
+earlierButton.onclick = () => history?.loadOlder().catch(render);
+render();
+const connection = core.connectAgent({ agent, intelligenceRunHistory: "paged" });
+connection.catch(showConnectionError);
 
-earlierButton.onclick = async () => {
-  try {
-    await history?.loadOlder();
-  } catch (error) {
-    showLoadError(error);
-  }
-};
-
-await core.connectAgent({ agent, intelligenceRunHistory: "paged" });
-// Call unsubscribe?.() when the view unmounts.
+// When the view unmounts, stopHistory?.(), live.unsubscribe() and
+// await agent.detachActiveRun() to release the local connection.
 ```
 
 `olderMessages` contains the loaded earlier rows in conversation order. If a
