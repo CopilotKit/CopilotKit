@@ -29,6 +29,8 @@ public sealed class RuntimeOptions
     public Uri ApiUrl { get => apiUrl ?? Intelligence?.Configuration.ApiUrl ?? DefaultApiUrl; init => apiUrl = value; }
     public Uri RunnerUrl { get => runnerUrl ?? Intelligence?.Configuration.RunnerUrl ?? DefaultRunnerUrl; init => runnerUrl = value; }
     public Uri ClientUrl { get => clientUrl ?? Intelligence?.Configuration.ClientUrl ?? DefaultClientUrl; init => clientUrl = value; }
+    /// <summary>Use "http" for durable Thread runs and replay through the Intelligence HTTP API.</summary>
+    public string ThreadTransport { get; init; } = "phoenix";
     public string ApiKey { get => apiKey ?? Intelligence?.Configuration.ApiKey ?? ""; init => apiKey = value; }
     public required Func<HttpContext, CancellationToken, ValueTask<RuntimeUser?>> IdentifyUser { get; init; }
     public required IReadOnlyDictionary<string, IRuntimeAgent> Agents { get; init; }
@@ -59,6 +61,7 @@ public sealed class RuntimeOptions
 
     internal void Validate()
     {
+        if (ThreadTransport is not ("phoenix" or "http")) throw new ArgumentException("ThreadTransport must be phoenix or http.");
         if (Intelligence is not null)
         {
             Intelligence.EnsureActive();
@@ -81,6 +84,7 @@ public sealed class RuntimeOptions
 public sealed class RuntimeRequestException(int statusCode, string message) : Exception(message)
 {
     public int StatusCode { get; } = statusCode;
+    internal TimeSpan? RetryAfter { get; init; }
 }
 
 /// <summary>An error sent only to the host application callback, never to the analytics sink.</summary>

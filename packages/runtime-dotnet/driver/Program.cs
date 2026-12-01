@@ -11,6 +11,7 @@ var app = builder.Build();
 using var agentHttp = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 await using var runtime = new IntelligenceRuntime(new RuntimeOptions
 {
+    ThreadTransport = config["threadTransport"]?.GetValue<string>() ?? "phoenix",
     ApiUrl = new Uri(config["apiUrl"]!.GetValue<string>()), RunnerUrl = new Uri(config["runnerUrl"]!.GetValue<string>()), ClientUrl = new Uri(config["clientUrl"]!.GetValue<string>()), ApiKey = config["apiKey"]!.GetValue<string>(),
     Agents = new Dictionary<string, IRuntimeAgent> { ["default"] = new HttpAgent(new Uri(config["agentUrl"]!.GetValue<string>()), agentHttp, "Conformance agent") },
     A2UI = config["a2ui"] is JsonObject a2ui ? A2UIOptions.FromJson(a2ui) : null,

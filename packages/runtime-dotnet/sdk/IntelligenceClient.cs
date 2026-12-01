@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 
 namespace CopilotKit.Intelligence;
@@ -25,6 +26,7 @@ public class IntelligenceException(int statusCode, string message) : Exception(m
 {
     /// <summary>The platform status, or 502 for an invalid response or transport failure.</summary>
     public int StatusCode { get; } = statusCode;
+    internal TimeSpan? RetryAfter { get; init; }
 }
 
 /// <summary>A reusable Intelligence client with no HTTP host or agent requirement.</summary>
@@ -71,10 +73,21 @@ public sealed partial class IntelligenceClient : IDisposable
         return await RequestThreadAsync(HttpMethod.Get, "/api/threads/" + Segment(threadId) + "?userId=" + Segment(userId), cancellationToken: cancellationToken);
     }
 
+    // Thread writes go directly to a JSON HTTP endpoint. Preserve UTF-8 text without HTML escaping.
+    internal static JsonSerializerOptions ThreadJson { get; } = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     internal async Task<JsonNode?> RequestAsync(HttpMethod method, string path, JsonNode? body = null,
         CancellationToken cancellationToken = default, Dictionary<string, string>? headers = null,
         bool inspectorMetadata = false)
         => (await RequestResultAsync(method, path, body, cancellationToken, headers, inspectorMetadata)).Body;
+
+    internal async Task<JsonNode?> RequestHttpThreadAsync(HttpMethod method, string path, JsonNode? body,
+        CancellationToken cancellationToken, Dictionary<string, string>? headers, Action<HttpResponseMessage>? receiptHeaders)
+        => (await RequestResultAsync(method, path, body, cancellationToken, headers,
+            receiptHeaders: receiptHeaders, httpThreads: true)).Body;
 
     private async Task<ThreadSummary> RequestThreadAsync(HttpMethod method, string path, JsonNode? body = null,
         CancellationToken cancellationToken = default)
@@ -85,14 +98,14 @@ public sealed partial class IntelligenceClient : IDisposable
 
     private async Task<(JsonNode? Body, ThreadSummary? Thread)> RequestResultAsync(HttpMethod method, string path, JsonNode? body = null,
         CancellationToken cancellationToken = default, Dictionary<string, string>? headers = null,
-        bool inspectorMetadata = false)
+        bool inspectorMetadata = false, Action<HttpResponseMessage>? receiptHeaders = null, bool httpThreads = false)
     {
         EnsureActive();
         using var request = new HttpRequestMessage(method, options.ApiUrl.ToString().TrimEnd('/') + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
         if (headers is not null)
             foreach (var header in headers) request.Headers.Add(header.Key, header.Value);
-        if (body is not null) request.Content = JsonContent.Create(body);
+        if (body is not null) request.Content = JsonContent.Create(body, options: httpThreads ? ThreadJson : null);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(inspectorMetadata && options.RequestTimeout > TimeSpan.FromSeconds(5)
             ? TimeSpan.FromSeconds(5) : options.RequestTimeout);
@@ -101,8 +114,15 @@ public sealed partial class IntelligenceClient : IDisposable
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (inspectorMetadata && response.StatusCode is System.Net.HttpStatusCode.NoContent or System.Net.HttpStatusCode.NotFound)
                 return (null, null);
-            if (!response.IsSuccessStatusCode) throw new IntelligenceException((int)response.StatusCode, "Intelligence request rejected");
-            const int maxResponseBytes = 16 * 1024 * 1024;
+            var status = (int)response.StatusCode;
+            var readThreadProblem = httpThreads && status is 404 or 409;
+            var retryAfter = response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow;
+            if (!response.IsSuccessStatusCode && !readThreadProblem)
+                throw new IntelligenceException(status, "Intelligence request rejected")
+                {
+                    RetryAfter = httpThreads && (status == 429 || status >= 500) ? retryAfter : null
+                };
+            var maxResponseBytes = readThreadProblem ? 8192 : 16 * 1024 * 1024;
             if (response.Content.Headers.ContentLength > maxResponseBytes)
                 throw new IntelligenceException(502, "Intelligence response exceeds 16 MiB");
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
@@ -116,7 +136,21 @@ public sealed partial class IntelligenceClient : IDisposable
                 bytes.Write(buffer, 0, count);
             }
             if (inspectorMetadata && bytes.Length == 0) throw new IntelligenceException(502, "Invalid Intelligence response");
-            var result = bytes.Length == 0 ? null : JsonNode.Parse(bytes.GetBuffer().AsSpan(0, (int)bytes.Length));
+            JsonNode? result;
+            try { result = bytes.Length == 0 ? null : JsonNode.Parse(bytes.GetBuffer().AsSpan(0, (int)bytes.Length)); }
+            catch (JsonException) when (readThreadProblem) { result = null; }
+            if (readThreadProblem)
+            {
+                var problem = result as JsonObject;
+                var code = ((problem?["error"] as JsonObject)?["code"] ?? problem?["code"]) as JsonValue;
+                var name = code is not null && code.TryGetValue<string>(out var value) ? value : null;
+                if (status == 404 && name is not ("THREAD_NOT_FOUND" or "RUN_NOT_FOUND" or "AGENT_RUN_NOT_FOUND")) status = 502;
+                throw new IntelligenceException(status, "Intelligence Thread request failed")
+                {
+                    RetryAfter = status == 409 && name is "IDEMPOTENCY_IN_PROGRESS" or "V2_WRITE_BUSY" ? retryAfter ?? TimeSpan.Zero : null
+                };
+            }
+            receiptHeaders?.Invoke(response);
             return (result, NotifyThreadMutation(method, path, body, result));
         }
         catch (JsonException) { throw new IntelligenceException(502, "Invalid Intelligence response"); }
