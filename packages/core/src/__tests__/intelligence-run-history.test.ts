@@ -422,6 +422,38 @@ describe("Intelligence run history", () => {
       expect(core.getRunIdsForThread("a", "t")).toEqual([archived.runId]);
     },
   );
+  it("sends the server-proven model boundary after a state-only projected page", async () => {
+    const { agent, fetch } = setup();
+    const opening = agent.connectAgent();
+    const cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", {
+      type: "MESSAGES_SNAPSHOT",
+      metadata: {
+        cpki_run_history_page: "replace",
+        cpki_run_history_model_tail: "previous-answer",
+      },
+      messages: [],
+    });
+    cold.serverPush("ag_ui_event", {
+      type: "STATE_SNAPSHOT",
+      snapshot: { control: "waiting" },
+    });
+    cold.serverPush("replay_complete", history("older-run", "state-only-run"));
+    cold.serverPush("stream_idle", {});
+    await opening;
+    const restored = agent.clone();
+    restored.addMessage({ id: "request", role: "user", content: "continue" });
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(restored.runAgent()).rejects.toThrow("locked");
+    const body = JSON.parse(String(fetch.mock.calls[1]![1].body));
+    expect(body.messages.map((m: { id: string }) => m.id)).toEqual(["request"]);
+    expect(body.state).toEqual({ control: "waiting" });
+    expect(body.forwardedProps.__copilotkitRunHistory).toEqual({
+      version: 1,
+      fromMessageId: null,
+      prefixThroughMessageId: "previous-answer",
+    });
+  });
   it("keeps the old gateway connection to one request, without exposing a page action", async () => {
     const { agent, fetch } = setup();
     const done = agent.connectAgent();

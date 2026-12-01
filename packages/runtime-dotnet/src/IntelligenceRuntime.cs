@@ -291,11 +291,14 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
                 if (history?["format"]?.GetValue<string>() != "agui") throw new RuntimeRequestException(502, "Platform did not return negotiated AG-UI history");
                 var messages = canonical["messages"]!.AsArray();
                 var supplied = messages.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
-                var boundary = marker!["fromMessageId"]?.GetValue<string>();
-                var first = historic.FirstOrDefault(message => message?["id"]?.GetValue<string>() == boundary);
-                if (first is null && (historic.Count > 0 || boundary is not null))
+                var inclusive = marker!["fromMessageId"] is null && marker.ContainsKey("prefixThroughMessageId");
+                var boundary = marker[inclusive ? "prefixThroughMessageId" : "fromMessageId"]?.GetValue<string>();
+                var prefixLength = historic.ToList().FindIndex(message => message?["id"]?.GetValue<string>() == boundary);
+                if (boundary is null && (inclusive || historic.Count == 0)) prefixLength = 0;
+                else if (inclusive && prefixLength >= 0) prefixLength++;
+                if (prefixLength < 0)
                     throw new RuntimeRequestException(412, "Thread history changed. Reload the thread before sending.");
-                var prefix = historic.TakeWhile(message => message != first)
+                var prefix = historic.Take(prefixLength)
                     .Where(message => message?["role"]?.GetValue<string>() != "activity" && !supplied.Contains(message?["id"]?.GetValue<string>()));
                 canonical["messages"] = new JsonArray(prefix.Concat(messages).Select(message => message?.DeepClone()).ToArray());
                 props!.Remove("__copilotkitRunHistory");

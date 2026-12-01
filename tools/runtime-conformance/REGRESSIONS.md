@@ -422,3 +422,15 @@ node tools/runtime-conformance/run.mjs --filter runner.paged-history-restores-mo
 
 All 134 cases passed locally on TypeScript, Python, Go, .NET, Ruby Rack and
 Ruby Rails over HTTP and Phoenix with the platform fixture.
+
+## State-only recent runs
+
+At `c46ef1f9d8` all five runtimes returned 412 when a state-only window followed
+older model messages. The browser now sends the last model message ID established
+by that window. The runtime restores the prefix through that ID, preserves a
+proven empty prefix and rejects a deleted boundary. The local socket regression
+runs these three cases against a real runtime and its model input.
+
+```sh
+node tools/runtime-conformance/run.mjs --filter runner.empty-model-window-keeps-only-the-proven-prefix -- node tools/runtime-conformance/typescript-driver.mjs
+```

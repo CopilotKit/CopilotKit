@@ -512,11 +512,16 @@ class IntelligenceRuntime:
                     raise PlatformError(502, "Platform did not return negotiated AG-UI history")
                 stored = history["messages"]
                 supplied = {message["id"] for message in submitted}
-                start = next(
-                    (i for i, m in enumerate(stored) if m["id"] == marker.get("fromMessageId")),
-                    None,
+                inclusive = (
+                    marker.get("fromMessageId") is None and "prefixThroughMessageId" in marker
                 )
-                if start is None and (stored or marker.get("fromMessageId") is not None):
+                boundary = marker.get("prefixThroughMessageId" if inclusive else "fromMessageId")
+                start = next((i for i, m in enumerate(stored) if m["id"] == boundary), None)
+                if boundary is None and (inclusive or not stored):
+                    start = 0
+                elif inclusive and start is not None:
+                    start += 1
+                if start is None:
                     raise RuntimeErrorResponse(
                         412, "Thread history changed. Reload the thread before sending."
                     )

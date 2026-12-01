@@ -409,6 +409,69 @@ export const runnerCases = [
     },
   },
   {
+    id: "runner.empty-model-window-keeps-only-the-proven-prefix",
+    async run({ platform, request }) {
+      const first = {
+        id: "prior",
+        role: "user",
+        content: "retained model history",
+      };
+      const tail = {
+        id: "tail",
+        role: "assistant",
+        content: "answer before state-only runs",
+      };
+      const deleted = {
+        id: "deleted-locally",
+        role: "user",
+        content: "later client omission",
+      };
+      for (const [index, prefixThroughMessageId] of [
+        tail.id,
+        null,
+        "removed-on-server",
+      ].entries()) {
+        const body = input();
+        body.threadId += "-" + index;
+        body.runId += "-" + index;
+        const fresh = body.messages[0];
+        body.state = { control: "waiting" };
+        body.forwardedProps = {
+          __copilotkitRunHistory: {
+            version: 1,
+            fromMessageId: null,
+            prefixThroughMessageId,
+          },
+        };
+        platform.seedThread(body.threadId, "test-user", {
+          messages: [first, tail, deleted],
+        });
+        const result = await request("POST", "/agent/default/run", body);
+        if (index === 2) {
+          assert.equal(result.status, 412);
+          assert.equal(platform.agentInputs.length, 2);
+          continue;
+        }
+        assert.equal(
+          result.status,
+          200,
+          "A validated state-only page must accept a new turn",
+        );
+        await platform.waitFor(() => platform.agentInputs.length === index + 1);
+        const model = platform.agentInputs[index];
+        assert.deepEqual(
+          model.messages,
+          index === 0 ? [first, tail, fresh] : [fresh],
+        );
+        assert.deepEqual(model.state, body.state);
+        assert.equal(
+          Object.hasOwn(model.forwardedProps, "__copilotkitRunHistory"),
+          false,
+        );
+      }
+    },
+  },
+  {
     id: "runner.paged-history-rejects-stale-or-unknown-format",
     async run({ platform, request }) {
       for (const [ignoreFormat, expectedStatus] of [

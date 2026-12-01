@@ -96,6 +96,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
   private work?: { controller: AbortController; promise: Promise<void> };
   private truncatedInput = false;
   fromMessageId: string | null = null;
+  prefixThroughMessageId?: string | null;
+  knownEmptyView = false;
   private revision?: string;
 
   /** Only generated page snapshots use this reducer. Raw snapshots keep their AG-UI semantics. */
@@ -103,12 +105,17 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     onMessagesSnapshotEvent: ({ event, messages }) => {
       const mode = event.metadata?.cpki_run_history_page;
       if (mode === "replace") {
+        this.knownEmptyView = !event.messages.length;
         this.fromMessageId =
           event.messages.find((message) => message.role !== "activity")?.id ??
           null;
+        const tail = event.metadata?.cpki_run_history_model_tail;
+        this.prefixThroughMessageId =
+          this.fromMessageId === null && cursor(tail) ? tail : undefined;
         return { messages: event.messages, stopPropagation: true };
       }
       if (mode === "append") {
+        this.knownEmptyView = !messages.length && !event.messages.length;
         const incoming = new Map(
           event.messages.map((message) => [message.id, message]),
         );
@@ -156,6 +163,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.revision = undefined;
     this.truncatedInput = false;
     this.fromMessageId = null;
+    this.prefixThroughMessageId = undefined;
+    this.knownEmptyView = false;
     this.publish(empty);
   }
 
@@ -172,6 +181,8 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     copy.revision = this.revision;
     copy.truncatedInput = this.truncatedInput;
     copy.fromMessageId = this.fromMessageId;
+    copy.prefixThroughMessageId = this.prefixThroughMessageId;
+    copy.knownEmptyView = this.knownEmptyView;
     copy.snapshot = { ...this.snapshot, loadingOlder: false };
   }
 

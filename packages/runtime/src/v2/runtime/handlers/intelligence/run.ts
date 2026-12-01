@@ -314,13 +314,20 @@ export async function handleIntelligenceRun({
         );
         historicMessageIds = new Set(stored.map((message) => message.id));
         const supplied = new Set(input.messages.map((message) => message.id));
-        const firstVisible = stored.findIndex(
-          (message) => message.id === history.fromMessageId,
+        // A state-only page carries the last message of its hidden prefix.
+        const inclusive =
+          history.fromMessageId === null &&
+          Object.hasOwn(history, "prefixThroughMessageId");
+        const boundary = inclusive
+          ? history.prefixThroughMessageId
+          : history.fromMessageId;
+        let prefixLength = stored.findIndex(
+          (message) => message.id === boundary,
         );
-        if (
-          firstVisible < 0 &&
-          (stored.length || history.fromMessageId !== null)
-        ) {
+        if (boundary === null && (inclusive || !stored.length))
+          prefixLength = 0;
+        else if (inclusive && prefixLength >= 0) prefixLength++;
+        if (prefixLength < 0) {
           await cleanupLock("stale-run-history");
           return Response.json(
             {
@@ -331,7 +338,7 @@ export async function handleIntelligenceRun({
           );
         }
         const prefix = stored
-          .slice(0, Math.max(0, firstVisible))
+          .slice(0, prefixLength)
           .filter(
             (message) =>
               message.role !== "activity" && !supplied.has(message.id),

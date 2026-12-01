@@ -58,8 +58,8 @@ The driver mounts the library without reimplementing routes, middleware, telemet
 
 ## Coverage
 
-The suite has 134 cases. These include 17 initial cases, 31 UI cases, and 18 additional analytics cases.
-Sixteen runner cases, 18 access cases, and five frontend-client cases cover the remaining requirements.
+The suite has 135 cases. These include 17 initial cases, 31 UI cases, and 18 additional analytics cases.
+Seventeen runner cases, 18 access cases, and five frontend-client cases cover the remaining requirements.
 Six Inspector metadata cases cover discovery, independent module validation, action URLs, private responses, server credentials, and the five-second deadline.
 Twenty-three entitlement cases cover current and legacy responses, schema validation, safe errors, server credentials, concurrent requests, and request deadlines.
 Separate deadline cases delay response headers and response bodies. Both must produce a retryable unavailable result, not a configuration error.

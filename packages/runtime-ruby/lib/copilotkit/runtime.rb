@@ -363,11 +363,18 @@ module CopilotKit
         if paged
           raise Error.new(502, 'Platform did not return negotiated AG-UI history') unless reply['format'] == 'agui'
           supplied = input['messages'].to_h { |message| [message['id'], true] }
-          first = history.index { |message| message['id'] == marker['fromMessageId'] }
-          if first.nil? && (!history.empty? || !marker['fromMessageId'].nil?)
+          inclusive = marker['fromMessageId'].nil? && marker.key?('prefixThroughMessageId')
+          boundary = inclusive ? marker['prefixThroughMessageId'] : marker['fromMessageId']
+          first = history.index { |message| message['id'] == boundary }
+          if boundary.nil? && (inclusive || history.empty?)
+            first = 0
+          elsif inclusive && first
+            first += 1
+          end
+          if first.nil?
             raise Error.new(412, 'Thread history changed. Reload the thread before sending.')
           end
-          prefix = history.take(first || 0).reject { |message| message['role'] == 'activity' || supplied.key?(message['id']) }
+          prefix = history.take(first).reject { |message| message['role'] == 'activity' || supplied.key?(message['id']) }
           canonical['messages'] = prefix + input['messages']
           canonical['forwardedProps'] = props.reject { |key, _| key == '__copilotkitRunHistory' }
         end

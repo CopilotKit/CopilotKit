@@ -893,10 +893,9 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
   /** @internal Whether a switch back can resume this already rendered thread. */
   ɵhasRunHistoryView(threadId: string): boolean {
     return (
-      this.messages.length > 0 &&
       this.threadId === threadId &&
       this.delegate instanceof IntelligenceAgent &&
-      this.delegate.ɵhasRunHistoryView(threadId)
+      this.delegate.ɵhasRunHistoryView(threadId, this.messages.length)
     );
   }
 

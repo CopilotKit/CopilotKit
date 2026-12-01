@@ -402,11 +402,14 @@ export class IntelligenceAgent extends AbstractAgent {
   }
 
   /** @internal True only while this instance still holds the view for the cursor. */
-  ɵhasRunHistoryView(threadId: string): boolean {
+  ɵhasRunHistoryView(
+    threadId: string,
+    visibleCount = this.messages.length,
+  ): boolean {
     return (
       this.history.hasView(threadId) &&
       this.threadId === threadId &&
-      this.messages.length > 0
+      (visibleCount > 0 || this.history.knownEmptyView)
     );
   }
 
@@ -708,6 +711,7 @@ export class IntelligenceAgent extends AbstractAgent {
                   __copilotkitRunHistory: {
                     version: 1,
                     fromMessageId: this.history.fromMessageId,
+                    prefixThroughMessageId: this.history.prefixThroughMessageId,
                   },
                 },
               }

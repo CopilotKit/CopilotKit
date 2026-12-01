@@ -288,14 +288,27 @@ func (r *Runtime) run(w http.ResponseWriter, req *http.Request, u User, agentID 
 		for _, m := range messages {
 			supplied[str(object(m)["id"])] = true
 		}
-		first := len(stored)
-		for index, m := range stored {
-			if str(object(m)["id"]) == str(marker["fromMessageId"]) {
-				first = index
-				break
+		boundary := marker["fromMessageId"]
+		tail, hasTail := marker["prefixThroughMessageId"]
+		inclusive := boundary == nil && hasTail
+		if inclusive {
+			boundary = tail
+		}
+		first := -1
+		if boundary == nil && (inclusive || len(stored) == 0) {
+			first = 0
+		} else if id, ok := boundary.(string); ok {
+			for index, message := range stored {
+				if str(object(message)["id"]) == id {
+					first = index
+					if inclusive {
+						first++
+					}
+					break
+				}
 			}
 		}
-		if first == len(stored) && (len(stored) > 0 || marker["fromMessageId"] != nil) {
+		if first < 0 {
 			cleanup()
 			bad(w, 412, "Thread history changed. Reload the thread before sending.")
 			return
