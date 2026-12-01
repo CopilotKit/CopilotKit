@@ -159,19 +159,23 @@ when a message with `role: "tool"` appears after the most recent user message.
 For requests without a user message, aimock checks all messages. Omitting the
 field leaves matching unrestricted by tool results.
 
-Use `hasToolResult: false` on a fixture that starts a tool call, and
-`toolCallId` on the fixture that confirms its result. The opening fixture
-stops matching when the tool result arrives, even if the request still offers
-the same tool. A later user message starts a fresh turn, so a confirmed Sales
-booking still lets the Alice prompt open a new picker in the same thread.
+Use `hasToolResult: false` for the first tool call in a user turn. The fixture
+stops matching when a tool result arrives, even if the request still offers the
+same tool. A later user message starts a fresh turn, so the Alice prompt can
+open a new picker in the same thread after the Sales booking is confirmed.
+
+For a later call or confirmation in the same turn, match the preceding
+result's `toolCallId` when the backend preserves it. If the backend rewrites IDs,
+as some Anthropic or TanStack integrations do, use a phase-specific matcher
+such as `turnIndex`. `hasToolResult: true` gives the same answer for every
+phase after the first result. See the [testing guidance](./TESTING.md#sop-turning-a-cell-red--green).
 
 **MIRROR the canonical (langgraph-python) fixtures — never re-record per-integration.** D6 fixtures must be authored by copying the canonical `aimock/d6/langgraph-python/<cell>.json` (and `langgraph-typescript/`) and re-keying `match.context` to the integration slug. Do NOT run `aimock --record` against an integration to capture its live traffic: the matcher keys mainly on `userMessage` + `context` and does not gate on the system prompt or tool schema, so a recording bakes in whatever (possibly buggy) request the integration sent and replays it green forever. Recording launders request-side bugs; mirroring forces every integration onto one shared contract. (See "What Was Green But Still Wrong" #7.)
 
-**Common fix classes when mirroring (from LGP/LGT/ms-agent-dotnet):** Add
-`hasToolResult: false` to opening `toolName` matchers so a resumed turn can
-reach its `toolCallId` matcher. Other common fixes include `chunkSize: 9999`
-for tool args that must JSON-parse in one chunk, inline narration `content` on
-tool-call fixtures for render/settle races, tightening over-broad D4 catch-alls
+**Common fix classes when mirroring (from LGP/LGT/ms-agent-dotnet):** Use
+`chunkSize: 9999` for tool args that must JSON-parse in one chunk and inline
+narration `content` on tool-call fixtures for render/settle races. Other common
+fixes include tightening over-broad D4 catch-alls
 (e.g. `"summarize"` → `"Summarize the"`), and removing spurious `turnIndex: 0`
 when the canonical fixture can match any turn.
 
