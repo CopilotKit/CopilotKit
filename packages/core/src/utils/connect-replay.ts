@@ -24,8 +24,10 @@ export interface ConnectionReplayLifecycle {
   onRunHistory?: (subscriber: AgentSubscriber) => void;
   /** Begin a full legacy restore after a running client loses its negotiated page protocol. */
   onFullHistory?: () => void;
-  /** Deliver an accepted page to AG-UI before reporting a continuation failure. */
-  onCatchupFailed?: (error: unknown) => void;
+  /** Notify the transport once AG-UI publishes its queued history, or its reducer fails. */
+  onHistoryDelivery?: (settled: (applied: boolean) => void) => void;
+  /** Deliver confirmed history to AG-UI before reporting a later transport failure. */
+  onHistorySourceError?: (error: unknown) => void;
   onReplayStarted?: () => void;
   onReplayFinished?: () => void;
 }
@@ -176,10 +178,14 @@ export async function ɵconnectWithoutEventVerification(
     // Only an explicitly live error changes busy state. Connection lifetime
     // remains owned by the transport (Intelligence idle or HTTP EOF).
     let archiveObservers: Set<AgentSubscriber> | undefined;
-    let catchupFailure: { error: unknown } | undefined;
+    let historySourceFailure: { error: unknown } | undefined;
+    let historySettled: ((applied: boolean) => void) | undefined;
     const lifecycle: ConnectionReplayLifecycle = {
-      onCatchupFailed: (error) => {
-        catchupFailure = { error };
+      onHistoryDelivery: (settled) => {
+        historySettled = settled;
+      },
+      onHistorySourceError: (error) => {
+        historySourceFailure = { error };
       },
       onFullHistory: () => {
         for (const observer of archiveObservers ?? []) {
@@ -270,15 +276,20 @@ export async function ɵconnectWithoutEventVerification(
 
     await lastValueFrom(
       processed$.pipe(
-        catchError(failConnect),
+        catchError((error) => {
+          historySettled?.(false);
+          historySettled = undefined;
+          return failConnect(error);
+        }),
         finalize(() => {
-          if (!catchupFailure) finalizeRun();
+          historySettled?.(true);
+          if (!historySourceFailure) finalizeRun();
         }),
       ),
       { defaultValue: undefined },
     );
-    if (catchupFailure) {
-      await lastValueFrom(failConnect(catchupFailure.error), {
+    if (historySourceFailure) {
+      await lastValueFrom(failConnect(historySourceFailure.error), {
         defaultValue: undefined,
       });
     }

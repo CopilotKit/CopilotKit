@@ -30,6 +30,13 @@ const snapshot = (id: string) => ({
   type: "MESSAGES_SNAPSHOT",
   messages: [{ id, role: "assistant", content: id }],
 });
+const projectedSnapshot = (
+  id: string,
+  mode: "replace" | "append" = "replace",
+) => ({
+  ...snapshot(id),
+  metadata: { cpki_run_history_page: mode },
+});
 const history = (older: string | null, newer: string, hasNewer = false) => ({
   runHistory: {
     version: 1,
@@ -117,6 +124,310 @@ describe("Intelligence run history", () => {
     await cached;
     expect(fetch).toHaveBeenCalledTimes(3);
   });
+  it.each(["replace", "append"] as const)(
+    "reopens a clone captured before AG-UI publishes a %s checkpoint",
+    async (mode) => {
+      const { agent, fetch } = setup();
+      const first = agent.connectAgent();
+      const initial = await joinedChannel(0);
+      initial.serverPush("ag_ui_event", projectedSnapshot("one"));
+      initial.serverPush("replay_complete", history("r0", "r1"));
+      initial.serverPush("stream_idle", {});
+      await first;
+
+      let resume!: () => void;
+      const pause = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const seen = vi.fn();
+      const next = agent.connectAgent(
+        {},
+        {
+          onMessagesSnapshotEvent: async () => {
+            seen();
+            await pause;
+          },
+        },
+      );
+      const channel = await joinedChannel(1);
+      channel.serverPush("ag_ui_event", projectedSnapshot("two", mode));
+      channel.serverPush("replay_complete", {
+        runHistory: {
+          ...history("older", "r2").runHistory,
+          resetView: mode === "replace",
+        },
+      });
+      await vi.waitFor(() => expect(seen).toHaveBeenCalled());
+      const copy = agent.clone();
+      expect(copy.messages.map((m) => m.id)).toEqual(["one"]);
+      channel.serverPush("stream_idle", {});
+      resume();
+      await next;
+
+      // The copy still has the old rows. Its next run must first restore them.
+      const sent = fetch.mock.calls.length;
+      fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+      await expect(copy.runAgent()).rejects.toThrow("Reopen the thread");
+      expect(fetch).toHaveBeenCalledTimes(sent);
+      fetch
+        .mockReset()
+        .mockImplementation(async () => Response.json(credentials));
+      const restore = copy.connectAgent();
+      const restored = await joinedChannel(2);
+      expect(restored.sentJoinParams?.run_history).toEqual({ version: 1 });
+      expect(restored.sentJoinParams?.last_seen_event_id).toBeNull();
+      restored.serverPush("ag_ui_event", projectedSnapshot("two"));
+      restored.serverPush("replay_complete", history("older", "r2"));
+      restored.serverPush("stream_idle", {});
+      await restore;
+      expect(copy.messages.map((m) => m.id)).toEqual(["two"]);
+    },
+  );
+  it("restores a clone made by the history observer before a checkpoint publishes its state", async () => {
+    const { agent } = setup();
+    agent.setMessages(snapshot("prior").messages as never);
+    let copy: ReturnType<typeof agent.clone> | undefined;
+    const unsubscribe = agent.intelligenceRunHistory.subscribe(() => {
+      if (agent.intelligenceRunHistory.getSnapshot().negotiated)
+        copy ??= agent.clone();
+    });
+    const open = agent.connectAgent();
+    const ch = await joinedChannel(0);
+    ch.serverPush("ag_ui_event", projectedSnapshot("accepted"));
+    ch.serverPush("ag_ui_event", {
+      type: "STATE_SNAPSHOT",
+      snapshot: { page: 2 },
+    });
+    ch.serverPush("replay_complete", history("older", "r2"));
+    ch.serverPush("stream_idle", {});
+    await open;
+    unsubscribe();
+    expect(agent.state).toEqual({ page: 2 });
+    expect(copy?.state).toEqual({});
+    expect(copy?.messages.map((m) => m.id)).toEqual(["prior"]);
+    const retry = copy!.connectAgent();
+    const next = await joinedChannel(1);
+    expect(next.sentJoinParams?.run_history).toEqual({ version: 1 });
+    next.serverPush("ag_ui_event", projectedSnapshot("accepted"));
+    next.serverPush("ag_ui_event", {
+      type: "STATE_SNAPSHOT",
+      snapshot: { page: 2 },
+    });
+    next.serverPush("replay_complete", history("older", "r2"));
+    next.serverPush("stream_idle", {});
+    await retry;
+    expect(copy?.messages.map((m) => m.id)).toEqual(["accepted"]);
+    expect(copy?.state).toEqual({ page: 2 });
+    const stored = agent.clone();
+    const cached = stored.connectAgent();
+    const latest = await joinedChannel(2);
+    expect(latest.sentJoinParams?.run_history).toEqual({
+      version: 1,
+      after: "r2",
+    });
+    latest.serverPush("replay_complete", history(null, "r2"));
+    latest.serverPush("stream_idle", {});
+    await cached;
+  });
+  it("keeps clones taken before the first checkpoint from inheriting its raw cursor", async () => {
+    const { agent } = setup();
+    const open = agent.connectAgent();
+    const initial = await joinedChannel(0);
+    const copy = agent.clone();
+    copy.threadId = agent.threadId;
+    initial.serverPush("ag_ui_event", {
+      ...snapshot("one"),
+      metadata: { cpki_run_history_page: "replace", cpki_event_id: "raw-last" },
+    });
+    initial.serverPush("replay_complete", {
+      ...history("older", "r1"),
+      latestEventId: "raw-last",
+    });
+    initial.serverPush("stream_idle", { latestEventId: "raw-last" });
+    await open;
+    const restore = copy.connectAgent();
+    const ch = await joinedChannel(1);
+    expect(ch.sentJoinParams?.last_seen_event_id).toBeNull();
+    expect(ch.sentJoinParams?.run_history).toEqual({ version: 1 });
+    ch.serverPush("ag_ui_event", projectedSnapshot("one"));
+    ch.serverPush("replay_complete", history("older", "r1"));
+    ch.serverPush("stream_idle", {});
+    await restore;
+    expect(copy.messages.map((m) => m.id)).toEqual(["one"]);
+  });
+
+  it("restores a detached proxy whose delegate finishes reducing after mirroring stopped", async () => {
+    const { fetch } = setup();
+    const agent = new ProxiedCopilotRuntimeAgent({
+      runtimeUrl: "https://example",
+      agentId: "a",
+      runtimeMode: "intelligence",
+      transport: "rest",
+      intelligence: { wsUrl: "ws://example" },
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    agent.threadId = "t";
+    const paged = { intelligenceRunHistory: "paged" as const };
+    const start = agent.connectAgent(paged);
+    const cold = await joinedChannel(0);
+    cold.serverPush("ag_ui_event", projectedSnapshot("current"));
+    cold.serverPush("replay_complete", history("old", "r1"));
+    cold.serverPush("stream_idle", {});
+    await start;
+
+    let release!: () => void;
+    const wait = new Promise<void>((r) => {
+      release = r;
+    });
+    const entered = vi.fn();
+    const update = agent.connectAgent(paged, {
+      onMessagesSnapshotEvent: async () => {
+        entered();
+        await wait;
+      },
+    });
+    const next = await joinedChannel(1);
+    next.serverPush("ag_ui_event", projectedSnapshot("queued", "append"));
+    next.serverPush("replay_complete", history("old", "r2"));
+    await vi.waitFor(() => expect(entered).toHaveBeenCalled());
+    const detach = agent.detachActiveRun();
+    release();
+    await Promise.all([update, detach]);
+    expect(agent.messages.map((m) => m.id)).toEqual(["current"]);
+    const copy = agent.clone();
+    const fromCopy = copy.connectAgent(paged);
+    const ch = await joinedChannel(2);
+    expect(ch.sentJoinParams?.run_history).toEqual({ version: 1 });
+    expect(ch.sentJoinParams?.last_seen_event_id).toBeNull();
+    ch.serverPush("ag_ui_event", projectedSnapshot("restored"));
+    ch.serverPush("replay_complete", history("old", "r2"));
+    ch.serverPush("stream_idle", {});
+    await fromCopy;
+    expect(copy.messages.map((m) => m.id)).toEqual(["restored"]);
+  });
+  it("requires a fresh baseline after an accepted page fails inside an AG-UI subscriber", async () => {
+    const { agent } = setup();
+    agent.setMessages(snapshot("prior").messages as never);
+    const open = agent.connectAgent(
+      {},
+      {
+        onMessagesChanged: () => {
+          throw new Error("consumer failed");
+        },
+      },
+    );
+    const rejected = expect(open).rejects.toThrow("consumer failed");
+    const ch = await joinedChannel(0);
+    ch.serverPush("ag_ui_event", projectedSnapshot("replacement"));
+    ch.serverPush("ag_ui_event", {
+      type: "STATE_SNAPSHOT",
+      snapshot: { newState: true },
+    });
+    ch.serverPush("replay_complete", history("older", "latest"));
+    ch.serverPush("stream_idle", {});
+    await rejected;
+    expect(agent.messages.map((m) => m.id)).toEqual(["replacement"]);
+    expect(agent.state).toEqual({});
+    const copy = agent.clone();
+    const restore = copy.connectAgent();
+    const next = await joinedChannel(1);
+    expect(next.sentJoinParams?.run_history).toEqual({ version: 1 });
+    next.serverPush("ag_ui_event", projectedSnapshot("replacement"));
+    next.serverPush("replay_complete", history("older", "latest"));
+    next.serverPush("stream_idle", {});
+    await restore;
+    expect(copy.messages.map((m) => m.id)).toEqual(["replacement"]);
+  });
+  it.each(["silent", "progress", "rejoin", "confirmed"] as const)(
+    "bounds an unconfirmed join by replay inactivity (%s)",
+    async (mode) => {
+      const { agent } = setup();
+      vi.useFakeTimers();
+      try {
+        const open = agent.connectAgent();
+        const outcome = vi.fn();
+        const completed = open.then(
+          () => outcome("done"),
+          (error: Error) => outcome(error.message),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        const channel = sockets[0]!.channels[0]!;
+        expect(channel.joinCount).toBe(1);
+        channel.triggerJoin("ok");
+        if (mode === "progress") {
+          for (let frame = 0; frame < 3; frame++) {
+            await vi.advanceTimersByTimeAsync(45_000);
+            channel.serverPush(
+              "ag_ui_event",
+              projectedSnapshot("item-" + frame),
+            );
+          }
+        }
+        if (mode === "rejoin" || mode === "confirmed") {
+          channel.serverPush("replay_complete", history(null, "r1"));
+          await vi.advanceTimersByTimeAsync(120_000);
+          expect(outcome).not.toHaveBeenCalled();
+          if (mode === "confirmed") {
+            channel.serverPush("stream_idle", {});
+            await completed;
+            expect(outcome).toHaveBeenCalledWith("done");
+            return;
+          }
+          channel.serverPush("phx_error", {});
+          channel.join().trigger("ok");
+        }
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(outcome).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(outcome).toHaveBeenCalledWith(
+          expect.stringContaining("checkpoint"),
+        );
+        await completed;
+        expect(channel.left).toBe(true);
+        expect(agent.messages).toEqual([]);
+      } finally {
+        await agent.detachActiveRun();
+        vi.useRealTimers();
+      }
+    },
+  );
+  it("finishes an older page that sends frames for longer than one checkpoint interval", async () => {
+    const { agent } = setup();
+    const open = agent.connectAgent();
+    const initial = await joinedChannel(0);
+    initial.serverPush("ag_ui_event", projectedSnapshot("current"));
+    initial.serverPush("replay_complete", history("before", "latest"));
+    initial.serverPush("stream_idle", {});
+    await open;
+
+    vi.useFakeTimers();
+    try {
+      const older = agent.intelligenceRunHistory.loadOlder();
+      const outcome = vi.fn();
+      const done = older.then(
+        () => outcome("passed"),
+        (error) => outcome(error.message),
+      );
+      const ch = await joinedChannel(1);
+      for (const id of ["old", "earliest"]) {
+        await vi.advanceTimersByTimeAsync(45_000);
+        ch.serverPush("ag_ui_event", snapshot(id));
+      }
+      expect(outcome).not.toHaveBeenCalled();
+      ch.serverPush("replay_complete", history(null, "before"));
+      await done;
+      expect(outcome).toHaveBeenCalledWith("passed");
+      expect(
+        agent.intelligenceRunHistory
+          .getSnapshot()
+          .olderMessages.map((m) => m.id),
+      ).toEqual(["earliest"]);
+      expect(agent.messages.map((m) => m.id)).toEqual(["current"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fills a cached gap across multiple pages before following live events", async () => {
     const { agent } = setup();
     const first = agent.connectAgent();
@@ -864,6 +1175,7 @@ describe("Intelligence run history", () => {
     cold.serverPush("replay_complete", history("r0", "r1"));
     cold.serverPush("stream_idle", {});
     await opened;
+    vi.useFakeTimers();
     const view = agent.intelligenceRunHistory.getSnapshot(),
       result = expect(agent.connectAgent()).rejects.toThrow(
         /confirm|checkpoint/,
@@ -873,7 +1185,6 @@ describe("Intelligence run history", () => {
       ...snapshot("unconfirmed"),
       metadata: { cpki_run_history_page: "append" },
     });
-    vi.useFakeTimers();
     try {
       next.serverPush("stream_idle", {});
       await vi.advanceTimersByTimeAsync(60_000);
