@@ -13,7 +13,7 @@ vi.mock("@copilotkit/core", async (importOriginal) => ({
   getIntelligenceRunHistory: history,
 }));
 
-it("prepends archived messages once, keeps current versions and leaves the active agent alone", async () => {
+it("retains archived row order when the active agent edits a shared message", async () => {
   const agent = new MockReconnectableAgent();
   const current: Message = {
     id: "current",
@@ -35,6 +35,7 @@ it("prepends archived messages once, keeps current versions and leaves the activ
       olderMessages: [
         { id: "earlier", role: "user", content: "An earlier turn" },
         { ...current, content: "Outdated version" },
+        { id: "later", role: "assistant", content: "The next archived turn" },
       ],
     };
     listeners.forEach((notify) => notify());
@@ -59,7 +60,10 @@ it("prepends archived messages once, keeps current versions and leaves the activ
     ).toBe("false"),
   );
   await act(async () => {
-    agent.setMessages([current]);
+    agent.setMessages([
+      current,
+      { id: "latest", role: "user", content: "The latest request" },
+    ]);
   });
   await screen.findByText("Current version");
   await act(async () => {
@@ -67,11 +71,20 @@ it("prepends archived messages once, keeps current versions and leaves the activ
       screen.getByRole("button", { name: "Load earlier messages" }),
     );
   });
-  expect(screen.getByText("An earlier turn")).toBeDefined();
+  const visible = screen.getByTestId("copilot-chat").textContent ?? "";
+  const sequence = [
+    "An earlier turn",
+    "Current version",
+    "The next archived turn",
+    "The latest request",
+  ];
+  const positions = sequence.map((text) => visible.indexOf(text));
+  expect(positions.every((position) => position >= 0)).toBe(true);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
   expect(screen.getAllByText("Current version")).toHaveLength(1);
   expect(screen.queryByText("Outdated version")).toBeNull();
   expect(
     screen.queryByRole("button", { name: "Load earlier messages" }),
   ).toBeNull();
-  expect(agent.messages.map(({ id }) => id)).toEqual(["current"]);
+  expect(agent.messages.map(({ id }) => id)).toEqual(["current", "latest"]);
 });

@@ -1332,12 +1332,16 @@ export function CopilotChat({
   const earlierMessages = runHistory?.snapshot.olderMessages;
   const messages = useMemo(() => {
     if (!earlierMessages?.length) return currentMessages;
-    // The active run may update a message also present in an earlier snapshot.
-    const currentIds = new Set(currentMessages.map(({ id }) => id));
-    return [
-      ...earlierMessages.filter(({ id }) => !currentIds.has(id)),
-      ...currentMessages,
-    ];
+    // An update to an older message retains that message's position.
+    const remaining = new Map(
+      currentMessages.map((message) => [message.id, message]),
+    );
+    const earlier = earlierMessages.map((message) => {
+      const updated = remaining.get(message.id);
+      remaining.delete(message.id);
+      return updated ?? message;
+    });
+    return [...earlier, ...remaining.values()];
   }, [currentMessages, earlierMessages]);
 
   // Compute the ID of the last user message for scroll-pinning logic.
