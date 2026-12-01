@@ -447,6 +447,17 @@ export class RunHistoryStore implements IntelligenceRunHistory {
     this.publish({ ...this.snapshot, loadingOlder: false, olderMessages });
   }
 
+  /** Commit a reduced older activity only while its page and original value remain displayed. */
+  replaceOlderMessage(threadId: string, original: Message, next: Message) {
+    if (!this.hasView(threadId) || threadId !== this.currentThread()) return;
+    const messages = this.snapshot.olderMessages;
+    const index = messages.indexOf(original);
+    if (index < 0) return;
+    const updated = [...messages];
+    updated[index] = next;
+    this.publish({ ...this.snapshot, olderMessages: updated });
+  }
+
   delivered(threadId: string, watermark: RunWatermark) {
     if (this.threadId === threadId && this.snapshot.negotiated)
       this.watermark = watermark;

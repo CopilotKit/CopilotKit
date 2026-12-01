@@ -598,6 +598,63 @@ describe("Intelligence run history", () => {
     ]);
     expect(shown).toEqual(baseline.messages.map((m) => m.id));
   });
+  it("patches a loaded historical activity like the full AG-UI reducer without adding it to live input", async () => {
+    const { agent, fetch } = setup();
+    const store = agent.intelligenceRunHistory;
+    const original = {
+      id: "progress",
+      role: "activity" as const,
+      activityType: "progress",
+      content: { task: { completed: 1 } },
+      metadata: { trace: "original" },
+    };
+    const delta = {
+      type: "ACTIVITY_DELTA",
+      messageId: original.id,
+      activityType: "progress",
+      patch: [{ op: "replace", path: "/task/completed", value: 2 }],
+      metadata: { updated: "live" },
+    };
+    const recent = snapshot("today");
+    const connected = agent.connectAgent();
+    const live = await joinedChannel(0);
+    live.serverPush("ag_ui_event", {
+      ...recent,
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    live.serverPush("replay_complete", history("old", "new"));
+    await vi.waitFor(() => expect(store.getSnapshot().hasOlder).toBe(true));
+    const load = store.loadOlder();
+    const older = await joinedChannel(1);
+    older.serverPush("ag_ui_event", {
+      type: "MESSAGES_SNAPSHOT",
+      messages: [original],
+      metadata: { cpki_run_history_page: "replace" },
+    });
+    older.serverPush("replay_complete", history(null, "old"));
+    await load;
+    live.serverPush("ag_ui_event", delta);
+    live.serverPush("stream_idle", {});
+    await connected;
+    const full = setup(false).agent;
+    full.addMessage(original);
+    const restored = full.connectAgent();
+    const baseline = await joinedChannel(2);
+    baseline.serverPush("ag_ui_event", delta);
+    baseline.serverPush("replay_complete", {});
+    baseline.serverPush("stream_idle", {});
+    await restored;
+    expect(full.messages[0]?.content).toEqual({ task: { completed: 2 } });
+    expect(store.getSnapshot().olderMessages).toEqual(full.messages);
+    expect(agent.messages.map((m) => m.id)).toEqual(["today"]);
+    fetch.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(agent.runAgent()).rejects.toThrow("locked");
+    expect(
+      JSON.parse(String(fetch.mock.calls[2]?.[1]?.body)).messages.map(
+        (m: { id: string }) => m.id,
+      ),
+    ).toEqual(["today"]);
+  });
   it("publishes a page failure and retries the same older cursor", async () => {
     const { agent } = setup();
     const store = agent.intelligenceRunHistory;

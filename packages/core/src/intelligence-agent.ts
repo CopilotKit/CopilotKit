@@ -5,8 +5,14 @@ import type {
   RunAgentResult,
   AgentSubscriber,
   BaseEvent,
+  ActivityDeltaEvent,
 } from "@ag-ui/client";
-import { AbstractAgent, EventType, structuredClone_ } from "@ag-ui/client";
+import {
+  AbstractAgent,
+  defaultApplyEvents,
+  EventType,
+  structuredClone_,
+} from "@ag-ui/client";
 
 import {
   EMPTY,
@@ -371,6 +377,32 @@ export class IntelligenceAgent extends AbstractAgent {
     this.config = config;
     this.sharedState = sharedState;
     this.subscribe({
+      onEvent: ({ event, messages, input }) => {
+        if (event.type !== EventType.ACTIVITY_DELTA) return;
+        const { messageId } = event as ActivityDeltaEvent;
+        const older = this.history.getSnapshot().olderMessages;
+        if (
+          !older.length ||
+          messages.some((message) => message.id === messageId)
+        )
+          return;
+        const original = older.find(
+          (message) => message.id === messageId && message.role === "activity",
+        );
+        if (!original) return;
+        // The live AG-UI reducer ignores deltas for messages outside its window.
+        // Use its public reducer on just the displayed activity, preserving metadata.
+        const scratch = new IntelligenceAgent(this.config);
+        scratch.setMessages([original]);
+        return firstValueFrom(
+          defaultApplyEvents({ ...input, state: {} }, of(event), scratch, []),
+          { defaultValue: undefined },
+        ).then((update) => {
+          const next = update?.messages?.[0];
+          if (next)
+            this.history.replaceOlderMessage(input.threadId, original, next);
+        });
+      },
       onMessagesSnapshotEvent: ({ event, messages, input }) => {
         if (!event.metadata?.cpki_run_history_page)
           this.history.authoritativeMessages(input.threadId, event, messages);
