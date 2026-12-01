@@ -20,6 +20,7 @@ import {
   resolveLearningContainerSelector,
 } from "../../core/learning";
 import { getPlatformErrorStatus } from "../shared/intelligence-utils";
+import { toAgentMessage } from "../../core/thread-run";
 import { startThreadLockHeartbeat } from "../../intelligence-platform/thread-lock-heartbeat";
 import { normalizeAnalyticsContext } from "../../intelligence-platform/analytics-context";
 import type { ThreadSummary } from "../../intelligence-platform";
@@ -288,7 +289,7 @@ export async function handleIntelligenceRun({
     );
   }
 
-  const canonicalInput: RunAgentInput = {
+  let canonicalInput: RunAgentInput = {
     ...input,
     threadId: canonicalThreadId,
     runId: canonicalRunId,
@@ -297,12 +298,56 @@ export async function handleIntelligenceRun({
   let persistedInputMessages: Message[] | undefined;
   if (Array.isArray(input.messages)) {
     try {
-      const historicMessageIds = new Set(
-        await runtime.intelligence.ɵgetThreadMessageIds({
+      const { __copilotkitRunHistory: history, ...forwardedProps } =
+        input.forwardedProps ?? {};
+      let historicMessageIds: Set<string>;
+      if (
+        history?.version === 1 &&
+        (history.fromMessageId === null ||
+          typeof history.fromMessageId === "string")
+      ) {
+        // Page reads keep older messages out of the browser. Restore only the
+        // unseen prefix: the submitted portion can contain edits or removals.
+        const platform = runtime.intelligence;
+        const stored = await platform.getThreadMessages({
           threadId: canonicalThreadId,
           userId,
-        }),
-      );
+        });
+        historicMessageIds = new Set(
+          stored.messages.map((message) => message.id),
+        );
+        const supplied = new Set(input.messages.map((message) => message.id));
+        let firstVisible = stored.messages.findIndex(
+          (message) => message.id === history.fromMessageId,
+        );
+        if (firstVisible < 0)
+          firstVisible = stored.messages.findIndex((message) =>
+            supplied.has(message.id),
+          );
+        const older = (
+          firstVisible < 0
+            ? stored.messages
+            : stored.messages.slice(0, firstVisible)
+        ).filter(
+          (message) => message.role !== "activity" && !supplied.has(message.id),
+        );
+        const prefix = await Promise.all(
+          older.map((message) => toAgentMessage(message, platform)),
+        );
+        canonicalInput = {
+          ...canonicalInput,
+          messages: [...prefix, ...input.messages],
+          forwardedProps,
+        };
+        agent.setMessages(canonicalInput.messages);
+      } else {
+        historicMessageIds = new Set(
+          await runtime.intelligence.ɵgetThreadMessageIds({
+            threadId: canonicalThreadId,
+            userId,
+          }),
+        );
+      }
       persistedInputMessages = input.messages.filter(
         (message) => !historicMessageIds.has(message.id),
       );
@@ -512,6 +557,7 @@ export async function handleIntelligenceRun({
       threadId: canonicalThreadId,
       runId: canonicalRunId,
       joinToken,
+      runHistoryVersion: 1,
       realtime: buildRealtimeConnectionInfo({
         clientUrl: runtime.intelligence.ɵgetClientWsUrl(),
         threadId: canonicalThreadId,

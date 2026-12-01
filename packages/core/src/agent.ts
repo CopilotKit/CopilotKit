@@ -890,6 +890,16 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     delegate?.clearReconnectCursor?.(threadId);
   }
 
+  /** Available after this proxy resolves its Intelligence transport. */
+  get intelligenceRunHistory() {
+    if (
+      !(this.delegate instanceof IntelligenceAgent) ||
+      this.delegate.threadId !== this.threadId
+    )
+      return undefined;
+    return this.delegate.intelligenceRunHistory;
+  }
+
   private async resolveDelegate(): Promise<RunnableAgent> {
     await this.ensureRuntimeConfiguration();
 

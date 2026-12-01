@@ -131,6 +131,46 @@ describe("intelligence run history lookup", () => {
     },
   );
 
+  it("restores the unseen model context and keeps edits in the submitted page", async () => {
+    const stored = [
+      { id: "older", role: "user", content: "Oldest context" },
+      { id: "msg-existing", role: "user", content: "Original" },
+      { id: "removed", role: "assistant", content: "Removed by user" },
+    ];
+    const fixture = setup(() => Response.json({ messages: stored }));
+    const input = {
+      ...runInput(),
+      forwardedProps: {
+        __copilotkitRunHistory: { version: 1, fromMessageId: "msg-existing" },
+        app: true,
+      },
+    };
+    const response = await handleIntelligenceRun({
+      runtime: fixture.runtime,
+      request: new Request("https://runtime.example/run"),
+      agentId: "test",
+      agent: fixture.agent,
+      input,
+    });
+    expect(response.status).toBe(200);
+    const expected = [stored[0], ...inputMessages];
+    expect(fixture.agent.messages).toEqual(expected);
+    expect(fixture.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          messages: expected,
+          forwardedProps: { app: true },
+        }),
+        persistedInputMessages: [inputMessages[1]],
+      }),
+    );
+    expect(
+      fixture.transport.mock.calls.filter(([url]) =>
+        String(url).includes("/messages"),
+      ),
+    ).toHaveLength(1);
+  });
+
   it("returns 502 and releases the lock when the lookup fails", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     const fixture = setup(() =>

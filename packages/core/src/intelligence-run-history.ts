@@ -1,0 +1,208 @@
+import type { AbstractAgent, Message } from "@ag-ui/client";
+
+/** View-only older messages. Live agent state and reconnect positions stay independent. */
+export interface IntelligenceRunHistorySnapshot {
+  readonly negotiated: boolean;
+  readonly hasOlder: boolean;
+  readonly loadingOlder: boolean;
+  readonly olderMessages: readonly Message[];
+}
+
+/** Run paging on an Intelligence agent or a CopilotKit proxy for one. */
+export interface IntelligenceRunHistory {
+  getSnapshot(): IntelligenceRunHistorySnapshot;
+  subscribe(listener: () => void): () => void;
+  loadOlder(): Promise<void>;
+}
+
+/** Read the agent's paging controller when it uses Intelligence. */
+export function getIntelligenceRunHistory(
+  agent: AbstractAgent,
+): IntelligenceRunHistory | undefined {
+  return (
+    agent as AbstractAgent & { intelligenceRunHistory?: IntelligenceRunHistory }
+  ).intelligenceRunHistory;
+}
+
+export interface RunWatermark {
+  runId: string;
+  eventId: string;
+  seq?: number;
+}
+export interface RunHistoryPage {
+  version: 1;
+  olderCursor: string | null;
+  newerCursor: string | null;
+  watermark: RunWatermark | null;
+  hasNewer: boolean;
+}
+
+const cursor = (value: unknown): value is string | null =>
+  value === null || (typeof value === "string" && value.length > 0);
+
+/** Legacy gateways omit runHistory. Malformed negotiated checkpoints cannot safely advance. */
+export function readRunHistoryPage(
+  payload: unknown,
+): RunHistoryPage | undefined {
+  const page = (payload as { runHistory?: Partial<RunHistoryPage> } | null)
+    ?.runHistory;
+  if (page?.version !== 1) return undefined;
+  const { olderCursor, newerCursor, watermark, hasNewer } = page;
+  if (
+    !cursor(olderCursor) ||
+    !cursor(newerCursor) ||
+    typeof hasNewer !== "boolean" ||
+    (watermark !== null &&
+      (!watermark ||
+        typeof watermark.runId !== "string" ||
+        !watermark.runId ||
+        typeof watermark.eventId !== "string" ||
+        !watermark.eventId ||
+        (watermark.seq !== undefined &&
+          (!Number.isSafeInteger(watermark.seq) || watermark.seq < 0))))
+  ) {
+    throw new Error("Invalid run history checkpoint");
+  }
+  return { version: 1, olderCursor, newerCursor, watermark, hasNewer };
+}
+
+const empty: IntelligenceRunHistorySnapshot = {
+  negotiated: false,
+  hasOlder: false,
+  loadingOlder: false,
+  olderMessages: [],
+};
+
+/** Owns one displayed thread. Its scroll requests never advance the live checkpoint. */
+export class RunHistoryStore implements IntelligenceRunHistory {
+  private listeners = new Set<() => void>();
+  private snapshot = empty;
+  private threadId?: string;
+  private older: string | null = null;
+  private newer: string | null = null;
+  private watermark: RunWatermark | null = null;
+  private work?: { controller: AbortController; promise: Promise<void> };
+  private truncatedInput = false;
+  fromMessageId: string | null = null;
+
+  captureFirstMessage(messages: readonly Readonly<Message>[]) {
+    if (this.truncatedInput && this.fromMessageId === null) {
+      this.fromMessageId =
+        messages.find((message) => message.role !== "activity")?.id ?? null;
+    }
+  }
+
+  constructor(
+    private readonly read: (
+      threadId: string,
+      before: string,
+      signal: AbortSignal,
+    ) => Promise<{ page: RunHistoryPage; messages: Message[] }>,
+  ) {}
+
+  getSnapshot = () => this.snapshot;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  reset(threadId: string) {
+    this.work?.controller.abort();
+    this.work = undefined;
+    this.threadId = threadId;
+    this.older = null;
+    this.newer = null;
+    this.watermark = null;
+    this.truncatedInput = false;
+    this.fromMessageId = null;
+    this.publish(empty);
+  }
+
+  select(threadId: string) {
+    if (this.threadId !== threadId) this.reset(threadId);
+  }
+
+  needsModelHistory(threadId: string) {
+    return this.threadId === threadId && this.truncatedInput;
+  }
+
+  request() {
+    return {
+      version: 1,
+      ...(this.watermark
+        ? { watermark: this.watermark }
+        : this.newer
+          ? { after: this.newer }
+          : {}),
+    };
+  }
+
+  delivered(threadId: string, watermark: RunWatermark) {
+    if (this.threadId === threadId && this.snapshot.negotiated)
+      this.watermark = watermark;
+  }
+
+  accept(threadId: string, page: RunHistoryPage) {
+    if (this.threadId !== threadId) return;
+    if (!this.snapshot.negotiated) {
+      this.older = page.olderCursor;
+      this.truncatedInput = this.older !== null;
+    }
+    this.newer = page.newerCursor ?? this.newer;
+    this.watermark = page.watermark;
+    if (!this.snapshot.negotiated)
+      this.publish({
+        ...this.snapshot,
+        negotiated: true,
+        hasOlder: this.older !== null,
+      });
+  }
+
+  loadOlder = (): Promise<void> => {
+    if (this.work) return this.work.promise;
+    const before = this.older;
+    const threadId = this.threadId;
+    if (!before || !threadId) return Promise.resolve();
+    const controller = new AbortController();
+    const promise = Promise.resolve().then(async () => {
+      try {
+        const { page, messages } = await this.read(
+          threadId,
+          before,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        if (page.olderCursor === before)
+          throw new Error("Run history page did not advance");
+        const ids = new Set(
+          this.snapshot.olderMessages.map((message) => message.id),
+        );
+        this.older = page.olderCursor;
+        this.publish({
+          ...this.snapshot,
+          hasOlder: this.older !== null,
+          olderMessages: [
+            ...messages.filter((message) => !ids.has(message.id)),
+            ...this.snapshot.olderMessages,
+          ],
+        });
+      } finally {
+        if (!controller.signal.aborted) {
+          this.work = undefined;
+          this.publish({ ...this.snapshot, loadingOlder: false });
+        }
+      }
+    });
+    this.work = { controller, promise };
+    this.publish({ ...this.snapshot, loadingOlder: true });
+    return promise;
+  };
+
+  private publish(snapshot: IntelligenceRunHistorySnapshot) {
+    if (this.snapshot === snapshot) return;
+    this.snapshot = snapshot;
+    for (const listener of this.listeners) listener();
+  }
+}
