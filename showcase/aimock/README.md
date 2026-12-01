@@ -3,9 +3,9 @@
 Tagline: aimock fixture-directory layout, context-routing semantics, schema
 validation, drift-risk surface, and the manual add/update fixture flow. For
 service reconstruction (Railway image / startCommand / fixture URLs) see
-[`./RAILWAY.md`](./RAILWAY.md). For matcher semantics / fixture-authoring
-gotchas (sequenceIndex, hasToolResult, context mirroring) see
-[`../GOTCHAS.md`](../GOTCHAS.md).
+[`./RAILWAY.md`](./RAILWAY.md). See the [fixture authoring gotchas](../GOTCHAS.md#fixture-authoring-gotchas)
+for current-turn `hasToolResult` matching and context routing, and
+[Aimock & Fixture Edge Cases](../GOTCHAS.md#aimock--fixture-edge-cases) for `sequenceIndex` counters.
 
 Deterministic LLM fixture server for showcase E2E testing. Replaces real LLM API calls (OpenAI, Anthropic, Gemini) with pre-recorded responses so Playwright tests can run PR-gated in CI without API keys and without rate limits or non-determinism.
 
