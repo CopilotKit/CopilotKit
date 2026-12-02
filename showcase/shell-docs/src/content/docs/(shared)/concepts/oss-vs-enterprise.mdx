@@ -19,7 +19,7 @@ The TypeScript runtime is the default, most fully featured implementation and th
 |                                                                         | Open source only             | Needs CopilotKit Intelligence |
 | ----------------------------------------------------------------------- | ---------------------------- | ----------------------------- |
 | Agent chat, frontend tools, agent state, gen-UI                         | Yes                          |                               |
-| Any AG-UI integration (LangGraph, Mastra, Built-in, custom)             | Yes                          |                               |
+| Any AG-UI integration (LangChain, Mastra, Built-in, custom)             | Yes                          |                               |
 | Framework-native or application-owned persistence                       | You operate and integrate it |                               |
 | Local Inspector for live events, tools, state, and connection debugging | Yes                          |                               |
 | AG-UI Streams with saved UI, resumable runs, and realtime sync           |                              | Yes                           |
@@ -53,7 +53,7 @@ Everything you need to build a working agentic app, with no external service fro
 - **Runtime**: `@copilotkit/runtime`, the request handler that mounts in your application server. Framework-agnostic core plus thin adapters for Express, Hono, Bun, Deno, Cloudflare Workers.
 - **AG-UI protocol**: open standard for communication between agents and frontends. Typed events for text, tool calls, state, reasoning, and run lifecycle. Transport-agnostic.
 - **Built-in Agent**: `BuiltInAgent` runs an in-process agent loop (OpenAI / Anthropic / Google / any AI-SDK model) without requiring an external framework.
-- **Integrations**: first-party adapters for LangGraph (Python / TypeScript / FastAPI), Mastra, CrewAI, Pydantic AI, Microsoft Agent Framework, AWS Strands, Google ADK, and others.
+- **Integrations**: first-party adapters for LangChain (Python / TypeScript / FastAPI), Mastra, CrewAI, Pydantic AI, Microsoft Agent Framework, AWS Strands, Google ADK, and others.
 - **Generative UI primitives**: tool rendering, state rendering, headless APIs, and framework-native theming.
 
 ## What's in CopilotKit Intelligence
