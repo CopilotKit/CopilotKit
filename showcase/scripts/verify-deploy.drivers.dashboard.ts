@@ -1,7 +1,10 @@
 import type { ProbeTarget } from "./verify-deploy";
 import type { ProbeOutcome } from "./verify-deploy.drivers";
 import type { FetchLike } from "./verify-deploy.drivers.baseline";
-import { probeBaseline } from "./verify-deploy.drivers.baseline";
+import {
+  probeBaseline,
+  probeRequestHeaders,
+} from "./verify-deploy.drivers.baseline";
 
 const DRIVER_LABEL = "dashboard";
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -114,7 +117,7 @@ async function checkRuntimeConfigSentinels(
   try {
     res = await fetchImpl(url, {
       method: "GET",
-      headers: { "User-Agent": "verify-deploy" },
+      headers: probeRequestHeaders(),
       signal: controller.signal,
     });
   } catch (e: unknown) {

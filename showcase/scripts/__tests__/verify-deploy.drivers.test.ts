@@ -1293,3 +1293,94 @@ describe("probeDashboard runtime-config sentinel guard", () => {
     });
   });
 });
+
+describe("x-showcase-verify probe header (Cloudflare SBFM skip)", () => {
+  // Cloudflare custom rule on the copilotkit.ai zone skips Super Bot Fight
+  // Mode for GET / on the Showcase shell/dashboard hosts ONLY when this
+  // header carries the secret. Without it, runners outside AS8075 get a
+  // 403 managed challenge and the release gate goes red.
+  const ENV = "SHOWCASE_VERIFY_PROBE_TOKEN";
+  const SECRET = "test-probe-secret";
+
+  async function withProbeEnv(
+    value: string | undefined,
+    fn: () => Promise<void>,
+  ): Promise<void> {
+    const orig = process.env[ENV];
+    if (value === undefined) delete process.env[ENV];
+    else process.env[ENV] = value;
+    try {
+      await fn();
+    } finally {
+      if (orig === undefined) delete process.env[ENV];
+      else process.env[ENV] = orig;
+    }
+  }
+
+  function headersOf(
+    fetchImpl: FetchLike,
+    match: (url: string) => boolean,
+  ): Array<Record<string, string> | undefined> {
+    return (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .filter(([url]) => match(url as string))
+      .map(([, init]) => (init as Parameters<FetchLike>[1])?.headers);
+  }
+
+  it("checkHealthcheck200 sends the header when the env var is set", async () => {
+    await withProbeEnv(SECRET, async () => {
+      const fetchImpl = makeFetch(() =>
+        Promise.resolve(mkResponse({ status: 200 })),
+      );
+      await checkHealthcheck200("shell.example", "/", fetchImpl, 5000, "shell");
+      const [h] = headersOf(fetchImpl, () => true);
+      expect(h?.["x-showcase-verify"]).toBe(SECRET);
+      expect(h?.["User-Agent"]).toBe("verify-deploy");
+    });
+  });
+
+  it("checkHealthcheck200 omits the header when the env var is unset or empty", async () => {
+    for (const value of [undefined, ""]) {
+      await withProbeEnv(value, async () => {
+        const fetchImpl = makeFetch(() =>
+          Promise.resolve(mkResponse({ status: 200 })),
+        );
+        await checkHealthcheck200(
+          "shell.example",
+          "/",
+          fetchImpl,
+          5000,
+          "shell",
+        );
+        const [h] = headersOf(fetchImpl, () => true);
+        expect(h).not.toHaveProperty("x-showcase-verify");
+      });
+    }
+  });
+
+  it("probeDashboard sends it on both page GETs and never to Railway GraphQL", async () => {
+    await withProbeEnv(SECRET, async () => {
+      const seam = makeFetch((url) => {
+        if (url.includes("/graphql/v2"))
+          return gqlDeploymentResponse("SUCCESS");
+        return Promise.resolve(
+          mkResponse({ status: 200, text: "<html></html>" }),
+        );
+      });
+      const target: ProbeTarget = {
+        name: "dashboard",
+        host: asHost(domainFor("dashboard", "prod")),
+        driver: "dashboard",
+      };
+      await withGlobalSeam(seam, TOKEN, async () => {
+        const out = await probeDashboard(target);
+        expect(out.ok).toBe(true);
+      });
+      const page = headersOf(seam, (u) => !u.includes("/graphql/v2"));
+      expect(page.length).toBe(2);
+      for (const h of page) expect(h?.["x-showcase-verify"]).toBe(SECRET);
+      const gql = headersOf(seam, (u) => u.includes("/graphql/v2"));
+      expect(gql.length).toBeGreaterThan(0);
+      for (const h of gql) expect(h).not.toHaveProperty("x-showcase-verify");
+    });
+  });
+});

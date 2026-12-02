@@ -460,6 +460,22 @@ export async function checkDeploymentSuccess(
 }
 
 /**
+ * Headers for every GET against a probed service host (never the Railway
+ * GraphQL API). Besides the `verify-deploy` User-Agent, this carries the
+ * secret `x-showcase-verify` header when `SHOWCASE_VERIFY_PROBE_TOKEN` is
+ * set. A Cloudflare custom rule on the copilotkit.ai zone skips Super Bot
+ * Fight Mode for GET / on the Showcase shell and dashboard hosts only when
+ * this header matches; without it, runners outside GitHub's Azure ASN get a
+ * 403 managed challenge and the gate goes red.
+ */
+export function probeRequestHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "User-Agent": "verify-deploy" };
+  const token = process.env.SHOWCASE_VERIFY_PROBE_TOKEN;
+  if (token) headers["x-showcase-verify"] = token;
+  return headers;
+}
+
+/**
  * GET `https://<host><healthcheckPath>` and assert HTTP 200. Returns an
  * error string on any non-200 / fetch failure; `undefined` on success.
  */
@@ -476,7 +492,7 @@ export async function checkHealthcheck200(
     res = await fetchWithTimeout(
       fetchImpl,
       url,
-      { method: "GET", headers: { "User-Agent": "verify-deploy" } },
+      { method: "GET", headers: probeRequestHeaders() },
       timeoutMs,
     );
   } catch (e: unknown) {
