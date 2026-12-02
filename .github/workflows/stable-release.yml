@@ -114,6 +114,12 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
+      - name: Credit contributors in the release notes
+        if: inputs.dry_run != true
+        run: pnpm tsx scripts/release/add-contributors.ts "${{ steps.prepare.outputs.version }}" "${{ inputs.scope }}"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
       # release-notes.md is untracked scratch. The lane's CHANGELOG.md is the
       # committed artifact: create-pull-request stages it (a tracked file), the
       # release PR merges it to main, and the publish job reads the section back
