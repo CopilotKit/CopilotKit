@@ -81,6 +81,34 @@ function runMatrix(
 }
 
 describe("showcase PR build matrix", () => {
+  it("checks Omnara in the same standalone context used for staging builds", () => {
+    expect(filters.omnara).toEqual(["showcase/integrations/omnara/**"]);
+    const { outputs, matrix } = runMatrix(["omnara"]);
+    expect(matrix).toEqual([
+      {
+        dispatch_name: "omnara",
+        filter_key: "omnara",
+        context: "showcase/integrations/omnara",
+        image: "showcase-omnara",
+        timeout: 30,
+        build_args: "",
+        dockerfile: "",
+      },
+    ]);
+    expect(outputs.needs_angular).toBe("true");
+    expect(outputs.needs_vue).toBe("true");
+    const build = readFileSync(
+      join(WORKFLOWS_DIR, "showcase_build.yml"),
+      "utf8",
+    );
+    const publishMatrix = parseJsonLiteralFromRun<
+      Array<{ dispatch_name: string }>
+    >(build, "ALL_SERVICES");
+    expect(
+      publishMatrix.find((service) => service.dispatch_name === "omnara"),
+    ).toMatchObject(matrix[0]);
+  });
+
   it.each([
     { name: "empty", changes: [], images: [], angular: false, vue: false },
     {

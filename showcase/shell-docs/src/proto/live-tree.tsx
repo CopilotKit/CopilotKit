@@ -31,6 +31,7 @@ import {
 } from "@/lib/live-scope";
 import type { FrontendId } from "./data";
 import { frameworkById } from "./data";
+import { withBasePath } from "@/lib/base-path";
 
 /**
  * The live sidebar for a URL (`src/lib/live-nav.ts` has its parts): the
@@ -177,8 +178,8 @@ function isTopRow(sidebar: NavNode[], i: number) {
   return !sidebar.slice(0, i + 1).some((n) => n.type === "section");
 }
 
-/** Each frontend's own reference, from the outline's Reference row. */
-const REFERENCE_FOR: Record<FrontendId, string> = {
+/** Each docs frontend's own reference, from the outline's Reference row. */
+const REFERENCE_FOR: Partial<Record<FrontendId, string>> = {
   react: `/reference/${REFERENCE_ROOT_VERSION}`,
   vue: "/reference/vue",
   angular: "/reference/angular",
@@ -209,7 +210,9 @@ function drawer(nav: LiveNav, scope: ReturnType<typeof scopeFromPath>) {
       ) : undefined;
     if (p.href) {
       const url =
-        p.href === "/reference" ? REFERENCE_FOR[scope.frontend] : p.href;
+        p.href === "/reference"
+          ? (REFERENCE_FOR[scope.frontend] ?? p.href)
+          : p.href;
       return {
         type: "page",
         name: p.title,
@@ -379,7 +382,7 @@ function RecipeLogo({ src, className }: { src: string; className?: string }) {
   return (
     // oxlint-disable-next-line nextjs/no-img-element -- tiny static marks; next/image adds nothing here
     <img
-      src={src}
+      src={withBasePath(src)}
       alt=""
       aria-hidden="true"
       width={16}
