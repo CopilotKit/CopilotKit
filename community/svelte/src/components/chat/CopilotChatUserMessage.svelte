@@ -237,7 +237,7 @@
     {#if toolbarSnippet}
       {@render toolbarSnippet({ message, showBranchNavigation, hasEditAction })}
     {:else}
-      <div class="cpk:w-full cpk:bg-transparent cpk:flex cpk:items-center cpk:justify-end cpk:-mr-[5px] cpk:mt-[4px] cpk:invisible cpk:group-hover:visible cpk:group-focus-within:visible">
+      <div class="cpk:w-full cpk:bg-transparent cpk:flex cpk:items-center cpk:justify-end cpk:-mr-[5px] cpk:mt-[4px] cpk:opacity-0 cpk:group-hover:opacity-100 cpk:group-focus-within:opacity-100">
         <div class="cpk:flex cpk:items-center cpk:gap-1 cpk:justify-end">
           {#if toolbarItems}{@render toolbarItems()}{/if}
 

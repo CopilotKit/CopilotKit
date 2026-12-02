@@ -61,7 +61,7 @@
   >
     <div class="copilotkit-sidebar-header">
       <h3 class="copilotkit-sidebar-title">Copilot</h3>
-      <button class="copilotkit-sidebar-close" aria-label="Close chat" onclick={close}>✕</button>
+      <button type="button" class="copilotkit-sidebar-close" aria-label="Close chat" onclick={close}>✕</button>
     </div>
     <div class="copilotkit-sidebar-body">
       <CopilotChat {...chatProps} />

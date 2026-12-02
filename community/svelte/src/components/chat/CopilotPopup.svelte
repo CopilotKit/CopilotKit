@@ -109,7 +109,7 @@
     >
       <div class="copilotkit-popup-header">
         <h3 id="copilot-popup-title" class="copilotkit-popup-title">Copilot</h3>
-        <button class="copilotkit-popup-close" aria-label="Close chat" onclick={close}>✕</button>
+        <button type="button" class="copilotkit-popup-close" aria-label="Close chat" onclick={close}>✕</button>
       </div>
       <div class="copilotkit-popup-body">
         <CopilotChat {...chatProps} />
