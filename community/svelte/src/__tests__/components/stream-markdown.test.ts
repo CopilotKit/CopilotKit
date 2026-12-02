@@ -8,17 +8,22 @@ describe("StreamMarkdown", () => {
       props: { content: "```ts\nconst answer = 42;\n```" },
     });
 
-    const block = await waitFor(() => view.getByTestId("copilot-code-block-language"));
+    const block = await waitFor(() =>
+      view.getByTestId("copilot-code-block-language"),
+    );
     expect(block.textContent).toBe("typescript");
 
-    const codeBlock = view.container.querySelector('[data-streamdown="code-block"]');
+    const codeBlock = view.container.querySelector(
+      '[data-streamdown="code-block"]',
+    );
     expect(codeBlock).not.toBeNull();
     expect(
       codeBlock?.querySelector('[data-streamdown="code-block-header"]'),
     ).not.toBeNull();
     expect(
-      codeBlock?.querySelector('[data-streamdown="code-block-body"]'),
-    ).not.toBeNull();
+      codeBlock?.querySelector('[data-streamdown="code-block-body"]')
+        ?.textContent,
+    ).toBe("const answer = 42;");
 
     expect(view.getByTestId("copilot-code-block-copy")).toBeTruthy();
     expect(view.getByTestId("copilot-code-block-download")).toBeTruthy();
@@ -54,7 +59,9 @@ describe("StreamMarkdown", () => {
     });
 
     await waitFor(() => {
-      expect(view.container.querySelector('[data-streamdown="table"]')).not.toBeNull();
+      expect(
+        view.container.querySelector('[data-streamdown="table"]'),
+      ).not.toBeNull();
     });
 
     expect(

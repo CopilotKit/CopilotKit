@@ -73,6 +73,6 @@
       </button>
     </div>
   </div>
-  <pre data-streamdown="code-block-body"><!-- eslint-disable-next-line svelte/no-at-html-tags -- highlight.js escapes the source before wrapping tokens -->
-    <code class="hljs">{@html highlighted}</code></pre>
+  <!-- eslint-disable-next-line svelte/no-at-html-tags -- highlight.js escapes the source before wrapping tokens -->
+  <pre data-streamdown="code-block-body"><code class="hljs">{@html highlighted}</code></pre>
 </div>
