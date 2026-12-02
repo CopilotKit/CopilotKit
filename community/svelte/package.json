@@ -23,6 +23,13 @@
   "sideEffects": [
     "**/*.css"
   ],
+  "files": [
+    "dist",
+    "src",
+    "!src/__tests__",
+    "LICENSE",
+    "README.md"
+  ],
   "svelte": "./src/index.ts",
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
