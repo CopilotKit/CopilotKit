@@ -25,6 +25,8 @@ import financialData from "./db.json";
 
 export interface Env extends ModelEnv {
   Assistant: DurableObjectNamespace<Assistant>;
+  /** When set, the Worker serves only requests that send it as a bearer token. */
+  AGENT_TOKEN?: string;
 }
 
 interface Todo {

@@ -14,6 +14,8 @@ services:
     environment:
       - OPENAI_API_KEY=test-key-for-aimock
       - OPENAI_BASE_URL=http://aimock:4010/v1
+      # The deploy path: the Worker refuses runs without this token.
+      - AGENT_TOKEN=smoke-test-token
     depends_on:
       aimock:
         condition: service_started
@@ -36,6 +38,7 @@ services:
       dockerfile: docker/Dockerfile.app
     environment:
       - AGENT_URL=http://agent:8000
+      - AGENT_TOKEN=smoke-test-token
     depends_on:
       agent:
         condition: service_healthy

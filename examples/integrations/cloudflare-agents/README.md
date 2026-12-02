@@ -61,7 +61,7 @@ The frontend runs on port 3000. The Worker runs on port 8000 under
 `wrangler dev`. To check it, open <http://localhost:8000/health>.
 
 `wrangler dev` reads the Worker's settings (`OPENAI_API_KEY`,
-`COPILOTKIT_AGENT_MODEL`, `OPENAI_BASE_URL`) from the root `.env`
+`COPILOTKIT_AGENT_MODEL`, `OPENAI_BASE_URL`, `AGENT_TOKEN`) from the root `.env`
 (`--env-file ../.env`, see `scripts/run-agent.sh`), so set them there rather
 than exporting them in your shell. The Durable Objects' local storage lives in
 `agent/.wrangler/`; delete that folder to start from empty threads.
@@ -81,7 +81,20 @@ than exporting them in your shell. The Durable Objects' local storage lives in
    `https://copilotkit-cloudflare-agents-starter.<your-subdomain>.workers.dev`.
    Later deploys can run `npm run deploy:agent` from the starter root.
 
-2. Give the Worker your OpenAI API key, as a secret:
+2. Protect the Worker with a token before it gets your OpenAI key. Without
+   one, the Worker answers anyone who can reach its URL. Generate a token and
+   store it as a secret:
+
+   ```bash
+   node -e "console.log(crypto.randomUUID())"
+   npx wrangler secret put AGENT_TOKEN
+   ```
+
+   With `AGENT_TOKEN` set, the Worker serves only requests that send
+   `Authorization: Bearer <token>`, as the app does (`src/agent.ts`).
+   `/health` stays open.
+
+3. Give the Worker your OpenAI API key, as a secret:
 
    ```bash
    npx wrangler secret put OPENAI_API_KEY
@@ -90,16 +103,14 @@ than exporting them in your shell. The Durable Objects' local storage lives in
    Set `COPILOTKIT_AGENT_MODEL` and `OPENAI_BASE_URL` the same way if you
    changed them, or add them to `vars` in `agent/wrangler.jsonc`.
 
-3. Point the app at the deployed Worker. Set `AGENT_URL` in `.env` (or in your
-   Next.js host's environment) to the URL from step 1, and start only the app:
+4. Point the app at the deployed Worker. In `.env` (or in your Next.js host's
+   environment), set `AGENT_URL` to the URL from step 1 and `AGENT_TOKEN` to
+   the token from step 2. Then start only the app, from the starter root:
 
    ```bash
+   cd ..
    npm run dev:ui
    ```
-
-The deployed Worker answers anyone who can reach its URL. Before you share it,
-put it behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/)
-or add your own authentication to `agent/src/index.ts`.
 
 ## Useful commands
 

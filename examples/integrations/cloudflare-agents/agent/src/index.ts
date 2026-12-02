@@ -19,9 +19,29 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return Response.json({ status: "ok" });
     }
+    // Every run spends your model key. With AGENT_TOKEN set (as it is once
+    // deployed, see the README), only callers that send it as a bearer token
+    // get through; the Next.js app does (src/agent.ts).
+    if (env.AGENT_TOKEN && !hasToken(request, env.AGENT_TOKEN)) {
+      return new Response("Unauthorized", {
+        status: 401,
+        headers: { "WWW-Authenticate": "Bearer" },
+      });
+    }
     return (
       (await routeAgentRequest(await toThreadRequest(request), env)) ??
       new Response("Not found", { status: 404 })
     );
   },
 } satisfies ExportedHandler<Env>;
+
+/** Whether the request carries `Authorization: Bearer <token>`, compared in constant time. */
+function hasToken(request: Request, token: string): boolean {
+  const encoder = new TextEncoder();
+  const sent = encoder.encode(request.headers.get("Authorization") ?? "");
+  const expected = encoder.encode(`Bearer ${token}`);
+  return (
+    sent.byteLength === expected.byteLength &&
+    crypto.subtle.timingSafeEqual(sent, expected)
+  );
+}

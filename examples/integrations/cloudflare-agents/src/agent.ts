@@ -12,5 +12,9 @@ export function createDefaultAgent(): HttpAgent {
     url:
       (process.env.AGENT_URL || "http://localhost:8000").replace(/\/+$/, "") +
       "/agents/assistant",
+    // The deployed Worker refuses runs without its AGENT_TOKEN (see the README).
+    headers: process.env.AGENT_TOKEN
+      ? { Authorization: `Bearer ${process.env.AGENT_TOKEN}` }
+      : undefined,
   });
 }
