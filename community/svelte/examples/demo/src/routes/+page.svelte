@@ -22,14 +22,15 @@
 </CopilotKitProvider>
 
 <style>
-  :global(*) {
-    margin: 0;
-    padding: 0;
+  :global(*),
+  :global(*::before),
+  :global(*::after) {
     box-sizing: border-box;
   }
 
   :global(html, body) {
     height: 100%;
+    margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     background: #f1f5f9;
   }

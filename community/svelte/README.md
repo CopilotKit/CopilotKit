@@ -43,6 +43,22 @@ registration. Import the public stylesheet once at the application root.
 </CopilotKitProvider>
 ```
 
+### Global CSS resets
+
+The stylesheet ships in a low-priority layer and only targets elements inside
+`[data-copilotkit]`, so it does not reset your application's own markup. Avoid
+adding `* { margin: 0; padding: 0 }` or similar resets at the application root:
+they also strip spacing from the chat's internal elements, which makes message
+spacing and markdown blocks collapse. Reset only what you need, for example:
+
+```css
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+```
+
 ## Render chat
 
 ```svelte
