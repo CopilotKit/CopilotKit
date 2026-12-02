@@ -105,7 +105,7 @@ describe("CopilotChat", () => {
     } as unknown as AbstractAgent;
 
     const secondMessage = dispatchAfterActiveRunSettles(agent, dispatch);
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
     expect(dispatch).not.toHaveBeenCalled();
 
     settleActiveRun();
