@@ -1955,8 +1955,8 @@ importers:
   examples/v2/react-router:
     dependencies:
       '@ai-sdk/openai':
-        specifier: latest
-        version: 3.0.63(zod@3.25.76)
+        specifier: ^3.0.141
+        version: 3.0.147(zod@3.25.76)
       '@copilotkit/react-core':
         specifier: workspace:*
         version: link:../../../packages/react-core
@@ -4992,12 +4992,6 @@ packages:
 
   '@ai-sdk/openai@3.0.147':
     resolution: {integrity: sha512-OBogVZLOdS6TXjSi6l4hEVgWkC2ijCkSvffGLW2FT9oSYBu9frvsvkh+U3sWFM5OpxqScNpehQAahOp/Qs1kRA==}
-    engines: {node: '>=18'}
-    peerDependencies:
-      zod: '>=3.22.3'
-
-  '@ai-sdk/openai@3.0.63':
-    resolution: {integrity: sha512-4yY/m8a57MNNVoJCsXuNblKf6BO4yuAuLKRX4tzSNffBEBSp1FlcWdPE0Z4FkqUeS0AJhYSSqp0GIiA/cIcDNA==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: '>=3.22.3'
@@ -29739,12 +29733,6 @@ snapshots:
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@3.25.76)
-      zod: 3.25.76
-
-  '@ai-sdk/openai@3.0.63(zod@3.25.76)':
-    dependencies:
-      '@ai-sdk/provider': 3.0.10
-      '@ai-sdk/provider-utils': 4.0.27(zod@3.25.76)
       zod: 3.25.76
 
   '@ai-sdk/provider-utils@2.2.8(zod@3.25.76)':

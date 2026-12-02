@@ -5,28 +5,39 @@ import { collectEvents } from "./test-helpers";
 // Runs the real `ai` and `@ai-sdk/openai` packages and records the HTTP request
 // body, so it checks what the installed OpenAI provider actually sends (#8356).
 // A mocked provider cannot catch a provider version that drops the setting.
-function captureOpenAIRequests(): Record<string, any>[] {
-  const bodies: Record<string, any>[] = [];
+type CapturedRequest = { url: string; body: Record<string, any> };
+
+function captureOpenAIRequests(): CapturedRequest[] {
+  const requests: CapturedRequest[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (_url: unknown, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)));
+    vi.fn(async (url: unknown, init?: RequestInit) => {
+      requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
       return new Response(
         JSON.stringify({ error: { message: "stop", type: "invalid_request" } }),
         { status: 400, headers: { "content-type": "application/json" } },
       );
     }),
   );
-  return bodies;
+  return requests;
 }
 
+const ENDPOINTS = {
+  responses: "https://api.openai.com/v1/responses",
+  chat: "https://api.openai.com/v1/chat/completions",
+};
+
+// Runs the agent once and returns the first request body. It also checks that
+// the request went to the expected endpoint with the expected model, so a test
+// cannot pass on a request for a different API or model.
 async function firstRequest(
   api: "responses" | "chat",
   config: ConstructorParameters<typeof BuiltInAgent>[0],
 ): Promise<Record<string, any>> {
   vi.stubEnv("OPENAI_API_KEY", "test-key");
   vi.stubEnv("COPILOTKIT_OPENAI_API", api);
-  const bodies = captureOpenAIRequests();
+  vi.stubEnv("OPENAI_BASE_URL", undefined);
+  const requests = captureOpenAIRequests();
   await collectEvents(
     new BuiltInAgent(config)["run"]({
       threadId: "thread",
@@ -37,8 +48,11 @@ async function firstRequest(
       state: {},
     }),
   ).catch(() => undefined);
-  expect(bodies.length).toBeGreaterThan(0);
-  return bodies[0];
+  expect(requests.length).toBeGreaterThan(0);
+  const { url, body } = requests[0];
+  expect(url).toBe(ENDPOINTS[api]);
+  expect(`openai/${body.model}`).toBe(config.model);
+  return body;
 }
 
 afterEach(() => {
@@ -54,7 +68,6 @@ describe("OpenAI reasoning effort in the request", () => {
         model: `openai/${model}`,
         providerOptions: { openai: { reasoningEffort: "low" } },
       });
-      expect(body.model).toBe(model);
       expect(body.reasoning).toEqual({ effort: "low" });
     },
   );
