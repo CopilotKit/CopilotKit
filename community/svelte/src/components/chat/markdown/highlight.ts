@@ -1,4 +1,4 @@
-import hljs from "highlight.js/lib/common";
+import hljs from "highlight.js";
 
 const LANGUAGE_ALIASES: Record<string, string> = {
   js: "javascript",

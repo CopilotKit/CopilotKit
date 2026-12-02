@@ -9,8 +9,14 @@
     children?: import("svelte").Snippet;
   } = $props();
 
+  // Some markdown parsers hand over the raw token including the fence
+  // backticks. Trim them so inline code renders as plain text.
+  function stripFence(value: string): string {
+    return value.replace(/^`+/, "").replace(/`+$/, "");
+  }
+
   const content = $derived(
-    typeof text === "string" ? text : (raw ?? "").replace(/`/g, ""),
+    typeof text === "string" ? stripFence(text) : stripFence(raw ?? ""),
   );
 </script>
 

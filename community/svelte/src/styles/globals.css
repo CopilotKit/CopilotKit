@@ -305,12 +305,6 @@
     @apply cpk:rounded cpk:bg-muted cpk:px-1.5 cpk:py-0.5 cpk:font-mono cpk:text-sm;
   }
 
-  /* Tailwind Typography injects literal backticks around inline code. */
-  [data-copilotkit] [data-streamdown="inline-code"]::before,
-  [data-copilotkit] [data-streamdown="inline-code"]::after {
-    content: none;
-  }
-
   [data-copilotkit] [data-streamdown="image-wrapper"] {
     @apply cpk:relative cpk:my-4 cpk:inline-block;
   }
@@ -328,7 +322,7 @@
   }
 
   [data-copilotkit] [data-streamdown="code-block-body"] {
-    @apply cpk:overflow-x-auto cpk:border-t cpk:border-border cpk:p-4 cpk:text-sm;
+    @apply cpk:overflow-x-auto cpk:border-t cpk:border-border;
   }
 
   [data-copilotkit] [data-streamdown="code-block-copy-button"],
@@ -336,16 +330,8 @@
     @apply cpk:cursor-pointer cpk:p-1 cpk:text-muted-foreground cpk:transition-all cpk:hover:text-foreground cpk:disabled:cursor-not-allowed cpk:disabled:opacity-50;
   }
 
-  [data-copilotkit] [data-streamdown="code-block-body"] {
-    @apply cpk:m-0 cpk:rounded-none cpk:border-0;
-    background-color: var(--muted);
-    color: var(--foreground);
-  }
-
   [data-copilotkit] [data-streamdown="code-block-body"] > code {
-    @apply cpk:bg-transparent cpk:p-0 cpk:font-mono cpk:text-sm;
-    color: inherit;
-    white-space: pre;
+    @apply cpk:font-mono;
   }
 
   /* Syntax highlighting (highlight.js token classes), light + dark. */
@@ -675,4 +661,31 @@
   .cpk-intelligence-indicator__icon-check {
     transition: none;
   }
+}
+
+/* Tailwind Typography emits its `cpk:prose` rules into the utilities layer, so
+   anything in `@layer components` loses to it. These overrides stay unlayered:
+   unlayered rules win over every layer, which keeps markdown parity with React
+   without fighting the cascade. */
+[data-copilotkit] [data-streamdown="inline-code"]::before,
+[data-copilotkit] [data-streamdown="inline-code"]::after {
+  content: none;
+}
+
+[data-copilotkit] [data-streamdown="code-block-body"] {
+  background-color: var(--muted);
+  color: var(--foreground);
+  margin: 0;
+  padding: 1rem;
+  border-radius: 0;
+  font-size: var(--cpk-text-sm);
+  line-height: 1.6;
+}
+
+[data-copilotkit] [data-streamdown="code-block-body"] > code {
+  background-color: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
 }
