@@ -37,6 +37,28 @@
       }
     },
     {
+      "match": { "toolCallId": "call_search_flights_001" },
+      "response": {
+        "content": "Here are two flights from San Francisco to New York."
+      }
+    },
+    {
+      "match": {
+        "userMessage": "Find two flights from SFO to JFK",
+        "toolName": "search_flights",
+        "hasToolResult": false
+      },
+      "response": {
+        "toolCalls": [
+          {
+            "name": "search_flights",
+            "arguments": "{\"flights\":[{\"id\":\"1\",\"airline\":\"United Airlines\",\"airlineLogo\":\"https://www.gstatic.com/flights/airline_logos/70px/UA.png\",\"flightNumber\":\"UA 1234\",\"origin\":\"SFO\",\"destination\":\"JFK\",\"date\":\"Tue, Mar 10\",\"departureTime\":\"08:00\",\"arrivalTime\":\"16:35\",\"duration\":\"5h 35m\",\"status\":\"On time\",\"statusIcon\":\"https://placehold.co/16x16/22c55e/22c55e.png\",\"price\":\"$349\"},{\"id\":\"2\",\"airline\":\"Delta\",\"airlineLogo\":\"https://www.gstatic.com/flights/airline_logos/70px/DL.png\",\"flightNumber\":\"DL 5678\",\"origin\":\"SFO\",\"destination\":\"JFK\",\"date\":\"Tue, Mar 10\",\"departureTime\":\"11:15\",\"arrivalTime\":\"19:50\",\"duration\":\"5h 35m\",\"status\":\"On time\",\"statusIcon\":\"https://placehold.co/16x16/22c55e/22c55e.png\",\"price\":\"$389\"}]}",
+            "id": "call_search_flights_001"
+          }
+        ]
+      }
+    },
+    {
       "match": {
         "userMessage": "Create a sales dashboard with total revenue",
         "toolName": "render_a2ui"

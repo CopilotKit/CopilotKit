@@ -37,12 +37,15 @@ export const demonstrationCatalogDefinitions = {
       gap: z.number().optional(),
       align: z.string().optional(),
       justify: z.string().optional(),
-      // Union with { componentId, path } so GenericBinder treats this as
-      // STRUCTURAL and resolves template children from the data model.
-      children: z.union([
-        z.array(z.string()),
-        z.object({ componentId: z.string(), path: z.string() }),
-      ]),
+      // Child ids, or a template over a data-model list. The ChildList
+      // reference tells the binder these are children, not a data binding:
+      // without it, `{ componentId, path }` reads as a binding to `path`.
+      children: z
+        .union([
+          z.array(z.string()),
+          z.object({ componentId: z.string(), path: z.string() }),
+        ])
+        .describe("REF:#/$defs/ChildList"),
     }),
   },
 
@@ -51,11 +54,13 @@ export const demonstrationCatalogDefinitions = {
     props: z.object({
       gap: z.number().optional(),
       align: z.string().optional(),
-      // Same union as Row — required for template children support.
-      children: z.union([
-        z.array(z.string()),
-        z.object({ componentId: z.string(), path: z.string() }),
-      ]),
+      // Same as Row: child ids, or a template over a data-model list.
+      children: z
+        .union([
+          z.array(z.string()),
+          z.object({ componentId: z.string(), path: z.string() }),
+        ])
+        .describe("REF:#/$defs/ChildList"),
     }),
   },
 
