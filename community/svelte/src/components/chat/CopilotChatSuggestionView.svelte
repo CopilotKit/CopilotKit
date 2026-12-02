@@ -29,7 +29,7 @@
   .copilotkit-suggestions {
     display: flex;
     gap: 8px;
-    padding: 8px 16px;
+    padding: 0;
     overflow-x: auto;
     flex-wrap: wrap;
   }

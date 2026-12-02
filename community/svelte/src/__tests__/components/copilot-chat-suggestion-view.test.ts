@@ -14,6 +14,12 @@ describe("CopilotChatSuggestionView", () => {
       },
     });
 
-    expect(view.getAllByRole("button")).toHaveLength(2);
+    const buttons = view.getAllByRole("button");
+    expect(buttons).toHaveLength(2);
+    // Pills show the short `title`, not the (possibly identical) `message`.
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual([
+      "First",
+      "Second",
+    ]);
   });
 });

@@ -20,7 +20,7 @@
   {#if isLoading}
     <span class="copilotkit-spinner"></span>
   {/if}
-  {suggestion.message}
+  {suggestion.title}
 </button>
 
 <style>
