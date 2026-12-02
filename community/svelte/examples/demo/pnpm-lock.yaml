@@ -12,8 +12,8 @@ importers:
         specifier: 1.87.1
         version: 1.87.1(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@langchain/langgraph-sdk@1.16.0(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0)))(@opentelemetry/api@1.10.0)(@types/express@5.0.6)(express@5.3.0)(langchain@1.6.5(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(openai@5.23.2(ws@8.23.0)(zod@3.25.76))
       '@copilotkit/svelte':
-        specifier: file:../..
-        version: file:../..(lit@3.3.3)(svelte@5.57.3)
+        specifier: link:../..
+        version: link:../..
       '@copilotkit/voice':
         specifier: 1.87.1
         version: 1.87.1(@copilotkit/runtime@1.87.1(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@langchain/langgraph-sdk@1.16.0(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0)))(@opentelemetry/api@1.10.0)(@types/express@5.0.6)(express@5.3.0)(langchain@1.6.5(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(openai@5.23.2(ws@8.23.0)(zod@3.25.76)))(ws@8.23.0)(zod@3.25.76)
@@ -260,27 +260,11 @@ packages:
     peerDependencies:
       '@ag-ui/core': '>=0.0.48'
 
-  '@copilotkit/svelte@file:../..':
-    resolution: {directory: ../.., type: directory}
-    engines: {node: '>=20'}
-    peerDependencies:
-      svelte: ^5.0.0
-
   '@copilotkit/voice@1.87.1':
     resolution: {integrity: sha512-Ujfmhe5PNvyQila4F9R6TXfh7aWPJ4s0ZfG3M5YDND7rcPu6ShWd6ww9tyYTJYxjbFOxVrMGOAOTTwurcyfKTg==}
     engines: {node: '>=20'}
     peerDependencies:
       '@copilotkit/runtime': 1.87.1
-
-  '@copilotkit/web-components@1.87.1':
-    resolution: {integrity: sha512-s4wiple4RFYWCMLMt6QOunT1tI/W4NUzwj2uU6tKAljnxpL4hBgw39a/lVm6qflE4PWC1dyEJAa3SoQg5BOV7w==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      lit: ^3.3.2
-
-  '@copilotkit/web-inspector@1.87.1':
-    resolution: {integrity: sha512-/N8I4M3gC/5ZWJjXcO9oro5AI9uC96L8PfX8Z+KXrnT+odgdNdW/pAWA1oRSGA2XSyjdrQAJuZN4XkynzXRJ/Q==}
-    engines: {node: '>=20'}
 
   '@envelop/core@5.6.1':
     resolution: {integrity: sha512-KEbJ7yrAA+W7IY9MZzpZJ77w/72ndaV/16+hhPapd+0Ohjqffl0mmF3QWy62/m3nRP4qidD+1eiEjJhS/O38Tg==}
@@ -510,32 +494,6 @@ packages:
     engines: {node: '>=18.14.1'}
     peerDependencies:
       hono: ^4
-
-  '@humanspeak/memory-cache@1.2.0':
-    resolution: {integrity: sha512-im7GIIpgjdD6Fx68xCeiXw3XiDv30/WMRAaodMm+ep0ptYfEUd0cdNeTAylHGIRTJIeByKFHdTmPjAktyDM/JQ==}
-    engines: {node: '>=20.19.0'}
-
-  '@humanspeak/svelte-markdown@1.9.5':
-    resolution: {integrity: sha512-RqWrhE+tkqE1i7JQWpgTIzciSWbhAYSyfeCahh+doxOKzm9kkPXxtr+Vb6PEmZWktXXtBIgE7KAUZuso8hFs0A==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      '@tanstack/highlight': '>=0.1.0'
-      katex: '>=0.16.0'
-      mermaid: '>=10.0.0'
-      shiki: '>=4.0.0'
-      svelte: ^5.0.0
-    peerDependenciesMeta:
-      '@tanstack/highlight':
-        optional: true
-      katex:
-        optional: true
-      mermaid:
-        optional: true
-      shiki:
-        optional: true
-
-  '@jetbrains/websandbox@1.4.3':
-    resolution: {integrity: sha512-SSm2ouCrjE1YWkPLyMM2XCCLVUEg4IlW9hjfC9PpB3gqk+1y7Sg6lEAiYLXvPFCz1bu7PruJrtaHElnCprI/FA==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1091,10 +1049,6 @@ packages:
     resolution: {integrity: sha512-FQN4MRfuJeHf7cBbBMJFXhKSDq+2kAArBlmRBvcvFE5BB1HZKXtSFASDhdlz9zOYwxh8lDdnvmMOe/+5cdoEdg==}
     engines: {node: '>= 0.8'}
 
-  commander@8.3.0:
-    resolution: {integrity: sha512-OkTL9umf+He2DZkUq8f8J9of7yL6RJKI24dVITBmNfZBmri9zYZQrKkuXiKhyfPSu8tUhnVBB1iKXevvnlR4Ww==}
-    engines: {node: '>= 12'}
-
   compare-versions@6.1.1:
     resolution: {integrity: sha512-4hm4VPpIecmlg59CHXnRDnqGplJFrbLG4aFEl5vl6cK1u76ws3LLvX7ikFnTDl5vo39sjWD6AaDPYodJp/NNHg==}
 
@@ -1165,22 +1119,6 @@ packages:
   devalue@5.9.4:
     resolution: {integrity: sha512-sPAT4pztbu6586/hrhOnMKS17IJrvg12mXiSPSS3W5qDeN2RGgvZ0diZCm31dBbnevfVmujNO3IM2wrS4Y2Rhg==}
 
-  dom-serializer@3.1.1:
-    resolution: {integrity: sha512-4MEa38/QexBob6gFNwu+EGdWvhJ1OKuNwdYY3Y3NyeWDQfnGeDYQUDfIRzWu5B5gsv03so2Uxd28YC6zrsx3Lw==}
-    engines: {node: '>=20.19.0'}
-
-  domelementtype@3.0.0:
-    resolution: {integrity: sha512-umCQid3jKbDmVjx8jGaW7uUykm4DEUeyV21hPxNMo2nV955DhUThwqyOIDtreepP31hl84X7G5U9ZfsWvIB3Pg==}
-    engines: {node: '>=20.19.0'}
-
-  domhandler@6.0.1:
-    resolution: {integrity: sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==}
-    engines: {node: '>=20.19.0'}
-
-  domutils@4.0.2:
-    resolution: {integrity: sha512-qI4JLRKnSzqFqr7hAlS5xQDusBCjKSEG4t4+7aNrIQMHBcsC2TGEhuyABJdYkgSewL57PNLYEiibY2iPKhKpaA==}
-    engines: {node: '>=20.19.0'}
-
   dset@3.1.4:
     resolution: {integrity: sha512-2QF/g9/zTaPDc3BjNcVTGoBbXBgYfMTTceLaYcFJ/W9kggFUkhxD/hMEeuLKbugyef9SqAx8cpgwlIP/jinUTA==}
     engines: {node: '>=4'}
@@ -1201,10 +1139,6 @@ packages:
 
   end-of-stream@1.4.5:
     resolution: {integrity: sha512-ooEGc6HP26xXq/N+GCGOT0JKCLDGrq2bQUZrQ7gyrJiZANJ/8YDTxTpQBXGMn+WbIQXNVpyWymm7KYVICQnyOg==}
-
-  entities@8.1.0:
-    resolution: {integrity: sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==}
-    engines: {node: '>=20.19.0'}
 
   es-define-property@1.0.1:
     resolution: {integrity: sha512-e3nRfgfUZ4rNGL232gUgX06QNyyez04KdjFrF+LTRoOXmrOgFKDg4BCdsjW8EnT69eqdYGmRpJwiPVYNrCaW3g==}
@@ -1364,9 +1298,6 @@ packages:
     resolution: {integrity: sha512-sTSfBjoXBp89JvIKIefqw7U2CCebsc74kiY6awiGogKtoSGbgjYE/G/+l9sF3MWFPNc9IcoOC4ODfKHfxFmp0g==}
     engines: {node: '>= 0.4'}
 
-  github-slugger@2.0.0:
-    resolution: {integrity: sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw==}
-
   google-auth-library@10.9.1:
     resolution: {integrity: sha512-i1ydyHrqcIxXkWh/uBmVkzCvIuq5yiK2ATndIe5XxKholrG/MTYP9xGYka4sQhrbIAgGjL2B6NOE7rFaiF3fXw==}
     engines: {node: '>=18'}
@@ -1418,10 +1349,6 @@ packages:
   hono@4.13.18:
     resolution: {integrity: sha512-H9q/E1XizaWstJxUW881dmLxEj+t/TrGGnyxINkm4+sK0qUwsMtFdo2BWI9Vs3cIS19MU6b6iCijoUoEf4f3DA==}
     engines: {node: '>=16.9.0'}
-
-  htmlparser2@12.0.0:
-    resolution: {integrity: sha512-Tz7u1i95/g2x2jz81+x0FBVhBhY5aRTvD3tXXdFaljuNdzDLJ8UGNRrTcj2cgQvAg3iW/h77Fz15nLW0L0CrZw==}
-    engines: {node: '>=20.19.0'}
 
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
@@ -1520,10 +1447,6 @@ packages:
   jws@4.0.1:
     resolution: {integrity: sha512-EKI/M/yqPncGUUh44xz0PxSidXFr/+r0pA70+gIYhjv+et7yxM+s29Y+VGDkovRofQem0fs7Uvf4+YmAdyRduA==}
 
-  katex@0.16.47:
-    resolution: {integrity: sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg==}
-    hasBin: true
-
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
     engines: {node: '>=6'}
@@ -1597,32 +1520,8 @@ packages:
   lru-cache@10.4.3:
     resolution: {integrity: sha512-JNAzZcXrCt42VGLuYz0zfAzDfAvJWW6AfYlDBQyDV5DClI2m5sAmK+OIO7s59XfsRsWHp02jAJrRadPRGTt6SQ==}
 
-  lucide-svelte@1.0.1:
-    resolution: {integrity: sha512-WvzZgk0pqzgda+AErLvgWxHkfg/+GgUwqKMRHvzt0IqyMdmyEDzDCk3Z+Wo/3y753oIgx8u9Q4eUbWkghFa8Jg==}
-    deprecated: Package deprecated. Please use @lucide/svelte instead.
-    peerDependencies:
-      svelte: ^3 || ^4 || ^5.0.0-next.42
-
-  lucide@0.525.0:
-    resolution: {integrity: sha512-sfehWlaE/7NVkcEQ4T9JD3eID8RNMIGJBBUq9wF3UFiJIrcMKRbU3g1KGfDk4svcW7yw8BtDLXaXo02scDtUYQ==}
-
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
-
-  marked@12.0.2:
-    resolution: {integrity: sha512-qXUm7e/YKFoqFPYPa3Ukg9xlI5cyAtGmyEIzMfW//m6kXwCy2Ps9DYf5ioijFKQ8qyuscrHoY04iJGctu2Kg0Q==}
-    engines: {node: '>= 18'}
-    hasBin: true
-
-  marked@16.4.2:
-    resolution: {integrity: sha512-TI3V8YYWvkVf3KJe1dRkpnjs68JUPyEa5vjKrp1XEEJUAOaQc+Qj+L1qWbPd0SJuAdQkFU0h73sXXqwDYxsiDA==}
-    engines: {node: '>= 20'}
-    hasBin: true
-
-  marked@18.2.0:
-    resolution: {integrity: sha512-KaeL+tAbtvI930q7HE2PN5lYXYdT8EiSmxHlN6F3rsfb57wd5mp5W5TLazpdj4inTQBJdgjYwbs40W/0VUGU+Q==}
-    engines: {node: '>= 20'}
-    hasBin: true
 
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
@@ -2530,29 +2429,6 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@copilotkit/svelte@file:../..(lit@3.3.3)(svelte@5.57.3)':
-    dependencies:
-      '@ag-ui/client': 1.0.2
-      '@ag-ui/core': 1.0.2(zod@3.25.76)
-      '@copilotkit/core': 1.87.1(@ag-ui/core@1.0.2(zod@3.25.76))
-      '@copilotkit/shared': 1.87.1(@ag-ui/core@1.0.2(zod@3.25.76))
-      '@copilotkit/web-components': 1.87.1(lit@3.3.3)
-      '@copilotkit/web-inspector': 1.87.1(@ag-ui/core@1.0.2(zod@3.25.76))
-      '@humanspeak/svelte-markdown': 1.9.5(katex@0.16.47)(svelte@5.57.3)
-      '@jetbrains/websandbox': 1.4.3
-      katex: 0.16.47
-      lucide-svelte: 1.0.1(svelte@5.57.3)
-      marked: 16.4.2
-      svelte: 5.57.3
-      zod: 3.25.76
-      zod-to-json-schema: 3.25.2(zod@3.25.76)
-    transitivePeerDependencies:
-      - '@tanstack/highlight'
-      - encoding
-      - lit
-      - mermaid
-      - shiki
-
   '@copilotkit/voice@1.87.1(@copilotkit/runtime@1.87.1(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@langchain/langgraph-sdk@1.16.0(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0)))(@opentelemetry/api@1.10.0)(@types/express@5.0.6)(express@5.3.0)(langchain@1.6.5(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(openai@5.23.2(ws@8.23.0)(zod@3.25.76)))(ws@8.23.0)(zod@3.25.76)':
     dependencies:
       '@copilotkit/runtime': 1.87.1(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@langchain/langgraph-sdk@1.16.0(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0)))(@opentelemetry/api@1.10.0)(@types/express@5.0.6)(express@5.3.0)(langchain@1.6.5(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(openai@5.23.2(ws@8.23.0)(zod@3.25.76))
@@ -2560,23 +2436,6 @@ snapshots:
     transitivePeerDependencies:
       - ws
       - zod
-
-  '@copilotkit/web-components@1.87.1(lit@3.3.3)':
-    dependencies:
-      lit: 3.3.3
-
-  '@copilotkit/web-inspector@1.87.1(@ag-ui/core@1.0.2(zod@3.25.76))':
-    dependencies:
-      '@ag-ui/client': 1.0.2
-      '@copilotkit/core': 1.87.1(@ag-ui/core@1.0.2(zod@3.25.76))
-      '@copilotkit/shared': 1.87.1(@ag-ui/core@1.0.2(zod@3.25.76))
-      lit: 3.3.3
-      lucide: 0.525.0
-      marked: 12.0.2
-      semver: 7.8.6
-    transitivePeerDependencies:
-      - '@ag-ui/core'
-      - encoding
 
   '@envelop/core@5.6.1':
     dependencies:
@@ -2737,20 +2596,6 @@ snapshots:
   '@hono/node-server@1.19.19(hono@4.13.18)':
     dependencies:
       hono: 4.13.18
-
-  '@humanspeak/memory-cache@1.2.0': {}
-
-  '@humanspeak/svelte-markdown@1.9.5(katex@0.16.47)(svelte@5.57.3)':
-    dependencies:
-      '@humanspeak/memory-cache': 1.2.0
-      github-slugger: 2.0.0
-      htmlparser2: 12.0.0
-      marked: 18.2.0
-      svelte: 5.57.3
-    optionalDependencies:
-      katex: 0.16.47
-
-  '@jetbrains/websandbox@1.4.3': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -3336,8 +3181,6 @@ snapshots:
     dependencies:
       delayed-stream: 1.0.0
 
-  commander@8.3.0: {}
-
   compare-versions@6.1.1: {}
 
   content-disposition@2.0.1: {}
@@ -3383,24 +3226,6 @@ snapshots:
 
   devalue@5.9.4: {}
 
-  dom-serializer@3.1.1:
-    dependencies:
-      domelementtype: 3.0.0
-      domhandler: 6.0.1
-      entities: 8.1.0
-
-  domelementtype@3.0.0: {}
-
-  domhandler@6.0.1:
-    dependencies:
-      domelementtype: 3.0.0
-
-  domutils@4.0.2:
-    dependencies:
-      dom-serializer: 3.1.1
-      domelementtype: 3.0.0
-      domhandler: 6.0.1
-
   dset@3.1.4: {}
 
   dunder-proto@1.0.1:
@@ -3420,8 +3245,6 @@ snapshots:
   end-of-stream@1.4.5:
     dependencies:
       once: 1.4.0
-
-  entities@8.1.0: {}
 
   es-define-property@1.0.1: {}
 
@@ -3625,8 +3448,6 @@ snapshots:
       dunder-proto: 1.0.1
       es-object-atoms: 1.1.2
 
-  github-slugger@2.0.0: {}
-
   google-auth-library@10.9.1:
     dependencies:
       base64-js: 1.5.1
@@ -3683,13 +3504,6 @@ snapshots:
   help-me@5.0.0: {}
 
   hono@4.13.18: {}
-
-  htmlparser2@12.0.0:
-    dependencies:
-      domelementtype: 3.0.0
-      domhandler: 6.0.1
-      domutils: 4.0.2
-      entities: 8.1.0
 
   http-errors@2.0.1:
     dependencies:
@@ -3789,10 +3603,6 @@ snapshots:
       jwa: 2.0.1
       safe-buffer: 5.2.1
 
-  katex@0.16.47:
-    dependencies:
-      commander: 8.3.0
-
   kleur@4.1.5: {}
 
   langchain@1.6.5(@langchain/core@1.4.0(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0))(@opentelemetry/api@1.10.0)(openai@5.23.2(ws@8.23.0)(zod@3.25.76))(ws@8.23.0):
@@ -3857,21 +3667,9 @@ snapshots:
 
   lru-cache@10.4.3: {}
 
-  lucide-svelte@1.0.1(svelte@5.57.3):
-    dependencies:
-      svelte: 5.57.3
-
-  lucide@0.525.0: {}
-
   magic-string@0.30.21:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
-
-  marked@12.0.2: {}
-
-  marked@16.4.2: {}
-
-  marked@18.2.0: {}
 
   math-intrinsics@1.1.0: {}
 

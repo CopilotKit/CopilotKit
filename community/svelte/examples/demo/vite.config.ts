@@ -27,6 +27,10 @@ export default ({ mode }: { mode: string }) => {
         "@copilotkit/core",
         "@copilotkit/shared",
         "@copilotkit/shared > partial-json",
+        // highlight.js ships CommonJS. The demo consumes @copilotkit/svelte as a
+        // linked file: dependency, so Vite does not pre-bundle it automatically
+        // and the bare `lib/index.js` would be served without a default export.
+        "highlight.js",
       ],
       exclude: ["@copilotkit/svelte", "svelte/internal/client"],
     },
