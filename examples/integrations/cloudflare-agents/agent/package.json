@@ -19,7 +19,7 @@
     "agents": "0.33.0",
     "ai": "7.0.169",
     "rxjs": "7.8.1",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261120.1",
