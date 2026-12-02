@@ -177,7 +177,7 @@
 <div
   data-copilotkit
   data-testid="copilot-assistant-message"
-  class="cpk:flex cpk:flex-col cpk:items-start cpk:w-full cpk:group cpk:pt-10"
+  class="cpk:w-full cpk:group cpk:pt-10"
   data-message-id={message.id}
 >
   <div class="cpk:prose cpk:max-w-full cpk:break-words cpk:dark:prose-invert">
