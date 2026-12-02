@@ -3,59 +3,11 @@
 // languages, demo counts (the `features` list length) and capabilities come
 // from showcase/integrations/*/manifest.yaml. Page content is illustrative.
 
-import { liveFramework } from "@/lib/live-scope";
-export type FrontendId =
-  | "react"
-  | "vue"
-  | "angular"
-  | "react-native"
-  | "slack"
-  | "teams";
-
-export const FRONTENDS: {
-  id: FrontendId;
-  name: string;
-  summary: string;
-  /** Channels are the chat-platform SDKs (`@copilotkit/channels-*`). */
-  kind: "app" | "channel";
-}[] = [
-  {
-    id: "react",
-    name: "React",
-    summary: "Provider, hooks, and chat components.",
-    kind: "app",
-  },
-  {
-    id: "vue",
-    name: "Vue",
-    summary: "Vue 3 provider, composables, and chat primitives.",
-    kind: "app",
-  },
-  {
-    id: "angular",
-    name: "Angular",
-    summary: "Components, directives, and services.",
-    kind: "app",
-  },
-  {
-    id: "react-native",
-    name: "React Native",
-    summary: "Bindings for React Native and Expo apps.",
-    kind: "app",
-  },
-  {
-    id: "slack",
-    name: "Slack",
-    summary: "Run your agent as a Slack bot.",
-    kind: "channel",
-  },
-  {
-    id: "teams",
-    name: "Teams",
-    summary: "Run your agent as a Microsoft Teams bot.",
-    kind: "channel",
-  },
-];
+import { ROOT_FRAMEWORK, liveFramework } from "@/lib/live-scope";
+// The frontends live in their own small module, which the URL helpers read
+// too; they are re-exported here for the prototypes.
+export { FRONTENDS, frontendById } from "@/lib/frontends";
+export type { FrontendId } from "@/lib/frontends";
 
 export const CAPABILITIES = [
   "Generative UI",
@@ -409,12 +361,26 @@ export const FRAMEWORK_FAMILIES: {
   },
 ];
 
+/**
+ * The agent frameworks a reader can bring, one entry each: a framework in
+ * several languages shows once, under its family's name, and CopilotKit's
+ * own built-in agent is left out.
+ */
+export const AGENT_FRAMEWORKS: { id: string; name: string }[] =
+  FRAMEWORKS.flatMap((f) => {
+    if (f.id === ROOT_FRAMEWORK) return [];
+    const family = FRAMEWORK_FAMILIES.find((fam) =>
+      fam.variants.some((v) => v.id === f.id),
+    );
+    if (!family) return [{ id: f.id, name: f.short }];
+    // The family's first variant that has docs stands for it, so a family
+    // whose default variant is hidden still shows.
+    const shown = family.variants.find((v) => liveFramework(v.id));
+    return shown?.id === f.id ? [{ id: f.id, name: family.name }] : [];
+  });
+
 export function frameworkById(id: string): Framework | undefined {
   return FRAMEWORKS.find((f) => f.id === id);
-}
-
-export function frontendById(id: string) {
-  return FRONTENDS.find((f) => f.id === id);
 }
 
 /** Pages that exist for every framework, in sidebar order. */
