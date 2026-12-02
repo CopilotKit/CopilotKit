@@ -79,13 +79,16 @@
       {/if}
     </div>
   {:else}
-    <CopilotChatMessageView {messages} {isRunning} {autoScroll} {sentMessageId} />
-    {#if suggestions.length > 0}
-      <CopilotChatSuggestionView
-        {suggestions}
-        {onSelectSuggestion}
-      />
-    {/if}
+    <CopilotChatMessageView {messages} {isRunning} {autoScroll} {sentMessageId}>
+      {#snippet footer()}
+        {#if !isRunning && suggestions.length > 0}
+          <CopilotChatSuggestionView
+            {suggestions}
+            {onSelectSuggestion}
+          />
+        {/if}
+      {/snippet}
+    </CopilotChatMessageView>
   {/if}
   <CopilotChatInput
     value={inputValue}

@@ -12,7 +12,9 @@ describe("CopilotChatUserMessage toolbar", () => {
     const copy = view.getByRole("button", { name: "Copy" });
     expect(view.queryByRole("button", { name: "Edit" })).toBeNull();
     const toolbar = copy.parentElement?.parentElement;
-    expect(toolbar?.className).not.toContain("invisible");
+    expect(toolbar?.className).toContain("invisible");
+    expect(toolbar?.className).toContain("group-hover:visible");
+    expect(toolbar?.className).toContain("group-focus-within:visible");
     copy.focus();
     expect(document.activeElement).toBe(copy);
     view.unmount();

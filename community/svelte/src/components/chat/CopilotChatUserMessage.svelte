@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { UserMessage } from "@ag-ui/core";
   import type { Snippet } from "svelte";
+  import { getDocumentIcon, getSourceUrl } from "@copilotkit/shared";
+  import { getMediaPartFilename, getMediaParts } from "./media-parts";
   import { IconCheck, IconCopy, IconEdit, IconChevronLeft, IconChevronRight } from "../icons";
 
   interface MessageRendererProps {
@@ -101,6 +103,11 @@
 
   const flattenedContent = $derived(flattenUserMessageContent(message.content));
   const isMultiline = $derived(flattenedContent.includes("\n"));
+  const mediaParts = $derived(
+    getMediaParts(message.content).filter(
+      (part) => getSourceUrl(part.source).length > 0,
+    ),
+  );
 
   const hasEditAction = false;
   const showBranchNavigation = $derived(numberOfBranches > 1);
@@ -168,9 +175,53 @@
   <div
     data-copilotkit
     data-testid="copilot-user-message"
-    class="cpk:flex cpk:flex-col cpk:items-end cpk:group cpk:pt-10"
+    class="cpk:flex cpk:flex-col cpk:items-end cpk:w-full cpk:group cpk:pt-10"
     data-message-id={message.id}
   >
+    {#if mediaParts.length > 0}
+      <div
+        class="cpk:flex cpk:flex-row cpk:flex-wrap cpk:max-w-full cpk:justify-end cpk:gap-2 cpk:mb-2"
+        data-testid="copilot-user-attachments"
+      >
+        {#each mediaParts as part, index (index)}
+          {#if part.type === "image"}
+            <img
+              src={getSourceUrl(part.source)}
+              alt={getMediaPartFilename(part) ?? "Image attachment"}
+              class="cpk:max-h-[80px] cpk:max-w-[80px] cpk:h-auto cpk:w-auto cpk:rounded-xl cpk:object-cover cpk:bg-muted"
+              data-testid="copilot-user-message-image"
+            />
+          {:else if part.type === "video"}
+            <video
+              src={getSourceUrl(part.source)}
+              preload="metadata"
+              muted
+              class="cpk:max-h-[120px] cpk:max-w-[240px] cpk:rounded-xl cpk:bg-muted"
+              data-testid="copilot-user-message-video"
+            ></video>
+          {:else if part.type === "audio"}
+            <audio
+              src={getSourceUrl(part.source)}
+              controls
+              preload="metadata"
+              class="cpk:max-w-[300px] cpk:w-full cpk:h-10"
+              data-testid="copilot-user-message-audio"
+            ></audio>
+          {:else}
+            <div
+              class="cpk:flex cpk:items-center cpk:gap-2 cpk:rounded-lg cpk:border cpk:border-border cpk:bg-muted cpk:px-3 cpk:py-2 cpk:text-sm"
+              data-testid="copilot-user-message-document"
+            >
+              <span class="cpk:font-semibold cpk:text-muted-foreground">
+                {getDocumentIcon(part.source.mimeType ?? "")}
+              </span>
+              <span>{getMediaPartFilename(part) ?? "Document"}</span>
+            </div>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+
     {#if messageRenderer}
       {@render messageRenderer({ message, content: flattenedContent, isMultiline })}
     {:else}
@@ -186,7 +237,7 @@
     {#if toolbarSnippet}
       {@render toolbarSnippet({ message, showBranchNavigation, hasEditAction })}
     {:else}
-      <div class="cpk:w-full cpk:bg-transparent cpk:flex cpk:items-center cpk:justify-end cpk:-mr-[5px] cpk:mt-[4px]">
+      <div class="cpk:w-full cpk:bg-transparent cpk:flex cpk:items-center cpk:justify-end cpk:-mr-[5px] cpk:mt-[4px] cpk:invisible cpk:group-hover:visible cpk:group-focus-within:visible">
         <div class="cpk:flex cpk:items-center cpk:gap-1 cpk:justify-end">
           {#if toolbarItems}{@render toolbarItems()}{/if}
 

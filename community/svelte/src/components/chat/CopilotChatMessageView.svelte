@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { Message } from "@ag-ui/core";
+  import type { Snippet } from "svelte";
   import CopilotChatMessage from "./CopilotChatMessage.svelte";
   import { normalizeAutoScroll, type AutoScrollMode } from "./types";
 
@@ -9,11 +10,13 @@
     isRunning = false,
     autoScroll = true as AutoScrollMode | boolean,
     sentMessageId = null,
+    footer,
   }: {
     messages?: Message[];
     isRunning?: boolean;
     autoScroll?: AutoScrollMode | boolean;
     sentMessageId?: string | null;
+    footer?: Snippet;
   } = $props();
 
   let container: HTMLDivElement | undefined = $state();
@@ -26,7 +29,8 @@
       void messages;
       void isRunning;
       queueMicrotask(() => {
-        container!.scrollTop = container!.scrollHeight;
+        if (!container) return;
+        container.scrollTop = container.scrollHeight;
       });
     } else if (
       autoScrollMode === "pin-to-send" &&
@@ -49,9 +53,18 @@
 </script>
 
 <div bind:this={container} class="copilotkit-message-list">
-  {#each messages as msg (msg.id)}
-      <CopilotChatMessage message={msg} {messages} {isRunning} />
-  {/each}
+  <div class="copilotkit-message-list-padding cpk:px-4">
+    <div class="copilotkit-message-list-inner cpk:w-full cpk:max-w-3xl cpk:mx-auto">
+      {#each messages as msg (msg.id)}
+        <CopilotChatMessage message={msg} {messages} {isRunning} />
+      {/each}
+      {#if footer}
+        <div class="copilotkit-message-list-footer cpk:mt-4">
+          {@render footer()}
+        </div>
+      {/if}
+    </div>
+  </div>
 </div>
 
 <style>

@@ -190,11 +190,13 @@
     {/if}
   </div>
 
-  {#if toolCallsView}
-    {@render toolCallsView({ message, messages })}
-  {:else}
-    <CopilotChatToolCallsView {message} {messages} />
-  {/if}
+  <div class="cpk:flex cpk:w-full cpk:flex-col cpk:items-stretch">
+    {#if toolCallsView}
+      {@render toolCallsView({ message, messages })}
+    {:else}
+      <CopilotChatToolCallsView {message} {messages} />
+    {/if}
+  </div>
 
   {#if shouldShowToolbar}
     {#if toolbarSnippet}
