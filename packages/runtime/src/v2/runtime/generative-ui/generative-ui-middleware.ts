@@ -3,9 +3,12 @@ import type {
   AbstractAgent,
   BaseEvent,
   Message,
+  MessagesSnapshotEvent,
   RunAgentInput,
+  RunStartedEvent,
   ToolCallArgsEvent,
   ToolCallEndEvent,
+  ToolCallResultEvent,
   ToolCallStartEvent,
 } from "@ag-ui/client";
 import { Observable } from "rxjs";
@@ -33,7 +36,6 @@ import type {
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
 
-type EventWithState = { event: BaseEvent; messages: Message[] };
 type JsonPatchOperation = {
   op: "add" | "replace";
   path: string;
@@ -126,13 +128,50 @@ export class GenerativeUIMiddleware extends Middleware {
   run(input: RunAgentInput, next: AbstractAgent): Observable<BaseEvent> {
     const manifest = readManifest(input.forwardedProps);
     if (!manifest) return this.runNext(input, next);
+    // `runNext`, not `runNextWithState`: that copies the whole conversation on
+    // every event, so a long turn copies its history hundreds of times a step.
+    // The only thing read from the conversation is which tool calls have a
+    // result when the run finishes, and that is followed from the events. It
+    // starts from the agent's messages, as `runNextWithState` does.
     return processStream(
-      this.runNextWithState(
-        prepareInput(input, manifest),
-        next,
-      ) as Observable<EventWithState>,
+      this.runNext(prepareInput(input, manifest), next),
       manifest,
+      answeredToolCallIds(next.messages ?? []),
     );
+  }
+}
+
+/** The tool calls that the messages hold a result for. */
+function answeredToolCallIds(messages: readonly Message[]): Set<string> {
+  const ids = new Set<string>();
+  for (const message of messages) {
+    if (message.role === "tool") ids.add(message.toolCallId);
+  }
+  return ids;
+}
+
+/**
+ * Keeps `answered` as the tool calls with a result in the conversation, the
+ * way AG-UI applies each event to it: a TOOL_CALL_RESULT adds its result, a
+ * RUN_STARTED adds the messages of its input, and a MESSAGES_SNAPSHOT
+ * replaces the conversation, so its results replace the set.
+ */
+function followAnswers(answered: Set<string>, event: BaseEvent): Set<string> {
+  switch (event.type) {
+    case EventType.TOOL_CALL_RESULT:
+      answered.add((event as ToolCallResultEvent).toolCallId);
+      return answered;
+    case EventType.RUN_STARTED: {
+      const messages = (event as RunStartedEvent).input?.messages;
+      if (messages) {
+        for (const id of answeredToolCallIds(messages)) answered.add(id);
+      }
+      return answered;
+    }
+    case EventType.MESSAGES_SNAPSHOT:
+      return answeredToolCallIds((event as MessagesSnapshotEvent).messages);
+    default:
+      return answered;
   }
 }
 
@@ -156,8 +195,9 @@ function beginSurfaceUpdate(
 }
 
 function processStream(
-  source: Observable<EventWithState>,
+  source: Observable<BaseEvent>,
   manifest: GenerativeUIManifest,
+  answeredBefore: ReadonlySet<string>,
 ) {
   return new Observable<BaseEvent>((subscriber) => {
     const entries = Object.entries(manifest.surfaces);
@@ -180,7 +220,9 @@ function processStream(
     );
     const functionCallIds = new Set<string>();
     const calls = new Map<string, RenderCallState>();
-    let heldFinish: EventWithState | null = null;
+    let heldFinish: BaseEvent | null = null;
+    // The tool calls that have a result in the conversation so far.
+    let answered = new Set(answeredBefore);
 
     const emit = (event: BaseEvent) => subscriber.next(event);
     const patch = (surfaceId: string, ops: JsonPatchOperation[]) =>
@@ -431,15 +473,16 @@ function processStream(
 
     const flushFinish = () => {
       if (heldFinish) {
-        emit(heldFinish.event);
+        emit(heldFinish);
         heldFinish = null;
       }
     };
 
-    const handleEvent = ({ event, messages }: EventWithState) => {
+    const handleEvent = (event: BaseEvent) => {
       flushFinish();
+      answered = followAnswers(answered, event);
       if (event.type === EventType.RUN_FINISHED) {
-        heldFinish = { event, messages };
+        heldFinish = event;
         return;
       }
       emit(event);
@@ -478,11 +521,6 @@ function processStream(
     const completeRun = () => {
       for (const state of calls.values()) finishCall(state);
       if (heldFinish) {
-        const answered = new Set(
-          heldFinish.messages
-            .filter((m) => m.role === "tool")
-            .map((m) => (m as { toolCallId: string }).toolCallId),
-        );
         for (const [toolCallId, state] of calls) {
           if (answered.has(toolCallId)) continue;
           const nothingParsed =
