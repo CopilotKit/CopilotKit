@@ -1548,6 +1548,12 @@ export class BuiltInAgent extends AbstractAgent {
         providerOptions: config.providerOptions,
         maxRetries: config.maxRetries,
         experimental_download: this.urlDownload?.(abortController.signal),
+        // Every step's `start-step` part and step result carry that step's
+        // whole request body (the full conversation), and AI SDK keeps every
+        // part of the run in an unread tee branch until the run ends. Keeping
+        // them makes a long tool loop hold one copy of the conversation per
+        // step. Nothing here reads them, so drop them.
+        experimental_include: { requestBody: false },
       };
 
       // Apply forwardedProps overrides (if allowed)
