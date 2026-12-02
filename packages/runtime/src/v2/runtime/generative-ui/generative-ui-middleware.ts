@@ -1,11 +1,13 @@
 import { EventType, Middleware } from "@ag-ui/client";
 import type {
   AbstractAgent,
+  ActivitySnapshotEvent,
   BaseEvent,
   Message,
   MessagesSnapshotEvent,
   RunAgentInput,
   RunStartedEvent,
+  TextMessageStartEvent,
   ToolCallArgsEvent,
   ToolCallEndEvent,
   ToolCallResultEvent,
@@ -131,47 +133,78 @@ export class GenerativeUIMiddleware extends Middleware {
     // `runNext`, not `runNextWithState`: that copies the whole conversation on
     // every event, so a long turn copies its history hundreds of times a step.
     // The only thing read from the conversation is which tool calls have a
-    // result when the run finishes, and that is followed from the events. It
-    // starts from the agent's messages, as `runNextWithState` does.
+    // result when the run finishes, and that is followed from the events.
+    const agentMessages = next.messages ?? [];
     return processStream(
       this.runNext(prepareInput(input, manifest), next),
       manifest,
-      answeredToolCallIds(next.messages ?? []),
+      () => new AnsweredToolCalls(agentMessages),
     );
   }
 }
 
-/** The tool calls that the messages hold a result for. */
-function answeredToolCallIds(messages: readonly Message[]): Set<string> {
-  const ids = new Set<string>();
-  for (const message of messages) {
-    if (message.role === "tool") ids.add(message.toolCallId);
-  }
-  return ids;
-}
-
 /**
- * Keeps `answered` as the tool calls with a result in the conversation, the
- * way AG-UI applies each event to it: a TOOL_CALL_RESULT adds its result, a
- * RUN_STARTED adds the messages of its input, and a MESSAGES_SNAPSHOT
- * replaces the conversation, so its results replace the set.
+ * Follows which tool calls have a result in the conversation, the way AG-UI
+ * applies each event to it, keeping ids instead of the messages:
+ * - it starts from the agent's messages, as `runNextWithState` does;
+ * - a TOOL_CALL_RESULT adds its result;
+ * - a RUN_STARTED adds the messages of its input whose id the conversation
+ *   does not hold yet;
+ * - a MESSAGES_SNAPSHOT replaces the conversation, so its messages replace
+ *   what is known.
  */
-function followAnswers(answered: Set<string>, event: BaseEvent): Set<string> {
-  switch (event.type) {
-    case EventType.TOOL_CALL_RESULT:
-      answered.add((event as ToolCallResultEvent).toolCallId);
-      return answered;
-    case EventType.RUN_STARTED: {
-      const messages = (event as RunStartedEvent).input?.messages;
-      if (messages) {
-        for (const id of answeredToolCallIds(messages)) answered.add(id);
+class AnsweredToolCalls {
+  private readonly answered = new Set<string>();
+  private readonly messageIds = new Set<string>();
+
+  constructor(messages: readonly Message[]) {
+    this.replace(messages);
+  }
+
+  has(toolCallId: string) {
+    return this.answered.has(toolCallId);
+  }
+
+  follow(event: BaseEvent) {
+    switch (event.type) {
+      case EventType.TEXT_MESSAGE_START:
+        this.messageIds.add((event as TextMessageStartEvent).messageId);
+        break;
+      case EventType.ACTIVITY_SNAPSHOT:
+        this.messageIds.add((event as ActivitySnapshotEvent).messageId);
+        break;
+      case EventType.TOOL_CALL_START: {
+        const { parentMessageId } = event as ToolCallStartEvent;
+        if (parentMessageId) this.messageIds.add(parentMessageId);
+        break;
       }
-      return answered;
+      case EventType.TOOL_CALL_RESULT: {
+        const { messageId, toolCallId } = event as ToolCallResultEvent;
+        this.messageIds.add(messageId);
+        this.answered.add(toolCallId);
+        break;
+      }
+      case EventType.RUN_STARTED:
+        for (const message of (event as RunStartedEvent).input?.messages ??
+          []) {
+          if (!this.messageIds.has(message.id)) this.add(message);
+        }
+        break;
+      case EventType.MESSAGES_SNAPSHOT:
+        this.replace((event as MessagesSnapshotEvent).messages);
+        break;
     }
-    case EventType.MESSAGES_SNAPSHOT:
-      return answeredToolCallIds((event as MessagesSnapshotEvent).messages);
-    default:
-      return answered;
+  }
+
+  private replace(messages: readonly Message[]) {
+    this.answered.clear();
+    this.messageIds.clear();
+    for (const message of messages) this.add(message);
+  }
+
+  private add(message: Message) {
+    this.messageIds.add(message.id);
+    if (message.role === "tool") this.answered.add(message.toolCallId);
   }
 }
 
@@ -197,7 +230,7 @@ function beginSurfaceUpdate(
 function processStream(
   source: Observable<BaseEvent>,
   manifest: GenerativeUIManifest,
-  answeredBefore: ReadonlySet<string>,
+  followAnswers: () => AnsweredToolCalls,
 ) {
   return new Observable<BaseEvent>((subscriber) => {
     const entries = Object.entries(manifest.surfaces);
@@ -222,7 +255,7 @@ function processStream(
     const calls = new Map<string, RenderCallState>();
     let heldFinish: BaseEvent | null = null;
     // The tool calls that have a result in the conversation so far.
-    let answered = new Set(answeredBefore);
+    const answered = followAnswers();
 
     const emit = (event: BaseEvent) => subscriber.next(event);
     const patch = (surfaceId: string, ops: JsonPatchOperation[]) =>
@@ -480,7 +513,7 @@ function processStream(
 
     const handleEvent = (event: BaseEvent) => {
       flushFinish();
-      answered = followAnswers(answered, event);
+      answered.follow(event);
       if (event.type === EventType.RUN_FINISHED) {
         heldFinish = event;
         return;

@@ -1271,6 +1271,30 @@ describe("GenerativeUIMiddleware", () => {
       expect(resultIds(output)).toEqual([]);
     });
 
+    it("ignores a RUN_STARTED input result whose message id the conversation already holds", async () => {
+      // AG-UI adds an input message only when its id is new, so this result
+      // never reaches the conversation and call-1 stays unanswered.
+      const output = await runEvents(
+        [
+          {
+            ...started,
+            input: {
+              threadId: "t1",
+              runId: "r1",
+              messages: [
+                callMessage("msg-0", "call-1"),
+                { ...resultMessage("call-1"), id: "taken" },
+              ],
+            },
+          } as BaseEvent,
+          ...renderCall(surface("recs"), "call-1"),
+          finished,
+        ],
+        [{ id: "taken", role: "user", content: "hello" }],
+      );
+      expect(resultIds(output)).toEqual(["call-1"]);
+    });
+
     it("follows a MESSAGES_SNAPSHOT that replaces the conversation", async () => {
       const output = await runEvents([
         started,
