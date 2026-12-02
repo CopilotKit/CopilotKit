@@ -1,4 +1,4 @@
-# QA: Agentic Chat — LangGraph (FastAPI)
+# QA: Agentic Chat — LangChain (Python, FastAPI)
 
 ## Prerequisites
 
