@@ -16,6 +16,7 @@ export interface CopilotKitContextValue {
   readonly runtimeUrl: string | undefined;
   readonly runtimeTransport: CopilotRuntimeTransport;
   readonly headers: Readonly<Record<string, string>>;
+  readonly credentials?: RequestCredentials;
   readonly threadEndpoints: ThreadEndpointRuntimeInfo | undefined;
   readonly intelligence: IntelligenceRuntimeInfo | undefined;
   readonly licenseStatus: RuntimeLicenseStatus | undefined;

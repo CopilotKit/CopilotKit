@@ -34,6 +34,7 @@
   let useThread = $state(false);
   let runtimeUrl = $state(LIVE_URL);
   let runtimeTransport = $state<"auto" | "rest">("auto");
+  let credentials = $state<CopilotKitContextValue["credentials"]>("include");
 
   setContext<CopilotKitContextValue>(COPILOT_KIT_KEY, {
     get copilotkit() {
@@ -56,6 +57,9 @@
     },
     get headers() {
       return providerHeaders;
+    },
+    get credentials() {
+      return credentials;
     },
     get threadEndpoints() {
       return undefined;
@@ -105,6 +109,8 @@
 </button>
 <button data-testid="change-runtime-url" onclick={() => (runtimeUrl = "https://changed.test")}>change runtime URL</button>
 <button data-testid="change-runtime-transport" onclick={() => (runtimeTransport = "rest")}>change transport</button>
+<button data-testid="change-credentials" onclick={() => (credentials = "omit")}>change credentials</button>
+<button data-testid="clear-credentials" onclick={() => (credentials = undefined)}>clear credentials</button>
 <button data-testid="use-thread" onclick={() => (useThread = true)}>thread</button>
 <button
   data-testid="go-ghost-offline"

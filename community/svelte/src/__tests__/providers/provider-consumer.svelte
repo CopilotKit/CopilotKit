@@ -47,6 +47,7 @@
 <button data-testid="overlap-tool-calls" onclick={emitOverlappingToolCalls}>overlap</button>
 <output data-testid="runtime-url">{context.runtimeUrl ?? ""}</output>
 <output data-testid="headers">{JSON.stringify(context.headers)}</output>
+<output data-testid="credentials">{context.credentials}</output>
 <output data-testid="executing-tool-calls">
   {JSON.stringify([...context.executingToolCallIds])}
 </output>

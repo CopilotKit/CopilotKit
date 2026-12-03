@@ -188,6 +188,7 @@
     get runtimeUrl() { return reactiveRuntimeUrl; },
     get runtimeTransport() { return reactiveRuntimeTransport; },
     get headers() { return reactiveHeaders; },
+    get credentials() { return credentials; },
     get threadEndpoints() { return threadEndpoints; },
     get intelligence() { return intelligence; },
     get licenseStatus() { return licenseStatus; },

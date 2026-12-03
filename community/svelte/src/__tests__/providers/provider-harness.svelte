@@ -6,6 +6,7 @@
 
   let runtimeUrl = $state("https://runtime-a.test");
   let headers = $state<Record<string, string>>({ "X-Test": "a" });
+  let credentials = $state<"include" | "omit">("include");
   const scopedRendererTool = {
     name: "scoped-no-args",
     agentId: "agent-scoped",
@@ -18,7 +19,8 @@
   runtimeUrl = "https://runtime-b.test";
   headers = { "X-Test": "b" };
 }}>update</button>
-<CopilotKitProvider {runtimeUrl} {headers} publicApiKey="ck_pub_test" frontendTools={[scopedRendererTool]}>
+<button data-testid="update-credentials" onclick={() => (credentials = "omit")}>credentials</button>
+<CopilotKitProvider {runtimeUrl} {headers} {credentials} publicApiKey="ck_pub_test" frontendTools={[scopedRendererTool]}>
   <ProviderConsumer />
   <ProviderFrontendToolConsumer />
 </CopilotKitProvider>

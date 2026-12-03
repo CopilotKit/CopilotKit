@@ -186,6 +186,8 @@ export function createAgent(props: CreateAgentProps = {}) {
     const status = context.runtimeConnectionStatus;
     const transport = context.runtimeTransport;
     const headers = context.headers;
+    const credentials =
+      "credentials" in context ? context.credentials : core.credentials;
     const registered = context.agents ?? {};
     // Reactive registry wins over mutable core fields. getAgent remains the
     // core lookup when the provider has not published the agent yet.
@@ -247,7 +249,7 @@ export function createAgent(props: CreateAgentProps = {}) {
         cached = undefined;
       }
       if (cached) {
-        cached.agent.credentials = core.credentials;
+        cached.agent.credentials = credentials;
         applyProviderHeaders(core, cached.agent, headers);
         if (resolvedThreadId) {
           cached.agent.threadId = resolvedThreadId;
@@ -263,7 +265,7 @@ export function createAgent(props: CreateAgentProps = {}) {
         agentId: id,
         transport,
         runtimeMode: "pending",
-        credentials: core.credentials,
+        credentials,
       });
       applyProviderHeaders(core, provisional, headers);
       if (resolvedThreadId) {

@@ -205,4 +205,24 @@ describe("createAgent reactive provider context", () => {
 
     view.unmount();
   });
+
+  it("updates an existing provisional agent when only credentials change", async () => {
+    const { view, core } = setup();
+    await fireEvent.click(view.getByTestId("go-ghost-offline"));
+    await waitFor(() => expect(subscribedAgent(core).agentId).toBe("ghost"));
+    const provisional = subscribedAgent(core) as HttpAgent & {
+      credentials?: RequestCredentials;
+    };
+    expect(provisional.credentials).toBe("include");
+
+    await fireEvent.click(view.getByTestId("change-credentials"));
+    await waitFor(() => expect(provisional.credentials).toBe("omit"));
+    expect(subscribedAgent(core)).toBe(provisional);
+    await fireEvent.click(view.getByTestId("clear-credentials"));
+    await waitFor(() => expect(provisional.credentials).toBeUndefined());
+    expect(subscribedAgent(core)).toBe(provisional);
+    // The stale non-reactive core field cannot trigger or supply this update.
+    expect(core.credentials).toBe("include");
+    view.unmount();
+  });
 });

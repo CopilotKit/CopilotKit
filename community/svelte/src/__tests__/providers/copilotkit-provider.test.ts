@@ -66,6 +66,22 @@ describe("CopilotKitProvider", () => {
     vi.useRealTimers();
   });
 
+  it("exposes credentials-only prop changes through the context", async () => {
+    const view = render(Harness);
+    await waitFor(() =>
+      expect(view.getByTestId("credentials").textContent).toBe("include"),
+    );
+    const headers = view.getByTestId("headers").textContent;
+    await fireEvent.click(view.getByTestId("update-credentials"));
+    await waitFor(() =>
+      expect(view.getByTestId("credentials").textContent).toBe("omit"),
+    );
+    expect(view.getByTestId("runtime-url").textContent).toBe(
+      "https://runtime-a.test",
+    );
+    expect(view.getByTestId("headers").textContent).toBe(headers);
+  });
+
   it("preserves hook-registered frontend tools after provider synchronization", async () => {
     const view = render(Harness);
 
