@@ -22,11 +22,13 @@
  *   used).
  */
 
+import {
+  normalizeJsonPointer,
+  parseJsonPointer,
+} from "@copilotkit/shared/generative-ui";
+
 /** The largest array index that a write creates or extends to. */
 const MAX_ARRAY_INDEX = 10000;
-
-/** Segments that could reach `Object.prototype`. */
-const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 /** The number of notification rounds after which a write fails. */
 const MAX_NOTIFICATION_ROUNDS = 100;
@@ -42,30 +44,6 @@ function isIndex(segment: string) {
 
 function hasOwn(target: object, key: string) {
   return Object.prototype.hasOwnProperty.call(target, key);
-}
-
-/** "/a//b/" to "/a/b", escapes kept. The root is "/". */
-function normalizePath(path: string) {
-  const segments = path.split("/").filter((segment) => segment.length > 0);
-  return segments.length === 0 ? "/" : `/${segments.join("/")}`;
-}
-
-/** The unescaped segments of a JSON Pointer. Throws for a forbidden one. */
-function parsePath(path: string): string[] {
-  return path
-    .split("/")
-    .filter((segment) => segment.length > 0)
-    .map((raw) => {
-      const segment = raw.replace(/~([01])/g, (_, digit) =>
-        digit === "1" ? "/" : "~",
-      );
-      if (FORBIDDEN_KEYS.has(segment)) {
-        throw new Error(
-          `Forbidden path segment '${segment}' in path '${path}'.`,
-        );
-      }
-      return segment;
-    });
 }
 
 function requirePath(path: string | null | undefined): asserts path is string {
@@ -173,7 +151,7 @@ export class DataModel {
     requirePath(path);
     if (path === "/" || path === "") return this.data;
     let current = this.data;
-    for (const segment of parsePath(path)) {
+    for (const segment of parseJsonPointer(path)) {
       if (!isContainer(current)) return undefined;
       if (Array.isArray(current)) {
         if (!isIndex(segment)) return undefined;
@@ -199,7 +177,7 @@ export class DataModel {
    */
   set(path: string, value: unknown): this {
     requirePath(path);
-    const segments = parsePath(path);
+    const segments = parseJsonPointer(path);
     const last = segments.pop();
     if (last === undefined) {
       this.data = value === null || value === undefined ? {} : value;
@@ -287,7 +265,7 @@ export class DataModel {
     path: string,
     onChange: (value: unknown) => void,
   ): DataSubscription {
-    const key = normalizePath(path);
+    const key = normalizeJsonPointer(path);
     let state = this.paths.get(key);
     if (!state) {
       state = { value: this.get(key), watchers: [] };
@@ -315,7 +293,7 @@ export class DataModel {
 
   /** Refreshes `path`, the paths above it and the paths below it. */
   private notify(path: string) {
-    const key = normalizePath(path);
+    const key = normalizeJsonPointer(path);
     batch(() => {
       this.refresh(key);
       let parent = key;

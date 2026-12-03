@@ -1,7 +1,8 @@
 import React, { useContext, useInsertionEffect, useMemo } from "react";
 import type { ComponentType } from "react";
-import { splitA2UIMarkdown } from "@copilotkit/core";
+import { A2UI_FENCE_LANGUAGE, splitA2UIMarkdown } from "@copilotkit/core";
 import { GENERATIVE_UI_ROOT_ID } from "@copilotkit/shared";
+import { A2UI_FORMAT_ID } from "@copilotkit/shared/generative-ui";
 import { useCopilotChatConfiguration } from "../../providers/CopilotChatConfigurationProvider";
 import { GenerativeUIChatSlotContext } from "../chat";
 import type { GenerativeUIChatSurfaceProps } from "../chat";
@@ -178,13 +179,17 @@ function FenceBlocks({
 
 /**
  * Experimental. Renders an assistant message of the markdown transport.
- * Prose renders as markdown. In place of each ```a2ui fence:
+ * Prose renders as markdown. In place of each UI fence (```a2ui, or the
+ * `fence` of the configured `format`, for example ```json-render):
  *
  * - the fence that created a chat surface renders that surface (and the
  *   prose lifted out of it) in the chat wrapper;
  * - every other fence renders nothing: a fence that updates the surface of
  *   an earlier fence, or a fence for a named target, which
  *   `<GenerativeUISurface id>` renders.
+ *
+ * A format with no `fence` makes no surfaces: the whole message renders as
+ * markdown.
  *
  * Use it inside `<CopilotKitProvider generativeUI={{ ui, transport: "markdown" }}>`.
  * `CopilotChatAssistantMessage` uses it there on its own.
@@ -203,7 +208,18 @@ export function MarkdownSurfaces({
   const runtime = useRequiredGenerativeUIRuntime();
   const chatThreadId = useCopilotChatConfiguration()?.threadId;
   useManagerVersion(runtime);
-  const segments = useMemo(() => splitA2UIMarkdown(content), [content]);
+  // The same fences that the markdown source reads, so the fence indexes
+  // match the surfaces it built.
+  const { format } = runtime;
+  const isTranslated = format !== undefined && format.id !== A2UI_FORMAT_ID;
+  const language = isTranslated ? format.fence : A2UI_FENCE_LANGUAGE;
+  const segments = useMemo(
+    () =>
+      language === undefined
+        ? [{ type: "markdown" as const, text: content }]
+        : splitA2UIMarkdown(content, language),
+    [content, language],
+  );
   const threadId = chatThreadId ?? runtime.manager.getActiveThread();
   const source = getMarkdownSurfaceSource(runtime);
 

@@ -16,8 +16,8 @@ export interface MarkdownSurfacesProps {
 <script setup lang="ts">
 /**
  * Experimental. Renders an assistant message of the markdown transport.
- * Prose renders as markdown, like the chat text. In place of each ```a2ui
- * fence:
+ * Prose renders as markdown, like the chat text. In place of each fence of
+ * the configured `format` (```a2ui by default):
  *
  * - the fence that created a chat surface renders that surface (and the
  *   prose lifted out of it) in the chat wrapper;
@@ -34,7 +34,7 @@ export interface MarkdownSurfacesProps {
  * ```
  */
 import { computed } from "vue";
-import { splitA2UIMarkdown } from "@copilotkit/core";
+import { A2UI_FENCE_LANGUAGE, splitA2UIMarkdown } from "@copilotkit/core";
 import { getMarkdownSurfaceSource } from "@copilotkit/core/generative-ui";
 import type { ManagedSurface } from "@copilotkit/core/generative-ui";
 import { GENERATIVE_UI_ROOT_ID } from "@copilotkit/shared";
@@ -66,7 +66,14 @@ type Part =
 const runtime = useRequiredGenerativeUIRuntime();
 const chat = useCopilotChatConfiguration();
 const version = useManagerVersion(runtime);
-const segments = computed(() => splitA2UIMarkdown(props.content));
+// The fence language of the configured format. A format with no `fence`
+// has no markdown transport, so the default fence is read.
+const fence = computed(() => {
+  const { config } = runtime.value;
+  const format = config.transport === "markdown" ? config.format : undefined;
+  return format?.fence ?? A2UI_FENCE_LANGUAGE;
+});
+const segments = computed(() => splitA2UIMarkdown(props.content, fence.value));
 
 /**
  * One chat surface of a fence, or nothing until the surface has its root

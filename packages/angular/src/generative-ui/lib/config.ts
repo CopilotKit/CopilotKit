@@ -2,6 +2,7 @@ import { InjectionToken } from "@angular/core";
 import type { Signal, Type } from "@angular/core";
 import type {
   GenerativeUIErrorInfo,
+  GenerativeUIFormat,
   GenerativeUITheme,
 } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUI } from "./catalog";
@@ -52,11 +53,13 @@ export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
   // `transport` is left out.
   sendContext?: never;
   includeCatalog?: never;
+  format?: never;
 }
 
 /**
- * The markdown transport: the model writes the operations in ```a2ui fences
- * in its reply. The client reads and validates them.
+ * The markdown transport: the model writes the UI in code fences in its
+ * reply: ```a2ui fences by default, or the fences of `format`. The client
+ * reads and validates them.
  */
 export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
   transport: "markdown";
@@ -71,6 +74,23 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
    * Default `true`.
    */
   includeCatalog?: boolean;
+  /**
+   * The format that the model writes its fences in. The client reads the
+   * fences of `format.fence`, translates them into A2UI 1.0 operations,
+   * and renders them with the same catalog. With a format that is not
+   * A2UI 1.0, the guideline context entry is the prompt of the format, and
+   * the compact schema entry is not sent. Default `a2ui()`: ```a2ui
+   * fences of A2UI 1.0 operations.
+   *
+   * @experimental
+   * @example
+   * ```ts
+   * import { jsonRender, provideGenerativeUI } from "@copilotkit/angular/generative-ui";
+   *
+   * provideGenerativeUI({ ui, transport: "markdown", format: jsonRender() });
+   * ```
+   */
+  format?: GenerativeUIFormat;
 }
 
 /**

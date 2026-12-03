@@ -112,6 +112,8 @@ export const POST = handler;
 
 Your agent must use the tools and the context entries of the run. The built-in agent does this. For a LangGraph Python agent, add `CopilotKitMiddleware`.
 
+To make the model write json-render, add `format: jsonRender()` to this option. See [Formats](/generative-ui/components/formats#tool-transport-set-the-format-on-the-runtime).
+
 ## Markdown transport
 
 Set `transport: "markdown"`:
@@ -157,6 +159,15 @@ Set `transport: "markdown"`:
 </Tabs>
 
 The provider sends the component schemas and a writing guide as context, and the agent writes the UI in its reply. See [Markdown mode](/generative-ui/components/markdown-mode) for what the agent writes, how it streams, and how to build your own prompt.
+
+## Choose the format
+
+The format is the language that the model writes its UI in. The default is A2UI 1.0. Each transport sets the format in a different place:
+
+- **Tool transport**: the runtime sets it, with `generativeUI: { format: jsonRender() }`.
+- **Markdown transport**: the provider sets it, with `format: jsonRender()` next to `transport: "markdown"`.
+
+The format is experimental. See [Formats](/generative-ui/components/formats) for the formats that you can use and the code for each framework.
 
 ## Only some agents
 

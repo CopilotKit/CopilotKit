@@ -88,6 +88,80 @@ On every run, the provider then sends the agent two context entries:
 
 The runtime adds no `render_ui` tool to these runs. The built-in agent puts the context entries into its system prompt. For a LangGraph Python agent, add `CopilotKitMiddleware`. Any other agent needs one thing: put the run's context entries into its system prompt.
 
+## Write json-render blocks
+
+By default, the agent writes `a2ui` blocks. If your team or your model knows json-render, set `format: jsonRender()` next to the transport:
+
+<Tabs groupId="frontend_framework" items={["React", "Angular", "Vue"]} persist>
+  <Tab value="React">
+    ```tsx title="app/providers.tsx"
+    "use client";
+    import { CopilotKitProvider } from "@copilotkit/react-core";
+    import { jsonRender, standardUI } from "@copilotkit/react-core/generative-ui";
+
+    export function Providers({ children }: { children: React.ReactNode }) {
+      return (
+        <CopilotKitProvider
+          runtimeUrl="/api/copilotkit"
+          generativeUI={{ ui: standardUI, transport: "markdown", format: jsonRender() }}
+        >
+          {children}
+        </CopilotKitProvider>
+      );
+    }
+    ```
+  </Tab>
+  <Tab value="Angular">
+    ```ts title="src/app/app.config.ts"
+    import type { ApplicationConfig } from "@angular/core";
+    import { provideCopilotKit } from "@copilotkit/angular";
+    import { jsonRender, provideGenerativeUI, standardUI } from "@copilotkit/angular/generative-ui";
+
+    export const appConfig: ApplicationConfig = {
+      providers: [
+        provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
+        provideGenerativeUI({ ui: standardUI, transport: "markdown", format: jsonRender() }),
+      ],
+    };
+    ```
+  </Tab>
+  <Tab value="Vue">
+    ```vue title="src/App.vue"
+    <script setup lang="ts">
+    import { CopilotKitProvider } from "@copilotkit/vue";
+    import { jsonRender, standardUI } from "@copilotkit/vue/generative-ui";
+
+    const format = jsonRender();
+    </script>
+
+    <template>
+      <CopilotKitProvider runtime-url="/api/copilotkit" :generativeUI="{ ui: standardUI, transport: 'markdown', format }">
+        <slot />
+      </CopilotKitProvider>
+    </template>
+    ```
+  </Tab>
+</Tabs>
+
+The agent then writes `json-render` blocks. Each line is one JSON patch that builds the spec:
+
+````markdown
+```json-render
+{"op":"add","path":"/state","value":{"seats":10}}
+{"op":"add","path":"/root","value":"plan"}
+{"op":"add","path":"/elements/plan","value":{"type":"Card","props":{},"children":["seats"]}}
+{"op":"add","path":"/elements/seats","value":{"type":"Slider","props":{"label":"Seats","min":1,"max":50,"value":{"$bindState":"/seats"}}}}
+```
+````
+
+What changes with json-render blocks:
+
+- The provider sends one context entry: the json-render guide. The guide lists the components itself.
+- One block is one surface. To change the UI, the agent writes a new block with the whole surface.
+- The browser translates the blocks, so json-render works with every runtime.
+
+The format is experimental. See [Formats](/generative-ui/components/formats) for what json-render supports and how it maps to your catalog.
+
 ## How it streams
 
 The UI paints while the reply is still streaming:

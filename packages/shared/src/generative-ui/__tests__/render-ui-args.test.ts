@@ -46,6 +46,27 @@ const functionCall = {
     callFunction: { "@call": "addToCart", args: { productId: "p{1}" } },
   },
 };
+const addRoot = { op: "add", path: "/root", value: "card" };
+const addCard = {
+  op: "add",
+  path: "/elements/card",
+  value: { type: "Card", props: { title: "Hi }{" }, children: [] },
+};
+
+/**
+ * Pushes `text` into `stream` in chunks of `size` characters. Returns every
+ * emitted element and the last target.
+ */
+function streamInChunks(stream: RenderUIArgsStream, text: string, size = 1) {
+  const emitted: unknown[] = [];
+  let target: string | undefined;
+  for (let i = 0; i < text.length; i += size) {
+    const step = stream.push(text.slice(i, i + size));
+    emitted.push(...step.newOperations);
+    target = step.target ?? target;
+  }
+  return { emitted, target };
+}
 
 describe("extractRenderUIArgs", () => {
   it("extracts target and every complete operation from a full payload", () => {
@@ -106,14 +127,7 @@ describe("RenderUIArgsStream", () => {
       target: "recommendations",
       operations: [opA, opB, opC],
     });
-    const stream = new RenderUIArgsStream();
-    const emitted: unknown[] = [];
-    let target: string | undefined;
-    for (const ch of text) {
-      const update = stream.push(ch);
-      target = update.target ?? target;
-      emitted.push(...update.newOperations);
-    }
+    const { emitted, target } = streamInChunks(new RenderUIArgsStream(), text);
     expect(target).toBe("recommendations");
     expect(emitted).toEqual([opA, opB, opC]);
   });
@@ -123,9 +137,7 @@ describe("RenderUIArgsStream", () => {
       target: "chat",
       operations: [inlineCreate, functionCall],
     });
-    const stream = new RenderUIArgsStream();
-    const emitted: unknown[] = [];
-    for (const ch of text) emitted.push(...stream.push(ch).newOperations);
+    const { emitted } = streamInChunks(new RenderUIArgsStream(), text);
     expect(emitted).toEqual([inlineCreate, functionCall]);
   });
 
@@ -149,13 +161,7 @@ describe("RenderUIArgsStream", () => {
     });
     for (const size of [1, 2, 3, 7]) {
       const stream = new RenderUIArgsStream();
-      const emitted: unknown[] = [];
-      let target: string | undefined;
-      for (let i = 0; i < text.length; i += size) {
-        const step = stream.push(text.slice(i, i + size));
-        emitted.push(...step.newOperations);
-        target = step.target;
-      }
+      const { emitted, target } = streamInChunks(stream, text, size);
       expect(emitted).toEqual([opA, tricky, opB]);
       expect(target).toBe('chat "x"');
       expect(stream.hasIncompleteOperation).toBe(false);
@@ -171,5 +177,53 @@ describe("RenderUIArgsStream", () => {
     expect(stream.hasIncompleteOperation).toBe(true);
     stream.push(text.slice(cut));
     expect(stream.hasIncompleteOperation).toBe(false);
+  });
+
+  it("reads the operations array by default, not other arrays", () => {
+    const text = JSON.stringify({
+      target: "chat",
+      patches: [addRoot],
+      operations: [opA],
+    });
+    const { emitted } = streamInChunks(new RenderUIArgsStream(), text);
+    expect(emitted).toEqual([opA]);
+  });
+
+  it("reads the array named by arrayKey, with the target", () => {
+    const text = JSON.stringify({
+      target: "chat",
+      surfaceId: "s",
+      operations: [opA],
+      patches: [addRoot, addCard],
+    });
+    const stream = new RenderUIArgsStream({ arrayKey: "patches" });
+    const { emitted, target } = streamInChunks(stream, text);
+    expect(target).toBe("chat");
+    expect(emitted).toEqual([addRoot, addCard]);
+    expect(stream.hasIncompleteOperation).toBe(false);
+  });
+
+  it("reads a top-level string field only once its closing quote arrives", () => {
+    const text = JSON.stringify({
+      target: "chat",
+      patches: [{ op: "add", path: "/x", value: { surfaceId: "inner" } }],
+      surfaceId: "s-1",
+    });
+    const stream = new RenderUIArgsStream({ arrayKey: "patches" });
+    stream.push(text.slice(0, -3));
+    expect(stream.stringField("surfaceId")).toBeUndefined();
+    stream.push(text.slice(-3));
+    expect(stream.stringField("surfaceId")).toBe("s-1");
+  });
+
+  it("flags a patch that was opened but never closed", () => {
+    const text = JSON.stringify({
+      target: "chat",
+      patches: [addRoot, addCard],
+    });
+    const cut = text.indexOf('"type"');
+    const stream = new RenderUIArgsStream({ arrayKey: "patches" });
+    expect(stream.push(text.slice(0, cut)).newOperations).toEqual([addRoot]);
+    expect(stream.hasIncompleteOperation).toBe(true);
   });
 });

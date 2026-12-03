@@ -6,11 +6,12 @@ import type { A2UIVersion, CopilotKitRuntimeOptions } from "../core/runtime";
 import { downgradeA2UIV09Action } from "./a2ui-v09-actions";
 import { buildA2UIV09CatalogContext } from "./a2ui-v09-catalog";
 import { createA2UIV09ActivityUpgrader } from "./a2ui-v09-operations";
+import { isA2UIV09Format, resolveGenerativeUIFormat } from "./formats";
 
 /**
- * The A2UI version of one agent, from the runtime's `generativeUI` option.
- * Without `a2uiVersion`, and for an agent that is not in an `a2uiVersion`
- * record, the version is `"1.0"`.
+ * The A2UI version of one agent, from the runtime's `generativeUI` option:
+ * `"0.9"` when the agent's format is `a2uiV09()`, see
+ * {@link resolveGenerativeUIFormat}. Every other format is `"1.0"`.
  *
  * @param generativeUI - The runtime's `generativeUI` option.
  * @param agentId - The id of the agent.
@@ -19,12 +20,9 @@ import { createA2UIV09ActivityUpgrader } from "./a2ui-v09-operations";
 export function resolveA2UIVersion(
   generativeUI: CopilotKitRuntimeOptions["generativeUI"],
   agentId: string,
-): A2UIVersion {
-  const option =
-    typeof generativeUI === "object" ? generativeUI.a2uiVersion : undefined;
-  const version =
-    typeof option === "object" && option !== null ? option[agentId] : option;
-  return version === "0.9" ? "0.9" : "1.0";
+) {
+  const format = resolveGenerativeUIFormat(generativeUI, agentId);
+  return isA2UIV09Format(format) ? "0.9" : "1.0";
 }
 
 /**

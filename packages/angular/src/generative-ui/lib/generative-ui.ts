@@ -35,6 +35,7 @@ import {
   getMarkdownSurfaceSource,
   markdownFunctionCalls,
   surfaceLabelResolver,
+  watchGenerativeUISurfaces,
 } from "@copilotkit/core/generative-ui";
 import type {
   FunctionCallRunner,
@@ -42,9 +43,10 @@ import type {
   GenerativeUIEngine,
   ReadonlyMessages,
 } from "@copilotkit/core/generative-ui";
-import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
+import { GenerativeUIError, a2ui } from "@copilotkit/shared/generative-ui";
 import type {
   GenerativeUIErrorInfo,
+  GenerativeUIFormat,
   GenerativeUITheme,
 } from "@copilotkit/shared/generative-ui";
 import { z } from "zod";
@@ -76,6 +78,8 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
   readonly #copilotkit = inject(CopilotKit);
   readonly #appRef = inject(ApplicationRef);
   readonly #config: GenerativeUIConfig;
+  /** The format of the markdown fences. */
+  readonly #format: GenerativeUIFormat;
 
   readonly ui: GenerativeUI;
   readonly transport: "tool" | "markdown";
@@ -111,6 +115,8 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
       );
     }
     this.#config = config;
+    // A tool transport config has no `format`.
+    this.#format = config.format ?? a2ui();
     this.ui = config.ui;
     this.transport = config.transport ?? "tool";
     this.theme = isSignal(config.theme)
@@ -252,10 +258,10 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
   #stop: (() => void) | undefined;
 
   /**
-   * Starts the root: it follows the surfaces, sends the envelope with each
-   * run, reads the messages of each agent and hides the `render_ui` tool
-   * call in the chat. `provideGenerativeUI` calls it once at startup;
-   * calling it again does nothing.
+   * Starts the root: it follows the surfaces, runs their `watch` actions,
+   * sends the envelope with each run, reads the messages of each agent and
+   * hides the `render_ui` tool call in the chat. `provideGenerativeUI`
+   * calls it once at startup; calling it again does nothing.
    */
   start(): void {
     if (this.#started) return;
@@ -265,6 +271,8 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
     const unsubscribeManager = manager.subscribe(() =>
       this.#version.update((n) => n + 1),
     );
+    // The `watch` actions of the components, for both transports.
+    const stopWatching = watchGenerativeUISurfaces(this);
     // The surface activity owns the chat UX; the raw tool call shows nothing.
     this.#copilotkit.addRenderToolCall({
       name: GENERATIVE_UI_RENDER_TOOL,
@@ -317,7 +325,7 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
     };
     /**
      * The tool transport reads the surface activity messages. The markdown
-     * transport reads the ```a2ui fences of the assistant messages, and
+     * transport reads the fences of the format in the assistant messages, and
      * builds the surfaces of the thread from them again on each change.
      * Both give their function calls to the one runner.
      */
@@ -351,7 +359,7 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
           threadId,
           agent.agentId,
           messages,
-          { running },
+          { running, format: this.#format },
         );
         requests.push(...markdownFunctionCalls(calls));
       }
@@ -386,13 +394,17 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
     const config = this.#config;
     const removeMarkdownContext =
       config.transport === "markdown" && config.sendContext !== false
-        ? registerGenerativeUIMarkdownContext(core, this, config.agentIds)
+        ? registerGenerativeUIMarkdownContext(core, this, {
+            agentIds: config.agentIds,
+            format: this.#format,
+          })
         : undefined;
 
     this.#stop = () => {
       removeMarkdownContext?.();
       subscription.unsubscribe();
       for (const s of agentSubscriptions) s.unsubscribe();
+      stopWatching();
       unsubscribeManager();
       // Stop advertising a generative UI that is no longer mounted.
       this.#dropAllActions();

@@ -1,5 +1,6 @@
 import {
   buildGenerativeUIMarkdownGuidelines,
+  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
   generativeUIGuideFeatures,
   COPILOTKIT_UI_ENVELOPE_FORMAT,
   GENERATIVE_UI_CHAT_TARGET,
@@ -15,8 +16,11 @@ import type {
   GenerativeUISurfaceSummary,
   GenerativeUITarget,
 } from "@copilotkit/shared";
-import { catalogIdsOf } from "@copilotkit/shared/generative-ui";
-import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
+import { A2UI_FORMAT_ID, catalogIdsOf } from "@copilotkit/shared/generative-ui";
+import type {
+  GenerativeUI,
+  GenerativeUIFormat,
+} from "@copilotkit/shared/generative-ui";
 import type { GenerativeUIEngine } from "./runtime";
 
 /**
@@ -133,10 +137,12 @@ export interface GenerativeUIEnvelopeOptions {
   contextSent: boolean;
   /**
    * The markdown guideline. Left out, the markdown transport builds it from
-   * the manifest, with only the rule groups that the manifest uses. The
-   * tool transport sends none.
+   * the manifest: the guide of `format`, or for A2UI only the rule groups
+   * that the manifest uses. The tool transport sends none.
    */
   instructions?: string;
+  /** Markdown only. The format of the fences. Default `a2ui()`. */
+  format?: GenerativeUIFormat;
   /** The user action that starts this run, when one does. */
   action?: A2UIActionMessage;
 }
@@ -148,6 +154,8 @@ export interface GenerativeUITransportConfig {
   sendContext?: boolean;
   /** Markdown only. Default `true`. */
   includeCatalog?: boolean;
+  /** Markdown only. The format of the fences. Default `a2ui()`. */
+  format?: GenerativeUIFormat;
 }
 
 /** What the envelope of a run says, from the provider config. */
@@ -159,9 +167,49 @@ export function envelopeOptionsFor(
       transport: "markdown",
       includeCatalog: config.includeCatalog !== false,
       contextSent: config.sendContext !== false,
+      ...(config.format === undefined ? {} : { format: config.format }),
     };
   }
   return { transport: "tool", includeCatalog: true, contextSent: false };
+}
+
+/**
+ * The description of the context entry that carries the markdown guide. The
+ * model reads it with the guide, so it names the fence of the format. For
+ * A2UI (and no format) it is `GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION`.
+ *
+ * @example
+ * ```ts
+ * markdownGuideDescriptionOf(jsonRender());
+ * // "Generative UI markdown guide: how to write UI surfaces inside
+ * //  ```json-render code fences in a normal markdown reply."
+ * ```
+ */
+export function markdownGuideDescriptionOf(
+  format: GenerativeUIFormat | undefined,
+) {
+  const isA2UI =
+    format === undefined ||
+    format.id === A2UI_FORMAT_ID ||
+    format.fence === undefined;
+  if (isA2UI) return GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION;
+  return `Generative UI markdown guide: how to write UI surfaces inside \`\`\`${format.fence} code fences in a normal markdown reply.`;
+}
+
+/**
+ * The markdown guide of `format`. For A2UI (and no format) it has only the
+ * rule groups that the manifest uses.
+ */
+function markdownGuideOf(
+  manifest: GenerativeUIManifest,
+  format: GenerativeUIFormat | undefined,
+) {
+  if (format === undefined || format.id === A2UI_FORMAT_ID) {
+    return buildGenerativeUIMarkdownGuidelines(
+      generativeUIGuideFeatures(manifest),
+    );
+  }
+  return format.prompt(manifest, "markdown");
 }
 
 /**
@@ -193,14 +241,11 @@ export function buildGenerativeUIEnvelope(
   threadId: string | undefined,
   options: GenerativeUIEnvelopeOptions,
 ) {
-  const { transport, includeCatalog, contextSent, action } = options;
+  const { transport, includeCatalog, contextSent, action, format } = options;
   const manifest = buildGenerativeUIManifest(runtime, threadId);
-  // The markdown guideline has only the rule groups that this manifest uses.
   const instructions =
     options.instructions ??
-    (transport === "markdown"
-      ? buildGenerativeUIMarkdownGuidelines(generativeUIGuideFeatures(manifest))
-      : undefined);
+    (transport === "markdown" ? markdownGuideOf(manifest, format) : undefined);
   const omitComponents = transport === "markdown" && !includeCatalog;
   const envelope: CopilotKitUIEnvelope = {
     "1.0": {

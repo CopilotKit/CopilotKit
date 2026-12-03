@@ -13,9 +13,6 @@ import {
   GENERATIVE_UI_ACTIVITY_TYPE,
   GENERATIVE_UI_CONTEXT_DESCRIPTION,
   GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
-  GENERATIVE_UI_RENDER_TOOL,
-  RenderUIArgsStream,
-  buildGenerativeUIPrompt,
   envelopeToManifest,
   generativeUIFunctionCallMessageId,
   generativeUISurfaceMessageId,
@@ -32,6 +29,11 @@ import type {
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
+import { A2UI_FORMAT_ID, a2ui } from "@copilotkit/shared/generative-ui";
+import type {
+  GenerativeUIFormat,
+  GenerativeUIFormatTranslator,
+} from "@copilotkit/shared/generative-ui";
 
 type EventWithState = { event: BaseEvent; messages: Message[] };
 type JsonPatchOperation = {
@@ -40,10 +42,26 @@ type JsonPatchOperation = {
   value: unknown;
 };
 
+type FormatTool = NonNullable<GenerativeUIFormat["tool"]>;
+
+/**
+ * One translator output before validation. The translator does not check
+ * the shape of an operation, so it is a plain object until
+ * `validateOperation` accepts it.
+ */
+type PendingOutput =
+  | { operation: Record<string, unknown> }
+  | { rejected: string };
+
+/** The reason for an a2ui element that is not a JSON object. The a2ui format uses the same text. */
+const NOT_JSON_REASON = "operation is not valid JSON";
+
 interface RenderCallState {
-  stream: RenderUIArgsStream;
+  translator: GenerativeUIFormatTranslator;
+  /** The whole args text. Only the a2ui format keeps it, to recover operations. */
+  text: string;
   target?: string;
-  buffered: Array<Record<string, unknown> | null>;
+  buffered: PendingOutput[];
   nextIndex: number;
   /** Accepted surface operations. */
   applied: number;
@@ -76,62 +94,73 @@ function readManifest(forwardedProps: unknown) {
   return isToolRun ? manifest : undefined;
 }
 
-function prepareInput(input: RunAgentInput, manifest: GenerativeUIManifest) {
-  const tools = (input.tools ?? []).filter(
-    (t) => t.name !== GENERATIVE_UI_RENDER_TOOL,
-  );
+/**
+ * Gives the agent the tool of the format and the guide of the format. A
+ * tool or a guide with the same name, from the client, is replaced.
+ */
+function prepareInput(
+  input: RunAgentInput,
+  manifest: GenerativeUIManifest,
+  format: GenerativeUIFormat,
+  tool: FormatTool,
+) {
+  const tools = (input.tools ?? []).filter((t) => t.name !== tool.name);
   tools.push({
-    name: GENERATIVE_UI_RENDER_TOOL,
-    description:
-      "Render or update generative UI surfaces, or call app functions, with A2UI v1.0 operations. Follow the generative UI guide in context.",
-    parameters: {
-      type: "object",
-      properties: {
-        target: {
-          type: "string",
-          enum: manifest.targets.map((t) => t.id),
-          description:
-            'Where the surface is shown: "chat" or a named inline target.',
-        },
-        operations: {
-          type: "array",
-          description: "A2UI v1.0 operations, applied in order.",
-          items: { type: "object" },
-        },
-      },
-      required: ["target", "operations"],
-    },
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters(manifest),
   });
   const context = (input.context ?? []).filter(
     (c) => c.description !== GENERATIVE_UI_CONTEXT_DESCRIPTION,
   );
   context.push({
     description: GENERATIVE_UI_CONTEXT_DESCRIPTION,
-    value: buildGenerativeUIPrompt(manifest),
+    value: format.prompt(manifest, "tool"),
   });
   return { ...input, tools, context };
 }
 
 /**
  * Experimental. Lets an agent render CopilotKit generative UI surfaces via the
- * `render_ui` tool. It applies only to runs whose generative UI envelope uses
- * the "tool" transport. Each complete operation in the streamed arguments is
- * validated against the catalog in the envelope and committed immediately:
+ * tool of a generative UI format (`render_ui` for the built-in formats). It
+ * applies only to runs whose generative UI envelope uses the "tool"
+ * transport. The format translates the streamed tool arguments into A2UI 1.0
+ * operations. Each operation is validated against the catalog in the
+ * envelope and committed immediately:
  * - `ACTIVITY_SNAPSHOT` for a new surface, `ACTIVITY_DELTA` for every further
  *   operation on it.
  * - One `ACTIVITY_SNAPSHOT` of type `generative-ui-function-call` for each
  *   `callRendererFunction`. The client runs the function.
+ *
+ * @param options.format - The format that the model writes. The default is
+ *   `a2ui()`: A2UI 1.0 operations. A format with no `tool` has no tool
+ *   transport, so the run passes through.
+ * @example
+ * ```ts
+ * import { jsonRender } from "@copilotkit/shared/generative-ui";
+ *
+ * agent.use(new GenerativeUIMiddleware({ format: jsonRender() }));
+ * ```
  */
 export class GenerativeUIMiddleware extends Middleware {
+  private readonly format: GenerativeUIFormat;
+
+  constructor(options: { format?: GenerativeUIFormat } = {}) {
+    super();
+    this.format = options.format ?? a2ui();
+  }
+
   run(input: RunAgentInput, next: AbstractAgent): Observable<BaseEvent> {
+    const { format } = this;
+    const { tool } = format;
     const manifest = readManifest(input.forwardedProps);
-    if (!manifest) return this.runNext(input, next);
+    if (!manifest || !tool) return this.runNext(input, next);
     return processStream(
       this.runNextWithState(
-        prepareInput(input, manifest),
+        prepareInput(input, manifest, format, tool),
         next,
       ) as Observable<EventWithState>,
-      manifest,
+      { manifest, format, tool },
     );
   }
 }
@@ -157,8 +186,15 @@ function beginSurfaceUpdate(
 
 function processStream(
   source: Observable<EventWithState>,
-  manifest: GenerativeUIManifest,
+  options: {
+    manifest: GenerativeUIManifest;
+    format: GenerativeUIFormat;
+    tool: FormatTool;
+  },
 ) {
+  const { manifest, format, tool } = options;
+  // Only the a2ui format reads the whole args again, see `recoverOperations`.
+  const isA2UI = format.id === A2UI_FORMAT_ID;
   return new Observable<BaseEvent>((subscriber) => {
     const entries = Object.entries(manifest.surfaces);
     // Only live surfaces take updates. A surface that the client deleted, or
@@ -193,7 +229,7 @@ function processStream(
 
     const processOperation = (
       state: RenderCallState,
-      op: Record<string, unknown> | null,
+      output: PendingOutput,
     ) => {
       const index = state.nextIndex++;
       const reject = (reason: string, surfaceId?: string) => {
@@ -206,7 +242,8 @@ function processStream(
           ]);
         }
       };
-      if (op === null) return reject("operation is not valid JSON");
+      if ("rejected" in output) return reject(output.rejected);
+      const op = output.operation;
       let surfaceId: string | undefined;
       try {
         surfaceId = getOperationSurfaceId(op);
@@ -357,24 +394,21 @@ function processStream(
     };
 
     /** Same buffering rule as streamed ops: hold them until the target is known. */
-    const acceptOperation = (
-      state: RenderCallState,
-      op: Record<string, unknown> | null,
-    ) => {
-      if (state.target === undefined) state.buffered.push(op);
-      else processOperation(state, op);
+    const acceptOperation = (state: RenderCallState, output: PendingOutput) => {
+      if (state.target === undefined) state.buffered.push(output);
+      else processOperation(state, output);
     };
 
     /**
-     * The streaming parser found no operations at all. Models sometimes send
-     * `operations` as a JSON-encoded string; recover those from the complete
-     * arguments. Anything still unusable leaves the call with zero operations,
-     * which the tool result reports as an error.
+     * a2ui only: the streaming parser found no operations at all. Models
+     * sometimes send `operations` as a JSON-encoded string; recover those
+     * from the complete arguments. Anything still unusable leaves the call
+     * with zero operations, which the tool result reports as an error.
      */
     const recoverOperations = (state: RenderCallState) => {
       let args: unknown;
       try {
-        args = JSON.parse(state.stream.text);
+        args = JSON.parse(state.text);
       } catch {
         return;
       }
@@ -391,23 +425,32 @@ function processStream(
         }
       }
       if (!Array.isArray(operations)) return;
-      for (const op of operations)
-        acceptOperation(state, isRecord(op) ? op : null);
+      for (const op of operations) {
+        acceptOperation(
+          state,
+          isRecord(op) ? { operation: op } : { rejected: NOT_JSON_REASON },
+        );
+      }
     };
 
     const finishCall = (state: RenderCallState) => {
       if (state.finished) return;
       state.finished = true;
-      if (state.nextIndex === 0 && state.buffered.length === 0)
-        recoverOperations(state);
+      const { outputs, truncated } = state.translator.end();
+      for (const output of outputs) acceptOperation(state, output);
+      const nothingFound = state.nextIndex === 0 && state.buffered.length === 0;
+      if (isA2UI && nothingFound) recoverOperations(state);
       if (state.target === undefined) {
         // A function call needs no target, so it still runs. Every other
         // operation is rejected.
         const buffered = state.buffered;
         state.buffered = [];
-        for (const op of buffered) {
-          if (getOperationKind(op) === "callRendererFunction") {
-            processOperation(state, op);
+        for (const output of buffered) {
+          const isFunctionCall =
+            "operation" in output &&
+            getOperationKind(output.operation) === "callRendererFunction";
+          if (isFunctionCall) {
+            processOperation(state, output);
             continue;
           }
           state.rejected.push({
@@ -416,7 +459,7 @@ function processStream(
           });
         }
       }
-      if (state.stream.hasIncompleteOperation) {
+      if (truncated) {
         // The arguments ended inside an element (for example the model hit its
         // output limit): report it instead of silently dropping it.
         state.rejected.push({
@@ -445,9 +488,13 @@ function processStream(
       emit(event);
       if (event.type === EventType.TOOL_CALL_START) {
         const start = event as ToolCallStartEvent;
-        if (start.toolCallName === GENERATIVE_UI_RENDER_TOOL) {
+        if (start.toolCallName === tool.name) {
           calls.set(start.toolCallId, {
-            stream: new RenderUIArgsStream(),
+            translator: format.createTranslator({
+              transport: "tool",
+              manifest,
+            }),
+            text: "",
             buffered: [],
             nextIndex: 0,
             applied: 0,
@@ -461,14 +508,15 @@ function processStream(
         const args = event as ToolCallArgsEvent;
         const state = calls.get(args.toolCallId);
         if (!state || state.finished) return;
-        const { target, newOperations } = state.stream.push(args.delta);
+        if (isA2UI) state.text += args.delta;
+        const { target, outputs } = state.translator.push(args.delta);
         if (target !== undefined && state.target === undefined) {
           state.target = target;
           const buffered = state.buffered;
           state.buffered = [];
-          for (const op of buffered) processOperation(state, op);
+          for (const output of buffered) processOperation(state, output);
         }
-        for (const op of newOperations) acceptOperation(state, op);
+        for (const output of outputs) acceptOperation(state, output);
       } else if (event.type === EventType.TOOL_CALL_END) {
         const state = calls.get((event as ToolCallEndEvent).toolCallId);
         if (state) finishCall(state);
@@ -501,8 +549,9 @@ function processStream(
                     applied: 0,
                     calls: 0,
                     rejected: [],
-                    reason:
-                      "operations must be a JSON array of A2UI operation objects; nothing was rendered",
+                    reason: isA2UI
+                      ? "operations must be a JSON array of A2UI operation objects; nothing was rendered"
+                      : `nothing was rendered: the ${tool.name} args had no items to render`,
                   }
                 : {
                     status: "rendered",

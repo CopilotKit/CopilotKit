@@ -38,6 +38,7 @@ import type { AbstractAgent } from "@ag-ui/client";
 import type { AnyTextAdapter } from "@tanstack/ai";
 import type { MCPClientConfig } from "@ag-ui/mcp-apps-middleware";
 import type { A2UIMiddlewareConfig } from "@ag-ui/a2ui-middleware";
+import type { GenerativeUIRuntimeFormat } from "../generative-ui/formats";
 import { RUNTIME_PACKAGE_VERSION } from "./package-info";
 import type {
   BeforeRequestMiddleware,
@@ -116,21 +117,57 @@ export type A2UIVersion = "0.9" | "1.0";
 /**
  * Options of {@link CopilotRuntimeMiddlewares.generativeUI}.
  *
- * The client renders A2UI 1.0 only. An agent that speaks A2UI v0.9 is set
- * to `"0.9"` with `a2uiVersion`: the runtime then gives it the v0.9 tool and
- * catalog, and converts its surfaces to 1.0 for the client and the clicks
- * on them back to v0.9 for the agent.
+ * `format` sets the format that each agent writes its UI in: A2UI 1.0
+ * (`a2ui()`, the default), json-render (`jsonRender()`), your own format, or
+ * A2UI v0.9 (`a2uiV09()`). The runtime turns every format into A2UI 1.0
+ * surfaces for the client. For a v0.9 agent, the runtime gives it the v0.9
+ * tool and catalog, and converts the clicks on its surfaces back to v0.9.
  *
  * @example
  * ```ts
  * new CopilotKitRuntime({
  *   agents: { legacy: legacyAgent, current: currentAgent },
- *   generativeUI: { a2uiVersion: { legacy: "0.9" } },
+ *   generativeUI: { format: { legacy: a2uiV09(), current: jsonRender() } },
  * });
  * ```
  */
 export interface GenerativeUIOptions extends BaseCopilotRuntimeMiddlewareOptions {
   /**
+   * @experimental The format that the agents write their UI in. Default:
+   * `a2ui()`, A2UI 1.0.
+   *
+   * - One format: all agents use it.
+   * - A record of agent id to format: one format for each agent. An agent
+   *   that is not in the record uses `a2uiVersion`, or `a2ui()` when
+   *   `a2uiVersion` is not set.
+   *
+   * A format with a tool (`a2ui()`, `jsonRender()`) gives the agent that
+   * tool (`render_ui`) and the guide of the format. `a2uiV09()` gives the
+   * agent `render_a2ui` and the v0.9 catalog instead. `format` wins over
+   * `a2uiVersion`.
+   *
+   * @example
+   * ```ts
+   * // json-render for all agents
+   * new CopilotKitRuntime({
+   *   agents: { default: agent },
+   *   generativeUI: { format: jsonRender() },
+   * });
+   *
+   * // one format for each agent
+   * new CopilotKitRuntime({
+   *   agents: { legacy: legacyAgent, current: currentAgent },
+   *   generativeUI: { format: { legacy: a2uiV09(), current: jsonRender() } },
+   * });
+   * ```
+   */
+  format?:
+    | GenerativeUIRuntimeFormat
+    | Record<string, GenerativeUIRuntimeFormat>;
+  /**
+   * @deprecated Use `format: a2uiV09()`. An agent that `format` names uses
+   * its format, not this option.
+   *
    * The A2UI version that the agents speak. Default: `"1.0"`.
    *
    * - `"1.0"`: the agent gets the `render_ui` tool and the generative UI
@@ -147,37 +184,37 @@ export interface GenerativeUIOptions extends BaseCopilotRuntimeMiddlewareOptions
    */
   a2uiVersion?: A2UIVersion | Record<string, A2UIVersion>;
   /**
-   * v0.9 agents only. The component schema for `A2UIMiddleware` to add to
+   * v0.9 agents (format `a2uiV09()`) only. The component schema for `A2UIMiddleware` to add to
    * the agent's context. It replaces the schema that the runtime makes from
    * the client's catalog.
    */
   schema?: A2UIMiddlewareConfig["schema"];
   /**
-   * v0.9 agents only. The generation lifecycle options of `A2UIMiddleware`:
+   * v0.9 agents (format `a2uiV09()`) only. The generation lifecycle options of `A2UIMiddleware`:
    * `debugExposure`, `showProgressTokens` and `maxAttempts`.
    */
   recovery?: A2UIMiddlewareConfig["recovery"];
   /**
-   * v0.9 agents only. Adds the A2UI render tool to the agent's tools: `true`
+   * v0.9 agents (format `a2uiV09()`) only. Adds the A2UI render tool to the agent's tools: `true`
    * adds `render_a2ui`, a string adds it with that name, and `false` adds no
    * tool. Default: `true` when the client sends a generative UI catalog
    * with the "tool" transport.
    */
   injectA2UITool?: A2UIMiddlewareConfig["injectA2UITool"];
   /**
-   * v0.9 agents only. The tool names that `A2UIMiddleware` streams into
+   * v0.9 agents (format `a2uiV09()`) only. The tool names that `A2UIMiddleware` streams into
    * surfaces. Default: `["render_a2ui"]`.
    */
   a2uiToolNames?: A2UIMiddlewareConfig["a2uiToolNames"];
   /**
-   * v0.9 agents only. The tool names that `A2UIMiddleware` treats as
+   * v0.9 agents (format `a2uiV09()`) only. The tool names that `A2UIMiddleware` treats as
    * generation wrappers: a render call inside one of them belongs to it.
    * Left out, every tool can wrap a render call. Use `[]` when there are no
    * generation wrappers.
    */
   a2uiGenerationToolNames?: A2UIMiddlewareConfig["a2uiGenerationToolNames"];
   /**
-   * v0.9 agents only. The catalog id of the surfaces that `A2UIMiddleware`
+   * v0.9 agents (format `a2uiV09()`) only. The catalog id of the surfaces that `A2UIMiddleware`
    * creates from a streamed render tool call. Default: the catalog id of the
    * component schema in the agent's context.
    */
@@ -190,18 +227,19 @@ interface CopilotRuntimeMiddlewares {
   /** Auto-apply OpenGenerativeUIMiddleware to agents at run time. */
   openGenerativeUI?: OpenGenerativeUIConfig;
   /**
-   * CopilotKit generative UI surfaces (A2UI 1.0).
+   * CopilotKit generative UI surfaces. The client gets A2UI 1.0 surfaces,
+   * whatever format the agent writes.
    *
    * - Omitted: applied to a run when the React provider sends a
    *   tool-transport envelope (`forwardedProps.copilotkit.ui`).
    * - `true`: applied to every run.
    * - An object: applied to every run of `agents` (all agents when
-   *   omitted). See {@link GenerativeUIOptions}, which also sets the A2UI
-   *   version of each agent with `a2uiVersion`.
+   *   omitted). See {@link GenerativeUIOptions}, which also sets the format
+   *   of each agent with `format`.
    * - `false`: never applied.
    *
    * A run with a markdown-transport envelope never gets it: the model writes
-   * the UI in a2ui code fences, and the client renders them.
+   * the UI in code fences, and the client renders them.
    */
   generativeUI?: boolean | GenerativeUIOptions;
   /**
@@ -212,7 +250,7 @@ interface CopilotRuntimeMiddlewares {
    * `generativeUI` is set too, the runtime uses `generativeUI` and ignores
    * `a2ui`. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui
    */
-  a2ui?: Omit<GenerativeUIOptions, "a2uiVersion"> & {
+  a2ui?: Omit<GenerativeUIOptions, "a2uiVersion" | "format"> & {
     /**
      * `false` turns A2UI off and keeps the other options in place. Omitted
      * or `true`: on.
@@ -746,7 +784,7 @@ abstract class BaseCopilotRuntime implements CopilotKitRuntimeLike {
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- the package compiles without strictNullChecks, so the type leaves out undefined
     if (generativeUIOfA2UI && generativeUI !== generativeUIOfA2UI) {
       this.logger.warn(
-        '[CopilotKit] The runtime has both `generativeUI` and the deprecated `a2ui` option, so it ignores `a2ui`. Move its options into `generativeUI`, with `a2uiVersion: "0.9"` for the agents that write A2UI v0.9. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui',
+        "[CopilotKit] The runtime has both `generativeUI` and the deprecated `a2ui` option, so it ignores `a2ui`. Move its options into `generativeUI`, with `format: a2uiV09()` for the agents that write A2UI v0.9. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui",
       );
     }
     this.runner = runner;

@@ -4,13 +4,20 @@ import {
   buildCompactGenerativeUISchema,
   buildGenerativeUIMarkdownGuidelines,
   generativeUIGuideFeatures,
-  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
   GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
   defaultGenerativeUIPromptSpec,
   renderGenerativeUISchema,
 } from "@copilotkit/shared";
-import { buildGenerativeUIManifest } from "@copilotkit/core/generative-ui";
+import {
+  buildGenerativeUIManifest,
+  markdownGuideDescriptionOf,
+} from "@copilotkit/core/generative-ui";
 import type { GenerativeUIEngine } from "@copilotkit/core/generative-ui";
+import { A2UI_FORMAT_ID } from "@copilotkit/shared/generative-ui";
+import type {
+  GenerativeUIFormat,
+  GenerativeUIManifest,
+} from "@copilotkit/shared/generative-ui";
 import type { CopilotKitCoreVue } from "../../lib/vue-core";
 
 /** The compact schema lives in shared, so tools outside Vue build the same text. */
@@ -22,11 +29,22 @@ export interface GenerativeUIMarkdownContextOptions {
   enabled: MaybeRefOrGetter<boolean>;
   /** The agents that get the entries. All agents when left out. */
   agentIds: MaybeRefOrGetter<string[] | undefined>;
+  /**
+   * Experimental. The format of the fences. Left out or `undefined`: A2UI
+   * 1.0, the default. Another format sends its own guide as the only entry.
+   */
+  format?: MaybeRefOrGetter<GenerativeUIFormat | undefined>;
 }
 
 /**
- * Registers the two context entries of the markdown transport: the compact
- * component schema and the fence guideline. Both go only to `agentIds`.
+ * Registers the context entries of the markdown transport. They go only to
+ * `agentIds`.
+ *
+ * - A2UI 1.0 (the default format): two entries, the compact component
+ *   schema and the fence guideline.
+ * - Another format: one entry, the guide of `format.prompt(manifest,
+ *   "markdown")`. The guide has the components of the manifest in the terms
+ *   of the format, so no A2UI schema is sent.
  *
  * The schema is built again at each run start and when a
  * `<GenerativeUISurface>` mounts, unmounts, or changes its description or
@@ -36,13 +54,15 @@ export interface GenerativeUIMarkdownContextOptions {
  *
  * @param copilotkit - The CopilotKit core of the provider.
  * @param runtime - The generative UI runtime parts, or null without one.
- * @param options - `enabled` and `agentIds`. Both can be refs or getters.
+ * @param options - `enabled`, `agentIds` and `format`. Each can be a ref
+ *   or a getter.
  *
  * @example
  * ```ts
  * useGenerativeUIMarkdownContext(copilotkit, core, {
  *   enabled: () => config()?.transport === "markdown" && config()?.sendContext !== false,
  *   agentIds: () => config()?.agentIds,
+ *   format: () => jsonRender(),
  * });
  * ```
  */
@@ -59,6 +79,11 @@ export function useGenerativeUIMarkdownContext(
     const agentIds = toValue(options.agentIds);
     return agentIds === undefined ? "" : JSON.stringify(agentIds);
   });
+  // The id, not the object: an inline `format: jsonRender()` in a template
+  // is a new object on each render of the parent.
+  const formatId = computed(
+    () => toValue(options.format)?.id ?? A2UI_FORMAT_ID,
+  );
 
   watch(
     [
@@ -66,8 +91,9 @@ export function useGenerativeUIMarkdownContext(
       () => toValue(runtime),
       () => toValue(options.enabled),
       agentIdsKey,
+      formatId,
     ],
-    ([core, parts, enabled, idsKey], _previous, onCleanup) => {
+    ([core, parts, enabled, idsKey, id], _previous, onCleanup) => {
       if (!parts || !enabled) return;
       const scopedAgentIds: string[] | undefined = idsKey
         ? JSON.parse(idsKey)
@@ -80,20 +106,33 @@ export function useGenerativeUIMarkdownContext(
       let guidelineValue: string | undefined;
       let schemaId: string | undefined;
       let schemaValue: string | undefined;
+      const isA2UI = id === A2UI_FORMAT_ID;
+      /** The guide of the format. The A2UI guide is the fence guideline. */
+      const guideOf = (manifest: GenerativeUIManifest) => {
+        const format = toValue(options.format);
+        if (isA2UI || !format) {
+          return buildGenerativeUIMarkdownGuidelines(
+            generativeUIGuideFeatures(manifest),
+          );
+        }
+        return format.prompt(manifest, "markdown");
+      };
       const refreshSchema = (threadId: string | undefined) => {
         const manifest = buildGenerativeUIManifest(parts, threadId);
-        const guideline = buildGenerativeUIMarkdownGuidelines(
-          generativeUIGuideFeatures(manifest),
-        );
+        const guideline = guideOf(manifest);
         if (guideline !== guidelineValue) {
           if (guidelineId !== undefined) core.removeContext(guidelineId);
           guidelineValue = guideline;
           guidelineId = core.addContext({
-            description: GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
+            description: markdownGuideDescriptionOf(
+              isA2UI ? undefined : toValue(options.format),
+            ),
             value: guideline,
             ...scope,
           });
         }
+        // Another format writes the components into its own guide.
+        if (!isA2UI) return;
         const value = renderGenerativeUISchema(
           manifest,
           defaultGenerativeUIPromptSpec().schema.markdown,

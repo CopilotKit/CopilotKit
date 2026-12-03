@@ -35,9 +35,11 @@ import {
   hasOwnKey,
   isAsyncIssue,
   issueKey,
+  readComponentExtensions,
   validateSchemaSync,
   withoutRejectedNulls,
 } from "@copilotkit/shared/generative-ui";
+import type { GenerativeUIDynamicBoolean } from "@copilotkit/shared/generative-ui";
 import {
   createFailureLog,
   failureSlots,
@@ -325,6 +327,7 @@ const NodeView = memo(function NodeView({
   if (!component || !properties)
     return <NodePlaceholder componentId={componentId} />;
   const definition = runtime.ui.components.get(component.type);
+  const { visible } = readComponentExtensions(properties) ?? {};
   if (!definition) {
     return (
       <GuardedNodeFallback
@@ -352,6 +355,7 @@ const NodeView = memo(function NodeView({
         componentId={componentId}
         definition={definition}
         properties={properties}
+        visible={visible}
         runtime={runtime}
         basePath={basePath}
         ancestors={ancestors}
@@ -424,14 +428,31 @@ interface ResolvedProp {
   reads: Map<string, unknown>;
 }
 
-type ModelData =
+type ModelData = (
   | {
       ok: true;
       values: Record<string, unknown>;
       /** The resolved `accessibility` of the component envelope. */
       accessibility: GenerativeUIAccessibility | undefined;
     }
-  | { ok: false; problem: string };
+  | { ok: false; problem: string }
+) & {
+  /**
+   * False when the `visible` extension resolved to `false`: the component
+   * does not render. True for every other value, and when `visible` could
+   * not be computed.
+   */
+  visible: boolean;
+};
+
+/** One value to resolve: a model prop, an `accessibility` field, or `visible`. */
+type ModelDataUnit =
+  | { kind: "prop"; key: string; raw: unknown }
+  | { kind: "accessibility"; key: string; raw: unknown; field: string }
+  | { kind: "visible"; key: string; raw: unknown };
+
+/** The cache key of the `visible` unit. No prop key has a "/". */
+const VISIBLE_UNIT_KEY = "metadata/visible";
 
 /**
  * The props the model sets, with their dynamic values resolved from the
@@ -448,6 +469,13 @@ type ModelData =
  * that both must write is bound to a path, and the setter writes the data
  * model.
  *
+ * The `visible` extension (`metadata.extensions.copilotkit.visible`) is
+ * resolved the same way, so a `{"@path"}` or `{"@call"}` value follows the
+ * data model. Only `false` hides the component. Like an `accessibility`
+ * field, a `visible` that cannot be computed is not a props problem and is
+ * not reported: the component shows (it fails open), and its reads stay
+ * subscribed, so the data that fixes it can hide the component.
+ *
  * A prop is resolved again only when its raw value or a data model value it
  * read has changed, so the result keeps its identity otherwise. A function
  * value that cannot be computed gives a problem instead of values.
@@ -456,15 +484,17 @@ function useModelDataProps(
   surface: ManagedSurface,
   definition: ResolvedGenerativeUIComponent,
   properties: Record<string, unknown>,
+  visibleRaw: GenerativeUIDynamicBoolean | undefined,
   basePath: string | undefined,
   overrides: Record<string, unknown>,
 ): ModelData {
   const dataModel = surface.model.dataModel;
-  // The units to resolve: each model prop, and each field of the envelope's
-  // `accessibility` on its own, so a label that cannot be computed does not
-  // take the other fields with it.
+  // The units to resolve: each model prop, each field of the envelope's
+  // `accessibility` on its own (so a label that cannot be computed does not
+  // take the other fields with it), and `visible` unless it is absent or a
+  // literal `true`.
   const units = useMemo(() => {
-    const list: Array<{ key: string; raw: unknown; field?: string }> = [];
+    const list: ModelDataUnit[] = [];
     for (const key of Object.keys(properties)) {
       if (
         definition.events?.[key] ||
@@ -474,24 +504,35 @@ function useModelDataProps(
       ) {
         continue;
       }
-      list.push({ key, raw: properties[key] });
+      list.push({ kind: "prop", key, raw: properties[key] });
     }
     const a11y = properties.accessibility;
     if (typeof a11y === "object" && a11y !== null && !Array.isArray(a11y)) {
       for (const [field, raw] of Object.entries(a11y)) {
-        list.push({ key: `accessibility/${field}`, raw, field });
+        list.push({
+          kind: "accessibility",
+          key: `accessibility/${field}`,
+          raw,
+          field,
+        });
       }
     }
+    const isDynamicVisible = visibleRaw !== undefined && visibleRaw !== true;
+    if (isDynamicVisible) {
+      list.push({ kind: "visible", key: VISIBLE_UNIT_KEY, raw: visibleRaw });
+    }
     return list;
-  }, [properties, definition]);
+  }, [properties, definition, visibleRaw]);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const cache = useRef(new Map<string, ResolvedProp>());
   const values: Record<string, unknown> = {};
   const a11yValues: Record<string, unknown> = {};
   const paths = new Set<string>();
   let problem: string | undefined;
+  let visible = true;
   const next = new Map<string, ResolvedProp>();
-  for (const { key, raw, field } of units) {
+  for (const unit of units) {
+    const { key, raw } = unit;
     const cached = cache.current.get(key);
     // A cached resolution holds while the raw prop, the template item and
     // every value it read are the same. A data model notification clears
@@ -525,13 +566,24 @@ function useModelDataProps(
     };
     const entry = isFresh && cached ? cached : resolve();
     next.set(key, entry);
-    if (field !== undefined) {
-      // The envelope is not a prop: a label that cannot be computed names
-      // nothing, and the component is not at fault for it. Its reads stay
-      // subscribed, so the data that fixes it brings the label.
-      if (entry.outcome.ok) a11yValues[field] = entry.outcome.value;
-    } else if (entry.outcome.ok) values[key] = entry.outcome.value;
-    else problem ??= `${key}: ${entry.outcome.message}`;
+    const { outcome } = entry;
+    switch (unit.kind) {
+      case "accessibility":
+        // The envelope is not a prop: a label that cannot be computed names
+        // nothing, and the component is not at fault for it. Its reads stay
+        // subscribed, so the data that fixes it brings the label.
+        if (outcome.ok) a11yValues[unit.field] = outcome.value;
+        break;
+      case "visible":
+        // Not a prop either: a value that cannot be computed shows the
+        // component (see above).
+        visible = !(outcome.ok && outcome.value === false);
+        break;
+      case "prop":
+        if (outcome.ok) values[key] = outcome.value;
+        else problem ??= `${key}: ${outcome.message}`;
+        break;
+    }
     for (const path of entry.reads.keys()) paths.add(path);
   }
   cache.current = next;
@@ -566,13 +618,14 @@ function useModelDataProps(
     ok: true,
     values: {},
     accessibility: undefined,
+    visible: true,
   });
   const result: ModelData =
     problem === undefined
-      ? { ok: true, values, accessibility }
-      : { ok: false, problem };
+      ? { ok: true, values, accessibility, visible }
+      : { ok: false, problem, visible };
   const last = stable.current;
-  const isSame =
+  const isSameData =
     result.ok && last.ok
       ? shallowEqual(last.values, result.values) &&
         shallowEqual(
@@ -580,6 +633,7 @@ function useModelDataProps(
           (result.accessibility ?? {}) as Record<string, unknown>,
         )
       : !result.ok && !last.ok && last.problem === result.problem;
+  const isSame = isSameData && last.visible === result.visible;
   if (!isSame) stable.current = result;
   return stable.current;
 }
@@ -718,13 +772,15 @@ function checkModelProps(
 /**
  * The data props of a node, in three steps: check the model-set props with
  * the props schema, run the selectors with them, then parse all props with
- * the props schema. Gives the reason when a step fails.
+ * the props schema. Gives the reason when a step fails. `visible` is the
+ * resolved `visible` extension (see `useModelDataProps`).
  */
 function useDataProps(
   runtime: GenerativeUIRuntime,
   surface: ManagedSurface,
   definition: ResolvedGenerativeUIComponent,
   properties: Record<string, unknown>,
+  visibleRaw: GenerativeUIDynamicBoolean | undefined,
   basePath: string | undefined,
   overrides: Record<string, unknown>,
 ) {
@@ -732,6 +788,7 @@ function useDataProps(
     surface,
     definition,
     properties,
+    visibleRaw,
     basePath,
     overrides,
   );
@@ -746,7 +803,7 @@ function useDataProps(
     modelCheck.ok ? modelCheck.values : undefined,
   );
   const accessibility = modelData.ok ? modelData.accessibility : undefined;
-  return useMemo((): DataProps => {
+  const dataProps = useMemo((): DataProps => {
     if (!modelCheck.ok) return modelCheck;
     if (!selection.ok) return selection;
     if (!definition.props) return { ok: true, props: {}, accessibility };
@@ -766,6 +823,7 @@ function useDataProps(
       accessibility,
     };
   }, [definition, modelCheck, selection, accessibility]);
+  return { dataProps, visible: modelData.visible };
 }
 
 /**
@@ -1023,6 +1081,7 @@ function ResolvedNode({
   componentId,
   definition,
   properties,
+  visible: visibleRaw,
   runtime,
   basePath,
   ancestors,
@@ -1032,6 +1091,8 @@ function ResolvedNode({
   componentId: string;
   definition: ResolvedGenerativeUIComponent;
   properties: Record<string, unknown>;
+  /** The raw `visible` extension of the node, if any. */
+  visible: GenerativeUIDynamicBoolean | undefined;
   runtime: GenerativeUIRuntime;
   basePath: string | undefined;
   ancestors: readonly string[];
@@ -1047,11 +1108,12 @@ function ResolvedNode({
     properties,
     basePath,
   );
-  const dataProps = useDataProps(
+  const { dataProps, visible } = useDataProps(
     runtime,
     surface,
     definition,
     properties,
+    visibleRaw,
     basePath,
     overrides,
   );
@@ -1117,6 +1179,9 @@ function ResolvedNode({
     }
   }, [problem, log, place, runtime, surface.surfaceId, componentId]);
 
+  // A hidden component renders nothing: no wrapper, no fallback. Its hooks
+  // stay mounted, so it shows again when `visible` changes.
+  if (!visible) return null;
   if (!dataProps.ok) {
     return (
       <GuardedNodeFallback
