@@ -10,11 +10,12 @@ test.describe("form-filling", () => {
     await expect(
       page.getByRole("heading", { name: "Security Incident Report" }),
     ).toBeVisible();
+    // The shared demo header links to this example's source.
     await expect(
-      page
-        .getByRole("contentinfo")
-        .filter({ hasText: /Powered by CopilotKit/i })
-        .first(),
-    ).toBeVisible();
+      page.getByRole("link", { name: /View source/i }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/CopilotKit/CopilotKit/tree/main/examples/v1/form-filling",
+    );
   });
 });

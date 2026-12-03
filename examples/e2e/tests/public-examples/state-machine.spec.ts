@@ -7,17 +7,12 @@ test.describe("state-machine", () => {
 
   test("loads", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "Orders" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Orders" })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "State Visualizer" }),
+      page.getByRole("tab", { name: "State Visualizer" }),
     ).toBeVisible();
-    const grid = page
-      .locator(".grid")
-      .filter({
-        has: page.getByRole("button", { name: "Orders", exact: true }),
-      })
-      .first();
-    const panes = grid.locator(":scope > div");
+    // On wide screens the orders panel and the chat sit side by side, 2:3.
+    const panes = page.getByRole("main").locator(":scope > *");
     const left = await panes.nth(0).boundingBox();
     const right = await panes.nth(1).boundingBox();
     expect(left).not.toBeNull();

@@ -42,13 +42,18 @@ test.describe("mastra-pm", () => {
       page.getByText("Build the product", { exact: true }).first(),
     ).toBeVisible();
 
-    const board = await page.getByRole("main").boundingBox();
-    const sidebar = await page
-      .getByRole("complementary", { name: "Copilot chat sidebar" })
-      .boundingBox();
-    expect(board).not.toBeNull();
-    expect(sidebar).not.toBeNull();
-    expect(board!.x + board!.width).toBeLessThanOrEqual(sidebar!.x + 1);
+    // On wide screens the page opens the chat after it loads, and the sidebar
+    // slides in while the board narrows. Measure once both have settled.
+    await expect
+      .poll(async () => {
+        const board = await page.getByRole("main").boundingBox();
+        const sidebar = await page
+          .getByRole("complementary", { name: "Copilot chat sidebar" })
+          .boundingBox();
+        if (!board || !sidebar) return Number.POSITIVE_INFINITY;
+        return board.x + board.width - sidebar.x;
+      })
+      .toBeLessThanOrEqual(1);
 
     const info = await request.get("/api/copilotkit/info");
     expect(info.ok()).toBe(true);

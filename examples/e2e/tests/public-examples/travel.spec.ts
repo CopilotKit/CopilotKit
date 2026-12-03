@@ -12,6 +12,6 @@ test.describe("travel", () => {
     await page.goto("/?copilotOpen=false", {
       waitUntil: "domcontentloaded",
     });
-    await expect(page).toHaveTitle(/CopilotKit Travel/i);
+    await expect(page).toHaveTitle(/Travel Planner/i);
   });
 });
