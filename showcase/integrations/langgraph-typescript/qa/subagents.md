@@ -1,4 +1,4 @@
-# QA: Sub-Agents — LangGraph (TypeScript)
+# QA: Sub-Agents — LangChain (JavaScript)
 
 ## Prerequisites
 

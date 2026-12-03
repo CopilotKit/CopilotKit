@@ -1,4 +1,4 @@
-# QA: Pre-Built Popup — LangGraph (Python)
+# QA: Pre-Built Popup — LangChain (Python)
 
 ## Prerequisites
 

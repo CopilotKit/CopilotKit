@@ -1,4 +1,4 @@
-# QA: Agentic Chat — LangGraph (Python)
+# QA: Agentic Chat — LangChain (Python)
 
 The minimum-viable CopilotChat demo: vanilla `<CopilotChat>` wired to a
 neutral helpful-assistant agent, with three starter-prompt suggestions.

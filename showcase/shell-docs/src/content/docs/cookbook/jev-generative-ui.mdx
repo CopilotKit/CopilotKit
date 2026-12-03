@@ -453,6 +453,6 @@ const decision = await choosePanel(message, state, learned.guidance, signal);
 
 Let initialization failures reach the run-error handler. Do not report that the learned configuration ran with empty guidance.
 
-This extension only supplies Jev with instructions. If you replace the simple explanatory fallback with a native LangChain `createAgent`, attach `createSkillRegistryMiddleware({ registry })` and invoke the result of `skills.wrapAgent(agent)`, as shown in the [delivery guide](/intelligence/learned-skills#langgraph-typescript). That model-side loading mechanism is separate from passing text to Jev.
+This extension only supplies Jev with instructions. If you replace the simple explanatory fallback with a native LangChain `createAgent`, attach `createSkillRegistryMiddleware({ registry })` and invoke the result of `skills.wrapAgent(agent)`, as shown in the [delivery guide](/intelligence/learned-skills#langchain-javascript). That model-side loading mechanism is separate from passing text to Jev.
 
 Intelligence turns conversation evidence into reusable procedures, and you decide which ones to publish. Delivery adds those instructions to inference context; it doesn’t fine-tune Jev or rewrite your components. A Skill might help the picker recognize when to ask about noise preferences, then offer the right buttons to answer. That improves both the decision and the UI the user sees.
