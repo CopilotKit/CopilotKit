@@ -101,8 +101,8 @@ read `agent.state.delegations`, and render one card per entry.
 
 The embedded demo and its Code tab use React for the web. For a native app, render the log next to `CopilotChat` with React Native components.
 
-1. Set up your backend as shown above. For the separate Mastra server in this guide, use its `/copilotkit` endpoint and the `subagentsSupervisorAgent` key. If you use the local showcase runtime instead, use its runtime URL and the `subagents` alias.
-2. Add the following to your React Native app. Set `runtimeUrl` to an address your device can reach. Use the same agent ID for the log and chat.
+1. Run the backend shown above. For the Built-in Agent showcase, use the `/api/copilotkit` endpoint and the `subagents` agent. For the separate Mastra server, use `/copilotkit` and `subagentsSupervisorAgent` instead. For other backends, use the endpoint and agent ID registered by your runtime.
+2. Add the following to your React Native app. The example assumes the Built-in Agent runtime is listening on port `3117`. Set `runtimeUrl` to an address your device can reach: use `10.0.2.2` for the standard Android emulator or your computer’s LAN address for a physical device. Use the same agent ID for the log and chat.
 
 ```tsx title="App.tsx"
 import { ScrollView, Text, View } from "react-native";
@@ -121,8 +121,8 @@ type Delegation = {
   result: string;
 };
 
-const runtimeUrl = "http://127.0.0.1:4111/copilotkit";
-const agentId = "subagentsSupervisorAgent";
+const runtimeUrl = "http://127.0.0.1:3117/api/copilotkit";
+const agentId = "subagents";
 
 function DelegationLog() {
   const { agent } = useAgent({
@@ -166,7 +166,7 @@ export default function App() {
 }
 ```
 
-3. Ask the supervisor to delegate research, writing, and critique. In Mastra, the log adds a row after each tool writes its result to working memory. If you add a custom New chat button, clear the agent state before starting a new thread so the old log does not carry over.
+3. Ask the supervisor to delegate research, writing, and critique. The log adds a row after each delegation result updates shared state. If you add a custom New chat button, clear the agent state before starting a new thread so the old log does not carry over.
 
 </FrontendOnly>
 
