@@ -24,9 +24,9 @@ Framework integration starters demonstrating CopilotKit with various agent frame
 
 | Example                                                                | Description                                                                          |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [langgraph-python](./integrations/langgraph-python/)                   | Starter template for building AI agents using LangGraph (Python) and CopilotKit      |
-| [langgraph-js](./integrations/langgraph-js/)                           | Starter template for building AI agents using LangGraph (JS) with Turborepo monorepo |
-| [langgraph-fastapi](./integrations/langgraph-fastapi/)                 | Starter template for building AI agents using LangGraph with FastAPI and Poetry      |
+| [langgraph-python](./integrations/langgraph-python/)                   | Starter template for building AI agents using LangChain (Python) and CopilotKit      |
+| [langgraph-js](./integrations/langgraph-js/)                           | Starter template for building AI agents using LangChain (JS) with Turborepo monorepo |
+| [langgraph-fastapi](./integrations/langgraph-fastapi/)                 | Starter template for building AI agents using LangChain with FastAPI and Poetry      |
 | [mastra](./integrations/mastra/)                                       | Starter template for building AI agents using Mastra and CopilotKit                  |
 | [crewai-flows](./integrations/crewai-flows/)                           | Starter template for building AI agents using CrewAI Flows (uv-based)                |
 | [llamaindex](./integrations/llamaindex/)                               | Starter template with a LlamaIndex investment analyst agent                          |
