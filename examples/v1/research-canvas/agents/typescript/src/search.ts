@@ -61,8 +61,11 @@ export async function searchTavily(query: string): Promise<SearchResponse> {
     return await client.search(query, {});
   } catch (error) {
     // The chat shows this after "Search failed", so name the service rather
-    // than repeat that the search failed.
-    throw new Error(`Tavily: ${reasonOf(error)}`, { cause: error });
+    // than repeat that the search failed. The agent targets es2016, whose
+    // Error constructor takes no options, so the cause is set afterwards.
+    throw Object.assign(new Error(`Tavily: ${reasonOf(error)}`), {
+      cause: error,
+    });
   }
 }
 
