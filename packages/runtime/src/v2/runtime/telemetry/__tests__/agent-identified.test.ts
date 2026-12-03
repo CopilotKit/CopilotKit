@@ -51,6 +51,32 @@ describe("describeAgentIdentity", () => {
     ).toBe("langgraph");
   });
 
+  // Every `identity.type` an AG-UI TypeScript adapter declares
+  // (ag-ui-protocol/ag-ui#3566 added the ones after antigravity). A value
+  // missing from the list is reported as `other`, which hides the framework.
+  it.each([
+    "langgraph",
+    "mastra",
+    "adk",
+    "antigravity",
+    "agno",
+    "crewai",
+    "ag2",
+    "aws-strands",
+    "pydantic-ai",
+    "llamaindex",
+    "openai-agents",
+    "a2a",
+    "claude-agent-sdk",
+    "claude-managed-agents",
+    "langchain",
+    "watsonx",
+  ])("reports the %s adapter's declared type as itself", (type) => {
+    expect(describeAgentIdentity({ identity: { type } }, false).framework).toBe(
+      type,
+    );
+  });
+
   it("maps the google-adk-js alias to adk", () => {
     expect(
       describeAgentIdentity({ identity: { type: "google-adk-js" } }, false)

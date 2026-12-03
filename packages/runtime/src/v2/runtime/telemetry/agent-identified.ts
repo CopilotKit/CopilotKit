@@ -24,6 +24,7 @@ const KNOWN_FRAMEWORKS = new Set([
   "aws-strands",
   "microsoft-agent-framework",
   "claude-agent-sdk",
+  "claude-managed-agents",
   "openai-agents",
   "langroid",
   "antigravity",
