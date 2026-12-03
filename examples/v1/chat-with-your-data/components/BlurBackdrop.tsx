@@ -1,16 +1,16 @@
-// The six blurred washes behind every CopilotKit surface. Copy verbatim into
-// the demo's components folder and render it once, first, inside <body>.
-// Fixed and non-interactive, so it never affects layout or hit-testing.
-// Horizontal positions are the design system's px offsets at 1440px expressed
-// as percentages, so the washes stay on screen at phone widths.
+// The soft lime and aqua glows behind every surface, as on copilotkit.ai.
+// Copy verbatim into the demo's components folder and render it once, first,
+// inside <body>. Fixed and non-interactive, so it never affects layout or
+// hit-testing. Centres are percentages of the window, so the glows stay on
+// screen at phone widths; the radius follows the window width, within limits.
 
-const WASHES = [
-  { size: 446, left: "72%", top: 11, color: "rgba(255, 172, 77, 0.2)" },
-  { size: 609, left: "93%", top: 625, color: "#C9C9DA" },
-  { size: 609, left: "46.5%", top: -365, color: "#C9C9DA" },
-  { size: 609, left: "35%", top: 702, color: "#F3F3FC" },
-  { size: 446, left: "9%", top: 331, color: "rgba(255, 243, 136, 0.3)" },
-  { size: 446, left: "-14%", top: 803, color: "rgba(255, 172, 77, 0.2)" },
+const LIME = "196 246 111";
+const AQUA = "111 230 246";
+
+const GLOWS = [
+  { rgb: LIME, x: "12%", y: "78%" },
+  { rgb: AQUA, x: "86%", y: "18%" },
+  { rgb: LIME, x: "96%", y: "112%" },
 ] as const;
 
 export function BlurBackdrop() {
@@ -19,18 +19,18 @@ export function BlurBackdrop() {
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
     >
-      {WASHES.map((wash, index) => (
+      {GLOWS.map((glow, index) => (
         <div
           key={index}
           style={{
             position: "absolute",
-            width: wash.size,
-            height: wash.size,
-            left: wash.left,
-            top: wash.top,
+            left: glow.x,
+            top: glow.y,
+            width: "clamp(640px, 75vw, 1080px)",
+            aspectRatio: "1",
+            transform: "translate(-50%, -50%)",
             borderRadius: "50%",
-            background: wash.color,
-            filter: "blur(103px)",
+            background: `radial-gradient(closest-side, rgb(${glow.rgb} / 0.14), rgb(${glow.rgb} / 0.09) 35%, rgb(${glow.rgb} / 0.04) 62%, rgb(${glow.rgb} / 0.01) 84%, rgb(${glow.rgb} / 0))`,
           }}
         />
       ))}

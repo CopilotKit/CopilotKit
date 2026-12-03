@@ -7,11 +7,12 @@
 
 /* ---- CopilotKit demo theme (shared by the six /examples demos) ----
    Append to the app's globals.css AFTER `@import "tailwindcss";` and the
-   CopilotKit stylesheet import. Values come from the CopilotKit design system;
-   do not approximate them. */
+   CopilotKit stylesheet import. Values come from the CopilotKit design system
+   and copilotkit.ai: a pale neutral page, white glass, black text, and no
+   purple; do not approximate them. */
 
 :root {
-  --ck-surface-main: #dedee9;
+  --ck-surface-main: #ededf5;
   --ck-surface-background: #dbdbe5;
   --ck-surface-container: #ffffff;
   --ck-surface-hover: #fafcfa;
@@ -99,9 +100,9 @@ samp {
 .ck-chat-embedded [data-testid="copilot-input-overlay"] {
   background: linear-gradient(
     to bottom,
-    rgb(241 241 247 / 0) 0,
-    rgb(241 241 247 / 0.95) 28px,
-    rgb(241 241 247) 64px
+    rgb(246 246 250 / 0) 0,
+    rgb(246 246 250 / 0.95) 28px,
+    rgb(246 246 250) 64px
   );
 }
 
@@ -215,8 +216,8 @@ aside.copilotKitSidebar [data-testid="copilot-input-overlay"],
 .copilotKitPopup [data-testid="copilot-input-overlay"] {
   background: linear-gradient(
     to bottom,
-    rgb(245 245 248 / 0) 0,
-    rgb(245 245 248 / 0.95) 28px,
-    rgb(245 245 248) 64px
+    rgb(250 250 252 / 0) 0,
+    rgb(250 250 252 / 0.95) 28px,
+    rgb(250 250 252) 64px
   );
 }

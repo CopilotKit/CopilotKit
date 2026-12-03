@@ -35,7 +35,7 @@ export function BarChart({
   data,
   index,
   categories,
-  colors = ["#3b82f6", "#10b981", "#6366f1", "#f59e0b", "#ef4444"],
+  colors = ["#3b82f6", "#10b981", "#64748b", "#f59e0b", "#ef4444"],
   valueFormatter = (value: number) => `${value}`,
   className,
   showLegend = true,
