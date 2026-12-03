@@ -1,6 +1,6 @@
 {
   "name": "@copilotkit/svelte",
-  "version": "1.74.0",
+  "version": "0.0.0",
   "packageManager": "pnpm@10.33.4",
   "private": false,
   "description": "Svelte 5 components and runes for CopilotKit",
