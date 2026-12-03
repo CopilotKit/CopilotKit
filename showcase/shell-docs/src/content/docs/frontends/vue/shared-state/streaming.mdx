@@ -14,7 +14,7 @@ By default, agent state only updates *between* backend checkpoints, so a long-ru
 **State streaming** copies the value of one tool argument into an agent state key while the model writes it. The UI, subscribed through `useAgent`, re-renders every token.
 
 <Callout type="warn" title="Vue does not apply the PredictState event">
-  `@copilotkit/vue` re-renders on every `STATE_SNAPSHOT` and `STATE_DELTA` event the backend sends. It does not apply the `PredictState` event that LangGraph's `StateStreamingMiddleware` sends. With that middleware, `state.document` updates once, when the tool call finishes.
+  `@copilotkit/vue` re-renders on every `STATE_SNAPSHOT` and `STATE_DELTA` event the backend sends. It does not apply the `PredictState` event that the `StateStreamingMiddleware` of a LangChain agent sends. With that middleware, `state.document` updates once, when the tool call finishes.
 </Callout>
 
 ## When should I use this?
@@ -43,7 +43,7 @@ A few things to note:
 
 The frontend below talks to an agent named `writer`. Register your agent in Copilot Runtime under that id.
 
-For LangGraph (Python):
+For LangChain (Python):
 
 1. Install the packages the sample imports, plus the LangGraph dev server:
 
@@ -135,7 +135,7 @@ import StreamingDocument from "./components/StreamingDocument.vue";
 </template>
 ```
 
-Ask the writer agent to draft a short document. The LIVE badge shows while the agent runs, and the document appears under it. With the LangGraph middleware above, the full text appears when the tool call finishes.
+Ask the writer agent to draft a short document. The LIVE badge shows while the agent runs, and the document appears under it. With the LangChain middleware above, the full text appears when the tool call finishes.
 
 If the runtime does not emit partial state snapshots, the UI sees only the final state. The Vue frontend cannot invent updates the backend never sends.
 

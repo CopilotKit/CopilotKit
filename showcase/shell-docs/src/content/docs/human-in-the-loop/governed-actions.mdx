@@ -117,7 +117,7 @@ The agent proposes the action, the UI renders the checkpoint, and the run
 resumes with the user's decision.
 
 This path needs an agent that pauses with an interrupt and sends the action
-with it, for example a LangGraph agent that calls `interrupt({"action": action})`
+with it, for example a LangChain agent that calls `interrupt({"action": action})`
 (shown below). A Built-in Agent interrupt carries no action, so with the
 Built-in Agent use the [`useHumanInTheLoop` path](#tool-call-approval-with-usehumanintheloop).
 
@@ -230,7 +230,7 @@ def send_email(to: str, subject: str, body: str) -> str:
 ```
 
 Add `send_email` to your graph's tools. Interrupts need a checkpointer:
-LangGraph Platform and `langgraph dev` add one for you.
+LangSmith Deployment and `langgraph dev` add one for you.
 
 For other agent frameworks, see [Pausing the Agent for Input](./useInterrupt)
 for how each one emits an interrupt.
