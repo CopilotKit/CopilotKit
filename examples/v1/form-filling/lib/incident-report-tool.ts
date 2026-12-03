@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { incidentDateSchema } from "./incident-date";
 
+/**
+ * The fillIncidentReportForm handler's results. The chat row compares against
+ * these same strings to tell a filled form from a rejected one, so a wording
+ * change here cannot turn every success into a failure.
+ */
+export const FORM_FILLED = "Updated the incident report form.";
+/** Starts the result when the arguments fail validation; the issues follow. */
+export const FORM_NOT_FILLED = "Could not update the incident report: ";
+
 export const fillIncidentReportFormParameters = z.object({
   fullName: z
     .string()

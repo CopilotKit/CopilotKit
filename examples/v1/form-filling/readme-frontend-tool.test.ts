@@ -12,8 +12,8 @@ describe("README frontend tool sample", () => {
     expect(frontendToolSample).toContain(
       'import { applyIncidentReportFormValues } from "@/lib/apply-incident-report-form-values";',
     );
-    expect(frontendToolSample).toContain(
-      'import { fillIncidentReportFormParameters } from "@/lib/incident-report-tool";',
+    expect(frontendToolSample).toMatch(
+      /import \{[^}]*\bfillIncidentReportFormParameters\b[^}]*\} from "@\/lib\/incident-report-tool";/,
     );
     expect(frontendToolSample).toContain("isIncidentDateAllowed,");
     expect(frontendToolSample).toContain('from "@/lib/incident-date";');
@@ -29,5 +29,13 @@ describe("README frontend tool sample", () => {
     );
     expect(frontendToolSample).not.toContain("form.setValue(");
     expect(frontendToolSample).not.toContain("parameters: z.object(");
+  });
+
+  it("returns the result constants the chat row compares against", () => {
+    expect(frontendToolSample).toContain("return FORM_FILLED;");
+    expect(frontendToolSample).toContain("`${FORM_NOT_FILLED}");
+    expect(frontendToolSample).not.toContain(
+      'return "Updated the incident report form.";',
+    );
   });
 });

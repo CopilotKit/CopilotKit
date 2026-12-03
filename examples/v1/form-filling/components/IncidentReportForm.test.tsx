@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest";
 import { useAgentContext, useFrontendTool } from "@copilotkit/react-core/v2";
 import { applyIncidentReportFormValues } from "@/lib/apply-incident-report-form-values";
 import { serializeIncidentDate } from "@/lib/incident-date";
+import { FORM_FILLED, FORM_NOT_FILLED } from "@/lib/incident-report-tool";
 import { prompt } from "@/lib/prompt";
 import { IncidentReportForm } from "./IncidentReportForm";
 
@@ -31,6 +32,16 @@ test("marks the calendar trigger as a non-submit button", () => {
 
   expect(calendarTrigger).toBeDefined();
   expect(calendarTrigger).toContain('type="button"');
+});
+
+test("paired fields stay top-aligned when one grows taller", () => {
+  const markup = renderToStaticMarkup(<IncidentReportForm />);
+  const rows = markup.match(
+    /<div class="grid grid-cols-1[^"]*sm:grid-cols-2"/g,
+  );
+
+  expect(rows).toHaveLength(2);
+  for (const row of rows ?? []) expect(row).toContain("items-start");
 });
 
 /** Captures the actual registered tool handler without invoking a model. */
@@ -77,7 +88,8 @@ test.each([
 
   const result = await handler({ ...action, ...invalid });
 
-  expect(result).not.toBe("Updated the incident report form.");
+  // The chat row reads this prefix to show the issues as a failure.
+  expect(result).toEqual(expect.stringMatching(`^${FORM_NOT_FILLED}`));
   expect(applyIncidentReportFormValues).not.toHaveBeenCalled();
 });
 
@@ -85,7 +97,7 @@ test("the tool applies parsed values after validation", async () => {
   const { handler, action } = setupTool();
 
   expect(await handler({ ...action, fullName: "  Ada Lovelace  " })).toBe(
-    "Updated the incident report form.",
+    FORM_FILLED,
   );
 
   expect(applyIncidentReportFormValues).toHaveBeenCalledWith(

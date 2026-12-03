@@ -116,24 +116,33 @@ useAgentContext({
 
 ### Frontend Tool
 
-This allows the AI to update the form fields.
+This allows the AI to update the form fields. The handler's results are constants from
+[lib/incident-report-tool.ts](./lib/incident-report-tool.ts), and the chat row
+([components/FillFormRow.tsx](./components/FillFormRow.tsx)) compares against the same constants, so it can tell
+a filled form from a rejected one without depending on the wording.
 
 <em>[components/IncidentReportForm.tsx](./components/IncidentReportForm.tsx)</em>
 
 ```tsx
 import { useFrontendTool } from "@copilotkit/react-core/v2";
+import { FillFormRow } from "@/components/FillFormRow";
 import { applyIncidentReportFormValues } from "@/lib/apply-incident-report-form-values";
 import { isIncidentDateAllowed, parseIncidentDate } from "@/lib/incident-date";
-import { fillIncidentReportFormParameters } from "@/lib/incident-report-tool";
+import {
+  FORM_FILLED,
+  FORM_NOT_FILLED,
+  fillIncidentReportFormParameters,
+} from "@/lib/incident-report-tool";
 
 useFrontendTool({
   name: "fillIncidentReportForm",
   description: "Fill out the incident report form",
   parameters: fillIncidentReportFormParameters,
+  render: FillFormRow,
   handler: async (action) => {
     const incidentDate = parseIncidentDate(action.date);
     if (!incidentDate || !isIncidentDateAllowed(incidentDate)) {
-      return "The incident date must be a valid date from January 1, 1900 through today in YYYY-MM-DD format.";
+      return `${FORM_NOT_FILLED}the incident date must be a valid date from January 1, 1900 through today in YYYY-MM-DD format.`;
     }
 
     applyIncidentReportFormValues(form.setValue, {
@@ -145,7 +154,7 @@ useFrontendTool({
       incidentType: action.incidentType,
       suggestedActions: action.suggestedActions,
     });
-    return "Updated the incident report form.";
+    return FORM_FILLED;
   },
 });
 ```
