@@ -19,8 +19,12 @@ test("shows initial suggestions without running the graph provider", async () =>
   await vi.waitFor(() => {
     expect(core.getSuggestions("research_agent").suggestions).toEqual([
       expect.objectContaining({
-        title: "Lifespan of penguins",
-        message: "Research the lifespan of penguins.",
+        title: "How long do penguins live?",
+        message: "How long do penguins live?",
+      }),
+      expect.objectContaining({
+        title: "What causes the northern lights?",
+        message: "What causes the northern lights?",
       }),
     ]);
   });

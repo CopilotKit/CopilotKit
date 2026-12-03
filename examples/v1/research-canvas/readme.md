@@ -28,6 +28,8 @@ OPENAI_API_KEY=...
 TAVILY_API_KEY=...
 ```
 
+Without `TAVILY_API_KEY` the agent still starts, but web search fails: the chat says so and the agent does not write a report without sources.
+
 Start the UI and Python agent together:
 
 ```sh
@@ -55,9 +57,21 @@ runtime at that LangGraph server:
 LGC_DEPLOYMENT_URL=http://localhost:8123 pnpm dev:ui
 ```
 
+## Model providers
+
+The agent uses OpenAI unless the page asks for another provider. To offer Anthropic or Google Gemini in the model picker, add `ANTHROPIC_API_KEY` or `GOOGLE_API_KEY` to the agent's `.env`, then list the providers in `NEXT_PUBLIC_RESEARCH_MODELS` in this example's `.env.local`:
+
+```sh
+NEXT_PUBLIC_RESEARCH_MODELS=openai,anthropic,google_genai
+```
+
+The page cannot see the agent's keys, so it offers only the providers that variable lists, and hides the picker when it lists one. Next.js reads the variable at build time; restart `pnpm dev` or rebuild after changing it.
+
 ## Usage
 
 Navigate to [http://localhost:3000](http://localhost:3000).
+
+The page loads Plus Jakarta Sans and Spline Sans Mono through `next/font/google`, which downloads them at build time, so `pnpm build` needs network access to Google Fonts.
 
 ## LangGraph Studio
 

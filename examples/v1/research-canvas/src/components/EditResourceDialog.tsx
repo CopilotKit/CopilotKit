@@ -30,10 +30,10 @@ export function EditResourceDialog({
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Edit Resource</DialogTitle>
+          <DialogTitle>Edit resource</DialogTitle>
         </DialogHeader>
         <div className="grid gap-4 py-4">
-          <label htmlFor="edit-url" className="text-sm font-bold">
+          <label htmlFor="edit-url" className="text-sm font-medium">
             Resource URL
           </label>
           <Input
@@ -48,7 +48,7 @@ export function EditResourceDialog({
             aria-label="Edit resource URL"
             className="bg-background"
           />
-          <label htmlFor="edit-title" className="text-sm font-bold">
+          <label htmlFor="edit-title" className="text-sm font-medium">
             Resource Title
           </label>
           <Input
@@ -63,7 +63,7 @@ export function EditResourceDialog({
             aria-label="Edit resource title"
             className="bg-background"
           />
-          <label htmlFor="edit-description" className="text-sm font-bold">
+          <label htmlFor="edit-description" className="text-sm font-medium">
             Resource Description
           </label>
           <Textarea
@@ -81,7 +81,7 @@ export function EditResourceDialog({
         </div>
         <Button
           onClick={updateResource}
-          className="w-full bg-[#6766FC] text-white"
+          className="w-full"
           disabled={
             !editResource?.url ||
             !editResource?.title ||

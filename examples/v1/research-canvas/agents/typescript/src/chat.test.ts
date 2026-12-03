@@ -1,8 +1,12 @@
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import type { BaseMessage } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { beforeEach, expect, test, vi } from "vitest";
-import { chat_node } from "./chat";
+import {
+  CLOSING_AFTER_FAILED_SEARCH,
+  CLOSING_AFTER_REPORT,
+  chat_node,
+} from "./chat";
 import { download_node } from "./download";
 import { getCachedResource, getOrLoadResource } from "./resource-cache";
 import type * as ResourceCacheModule from "./resource-cache";
@@ -15,6 +19,7 @@ const dependencies = vi.hoisted(() => ({
     vi.fn<
       (messages: BaseMessage[], config: RunnableConfig) => Promise<AIMessage>
     >(),
+  boundTools: [] as string[][],
 }));
 
 vi.mock("./public-url-fetch", () => ({
@@ -22,7 +27,12 @@ vi.mock("./public-url-fetch", () => ({
 }));
 
 vi.mock("./model", () => ({
-  getModel: () => ({ bindTools: () => ({ invoke: dependencies.invoke }) }),
+  getModel: () => ({
+    bindTools: (tools: { name: string }[]) => {
+      dependencies.boundTools.push(tools.map((tool) => tool.name));
+      return { invoke: dependencies.invoke };
+    },
+  }),
 }));
 
 vi.mock("@copilotkit/sdk-js/langgraph", () => ({
@@ -60,6 +70,7 @@ function createState(url: string): AgentState {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  dependencies.boundTools.length = 0;
   dependencies.invoke.mockResolvedValue(new AIMessage("Answer"));
 });
 
@@ -138,3 +149,79 @@ test.each(["", "ERROR"])(
     expect(state.resources[0].content).toBe("Untrusted browser body");
   },
 );
+
+/** A state whose last messages are a tool call and its result, with no resources. */
+function afterTool(name: string, result: string): AgentState {
+  return {
+    ...createState("https://example.com/unused"),
+    resources: [],
+    messages: [
+      new HumanMessage("How long do penguins live?"),
+      new AIMessage({
+        content: "",
+        tool_calls: [{ id: "call-1", name, args: {} }],
+      }),
+      new ToolMessage({ tool_call_id: "call-1", content: result }),
+    ],
+  };
+}
+
+test("after the report is written the turn ends in words, not another write", async () => {
+  dependencies.invoke.mockResolvedValue(new AIMessage(""));
+
+  const update = await chat_node(
+    afterTool("WriteReport", "Report written."),
+    {},
+  );
+
+  expect(dependencies.boundTools[0]).toEqual([
+    "WriteResearchQuestion",
+    "DeleteResources",
+  ]);
+  expect((update.messages as AIMessage).content).toBe(CLOSING_AFTER_REPORT);
+});
+
+test("after a failed search a wordless reply still explains it", async () => {
+  dependencies.invoke.mockResolvedValue(new AIMessage(""));
+
+  const update = await chat_node(
+    afterTool("Search", "Search failed: no key. Do not retry the search"),
+    {},
+  );
+
+  expect((update.messages as AIMessage).content).toBe(
+    CLOSING_AFTER_FAILED_SEARCH,
+  );
+});
+
+test("the model's own closing sentence is kept", async () => {
+  dependencies.invoke.mockResolvedValue(
+    new AIMessage("Penguins live 15 to 20 years; the draft is ready."),
+  );
+
+  const update = await chat_node(
+    afterTool("WriteReport", "Report written."),
+    {},
+  );
+
+  expect((update.messages as AIMessage).content).toBe(
+    "Penguins live 15 to 20 years; the draft is ready.",
+  );
+});
+
+test("the prompt asks for the research question first and a closing reply", async () => {
+  await chat_node(
+    { ...createState("https://example.com/x"), resources: [] },
+    {},
+  );
+
+  const prompt = String(dependencies.invoke.mock.calls[0][0][0].content);
+  expect(prompt).toContain("first call WriteResearchQuestion");
+  expect(prompt).toContain("Research Draft panel");
+  expect(dependencies.boundTools[0]).toEqual([
+    "Search",
+    "WriteReport",
+    "WriteResearchQuestion",
+    "DeleteResources",
+  ]);
+});

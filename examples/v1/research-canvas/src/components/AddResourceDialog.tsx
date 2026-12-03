@@ -8,7 +8,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { PlusCircle, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { Resource } from "@/lib/types";
 
 type AddResourceDialogProps = {
@@ -30,19 +30,19 @@ export function AddResourceDialog({
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
         <Button
-          variant="link"
+          variant="ghost"
           size="sm"
-          className="text-sm font-bold text-[#6766FC]"
+          className="h-8 gap-1.5 rounded-[var(--ck-radius-card)] px-3 text-sm font-medium text-[var(--ck-text-primary)] hover:bg-[var(--ck-white-70)]"
         >
-          Add Resource <PlusCircle className="w-6 h-6 ml-2" />
+          <Plus aria-hidden="true" className="size-4" /> Add resource
         </Button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Add New Resource</DialogTitle>
+          <DialogTitle>Add a resource</DialogTitle>
         </DialogHeader>
         <div className="grid gap-4 py-4">
-          <label htmlFor="new-url" className="text-sm font-bold">
+          <label htmlFor="new-url" className="text-sm font-medium">
             Resource URL
           </label>
           <Input
@@ -55,7 +55,7 @@ export function AddResourceDialog({
             aria-label="New resource URL"
             className="bg-background"
           />
-          <label htmlFor="new-title" className="text-sm font-bold">
+          <label htmlFor="new-title" className="text-sm font-medium">
             Resource Title
           </label>
           <Input
@@ -68,7 +68,7 @@ export function AddResourceDialog({
             aria-label="New resource title"
             className="bg-background"
           />
-          <label htmlFor="new-description" className="text-sm font-bold">
+          <label htmlFor="new-description" className="text-sm font-medium">
             Resource Description
           </label>
           <Textarea
@@ -87,12 +87,12 @@ export function AddResourceDialog({
         </div>
         <Button
           onClick={addResource}
-          className="w-full bg-[#6766FC] text-white"
+          className="w-full"
           disabled={
             !newResource.url || !newResource.title || !newResource.description
           }
         >
-          <Plus className="w-4 h-4 mr-2" /> Add Resource
+          <Plus aria-hidden="true" className="mr-2 size-4" /> Add resource
         </Button>
       </DialogContent>
     </Dialog>
