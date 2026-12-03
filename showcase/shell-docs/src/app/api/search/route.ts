@@ -52,9 +52,25 @@ for (const folder of new Set(
 }
 
 /**
+ * Names a reader sees in the UI that are not a slug or a folder. The URLs
+ * and folders still say `langgraph`, but the sidebar and pickers say
+ * LangChain.
+ */
+const DISPLAY_NAMES: Record<string, string[]> = {
+  "langgraph-python": ["langchain", "langchain python"],
+  "langgraph-typescript": [
+    "langchain javascript",
+    "langchain typescript",
+    "langchain js",
+  ],
+  "langgraph-fastapi": ["langchain fastapi", "langchain python fastapi"],
+};
+
+/**
  * The framework a query names, by its URL slug (`crewai-crews`), its words
- * (`crewai crews`), or its docs folder (`langgraph`, `aws-strands`). Longer
- * names win, so "langgraph typescript" is LangGraph TypeScript.
+ * (`crewai crews`), its docs folder (`langgraph`, `aws-strands`), or the name
+ * the UI shows (`langchain python`). Longer names win, so "langchain
+ * javascript" is LangChain (JavaScript), not LangChain (Python).
  */
 function namedFramework(query: string): string | undefined {
   const text = ` ${query.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
@@ -63,7 +79,7 @@ function namedFramework(query: string): string | undefined {
     // A folder's first word too (`crewai`, `langgraph`), unless another
     // folder shares it (`claude-sdk-python`, `claude-sdk-typescript`).
     const head = folder.split("-")[0];
-    const aliases = [slug, folder];
+    const aliases = [slug, folder, ...(DISPLAY_NAMES[slug] ?? [])];
     if (FOLDER_HEADS.get(head) === 1) aliases.push(head);
     for (const alias of new Set(aliases)) {
       const words = alias.replace(/-/g, " ");
