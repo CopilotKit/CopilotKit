@@ -52,7 +52,8 @@ describe("describeAgentIdentity", () => {
   });
 
   // Every `identity.type` an AG-UI TypeScript adapter declares
-  // (ag-ui-protocol/ag-ui#3566 added the ones after antigravity). A value
+  // (ag-ui-protocol/ag-ui#3566 added the ones after antigravity, including the
+  // community Cloudflare, Omnara and Spring AI adapters). A value
   // missing from the list is reported as `other`, which hides the framework.
   it.each([
     "langgraph",
@@ -71,6 +72,9 @@ describe("describeAgentIdentity", () => {
     "claude-managed-agents",
     "langchain",
     "watsonx",
+    "cloudflare-agents",
+    "omnara",
+    "spring-ai",
   ])("reports the %s adapter's declared type as itself", (type) => {
     expect(describeAgentIdentity({ identity: { type } }, false).framework).toBe(
       type,

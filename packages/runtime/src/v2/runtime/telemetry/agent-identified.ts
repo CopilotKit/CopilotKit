@@ -33,6 +33,9 @@ const KNOWN_FRAMEWORKS = new Set([
   "langchain",
   "watsonx",
   "agent-spec",
+  "cloudflare-agents",
+  "omnara",
+  "spring-ai",
 ]);
 
 /** Declared values that name a listed framework another way. */
