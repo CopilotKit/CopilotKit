@@ -25,27 +25,18 @@
   ],
   "files": [
     "dist",
-    "src",
-    "!src/__tests__",
+    "!dist/__tests__",
+    "!dist/**/*.test.*",
     "LICENSE",
     "README.md"
   ],
-  "svelte": "./src/index.ts",
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.mjs",
+  "svelte": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "svelte": "./src/index.ts",
-      "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.mjs"
-      },
-      "require": {
-        "types": "./dist/index.d.cts",
-        "default": "./dist/index.cjs"
-      },
-      "default": "./dist/index.mjs"
+      "types": "./dist/index.d.ts",
+      "svelte": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
@@ -54,18 +45,19 @@
     "access": "public"
   },
   "scripts": {
-    "build": "vite build && node scripts/fix-dts-paths.mjs && pnpm build:css && node -e \"\nconst fs=require('fs');\nconst path=require('path');\n// Copy root types for CJS/ESM\nfs.cpSync('./dist/index.d.ts','./dist/index.d.cts');\nfs.cpSync('./dist/index.d.ts','./dist/index.d.mts');\n// Rename .svelte.d.ts -> .d.svelte.ts for Svelte component types\nconst dir='./dist/components/chat';\nif(fs.existsSync(dir)){\n  fs.readdirSync(dir).filter(f=>f.endsWith('.svelte.d.ts')).forEach(f=>{\n    const old=path.join(dir,f);\n    const New=path.join(dir,f.replace('.svelte.d.ts','.d.svelte.ts'));\n    fs.cpSync(old,New);\n  });\n}\n\"",
-    "build:css": "tailwindcss -i ./src/styles/globals.css -o ./dist/styles.css -m && node scripts/scope-preflight.mjs ./dist/styles.css && node scripts/merge-styles.mjs ./dist/styles.css ./dist/svelte.css",
-    "dev": "vite build --watch",
+    "build": "svelte-package -i src -o dist && pnpm build:css",
+    "build:css": "tailwindcss -i ./src/styles/globals.css -o ./dist/styles.css -m && node scripts/scope-preflight.mjs ./dist/styles.css",
+    "dev": "svelte-package -i src -o dist --watch",
     "test": "vitest run",
+    "test:consumer": "node scripts/verify-packed-consumer.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
     "lint": "eslint .",
     "typecheck": "svelte-check --workspace ./src --tsconfig ../tsconfig.json --config ../svelte.config.js",
-    "compat-check": "es-check es2022 --module 'dist/**/*.{mjs,cjs,js}'",
+    "compat-check": "es-check es2022 --module 'dist/**/*.js'",
     "publint": "publint .",
-    "attw": "attw --pack . --profile node16 --exclude-entrypoints ./styles.css --ignore-rules internal-resolution-error",
+    "attw": "attw --pack . --profile esm-only --exclude-entrypoints ./styles.css --ignore-rules internal-resolution-error",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -87,6 +79,7 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
     "@eslint/js": "^9.39.2",
+    "@sveltejs/package": "^2.5.8",
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@tailwindcss/cli": "^4.1.11",
     "@tailwindcss/typography": "^0.5.16",
@@ -106,7 +99,6 @@
     "typescript": "5.8.2",
     "typescript-eslint": "^8.52.0",
     "vite": "^6.0.0",
-    "vite-plugin-dts": "^5.0.3",
     "vitest": "^4.1.3"
   },
   "peerDependencies": {
