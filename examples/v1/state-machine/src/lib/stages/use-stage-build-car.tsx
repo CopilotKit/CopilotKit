@@ -2,7 +2,9 @@ import { ShowCar, ShowCars } from "@/components/generative-ui/show-car";
 import { cars } from "@/lib/types";
 import type { Car } from "@/lib/types";
 import { useGlobalState } from "@/lib/stages";
+import { handoffs } from "@/lib/stages/handoffs";
 import { useAgentContext, useHumanInTheLoop } from "@copilotkit/react-core/v2";
+import { useRef } from "react";
 import { z } from "zod";
 
 const carSchema = z.object({
@@ -29,6 +31,9 @@ const carSchema = z.object({
 */
 export function useStageBuildCar() {
   const { setSelectedCar, stage, setStage } = useGlobalState();
+  // The car chosen from each list, by tool call, so a remounted list keeps
+  // showing only that car.
+  const choices = useRef(new Map<string, number>());
 
   // Conditionally add additional readable information for the agent's prompt.
   useAgentContext({
@@ -62,15 +67,11 @@ export function useStageBuildCar() {
               setStage("sellFinancing");
 
               // Let the agent know that the user has selected a car.
-              await respond(
-                "User has selected a car you can see it in your context, the system will now move to the next state, do not call nextState.",
-              );
+              await respond(handoffs.carSelected);
             }}
             onReject={async () => {
               if (!respond) return;
-              await respond(
-                "User wants to select a different car, please stay in this state and help them select a different car",
-              );
+              await respond(handoffs.carRejected);
             }}
           />
         );
@@ -89,24 +90,24 @@ export function useStageBuildCar() {
       parameters: z.object({
         cars: z.array(carSchema).describe("The cars to show"),
       }),
-      render: ({ args, status, respond }) => {
+      render: ({ args, status, respond, toolCallId }) => {
         return (
           <ShowCars
             cars={(args.cars ?? []) as Car[]}
             status={status}
-            onSelect={async (car) => {
+            selectedIndex={choices.current.get(toolCallId)}
+            onSelect={async (car, index) => {
               if (!respond) return;
 
               // Store the selected car in the global state.
+              choices.current.set(toolCallId, index);
               setSelectedCar(car);
 
               // Move to the next stage, sellFinancing.
               setStage("sellFinancing");
 
               // Let the agent know that the user has selected a car.
-              await respond(
-                "User has selected a car you can see it in your context, you are now moving to the next state",
-              );
+              await respond(handoffs.carSelected);
             }}
           />
         );

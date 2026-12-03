@@ -49,6 +49,7 @@ vi.mock("@copilotkit/react-core/v2", () => ({
   useHumanInTheLoop: hookMocks.useHumanInTheLoop,
 }));
 
+import { START_NEW_ORDER, handoffs, noOrderToConfirm } from "./handoffs";
 import { useStageConfirmOrder } from "./use-stage-confirm-order";
 
 interface OrderState {
@@ -239,14 +240,16 @@ describe("useStageConfirmOrder", () => {
 
     act(() => hookRoot.render(<StageHook revision={0} />));
 
-    const nextStateTool = hookMocks.useFrontendTool.mock.calls.find(
-      ([config]) => config.name === "nextState",
+    const startNewOrderTool = hookMocks.useFrontendTool.mock.calls.find(
+      ([config]) => config.name === START_NEW_ORDER,
     )?.[0];
-    if (!nextStateTool) {
-      throw new Error("nextState tool was not registered");
+    if (!startNewOrderTool) {
+      throw new Error("startNewOrder tool was not registered");
     }
 
-    await expect(nextStateTool.handler()).resolves.toBe("Started a new order");
+    await expect(startNewOrderTool.handler()).resolves.toBe(
+      "Started a new order",
+    );
 
     expect(state).toEqual({
       stage: "getContactInfo",
@@ -343,11 +346,13 @@ describe("useStageConfirmOrder", () => {
 
     firstCar.model = "Changed after confirmation";
     firstContact.name = "Changed after confirmation";
-    const nextStateTool = hookMocks.useFrontendTool.mock.calls.find(
-      ([config]) => config.name === "nextState",
+    const startNewOrderTool = hookMocks.useFrontendTool.mock.calls.find(
+      ([config]) => config.name === START_NEW_ORDER,
     )?.[0];
-    if (!nextStateTool) throw new Error("nextState tool was not registered");
-    await nextStateTool.handler();
+    if (!startNewOrderTool) {
+      throw new Error("startNewOrder tool was not registered");
+    }
+    await startNewOrderTool.handler();
 
     const resetRenderer = renderHook(1);
     expect(renderCard(resetRenderer, "order-1")).toContain("2025 Hyundai Kona");
@@ -375,9 +380,7 @@ describe("useStageConfirmOrder", () => {
 
     await clickButton(container, "Confirm Order");
 
-    expect(respond).toHaveBeenCalledWith(
-      "User confirmed their order, please ask them if they would like to place another order and if they do, call the 'nextState' action.",
-    );
+    expect(respond).toHaveBeenCalledWith(handoffs.orderConfirmed);
     expect(state.orders).toHaveLength(1);
     expect(state.orders[0]).toMatchObject({
       car: cars[0],
@@ -395,10 +398,55 @@ describe("useStageConfirmOrder", () => {
 
     await clickButton(container, "Cancel");
 
-    expect(respond).toHaveBeenCalledWith(
-      "User cancelled their order, please ask them if they'd like to start over with a new order or if they'd like to continue with their current order. If they'd like to start over, call the 'nextState' action. If they'd like to continue with their current order, call the 'confirmOrder' action.",
+    expect(respond).toHaveBeenCalledWith(handoffs.orderCancelled);
+    expect(state.orders).toEqual([]);
+  });
+
+  test("answers a call with no complete order, and keeps that answer", async () => {
+    const state = createConfirmationState();
+    state.selectedCar = null;
+    registerConfirmationState(state);
+    const respond = vi.fn().mockResolvedValue(undefined);
+
+    const container = renderConfirmation(respond);
+    await act(async () => {});
+
+    expect(container.textContent).toContain(
+      "Nothing to confirm yet. The order still needs a car.",
+    );
+    expect(container.querySelector("button")).toBeNull();
+    expect(respond).toHaveBeenCalledExactlyOnceWith(
+      noOrderToConfirm(["a car"]),
+    );
+    expect(respond.mock.calls[0]?.[0]).toMatch(
+      /call the 'startNewOrder' action/,
     );
     expect(state.orders).toEqual([]);
+
+    // Picking a car afterwards must not turn the answered call into an order.
+    state.selectedCar = cars[0];
+    act(() => hookRoot.render(<StageHook revision={1} />));
+    const tool = hookMocks.useHumanInTheLoop.mock.calls.at(-1)?.[0] as
+      | ConfirmOrderTool
+      | undefined;
+    if (!tool) throw new Error("confirmOrder tool was not registered");
+    const Renderer = tool.render;
+    act(() =>
+      cardRoot?.render(
+        <Renderer
+          name="confirmOrder"
+          description="Confirm the order of the user"
+          toolCallId="order-under-test"
+          args={{}}
+          status={ToolCallStatus.Complete}
+          result={noOrderToConfirm(["a car"])}
+          respond={undefined}
+        />,
+      ),
+    );
+
+    expect(container.textContent).toContain("Nothing to confirm yet.");
+    expect(container.textContent).not.toContain("Hyundai");
   });
 
   test("does not commit when the renderer has no responder", async () => {

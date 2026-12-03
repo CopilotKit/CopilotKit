@@ -12,6 +12,7 @@ import {
 
 import { CopilotChat } from "@copilotkit/react-core/v2";
 import { UserMessage, AssistantMessage } from "./chat-message";
+import { messageViewWithRunError } from "./RunError";
 
 export interface ChatProps {
   className?: string;
@@ -19,6 +20,32 @@ export interface ChatProps {
 
 const initialMessage =
   "Hi, I'm Fio, your AI car salesman. First, let's get your contact information before we get started.";
+
+// Fio's message bubbles, plus the failed-run notice. The notice reads the
+// RunErrorProvider that AppShell puts around this chat, so the chat itself
+// never touches the agent.
+const SalesMessageView = messageViewWithRunError({
+  userMessage: {
+    children: ({ message }) => <UserMessage message={message} />,
+  },
+  assistantMessage: {
+    children: ({
+      message,
+      messages,
+      isRunning,
+      markdownRenderer,
+      toolCallsView,
+    }) => (
+      <AssistantMessage
+        message={message}
+        messages={messages}
+        isRunning={isRunning}
+        markdownRenderer={markdownRenderer}
+        toolCallsView={toolCallsView}
+      />
+    ),
+  },
+});
 
 export function CarSalesChat({ className }: ChatProps) {
   // Add the stages of the state machine
@@ -32,37 +59,16 @@ export function CarSalesChat({ className }: ChatProps) {
   return (
     <div
       className={cn(
-        "flex flex-col h-full max-h-full w-full rounded-xl shadow-sm border border-neutral-200",
+        "ck-glass ck-chat-embedded flex min-h-0 w-full flex-col overflow-hidden",
         className,
       )}
     >
-      <div className={cn("flex-1 w-full rounded-xl overflow-y-auto")}>
+      <div className="min-h-0 w-full flex-1">
         <CopilotChat
           className="h-full w-full"
           agentId="default"
           labels={{ welcomeMessageText: initialMessage }}
-          messageView={{
-            userMessage: {
-              children: ({ message }) => <UserMessage message={message} />,
-            },
-            assistantMessage: {
-              children: ({
-                message,
-                messages,
-                isRunning,
-                markdownRenderer,
-                toolCallsView,
-              }) => (
-                <AssistantMessage
-                  message={message}
-                  messages={messages}
-                  isRunning={isRunning}
-                  markdownRenderer={markdownRenderer}
-                  toolCallsView={toolCallsView}
-                />
-              ),
-            },
-          }}
+          messageView={SalesMessageView}
         />
       </div>
     </div>

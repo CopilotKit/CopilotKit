@@ -3,22 +3,44 @@ import { AnimatedCard } from "@/components/animated-card";
 import { motion, AnimatePresence } from "motion/react";
 
 import { ToolCallStatus } from "@copilotkit/react-core/v2";
+import type { ContactInfo as ContactInfoValues } from "@/lib/types";
+import {
+  cardDescriptionClassName,
+  cardTitleClassName,
+  fieldClassName,
+  primaryButtonClassName,
+} from "./styles";
 
 interface ContactInfoProps {
   onSubmit: (name: string, email: string, phone: string) => void;
   status: ToolCallStatus;
+  /**
+   * What the person already sent for this tool call. The chat can remount the
+   * card after it completes, so the form refills from here instead of
+   * showing empty fields.
+   */
+  submitted?: ContactInfoValues;
 }
 
-export function ContactInfo({ onSubmit, status }: ContactInfoProps) {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [isSubmitted, setIsSubmitted] = useState(false);
+export function ContactInfo({ onSubmit, status, submitted }: ContactInfoProps) {
+  const [name, setName] = useState(submitted?.name ?? "");
+  const [email, setEmail] = useState(submitted?.email ?? "");
+  const [phone, setPhone] = useState(submitted?.phone ?? "");
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const isSubmitted =
+    hasSubmitted ||
+    submitted !== undefined ||
+    status === ToolCallStatus.Complete;
 
-  const inputProps = (value: string, setter: (value: string) => void) => ({
+  const inputProps = (
+    label: string,
+    value: string,
+    setter: (value: string) => void,
+  ) => ({
     value,
-    className:
-      "border border-gray-300 focus:ring-2 focus:ring-pink-500 focus:outline-none rounded-md p-2 disabled:bg-white disabled:cursor-not-allowed disabled:text-gray-500",
+    placeholder: label,
+    "aria-label": label,
+    className: fieldClassName,
     onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
       setter(e.target.value),
     disabled: isSubmitted,
@@ -26,30 +48,25 @@ export function ContactInfo({ onSubmit, status }: ContactInfoProps) {
 
   return (
     <AnimatedCard status={status}>
-      <h1 className="text-2xl text-center font-semibold antialiased">
-        Contact Information
-      </h1>
-      <h2 className="text-center text-base text-gray-400 antialiased">
+      <h3 className={cardTitleClassName}>Contact Information</h3>
+      <p className={cardDescriptionClassName}>
         We need this information in order to process your order and contact you
         if there are any issues.
-      </h2>
-      <hr className="border-pink-300 mt-4 mb-4" />
+      </p>
+      <hr className="my-2 border-[var(--ck-grey-300)]" />
 
-      <input type="text" placeholder="Name" {...inputProps(name, setName)} />
-      <input
-        type="email"
-        placeholder="Email"
-        {...inputProps(email, setEmail)}
-      />
-      <input type="tel" placeholder="Phone" {...inputProps(phone, setPhone)} />
+      <input type="text" {...inputProps("Name", name, setName)} />
+      <input type="email" {...inputProps("Email", email, setEmail)} />
+      <input type="tel" {...inputProps("Phone", phone, setPhone)} />
 
       <AnimatePresence>
         {!isSubmitted && (
           <motion.button
-            className="bg-pink-600 hover:bg-pink-800 disabled:bg-pink-300 disabled:cursor-not-allowed transition-colors duration-300 text-white px-4 py-2 my-4 rounded-md"
+            type="button"
+            className={`${primaryButtonClassName} mt-2`}
             disabled={status !== ToolCallStatus.Executing}
             onClick={() => {
-              setIsSubmitted(true);
+              setHasSubmitted(true);
               onSubmit(name, email, phone);
             }}
             exit={{ opacity: 0, scale: 0, height: 0, margin: 0, padding: 0 }}

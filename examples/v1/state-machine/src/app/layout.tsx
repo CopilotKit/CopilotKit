@@ -1,10 +1,27 @@
-"use client";
-
-import "./globals.css";
+import type { Metadata } from "next";
+import { Plus_Jakarta_Sans, Spline_Sans_Mono } from "next/font/google";
 import "@copilotkit/react-core/v2/styles.css";
-import { CopilotKitProvider } from "@copilotkit/react-core/v2";
-import { GlobalStateProvider } from "@/lib/stages";
-import { CarSalesChat } from "@/components/car-sales-chat";
+import "./globals.css";
+import { AppShell } from "@/components/app-shell";
+import { BlurBackdrop } from "@/components/BlurBackdrop";
+
+const jakarta = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700"],
+});
+
+const splineMono = Spline_Sans_Mono({
+  variable: "--font-spline-mono",
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+});
+
+export const metadata: Metadata = {
+  title: "State Machine Copilot · CopilotKit",
+  description:
+    "Buy a car from Fio, an AI salesperson that walks you through each step of the order.",
+};
 
 export default function RootLayout({
   children,
@@ -12,23 +29,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${jakarta.variable} ${splineMono.variable}`}>
       <body>
-        <CopilotKitProvider
-          runtimeUrl="/api/copilotkit"
-          enableInspector={false}
-        >
-          <GlobalStateProvider>
-            <div className="h-screen w-screen grid grid-cols-[40fr_60fr] p-10 gap-5">
-              <div className="overflow-y-auto rounded-xl border">
-                {children}
-              </div>
-              <div className="flex justify-center items-center overflow-y-auto rounded-xl">
-                <CarSalesChat className="w-full" />
-              </div>
-            </div>
-          </GlobalStateProvider>
-        </CopilotKitProvider>
+        <BlurBackdrop />
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

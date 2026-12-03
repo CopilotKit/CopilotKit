@@ -41,3 +41,25 @@ export function createOrderConfirmation({
 
   return { car, contactInfo, ...payment };
 }
+
+/** What a draft still needs before `createOrderConfirmation` can build an order. */
+export function missingOrderDetails({
+  car,
+  contactInfo,
+  cardInfo,
+  financingInfo,
+}: OrderDraft): string[] {
+  const missing: string[] = [];
+  if (!contactInfo) missing.push("contact details");
+  if (!car) missing.push("a car");
+  if (!selectPaymentDetails(cardInfo, financingInfo)) {
+    missing.push("a payment method");
+  }
+  return missing;
+}
+
+/** "a", "a and b", "a, b and c". */
+export function listOf(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}

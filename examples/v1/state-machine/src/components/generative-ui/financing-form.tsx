@@ -2,21 +2,44 @@ import { useState } from "react";
 import { AnimatedCard } from "@/components/animated-card";
 import { motion, AnimatePresence } from "motion/react";
 import { ToolCallStatus } from "@copilotkit/react-core/v2";
+import type { FinancingInfo } from "@/lib/types";
+import {
+  cardDescriptionClassName,
+  cardTitleClassName,
+  fieldClassName,
+  primaryButtonClassName,
+} from "./styles";
 
 interface FinancingFormProps {
   onSubmit: (creditScore: string, loanTerm: string) => void;
   status: ToolCallStatus;
+  /** What the person already sent for this tool call, if the card remounts. */
+  submitted?: FinancingInfo;
 }
 
-export function FinancingForm({ onSubmit, status }: FinancingFormProps) {
-  const [creditScore, setCreditScore] = useState("700-749");
-  const [loanTerm, setLoanTerm] = useState("60");
-  const [isSubmitted, setIsSubmitted] = useState(false);
+export function FinancingForm({
+  onSubmit,
+  status,
+  submitted,
+}: FinancingFormProps) {
+  const [creditScore, setCreditScore] = useState(
+    submitted?.creditScore ?? "700-749",
+  );
+  const [loanTerm, setLoanTerm] = useState(submitted?.loanTerm ?? "60");
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const isSubmitted =
+    hasSubmitted ||
+    submitted !== undefined ||
+    status === ToolCallStatus.Complete;
 
-  const selectProps = (value: string, setter: (value: string) => void) => ({
+  const selectProps = (
+    label: string,
+    value: string,
+    setter: (value: string) => void,
+  ) => ({
     value,
-    className:
-      "border border-gray-300 focus:ring-2 focus:ring-pink-500 focus:outline-none rounded-md p-2 disabled:bg-white disabled:cursor-not-allowed disabled:text-gray-500",
+    "aria-label": label,
+    className: fieldClassName,
     onChange: (e: React.ChangeEvent<HTMLSelectElement>) =>
       setter(e.target.value),
     disabled: isSubmitted,
@@ -24,16 +47,14 @@ export function FinancingForm({ onSubmit, status }: FinancingFormProps) {
 
   return (
     <AnimatedCard status={status}>
-      <h1 className="text-2xl text-center font-semibold antialiased">
-        Financing Information
-      </h1>
-      <h2 className="text-center text-base text-gray-400 antialiased">
+      <h3 className={cardTitleClassName}>Financing Information</h3>
+      <p className={cardDescriptionClassName}>
         Please provide your financial information to process your financing
         application.
-      </h2>
-      <hr className="border-pink-300 mt-4 mb-4" />
+      </p>
+      <hr className="my-2 border-[var(--ck-grey-300)]" />
 
-      <select {...selectProps(creditScore, setCreditScore)}>
+      <select {...selectProps("Credit score", creditScore, setCreditScore)}>
         <option value="750+">Excellent (750+)</option>
         <option value="700-749">Good (700-749)</option>
         <option value="650-699">Fair (650-699)</option>
@@ -41,7 +62,7 @@ export function FinancingForm({ onSubmit, status }: FinancingFormProps) {
         <option value="<600">Very Poor (below 600)</option>
       </select>
 
-      <select {...selectProps(loanTerm, setLoanTerm)}>
+      <select {...selectProps("Loan term", loanTerm, setLoanTerm)}>
         <option value="36">36 Months</option>
         <option value="48">48 Months</option>
         <option value="60">60 Months</option>
@@ -51,10 +72,11 @@ export function FinancingForm({ onSubmit, status }: FinancingFormProps) {
       <AnimatePresence>
         {!isSubmitted && (
           <motion.button
-            className="bg-pink-500 hover:bg-pink-700 disabled:bg-pink-300 disabled:cursor-not-allowed transition-colors duration-300 text-white px-4 py-2 my-4 rounded-md"
+            type="button"
+            className={`${primaryButtonClassName} mt-2`}
             disabled={status !== ToolCallStatus.Executing}
             onClick={() => {
-              setIsSubmitted(true);
+              setHasSubmitted(true);
               onSubmit(creditScore, loanTerm);
             }}
             exit={{ opacity: 0, scale: 0, height: 0, margin: 0, padding: 0 }}

@@ -35,6 +35,8 @@ vi.mock("./chat-message", () => ({
 }));
 
 vi.mock("@copilotkit/react-core/v2", () => ({
+  // The message list is a slot CopilotChat draws; these tests never reach it.
+  CopilotChatMessageView: (): ReactNode => null,
   CopilotChat: (props: Record<string, unknown>): ReactNode => {
     chatProps.calls.push(props);
     return null;

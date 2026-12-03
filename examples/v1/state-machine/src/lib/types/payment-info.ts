@@ -12,6 +12,15 @@ export type CardInfo = {
   type: string;
 };
 
+/**
+ * December, three years from now. A fixed date would read as an expired card
+ * once it passed, as "12/24" did.
+ */
+export function demoCardExpiration(now = new Date()): string {
+  const year = (now.getFullYear() + 3) % 100;
+  return `12/${String(year).padStart(2, "0")}`;
+}
+
 export const availableCardInfo: CardInfo[] = [
   {
     name: "John Doe",
@@ -22,7 +31,7 @@ export const availableCardInfo: CardInfo[] = [
     state: "CA",
     zip: "12345",
     cardNumber: "1234-5678-9012-3456",
-    cardExpiration: "12/24",
+    cardExpiration: demoCardExpiration(),
     cardCvv: "123",
     type: "Visa",
   },
@@ -35,7 +44,7 @@ export const availableCardInfo: CardInfo[] = [
     state: "CA",
     zip: "12345",
     cardNumber: "1234-5678-9012-3456",
-    cardExpiration: "12/24",
+    cardExpiration: demoCardExpiration(),
     cardCvv: "123",
     type: "Mastercard",
   },
@@ -48,7 +57,7 @@ export const availableCardInfo: CardInfo[] = [
     state: "CA",
     zip: "12345",
     cardNumber: "1234-5678-9012-3456",
-    cardExpiration: "12/24",
+    cardExpiration: demoCardExpiration(),
     cardCvv: "123",
     type: "Visa",
   },

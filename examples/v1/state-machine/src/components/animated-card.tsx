@@ -11,7 +11,7 @@ interface AnimatedCardProps {
 
 export function AnimatedCard({ children, className }: AnimatedCardProps) {
   const divStyles = cn(
-    "flex flex-col gap-2 shadow-md shadow-pink-300/50 rounded-2xl border border-pink-300 max-w-md my-4 p-8",
+    "my-1 flex w-full max-w-md flex-col gap-2 rounded-[var(--ck-radius-card)] bg-white p-6 text-[var(--ck-text-primary)] shadow-[var(--ck-elevation-md)]",
     className,
   );
 

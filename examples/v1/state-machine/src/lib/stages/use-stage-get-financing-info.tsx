@@ -1,6 +1,9 @@
 import { FinancingForm } from "@/components/generative-ui/financing-form";
 import { useGlobalState } from "@/lib/stages";
+import { handoffs } from "@/lib/stages/handoffs";
+import type { FinancingInfo } from "@/lib/types";
 import { useHumanInTheLoop } from "@copilotkit/react-core/v2";
+import { useRef } from "react";
 import { z } from "zod";
 
 /**
@@ -11,6 +14,8 @@ import { z } from "zod";
 */
 export function useStageGetFinancingInfo() {
   const { setFinancingInfo, stage, setStage } = useGlobalState();
+  // What each form sent, by tool call, so a remounted card keeps its values.
+  const submissions = useRef(new Map<string, FinancingInfo>());
 
   // Render the FinancingForm component and wait for the user's response.
   useHumanInTheLoop(
@@ -19,23 +24,23 @@ export function useStageGetFinancingInfo() {
       description: "Get the financing information of the user",
       available: stage === "getFinancingInfo",
       parameters: z.object({}),
-      render: ({ status, respond }) => {
+      render: ({ status, respond, toolCallId }) => {
         return (
           <FinancingForm
             status={status}
+            submitted={submissions.current.get(toolCallId)}
             onSubmit={async (creditScore, loanTerm) => {
               if (!respond) return;
 
               // Store the financing information in the global state.
+              submissions.current.set(toolCallId, { creditScore, loanTerm });
               setFinancingInfo({ creditScore, loanTerm });
 
               // Move to the next stage, confirmOrder.
               setStage("confirmOrder");
 
               // Let the agent know that the user has submitted their financing information.
-              await respond(
-                "User has submitted their financing information, moving to the next state",
-              );
+              await respond(handoffs.financingInfoSubmitted);
             }}
           />
         );

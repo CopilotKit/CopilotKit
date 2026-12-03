@@ -3,12 +3,35 @@ import ReactFlow, { Position, MarkerType } from "reactflow";
 import "reactflow/dist/style.css";
 import { useGlobalState } from "@/lib/stages";
 import { useMemo } from "react";
+import type { CSSProperties } from "react";
+
+// Inline styles: React Flow's own stylesheet is unlayered, so it outranks
+// Tailwind utility classes on nodes and edges.
+function nodeStyle(active: boolean): CSSProperties {
+  return {
+    width: 140,
+    padding: "8px 10px",
+    borderRadius: 8,
+    fontFamily: "var(--ck-font-sans)",
+    fontSize: 12,
+    fontWeight: active ? 600 : 500,
+    background: active ? "#010507" : "#ffffff",
+    color: active ? "#ffffff" : "#57575b",
+    border: `1px solid ${active ? "#010507" : "#dbdbe5"}`,
+    boxShadow: active ? "0px 6px 6px -2px rgba(1, 5, 7, 0.08)" : "none",
+  };
+}
+
+function edgeProps(active: boolean): Pick<Edge, "style" | "markerEnd"> {
+  const color = active ? "#010507" : "#afafb7";
+  return {
+    style: { stroke: color, strokeWidth: active ? 2 : 1 },
+    markerEnd: { type: MarkerType.ArrowClosed, color },
+  };
+}
 
 export function StateVisualizer() {
   const { stage } = useGlobalState();
-
-  const activeNodeStyles = "ring-4 ring-pink-400 animate-pulse";
-  const inactiveNodeStyles = "border border-gray-200";
 
   const nodes: Node[] = useMemo(
     () => [
@@ -16,8 +39,7 @@ export function StateVisualizer() {
         id: "getContactInfo",
         data: { label: "Contact Info" },
         position: { x: 250, y: 0 },
-        className:
-          stage === "getContactInfo" ? activeNodeStyles : inactiveNodeStyles,
+        style: nodeStyle(stage === "getContactInfo"),
         sourcePosition: Position.Bottom,
         targetPosition: Position.Top,
       },
@@ -25,7 +47,7 @@ export function StateVisualizer() {
         id: "buildCar",
         data: { label: "Build Car" },
         position: { x: 250, y: 100 },
-        className: stage === "buildCar" ? activeNodeStyles : inactiveNodeStyles,
+        style: nodeStyle(stage === "buildCar"),
         sourcePosition: Position.Bottom,
         targetPosition: Position.Top,
       },
@@ -33,8 +55,7 @@ export function StateVisualizer() {
         id: "sellFinancing",
         data: { label: "Sell Financing" },
         position: { x: 250, y: 200 },
-        className:
-          stage === "sellFinancing" ? activeNodeStyles : inactiveNodeStyles,
+        style: nodeStyle(stage === "sellFinancing"),
         sourcePosition: Position.Bottom,
         targetPosition: Position.Top,
       },
@@ -42,8 +63,7 @@ export function StateVisualizer() {
         id: "getPaymentInfo",
         data: { label: "Payment Info" },
         position: { x: 150, y: 300 },
-        className:
-          stage === "getPaymentInfo" ? activeNodeStyles : inactiveNodeStyles,
+        style: nodeStyle(stage === "getPaymentInfo"),
         sourcePosition: Position.Bottom,
         targetPosition: Position.Top,
       },
@@ -51,8 +71,7 @@ export function StateVisualizer() {
         id: "getFinancingInfo",
         data: { label: "Financing Info" },
         position: { x: 350, y: 300 },
-        className:
-          stage === "getFinancingInfo" ? activeNodeStyles : inactiveNodeStyles,
+        style: nodeStyle(stage === "getFinancingInfo"),
         sourcePosition: Position.Bottom,
         targetPosition: Position.Top,
       },
@@ -60,73 +79,58 @@ export function StateVisualizer() {
         id: "confirmOrder",
         data: { label: "Confirm Order" },
         position: { x: 250, y: 400 },
-        className:
-          stage === "confirmOrder" ? activeNodeStyles : inactiveNodeStyles,
+        style: nodeStyle(stage === "confirmOrder"),
         targetPosition: Position.Top,
       },
     ],
     [stage],
   );
 
-  const activeEdgeStyles = "stroke-pink-400 stroke-2";
-  const inactiveEdgeStyles = "stroke-gray-200 stroke-1";
-
   const edges: Edge[] = [
     {
       id: "getContactInfo-buildCar",
       source: "getContactInfo",
       target: "buildCar",
-      markerEnd: { type: MarkerType.Arrow },
-      className:
-        stage === "getContactInfo" ? activeEdgeStyles : inactiveEdgeStyles,
+      ...edgeProps(stage === "getContactInfo"),
     },
     {
       id: "buildCar-sellFinancing",
       source: "buildCar",
       target: "sellFinancing",
-      markerEnd: { type: MarkerType.Arrow },
-      className: stage === "buildCar" ? activeEdgeStyles : inactiveEdgeStyles,
+      ...edgeProps(stage === "buildCar"),
     },
     {
       id: "sellFinancing-getPaymentInfo",
       source: "sellFinancing",
       target: "getPaymentInfo",
-      markerEnd: { type: MarkerType.Arrow },
       type: "smoothstep",
-      className:
-        stage === "sellFinancing" ? activeEdgeStyles : inactiveEdgeStyles,
+      ...edgeProps(stage === "sellFinancing"),
     },
     {
       id: "sellFinancing-getFinancingInfo",
       source: "sellFinancing",
       target: "getFinancingInfo",
-      markerEnd: { type: MarkerType.Arrow },
       type: "smoothstep",
-      className:
-        stage === "sellFinancing" ? activeEdgeStyles : inactiveEdgeStyles,
+      ...edgeProps(stage === "sellFinancing"),
     },
     {
       id: "getPaymentInfo-confirmOrder",
       source: "getPaymentInfo",
       target: "confirmOrder",
-      markerEnd: { type: MarkerType.Arrow },
-      className:
-        stage === "getPaymentInfo" ? activeEdgeStyles : inactiveEdgeStyles,
       type: "smoothstep",
+      ...edgeProps(stage === "getPaymentInfo"),
     },
     {
       id: "getFinancingInfo-confirmOrder",
       source: "getFinancingInfo",
       target: "confirmOrder",
-      markerEnd: { type: MarkerType.Arrow },
-      className:
-        stage === "getFinancingInfo" ? activeEdgeStyles : inactiveEdgeStyles,
       type: "smoothstep",
+      ...edgeProps(stage === "getFinancingInfo"),
     },
   ];
 
   return (
-    <div className="h-full w-full border rounded-lg">
+    <div className="h-full min-h-[360px] w-full">
       <ReactFlow
         nodes={nodes}
         edges={edges}

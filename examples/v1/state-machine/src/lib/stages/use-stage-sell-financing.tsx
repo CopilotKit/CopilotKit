@@ -1,11 +1,12 @@
 import { useGlobalState } from "@/lib/stages";
+import { handoffs } from "@/lib/stages/handoffs";
 import { useAgentContext, useFrontendTool } from "@copilotkit/react-core/v2";
 import { z } from "zod";
-
-export interface UseStagePaymentMethodOptions {
-  enabled: boolean;
-  onNextState: () => void;
-}
+import {
+  CardIcon,
+  FinancingIcon,
+  ToolRow,
+} from "@/components/generative-ui/tool-row";
 
 /**
   useStateSellFinancing is a hook that will add this stage to the state machine. It is responsible for:
@@ -33,8 +34,17 @@ export function useStageSellFinancing() {
       parameters: z.object({}),
       handler: async () => {
         setStage("getFinancingInfo");
-        return "Financing selected";
+        return handoffs.financingSelected;
       },
+      render: ({ status, result }) => (
+        <ToolRow
+          status={status}
+          result={result}
+          running="Switching to financing…"
+          done="Chose financing"
+          icon={<FinancingIcon />}
+        />
+      ),
     },
     [stage],
   );
@@ -48,8 +58,17 @@ export function useStageSellFinancing() {
       parameters: z.object({}),
       handler: async () => {
         setStage("getPaymentInfo");
-        return "Financing declined";
+        return handoffs.financingDeclined;
       },
+      render: ({ status, result }) => (
+        <ToolRow
+          status={status}
+          result={result}
+          running="Skipping financing…"
+          done="Skipped financing, paying by card"
+          icon={<CardIcon />}
+        />
+      ),
     },
     [stage],
   );

@@ -2,10 +2,16 @@ import { cn } from "@/lib/utils/cn";
 import type { Car } from "@/lib/types";
 import { AnimatedCard } from "@/components/animated-card";
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import Image from "next/image";
 
 import { ToolCallStatus } from "@copilotkit/react-core/v2";
+import {
+  cardTitleClassName,
+  primaryButtonClassName,
+  secondaryButtonClassName,
+} from "./styles";
 
 interface ShowCarProps {
   car: Car;
@@ -21,28 +27,38 @@ const ColorDisplay = ({ color }: { color?: string }) => {
   return (
     <span className="flex items-center gap-2">
       <span
-        className="w-5 h-5 rounded-full border border-gray-200 shadow-sm"
+        aria-hidden="true"
+        className="h-4 w-4 rounded-full border border-black/10"
         style={{ backgroundColor: color }}
       />
-      <span className="text-gray-600 text-sm">{color}</span>
+      <span className="text-sm text-[var(--ck-text-primary)]">{color}</span>
     </span>
   );
 };
 
-const CarImage = ({ car }: { car: Car }) => {
+/**
+ * The car's photo, once the tool's arguments are complete. While they stream,
+ * the path can be cut short, and each partial path is a failed image request.
+ */
+const CarImage = ({ car, status }: { car: Car; status: ToolCallStatus }) => {
+  const argsComplete = status !== ToolCallStatus.InProgress;
   return (
-    <div className="relative aspect-[3/3] w-full overflow-hidden h-[250px]">
-      <Image
-        width={300}
-        height={250}
-        src={car?.image?.src || ""}
-        alt={car?.image?.alt || ""}
-        className="object-cover w-full h-full hover:scale-105 transition-transform duration-300 transform-gpu"
-        style={{
-          imageRendering: "auto",
-          WebkitFontSmoothing: "antialiased",
-        }}
-      />
+    <div
+      className={cn(
+        "relative h-[200px] w-full overflow-hidden bg-[var(--ck-grey-200)]",
+        !argsComplete && "animate-pulse",
+      )}
+    >
+      {argsComplete && car?.image?.src && (
+        <Image
+          width={400}
+          height={300}
+          sizes="(max-width: 640px) 100vw, 384px"
+          src={car.image.src}
+          alt={car.image.alt || ""}
+          className="h-full w-full object-cover"
+        />
+      )}
     </div>
   );
 };
@@ -62,53 +78,43 @@ export function ShowCar({
     { label: "Price", value: `$${car.price?.toLocaleString()}`, bold: true },
   ];
 
-  const cardStyles = cn(
-    "min-w-[300px] max-w-sm bg-white rounded-xl overflow-hidden p-0 gap-0",
-    className,
-  );
-  const informationWrapperStyles = cn("space-y-6 pt-4 pb-4");
-  const acceptButtonStyles = cn(
-    "flex-1 bg-pink-600 text-white px-6 py-3 rounded-lg font-medium hover:bg-pink-700 transition-all duration-200 shadow-sm hover:shadow-md",
-  );
-  const rejectButtonStyles = cn(
-    "flex-1 bg-gray-50 text-gray-700 px-6 py-3 rounded-lg font-medium hover:bg-gray-100 transition-all duration-200",
-  );
+  const isWaitingForChoice = status !== ToolCallStatus.Complete;
 
   return (
-    <AnimatedCard status={status} className={cardStyles}>
-      <CarImage car={car} />
+    <AnimatedCard
+      status={status}
+      className={cn("max-w-sm gap-0 overflow-hidden p-0", className)}
+    >
+      <CarImage car={car} status={status} />
 
-      <div className={informationWrapperStyles}>
-        <div className="space-y-2 px-6">
-          <div className="text-2xl font-semibold text-gray-900">
-            {car.year} {car.make} {car.model}
-          </div>
+      <div className="space-y-1 px-5 pt-4 pb-5">
+        <h3 className={cn(cardTitleClassName, "mb-2")}>
+          {car.year} {car.make} {car.model}
+        </h3>
+        <dl>
           {carDetails.map(({ label, value, bold }) => (
-            <div key={label} className="flex justify-between items-center py-1">
-              <span className="text-gray-500 text-sm">{label}</span>
-              <span
+            <div key={label} className="flex items-center justify-between py-1">
+              <dt className="text-sm text-[var(--ck-text-secondary)]">
+                {label}
+              </dt>
+              <dd
                 className={cn(
-                  "text-gray-900",
-                  bold ? "font-semibold text-lg" : "text-sm",
+                  "text-[var(--ck-text-primary)]",
+                  bold ? "text-base font-semibold tabular-nums" : "text-sm",
                 )}
               >
                 {value}
-              </span>
+              </dd>
             </div>
           ))}
-        </div>
+        </dl>
 
-        <div
-          className={cn(
-            "px-6 pt-2",
-            status === ToolCallStatus.Complete ? "hidden" : "animate-fade-in",
-          )}
-        >
-          <hr className="mb-4 border-gray-100" />
-          <div className="flex gap-3">
+        {isWaitingForChoice && (
+          <div className="flex gap-2 border-t border-[var(--ck-grey-300)] pt-4 mt-3">
             {onReject && (
               <button
-                className={rejectButtonStyles}
+                type="button"
+                className={cn(secondaryButtonClassName, "flex-1")}
                 disabled={status !== ToolCallStatus.Executing}
                 onClick={onReject}
               >
@@ -116,51 +122,134 @@ export function ShowCar({
               </button>
             )}
             <button
-              className={acceptButtonStyles}
+              type="button"
+              className={cn(primaryButtonClassName, "flex-1")}
               disabled={status !== ToolCallStatus.Executing}
               onClick={onSelect}
             >
               Select
             </button>
           </div>
-        </div>
+        )}
       </div>
     </AnimatedCard>
   );
 }
 
-interface ShowCarsProps {
-  cars: Car[];
-  onSelect: (car: Car) => void;
-  status: ToolCallStatus;
+/** Width of the fade that marks an edge of the list with more cars past it. */
+const EDGE_FADE = "32px";
+
+type ScrollEdges = { start: boolean; end: boolean };
+
+/** Which edges of a horizontal scroller have more content past them. */
+export function scrollEdges(scroller: {
+  scrollLeft: number;
+  clientWidth: number;
+  scrollWidth: number;
+}): ScrollEdges {
+  return {
+    start: scroller.scrollLeft > 1,
+    end: scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1,
+  };
 }
 
-export function ShowCars({ cars, onSelect, status }: ShowCarsProps) {
-  const [selectedCar, setSelectedCar] = useState<Car | null>(null);
+/** A mask that fades out the given edges, or undefined for none. */
+export function edgeFadeMask({ start, end }: ScrollEdges): string | undefined {
+  if (!start && !end) return undefined;
+  const from = start ? `transparent, black ${EDGE_FADE}` : "black";
+  const to = end ? `black calc(100% - ${EDGE_FADE}), transparent` : "black";
+  return `linear-gradient(to right, ${from}, ${to})`;
+}
 
-  const handleSelect = (car: Car) => {
+/**
+ * Fade whichever edges of a horizontal scroller have more content past them,
+ * so a card cut off at the edge reads as "scroll for more".
+ */
+function useScrollEdgeFade() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState<ScrollEdges>({
+    start: false,
+    end: false,
+  });
+
+  const update = useCallback(() => {
+    if (!ref.current) return;
+    const next = scrollEdges(ref.current);
+    setEdges((previous) =>
+      previous.start === next.start && previous.end === next.end
+        ? previous
+        : next,
+    );
+  }, []);
+
+  // Cards stream in one by one, which changes the scroll width without
+  // resizing the scroller, so measure after every render as well.
+  useEffect(update);
+  useEffect(() => {
+    const scroller = ref.current;
+    if (!scroller || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [update]);
+
+  const mask = edgeFadeMask(edges);
+  const style: CSSProperties | undefined = mask
+    ? { maskImage: mask, WebkitMaskImage: mask }
+    : undefined;
+  return { ref, onScroll: update, style };
+}
+
+interface ShowCarsProps {
+  cars: Car[];
+  onSelect: (car: Car, index: number) => void;
+  status: ToolCallStatus;
+  /** Index of the car the person already chose, if the list remounts. */
+  selectedIndex?: number;
+}
+
+export function ShowCars({
+  cars,
+  onSelect,
+  status,
+  selectedIndex,
+}: ShowCarsProps) {
+  const [selected, setSelected] = useState<number | null>(
+    selectedIndex ?? null,
+  );
+
+  const handleSelect = (car: Car, index: number) => {
     if (status !== ToolCallStatus.Executing) return;
 
-    setSelectedCar(car);
-    onSelect(car);
+    setSelected(index);
+    onSelect(car, index);
   };
 
+  const fade = useScrollEdgeFade();
+
   return (
-    <div className="flex flex-row overflow-x-auto gap-4 py-4 space-x-6">
+    <div
+      ref={fade.ref}
+      onScroll={fade.onScroll}
+      style={fade.style}
+      className="flex max-w-full flex-row gap-3 overflow-x-auto pb-2"
+    >
       {cars.map((car, index) => {
         // Don't render if there's a selected car and this isn't it
-        if (selectedCar && car !== selectedCar) return null;
+        if (selected !== null && index !== selected) return null;
 
         return (
+          // Narrower than the list on a phone, so the next card peeks in.
           <motion.div
             key={index}
+            className="w-[min(272px,85%)] shrink-0"
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: index * 0.2 }}
           >
             <ShowCar
               car={car}
-              onSelect={() => handleSelect(car)}
+              onSelect={() => handleSelect(car, index)}
               status={status}
             />
           </motion.div>

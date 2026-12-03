@@ -173,11 +173,16 @@ export function UserMessage({ message }: UserMessageProps) {
   const content = <UserMessageContent content={message?.content} />;
 
   return (
-    <div className="flex items-start gap-4 px-6 py-4 flex-row-reverse">
+    <div className="flex flex-row-reverse items-start gap-3 px-4 py-3">
       {/* Avatar */}
-      <div className="shrink-0 w-10 h-10 rounded-xl overflow-hidden border-2 border-neutral-200 bg-white">
-        <div className="w-full h-full flex items-center justify-center">
-          <svg className="w-6 h-6 text-primary" viewBox="0 0 24 24" fill="none">
+      <div className="h-8 w-8 shrink-0 overflow-hidden rounded-[var(--ck-radius-card)] bg-white text-[var(--ck-text-primary)]">
+        <div className="flex h-full w-full items-center justify-center">
+          <svg
+            aria-hidden="true"
+            className="h-5 w-5"
+            viewBox="0 0 24 24"
+            fill="none"
+          >
             <path
               d="M17.5 21.0001H6.5C5.11929 21.0001 4 19.8808 4 18.5001C4 14.4194 10 14.5001 12 14.5001C14 14.5001 20 14.4194 20 18.5001C20 19.8808 18.8807 21.0001 17.5 21.0001Z"
               stroke="currentColor"
@@ -197,8 +202,8 @@ export function UserMessage({ message }: UserMessageProps) {
       </div>
 
       {/* Message */}
-      <div className="relative py-2 px-4 rounded-2xl rounded-tr-sm max-w-[80%] text-sm leading-relaxed bg-white border border-neutral-200 shadow-sm">
-        <div className="font-medium text-blue-600 mb-1">You</div>
+      <div className="relative max-w-[80%] min-w-0 rounded-2xl rounded-tr-sm bg-[var(--ck-text-primary)] px-4 py-2 text-sm leading-relaxed break-words text-white">
+        <div className="mb-0.5 text-xs font-medium text-white/75">You</div>
         {content}
       </div>
     </div>
@@ -217,12 +222,13 @@ export function AssistantMessage({
   const showLoading = Boolean(isRunning && isLatestMessage && !content);
 
   return (
-    <div className="flex items-start gap-4 px-6 py-4">
+    <div className="flex items-start gap-3 px-4 py-3">
       {/* Avatar */}
-      <div className="shrink-0 w-10 h-10 rounded-xl overflow-hidden border-2 border-neutral-200 bg-white">
-        <div className="w-full h-full flex items-center justify-center">
+      <div className="h-8 w-8 shrink-0 overflow-hidden rounded-[var(--ck-radius-card)] bg-[var(--ck-text-primary)] text-white">
+        <div className="flex h-full w-full items-center justify-center">
           <svg
-            className="w-6 h-6 text-pink-600"
+            aria-hidden="true"
+            className="h-5 w-5"
             viewBox="0 0 24 24"
             fill="none"
           >
@@ -256,22 +262,32 @@ export function AssistantMessage({
         </div>
       </div>
 
-      {/* Message */}
-      {(content || showLoading) && (
-        <div className="relative py-2 px-4 rounded-2xl rounded-tl-sm max-w-[80%] text-sm leading-relaxed bg-white border border-neutral-200 shadow-sm">
-          <div className="font-medium text-pink-600 mb-1">Fio</div>
-          {showLoading ? (
-            <div className="flex items-center gap-2 p-1">
-              <div className="w-2 h-2 bg-pink-600 rounded-full animate-bounce [animation-delay:-0.3s]" />
-              <div className="w-2 h-2 bg-pink-600 rounded-full animate-bounce [animation-delay:-0.15s]" />
-              <div className="w-2 h-2 bg-pink-600 rounded-full animate-bounce" />
+      {/* Message, then any cards Fio's tools render, stacked under it */}
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
+        {(content || showLoading) && (
+          <div className="relative max-w-[90%] min-w-0 rounded-2xl rounded-tl-sm bg-white px-4 py-2 text-sm leading-relaxed break-words text-[var(--ck-text-primary)]">
+            <div className="mb-0.5 text-xs font-medium text-[var(--ck-text-secondary)]">
+              Fio
             </div>
-          ) : (
-            markdownRenderer
-          )}
-        </div>
-      )}
-      {toolCallsView}
+            {showLoading ? (
+              <div
+                className="flex items-center gap-1.5 p-1"
+                role="status"
+                aria-label="Fio is typing"
+              >
+                <div className="h-2 w-2 animate-bounce rounded-full bg-[var(--ck-text-disabled)] [animation-delay:-0.3s]" />
+                <div className="h-2 w-2 animate-bounce rounded-full bg-[var(--ck-text-disabled)] [animation-delay:-0.15s]" />
+                <div className="h-2 w-2 animate-bounce rounded-full bg-[var(--ck-text-disabled)]" />
+              </div>
+            ) : (
+              markdownRenderer
+            )}
+          </div>
+        )}
+        {toolCallsView && (
+          <div className="w-full min-w-0 max-w-full">{toolCallsView}</div>
+        )}
+      </div>
     </div>
   );
 }

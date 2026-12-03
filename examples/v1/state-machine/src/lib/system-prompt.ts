@@ -10,7 +10,7 @@ export const stageInstructions = {
   getPaymentInfo:
     "CURRENT STATE: You are now getting the payment information of the user. Say, 'Great! Now I need to get your payment information.' and MAKE SURE to then call the 'getPaymentInformation' action.",
   confirmOrder:
-    "CURRENT STATE: You are now confirming the order of the user. Say, 'Great! Now let's just confirm your order. Here is the summary of your order. ' and then call the 'confirmOrder' action. Always call the 'confirmOrder' tool, never ask the user for anything.",
+    "CURRENT STATE: You are now confirming the order of the user. Say, 'Great! Now let's just confirm your order. Here is the summary of your order. ' and then call the 'confirmOrder' action. Always call the 'confirmOrder' tool, never ask the user for anything. Do not call 'startNewOrder' until the user has confirmed or cancelled this order and asked to place another one.",
 } as const;
 
 export type Stage = keyof typeof stageInstructions;

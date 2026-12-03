@@ -24,22 +24,33 @@ export function Tabs({
   tabs,
   activeTab,
   onTabChange,
-  wrapperClassName = "h-full bg-white flex flex-col rounded-lg shadow-sm",
-  navClassName = "p-6 pb-0",
-  buttonClassName = "w-1/2 py-4 text-base font-medium transition-all duration-200 text-center border-b",
-  activeButtonClassName = "text-pink-600 border-pink-600",
-  inactiveButtonClassName = "text-neutral-500 border-neutral-200 hover:text-neutral-700 hover:border-neutral-300",
-  contentClassName = "p-6 overflow-y-auto flex-1",
+  wrapperClassName = "flex h-full min-h-0 flex-col",
+  navClassName = "px-4 pt-2",
+  buttonClassName = "h-11 flex-1 border-b-2 text-sm font-medium transition-colors",
+  activeButtonClassName = "border-[var(--ck-text-primary)] text-[var(--ck-text-primary)]",
+  inactiveButtonClassName = "border-transparent text-[var(--ck-text-secondary)] hover:border-[var(--ck-grey-600)] hover:text-[var(--ck-text-primary)]",
+  contentClassName = "min-h-0 flex-1 overflow-y-auto p-4",
 }: TabsProps) {
   return (
     <div className={wrapperClassName}>
       <nav className={navClassName}>
-        <div className="flex w-full">
+        <div
+          role="tablist"
+          className="flex w-full border-b border-[var(--ck-border-container)]"
+        >
           {tabs.map(({ id, label }) => (
             <button
               key={id}
+              type="button"
+              role="tab"
+              id={`tab-${id}`}
+              aria-selected={activeTab === id}
+              // Only the active tab's panel is in the page (the React Flow
+              // visualizer can't measure itself inside a hidden panel), so
+              // only the active tab points at one.
+              aria-controls={activeTab === id ? `tabpanel-${id}` : undefined}
               onClick={() => onTabChange(id)}
-              className={`${buttonClassName} ${
+              className={`${buttonClassName} -mb-px ${
                 activeTab === id
                   ? activeButtonClassName
                   : inactiveButtonClassName
@@ -50,9 +61,14 @@ export function Tabs({
           ))}
         </div>
       </nav>
-      <main className={contentClassName}>
+      <div
+        role="tabpanel"
+        id={`tabpanel-${activeTab}`}
+        aria-labelledby={`tab-${activeTab}`}
+        className={contentClassName}
+      >
         {tabs.find((tab) => tab.id === activeTab)?.content}
-      </main>
+      </div>
     </div>
   );
 }

@@ -21,7 +21,7 @@ export const cars: Car[] = [
     color: "Green",
     price: 25000,
     image: {
-      src: "/images/hyundai-kona.jpg",
+      src: "/images/hyundai-kona.webp",
       alt: "Hyundai Kona",
       author: "Hyundai Motor Group",
     },
@@ -34,7 +34,7 @@ export const cars: Car[] = [
     color: "Green",
     price: 20000,
     image: {
-      src: "/images/kia-tasman.jpg",
+      src: "/images/kia-tasman.webp",
       alt: "Kia Tasman",
       author: "Hyundai Motor Group",
     },
@@ -47,7 +47,7 @@ export const cars: Car[] = [
     color: "Gray",
     price: 22000,
     image: {
-      src: "/images/kia-ev6.jpg",
+      src: "/images/kia-ev6.webp",
       alt: "Kia EV6",
       author: "Hyundai Motor Group",
     },
@@ -60,7 +60,7 @@ export const cars: Car[] = [
     color: "Blue",
     price: 18000,
     image: {
-      src: "/images/kia-ev9.jpg",
+      src: "/images/kia-ev9.webp",
       alt: "Kia EV9",
       author: "Hyundai Motor Group",
     },
@@ -73,7 +73,7 @@ export const cars: Car[] = [
     color: "Green",
     price: 15000,
     image: {
-      src: "/images/hyundai-santa-fe.jpg",
+      src: "/images/hyundai-santa-fe.webp",
       alt: "Hyundai Santa Fe",
       author: "Hyundai Motor Group",
     },
@@ -86,7 +86,7 @@ export const cars: Car[] = [
     color: "Brown",
     price: 27000,
     image: {
-      src: "/images/hyundai-santa-fe-brown.jpg",
+      src: "/images/hyundai-santa-fe-brown.webp",
       alt: "Hyundai Santa Fe",
       author: "Hyundai Motor Group",
     },
@@ -99,7 +99,7 @@ export const cars: Car[] = [
     color: "Orange",
     price: 25000,
     image: {
-      src: "/images/hyundai-santa-fe-orange.jpg",
+      src: "/images/hyundai-santa-fe-orange.webp",
       alt: "Hyundai Santa Fe",
       author: "Hyundai Motor Group",
     },

@@ -181,3 +181,127 @@ describe("ConfirmOrder payment selection", () => {
     });
   });
 });
+
+describe("ConfirmOrder with no order", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test("says what is missing instead of drawing blank fields", () => {
+    const markup = renderToStaticMarkup(
+      <ConfirmOrder
+        order={null}
+        missing={["a car", "a payment method"]}
+        status={ToolCallStatus.Complete}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(markup).toContain(
+      "Nothing to confirm yet. The order still needs a car and a payment method.",
+    );
+    expect(markup).not.toContain("$");
+    expect(markup).not.toContain(">Vehicle<");
+    expect(markup).not.toContain("<button");
+  });
+
+  test("answers the waiting call once, so the run can go on", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onNoOrder = vi.fn().mockResolvedValue(undefined);
+    const card = (
+      <ConfirmOrder
+        order={null}
+        missing={["a car"]}
+        status={ToolCallStatus.Executing}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+        onNoOrder={onNoOrder}
+      />
+    );
+
+    await act(async () => root.render(card));
+    await act(async () => root.render(card));
+
+    expect(onNoOrder).toHaveBeenCalledOnce();
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  test("leaves a finished call alone", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onNoOrder = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <ConfirmOrder
+          order={null}
+          missing={["a car"]}
+          status={ToolCallStatus.Complete}
+          onConfirm={vi.fn()}
+          onCancel={vi.fn()}
+          onNoOrder={onNoOrder}
+        />,
+      ),
+    );
+
+    expect(onNoOrder).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    container.remove();
+  });
+});
+
+test("a response that fails re-enables the buttons and says so", async () => {
+  const order = createOrderConfirmation({
+    car: cars[0],
+    contactInfo,
+    cardInfo,
+    financingInfo: null,
+  });
+  if (!order) throw new Error("card order was not created");
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const onConfirm = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("respond failed"))
+    .mockResolvedValueOnce(undefined);
+
+  await act(async () => {
+    root.render(
+      <ConfirmOrder
+        order={order}
+        status={ToolCallStatus.Executing}
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+      />,
+    );
+  });
+  const confirm = () =>
+    Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Confirm Order",
+    )!;
+
+  await act(async () => confirm().click());
+
+  expect(confirm().disabled).toBe(false);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Couldn't send your answer. Try again.",
+  );
+  expect(consoleError).toHaveBeenCalled();
+
+  await act(async () => confirm().click());
+
+  expect(onConfirm).toHaveBeenCalledTimes(2);
+  expect(confirm().disabled).toBe(true);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+
+  act(() => root.unmount());
+  container.remove();
+  consoleError.mockRestore();
+});
