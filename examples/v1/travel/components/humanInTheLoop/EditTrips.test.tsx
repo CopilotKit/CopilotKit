@@ -8,8 +8,12 @@ import { expect, test, vi } from "vitest";
 import type { Place, Trip } from "../../lib/types";
 import { EditTrips } from "./EditTrips";
 
+vi.mock("./review-status", () => ({
+  useReviewStatus: (status: unknown) => status,
+}));
+
 vi.mock("@copilotkit/react-core/v2", () => ({
-  ToolCallStatus: { Executing: "executing" },
+  ToolCallStatus: { Executing: "executing", Complete: "complete" },
 }));
 
 /** Create a place with enough data for the real place card. */
@@ -225,5 +229,29 @@ test("deselecting a restored place can leave an explicitly empty trip", async ()
     );
   } finally {
     form.teardown();
+  }
+});
+
+test("a finished card lists its places with nothing left to tick", async () => {
+  // Saved, cancelled, or cut off by Stop: either way the choice is over.
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        <EditTrips
+          args={{ trips: [trip("trip-1", ["castle"])] }}
+          status={ToolCallStatus.Complete}
+          trips={[trip("trip-1", ["castle", "tram"])]}
+        />,
+      );
+    });
+    expect(container.querySelectorAll('[role="checkbox"]')).toHaveLength(0);
+    // The card lists the places the edit changes: here, tram goes.
+    expect(container.textContent).toContain("tram");
+  } finally {
+    act(() => root.unmount());
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
   }
 });

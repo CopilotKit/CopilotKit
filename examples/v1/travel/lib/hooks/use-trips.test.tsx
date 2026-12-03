@@ -8,11 +8,11 @@ import { expect, test, vi } from "vitest";
 import { defaultTrips } from "../types";
 import type { AgentState } from "../types";
 
-type SearchRenderer = (props: {
+type ToolRenderer = (props: {
   name: string;
   toolCallId: string;
-  parameters: { queries: string[] };
-  status: "executing" | "complete";
+  parameters: Record<string, unknown>;
+  status: "inProgress" | "executing" | "complete";
   result: string | undefined;
 }) => ReactElement;
 
@@ -33,7 +33,10 @@ type HumanInTheLoopTool = {
 const hookMocks = vi.hoisted(() => ({
   renderTool:
     vi.fn<
-      (tool: { render: SearchRenderer }, dependencies: unknown[]) => void
+      (
+        tool: { name: string; render: ToolRenderer },
+        dependencies: unknown[],
+      ) => void
     >(),
   humanInTheLoop:
     vi.fn<
@@ -45,6 +48,7 @@ const hookMocks = vi.hoisted(() => ({
 
 vi.mock("@copilotkit/react-core/v2", () => ({
   ToolCallStatus: { Complete: "complete", Executing: "executing" },
+  UseAgentUpdate: { OnRunStatusChanged: "OnRunStatusChanged" },
   useAgent: hookMocks.useAgent,
   useConfigureSuggestions: vi.fn(),
   useHumanInTheLoop: hookMocks.humanInTheLoop,
@@ -88,7 +92,7 @@ vi.mock("@/components/humanInTheLoop/ActionButtons", () => ({
 
 import { TripsProvider, useTrips } from "./use-trips";
 
-function renderTripsProvider(state: AgentState) {
+function renderTripsProvider(state: AgentState, { isRunning = false } = {}) {
   vi.clearAllMocks();
   let tripsContext: ReturnType<typeof useTrips> | undefined;
 
@@ -96,6 +100,7 @@ function renderTripsProvider(state: AgentState) {
     agent: {
       state,
       setState: hookMocks.setState,
+      isRunning,
     },
     isReady: false,
   });
@@ -206,38 +211,139 @@ function setupMountedTripsProvider(initialState: AgentState) {
   };
 }
 
+/** Renders one call of a registered render-tool, as the chat would. */
+function renderToolCall(
+  name: string,
+  props: {
+    parameters: Record<string, unknown>;
+    status: "inProgress" | "complete";
+    result?: string;
+  },
+): string {
+  const registration = hookMocks.renderTool.mock.calls
+    .map(([tool]) => tool)
+    .filter((tool) => tool.name === name)
+    .at(-1);
+  if (!registration) {
+    throw new Error(`${name} was not registered`);
+  }
+  const Renderer = registration.render;
+  return renderToStaticMarkup(
+    <Renderer
+      name={name}
+      toolCallId={`${name}-call`}
+      result={undefined}
+      {...props}
+    />,
+  );
+}
+
 test("shows current search progress only for the active tool call", () => {
+  renderTripsProvider(
+    {
+      trips: [],
+      selected_trip_id: null,
+      search_progress: [{ query: "current search", done: false }],
+    },
+    { isRunning: true },
+  );
+
+  // search_for_places runs on the agent, so a live call is "inProgress".
+  const activeCall = renderToolCall("search_for_places", {
+    parameters: { queries: ["current search"] },
+    status: "inProgress",
+  });
+  const historicalCall = renderToolCall("search_for_places", {
+    parameters: { queries: ["old search"] },
+    status: "complete",
+    result: "[]",
+  });
+
+  expect(activeCall).toContain("Searching for places");
+  expect(activeCall).toContain("current search");
+  expect(historicalCall).not.toContain("current search");
+});
+
+test("says a search did not finish once the run ends without its result", () => {
   renderTripsProvider({
     trips: [],
     selected_trip_id: null,
-    search_progress: [{ query: "current search", done: false }],
+    search_progress: [{ query: "stale search", done: false }],
   });
 
-  const renderSearch = hookMocks.renderTool.mock.calls[0]?.[0]?.render;
-  if (!renderSearch) {
-    throw new Error("Search tool was not registered");
-  }
-  const activeCall = renderToStaticMarkup(
-    renderSearch({
-      name: "search_for_places",
-      toolCallId: "current-call",
-      parameters: { queries: ["current search"] },
-      status: "executing",
-      result: undefined,
-    }),
-  );
-  const historicalCall = renderToStaticMarkup(
-    renderSearch({
-      name: "search_for_places",
-      toolCallId: "old-call",
-      parameters: { queries: ["old search"] },
-      status: "complete",
-      result: "[]",
-    }),
-  );
+  const call = renderToolCall("search_for_places", {
+    parameters: { queries: ["parks"] },
+    status: "inProgress",
+  });
 
-  expect(activeCall).toContain("current search");
-  expect(historicalCall).not.toContain("current search");
+  expect(call).toContain("Place search did not finish");
+  expect(call).toContain('data-tool-state="failed"');
+  expect(call).not.toContain("stale search");
+});
+
+test("shows a stopped search as stopped, not as searched", () => {
+  renderTripsProvider({ trips: [], selected_trip_id: null });
+
+  const call = renderToolCall("search_for_places", {
+    parameters: { queries: ["parks"] },
+    status: "complete",
+    result: JSON.stringify({ status: "stopped" }),
+  });
+
+  expect(call).toContain("Search stopped");
+  expect(call).toContain('data-tool-state="stopped"');
+  expect(call).not.toContain("Searched for places");
+});
+
+test("shows the places found and the queries that failed", () => {
+  renderTripsProvider({ trips: [], selected_trip_id: null });
+
+  const call = renderToolCall("search_for_places", {
+    parameters: { queries: ["parks", "museums"] },
+    status: "complete",
+    result: [
+      "Some searches failed: 'museums': the Places API could not be reached (ConnectError)",
+      'Added the following search results: [{"id":"a"}]',
+    ].join("\n"),
+  });
+
+  expect(call).toContain("Found 1 place");
+  expect(call).toContain(
+    "Some searches failed: &#x27;museums&#x27;: the Places API could not be reached (ConnectError).",
+  );
+});
+
+test("says opening a trip did not finish once the run ends without a result", () => {
+  const trip = defaultTrips[0];
+  renderTripsProvider({ trips: [trip], selected_trip_id: null });
+
+  const call = renderToolCall("select_trip", {
+    parameters: { trip_id: trip.id },
+    status: "inProgress",
+  });
+
+  expect(call).toContain("Did not finish opening");
+  expect(call).toContain(trip.name);
+});
+
+test("shows the outcome of a finished select_trip call", () => {
+  const trip = defaultTrips[0];
+  renderTripsProvider({ trips: [trip], selected_trip_id: null });
+
+  const opened = renderToolCall("select_trip", {
+    parameters: { trip_id: trip.id },
+    status: "complete",
+    result: "Trip selected.",
+  });
+  const stopped = renderToolCall("select_trip", {
+    parameters: { trip_id: trip.id },
+    status: "complete",
+    result: JSON.stringify({ status: "stopped" }),
+  });
+
+  expect(opened).toContain("Opened");
+  expect(stopped).toContain("Stopped before opening");
+  expect(stopped).not.toContain(">Opened<");
 });
 
 test("keeps completed delete details after live agent state removes the trip", () => {

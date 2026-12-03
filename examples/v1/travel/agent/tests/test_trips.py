@@ -98,7 +98,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
             ["kept-place", "added-place"],
         )
 
-        with patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock):
+        with patch("src.trips.adispatch_custom_event", new_callable=AsyncMock):
             result = await perform_trips_node(state, {})
 
         self.assertEqual(
@@ -115,7 +115,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
             ["kept-place", "kept-place", "added-place"],
         )
 
-        with patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock):
+        with patch("src.trips.adispatch_custom_event", new_callable=AsyncMock):
             result = await perform_trips_node(state, {})
 
         self.assertEqual(
@@ -137,7 +137,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
             [trip("trip-a", ["a-removed"]), trip("trip-b", ["b-removed"])],
         )
 
-        with patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock):
+        with patch("src.trips.adispatch_custom_event", new_callable=AsyncMock):
             result = await perform_trips_node(state, {})
 
         self.assertEqual(
@@ -152,7 +152,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
         )
 
         with (
-            patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock),
+            patch("src.trips.adispatch_custom_event", new_callable=AsyncMock),
             self.assertRaisesRegex(ValueError, "Unsupported place operation: append"),
         ):
             await perform_trips_node(state, {})
@@ -180,7 +180,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-        with patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock):
+        with patch("src.trips.adispatch_custom_event", new_callable=AsyncMock):
             result = await perform_trips_node(state, {})
 
         self.assertEqual(
@@ -213,7 +213,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
             [],
         )
 
-        with patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock):
+        with patch("src.trips.adispatch_custom_event", new_callable=AsyncMock):
             result = await perform_trips_node(state, {})
 
         self.assertEqual(
@@ -237,7 +237,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
             [trip("trip-1", ["existing-place"])],
         )
 
-        with patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock):
+        with patch("src.trips.adispatch_custom_event", new_callable=AsyncMock):
             result = await perform_trips_node(state, {})
 
         self.assertEqual(result["trips"], [trip("trip-1", ["existing-place"])])
@@ -267,7 +267,7 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-        with patch("src.trips.copilotkit_emit_message", new_callable=AsyncMock):
+        with patch("src.trips.adispatch_custom_event", new_callable=AsyncMock):
             result = await perform_trips_node(state, {})
 
         self.assertEqual(
@@ -283,6 +283,64 @@ class PerformTripsNodeTest(unittest.IsolatedAsyncioTestCase):
                 "trip-subset": ["subset-two"],
             },
         )
+
+
+class ConfirmationTest(unittest.IsolatedAsyncioTestCase):
+    """
+    The browser keeps the messages it streamed where they are and adds a message
+    it only learns of from the run's final snapshot at the end, below the reply
+    the chat node streamed after it. So the confirmation is streamed under the
+    id it is stored with, which keeps it above that reply.
+    """
+
+    async def test_each_confirmation_streams_under_its_stored_id(self):
+        cases = {
+            "approved": (
+                json.dumps({"operation": "select", "selections": [{"tripId": "new"}]}),
+                "Successfully added the trip(s)!",
+            ),
+            "cancelled": ("CANCEL", "Cancelled the trip operation."),
+        }
+        for case, (answer, confirmation) in cases.items():
+            with self.subTest(case=case):
+                state: AgentState = {
+                    "trips": [],
+                    "selected_trip_id": None,
+                    "messages": [
+                        AIMessage(
+                            content="",
+                            tool_calls=[
+                                {
+                                    "name": "add_trips",
+                                    "args": {"trips": [trip("new", ["one"])]},
+                                    "id": "review-call",
+                                    "type": "tool_call",
+                                }
+                            ],
+                        ),
+                        ToolMessage(content=answer, tool_call_id="review-call"),
+                    ],
+                }
+
+                with patch(
+                    "src.trips.adispatch_custom_event", new_callable=AsyncMock
+                ) as dispatch:
+                    result = await perform_trips_node(state, {})
+
+                stored = result["messages"][-1]
+                self.assertEqual(stored.content, confirmation)
+                self.assertTrue(stored.id)
+                dispatch.assert_awaited_once()
+                name, data = dispatch.await_args.args[:2]
+                self.assertEqual(name, "manually_emit_message")
+                self.assertEqual(
+                    data,
+                    {
+                        "message_id": stored.id,
+                        "message": confirmation,
+                        "role": "assistant",
+                    },
+                )
 
 
 if __name__ == "__main__":

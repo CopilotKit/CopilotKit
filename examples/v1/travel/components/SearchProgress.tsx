@@ -1,6 +1,5 @@
 import type { SearchProgress as SearchProgressType } from "@/lib/types";
-import { Card } from "./ui/card";
-import { LoaderCircle, CheckIcon } from "lucide-react";
+import { LoaderCircle, Check, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export type SearchProgressProps = {
@@ -14,23 +13,40 @@ export function SearchProgressItem({
   progress: SearchProgressType;
 }) {
   return (
-    <Card className="p-4 flex items-center gap-2">
-      {progress.done ? (
-        <CheckIcon className="w-4 h-4 text-green-500 bg-green-500/20 rounded-full p-0.5" />
+    <li className="flex min-w-0 items-center gap-2">
+      {progress.failed ? (
+        <TriangleAlert
+          aria-label="Failed"
+          className="size-3.5 shrink-0 text-red-700"
+        />
+      ) : progress.done ? (
+        <Check
+          aria-label="Done"
+          className="size-3.5 shrink-0 text-emerald-700"
+        />
       ) : (
-        <LoaderCircle className="w-4 h-4 text-muted-foreground bg-muted-foreground/20 rounded-full p-1 animate-spin" />
+        <LoaderCircle
+          aria-label="Searching"
+          className="size-3.5 shrink-0 animate-spin text-[var(--ck-text-secondary)]"
+        />
       )}
-      <p className="text-sm font-medium capitalize">{progress.query}</p>
-    </Card>
+      <span className="truncate first-letter:uppercase">{progress.query}</span>
+    </li>
   );
 }
 
+/** The live per-query list under the search row while the agent searches. */
 export function SearchProgress({ className, progress }: SearchProgressProps) {
   return (
-    <div className={cn("flex flex-col gap-4", className)}>
+    <ul
+      className={cn(
+        "flex flex-col gap-1 text-xs text-[var(--ck-text-secondary)]",
+        className,
+      )}
+    >
       {progress?.map((p, i) => (
         <SearchProgressItem key={i} progress={p} />
       ))}
-    </div>
+    </ul>
   );
 }

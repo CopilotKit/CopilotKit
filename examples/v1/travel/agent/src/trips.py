@@ -1,7 +1,8 @@
 import json
+import uuid
 from typing import List, cast
 
-from copilotkit.langgraph import copilotkit_emit_message
+from langchain_core.callbacks import adispatch_custom_event
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
@@ -9,11 +10,25 @@ from langchain_core.tools import tool
 from src.state import AgentState, Place, Trip
 
 
-async def trips_node(state: AgentState, config: RunnableConfig):  # pylint: disable=unused-argument
+async def confirm(state: AgentState, config: RunnableConfig, message: AIMessage):
     """
-    Lets the user know about the operations about to be performed on trips.
+    Store a confirmation and stream it to the browser under the same id.
+
+    The chat node streams its reply right after this. The browser keeps the
+    messages it streamed in place and adds any message it only sees in the
+    run's final snapshot at the end, so a confirmation that was only stored
+    would show below that reply. copilotkit_emit_message does not help: it picks
+    its own id, and copilotkit 0.1.96 drops the text events it builds, sending
+    only a custom event. ag-ui-langgraph's own manual event streams the text and
+    keeps the id it is given.
     """
-    return state
+    message.id = message.id or str(uuid.uuid4())
+    state["messages"].append(message)
+    await adispatch_custom_event(
+        "manually_emit_message",
+        {"message_id": message.id, "message": message.content, "role": "assistant"},
+        config=config,
+    )
 
 
 async def perform_trips_node(state: AgentState, config: RunnableConfig):
@@ -22,8 +37,7 @@ async def perform_trips_node(state: AgentState, config: RunnableConfig):
     tool_message = cast(ToolMessage, state["messages"][-1])
 
     if tool_message.content == "CANCEL":
-        state["messages"].append(AIMessage(content="Cancelled the trip operation."))
-        await copilotkit_emit_message(config, "Cancelled the trip operation.")
+        await confirm(state, config, AIMessage(content="Cancelled the trip operation."))
         return state
 
     if tool_message.content != "SEND":
@@ -100,9 +114,7 @@ async def perform_trips_node(state: AgentState, config: RunnableConfig):
         args = tool_call.get("args", {})
 
         if action in action_handlers:
-            message = action_handlers[action](args)
-            state["messages"].append(message)
-            await copilotkit_emit_message(config, message.content)
+            await confirm(state, config, action_handlers[action](args))
 
     return state
 

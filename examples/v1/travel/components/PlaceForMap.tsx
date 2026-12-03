@@ -30,16 +30,26 @@ export function PlaceForMap({ place, number, map }: PlaceProps) {
   };
 
   const actions = (
-    <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
+    // Not modal, so opening it does not lock page scroll (see TripSelect).
+    <DropdownMenu
+      modal={false}
+      open={dropdownOpen}
+      onOpenChange={setDropdownOpen}
+    >
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8">
-          <MoreHorizontal className="h-4 w-4" />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Actions for ${place.name}`}
+          className="-my-1 -mr-1 size-8 shrink-0 text-[var(--ck-text-secondary)] hover:bg-white hover:text-[var(--ck-text-primary)]"
+        >
+          <MoreHorizontal className="size-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <EditPlace place={place} onOpenChange={setDropdownOpen} />
         <DropdownMenuItem onClick={handleDelete} className="text-destructive">
-          <Trash className="w-4 h-4 mr-2" />
+          <Trash className="mr-2 size-4" />
           Delete
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -49,6 +59,7 @@ export function PlaceForMap({ place, number, map }: PlaceProps) {
   return (
     <PlaceCard
       shouldShowCheckbox={false}
+      className="hover:bg-[var(--ck-white-70)]"
       place={place}
       number={number}
       actions={actions}

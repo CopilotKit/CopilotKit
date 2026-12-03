@@ -1,13 +1,26 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Plus_Jakarta_Sans, Spline_Sans_Mono } from "next/font/google";
+import "@copilotkit/react-core/v2/styles.css";
 import "./globals.css";
 import Script from "next/script";
+import { BlurBackdrop } from "@/components/BlurBackdrop";
 
-const inter = Inter({ subsets: ["latin"] });
+const jakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700"],
+  variable: "--font-jakarta",
+});
+
+const splineMono = Spline_Sans_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-spline-mono",
+});
 
 export const metadata: Metadata = {
-  title: "CopilotKit Travel",
-  description: "A simple travel planner using CopilotKit",
+  title: "Travel Planner · CopilotKit",
+  description:
+    "Plan trips with an AI agent that searches for places, pins them on a map, and asks before it changes your trips.",
 };
 
 export default function RootLayout({
@@ -16,7 +29,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${jakarta.variable} ${splineMono.variable}`}>
       <head>
         <link
           rel="stylesheet"
@@ -30,7 +43,10 @@ export default function RootLayout({
           crossOrigin=""
         />
       </head>
-      <body className={inter.className}>{children}</body>
+      <body>
+        <BlurBackdrop />
+        {children}
+      </body>
     </html>
   );
 }

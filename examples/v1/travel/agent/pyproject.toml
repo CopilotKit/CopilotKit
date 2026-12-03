@@ -20,8 +20,11 @@ dependencies = [
   "tavily-python",
   "python-dotenv",
   "uvicorn",
-  "copilotkit",
+  "copilotkit>=0.1.96",
   "httpx",
   "html2text",
-  "ag-ui-langgraph",
+  # Older releases let an exception in the graph (a bad OpenAI key, say) end
+  # the HTTP stream mid-body, so the browser only saw "terminated". From
+  # 0.0.47 the error reaches the browser as a RUN_ERROR event with its message.
+  "ag-ui-langgraph>=0.0.47",
 ]

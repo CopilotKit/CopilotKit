@@ -1,5 +1,5 @@
 import { initialSuggestions } from "@/lib/initial-suggestions";
-import { SearchProgress } from "@/components/SearchProgress";
+import { SearchForPlacesRow, SelectTripRow } from "@/components/TripToolRows";
 import {
   useAgent,
   useConfigureSuggestions,
@@ -40,6 +40,7 @@ const TripsContext = createContext<TripsContextType | undefined>(undefined);
 type DeleteTripsSnapshotProps = {
   args: Partial<{ trip_ids: string[] }>;
   status: ToolCallStatus;
+  result?: string;
   respond?: (result: unknown) => Promise<void>;
   toolCallId: string;
   trips: Trip[];
@@ -65,6 +66,7 @@ function copyMatchedTrips(
 function DeleteTripsSnapshot({
   args,
   status,
+  result,
   respond,
   toolCallId,
   trips,
@@ -92,6 +94,7 @@ function DeleteTripsSnapshot({
     <DeleteTrips
       args={args}
       status={status}
+      result={result}
       respond={respond}
       trips={snapshot ?? matchedTrips}
     />
@@ -120,16 +123,36 @@ export const TripsProvider = ({ children }: { children: ReactNode }) => {
       parameters: z.object({
         queries: z.array(z.string()).describe("The place searches to run"),
       }),
-      render: ({ status }) =>
-        status === "executing" &&
-        state.search_progress &&
-        state.search_progress.length > 0 ? (
-          <SearchProgress progress={state.search_progress} />
-        ) : (
-          <></>
-        ),
+      render: ({ status, parameters, result }) => (
+        <SearchForPlacesRow
+          status={status}
+          queries={parameters.queries ?? []}
+          result={result}
+          progress={state.search_progress ?? []}
+        />
+      ),
     },
     [state.search_progress],
+  );
+
+  useRenderTool(
+    {
+      name: "select_trip",
+      agentId: "travel",
+      parameters: z.object({
+        trip_id: z.string().describe("The ID of the trip to select"),
+      }),
+      render: ({ status, parameters, result }) => (
+        <SelectTripRow
+          status={status}
+          result={result}
+          tripName={
+            state.trips.find((trip) => trip.id === parameters.trip_id)?.name
+          }
+        />
+      ),
+    },
+    [state.trips],
   );
 
   useConfigureSuggestions(initialSuggestions);
@@ -139,8 +162,8 @@ export const TripsProvider = ({ children }: { children: ReactNode }) => {
     agentId: "travel",
     description: "Add some trips",
     parameters: tripsSchema,
-    render: ({ args, status, respond }) => (
-      <AddTrips args={args} status={status} respond={respond} />
+    render: ({ args, status, result, respond }) => (
+      <AddTrips args={args} status={status} result={result} respond={respond} />
     ),
   });
 
@@ -150,10 +173,11 @@ export const TripsProvider = ({ children }: { children: ReactNode }) => {
       agentId: "travel",
       description: "Update some trips",
       parameters: tripsSchema,
-      render: ({ args, status, respond }) => (
+      render: ({ args, status, result, respond }) => (
         <EditTrips
           args={args}
           status={status}
+          result={result}
           respond={respond}
           trips={state.trips}
         />
@@ -168,10 +192,11 @@ export const TripsProvider = ({ children }: { children: ReactNode }) => {
       agentId: "travel",
       description: "Delete some trips",
       parameters: deleteTripsSchema,
-      render: ({ args, status, respond, toolCallId }) => (
+      render: ({ args, status, result, respond, toolCallId }) => (
         <DeleteTripsSnapshot
           args={args}
           status={status}
+          result={result}
           respond={respond}
           toolCallId={toolCallId}
           trips={state.trips}

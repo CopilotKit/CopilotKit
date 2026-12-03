@@ -53,6 +53,7 @@ const searchProgressSchema = z.array(
   z.object({
     query: z.string(),
     done: z.boolean(),
+    failed: z.boolean().optional(),
   }),
 );
 const initializedAgentStateSchema = z.object({

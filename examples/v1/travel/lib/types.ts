@@ -20,6 +20,8 @@ export type Trip = {
 export type SearchProgress = {
   query: string;
   done: boolean;
+  /** Set when the query finished without places because its search failed. */
+  failed?: boolean;
 };
 
 export type AgentState = {

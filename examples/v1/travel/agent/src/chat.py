@@ -34,6 +34,10 @@ async def chat_node(state: AgentState, config: RunnableConfig):
         parallel_tool_calls=False,
     )
 
+    trips = state.get("trips", [])
+    # Someone can delete every trip, so there may be no latest trip to describe.
+    latest_trip = trips[-1] if trips else None
+
     system_message = f"""
     You are an agent that plans trips and helps the user with planning and managing their trips.
     If the user did not specify a location, you should ask them for a location.
@@ -44,18 +48,24 @@ async def chat_node(state: AgentState, config: RunnableConfig):
     Unless the users prompt specifies otherwise, only use the first 10 results from the search_for_places tool relevant
     to the trip.
 
+    A place's rating and address must come from a search_for_places result. Never make them up. If the search failed
+    or did not return a place you add, set that place's rating to 0 and its address to an empty string; the app then
+    shows neither. Keep every place description about the place itself and never mention the search there. In your
+    reply, say once, in plain words, that those places were not looked up, so they have no address or rating. Do not
+    mention the 0 or the empty address.
+
     When you add or edit a trip, you don't need to summarize what you added. Just give a high level summary of the trip
     and why you planned it that way.
 
     When you create or update a trip, you should set it as the selected trip.
     If you delete a trip, try to select another trip.
 
-    When the AI say that it has successfully added the trip. Just provide a high level summary of the trip you had just added now ({json.dumps(state.get("trips", [])[-1])}) and why you planned it that way and do not call any other tools.
+    When the AI say that it has successfully added the trip. Just provide a high level summary of the trip you had just added now ({json.dumps(latest_trip)}) and why you planned it that way and do not call any other tools.
 
     If an operation is cancelled by the user, DO NOT try to perform the operation again. Just ask what the user would like to do now
     instead.
 
-    Current trips: {json.dumps(state.get("trips", []))}
+    Current trips: {json.dumps(trips)}
     """
 
     # calling ainvoke instead of invoke is essential to get streaming to work properly on tool calls.

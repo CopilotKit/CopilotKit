@@ -191,3 +191,31 @@ test("keeps untouched, empty, and subset selections separate by trip", async () 
     { tripId: "trip-subset", placeIds: ["subset-selected"] },
   ]);
 });
+
+test("enables the buttons again and says so when the answer is not sent", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const respond = vi
+    .fn<(result: unknown) => Promise<void>>()
+    .mockRejectedValueOnce(new Error("could not resume the agent"));
+
+  await act(async () => {
+    root.render(
+      <ActionButtons
+        status={ToolCallStatus.Executing}
+        respond={respond}
+        approve="Delete"
+        reject="Cancel"
+      />,
+    );
+  });
+  const deleteButton = Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Delete",
+  );
+  await act(async () => deleteButton?.click());
+
+  expect(respond).toHaveBeenCalledExactlyOnceWith("SEND");
+  expect(deleteButton?.disabled).toBe(false);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    "Your answer did not reach the agent. Try again.",
+  );
+});

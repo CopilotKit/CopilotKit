@@ -19,8 +19,16 @@ test("shows initial suggestions without running the graph provider", async () =>
   await vi.waitFor(() => {
     expect(core.getSuggestions("travel").suggestions).toEqual([
       expect.objectContaining({
-        title: "Plan a trip",
-        message: "Help me plan a new trip.",
+        title: "Plan a weekend in Lisbon",
+        message: "Plan a weekend in Lisbon with good food and a sunset view.",
+      }),
+      expect.objectContaining({
+        title: "Add a museum to my Paris trip",
+        message: "Add the Musée d'Orsay to my Paris trip.",
+      }),
+      expect.objectContaining({
+        title: "Delete my NYC trip",
+        message: "Delete my business trip to NYC.",
       }),
     ]);
   });

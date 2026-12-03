@@ -1,13 +1,15 @@
-import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { useTrips } from "@/lib/hooks/use-trips";
 import { cn } from "@/lib/utils";
-import { Drawer, DrawerContent, DrawerTrigger } from "./ui/drawer";
-import { Button } from "./ui/button";
-import { Plane } from "lucide-react";
-import { CardTitle } from "./ui/card";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerTitle,
+  DrawerTrigger,
+} from "./ui/drawer";
+import { ChevronUp, Plane } from "lucide-react";
 import { TripSelect } from "./TripSelect";
 import { TripContent } from "./TripContent";
-import { ScrollArea } from "./ui/scroll-area";
 import type { Map } from "leaflet";
 
 export type MobileTripCardProps = {
@@ -15,42 +17,50 @@ export type MobileTripCardProps = {
   map?: Map;
 };
 
+/** Phone layout: a trip bar over the map that opens the trip as a sheet. */
 export function MobileTripCard({ className, map }: MobileTripCardProps) {
   const { selectedTrip } = useTrips();
-
-  if (selectedTrip && map) {
-    map.setView(
-      [selectedTrip.center_latitude, selectedTrip.center_longitude],
-      selectedTrip.zoom,
-    );
-  }
+  const placeCount = selectedTrip?.places.length ?? 0;
+  const summary = selectedTrip
+    ? `${placeCount} place${placeCount === 1 ? "" : "s"}`
+    : "No trip selected";
 
   return (
-    <Drawer>
+    <Drawer shouldScaleBackground={false}>
       <DrawerTrigger asChild>
-        <Button
+        <button
+          type="button"
           className={cn(
+            "flex h-14 min-w-0 flex-1 items-center gap-3 rounded-[var(--ck-radius-card)] bg-white px-4 text-left shadow-[var(--ck-elevation-md)] transition-colors hover:bg-[var(--ck-grey-100)]",
             className,
-            "absolute bottom-20 right-4 w-14 h-14 rounded-full",
           )}
         >
-          <Plane className="w-6 h-6" />
-        </Button>
+          <Plane aria-hidden="true" className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold text-[var(--ck-text-primary)]">
+              {selectedTrip?.name ?? "Your trips"}
+            </span>
+            <span className="block truncate text-xs text-[var(--ck-text-secondary)]">
+              {summary}
+            </span>
+          </span>
+          <ChevronUp aria-hidden="true" className="size-4 shrink-0" />
+        </button>
       </DrawerTrigger>
-      <DrawerContent className="border-none bg-foreground max-h-[75vh] flex flex-col">
-        <div className="flex flex-row justify-between items-center gap-2 text-white p-4">
-          <CardTitle className="text-wrap truncate max-w-full font-bold">
-            {selectedTrip?.name || "Untitled Trip"}
-          </CardTitle>
+      <DrawerContent className="flex max-h-[80dvh] flex-col border-none bg-[var(--ck-grey-100)]">
+        <div className="flex items-start gap-2 px-4 pt-3 pb-2">
+          <div className="min-w-0 flex-1">
+            <DrawerTitle className="truncate text-lg leading-6 font-medium text-[var(--ck-text-primary)]">
+              {selectedTrip?.name ?? "Your trips"}
+            </DrawerTitle>
+            <DrawerDescription className="mt-0.5 text-xs text-[var(--ck-text-secondary)]">
+              {summary}
+            </DrawerDescription>
+          </div>
           <TripSelect />
         </div>
-        <div className="h-full overflow-y-auto p-4 bg-background">
-          {selectedTrip && (
-            <>
-              <div className="h-2" />
-              <TripContent map={map} trip={selectedTrip} />
-            </>
-          )}
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <TripContent map={map} trip={selectedTrip ?? null} />
         </div>
       </DrawerContent>
     </Drawer>

@@ -41,3 +41,26 @@ test("keeps the first response selected after the local promise resolves", async
   expect(pending.current).toBe(true);
   expect(onPendingChange).toHaveBeenCalledExactlyOnceWith(true);
 });
+
+test("releases the control and passes the error on when respond rejects", async () => {
+  const failure = new Error("could not resume the agent");
+  const respond = vi
+    .fn<(result: unknown) => Promise<void>>()
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValueOnce(undefined);
+  const onPendingChange = vi.fn();
+  const pending = { current: false };
+
+  await expect(
+    submitResponse({ pending, respond, result: "SEND", onPendingChange }),
+  ).rejects.toBe(failure);
+
+  expect(pending.current).toBe(false);
+  expect(onPendingChange.mock.calls).toEqual([[true], [false]]);
+
+  // The person can answer again, and this time it goes through.
+  await submitResponse({ pending, respond, result: "SEND", onPendingChange });
+
+  expect(respond).toHaveBeenCalledTimes(2);
+  expect(pending.current).toBe(true);
+});

@@ -4,6 +4,10 @@ import { expect, test, vi } from "vitest";
 
 import type { Place, Trip } from "../../lib/types";
 
+vi.mock("./review-status", () => ({
+  useReviewStatus: (status: unknown) => status,
+}));
+
 vi.mock("@copilotkit/react-core/v2", () => ({
   ToolCallStatus: { Complete: "complete", Executing: "executing" },
 }));
@@ -76,4 +80,31 @@ test("shows trip details and actions while deletion awaits approval", () => {
   expect(markup).toContain("data-delete-trip-actions");
   expect(markup).toContain("Delete");
   expect(markup).toContain("Cancel");
+});
+
+test("does not say Deleted when the run stopped before anyone answered", () => {
+  const markup = renderToStaticMarkup(
+    <DeleteTrips
+      args={{ trip_ids: [trip.id] }}
+      status={ToolCallStatus.Complete}
+      result={JSON.stringify({ status: "stopped" })}
+      trips={[trip]}
+    />,
+  );
+
+  expect(markup).toContain("Not completed");
+  expect(markup).not.toContain("Deleted");
+});
+
+test("says Deleted once the person approved", () => {
+  const markup = renderToStaticMarkup(
+    <DeleteTrips
+      args={{ trip_ids: [trip.id] }}
+      status={ToolCallStatus.Complete}
+      result="SEND"
+      trips={[trip]}
+    />,
+  );
+
+  expect(markup).toContain("Deleted");
 });

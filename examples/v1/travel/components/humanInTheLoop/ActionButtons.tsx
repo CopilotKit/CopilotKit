@@ -1,6 +1,6 @@
 import { ToolCallStatus } from "@copilotkit/react-core/v2";
 import { Button } from "../ui/button";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { submitResponse } from "./response-submission";
 
 export type PlaceSelectionsByTrip = Map<string, Set<string>>;
@@ -33,31 +33,31 @@ export const ActionButtons = ({
 }: ActionButtonsProps) => {
   const pendingResponse = useRef(false);
   const [isPending, setIsPending] = useState(false);
-
-  useEffect(() => {
-    console.log(tripPlaceIds, "placeIdsplaceIdsplaceIds");
-  }, [tripPlaceIds]);
-
-  useEffect(() => {
-    console.log(selectedPlaceIdsByTrip, "btn");
-  }, [selectedPlaceIdsByTrip]);
+  const [sendFailed, setSendFailed] = useState(false);
 
   const sendResponse = async (result: unknown) => {
     if (!respond) return;
 
-    await submitResponse({
-      pending: pendingResponse,
-      respond,
-      result,
-      onPendingChange: setIsPending,
-    });
+    setSendFailed(false);
+    try {
+      await submitResponse({
+        pending: pendingResponse,
+        respond,
+        result,
+        onPendingChange: setIsPending,
+      });
+    } catch (error) {
+      // The buttons are enabled again; say so instead of failing silently.
+      console.error("The review answer was not sent", error);
+      setSendFailed(true);
+    }
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex gap-4 justify-between">
+    <div className="space-y-2 pt-1">
+      <div className="flex gap-2">
         <Button
-          className="w-full"
+          className="flex-1 gap-2 rounded-[var(--ck-radius-card)]"
           variant="outline"
           disabled={status !== ToolCallStatus.Executing || isPending}
           onClick={async () => sendResponse("CANCEL")}
@@ -65,7 +65,7 @@ export const ActionButtons = ({
           {reject}
         </Button>
         <Button
-          className="w-full"
+          className="flex-1 gap-2 rounded-[var(--ck-radius-card)]"
           disabled={status !== ToolCallStatus.Executing || isPending}
           onClick={async () => {
             if (selectedPlaceIdsByTrip) {
@@ -105,6 +105,11 @@ export const ActionButtons = ({
           {approve}
         </Button>
       </div>
+      {sendFailed && (
+        <p role="alert" className="text-xs leading-5 text-red-700">
+          Your answer did not reach the agent. Try again.
+        </p>
+      )}
     </div>
   );
 };

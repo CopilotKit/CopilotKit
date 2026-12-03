@@ -3,37 +3,56 @@ import { PlaceCard } from "@/components/PlaceCard";
 import { X, Trash } from "lucide-react";
 import { ActionButtons } from "./ActionButtons";
 import { ToolCallStatus } from "@copilotkit/react-core/v2";
+import { decisionTitle } from "./decision";
+import { useReviewStatus } from "./review-status";
 
 export type DeleteTripsProps = {
   args: Partial<{ trip_ids: string[] }>;
   status: ToolCallStatus;
+  result?: string;
   respond?: (result: unknown) => Promise<void>;
   trips: readonly Trip[];
 };
 
 export const DeleteTrips = ({
   args,
-  status,
+  status: callStatus,
+  result,
   respond,
   trips,
 }: DeleteTripsProps) => {
+  const status = useReviewStatus(callStatus);
   const tripsToDelete = trips.filter((trip: Trip) =>
     args?.trip_ids?.includes(trip.id),
   );
 
   return (
-    <div className="space-y-4 w-full bg-secondary p-6 rounded-lg">
-      <h1 className="text-sm">The following trips will be deleted:</h1>
+    <div className="w-full space-y-3 rounded-[var(--ck-radius-card)] border border-[var(--ck-border-container)] bg-[var(--ck-grey-100)] p-4 text-[var(--ck-text-primary)]">
+      <p className="text-sm font-semibold">
+        {decisionTitle(status, result, {
+          pending:
+            tripsToDelete.length === 1
+              ? "Delete this trip?"
+              : `Delete ${tripsToDelete.length} trips?`,
+          approved: "Deleted",
+          cancelled: "Kept",
+        })}
+      </p>
       {tripsToDelete.map((trip: Trip) => (
-        <div key={trip.id} className="flex flex-col gap-4">
-          <hr className="my-2" />
-          <div className="flex flex-col gap-4">
-            <h2 className="text-lg font-bold">{trip.name}</h2>
+        <section key={trip.id} aria-label={trip.name}>
+          <h3 className="text-sm font-semibold">{trip.name}</h3>
+          <ul className="divide-y divide-[var(--ck-border-container)]">
             {trip.places?.map((place) => (
-              <PlaceCard key={place.id} place={place} />
+              <li key={place.id}>
+                <PlaceCard
+                  className="px-0"
+                  place={place}
+                  shouldShowCheckbox={false}
+                />
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+        </section>
       ))}
       {status !== ToolCallStatus.Complete && (
         <ActionButtons
@@ -41,12 +60,12 @@ export const DeleteTrips = ({
           respond={respond}
           approve={
             <>
-              <Trash className="w-4 h-4 mr-2" /> Delete
+              <Trash className="size-4" /> Delete
             </>
           }
           reject={
             <>
-              <X className="w-4 h-4 mr-2" /> Cancel
+              <X className="size-4" /> Cancel
             </>
           }
         />

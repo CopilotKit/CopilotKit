@@ -1,7 +1,7 @@
-import { Card, CardTitle, CardContent } from "@/components/ui/card";
 import type { Place } from "@/lib/types";
 import { Stars } from "@/components/Stars";
-import { MapPin, Info } from "lucide-react";
+import { MapPin } from "lucide-react";
+import { useId } from "react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -18,6 +18,7 @@ type PlaceCardProps = {
   shouldShowCheckbox?: boolean;
 };
 
+/** One place as a list row: pin number or checkbox, name, rating, address. */
 export function PlaceCard({
   place,
   actions,
@@ -29,51 +30,66 @@ export function PlaceCard({
   onCheck,
   shouldShowCheckbox = true,
 }: PlaceCardProps) {
+  const checkboxId = useId();
+
   return (
-    <Card
+    <div
       className={cn(
-        "hover:shadow-md transition-shadow duration-200",
+        "flex items-start gap-3 rounded-[var(--ck-radius-card)] p-3 transition-colors",
         className,
       )}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
-      <CardContent className="pt-6">
-        <div className="space-y-4">
-          <div className="flex justify-between items-start">
-            <div className="space-y-2">
-              <CardTitle className="text-xl font-semibold flex items-center gap-2">
-                {number && (
-                  <div className="text-sm text-background drop-shadow-md bg-foreground rounded-full flex items-center justify-center font-bold border-2 border-white w-7 h-7">
-                    {number}
-                  </div>
-                )}
-                {place.name}
-              </CardTitle>
-              <Stars rating={place.rating} />
-            </div>
-            <div className="flex flex-col items-end gap-2 min-w-[2rem]">
-              {actions}
-              {shouldShowCheckbox && (
-                <Checkbox checked={checked} onCheckedChange={onCheck} />
-              )}
-            </div>
-          </div>
-
-          <div className="space-y-2 text-sm text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <MapPin className="w-4 h-4" />
-              <span>{place.address}</span>
-            </div>
-            {place.description && (
-              <div className="flex items-center gap-2 pt-2">
-                <Info className="w-4 h-4" />
-                <p className="flex-1">{place.description}</p>
-              </div>
-            )}
-          </div>
+      {shouldShowCheckbox && (
+        <Checkbox
+          id={checkboxId}
+          className="mt-1"
+          checked={checked}
+          onCheckedChange={(value) => onCheck?.(value === true)}
+        />
+      )}
+      {number !== undefined && (
+        <span
+          aria-hidden="true"
+          className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--ck-text-primary)] text-xs font-semibold text-white"
+        >
+          {number}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-2">
+          {shouldShowCheckbox ? (
+            <label
+              htmlFor={checkboxId}
+              className="cursor-pointer text-sm leading-6 font-semibold text-[var(--ck-text-primary)]"
+            >
+              {place.name}
+            </label>
+          ) : (
+            <h3 className="text-sm leading-6 font-semibold text-[var(--ck-text-primary)]">
+              {place.name}
+            </h3>
+          )}
+          {actions}
         </div>
-      </CardContent>
-    </Card>
+        {/* A rating of 0 and an empty address mean the place was not looked
+            up (the agent is told not to make either up), so show neither
+            rather than empty stars or a blank address line. The optional
+            chaining covers a place still streaming in, before its address. */}
+        {place.rating > 0 && <Stars rating={place.rating} className="mt-0.5" />}
+        {place.address?.trim() && (
+          <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-[var(--ck-text-secondary)]">
+            <MapPin aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            <span>{place.address}</span>
+          </p>
+        )}
+        {place.description && (
+          <p className="mt-0.5 text-xs leading-5 text-[var(--ck-text-secondary)]">
+            {place.description}
+          </p>
+        )}
+      </div>
+    </div>
   );
 }

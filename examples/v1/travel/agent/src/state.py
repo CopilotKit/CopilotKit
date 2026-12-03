@@ -1,4 +1,4 @@
-from typing import Literal, TypedDict, List, Optional
+from typing import Literal, NotRequired, TypedDict, List, Optional
 from langgraph.graph import MessagesState
 
 
@@ -31,6 +31,8 @@ class SearchProgress(TypedDict):
     query: str
     results: list[str]
     done: bool
+    # Set when the query finished without places because the search failed.
+    failed: NotRequired[bool]
 
 
 class PlanningProgress(TypedDict):

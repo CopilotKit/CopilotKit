@@ -3,12 +3,15 @@ import { PlaceCard } from "@/components/PlaceCard";
 import { X, Save } from "lucide-react";
 import { ActionButtons } from "./ActionButtons";
 import type { PlaceSelectionsByTrip } from "./ActionButtons";
-import type { ToolCallStatus } from "@copilotkit/react-core/v2";
+import { ToolCallStatus } from "@copilotkit/react-core/v2";
+import { decisionTitle } from "./decision";
+import { useReviewStatus } from "./review-status";
 import { useState } from "react";
 
 export type EditTripsProps = {
   args: Partial<{ trips: Trip[] }>;
   status: ToolCallStatus;
+  result?: string;
   respond?: (result: unknown) => Promise<void>;
   trips: Trip[];
 };
@@ -22,7 +25,14 @@ function getDelta(arr1: Place[], arr2: Place[]): Place[] {
   return [...onlyInArr1, ...onlyInArr2];
 }
 
-export const EditTrips = ({ args, status, respond, trips }: EditTripsProps) => {
+export const EditTrips = ({
+  args,
+  status: callStatus,
+  result,
+  respond,
+  trips,
+}: EditTripsProps) => {
+  const status = useReviewStatus(callStatus);
   const [selectedPlaceIdsByTrip, setSelectedPlaceIdsByTrip] = useState(
     new Map<string, Set<string>>(),
   );
@@ -46,7 +56,21 @@ export const EditTrips = ({ args, status, respond, trips }: EditTripsProps) => {
   };
 
   return (
-    <div className="space-y-4 w-full bg-secondary p-6 rounded-lg">
+    <div className="w-full space-y-3 rounded-[var(--ck-radius-card)] border border-[var(--ck-border-container)] bg-[var(--ck-grey-100)] p-4 text-[var(--ck-text-primary)]">
+      <div>
+        <p className="text-sm font-semibold">
+          {decisionTitle(status, result, {
+            pending: "Save these changes?",
+            approved: "Changes saved",
+            cancelled: "Changes discarded",
+          })}
+        </p>
+        {status !== ToolCallStatus.Complete && (
+          <p className="mt-0.5 text-xs leading-5 text-[var(--ck-text-secondary)]">
+            Ticked places are kept. Places that did not change stay as they are.
+          </p>
+        )}
+      </div>
       {Array.isArray(args.trips) &&
         args.trips.length > 0 &&
         args.trips.map(
@@ -54,59 +78,58 @@ export const EditTrips = ({ args, status, respond, trips }: EditTripsProps) => {
             trip.id &&
             trip.places &&
             Array.isArray(trip.places) && (
-              <div key={trip.id} className="flex flex-col gap-4">
-                <h1 className="text-sm">Do you want to save these changes?</h1>
-                <p className="text-sm">
-                  Checked places will be kept. Unchanged places are kept
-                  automatically.
-                </p>
-                <hr className="my-2" />
-                <div className="flex flex-col gap-4">
-                  <h2 className="text-lg font-bold">{trip.name}</h2>
+              <section key={trip.id} aria-label={trip.name}>
+                <h3 className="text-sm font-semibold">{trip.name}</h3>
+                <ul className="divide-y divide-[var(--ck-border-container)]">
                   {getDelta(
                     trip.places,
                     trips.find((currentTrip) => currentTrip.id === trip.id)
                       ?.places || [],
                   ).map((place) => (
-                    <PlaceCard
-                      key={place.id}
-                      place={place}
-                      checked={
-                        selectedPlaceIdsByTrip.get(trip.id)?.has(place.id) ??
-                        trip.places.some(
-                          (proposedPlace) => proposedPlace.id === place.id,
-                        )
-                      }
-                      onCheck={(checked) =>
-                        handleCheck(trip.id, place.id, checked)
-                      }
-                    />
+                    <li key={place.id}>
+                      <PlaceCard
+                        className="px-0"
+                        place={place}
+                        shouldShowCheckbox={status !== ToolCallStatus.Complete}
+                        checked={
+                          selectedPlaceIdsByTrip.get(trip.id)?.has(place.id) ??
+                          trip.places.some(
+                            (proposedPlace) => proposedPlace.id === place.id,
+                          )
+                        }
+                        onCheck={(checked) =>
+                          handleCheck(trip.id, place.id, checked)
+                        }
+                      />
+                    </li>
                   ))}
-                </div>
-              </div>
+                </ul>
+              </section>
             ),
         )}
-      <ActionButtons
-        status={status}
-        respond={respond}
-        tripPlaceIds={args.trips?.map((trip: Trip) => ({
-          tripId: trip.id,
-          placeIds: trip.places?.map((place: Place) => place.id),
-        }))}
-        selectedPlaceIdsByTrip={selectedPlaceIdsByTrip}
-        approve={
-          <>
-            <Save className="w-4 h-4 mr-2" /> Save
-          </>
-        }
-        reject={
-          <>
-            <X className="w-4 h-4 mr-2" /> Cancel
-          </>
-        }
-        type="edit"
-        setSelectedPlaceIdsByTrip={setSelectedPlaceIdsByTrip}
-      />
+      {status !== ToolCallStatus.Complete && (
+        <ActionButtons
+          status={status}
+          respond={respond}
+          tripPlaceIds={args.trips?.map((trip: Trip) => ({
+            tripId: trip.id,
+            placeIds: trip.places?.map((place: Place) => place.id),
+          }))}
+          selectedPlaceIdsByTrip={selectedPlaceIdsByTrip}
+          approve={
+            <>
+              <Save className="size-4" /> Save
+            </>
+          }
+          reject={
+            <>
+              <X className="size-4" /> Cancel
+            </>
+          }
+          type="edit"
+          setSelectedPlaceIdsByTrip={setSelectedPlaceIdsByTrip}
+        />
+      )}
     </div>
   );
 };
