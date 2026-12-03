@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import {
   getIntegrations,
   getFeatureCategories,
@@ -263,13 +263,13 @@ export default function DojoPage() {
     setSelectedDemoId(demoId);
   }, []);
 
-  // URL ↔ selection sync. On mount we hydrate from ?integration=&demo=; after
-  // mount, every selection change is written back via history.replaceState so
-  // refreshing the page lands on the same integration + demo.
-  const urlHydratedRef = useRef(false);
+  // Restore the URL after the picker includes staging previews. Later
+  // selection changes update the URL so refresh keeps the same demo.
+  const [urlHydrated, setUrlHydrated] = useState(false);
 
   useEffect(() => {
-    if (!urlHydratedRef.current) {
+    if (!mounted) return;
+    if (!urlHydrated) {
       const params = new URLSearchParams(window.location.search);
       const urlSlug = params.get("integration");
       const urlDemo = params.get("demo");
@@ -284,7 +284,7 @@ export default function DojoPage() {
           }
         }
       }
-      urlHydratedRef.current = true;
+      setUrlHydrated(true);
       return;
     }
     if (!selectedSlug) return;
@@ -294,16 +294,14 @@ export default function DojoPage() {
     const next = `?${params.toString()}`;
     if (window.location.search === next) return;
     window.history.replaceState(null, "", `${window.location.pathname}${next}`);
-  }, [integrations, selectedSlug, selectedDemoId]);
+  }, [mounted, urlHydrated, integrations, selectedSlug, selectedDemoId]);
 
   // Derive the preview backend at REQUEST time from the runtime host
   // pattern — never the registry's `backend_url`, which is baked at
-  // Docker build and froze prod hostnames into every image (so the
-  // staging dojo iframed prod integrations). Gated on `mounted` so the
-  // SSR-phase sentinel pattern never reaches an iframe src (see the
-  // `mounted` declaration above and lib/runtime-config.client.ts).
+  // Docker build and froze prod hostnames into every image. Wait for URL
+  // restoration so a deep link only loads the selected demo's iframe.
   const previewUrl =
-    mounted && integration && selectedDemo
+    urlHydrated && integration && selectedDemo
       ? `${resolveBackendUrl(
           integration.slug,
           getRuntimeConfig().backendHostPattern,
