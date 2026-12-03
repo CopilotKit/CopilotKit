@@ -1,171 +1,222 @@
 @import "tailwindcss";
 
-@plugin "tailwindcss-animate";
-
-@custom-variant dark (&:is(.dark *));
-
 @theme {
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--ck-font-sans);
+  --font-mono: var(--ck-font-mono);
 }
+
+/* ---- CopilotKit demo theme (shared by the six /examples demos) ----
+   Append to the app's globals.css AFTER `@import "tailwindcss";` and the
+   CopilotKit stylesheet import. Values come from the CopilotKit design system;
+   do not approximate them. */
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.147 0.004 49.25);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.147 0.004 49.25);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.147 0.004 49.25);
-  --primary: oklch(0.216 0.006 56.043);
-  --primary-foreground: oklch(0.985 0.001 106.423);
-  --secondary: oklch(0.97 0.001 106.424);
-  --secondary-foreground: oklch(0.216 0.006 56.043);
-  --muted: oklch(0.97 0.001 106.424);
-  --muted-foreground: oklch(0.553 0.013 58.071);
-  --accent: oklch(0.97 0.001 106.424);
-  --accent-foreground: oklch(0.216 0.006 56.043);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.577 0.245 27.325);
-  --border: oklch(0.923 0.003 48.717);
-  --input: oklch(0.923 0.003 48.717);
-  --ring: oklch(0.869 0.005 56.366);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0.001 106.423);
-  --sidebar-foreground: oklch(0.147 0.004 49.25);
-  --sidebar-primary: oklch(0.216 0.006 56.043);
-  --sidebar-primary-foreground: oklch(0.985 0.001 106.423);
-  --sidebar-accent: oklch(0.97 0.001 106.424);
-  --sidebar-accent-foreground: oklch(0.216 0.006 56.043);
-  --sidebar-border: oklch(0.923 0.003 48.717);
-  --sidebar-ring: oklch(0.869 0.005 56.366);
+  --ck-surface-main: #dedee9;
+  --ck-surface-background: #dbdbe5;
+  --ck-surface-container: #ffffff;
+  --ck-surface-hover: #fafcfa;
+  --ck-border-default: #ffffff;
+  --ck-border-container: #dbdbe5;
+  --ck-text-primary: #010507;
+  --ck-text-secondary: #57575b;
+  --ck-text-disabled: #838389;
+  --ck-text-invert: #ffffff;
+  --ck-white-50: rgba(255, 255, 255, 0.5);
+  --ck-white-65: rgba(255, 255, 255, 0.65);
+  --ck-white-70: rgba(255, 255, 255, 0.7);
+  --ck-grey-100: #f7f7f9;
+  --ck-grey-200: #f0f0f4;
+  --ck-grey-300: #e9e9ef;
+  --ck-grey-600: #afafb7;
+  --ck-elevation-sm: 0px 1px 3px 0px rgba(1, 5, 7, 0.08);
+  --ck-elevation-md: 0px 6px 6px -2px rgba(1, 5, 7, 0.08);
+  --ck-elevation-lg: 0px 16px 24px -8px rgba(1, 5, 7, 0.12);
+  --ck-radius-item: 4px;
+  --ck-radius-card: 8px;
+  --ck-radius-lg: 16px;
+  --ck-font-sans:
+    var(--font-jakarta), "Plus Jakarta Sans", ui-sans-serif, system-ui,
+    sans-serif;
+  --ck-font-mono:
+    var(--font-spline-mono), "Spline Sans Mono", ui-monospace, SFMono-Regular,
+    monospace;
 }
 
-.dark {
-  --background: oklch(0.147 0.004 49.25);
-  --foreground: oklch(0.985 0.001 106.423);
-  --card: oklch(0.147 0.004 49.25);
-  --card-foreground: oklch(0.985 0.001 106.423);
-  --popover: oklch(0.147 0.004 49.25);
-  --popover-foreground: oklch(0.985 0.001 106.423);
-  --primary: oklch(0.985 0.001 106.423);
-  --primary-foreground: oklch(0.216 0.006 56.043);
-  --secondary: oklch(0.268 0.007 34.298);
-  --secondary-foreground: oklch(0.985 0.001 106.423);
-  --muted: oklch(0.268 0.007 34.298);
-  --muted-foreground: oklch(0.709 0.01 56.259);
-  --accent: oklch(0.268 0.007 34.298);
-  --accent-foreground: oklch(0.985 0.001 106.423);
-  --destructive: oklch(0.396 0.141 25.723);
-  --destructive-foreground: oklch(0.637 0.237 25.331);
-  --border: oklch(0.268 0.007 34.298);
-  --input: oklch(0.268 0.007 34.298);
-  --ring: oklch(0.553 0.013 58.071);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.216 0.006 56.043);
-  --sidebar-foreground: oklch(0.985 0.001 106.423);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0.001 106.423);
-  --sidebar-accent: oklch(0.268 0.007 34.298);
-  --sidebar-accent-foreground: oklch(0.985 0.001 106.423);
-  --sidebar-border: oklch(0.268 0.007 34.298);
-  --sidebar-ring: oklch(0.553 0.013 58.071);
+html,
+body {
+  background: var(--ck-surface-main);
+  color: var(--ck-text-primary);
+  font-family: var(--ck-font-sans);
+  -webkit-font-smoothing: antialiased;
 }
 
+/* Browser surfaces carry the palette too. */
+::selection {
+  background: rgba(1, 5, 7, 0.14);
+  color: var(--ck-text-primary);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ck-grey-600) transparent;
+}
+input,
+textarea {
+  caret-color: var(--ck-text-primary);
+}
+:focus-visible {
+  outline: 2px solid var(--ck-text-primary);
+  outline-offset: 2px;
+}
+a {
+  text-underline-offset: 3px;
+}
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--ck-font-mono);
+}
+
+/* Glass surface: cards, panels, the frame around an embedded chat. */
+.ck-glass {
+  background: var(--ck-white-50);
+  border: 2px solid var(--ck-border-default);
+  border-radius: var(--ck-radius-card);
+}
+
+/* An embedded <CopilotChat> sits inside a .ck-glass card. The chat root paints
+   an opaque white background through [data-copilotkit]; clear only that paint
+   so the glass shows. Keep --background/--card alone: pills, menus and popovers
+   inside the chat use them for their own surfaces. */
+.ck-chat-embedded [data-copilotkit] {
+  background-color: transparent !important;
+}
+
+/* With the chat root cleared to glass, the input area no longer hides the
+   transcript scrolling under it, and messages show through behind the
+   disclaimer. Fade the overlay to the glass tone over the page background.
+   Background only: the chat measures this overlay to pad the transcript. */
+.ck-chat-embedded [data-testid="copilot-input-overlay"] {
+  background: linear-gradient(
+    to bottom,
+    rgb(241 241 247 / 0) 0,
+    rgb(241 241 247 / 0.95) 28px,
+    rgb(241 241 247) 64px
+  );
+}
+
+/* The chat sets its own font stack and neutrals through --cpk-* and shadcn
+   variables on [data-copilotkit]; point them at the page fonts and the
+   design-system neutrals. */
 [data-copilotkit] {
-  --background: white;
-  --foreground: #1e293b;
-  --primary: #2563eb;
-  --primary-foreground: white;
-  --muted: #f1f5f9;
-  --muted-foreground: #475569;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #3b82f6;
-  --radius: 0.5rem;
+  --cpk-default-font-family: var(--ck-font-sans);
+  --cpk-font-sans: var(--ck-font-sans);
+  --cpk-default-mono-font-family: var(--ck-font-mono);
+  --cpk-font-mono: var(--ck-font-mono);
+  --foreground: #010507;
+  --primary: #010507;
+  --primary-foreground: #ffffff;
+  --muted-foreground: #57575b;
+  --ring: #010507;
 }
 
-.dark [data-copilotkit],
-[data-copilotkit].dark {
-  --background: #0f172a;
-  --foreground: #f8fafc;
-  --primary: #60a5fa;
-  --primary-foreground: #0f172a;
-  --muted: #1e293b;
-  --muted-foreground: #94a3b8;
-  --border: #334155;
-  --input: #334155;
-  --ring: #3b82f6;
+/* The global :focus-visible outline boxes the textarea inside the chat's
+   rounded input pill, and frames the panel the chat focuses from code
+   (tabindex="-1"). Mark focus on the pill instead, and lift the placeholder
+   (#00000077 by default, about 3.5:1) to secondary text. */
+[data-copilotkit] [data-testid="copilot-chat-textarea"]:focus-visible,
+[data-copilotkit] [tabindex="-1"]:focus-visible {
+  outline: none;
+}
+[data-copilotkit]
+  [data-testid="copilot-chat-input"]:has(textarea:focus-visible) {
+  outline: 2px solid var(--ck-text-primary);
+  outline-offset: 2px;
+}
+[data-copilotkit] [data-testid="copilot-chat-textarea"]::placeholder {
+  color: var(--ck-text-secondary);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
+/* Sidebar and popup headers split into three equal columns, which wraps a
+   longer title onto two lines; let the title take its own width. */
+[data-copilotkit] div:has(> [data-testid="copilot-header-title"]) {
+  flex: none;
+}
+[data-copilotkit] [data-testid="copilot-header-title"] {
+  white-space: nowrap;
 }
 
-@layer base {
-  * {
-    @apply border-border outline-ring/50;
+/* The sidebar's welcome screen pads its input twice (its own wrapper and the
+   input's sidebar padding), which leaves a narrow text box until the first
+   message. Keep the wrapper's padding only. */
+[data-sidebar-chat]
+  .cpk\:px-8.cpk\:pb-4
+  div:has(> [data-testid="copilot-chat-input"]) {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* A side panel is too narrow for the full-size welcome heading. */
+[data-sidebar-chat] h1.cpk\:text-center {
+  font-size: 18px;
+  line-height: 26px;
+}
+
+/* Centre the opening suggestions under or over the centred input. */
+[data-testid="copilot-welcome-screen"] [data-testid="copilot-suggestions"],
+[data-sidebar-chat] .cpk\:px-8.cpk\:pb-4 [data-testid="copilot-suggestions"] {
+  justify-content: center;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* The demos accept no attachments, so the "+" button would only ever be
+   disabled. */
+[data-testid="copilot-add-menu-button"]:disabled {
+  display: none;
+}
+
+/* The docked sidebar and the popup take the glass look of the embedded chats.
+   They are a bit more opaque, with a blur, because they cover the page. */
+aside.copilotKitSidebar,
+.copilotKitPopup[data-copilot-popup] {
+  background-color: rgb(255 255 255 / 0.7) !important;
+  backdrop-filter: blur(24px);
+}
+aside.copilotKitSidebar {
+  border-left: 2px solid var(--ck-border-default);
+}
+/* Below 768px the popup fills the screen and has no border to restyle. */
+@media (min-width: 768px) {
+  .copilotKitPopup[data-copilot-popup] {
+    border: 2px solid var(--ck-border-default) !important;
   }
-  body {
-    @apply bg-background text-foreground;
-  }
 }
-
-/* Custom CopilotKit styling to match dashboard */
-.copilotKitSidebar .copilotKitWindow {
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+aside.copilotKitSidebar [data-copilotkit],
+aside.copilotKitSidebar [data-testid="copilot-modal-header"],
+.copilotKitPopup [data-copilotkit],
+.copilotKitPopup [data-testid="copilot-modal-header"] {
+  background-color: transparent !important;
 }
-
-.copilotKitButton {
-  transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+/* The header's own blur sits inside the panel's, so it can only blur the
+   panel's white and paints a brighter band. The panel's blur covers it. */
+aside.copilotKitSidebar [data-testid="copilot-modal-header"],
+.copilotKitPopup [data-testid="copilot-modal-header"] {
+  border-color: var(--ck-border-default);
+  backdrop-filter: none;
 }
-
-.copilotKitMessage.copilotKitUserMessage {
-  margin-bottom: 30px;
-  margin-top: 15px;
+/* The popup's suggestions sit in a centred row but wrap to the left. */
+[data-popup-chat] [data-testid="copilot-suggestions"] {
+  justify-content: center;
+}
+aside.copilotKitSidebar [data-testid="copilot-input-overlay"],
+.copilotKitPopup [data-testid="copilot-input-overlay"] {
+  background: linear-gradient(
+    to bottom,
+    rgb(245 245 248 / 0) 0,
+    rgb(245 245 248 / 0.95) 28px,
+    rgb(245 245 248) 64px
+  );
 }

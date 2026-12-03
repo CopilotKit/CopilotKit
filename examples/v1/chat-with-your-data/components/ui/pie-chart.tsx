@@ -34,9 +34,16 @@ const CustomTooltip = ({
 }: CustomTooltipProps) => {
   if (active && payload && payload.length) {
     return (
-      <div className="bg-white p-2 border border-gray-200 rounded-md shadow-sm text-sm">
-        <p className="font-medium text-gray-700">{payload[0].name}</p>
-        <p style={{ color: payload[0].color }}>
+      <div className="rounded-lg border border-[#e9e9ef] bg-white px-3 py-2 text-sm shadow-[var(--ck-elevation-md)]">
+        <p className="flex items-center gap-1.5 font-medium text-[var(--ck-text-primary)]">
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: payload[0].color }}
+          />
+          {payload[0].name}
+        </p>
+        <p className="text-[var(--ck-text-secondary)]">
           {valueFormatter
             ? valueFormatter(payload[0].value)
             : `${payload[0].value}%`}
@@ -131,12 +138,12 @@ export function PieChart({
           label={showLabel ? renderCustomizedLabel : undefined}
           labelLine={false}
         >
-          {data.map((entry, index) => (
+          {data.map((entry, cellIndex) => (
             <Cell
-              key={`cell-${index}`}
-              fill={colors[index % colors.length]}
+              key={`cell-${cellIndex}`}
+              fill={colors[cellIndex % colors.length]}
               fillOpacity={0.1}
-              stroke={colors[index % colors.length]}
+              stroke={colors[cellIndex % colors.length]}
               strokeWidth={3}
             />
           ))}
@@ -147,7 +154,7 @@ export function PieChart({
               textAnchor="middle"
               dominantBaseline="middle"
               className="text-lg font-medium"
-              fill="#374151"
+              fill="#010507"
             >
               {centerText}
             </Text>
@@ -162,7 +169,7 @@ export function PieChart({
             iconType="circle"
             iconSize={8}
             formatter={(value) => (
-              <span style={{ color: "#6b7280", fontSize: "0.875rem" }}>
+              <span style={{ color: "#57575b", fontSize: "0.875rem" }}>
                 {value}
               </span>
             )}

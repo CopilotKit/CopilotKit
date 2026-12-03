@@ -18,3 +18,22 @@ test("announces the Suspense fallback while the dashboard loads", () => {
   assert.match(fallbackSource, /className="sr-only">Loading dashboard/);
   assert.match(fallbackSource, /aria-hidden="true"/);
 });
+
+test("opens the sidebar after mount, and only where the dashboard has room", () => {
+  const assistantSource = pageSource.match(
+    /function DataAssistant\(\) \{([\s\S]*?)\n\}/,
+  )?.[1];
+
+  assert.ok(assistantSource, "expected a DataAssistant component");
+  assert.doesNotMatch(pageSource, /defaultOpen/);
+  assert.match(assistantSource, /useState\(false\)/);
+  assert.match(
+    assistantSource,
+    /useEffect\(\(\) => \{\s*if \(window\.matchMedia\(ROOM_FOR_SIDEBAR\)\.matches\) setChatOpen\(true\);\s*\}, \[\]\);/,
+  );
+  assert.match(pageSource, /const ROOM_FOR_SIDEBAR = "\(min-width: 1280px\)";/);
+  assert.match(
+    assistantSource,
+    /open=\{chatOpen\}\s*onOpenChange=\{setChatOpen\}/,
+  );
+});

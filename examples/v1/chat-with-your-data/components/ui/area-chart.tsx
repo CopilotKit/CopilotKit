@@ -53,7 +53,7 @@ export function AreaChart({
           <CartesianGrid
             strokeDasharray="3 3"
             vertical={false}
-            stroke="#e5e7eb"
+            stroke="rgba(1, 5, 7, 0.08)"
           />
         )}
 
@@ -62,7 +62,7 @@ export function AreaChart({
             dataKey={index}
             axisLine={false}
             tickLine={false}
-            tick={{ fill: "#6b7280", fontSize: 12 }}
+            tick={{ fill: "#57575b", fontSize: 12 }}
             dy={10}
           />
         )}
@@ -72,21 +72,22 @@ export function AreaChart({
             tickFormatter={valueFormatter}
             axisLine={false}
             tickLine={false}
-            tick={{ fill: "#6b7280", fontSize: 12 }}
+            tick={{ fill: "#57575b", fontSize: 12 }}
             width={yAxisWidth}
           />
         )}
 
         <Tooltip
-          formatter={(value: number) => [valueFormatter(value), ""]}
+          formatter={(value: number, name) => [valueFormatter(value), name]}
           labelFormatter={(value) => `${value}`}
-          separator=""
-          itemStyle={{ padding: "2px 0" }}
+          separator=": "
+          itemStyle={{ padding: "2px 0", color: "#010507" }}
+          labelStyle={{ color: "#57575b" }}
           contentStyle={{
             backgroundColor: "white",
-            borderRadius: "0.375rem",
-            border: "1px solid #e5e7eb",
-            boxShadow: "0 1px 2px 0 rgba(0, 0, 0, 0.05)",
+            borderRadius: "8px",
+            border: "1px solid #e9e9ef",
+            boxShadow: "0px 6px 6px -2px rgba(1, 5, 7, 0.08)",
             padding: "0.5rem 0.75rem",
           }}
         />
@@ -98,7 +99,7 @@ export function AreaChart({
             iconType="circle"
             iconSize={8}
             formatter={(value) => (
-              <span style={{ color: "#6b7280", fontSize: "0.875rem" }}>
+              <span style={{ color: "#57575b", fontSize: "0.875rem" }}>
                 {value}
               </span>
             )}

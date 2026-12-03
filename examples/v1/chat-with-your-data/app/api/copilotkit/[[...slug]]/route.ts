@@ -8,6 +8,7 @@ import {
 } from "@copilotkit/runtime/v2";
 import { z } from "zod";
 import { prompt } from "../../../../lib/prompt";
+import { SEARCH_NO_RETRY } from "../../../../lib/search-tool";
 
 const searchInternet = defineTool({
   name: "searchInternet",
@@ -16,7 +17,17 @@ const searchInternet = defineTool({
     query: z.string().describe("The query to search the internet for."),
   }),
   execute: async ({ query }) => {
-    const client = tavily({ apiKey: process.env.TAVILY_API_KEY });
+    // Read the key per call so a key added to the host applies without a
+    // rebuild. The thrown message reaches the chat as the tool's error result,
+    // and the model reads it too: a missing key won't appear mid-conversation,
+    // so tell it not to retry.
+    const apiKey = process.env.TAVILY_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        `Web search isn't set up on this server: TAVILY_API_KEY is missing. ${SEARCH_NO_RETRY}`,
+      );
+    }
+    const client = tavily({ apiKey });
     return client.search(query, { maxResults: 5 });
   },
 });

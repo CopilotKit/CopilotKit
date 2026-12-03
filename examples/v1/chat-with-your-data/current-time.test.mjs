@@ -50,7 +50,7 @@ test("isolates current-time updates in a null-rendering child", () => {
   assert.ok(homeContentSource, "expected a HomeContent component");
   assert.match(homeContentSource, /<CurrentTimeContext \/>/);
   assert.match(homeContentSource, /<Dashboard \/>/);
-  assert.match(homeContentSource, /<CopilotSidebar/);
+  assert.match(homeContentSource, /<DataAssistant \/>/);
   assert.doesNotMatch(
     homeContentSource,
     /useState|useEffect|useAgentContext|startCurrentTimeUpdates/,

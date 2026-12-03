@@ -72,10 +72,9 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
+    <html lang="en" className={`${jakarta.variable} ${splineMono.variable}`}>
+      <body>
+        <BlurBackdrop />
         <CopilotKit runtimeUrl="/api/copilotkit" useSingleEndpoint={false}>
           {children}
         </CopilotKit>
@@ -120,13 +119,27 @@ still let the LLM talk to your data, even when it needs to be secured.
 
 <em>[app/api/copilotkit/[[...slug]]/route.ts](./app/api/copilotkit/[[...slug]]/route.ts)</em>
 
+A thrown error reaches both the chat and the model as the tool's result. A missing key won't appear
+mid-conversation, so the error also tells the model not to call the tool again
+([lib/search-tool.ts](./lib/search-tool.ts)); without that it may retry on each of its remaining steps.
+
 ```ts
+// lib/search-tool.ts
+export const SEARCH_NO_RETRY =
+  "Do not call searchInternet again in this conversation; answer from the dashboard data instead.";
+
 const searchInternet = defineTool({
   name: "searchInternet",
   description: "Searches the internet for information.",
   parameters: z.object({ query: z.string() }),
   execute: async ({ query }) => {
-    const client = tavily({ apiKey: process.env.TAVILY_API_KEY });
+    const apiKey = process.env.TAVILY_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        `Web search isn't set up on this server: TAVILY_API_KEY is missing. ${SEARCH_NO_RETRY}`,
+      );
+    }
+    const client = tavily({ apiKey });
     return client.search(query, { maxResults: 5 });
   },
 });
@@ -152,34 +165,55 @@ You can even render these backend actions safely in the frontend.
 useRenderTool({
   name: "searchInternet",
   parameters: z.object({ query: z.string() }),
-  render: ({ parameters, status, result }) => {
-    return (
-      <SearchResults
-        query={parameters.query || "No query provided"}
-        status={status}
-        result={result}
-      />
-    );
-  },
+  render: ({ parameters, result }) => (
+    <SearchResults query={parameters.query || undefined} result={result} />
+  ),
 });
 ```
+
+[SearchResults](./components/generative-ui/SearchResults.tsx) reads how the call ended from its result: a search
+that finished, failed, or was stopped. A call with no result spins only while the agent is still running, so a
+broken connection leaves "did not finish" instead of a spinner.
 
 ### CopilotSidebar
 
 The CopilotSidebar component provides a chat interface for users to interact with the AI assistant. The server-side agent prompt gives it data-focused instructions.
+It opens on its own only on screens wide enough to keep the dashboard readable beside it; elsewhere it waits behind its
+button.
 
 <em>[app/page.tsx](./app/page.tsx)</em>
 
 ```tsx
+const [chatOpen, setChatOpen] = useState(false);
+useEffect(() => {
+  if (window.matchMedia("(min-width: 1280px)").matches) setChatOpen(true);
+}, []);
+
 <CopilotSidebar
+  open={chatOpen}
+  onOpenChange={setChatOpen}
   messageView={{ assistantMessage: CustomAssistantMessage }}
   labels={{
     modalHeaderTitle: "Data Assistant",
-    welcomeMessageText:
-      "Hello, I'm here to help you understand your data. How can I help?",
+    welcomeMessageText: "Ask me anything about this dashboard.",
     chatInputPlaceholder: "Ask about sales, trends, or metrics...",
   }}
-/>
+/>;
+```
+
+Suggestion chips give a first-time visitor something to ask:
+
+```tsx
+useConfigureSuggestions({
+  available: "before-first-message",
+  suggestions: [
+    {
+      title: "Which month had the highest revenue?",
+      message: "Which month had the highest revenue?",
+    },
+    // ...
+  ],
+});
 ```
 
 ### Custom Assistant Message
@@ -195,7 +229,8 @@ function CustomAssistantMessageComponent(
   return (
     <CopilotChatAssistantMessage
       {...props}
-      className="rounded-lg border bg-white p-4 shadow-sm"
+      className="rounded-lg bg-[var(--ck-grey-100)] px-4 py-3 text-[var(--ck-text-primary)]"
+      markdownRenderer="[&>:first-child]:mt-0"
     />
   );
 }
@@ -212,26 +247,15 @@ The dashboard uses CSS variables to customize the appearance of the CopilotKit c
 
 ```css
 [data-copilotkit] {
-  --background: white;
-  --foreground: #1e293b;
-  --primary: #3b82f6;
-  --primary-foreground: white;
-  --muted-foreground: #64748b;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #3b82f6;
-  --radius: 0.5rem;
-}
-
-/* Custom CopilotKit styling to match dashboard */
-.copilotKitSidebar .copilotKitWindow {
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
-}
-
-.copilotKitButton {
-  transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+  --cpk-default-font-family: var(--ck-font-sans);
+  --cpk-font-sans: var(--ck-font-sans);
+  --cpk-default-mono-font-family: var(--ck-font-mono);
+  --cpk-font-mono: var(--ck-font-mono);
+  --foreground: #010507;
+  --primary: #010507;
+  --primary-foreground: #ffffff;
+  --muted-foreground: #57575b;
+  --ring: #010507;
 }
 ```
 

@@ -54,9 +54,36 @@ test("passes the rendered tool result to SearchResults", () => {
   )?.[1];
 
   assert.ok(rendererSnippet, "expected a useRenderTool example");
-  assert.match(
-    rendererSnippet,
-    /render: \(\{ parameters, status, result \}\) =>/,
-  );
+  assert.match(rendererSnippet, /render: \(\{ parameters, result \}\) =>/);
   assert.match(rendererSnippet, /<SearchResults[\s\S]*result=\{result\}/);
+
+  // The README shows the same element the dashboard renders.
+  const dashboard = readFileSync(
+    new URL("./components/Dashboard.tsx", import.meta.url),
+    "utf8",
+  );
+  const element = rendererSnippet.match(/<SearchResults[^>]*\/>/)?.[0];
+  assert.ok(element, "expected a <SearchResults /> element");
+  assert.ok(
+    dashboard.includes(element),
+    `Dashboard.tsx should render ${element}`,
+  );
+});
+
+test("documents the missing-key error the route throws", () => {
+  const route = readFileSync(
+    new URL("./app/api/copilotkit/[[...slug]]/route.ts", import.meta.url),
+    "utf8",
+  );
+  const searchTool = readFileSync(
+    new URL("./lib/search-tool.ts", import.meta.url),
+    "utf8",
+  );
+  const thrown = route.match(/throw new Error\(\s*(`[^`]*`|"[^"]*")/)?.[1];
+  const noRetry = searchTool.match(/SEARCH_NO_RETRY =\s*("[^"]*")/)?.[1];
+
+  assert.ok(thrown, "expected the route to throw when the key is missing");
+  assert.ok(noRetry, "expected lib/search-tool.ts to define SEARCH_NO_RETRY");
+  assert.ok(readme.includes(thrown), `README should show ${thrown}`);
+  assert.ok(readme.includes(noRetry), `README should show ${noRetry}`);
 });

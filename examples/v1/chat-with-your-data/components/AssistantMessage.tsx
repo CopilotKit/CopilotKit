@@ -7,7 +7,11 @@ function CustomAssistantMessageComponent(
   return (
     <CopilotChatAssistantMessage
       {...props}
-      className="rounded-lg border border-gray-200 bg-white p-4 pb-4 text-sm text-gray-700 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+      className="rounded-lg bg-[var(--ck-grey-100)] px-4 py-3 text-[var(--ck-text-primary)]"
+      // The answer's first paragraph keeps its prose top margin, which would
+      // add to the bubble's padding: the markdown renderer wraps its output,
+      // so prose's own first-child reset doesn't reach it.
+      markdownRenderer="[&>:first-child]:mt-0"
     />
   );
 }
