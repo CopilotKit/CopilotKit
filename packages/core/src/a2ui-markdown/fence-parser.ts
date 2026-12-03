@@ -3,7 +3,9 @@ export const A2UI_FENCE_LANGUAGE = "a2ui";
 
 /**
  * One part of an assistant message, in source order: prose markdown, or the
- * body of a top-level ```a2ui fence. `target` is the id from a
+ * body of a top-level UI fence. The type `"a2ui"` means a fence of the
+ * language that `splitA2UIMarkdown` looks for: ```a2ui by default, or the
+ * fence of another generative UI format. `target` is the id from a
  * `target=<id>` token in the fence info string. With no target, the surface
  * goes to the chat.
  */
@@ -22,7 +24,7 @@ type A2UISegment = Extract<MarkdownSegment, { type: "a2ui" }>;
 /** Column-0 fence opener: a run of 3+ backticks or tildes, then the info string. */
 const FENCE_OPEN = /^(`{3,}|~{3,})(.*)$/;
 
-/** Info-string token that names the placement target of an a2ui fence. */
+/** Info-string token that names the placement target of a UI fence. */
 const TARGET_TOKEN = /^target=(.+)$/;
 
 interface OpenFence {
@@ -32,9 +34,9 @@ interface OpenFence {
   length: number;
   /** Offset in the source where the fence body starts. */
   bodyStart: number;
-  /** a2ui fence index, or -1 for fences of other languages. */
+  /** UI fence index, or -1 for fences of other languages. */
   index: number;
-  /** Target id from the info string of an a2ui fence. */
+  /** Target id from the info string of a UI fence. */
   target: string | undefined;
 }
 
@@ -69,20 +71,25 @@ function a2uiSegment(fence: OpenFence, text: string, closed: boolean) {
 
 /**
  * Split a (possibly still streaming) markdown string into prose segments and
- * top-level ```a2ui fences. Fences of other languages stay inside prose
- * segments byte-for-byte, and a2ui markers inside them are ignored. Only
- * column-0 fences are recognised, so a fence indented inside a list item is
- * left to the markdown renderer.
+ * top-level UI fences of one language: ```a2ui by default. Fences of other
+ * languages stay inside prose segments byte-for-byte, and UI fence markers
+ * inside them are ignored. Only column-0 fences are recognised, so a fence
+ * indented inside a list item is left to the markdown renderer.
  *
- * The first info-string token must be exactly `a2ui`. A later
+ * The first info-string token must be exactly `language`. A later
  * `target=<id>` token sets `target` on the segment (for example
  * ```` ```a2ui target=recommendations ````). Other tokens are ignored.
  *
- * An a2ui segment's `text` is the fence body. For a closed fence it ends with
- * "\n" when non-empty. For an open (still streaming or aborted) fence it is
- * everything after the opener line, minus a half-streamed closing marker.
+ * A UI segment has the type `"a2ui"` for every language. Its `index` counts
+ * the fences of `language` only. Its `text` is the fence body. For a closed
+ * fence it ends with "\n" when non-empty. For an open (still streaming or
+ * aborted) fence it is everything after the opener line, minus a
+ * half-streamed closing marker.
  *
  * @param markdown - The assistant message text, complete or still streaming.
+ * @param language - The language of the UI fences. Default `"a2ui"`. Give
+ *   the `fence` of a generative UI format to split the fences of that
+ *   format, for example `"json-render"`.
  * @returns The segments in source order.
  *
  * @example
@@ -91,13 +98,18 @@ function a2uiSegment(fence: OpenFence, text: string, closed: boolean) {
  *   if (segment.type === "a2ui") renderSurface(segment.text, segment.target);
  *   else renderMarkdown(segment.text);
  * }
+ * // The fences of another format:
+ * splitA2UIMarkdown(message.content, "json-render");
  * ```
  */
-export function splitA2UIMarkdown(markdown: string) {
+export function splitA2UIMarkdown(
+  markdown: string,
+  language = A2UI_FENCE_LANGUAGE,
+) {
   const segments: MarkdownSegment[] = [];
   let proseStart = 0;
   let fence: OpenFence | null = null;
-  let a2uiIndex = 0;
+  let uiFenceIndex = 0;
 
   const pushProse = (end: number) => {
     if (end > proseStart) {
@@ -139,14 +151,14 @@ export function splitA2UIMarkdown(markdown: string) {
         const isValidOpener = !(char === "`" && info.includes("`"));
         if (isValidOpener) {
           const [lang = "", ...tokens] = info.trim().split(/\s+/);
-          const isA2UI = lang === A2UI_FENCE_LANGUAGE;
-          if (isA2UI) pushProse(lineStart);
+          const isUIFence = lang === language;
+          if (isUIFence) pushProse(lineStart);
           fence = {
             char,
             length: marker.length,
             bodyStart: newline < 0 ? markdown.length : lineEnd + 1,
-            index: isA2UI ? a2uiIndex++ : -1,
-            target: isA2UI ? readTarget(tokens) : undefined,
+            index: isUIFence ? uiFenceIndex++ : -1,
+            target: isUIFence ? readTarget(tokens) : undefined,
           };
         }
       }

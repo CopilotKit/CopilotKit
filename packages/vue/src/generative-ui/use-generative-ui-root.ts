@@ -23,6 +23,7 @@ import {
   markdownFunctionCalls,
   parseGenerativeUISurfaceContent,
   surfaceLabelResolver,
+  watchGenerativeUISurfaces,
 } from "@copilotkit/core/generative-ui";
 import type { ReadonlyMessages } from "@copilotkit/core/generative-ui";
 import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
@@ -289,7 +290,8 @@ type RootCore = ReturnType<typeof createRootCore>;
 /**
  * Subscribes the root to core and the agents: the envelope at each run
  * start, and the surfaces and function calls of each message change. Sets
- * the inspector debug source. Returns the cleanup.
+ * the inspector debug source, and runs the `watch` actions of the surfaces
+ * (for every transport). Returns the cleanup.
  */
 function connectRootCore(
   core: RootCore,
@@ -308,6 +310,7 @@ function connectRootCore(
     };
   });
   copilotkit.ɵsetGenerativeUIDebugSource(debug.source);
+  const stopWatching = watchGenerativeUISurfaces(core);
   const removeEnvelope = () => {
     if (envelopeId === undefined) return;
     copilotkit.removeScopedProperties(envelopeId);
@@ -345,9 +348,10 @@ function connectRootCore(
   };
   /**
    * The tool transport reads the surface activity messages. The markdown
-   * transport reads the ```a2ui fences of the assistant messages, and builds
-   * the surfaces of the thread from them again on each change. Both give
-   * their function calls to the one runner.
+   * transport reads the fences of the assistant messages (```a2ui, or the
+   * fence of the configured `format`), and builds the surfaces of the thread
+   * from them again on each change. Both give their function calls to the
+   * one runner.
    */
   const readMessages = (
     agent: AbstractAgent,
@@ -356,7 +360,8 @@ function connectRootCore(
   ) => {
     const requests = activityFunctionCalls(messages);
     const { threadId } = agent;
-    if (latestConfig()?.transport !== "markdown") {
+    const latest = latestConfig();
+    if (latest?.transport !== "markdown") {
       ingestMessages(core.manager, agent, messages);
     } else if (threadId) {
       // A thread switch can happen with no run start. The named targets must
@@ -366,7 +371,7 @@ function connectRootCore(
         threadId,
         agent.agentId,
         messages,
-        { running },
+        { running, format: latest.format },
       );
       requests.push(...markdownFunctionCalls(calls));
     }
@@ -400,6 +405,7 @@ function connectRootCore(
     },
   });
   return () => {
+    stopWatching();
     subscription.unsubscribe();
     for (const agentSubscription of agentSubscriptions) {
       agentSubscription.unsubscribe();
@@ -423,9 +429,10 @@ function connectRootCore(
  *   for each `ui` and core instance.
  * - The runtime object is built again when the theme (compared shallowly)
  *   or the transport changes, so components that read it render again.
- * - The subscriptions, the envelope, the markdown context entries, and the
- *   inspector debug source are removed when `ui` or the core changes, and
- *   when the effect scope is disposed.
+ * - The subscriptions, the `watch` actions of the surfaces, the envelope,
+ *   the markdown context entries, and the inspector debug source are
+ *   removed when `ui` or the core changes, and when the effect scope is
+ *   disposed.
  *
  * @param copilotkit - The CopilotKit core of the provider. The provider
  *   holds it in a `shallowRef`.
@@ -492,6 +499,10 @@ export function useGenerativeUIRoot(
       return latest?.transport === "markdown" && latest.sendContext !== false;
     },
     agentIds: () => config()?.agentIds,
+    format: () => {
+      const latest = config();
+      return latest?.transport === "markdown" ? latest.format : undefined;
+    },
   });
 
   return runtime;

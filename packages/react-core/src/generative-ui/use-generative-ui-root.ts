@@ -20,8 +20,11 @@ import {
   describeGenerativeUIRun,
 } from "@copilotkit/core/generative-ui";
 import { createGenerativeUIDispatcher } from "@copilotkit/core/generative-ui";
-import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
-import type { GenerativeUIErrorInfo } from "@copilotkit/shared/generative-ui";
+import { a2ui, GenerativeUIError } from "@copilotkit/shared/generative-ui";
+import type {
+  GenerativeUIErrorInfo,
+  GenerativeUIFormat,
+} from "@copilotkit/shared/generative-ui";
 import { parseGenerativeUISurfaceContent } from "./activity";
 import { catalogIdsOf } from "./catalog";
 import { buildGenerativeUIEnvelope } from "@copilotkit/core/generative-ui";
@@ -38,8 +41,27 @@ import {
 } from "@copilotkit/core/generative-ui";
 import type { ReadonlyMessages } from "@copilotkit/core/generative-ui";
 import { GenerativeUISurfaceManager } from "@copilotkit/core/generative-ui";
+import { watchGenerativeUISurfaces } from "@copilotkit/core/generative-ui";
 
 const isDevelopment = () => process.env.NODE_ENV !== "production";
+
+/** The format of the markdown fences when the config names none. */
+const DEFAULT_MARKDOWN_FORMAT = a2ui();
+
+/**
+ * The format of the markdown fences: the `format` of the markdown config,
+ * or `a2ui()`. It keeps its identity while its `id` stays the same, so an
+ * inline `format: jsonRender()` does not make a new runtime, or register
+ * the guide again, on each render.
+ */
+function useMarkdownFormat(config: GenerativeUIConfig | undefined) {
+  const requested =
+    config?.transport === "markdown" ? config.format : undefined;
+  const next: GenerativeUIFormat = requested ?? DEFAULT_MARKDOWN_FORMAT;
+  const ref = useRef(next);
+  if (ref.current.id !== next.id) ref.current = next;
+  return ref.current;
+}
 
 /**
  * The malformed-content warnings already printed, by manager, so each
@@ -95,6 +117,9 @@ export function useGenerativeUIRoot(
   const ui = config?.ui;
   const transport = config?.transport ?? "tool";
   const theme = useShallowStableRef(config?.theme);
+  const format = useMarkdownFormat(config);
+  const formatRef = useRef(format);
+  formatRef.current = format;
 
   // The parts that live as long as `ui`. The surfaces are in the manager, so
   // a new theme or transport does not remount them.
@@ -303,6 +328,7 @@ export function useGenerativeUIRoot(
       forwardEvent,
       reportError,
       transport,
+      format,
       theme,
       get config() {
         // `core` exists only while the provider has a config. After the
@@ -313,7 +339,7 @@ export function useGenerativeUIRoot(
         return configRef.current?.errorBoundary?.fallback;
       },
     };
-  }, [core, transport, theme]);
+  }, [core, transport, format, theme]);
 
   useEffect(() => {
     if (!core) return;
@@ -366,8 +392,9 @@ export function useGenerativeUIRoot(
     };
     /**
      * The tool transport reads the surface activity messages. The markdown
-     * transport reads the ```a2ui fences of the assistant messages, and
-     * builds the surfaces of the thread from them again on each change.
+     * transport reads the fences of the assistant messages (```a2ui, or the
+     * fence of the configured format), and builds the surfaces of the
+     * thread from them again on each change.
      * Both give their function calls to the one runner.
      */
     const readMessages = (
@@ -387,7 +414,7 @@ export function useGenerativeUIRoot(
           threadId,
           agent.agentId,
           messages,
-          { running },
+          { running, format: formatRef.current },
         );
         requests.push(...markdownFunctionCalls(calls));
       }
@@ -432,9 +459,16 @@ export function useGenerativeUIRoot(
     };
   }, [core, copilotkit]);
 
+  // The `watch` actions of the components run for every transport.
+  useEffect(() => {
+    if (!core) return;
+    return watchGenerativeUISurfaces(core);
+  }, [core]);
+
   useGenerativeUIMarkdownContext(copilotkit, core, {
     enabled: config?.transport === "markdown" && config.sendContext !== false,
     agentIds: config?.agentIds,
+    format,
   });
 
   return runtime;

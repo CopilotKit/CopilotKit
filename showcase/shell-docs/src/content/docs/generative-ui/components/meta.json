@@ -8,6 +8,8 @@
     "state-and-actions",
     "theming",
     "transports",
+    "formats",
+    "custom-format",
     "markdown-mode",
     "from-a2ui"
   ]

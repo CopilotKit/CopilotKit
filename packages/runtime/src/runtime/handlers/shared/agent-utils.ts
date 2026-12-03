@@ -8,7 +8,8 @@ import { MCPMiddleware } from "@ag-ui/mcp-middleware";
 import {
   A2UIV09BridgeMiddleware,
   GenerativeUIMiddleware,
-  resolveA2UIVersion,
+  isA2UIV09Format,
+  resolveGenerativeUIFormat,
 } from "../../generative-ui";
 import type { CopilotKitRuntimeLike } from "../../core/runtime";
 import { isIntelligenceRuntime, resolveAgents } from "../../core/runtime";
@@ -112,16 +113,20 @@ export function configureAgentForRequest(params: {
     (!generativeUIOptions?.agents ||
       generativeUIOptions.agents.includes(agentId)) &&
     typeof agent.use === "function";
-  const a2uiVersion = resolveA2UIVersion(generativeUI, agentId);
+  const format = resolveGenerativeUIFormat(generativeUI, agentId);
+  const isV09Agent = isA2UIV09Format(format);
 
   if (isGenerativeUIRun) {
     // The bridge comes first, so it is the outermost middleware: it changes
     // the input before `A2UIMiddleware` reads it, and converts the v0.9
     // surfaces that `A2UIMiddleware` emits.
-    agent.use(new A2UIV09BridgeMiddleware({ agentVersion: a2uiVersion }));
-    if (a2uiVersion === "0.9") {
+    agent.use(
+      new A2UIV09BridgeMiddleware({ agentVersion: isV09Agent ? "0.9" : "1.0" }),
+    );
+    if (isV09Agent) {
       const {
         agents: _agents,
+        format: _format,
         a2uiVersion: _a2uiVersion,
         injectA2UITool,
         ...a2uiOptions
@@ -171,9 +176,10 @@ export function configureAgentForRequest(params: {
     }
   }
 
-  // A v0.9 agent gets `render_a2ui` (above) instead of `render_ui`.
-  if (isGenerativeUIRun && a2uiVersion === "1.0") {
-    agent.use(new GenerativeUIMiddleware());
+  // A v0.9 agent gets `render_a2ui` (above). Every other format gets the
+  // tool of its format (`render_ui` for the built-in formats).
+  if (isGenerativeUIRun && !isV09Agent) {
+    agent.use(new GenerativeUIMiddleware({ format }));
   }
 
   // Forward eligible inbound headers onto the outgoing agent call under the
