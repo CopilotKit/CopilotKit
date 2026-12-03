@@ -192,7 +192,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 That is all the default path needs. The catalog auto-enables A2UI and
 injects the A2UI tool, so the runtime needs no `a2ui` block, unless your
 agent brings its own A2UI tool (see [Agent setup](#agent-setup)). A
-LangGraph agent with the CopilotKit middleware gets `generate_a2ui`.
+LangChain agent with the CopilotKit middleware gets `generate_a2ui`.
 Other agents get `render_a2ui`.
 (No catalog? Turn it on from the runtime instead with
 `a2ui: { injectA2UITool: true }`.)
