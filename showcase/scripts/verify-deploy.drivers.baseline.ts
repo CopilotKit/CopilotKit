@@ -57,10 +57,13 @@ export type FetchLike = (
     headers?: Record<string, string>;
     body?: string;
     signal?: AbortSignal;
+    redirect?: "follow" | "manual" | "error";
   },
 ) => Promise<{
   ok: boolean;
   status: number;
+  /** Optional so plain test stubs can omit it; read for redirect Location. */
+  headers?: { get(name: string): string | null };
   text(): Promise<string>;
   json(): Promise<unknown>;
   /**
@@ -271,6 +274,19 @@ async function fetchWithTimeout(
   }
 }
 
+async function withTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Outcome of a SINGLE Railway deployment-status query. Either an
  * infrastructure/contract error (terminal — surfaced immediately) or the
@@ -460,19 +476,83 @@ export async function checkDeploymentSuccess(
 }
 
 /**
- * Headers for every GET against a probed service host (never the Railway
- * GraphQL API). Besides the `verify-deploy` User-Agent, this carries the
- * secret `x-showcase-verify` header when `SHOWCASE_VERIFY_PROBE_TOKEN` is
- * set. A Cloudflare custom rule on the copilotkit.ai zone skips Super Bot
- * Fight Mode for GET / on the Showcase shell and dashboard hosts only when
- * this header matches; without it, runners outside GitHub's Azure ASN get a
- * 403 managed challenge and the gate goes red.
+ * Hosts covered by the Cloudflare custom rule that skips Super Bot Fight
+ * Mode for `GET /` carrying the secret `x-showcase-verify` header. Must
+ * match the rule expression on the copilotkit.ai zone exactly.
  */
-export function probeRequestHeaders(): Record<string, string> {
+const PROBE_HEADER_HOSTS: ReadonlySet<string> = new Set([
+  "showcase.copilotkit.ai",
+  "showcase.staging.copilotkit.ai",
+  "dashboard.showcase.copilotkit.ai",
+  "dashboard.showcase.staging.copilotkit.ai",
+]);
+
+const MAX_PROBE_REDIRECTS = 5;
+
+/**
+ * Headers for a GET against a probed service host (never the Railway
+ * GraphQL API). Always carries the `verify-deploy` User-Agent. Adds the
+ * secret `x-showcase-verify` header from `SHOWCASE_VERIFY_PROBE_TOKEN` only
+ * for `GET https://<allowlisted host>/`, the exact scope of the Cloudflare
+ * skip rule. Any other method, scheme, host, port, or path never gets it.
+ */
+export function probeRequestHeaders(
+  method: string,
+  url: string,
+): Record<string, string> {
   const headers: Record<string, string> = { "User-Agent": "verify-deploy" };
   const token = process.env.SHOWCASE_VERIFY_PROBE_TOKEN;
-  if (token) headers["x-showcase-verify"] = token;
+  if (!token || method !== "GET") return headers;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return headers;
+  }
+  if (
+    u.protocol === "https:" &&
+    u.port === "" &&
+    u.username === "" &&
+    u.password === "" &&
+    PROBE_HEADER_HOSTS.has(u.hostname) &&
+    u.pathname === "/"
+  ) {
+    headers["x-showcase-verify"] = token;
+  }
   return headers;
+}
+
+/**
+ * GET a probed page with redirects handled here instead of by fetch, so
+ * the `x-showcase-verify` header can never ride a redirect out of scope.
+ * Every hop uses `redirect: "manual"` and recomputes the headers for that
+ * hop's URL: a redirect to an allowlisted host at `/` keeps the header,
+ * anything else is fetched without it. Fails after MAX_PROBE_REDIRECTS.
+ */
+export async function fetchProbePage(
+  fetchImpl: FetchLike,
+  url: string,
+  signal?: AbortSignal,
+): Promise<Awaited<ReturnType<FetchLike>>> {
+  let current = url;
+  for (let hop = 0; ; hop++) {
+    const res = await fetchImpl(current, {
+      method: "GET",
+      headers: probeRequestHeaders("GET", current),
+      redirect: "manual",
+      signal,
+    });
+    const location =
+      res.status >= 300 && res.status < 400
+        ? res.headers?.get("location")
+        : null;
+    if (!location) return res;
+    await releaseBody(res);
+    if (hop >= MAX_PROBE_REDIRECTS) {
+      throw new Error(`too many redirects (>${MAX_PROBE_REDIRECTS})`);
+    }
+    current = new URL(location, current).toString();
+  }
 }
 
 /**
@@ -489,10 +569,8 @@ export async function checkHealthcheck200(
   const url = `https://${host}${healthcheckPath}`;
   let res: Awaited<ReturnType<FetchLike>>;
   try {
-    res = await fetchWithTimeout(
-      fetchImpl,
-      url,
-      { method: "GET", headers: probeRequestHeaders() },
+    res = await withTimeout(
+      (signal) => fetchProbePage(fetchImpl, url, signal),
       timeoutMs,
     );
   } catch (e: unknown) {

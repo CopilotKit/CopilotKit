@@ -2,8 +2,8 @@ import type { ProbeTarget } from "./verify-deploy";
 import type { ProbeOutcome } from "./verify-deploy.drivers";
 import type { FetchLike } from "./verify-deploy.drivers.baseline";
 import {
+  fetchProbePage,
   probeBaseline,
-  probeRequestHeaders,
 } from "./verify-deploy.drivers.baseline";
 
 const DRIVER_LABEL = "dashboard";
@@ -115,11 +115,7 @@ async function checkRuntimeConfigSentinels(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Awaited<ReturnType<FetchLike>>;
   try {
-    res = await fetchImpl(url, {
-      method: "GET",
-      headers: probeRequestHeaders(),
-      signal: controller.signal,
-    });
+    res = await fetchProbePage(fetchImpl, url, controller.signal);
   } catch (e: unknown) {
     const msg = isAbortError(e)
       ? `timed out after ${timeoutMs}ms`
