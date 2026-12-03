@@ -247,6 +247,7 @@ export function createAgent(props: CreateAgentProps = {}) {
         cached = undefined;
       }
       if (cached) {
+        cached.agent.credentials = core.credentials;
         applyProviderHeaders(core, cached.agent, headers);
         if (resolvedThreadId) {
           cached.agent.threadId = resolvedThreadId;
@@ -262,6 +263,7 @@ export function createAgent(props: CreateAgentProps = {}) {
         agentId: id,
         transport,
         runtimeMode: "pending",
+        credentials: core.credentials,
       });
       applyProviderHeaders(core, provisional, headers);
       if (resolvedThreadId) {

@@ -42,6 +42,7 @@ function setup() {
     runtimeUrl: STALE_URL,
     runtimeTransport: "rest",
     headers: { "X-Stale": "stale" },
+    credentials: "include",
     getAgent: (id: string) =>
       id === "agent-a" ? agentA : id === "agent-b" ? decoyB : undefined,
     subscribeToAgentWithOptions: vi.fn(() => ({ unsubscribe: vi.fn() })),
@@ -163,6 +164,9 @@ describe("createAgent reactive provider context", () => {
     });
     const provisional = subscribedAgent(core);
     expect(provisional.agentId).toBe("ghost");
+    expect(
+      (provisional as { credentials?: RequestCredentials }).credentials,
+    ).toBe("include");
     // Reactive runtimeUrl wins over the stale core runtimeUrl.
     const url = (provisional as unknown as { url: string }).url;
     expect(url).toContain("live.test");

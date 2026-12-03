@@ -42,7 +42,6 @@ export interface CreateThreadsResult {
   isMutating: boolean;
   fetchMoreThreads: () => void;
   refetchThreads: () => void;
-  startNewThread: () => void;
   renameThread: (threadId: string, name: string) => Promise<void>;
   archiveThread: (threadId: string) => Promise<void>;
   unarchiveThread: (threadId: string) => Promise<void>;
@@ -322,7 +321,6 @@ export function createThreads(input: CreateThreadsInput): CreateThreadsResult {
     },
     fetchMoreThreads: () => store.fetchNextPage(),
     refetchThreads: () => store.refetchThreads(),
-    startNewThread: () => store.startNewThread(),
     renameThread: guardMutation((threadId: string, name: string) =>
       store.renameThread(threadId, name),
     ),

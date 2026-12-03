@@ -89,6 +89,7 @@
       disabled={isRunning}
     ></textarea>
     <button
+      type="button"
       class="copilotkit-send-btn"
       onclick={isRunning && onStop ? onStop : send}
       disabled={!isRunning && !canSend}

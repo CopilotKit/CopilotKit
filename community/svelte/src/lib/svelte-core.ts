@@ -73,6 +73,19 @@ export class CopilotKitCoreSvelte extends CopilotKitCore {
     this._syncFrontendTools();
   }
 
+  override removeTool(name: string, agentId?: string): void {
+    this._propFrontendTools = this._propFrontendTools.filter(
+      (tool) =>
+        !(
+          tool.name === name &&
+          (agentId !== undefined ? tool.agentId === agentId : !tool.agentId)
+        ),
+    );
+    this._hookFrontendTools.delete(`${agentId ?? ""}:${name}`);
+    super.removeTool(name, agentId);
+    this._syncFrontendTools();
+  }
+
   addHookFrontendTool(tool: FrontendTool<any>): void {
     this._hookFrontendTools.set(`${tool.agentId ?? ""}:${tool.name}`, tool);
     this._syncFrontendTools();

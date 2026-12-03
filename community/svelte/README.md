@@ -265,7 +265,6 @@ are reactive getters, so updates to `agentId`, `enabled`, `limit`, or
   {#if threads.hasMoreThreads}
     <button onclick={() => threads.fetchMoreThreads()}>Load more</button>
   {/if}
-  <button onclick={() => threads.startNewThread()}>New thread</button>
 {/if}
 ```
 

@@ -13,6 +13,7 @@
 </script>
 
 <button
+  type="button"
   class="copilotkit-suggestion-pill"
   onclick={onSelect}
   disabled={isLoading}

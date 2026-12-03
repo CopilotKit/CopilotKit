@@ -22,7 +22,9 @@ vi.mock("@copilotkit/core", async () => {
 
   class MockCopilotKitCore {
     addTool = mockAddTool;
-    removeTool = mockRemoveTool;
+    removeTool(name: string, agentId?: string) {
+      mockRemoveTool(name, agentId);
+    }
     setRuntimeUrl = mockSetRuntimeUrl;
     setRuntimeTransport = mockSetRuntimeTransport;
     setHeaders = mockSetHeaders;
@@ -312,6 +314,27 @@ describe("CopilotKitCoreSvelte", () => {
 
     core.removeHookFrontendTool("showToast");
     expect(mockSetTools).toHaveBeenLastCalledWith([propTool]);
+  });
+
+  it("does not restore removed prop or hook tools on a later sync", () => {
+    const globalTool = { name: "toolA", handler: vi.fn() } as any;
+    const scopedTool = {
+      name: "toolA",
+      agentId: "agent-1",
+      handler: vi.fn(),
+    } as any;
+    const otherTool = { name: "toolB", handler: vi.fn() } as any;
+    const core = new CopilotKitCoreSvelte({ tools: [globalTool, scopedTool] });
+    core.addHookFrontendTool(globalTool);
+    core.addHookFrontendTool(scopedTool);
+
+    core.removeTool("toolA");
+    core.addHookFrontendTool(otherTool);
+    expect(mockSetTools).toHaveBeenLastCalledWith([scopedTool, otherTool]);
+
+    core.removeTool("toolA", "agent-1");
+    core.removeHookFrontendTool("toolB");
+    expect(mockSetTools).toHaveBeenLastCalledWith([]);
   });
 
   it("does not remove a replacement hook frontend tool when its predecessor cleans up", () => {
