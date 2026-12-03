@@ -1,0 +1,70 @@
+<Callout type="warn" title="ADK JS agents must put the context in the prompt">
+  Unlike the Built-in Agent, an ADK JS agent does **not** receive this context
+  automatically. `@ag-ui/adk-js` stores it in ADK session state under
+  `AG_UI_CONTEXT_KEY` and stops there. Nothing puts it in the prompt.
+
+  An agent built with a plain string `instruction` therefore never sees it.
+  The agent still answers, fluently and in the right shape, from nothing.
+  That reads like a working integration until you check the answer against
+  your own records. The instruction provider below is the step that connects
+  them.
+</Callout>
+
+<Steps>
+  <Step>
+    ### Read CopilotKit context before each model call
+
+    The adapter copies the AG-UI request's `context` list into ADK session
+    state at `AG_UI_CONTEXT_KEY`. Read it from an instruction provider's
+    `context.state`, a callback's `context.state`, or a tool's
+    `context.state`.
+
+    Each entry has `description` and `value` strings. Object and array values
+    registered with `useAgentContext` arrive as JSON strings; use
+    `JSON.parse(entry.value)` when you need structured data.
+
+    An instruction provider is a function ADK calls before every model call,
+    so it can put the context in the model's prompt:
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+    import { AG_UI_CONTEXT_KEY } from "@ag-ui/adk-js";
+    import { Agent, type ReadonlyContext } from "@google/adk";
+
+    type ContextEntry = { description: string; value: string };
+
+    function instruction(context: ReadonlyContext) {
+      const entries = context.state.get<ContextEntry[]>(AG_UI_CONTEXT_KEY) ?? [];
+      const lines = entries.map((entry) => `${entry.description}: ${entry.value}`);
+      return [
+        "Help the user using the following read-only application context.",
+        ...lines,
+      ].join("\n");
+    }
+
+    const agent = new Agent({
+      name: "assistant",
+      model: "gemini-3.8-flash",
+      instruction,
+    });
+    ```
+
+    Register `agent` with `ADKJSAgent`, as in the
+    [quickstart](/google-adk-js/quickstart). The context never shows up in
+    the UI's copy of the agent state.
+
+    When only one tool needs the data, read the same entries from the tool's
+    `context.state.get(AG_UI_CONTEXT_KEY)` instead of adding them to the
+    whole prompt.
+
+  </Step>
+  <Step>
+    ### Check that the agent really reads it
+
+    This is the one integration that fails quietly, so check the answer
+    against your own records. The reliable check is a control: send the same
+    request once with the context and once with an empty context. Two answers
+    that describe the same record mean the context changed nothing, and the
+    agent is answering from its own invention.
+
+  </Step>
+</Steps>
