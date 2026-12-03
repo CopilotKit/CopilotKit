@@ -148,7 +148,7 @@ For multi-user applications, configure the runtime to [scope threads to the sign
 
     <WhenFrameworkHas flag="thread_persistence_pattern" equals="langgraph">
       <Callout type="info" title="LangGraph persistence">
-        CopilotKit forwards the explicit thread id as the AG-UI `threadId`. A LangGraph backend can use or map it to its own checkpoint identifier. LangGraph Platform ids must be UUIDs. Rename, archive, and delete affect CopilotKit Intelligence only unless your backend adds a bridge.
+        CopilotKit forwards the explicit thread id as the AG-UI `threadId`. A LangGraph backend can use or map it to its own checkpoint identifier. LangSmith Deployment (formerly LangGraph Platform) ids must be UUIDs. Rename, archive, and delete affect CopilotKit Intelligence only unless your backend adds a bridge.
       </Callout>
     </WhenFrameworkHas>
 
