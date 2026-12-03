@@ -32,7 +32,7 @@ export const BACKENDS: readonly Backend[] = [
   { id: "mastra", name: "Mastra", language: "TypeScript", popular: true },
   {
     id: "langgraph-typescript",
-    name: "LangGraph (TypeScript)",
+    name: "LangChain (JavaScript)",
     language: "TypeScript",
     popular: true,
   },
@@ -48,11 +48,15 @@ export const BACKENDS: readonly Backend[] = [
   },
   {
     id: "langgraph-python",
-    name: "LangGraph (Python)",
+    name: "LangChain (Python)",
     language: "Python",
     popular: true,
   },
-  { id: "langgraph-fastapi", name: "LangGraph (FastAPI)", language: "Python" },
+  {
+    id: "langgraph-fastapi",
+    name: "LangChain (Python, FastAPI)",
+    language: "Python",
+  },
   {
     id: "crewai-crews",
     name: "CrewAI Flows",
