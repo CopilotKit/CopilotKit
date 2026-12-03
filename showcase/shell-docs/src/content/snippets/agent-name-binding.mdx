@@ -37,7 +37,7 @@ stops being obvious:
   `MastraAgent.getRemoteAgents` and `getLocalAgents` both read it from `listAgents()`.
   Given `new Agent({ name: "My Agent" })` exported as `myAgent` and registered as
   `agents: { myAgent }`, the runtime key is `myAgent`.
-- **LangGraph**: `graphId` is a *separate* binding, from the runtime to a key in your
+- **LangChain**: `graphId` is a *separate* binding, from the runtime to a key in your
   deployment's `langgraph.json`. It does not have to equal the runtime's agents-map
   key, and it is not the name the frontend asks for. The starter template happens to
   use `sample_agent` for both.

@@ -1,4 +1,4 @@
-# QA: State Streaming — LangGraph (Python)
+# QA: State Streaming — LangChain (Python)
 
 ## Prerequisites
 
