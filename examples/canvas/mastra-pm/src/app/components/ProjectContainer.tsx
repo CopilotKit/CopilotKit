@@ -5,17 +5,22 @@ import { TeamSection } from "./TeamSection";
 
 interface ProjectContainerProps {
   state: AgentState;
+  /** The colour the agent set with setThemeColor, or null before it has. */
+  themeColor: string | null;
 }
 
-export function ProjectContainer({ state }: ProjectContainerProps) {
+export function ProjectContainer({ state, themeColor }: ProjectContainerProps) {
   return (
-    <div className="bg-white/20 backdrop-blur-md rounded-3xl shadow-2xl max-w-7xl w-full h-full flex flex-col">
-      <ProjectHeader
-        name={state?.projectName}
-        description={state?.projectDescription}
-      />
-      <TeamSection state={state} />
-      <KanbanBoard state={state} />
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <section className="ck-glass flex shrink-0 flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
+        <ProjectHeader
+          name={state?.projectName}
+          description={state?.projectDescription}
+          themeColor={themeColor}
+        />
+        <TeamSection state={state} />
+      </section>
+      <KanbanBoard state={state} themeColor={themeColor} />
     </div>
   );
 }

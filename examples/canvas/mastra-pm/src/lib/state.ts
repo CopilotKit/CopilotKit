@@ -38,26 +38,87 @@ const StreamedStateSchema = z.object({
   tasks: z.array(z.unknown()).catch([]),
 });
 
+const warned = new Set<string>();
+
+/**
+ * Log each distinct problem once. The board reads state on every render, and
+ * the same bad record would otherwise be reported each time.
+ */
+function warnOnce(message: string) {
+  if (warned.has(message)) return;
+  warned.add(message);
+  console.warn(`[project board] ${message}`);
+}
+
+/** `id 3 "Ship it"` for a record with an id and name, else its JSON. */
+function describeRecord(record: unknown): string {
+  if (record && typeof record === "object") {
+    const { id, name } = record as { id?: unknown; name?: unknown };
+    const parts = [
+      id !== undefined ? `id ${JSON.stringify(id)}` : "",
+      typeof name === "string" ? `"${name}"` : "",
+    ].filter(Boolean);
+    if (parts.length > 0) return parts.join(" ");
+  }
+  return JSON.stringify(record) ?? String(record);
+}
+
+function describeIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => `${issue.path.join(".") || "value"}: ${issue.message}`)
+    .join("; ");
+}
+
+/** Keep the records that validate, and say which ones were left off the board. */
+function validRecords<T>(
+  records: unknown[],
+  schema: z.ZodType<T>,
+  kind: string,
+): T[] {
+  return records.flatMap((record) => {
+    const result = schema.safeParse(record);
+    if (result.success) return [result.data];
+    warnOnce(
+      `Left ${kind} ${describeRecord(record)} off the board: ${describeIssues(result.error)}`,
+    );
+    return [];
+  });
+}
+
 /** Validate each streamed record so incomplete tool arguments cannot crash the board. */
 export function readAgentState(value: unknown): AgentState {
   if (isEmptyState(value)) return createInitialState();
   const parsed = StreamedStateSchema.safeParse(value);
-  if (!parsed.success)
+  if (!parsed.success) {
+    warnOnce(
+      `Agent state is not an object (${describeRecord(value)}); showing an empty board.`,
+    );
     return {
       projectName: "My Project",
       projectDescription: "",
       users: [],
       tasks: [],
     };
+  }
+
+  // The schema swaps a missing or mistyped field for its default; say so.
+  const raw = value as Record<string, unknown>;
+  const defaulted = (
+    ["projectName", "projectDescription", "users", "tasks"] as const
+  ).filter((key) =>
+    key === "users" || key === "tasks"
+      ? !Array.isArray(raw[key])
+      : typeof raw[key] !== "string",
+  );
+  if (defaulted.length > 0) {
+    warnOnce(
+      `Agent state has no valid ${defaulted.join(", ")}; the board shows defaults instead.`,
+    );
+  }
+
   return {
     ...parsed.data,
-    users: parsed.data.users.flatMap((user) => {
-      const result = UserSchema.safeParse(user);
-      return result.success ? [result.data] : [];
-    }),
-    tasks: parsed.data.tasks.flatMap((task) => {
-      const result = TaskSchema.safeParse(task);
-      return result.success ? [result.data] : [];
-    }),
+    users: validRecords(parsed.data.users, UserSchema, "team member"),
+    tasks: validRecords(parsed.data.tasks, TaskSchema, "task"),
   };
 }

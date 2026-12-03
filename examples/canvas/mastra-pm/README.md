@@ -52,6 +52,6 @@ pnpm nx show project @copilotkit-examples/mastra-pm
 pnpm nx run-many -t test,check-types,lint,build -p @copilotkit-examples/mastra-pm
 ```
 
-Tests cover runtime discovery and input validation, initial board state, partial or malformed streamed state, hydrated state, and frontend tools. The build uses local system fonts and needs no font downloads.
+Tests cover runtime discovery and input validation, initial board state, partial or malformed streamed state, hydrated state, and frontend tools. The page loads Plus Jakarta Sans and Spline Sans Mono through `next/font/google`, which downloads them at build time.
 
 `src/mastra/` contains the agent and working-memory schema wiring. `src/lib/state.ts` validates streamed records before the board renders them. `snippets/` holds historical workshop steps; those files are not compiled or used by the app.
