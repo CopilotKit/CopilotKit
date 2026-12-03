@@ -233,8 +233,8 @@ With CrewAI Flows, `@persist` stores the Flow's own state, and the CopilotKit `t
 ### Future runs can remain durable in both places
 
 Once Intelligence is connected, conversations that run through that runtime are
-recorded automatically in Intelligence. Historical import is optional. If your LangGraph agent
-continues using a durable checkpointer or LangGraph Platform, those same runs
+recorded automatically in Intelligence. Historical import is optional. If your LangChain agent
+continues using a durable checkpointer or LangSmith Deployment (formerly LangGraph Platform), those same runs
 also continue through LangGraph's native persistence. The same applies to an ADK
 agent that remains connected to a durable session service with retained
 sessions. This lets you keep native framework storage and analytics while users

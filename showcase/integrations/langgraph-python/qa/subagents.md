@@ -1,4 +1,4 @@
-# QA: Sub-Agents — LangGraph (Python)
+# QA: Sub-Agents — LangChain (Python)
 
 ## Prerequisites
 

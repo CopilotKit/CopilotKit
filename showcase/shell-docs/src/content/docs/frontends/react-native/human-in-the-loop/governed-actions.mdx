@@ -232,7 +232,7 @@ The sample reads the action from either interrupt shape:
 
 A `deny` verdict also answers with a rejection. For an `on_interrupt` event, `cancel()` only hides the card and the thread stays paused, so the sample calls `resolve(...)` instead.
 
-On resume, the agent runs the action only when it receives an approved answer for the same action id and reference. In a LangGraph Python agent, the tool calls `interrupt()` with the action and checks the resume value:
+On resume, the agent runs the action only when it receives an approved answer for the same action id and reference. In a LangChain Python agent, the tool calls `interrupt()` with the action and checks the resume value:
 
 ```python title="agent.py"
 import hashlib

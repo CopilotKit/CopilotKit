@@ -35,8 +35,8 @@ On LangGraph Python, the example also imports `langchain_openai`. Install it too
 
 The backend pattern is always the same: map one streaming tool argument to one shared-state key. Each framework does this in its own way:
 
-- LangGraph Python: `StateStreamingMiddleware` with `StateItem(...)` entries.
-- LangGraph TypeScript: `copilotkitCustomizeConfig` with an `emitIntermediateState` mapping.
+- LangChain Python: `StateStreamingMiddleware` with `StateItem(...)` entries.
+- LangChain TypeScript: `copilotkitCustomizeConfig` with an `emitIntermediateState` mapping.
 - Direct SDK adapters: parse partial tool arguments in the streaming loop, and emit `STATE_SNAPSHOT` whenever the mapped value changes.
 - LlamaIndex and Pydantic AI: there is no per-token mapping. A backend tool sends a state snapshot after each step or tool call instead (see [Shared State](/shared-state) for those frameworks).
 

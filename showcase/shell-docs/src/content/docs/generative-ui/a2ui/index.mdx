@@ -119,7 +119,7 @@ When injection is on, the runtime adds a tool named `render_a2ui` to
 your agent. The agent's model calls it with the surface components and
 data, and the A2UI middleware renders the surface in the chat.
 
-LangGraph agents that use the CopilotKit middleware (`CopilotKitMiddleware`
+LangChain agents that use the CopilotKit middleware (`CopilotKitMiddleware`
 in Python, `copilotkitMiddleware` in TypeScript) get `generate_a2ui` in its
 place. Calling `generate_a2ui` runs a secondary LLM, a subagent, that designs
 the full A2UI surface (components, layout, and data) from your catalog,

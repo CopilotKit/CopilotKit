@@ -3,7 +3,7 @@ import InspectorPaneThreads from "@/snippets/shared/inspector/open-inspector-pan
 
 <span id="overview" />
 
-CopilotKit Intelligence’s AG-UI streams complement your existing thread system, whether you use LangGraph, Google ADK, Mastra, or a custom backend. Your framework keeps managing the conversation and agent state while Intelligence records the interactions delivered through CopilotKit.
+CopilotKit Intelligence’s AG-UI streams complement your existing thread system, whether you use LangChain, Google ADK, Mastra, or a custom backend. Your framework keeps managing the conversation and agent state while Intelligence records the interactions delivered through CopilotKit.
 
 That includes messages, thinking traces, tool calls, generative UI, uploaded files (such as images, PDFs, and Excel files), and application state. You can also use CopilotKit Intelligence as your standalone thread store.
 
@@ -36,7 +36,7 @@ Threads in Intelligence are separate from native framework session or checkpoint
 
 <WhenFrameworkHas flag="thread_persistence_pattern" equals="langgraph">
   <Callout type="info" title="LangGraph thread IDs">
-    CopilotKit passes the active `threadId` to your LangGraph backend through AG-UI. You can use it directly or persist a mapping to a LangGraph thread or checkpoint identifier. LangGraph Platform thread IDs must be UUIDs.
+    CopilotKit passes the active `threadId` to your LangGraph backend through AG-UI. You can use it directly or persist a mapping to a LangGraph thread or checkpoint identifier. LangSmith Deployment (formerly LangGraph Platform) thread IDs must be UUIDs.
   </Callout>
 </WhenFrameworkHas>
 

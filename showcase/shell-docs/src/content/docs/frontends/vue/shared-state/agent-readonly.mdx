@@ -27,7 +27,7 @@ Call `useAgentContext({ description, value })` once per value you want to publis
 
 - Refreshed whenever the supplied ref or getter changes.
 - Automatically removed when the component unmounts.
-- Sent to the agent with every run. The Built-in Agent adds each entry to its system prompt. A Python LangGraph agent adds the entries through `CopilotKitMiddleware`.
+- Sent to the agent with every run. The Built-in Agent adds each entry to its system prompt. A Python LangChain agent adds the entries through `CopilotKitMiddleware`.
 
 ```vue title="src/components/WorkspaceContext.vue"
 <script setup lang="ts">

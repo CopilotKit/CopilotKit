@@ -1,4 +1,4 @@
-# QA: Shared State (Reading) — LangGraph (TypeScript)
+# QA: Shared State (Reading) — LangChain (JavaScript)
 
 ## Prerequisites
 
