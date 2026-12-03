@@ -1,4 +1,4 @@
-# QA: Tool Rendering — LangGraph (FastAPI)
+# QA: Tool Rendering — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

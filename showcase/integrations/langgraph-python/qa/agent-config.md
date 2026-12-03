@@ -1,4 +1,4 @@
-# QA: Agent Config Object — LangGraph (Python)
+# QA: Agent Config Object — LangChain (Python)
 
 ## Prerequisites
 

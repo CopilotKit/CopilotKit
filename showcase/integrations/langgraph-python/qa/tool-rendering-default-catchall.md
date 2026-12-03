@@ -1,4 +1,4 @@
-# QA: Tool Rendering (Default Catch-all) — LangGraph (Python)
+# QA: Tool Rendering (Default Catch-all) — LangChain (Python)
 
 ## Prerequisites
 
