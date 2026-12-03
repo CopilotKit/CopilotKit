@@ -12,6 +12,13 @@ const CASES = [
   { query: "mastra", expect: "/mastra", within: 3 },
   { query: "Mastra", scope: "/mastra", expect: "/mastra", within: 3 },
   { query: "langgraph", expect: "/langgraph-", within: 3 },
+  { query: "langchain", expect: "/langgraph-", within: 3 },
+  {
+    query: "langchain javascript",
+    scope: "/mastra",
+    expect: "/langgraph-typescript",
+    within: 3,
+  },
   { query: "crewai", expect: "/crewai-crews", within: 3 },
   { query: "google adk", expect: "/google-adk", within: 3 },
   { query: "human in the loop", expect: "/human-in-the-loop", within: 2 },

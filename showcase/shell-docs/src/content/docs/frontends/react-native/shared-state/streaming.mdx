@@ -31,7 +31,7 @@ Use state streaming when a tool's output is long-form text or a growing structur
 
 <FrameworkSetup concept="state-streaming-setup" />
 
-On LangGraph Python, the example also imports `langchain_openai`. Install it too: `uv add langchain-openai`. If the folder has no `pyproject.toml` yet, run `uv init` before the first `uv add`.
+On LangChain Python, the example also imports `langchain_openai`. Install it too: `uv add langchain-openai`. If the folder has no `pyproject.toml` yet, run `uv init` before the first `uv add`.
 
 The backend pattern is always the same: map one streaming tool argument to one shared-state key. Each framework does this in its own way:
 
@@ -50,7 +50,7 @@ A few things to note:
 
 ## Serve the agent
 
-Serve the agent and register it in Copilot Runtime as `default`, the id the frontend below uses. For LangGraph Python, add a `langgraph.json` next to the agent file:
+Serve the agent and register it in Copilot Runtime as `default`, the id the frontend below uses. For LangChain Python, add a `langgraph.json` next to the agent file:
 
 ```json title="langgraph.json"
 {
@@ -91,7 +91,7 @@ Restart the runtime with `npx tsx server.ts`. For other frameworks, follow the q
 The app side is the same as any other [shared-state](/shared-state) subscription: `useAgent` with `OnStateChanged` gives you a live `agent.state`. Add `OnRunStatusChanged` for a "writing" indicator.
 
 <Callout type="warn" title="Read the partial tool argument on React Native">
-  When the backend maps the argument with a predict-state mapping (for example LangGraph Python `StateStreamingMiddleware`), `@copilotkit/react-native` does not copy the streamed argument into `agent.state` yet. `agent.state.document` then changes only when the tool call ends. Until then, the view below reads the partial `document` argument of `write_document` from the agent's events. This also works when the backend sends state snapshots itself.
+  When the backend maps the argument with a predict-state mapping (for example LangChain Python `StateStreamingMiddleware`), `@copilotkit/react-native` does not copy the streamed argument into `agent.state` yet. `agent.state.document` then changes only when the tool call ends. Until then, the view below reads the partial `document` argument of `write_document` from the agent's events. This also works when the backend sends state snapshots itself.
 </Callout>
 
 ```tsx title="src/DocumentView.tsx"

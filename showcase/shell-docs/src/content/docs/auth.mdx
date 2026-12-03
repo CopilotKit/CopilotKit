@@ -525,7 +525,7 @@ const runtime = new CopilotRuntime({
 });
 ```
 
-With a Python agent, read the user where the Backend section above puts it (for example `config["configurable"]["langgraph_auth_user"]` on LangGraph Platform), and do the same check inside the tool.
+With a Python agent, read the user where the Backend section above puts it (for example `config["configurable"]["langgraph_auth_user"]` on LangSmith Deployment), and do the same check inside the tool.
 
 This composes with [Human in the loop](/human-in-the-loop): gate on auth first, surface a confirmation card next, execute last.
 

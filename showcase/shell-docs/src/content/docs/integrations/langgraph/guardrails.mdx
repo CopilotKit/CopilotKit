@@ -128,8 +128,8 @@ Two things worth knowing:
 - **`@hook_config(can_jump_to=["end"])` is required.** It declares the conditional edge at compile time. Returning `{"jump_to": "end"}` without it silently does nothing.
 - **Returning an `AIMessage` is friendlier than raising.** A raised exception surfaces as a run error; an injected message renders as a normal assistant turn, so the user gets an explanation and the conversation stays usable.
 
-<Callout type="warn" title="LangGraph Platform: the refusal also shows an error">
-  With a LangGraph Platform deployment (`langgraph dev` or LangSmith, connected with `LangGraphAgent`), the refusal shows in chat, but the run then ends with the error `Cannot send 'RUN_FINISHED' while text messages are still active`, and the chat shows an "Agent run failed" message. An agent that you serve with FastAPI (`ag-ui-langgraph`) shows the refusal with no error.
+<Callout type="warn" title="LangSmith Deployment: the refusal also shows an error">
+  With LangSmith Deployment or `langgraph dev` (connected with `LangGraphAgent`), the refusal shows in chat, but the run then ends with the error `Cannot send 'RUN_FINISHED' while text messages are still active`, and the chat shows an "Agent run failed" message. An agent that you serve with FastAPI (`ag-ui-langgraph`) shows the refusal with no error.
 </Callout>
 
 ## Output and DLP screening

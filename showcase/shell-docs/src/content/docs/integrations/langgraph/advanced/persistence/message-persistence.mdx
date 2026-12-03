@@ -6,7 +6,7 @@ description: Keep the threads of a self-hosted LangGraph agent after a server re
 
 A self-hosted agent that compiles its graph with `MemorySaver` loses every thread when the server restarts. To keep the threads, compile the graph with a database checkpointer, such as `AsyncPostgresSaver` or `AsyncSqliteSaver`.
 
-This page is for an agent that you serve with FastAPI, as in the [quickstart](/langgraph-python/quickstart). A LangGraph Platform deployment (`langgraph dev` or LangSmith) supplies its own persistence.
+This page is for an agent that you serve with FastAPI, as in the [quickstart](/langgraph-python/quickstart). LangSmith Deployment and `langgraph dev` supply their own persistence.
 
 <Steps>
 <Step>

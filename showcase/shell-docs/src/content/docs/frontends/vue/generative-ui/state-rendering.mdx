@@ -69,7 +69,7 @@ On the backend, the agent writes the `document` key of its state. The example be
 <Snippet region="state-streaming-middleware" title="backend: state streaming mapping" />
 
 <Callout type="info" title="When the state updates in Vue">
-  Some backends, such as LangGraph and CrewAI, send a `PredictState` mapping and
+  Some backends, such as LangChain and CrewAI, send a `PredictState` mapping and
   let the client build the state from the tool argument token by token.
   `@copilotkit/vue` does not apply that mapping yet, so with these backends
   `state.document` updates when the tool call finishes. Backends that send
@@ -79,8 +79,8 @@ On the backend, the agent writes the `document` key of its state. The example be
 
 Then connect the agent to the Vue app:
 
-1. Install what the agent file imports. For the LangGraph Python example, also run `uv add langchain-openai`.
-2. Serve the agent the way your framework quickstart shows. If you serve a LangGraph graph yourself with FastAPI, compile it with a checkpointer: pass `checkpointer=MemorySaver()` (from `langgraph.checkpoint.memory`) to `create_agent`. Without it, every run fails with `No checkpointer set`. `langgraph dev` and LangGraph Platform add one for you.
+1. Install what the agent file imports. For the LangChain Python example, also run `uv add langchain-openai`.
+2. Serve the agent the way your framework quickstart shows. If you serve a LangGraph graph yourself with FastAPI, compile it with a checkpointer: pass `checkpointer=MemorySaver()` (from `langgraph.checkpoint.memory`) to `create_agent`. Without it, every run fails with `No checkpointer set`. `langgraph dev` and LangSmith Deployment add one for you.
 3. Register the agent in the [Vue quickstart](/vue) `server.ts` under the id `researcher`. For an agent served over AG-UI HTTP, install `@ag-ui/client` and add it next to `default`:
 
    ```ts title="server.ts"
