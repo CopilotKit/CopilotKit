@@ -30,6 +30,7 @@ export const CHANGELOG_PATHS: Record<ReleaseScope, string> = {
   channels: "packages/channels/CHANGELOG.md",
   "intelligence-langgraph": "packages/intelligence-langgraph/CHANGELOG.md",
   "intelligence-mastra": "packages/intelligence-mastra/CHANGELOG.md",
+  svelte: "community/svelte/CHANGELOG.md",
 };
 
 export function changelogPathForScope(scope: ReleaseScope): string {
