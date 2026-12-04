@@ -24,7 +24,7 @@ CopilotKit publishes the tool to [`document.modelContext`](https://webmachinelea
 
 ## Start with your coding agent
 
-Use this pre-built prompt to add WebMCP to your project. Your coding agent will adapt the implementation to your app and verify that a compatible browser can discover and call the tool.
+Use this pre-built prompt to add WebMCP to your project. Your coding agent adapts the implementation to your app and verifies that a compatible browser can discover and call the tool.
 
 <WebMCPSetupPrompt />
 
@@ -82,6 +82,14 @@ The WebMCP call stays in the browser unless your handler calls an API. CopilotKi
 
 Add `webmcp: true` to the frontend tool. To tell browser agents how to treat the tool, pass annotations instead. For example, `readOnlyHint: true` says that the tool does not change anything.
 
+The examples use `zod` for the tool's parameters. If your app does not use zod yet, install it:
+
+```npm
+npm install zod
+```
+
+`searchOrders` in each example stands for your own data call. Replace it with the function your app already has.
+
 <FrontendOnly frontend="react">
 
 ### React frontend tool
@@ -93,6 +101,12 @@ This code must run inside your existing `CopilotKitProvider`.
 
 import { useFrontendTool } from "@copilotkit/react-core/v2";
 import { z } from "zod";
+
+// Replace with your own data call.
+async function searchOrders(status: "open" | "shipped" | "delivered") {
+  const res = await fetch(`/api/orders?status=${status}`);
+  return res.json();
+}
 
 export function OrderSearch() {
   useFrontendTool({
@@ -131,6 +145,12 @@ This code must run inside your existing `CopilotKitProvider`.
 import { z } from "zod";
 import { useFrontendTool } from "@copilotkit/vue/v2";
 
+// Replace with your own data call.
+async function searchOrders(status: "open" | "shipped" | "delivered") {
+  const res = await fetch(`/api/orders?status=${status}`);
+  return res.json();
+}
+
 useFrontendTool({
   name: "searchOrders",
   description: "Search the signed-in user's orders by status",
@@ -164,6 +184,12 @@ Register the tool in an Angular injection context.
 import { Component } from "@angular/core";
 import { registerFrontendTool } from "@copilotkit/angular";
 import { z } from "zod";
+
+// Replace with your own data call.
+async function searchOrders(status: "open" | "shipped" | "delivered") {
+  const res = await fetch(`/api/orders?status=${status}`);
+  return res.json();
+}
 
 @Component({
   selector: "app-order-search",
@@ -203,6 +229,12 @@ For browser code that does not use a framework provider, register the frontend t
 ```ts title="webmcp.ts"
 import { CopilotKitCore } from "@copilotkit/core";
 import { z } from "zod";
+
+// Replace with your own data call.
+async function searchOrders(status: "open" | "shipped" | "delivered") {
+  const res = await fetch(`/api/orders?status=${status}`);
+  return res.json();
+}
 
 export const copilotkit = new CopilotKitCore({
   tools: [
