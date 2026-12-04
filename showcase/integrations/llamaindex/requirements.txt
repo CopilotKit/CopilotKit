@@ -5,3 +5,7 @@ jsonpatch==1.33
 uvicorn==0.34.0
 fastapi==0.163.2
 python-dotenv==1.0.1
+# opentelemetry-api 1.46.0 changed _logs.get_logger(), which breaks the
+# telemetry in fastapi >=0.163 and agent-framework. Remove the cap once
+# upstream supports 1.46.
+opentelemetry-api<1.46
