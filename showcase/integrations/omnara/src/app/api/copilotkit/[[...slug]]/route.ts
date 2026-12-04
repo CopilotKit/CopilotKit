@@ -4,6 +4,7 @@ import {
   createCopilotRuntimeHandler,
 } from "@copilotkit/runtime/v2";
 import { createAgents } from "@/lib/agents";
+import { isOmnaraD6Run, omnaraD6ProfileError } from "@/lib/d6-preflight";
 import { omnaraConfig, OmnaraConfigurationError } from "@/lib/omnara-config";
 import { createVisitorSessions } from "@/lib/visitor-session";
 
@@ -52,6 +53,10 @@ function createHandler() {
                 { error: "Thread access denied." },
                 { status: 403 },
               );
+            }
+            if (route.method === "agent/run" && isOmnaraD6Run(request)) {
+              const error = await omnaraD6ProfileError(process.env);
+              if (error) throw Response.json({ error }, { status: 503 });
             }
             return;
           }
