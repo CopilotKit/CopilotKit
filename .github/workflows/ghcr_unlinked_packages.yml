@@ -28,15 +28,22 @@
 #
 # REQUIRED SECRETS
 # ----------------
-# - ORG_READ_PACKAGES_PAT: a fine-grained PAT with `read:packages` scope,
-#   org-scoped to `CopilotKit`. The default `secrets.GITHUB_TOKEN` does
-#   NOT have `read:packages` for the org and cannot list org packages.
+# - ORG_READ_PACKAGES_PAT: a CLASSIC PAT with only the `read:packages`
+#   scope, from an account that is a member of the `CopilotKit` org.
+#   It must be classic: the org packages API
+#   (`GET /orgs/{org}/packages`) does not accept fine-grained PATs or
+#   GitHub App tokens. The default `secrets.GITHUB_TOKEN` cannot list
+#   org packages either. Classic PATs expire, so set a 1-year expiry and
+#   rotate it before then.
 # - SLACK_WEBHOOK_GHCR_DRIFT: a CopilotKit-internal Slack incoming-webhook
 #   URL. Posts to whichever channel the webhook is bound to (intended:
 #   an internal alerts channel).
 #
 # If `ORG_READ_PACKAGES_PAT` is unset the workflow fails loudly — drift
-# detection silently disabled is worse than no workflow at all.
+# detection silently disabled is worse than no workflow at all. Any job
+# failure (unset, expired, or revoked PAT, API error) also posts to
+# `SLACK_WEBHOOK_GHCR_DRIFT`, because a red scheduled run alone goes
+# unnoticed: an expired PAT once failed every day for 7 weeks.
 # If `SLACK_WEBHOOK_GHCR_DRIFT` is unset the workflow logs a warning
 # (the audit still runs) so a missing webhook does not mask drift.
 #
@@ -74,7 +81,7 @@ jobs:
           PAT: ${{ secrets.ORG_READ_PACKAGES_PAT }}
         run: |
           if [ -z "$PAT" ]; then
-            echo "::error::ORG_READ_PACKAGES_PAT is not set. This workflow requires a fine-grained PAT with read:packages scope, org-scoped to CopilotKit. See the workflow header comment in .github/workflows/ghcr_unlinked_packages.yml for setup."
+            echo "::error::ORG_READ_PACKAGES_PAT is not set. This workflow requires a classic PAT with only the read:packages scope (fine-grained PATs cannot list org packages). See the workflow header comment in .github/workflows/ghcr_unlinked_packages.yml for setup."
             exit 1
           fi
           echo "ORG_READ_PACKAGES_PAT present."
@@ -204,3 +211,14 @@ jobs:
         if: steps.audit.outputs.unlinked_count == '0'
         run: |
           echo "No drift — exiting 0."
+
+      # Alert when the audit itself breaks (for example an expired PAT
+      # returns HTTP 401). `failure()` is true when any earlier step in
+      # this job failed; without it the steps above are skipped and the
+      # only signal is a red scheduled run that nobody watches.
+      - name: Notify Slack (audit failed)
+        if: failure() && env.SLACK_WEBHOOK != ''
+        env:
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          curl -fsS --max-time 20 -X POST -H "Content-Type: application/json" --data "{\"text\":\":rotating_light: *GHCR unlinked-package audit FAILED*, so drift detection is not running. Likely cause: ORG_READ_PACKAGES_PAT (classic PAT, read:packages) expired or was revoked. <${RUN_URL}|View failed run>\"}" "$SLACK_WEBHOOK"
