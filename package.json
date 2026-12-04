@@ -201,8 +201,10 @@
       "maplibre-gl@>=5.0.0 <5.24.1": "^5.24.1",
       "follow-redirects@>=1.0.0 <1.16.1": "^1.16.1",
       "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1",
-      "undici@>=6.0.0 <6.29.1": "^6.29.1",
-      "undici@>=7.0.0 <7.30.1": "^7.30.1"
+      "@angular/build>undici": "^7.30.1",
+      "miniflare>undici": "^7.30.1",
+      "discord.js>undici": "^6.29.1",
+      "@discordjs/rest>undici": "^6.29.1"
     },
     "patchedDependencies": {
       "eventsource@3.0.7": "patches/eventsource@3.0.7.patch"
