@@ -119,7 +119,16 @@ jobs:
           # To add a package here: verify in the package settings UI that
           # "Manage Actions access" lists CopilotKit with Write role, then
           # add the exact package name to this array.
-          VERIFIED_ACCESS=("showcase-pocketbase")
+          #
+          # intelligence/local-object-storage and
+          # intelligence/local-object-storage-init: public mirrors of
+          # pgsty/minio. Actions access for CopilotKit/Intelligence (Write)
+          # verified Dec 4, 2026.
+          VERIFIED_ACCESS=(
+            "showcase-pocketbase"
+            "intelligence/local-object-storage"
+            "intelligence/local-object-storage-init"
+          )
 
           # Remove allowlisted packages from the unlinked set.
           unlinked_json_before_filter="$unlinked_json"
