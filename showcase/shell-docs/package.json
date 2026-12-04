@@ -32,7 +32,7 @@
     "fumadocs-mdx": "15.4.10",
     "fumadocs-ui": "npm:@fumadocs/base-ui@16.17.8",
     "lucide-react": "^1.61.0",
-    "maplibre-gl": "5.24.0",
+    "maplibre-gl": "5.24.1",
     "next": "16.4.6",
     "posthog-js": "^1.441.2",
     "react": "^19.3.1",
