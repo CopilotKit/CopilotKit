@@ -57,6 +57,9 @@ COPY agent/ ./agent/
 # so every run 500s. Measured against copilotkit 0.1.96: 0.0.42 OK, 0.0.43
 # FAILS, 0.0.44 OK, 0.0.45 OK. 0.0.44 is also the newest version sdk-python's
 # own clone() CI matrix exercises (sdk-python/tests/test_agui_agent_clone.py).
+# opentelemetry-api 1.46.0 changed _logs.get_logger(); the telemetry in fastapi
+# >=0.163 still calls the old form, so every request 500s. Keep it below 1.46
+# (and in agent/pyproject.toml) until fastapi supports 1.46.
 RUN uv pip install --system "ag-ui-langgraph[fastapi]==0.0.44" && \
     uv pip install --system --no-deps "copilotkit==0.1.96" && \
     uv pip install --system "partialjson>=0.0.8,<0.0.9" "toml>=0.10.2,<0.11.0" && \
@@ -70,6 +73,7 @@ RUN uv pip install --system "ag-ui-langgraph[fastapi]==0.0.44" && \
     "openai==1.109.1" \
     "python-dotenv>=1.0.0,<2.0.0" \
     "fastapi>=0.115.5,<1.0.0" \
+    "opentelemetry-api<1.46" \
     "uvicorn>=0.29.0,<1.0.0"
 
 # serve.py adapts the original agent for Docker (no langgraph-cli needed)
