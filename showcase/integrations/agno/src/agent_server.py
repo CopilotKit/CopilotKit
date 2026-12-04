@@ -70,6 +70,7 @@ from agno.agent import Agent, RemoteAgent
 from agno.models.message import Message
 from agno.os import AgentOS
 from agno.os.interfaces.agui import AGUI
+
 # agno 2.6.20 split the AG-UI interface into router/input/stream modules and
 # renamed these helpers. Alias them to the old names so the call sites below
 # are unchanged. These are agno internals, not public API: re-check them on

@@ -16,7 +16,6 @@ Covers PR-A backlog fixes:
    client instead of reporting a successful, empty/partial run.
 """
 
-
 import pytest
 from ag_ui.core import (
     EventType,

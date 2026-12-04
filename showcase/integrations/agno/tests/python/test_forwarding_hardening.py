@@ -16,7 +16,6 @@ import asyncio
 import logging
 
 import httpx
-
 from agents import _header_forwarding as hf
 
 

@@ -22,7 +22,6 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
-
 from agents import _header_forwarding as hf
 
 AIMOCK_HEADER = "x-aimock-context"
