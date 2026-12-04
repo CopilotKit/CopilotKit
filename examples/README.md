@@ -16,7 +16,7 @@ cd examples/<category>/<name>
 
 ---
 
-> The Intelligence dashboard also links to [Project Manager](./canvas/mastra-pm/), a maintained v2 example covered by the public-example tests.
+> [Project Manager](./canvas/mastra-pm/) is the sixth app on [copilotkit.ai/examples](https://www.copilotkit.ai/examples), and the Intelligence dashboard links to it too. It's a maintained v2 example covered by the public-example tests, and its `vercel.json` builds it from the repository root like the other deployed examples.
 
 ## Integrations (26)
 
