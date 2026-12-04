@@ -169,6 +169,21 @@ Write polished, user-facing release notes for a GitHub Release. Guidelines:
   mentions them.
 - Where a change has a PR number, reference it as (#1234) so it links on GitHub
 - Do NOT include a title/header — the GitHub Release title will be "${releaseTitle}"
+- Use \`###\` for section headings (Features, Fixes, Breaking Changes) and
+  \`####\` below them. The notes go under a \`## <version>\` heading in the
+  changelog.
+
+These notes are public. Leave out:
+- Security fixes beyond one line saying the release includes a security fix and
+  upgrading is recommended. Never describe the vulnerability, how to reach or
+  exploit it, the affected code path, or how it was found.
+- Changes users can't see: CI, workflows, build tooling, release scripts, tests,
+  lint and formatting, internal refactors, and dependency bumps with no
+  user-facing effect. If that leaves nothing user-facing, say in one sentence
+  that this is a maintenance release.
+- Internal-only context: hostnames, URLs other than public docs, environment
+  variable values, credentials, customer names, issue-tracker ids
+  other than GitHub PR numbers.
 
 Output ONLY the release notes content, nothing else.`;
 

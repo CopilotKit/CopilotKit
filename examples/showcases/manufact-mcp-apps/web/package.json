@@ -10,7 +10,7 @@
   "dependencies": {
     "@copilotkit/react-core": "^1.73.3",
     "@copilotkit/runtime": "^1.73.3",
-    "next": "16.3.6",
+    "next": "16.4.6",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "zod": "^4.6.5"
