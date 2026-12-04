@@ -104,8 +104,6 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
     type State = Record<string, unknown>;
 
     export class Assistant extends withAGUI(Agent<Env, State>) {
-      initialState: State = {};
-
       onAGUIRun(run: AGUIRun<State>) {
         const openai = createOpenAI({ apiKey: this.env.OPENAI_API_KEY });
         return streamText({
@@ -127,7 +125,7 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
     } satisfies ExportedHandler<Env>;
     ```
 
-    The agent's `state` is the thread's shared state, kept in its Durable Object; `initialState` is where it starts. `routeAgentRequest` serves the `Assistant` binding at `/agents/assistant/<thread id>`, one Durable Object per thread. Copilot Runtime posts every run to one URL, `/agents/assistant`, so `toThreadRequest` first moves the run's thread id from the request body into the path.
+    The agent's `state` is the thread's shared state, kept in its Durable Object. `routeAgentRequest` serves the `Assistant` binding at `/agents/assistant/<thread id>`, one Durable Object per thread. Copilot Runtime posts every run to one URL, `/agents/assistant`, so `toThreadRequest` first moves the run's thread id from the request body into the path.
 
     Start the Worker:
 
@@ -271,7 +269,6 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
         - If the runtime cannot reach the agent, check that `wrangler dev` is running and that `AGENT_URL` names the agent's path, `http://localhost:8000/agents/assistant` in this example: `/agents/` followed by the Durable Object binding's name in kebab case.
         - If the Worker answers `Not found`, the request reached it without a thread id in its path. Route it through `toThreadRequest`, which handles the AG-UI POST that `HttpAgent` sends.
         - If every chat turn fails with an authentication error, set `OPENAI_API_KEY` in the Worker's `.dev.vars`, not only in the frontend, and restart `wrangler dev`.
-        - If a run ends with `put() called with undefined value`, the agent class has no `initialState`. Give it one, even `{}`.
         - If a run stops right after a tool call, check whether the tool is a frontend tool. Those end the run until the browser answers, and the next request carries the result back to the model.
       </Accordion>
     </Accordions>
