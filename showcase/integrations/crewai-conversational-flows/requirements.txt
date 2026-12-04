@@ -4,7 +4,7 @@ ag-ui-crewai==0.3.0
 ag-ui-protocol==0.1.19
 ag-ui-a2ui-toolkit==0.0.4
 # Includes Luna capability metadata so Responses streams natively offline.
-litellm==1.106.9
+litellm==1.109.1
 fastapi==0.115.12
 python-dotenv==1.2.2
 uvicorn==0.34.3
