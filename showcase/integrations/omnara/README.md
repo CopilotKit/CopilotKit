@@ -69,9 +69,14 @@ For these D6 checks, explicitly set `OMNARA_PROFILE` in `showcase/.env`
 (`.env.local` when running Next.js directly) to
 the isolated `copilotkit-showcase-aimock-pni773` profile in the test project.
 Confirm its provider is `copilotkit-aimock` / `aimock`, with fixed
-`X-AIMock-Context: omnara` and `X-AIMock-Strict: true` headers. Do not use the
-interactive demo's default profile unless it has been independently configured
-for that strict aimock provider. A real-model profile can incur model charges.
+`X-AIMock-Context: omnara` and `X-AIMock-Strict: true` headers. Before starting a
+D6 agent run, the runtime requires an explicit server-side `OMNARA_PROFILE` and
+uses Omnara's project API to verify the selected profile's current provider
+and model. A lookup failure or a mismatch stops the run. The project API
+does not verify the provider's endpoint or headers. Use the AIMock journal to
+confirm strict fixture traffic during hosted verification.
+Keep the selected test profile fixed during a run. The adapter resolves the
+profile again at launch and accepts a profile name or ID.
 Run the checks serially: the provider cannot yet forward per-run test IDs.
 Omnara runs model calls on its hosted service: the local container's
 `OPENAI_BASE_URL`/aimock headers do not configure the remote model provider.
