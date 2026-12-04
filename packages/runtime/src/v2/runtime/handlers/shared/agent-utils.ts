@@ -66,7 +66,7 @@ export async function cloneAgentForRequest(
 ): Promise<AbstractAgent | Response> {
   const agents = await resolveAgents(runtime.agents, request);
 
-  if (!agents[agentId]) {
+  if (!Object.prototype.hasOwnProperty.call(agents, agentId)) {
     return new Response(
       JSON.stringify({
         error: "Agent not found",
