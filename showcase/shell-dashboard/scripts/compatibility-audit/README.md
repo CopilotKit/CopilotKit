@@ -66,9 +66,11 @@ manifest roster check rejects missing and stale mappings.
 The existing scorer selects the latest eligible stable release at the cutoff,
 with dated Microsoft preview policy only for approved Agent Framework
 mappings. It receives every eligible preview train without truncation.
-The Google ADK framework remains unpinned even though its adapter is pinned
-([lock issue](https://github.com/CopilotKit/CopilotKit/issues/7284)); AG2
-still has its `>=0.9.0,<1.0.0` range
+Google ADK declares an exact framework pin in `requirements.txt`, and its image
+installs a hashed `requirements.lock` generated from that file
+(`showcase/scripts/lock-python-deps.sh`). The audit still reads the
+requirements pin, which is a source fact like any other. AG2 still has its
+`>=0.9.0,<1.0.0` range
 ([lock issue](https://github.com/CopilotKit/CopilotKit/issues/7285)).
 This audit changes neither dependency.
 
