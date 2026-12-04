@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  BLOCK_END,
+  BLOCK_START,
   appendContributors,
   collectContributors,
   isBot,
@@ -89,6 +91,7 @@ describe("renderContributors", () => {
 
     expect(section).toBe(
       [
+        BLOCK_START,
         "### ⭐️ Contributors",
         "",
         "Thanks to @ada, @grace and @newcomer.",
@@ -98,6 +101,7 @@ describe("renderContributors", () => {
         "* @newcomer made their first contribution in https://github.com/CopilotKit/CopilotKit/pull/8610",
         "",
         "**Full Changelog**: https://github.com/CopilotKit/CopilotKit/compare/v1.90.2...v1.91.0",
+        BLOCK_END,
         "",
       ].join("\n"),
     );
@@ -108,7 +112,9 @@ describe("renderContributors", () => {
       [{ login: "ada", prs: [1], firstTime: false }],
       { repo },
     );
-    expect(section).toBe("### ⭐️ Contributors\n\nThanks to @ada.\n");
+    expect(section).toBe(
+      `${BLOCK_START}\n### ⭐️ Contributors\n\nThanks to @ada.\n${BLOCK_END}\n`,
+    );
   });
 
   it("still links the full changelog when there is nobody to credit", () => {
@@ -119,7 +125,7 @@ describe("renderContributors", () => {
         compare: { from: "channels/v0.12.0", to: "channels/v0.13.0" },
       }),
     ).toBe(
-      "**Full Changelog**: https://github.com/CopilotKit/CopilotKit/compare/channels/v0.12.0...channels/v0.13.0\n",
+      `${BLOCK_START}\n**Full Changelog**: https://github.com/CopilotKit/CopilotKit/compare/channels/v0.12.0...channels/v0.13.0\n${BLOCK_END}\n`,
     );
   });
 });
@@ -133,6 +139,7 @@ describe("releaseTag", () => {
 
 describe("appendContributors", () => {
   const section = [
+    BLOCK_START,
     "### ⭐️ Contributors",
     "",
     "Thanks to @ada.",
@@ -142,6 +149,7 @@ describe("appendContributors", () => {
     "* @ada made their first contribution in https://github.com/o/r/pull/1",
     "",
     "**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0",
+    BLOCK_END,
     "",
   ].join("\n");
 
@@ -156,6 +164,37 @@ describe("appendContributors", () => {
     const twice = appendContributors(once, section);
     expect(twice.match(/Contributors\n/g)).toHaveLength(2);
     expect(twice.match(/Full Changelog/g)).toHaveLength(1);
+  });
+
+  it("keeps notes that only look like the block", () => {
+    // A release item can mention a Contributors heading or the Full Changelog
+    // link. Only the marked block is ever replaced.
+    const notes = [
+      "Summary.",
+      "",
+      "### Fixed",
+      "",
+      "- Fixed parsing of `## Contributors` headings in Markdown.",
+      "- The **Full Changelog**: link no longer breaks.",
+      "",
+      "### Improved",
+      "",
+      "- Faster startup.",
+      "",
+    ].join("\n");
+    const once = appendContributors(notes, section);
+    const twice = appendContributors(once, section);
+
+    expect(twice.startsWith(notes.trimEnd())).toBe(true);
+    expect(twice).toContain("- Faster startup.");
+    expect(twice.match(/release-contributors:start/g)).toHaveLength(1);
+  });
+
+  it("replaces a block that isn't at the end of the notes", () => {
+    const withBlock = `Summary.\n\n${section}\n### Later\n\n- kept\n`;
+    const result = appendContributors(withBlock, section);
+    expect(result).toContain("### Later\n\n- kept");
+    expect(result.match(/release-contributors:start/g)).toHaveLength(1);
   });
 
   it("matches the notes' section level when they use `##`", () => {

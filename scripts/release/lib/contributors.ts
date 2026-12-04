@@ -66,6 +66,14 @@ function joinList(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
+/**
+ * Hidden markers around the generated block. They render as nothing on GitHub,
+ * and they let a re-run replace exactly the block it added, never text that
+ * merely looks like it.
+ */
+export const BLOCK_START = "<!-- release-contributors:start -->";
+export const BLOCK_END = "<!-- release-contributors:end -->";
+
 /** The git tag a lane's release is published under. */
 export function releaseTag(scope: string, version: string): string {
   return scope === "monorepo" ? `v${version}` : `${scope}/v${version}`;
@@ -112,7 +120,8 @@ export function renderContributors(
     );
   }
 
-  return blocks.length > 0 ? `${blocks.join("\n\n")}\n` : "";
+  if (blocks.length === 0) return "";
+  return `${BLOCK_START}\n${blocks.join("\n\n")}\n${BLOCK_END}\n`;
 }
 
 /**
@@ -137,10 +146,13 @@ function sectionLevel(notes: string): number {
 
 /** Append the block to the notes, replacing one a previous run added. */
 export function appendContributors(notes: string, section: string): string {
-  const withoutOld = notes.replace(
-    /\n*(?:#{2,6} (?:⭐️ )?Contributors|\*\*Full Changelog\*\*:)[\s\S]*$/,
-    "",
-  );
+  const start = notes.indexOf(BLOCK_START);
+  const end = start === -1 ? -1 : notes.indexOf(BLOCK_END, start);
+  const withoutOld =
+    start === -1 || end === -1
+      ? notes
+      : `${notes.slice(0, start).trimEnd()}\n\n${notes.slice(end + BLOCK_END.length).trimStart()}`;
+
   if (!section) return `${withoutOld.trimEnd()}\n`;
   const heading = "#".repeat(sectionLevel(withoutOld));
   return `${withoutOld.trimEnd()}\n\n${section.replace(/^#{2,6} /gm, `${heading} `)}`;

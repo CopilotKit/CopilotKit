@@ -115,8 +115,12 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
+      # Credit is optional: a slow or failing lookup must never stop the
+      # release PR. The script also keeps itself to a 3-minute budget.
       - name: Credit contributors in the release notes
         if: inputs.dry_run != true
+        timeout-minutes: 5
+        continue-on-error: true
         run: pnpm tsx scripts/release/add-contributors.ts "${{ steps.prepare.outputs.version }}" "${{ inputs.scope }}"
         env:
           GITHUB_TOKEN: ${{ github.token }}
