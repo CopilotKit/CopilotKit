@@ -3,6 +3,7 @@ import { GENERATE_SANDBOXED_UI_DESCRIPTION } from "@copilotkit/shared";
 import {
   computed,
   h,
+  onBeforeUnmount,
   onMounted,
   provide,
   ref,
@@ -10,7 +11,6 @@ import {
   triggerRef,
   watch,
 } from "vue";
-import type { Component, FunctionalComponent } from "vue";
 import { z } from "zod";
 import type { AbstractAgent } from "@ag-ui/client";
 import { ToolCallStatus } from "@copilotkit/core";
@@ -98,31 +98,6 @@ const DEFAULT_DESIGN_SKILL = `When generating UI with generateSandboxedUi, follo
 - Use CSS Grid or Flexbox for layout. Ensure the UI looks good at any width.
 - Minimal transitions (150ms) for hover/focus states only. No decorative animations.
 - Keep the UI focused and dense — avoid excessive padding. Use compact spacing (8–12px gaps, 10–14px padding in controls).`;
-
-/**
- * The MCP Apps renderer with `mcpApps.allowSameOriginFallback` and
- * `mcpApps.modelContext` applied. Built once per combination, so a new
- * `mcpApps` object with the same flags does not remount every widget.
- */
-const configuredMCPAppsRenderers = new Map<string, FunctionalComponent>();
-function mcpAppsRendererFor(
-  allowSameOriginFallback: boolean,
-  modelContext: boolean,
-): Component {
-  if (!allowSameOriginFallback && !modelContext) return MCPAppsActivityRenderer;
-  const key = `${allowSameOriginFallback}:${modelContext}`;
-  let renderer = configuredMCPAppsRenderers.get(key);
-  if (!renderer) {
-    renderer = (_, { attrs }) =>
-      h(MCPAppsActivityRenderer as Component, {
-        ...attrs,
-        allowSameOriginFallback,
-        modelContext,
-      });
-    configuredMCPAppsRenderers.set(key, renderer);
-  }
-  return renderer;
-}
 
 const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   headers: () => ({}),
@@ -462,6 +437,8 @@ const builtInFrontendTools = computed<VueFrontendTool[]>(() => {
       handler: async () => "UI generated",
       // This acknowledgement has no side effects and is safe to reconstruct.
       reconnectBehavior: "resume-pending",
+      // Renders in the chat only, so it is never offered to browser agents.
+      webmcp: false,
       followUp: true,
       render:
         OpenGenerativeUIToolRenderer as unknown as VueFrontendTool["render"],
@@ -476,10 +453,8 @@ const builtInActivityRenderers = computed<
     {
       activityType: MCPAppsActivityType,
       content: MCPAppsActivityContentSchema as unknown as z.ZodSchema<unknown>,
-      render: mcpAppsRendererFor(
-        props.mcpApps?.allowSameOriginFallback === true,
-        props.mcpApps?.modelContext === true,
-      ) as unknown as VueActivityMessageRenderer<unknown>["render"],
+      render:
+        MCPAppsActivityRenderer as unknown as VueActivityMessageRenderer<unknown>["render"],
     },
   ];
 
@@ -544,6 +519,7 @@ const createCopilotKit = () => {
     properties: resolvedProperties.value,
     agents__unsafe_dev_only: mergedAgents.value,
     tools: allTools.value,
+    defaultWebMCPTools: props.defaultWebMCPTools,
     renderToolCalls: allRenderToolCalls.value,
     renderActivityMessages: allRenderActivityMessages.value,
     renderCustomMessages: allRenderCustomMessages.value,
@@ -712,6 +688,21 @@ watch(
 );
 
 watch(
+  () => props.defaultWebMCPTools,
+  (enabled) => {
+    copilotkit.value.setDefaultWebMCPTools(enabled);
+  },
+);
+
+// Remove the WebMCP registrations when the provider unmounts, so a browser
+// agent cannot call a handler after its provider is gone. `onBeforeUnmount`,
+// not `onUnmounted`: Vue runs unmounted hooks after a replacement provider's
+// setup, which would make the replacement's same-named tools collide.
+onBeforeUnmount(() => {
+  copilotkit.value.stopWebMCP();
+});
+
+watch(
   () => props.defaultThrottleMs,
   () => {
     if (!didMountRef.value) return;
@@ -816,6 +807,7 @@ provide(CopilotKitKey, {
   a2uiCatalog,
   a2uiLoadingComponent,
   a2uiIncludeSchema,
+  mcpApps: computed(() => props.mcpApps),
 });
 provide(SandboxFunctionsKey, sandboxFunctions);
 

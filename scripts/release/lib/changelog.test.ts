@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "./config.js";
 import {
   CHANGELOG_PATHS,
+  demoteHeadings,
   extractSection,
   formatSection,
   prependSection,
@@ -13,6 +14,18 @@ import {
 const PREAMBLE = `# Changelog — monorepo lane
 
 Every \`@copilotkit/*\` package in the monorepo lane.
+`;
+
+/** Shaped like the AI notes for 1.91.0: a summary, then `##` sections. */
+const AI_NOTES = `This release adds WebMCP exposure and fixes reconnection bugs.
+
+## Features
+
+- **Expose frontend tools to WebMCP** (#8577): details.
+
+## Fixes
+
+- **Retry the socket on Node 22** (#8574): details.
 `;
 
 describe("CHANGELOG_PATHS", () => {
@@ -58,6 +71,13 @@ describe("formatSection", () => {
 
   it("does not double up when the notes already carry the heading", () => {
     const section = formatSection("1.70.0", "2026-09-02", "## v1.70.0\n\n- a");
+    expect(section.match(/^## /gm)).toHaveLength(1);
+  });
+
+  it("moves the notes' headings below the version heading", () => {
+    const section = formatSection("1.91.0", "2026-12-01", AI_NOTES);
+    expect(section).toContain("\n### Features\n");
+    expect(section).toContain("\n### Fixes\n");
     expect(section.match(/^## /gm)).toHaveLength(1);
   });
 
@@ -134,6 +154,24 @@ describe("extractSection", () => {
     expect(extractSection(changelog, "9.9.9")).toBeNull();
   });
 
+  it("reads past `##` subheadings inside a release", () => {
+    // Sections already in the lane changelogs carry `## Features` and
+    // `## Fixes`. Only the next version heading ends the release.
+    const recorded = `${PREAMBLE}
+## 1.91.0 - 2026-12-01
+
+${AI_NOTES}
+## 1.90.2 - 2026-11-23
+
+- old
+`;
+    const body = extractSection(recorded, "1.91.0");
+    expect(body).toContain("## Features");
+    expect(body).toContain("(#8577)");
+    expect(body).toContain("(#8574)");
+    expect(body).not.toContain("old");
+  });
+
   it("does not treat a heading inside a code fence as a boundary", () => {
     // A migration note with a shell snippet is normal, and `## ` inside it is
     // a comment. Reading it as a section boundary truncates the notes.
@@ -190,6 +228,24 @@ describe("upsertSection", () => {
   });
 });
 
+describe("demoteHeadings", () => {
+  it("leaves notes that already start at ### alone", () => {
+    const notes = "Summary.\n\n### Features\n\n#### Detail\n";
+    expect(demoteHeadings(notes)).toBe(notes);
+  });
+
+  it("keeps the relative depth of the headings", () => {
+    expect(demoteHeadings("## A\n\n### B\n")).toBe("### A\n\n#### B\n");
+  });
+
+  it("does not touch a heading inside a code fence", () => {
+    const notes = "## Migration\n\n```bash\n## step one\n```\n";
+    expect(demoteHeadings(notes)).toBe(
+      "### Migration\n\n```bash\n## step one\n```\n",
+    );
+  });
+});
+
 describe("removeSection", () => {
   it("is a no-op for a version that was never recorded", () => {
     const withOne = prependSection(
@@ -197,5 +253,12 @@ describe("removeSection", () => {
       formatSection("1.70.0", "2026-09-02", "- a"),
     );
     expect(removeSection(withOne, "9.9.9")).toBe(withOne);
+  });
+
+  it("removes a release's `##` subsections along with it", () => {
+    const recorded = `${PREAMBLE}\n## 1.91.0 - 2026-12-01\n\n${AI_NOTES}`;
+    const removed = removeSection(recorded, "1.91.0");
+    expect(removed).not.toContain("Features");
+    expect(removed).not.toContain("(#8574)");
   });
 });
