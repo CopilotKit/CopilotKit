@@ -215,6 +215,7 @@ export function createSseEventResponse({
 
     let eventCount = 0;
     let loggedEventCount = 0;
+    let runErrorCaptured = false;
 
     // Provider/model/LangGraph facts, scraped off raw upstream events as
     // they pass and reported once the stream finishes. This moved here from
@@ -226,6 +227,17 @@ export function createSseEventResponse({
     // fields still win, since `collectExecutionInfo` writes over this.
     const executionInfo: AgentExecutionResponseInfo = { ...executionSeed };
 
+    const captureStreamErrored = () => {
+      if (!captureTelemetry || runErrorCaptured) return;
+      runErrorCaptured = true;
+      // Analytics gets the outcome, not the message: provider and tool
+      // errors can quote prompts, arguments or URLs. Same as Intelligence.
+      telemetry.capture("oss.runtime.agent_execution_stream_errored", {
+        ...executionInfo,
+        error: "AGENT_EXECUTION_FAILED",
+      });
+    };
+
     subscription = observable.subscribe({
       next: async (event) => {
         collectExecutionInfo(event, executionInfo);
@@ -235,6 +247,7 @@ export function createSseEventResponse({
           const e = event as { threadId?: string; runId?: string };
           debugThreadId = e.threadId ?? "";
           debugRunId = e.runId ?? "";
+          runErrorCaptured = false;
         }
 
         if (event.type === "RUN_ERROR") {
@@ -253,6 +266,7 @@ export function createSseEventResponse({
             ),
             "sse.subscription",
           );
+          captureStreamErrored();
         }
 
         // Broadcast to debug listeners BEFORE the stream-closed gate below.
@@ -327,14 +341,7 @@ export function createSseEventResponse({
           return;
         }
         reportAgentError(error, "sse.subscription");
-        if (captureTelemetry) {
-          // Analytics gets the outcome, not the message: provider and tool
-          // errors can quote prompts, arguments or URLs. Same as Intelligence.
-          telemetry.capture("oss.runtime.agent_execution_stream_errored", {
-            ...executionInfo,
-            error: "AGENT_EXECUTION_FAILED",
-          });
-        }
+        captureStreamErrored();
         if (debug?.lifecycle) {
           debugLogger!.debug(
             { error: error instanceof Error ? error.message : String(error) },
