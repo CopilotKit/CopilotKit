@@ -7,6 +7,7 @@
   } from "@copilotkit/shared";
   import type { AttachmentsConfig, InputContent } from "@copilotkit/shared";
   import type { Suggestion } from "@copilotkit/core";
+  import type { AbstractAgent } from "@ag-ui/client";
   import type { UserMessage } from "@ag-ui/core";
   import { useCopilotKit } from "../../providers/useCopilotKit";
   import { setChatConfig, getChatConfig, ChatConfig } from "./chat-config-context.svelte";
@@ -67,12 +68,36 @@
       config.agentId = id;
       config.threadId = tid;
     }
-    agentHandle = createAgent({ agentId: id, threadId: tid, throttleMs });
+    // Bind to the shared agent, as React's CopilotChat does, so every
+    // createAgent({ agentId }) in the app sees this chat's conversation.
+    // The chat's thread is written onto that agent below.
+    agentHandle = createAgent({ agentId: id, throttleMs });
     suggestionsHandle = createSuggestions({ agentId: id });
   });
 
   let { copilotkit } = useCopilotKit();
   let agent = $derived(agentHandle?.agent ?? null);
+
+  // Keep the shared agent on this chat's thread. When the thread changes on
+  // the same agent, detach the old thread's run and clear what it left behind,
+  // so the new thread does not show the previous conversation.
+  let boundThread: { agent: AbstractAgent; threadId: string } | null = null;
+  $effect.pre(() => {
+    const activeAgent = agent;
+    const threadId = resolvedThreadId;
+    if (!activeAgent) return;
+    const previous = boundThread;
+    boundThread = { agent: activeAgent, threadId };
+    if (activeAgent.threadId === threadId) return;
+    activeAgent.threadId = threadId;
+    if (previous?.agent === activeAgent && previous.threadId !== threadId) {
+      void activeAgent.detachActiveRun().catch((error: unknown) => {
+        console.error("CopilotChat: detachActiveRun failed", error);
+      });
+      activeAgent.setMessages([]);
+      activeAgent.setState({});
+    }
+  });
   let messages = $derived(agentHandle?.messages ?? []);
   let isRunning = $derived(agentHandle?.isRunning ?? false);
   let suggestions = $derived(suggestionsHandle?.suggestions ?? []);
