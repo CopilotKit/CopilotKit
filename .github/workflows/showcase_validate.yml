@@ -711,6 +711,28 @@ jobs:
           cache: "pip"
           cache-dependency-path: |
             showcase/integrations/*/requirements.txt
+            showcase/integrations/*/requirements.lock
+
+      # A committed `requirements.lock` must match its `requirements.txt`, so
+      # dependency changes land as reviewed lock diffs. The uv version is
+      # pinned because the lock's formatting is uv's; bump it together with
+      # a regenerated lock.
+      - name: Install uv
+        if: ${{ matrix.python-version == '3.12' }}
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.1"
+          enable-cache: false
+
+      - name: Check Python locks match requirements
+        if: ${{ matrix.python-version == '3.12' }}
+        run: |
+          set -euo pipefail
+          for lock in showcase/integrations/*/requirements.lock; do
+            [ -e "$lock" ] || continue
+            slug=$(basename "$(dirname "$lock")")
+            showcase/scripts/lock-python-deps.sh --check "$slug"
+          done
 
       # Node is required so the langgraph-typescript behavioral proof
       # (test_real_package_writes_are_suppressed_behavioral +
@@ -787,8 +809,16 @@ jobs:
             echo "--- pytest: $pkg ---"
             venv="${RUNNER_TEMP}/showcase-venv-${pkg}"
             pkg_python="${venv}/bin/python"
+            # A package with a hashed `requirements.lock` (see
+            # showcase/scripts/lock-python-deps.sh) installs exactly that lock,
+            # like its Dockerfile. Hash mode needs every requirement in the
+            # pip call hashed, so the test deps go in first and the lock
+            # second; where they share a package, the lock's version wins.
             requirements=()
-            if [ -f "${pkg_dir}requirements.txt" ]; then
+            lock=""
+            if [ -f "${pkg_dir}requirements.lock" ]; then
+              lock="${pkg_dir}requirements.lock"
+            elif [ -f "${pkg_dir}requirements.txt" ]; then
               echo "Installing ${pkg_dir}requirements.txt"
               requirements=(-r "${pkg_dir}requirements.txt")
             fi
@@ -801,6 +831,15 @@ jobs:
               echo "::error::pip install failed for $pkg"
               failed=1
               continue
+            fi
+            if [ -n "$lock" ]; then
+              echo "Installing $lock"
+              if ! "$pkg_python" -m pip install --quiet --require-hashes --no-deps -r "$lock" \
+                || ! "$pkg_python" -m pip check; then
+                echo "::error::installing $lock failed for $pkg"
+                failed=1
+                continue
+              fi
             fi
             # langgraph-typescript's persistence-disable fix has a REAL-PACKAGE
             # behavioral proof that drives @langchain/langgraph-api's actual
