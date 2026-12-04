@@ -14,3 +14,7 @@ pydantic>=2.0.0
 # pypdf — flatten PDF attachments to text for the multimodal demo
 # (gpt-6-luna accepts images natively but cannot read PDFs).
 pypdf>=4.0.0,<7.0.0
+# opentelemetry-api 1.46.0 changed _logs.get_logger(), which breaks the
+# telemetry in fastapi >=0.163 and agent-framework. Remove the cap once
+# upstream supports 1.46.
+opentelemetry-api<1.46
