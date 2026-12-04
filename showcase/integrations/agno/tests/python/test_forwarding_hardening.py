@@ -14,14 +14,10 @@ Covers the hardening added in the floor-backlog PR-C pass:
 
 import asyncio
 import logging
-import sys
-from pathlib import Path
 
 import httpx
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from agents import _header_forwarding as hf  # noqa: E402
+from agents import _header_forwarding as hf
 
 
 # ---------------------------------------------------------------------------
