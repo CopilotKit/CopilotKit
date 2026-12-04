@@ -41,7 +41,10 @@ WORKDIR /app
 COPY agent/pyproject.toml agent/uv.lock ./agent/
 COPY agent/main.py ./agent/
 COPY agent/src/ ./agent/src/
-RUN cd agent && uv pip install --system -e .
+# opentelemetry-api <1.46.0: fastapi 0.165.x's built-in telemetry calls
+# _logs.get_logger() positionally, which 1.46.0 (2026-12-04) rejects, so every
+# request 500s. fastapi itself requires >=1.44.0.
+RUN cd agent && uv pip install --system -e . "opentelemetry-api>=1.44.0,<1.46.0"
 
 # Copy Next.js build output and production node_modules
 COPY --from=frontend /app/.next ./.next
