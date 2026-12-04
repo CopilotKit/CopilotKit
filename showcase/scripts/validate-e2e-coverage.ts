@@ -5,9 +5,6 @@ import { fileURLToPath } from "node:url";
 import { Logger, loadFixtureFile, validateFixtures } from "@copilotkit/aimock";
 import { parseManifest } from "./lib/manifest.js";
 import type { Manifest } from "./lib/manifest.js";
-import { REGISTRY_TO_D5 } from "../harness/src/probes/helpers/d5-feature-mapping.js";
-import { D5_REGISTRY } from "../harness/src/probes/helpers/d5-registry.js";
-import { defaultScriptLoader } from "../harness/src/probes/drivers/d6-all-pills.js";
 
 export interface CoverageResult {
   errors: string[];
@@ -27,8 +24,50 @@ function isDirectory(file: string): boolean {
   }
 }
 
-function sharedCoverage(manifest: Manifest, root: string): string[] {
+async function loadSharedScripts() {
+  const [{ defaultScriptLoader }, { REGISTRY_TO_D5 }, { D5_REGISTRY }] =
+    await Promise.all([
+      import("../harness/src/probes/drivers/d6-all-pills.js"),
+      import("../harness/src/probes/helpers/d5-feature-mapping.js"),
+      import("../harness/src/probes/helpers/d5-registry.js"),
+    ]);
+  const loadErrors: string[] = [];
+  const scriptImportErrors: string[] = [];
+  const logFailure = (msg: string, meta?: Record<string, unknown>) => {
+    const detail = `${msg} ${JSON.stringify(meta ?? {})}`;
+    if (msg === "probe.e2e-full.script-import-failed")
+      scriptImportErrors.push(detail);
+    else loadErrors.push(detail);
+  };
+  try {
+    await defaultScriptLoader({
+      now: () => new Date(),
+      env: {},
+      logger: {
+        info() {},
+        debug() {},
+        warn: logFailure,
+        error: logFailure,
+      },
+    });
+  } catch (error) {
+    loadErrors.push(message(error));
+  }
+  if (loadErrors.length) throw new Error(loadErrors.join("; "));
+  return { REGISTRY_TO_D5, D5_REGISTRY, scriptImportErrors };
+}
+
+function sharedCoverage(
+  manifest: Manifest,
+  root: string,
+  {
+    REGISTRY_TO_D5,
+    D5_REGISTRY,
+    scriptImportErrors,
+  }: Awaited<ReturnType<typeof loadSharedScripts>>,
+): string[] {
   const errors: string[] = [];
+  let missingRegistration = false;
   const slug = manifest.slug;
   if (!manifest.demos.length)
     return [`${slug}: shared-d6 requires declared demos`];
@@ -42,9 +81,13 @@ function sharedCoverage(manifest: Manifest, root: string): string[] {
     }
     for (const feature of types) {
       let label = `${slug}/${demo.id} (${feature})`;
+      const script = D5_REGISTRY.get(feature);
+      if (!script) {
+        missingRegistration = true;
+        errors.push(`${label}: no registered shared script`);
+        continue;
+      }
       try {
-        const script = D5_REGISTRY.get(feature);
-        if (!script) throw new Error("no registered shared script");
         const file = script.fixtureFile;
         if (
           typeof file !== "string" ||
@@ -76,6 +119,11 @@ function sharedCoverage(manifest: Manifest, root: string): string[] {
       }
     }
   }
+  // A failed import supplies no registration to match against a demo.
+  if (missingRegistration && scriptImportErrors.length)
+    errors.push(
+      `${slug}: shared script import failures: ${scriptImportErrors.join("; ")}`,
+    );
   return errors;
 }
 
@@ -125,8 +173,7 @@ export async function validateE2eCoverage({
     return result();
   }
   let found = 0;
-  let loaded = false;
-  const loadErrors: string[] = [];
+  let sharedScripts: ReturnType<typeof loadSharedScripts> | undefined;
   for (const slug of entries) {
     const dir = path.join(integrationsDir, slug);
     try {
@@ -144,32 +191,16 @@ export async function validateE2eCoverage({
         continue;
       }
       if (parsed.manifest.test_coverage === "shared-d6") {
-        if (!loaded) {
-          loaded = true;
-          const logError = (msg: string, meta?: Record<string, unknown>) =>
-            loadErrors.push(`${msg} ${JSON.stringify(meta ?? {})}`);
-          try {
-            await defaultScriptLoader({
-              now: () => new Date(),
-              env: {},
-              logger: {
-                info() {},
-                debug() {},
-                warn: logError,
-                error: logError,
-              },
-            });
-          } catch (error) {
-            loadErrors.push(message(error));
-          }
-        }
-        if (loadErrors.length) {
+        let shared;
+        try {
+          shared = await (sharedScripts ??= loadSharedScripts());
+        } catch (error) {
           errors.push(
-            `${slug}: shared script loading failed: ${loadErrors.join("; ")}`,
+            `${slug}: shared script loading failed: ${message(error)}`,
           );
           continue;
         }
-        const sharedErrors = sharedCoverage(parsed.manifest, root);
+        const sharedErrors = sharedCoverage(parsed.manifest, root, shared);
         errors.push(...sharedErrors);
         if (!sharedErrors.length)
           messages.push(
