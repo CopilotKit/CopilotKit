@@ -14,13 +14,19 @@ RUN npm run typecheck:json-render
 # pre-built for ``-slim``) and produces a self-contained ``/opt/venv`` that
 # the runner COPYs in as a single opaque tree. The runner never runs
 # ``pip install`` itself, so no compiler toolchain bloats the final image.
+#
+# Installs exactly the hashed lock (regenerate it with
+# showcase/scripts/lock-python-deps.sh google-adk): `--require-hashes` rejects
+# anything unpinned or altered, `--no-deps` stops pip resolving beyond the lock,
+# and `pip check` fails the build if the lock is missing a dependency. pip
+# itself stays at the base image's version so the installer is pinned too.
 FROM python:3.12.13 AS agent-builder
 WORKDIR /agent
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
-COPY requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir --upgrade pip \
- && pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock ./requirements.lock
+RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock \
+ && pip check
 
 # Stage 3: Production image with Node.js + Python (runtime only — no pip,
 # no build tools). Node.js is installed via NodeSource because the package
