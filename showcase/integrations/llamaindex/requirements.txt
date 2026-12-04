@@ -3,5 +3,5 @@ llama-index-llms-openai==0.7.10
 llama-index-protocols-ag-ui==0.4.1
 jsonpatch==1.33
 uvicorn==0.34.0
-fastapi==0.115.12
+fastapi==0.163.2
 python-dotenv==1.0.1

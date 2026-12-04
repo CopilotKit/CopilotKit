@@ -1,4 +1,4 @@
-agno==2.6.19
+agno==2.8.5
 sqlalchemy[asyncio]>=2.0.0
 openai>=1.88.0
 fastapi>=0.115.13
