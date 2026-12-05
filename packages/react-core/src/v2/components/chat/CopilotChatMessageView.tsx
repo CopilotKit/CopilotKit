@@ -14,9 +14,17 @@ import {
   observeElementRect,
   useVirtualizer,
 } from "@tanstack/react-virtual";
-import type { Range, VirtualItem, Virtualizer } from "@tanstack/react-virtual";
+import type {
+  Range,
+  ReactVirtualizer,
+  VirtualItem,
+  Virtualizer,
+} from "@tanstack/react-virtual";
 import { ScrollElementContext } from "./scroll-element-context";
-import { ScrollPinnedContext } from "./scroll-pinned-context";
+import {
+  ScrollPinnedContext,
+  ScrollPinnedReaderContext,
+} from "./scroll-pinned-context";
 import type { WithSlots } from "../../lib/slots";
 import { renderSlot, isReactComponentType } from "../../lib/slots";
 import CopilotChatAssistantMessage from "./CopilotChatAssistantMessage";
@@ -609,6 +617,54 @@ const SCROLL_SETTLE_MS = 250;
  */
 const SETTLE_STEP_PX = 4;
 
+/**
+ * A virtual row. Positioned by the virtualizer, which writes its `transform`
+ * itself (`directDomUpdates`), so the row's style never carries a position.
+ */
+const VIRTUAL_ROW_STYLE: React.CSSProperties = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  width: "100%",
+};
+
+/**
+ * What the list keeps in view while its layout changes. `ready` once the
+ * change it was taken for has been applied: from then on, the next frame
+ * releases it.
+ */
+type ScrollAnchor =
+  | {
+      /**
+       * The row the reader is on, `offset` px above the view's top. `width`
+       * for a width change; otherwise a row changed height (a content anchor),
+       * taken at `scrollTop`.
+       */
+      bottom?: false;
+      index: number;
+      offset: number;
+      width?: boolean;
+      scrollTop?: number;
+      ready: boolean;
+    }
+  | {
+      /** The bottom, for a width change while the view follows it. */
+      bottom: true;
+      width: true;
+      ready: boolean;
+    };
+
+/**
+ * The rows' current positions. `getMeasurements` is private on the type, but
+ * `measurementsCache` can still lag a resize the virtualizer has not applied
+ * yet, and `getOffsetForIndex` clamps to the scroll range, which near the end
+ * is not yet the new one.
+ */
+const measurementsOf = (instance: Virtualizer<HTMLElement, Element>) =>
+  (
+    instance as unknown as { getMeasurements: () => VirtualItem[] }
+  ).getMeasurements();
+
 export function CopilotChatMessageView({
   messages = [],
   assistantMessage,
@@ -1165,11 +1221,7 @@ export function CopilotChatMessageView({
   const rowKeysRef = React.useRef(rowKeys);
   rowKeysRef.current = rowKeys;
 
-  const resizeAnchorRef = React.useRef<{
-    index: number;
-    offset: number;
-    ready: boolean;
-  } | null>(null);
+  const resizeAnchorRef = React.useRef<ScrollAnchor | null>(null);
   const restoringVisibilityRef = React.useRef(false);
 
   // A correction is not written to `scrollTop` while the reader is scrolling:
@@ -1186,17 +1238,27 @@ export function CopilotChatMessageView({
   const heldOffsetRef = React.useRef(0);
   const spacerRef = React.useRef<HTMLDivElement | null>(null);
   const shiftedRowsRef = React.useRef<HTMLDivElement | null>(null);
-  // Whether the row measured last started above the viewport as drawn.
+  // The rows' wrapper is also the virtualizer's container: with
+  // `directDomUpdates` it places the rows itself, in the same callback that
+  // measured them.
+  const attachShiftedRows = React.useCallback((node: HTMLDivElement | null) => {
+    shiftedRowsRef.current = node;
+    virtualizerRef.current?.containerRef(node);
+  }, []);
+  // Whether the row measured last started above the viewport as drawn, and
+  // whether it lay entirely above it.
   const lastMeasuredRef = React.useRef<{
     index: number;
     above: boolean;
+    entirelyAbove: boolean;
   } | null>(null);
   const userScrollingRef = React.useRef(false);
   // The element offset the virtualizer last wrote, so its read-back is not
   // taken for the reader scrolling.
   const ownScrollWriteRef = React.useRef<number | null>(null);
-  // The total size the rows were last rendered with: rows measured since then
-  // have not moved yet, and the spacer must not change size ahead of them.
+  // The total size the rows are placed with. The virtualizer moves the rows
+  // as soon as a size changes (`directDomUpdates`), and the spacer follows in
+  // the same callback (`onChange` below), so neither waits for a render.
   const renderedTotalRef = useRef(0);
 
   // Draw the rows shifted by the held offset. Applied after every render as
@@ -1223,6 +1285,12 @@ export function CopilotChatMessageView({
     return true;
   }, []);
 
+  // A scroll position the list wrote itself, told to use-stick-to-bottom so
+  // it is not taken for the user scrolling away from the bottom.
+  const markOwnScroll = React.useCallback((element: HTMLElement | null) => {
+    if (element) scrollReaderRef.current?.markOwnScroll(element.scrollTop);
+  }, []);
+
   // Move `amount` of the held correction into `scrollTop`: the rows are drawn
   // that much less shifted and the scroll position moves with them, so
   // nothing on screen moves.
@@ -1237,8 +1305,17 @@ export function CopilotChatMessageView({
       const target = Math.max(0, scrollTop + amount);
       ownScrollWriteRef.current = target;
       element.scrollTop = target;
+      markOwnScroll(element);
+      // The browser keeps the position within the scroll range, so the write
+      // can move less than asked (near either end). Keep holding what it did
+      // not move, or the rows jump by the difference.
+      const moved = element.scrollTop - scrollTop;
+      if (moved !== amount) {
+        heldOffsetRef.current += amount - moved;
+        applyHeldOffset();
+      }
     },
-    [applyHeldOffset],
+    [applyHeldOffset, markOwnScroll],
   );
 
   // The measurements describe one thread, so drop them when the thread
@@ -1299,7 +1376,87 @@ export function CopilotChatMessageView({
   );
 
   const isPinnedToBottomRef = React.useRef(isPinnedToBottom);
+  // The pin as it is now (see ScrollPinnedReaderContext), falling back to the
+  // value of the last render where no pin-to-bottom view provides it.
+  const scrollReader = useContext(ScrollPinnedReaderContext);
+  const scrollReaderRef = React.useRef(scrollReader);
+  scrollReaderRef.current = scrollReader;
+  const isPinnedNow = React.useCallback(
+    () =>
+      scrollReaderRef.current
+        ? scrollReaderRef.current.isPinned()
+        : isPinnedToBottomRef.current,
+    [],
+  );
   const measuredWidthRef = React.useRef<number | null>(null);
+
+  // The row the reader is on, as CSS scroll anchoring picks its anchor node:
+  // chosen from the painted rows and kept, by row key, across layout changes
+  // for as long as the view does not scroll (`at`: the list offset it was
+  // taken at). Chosen again at every change, it moved to a shorter row above
+  // as soon as that row came fully into view, and the row being read then
+  // moved by that row's change in height.
+  const readingAnchorRef = React.useRef<{
+    key: string;
+    offset: number;
+    at: number;
+  } | null>(null);
+
+  // The first row fully in view, as painted: the one a reader is on, and the
+  // one the virtualizer's own compensation keeps still. Read from the
+  // virtualizer's positions when no row is painted in view.
+  const paintedAnchor = React.useCallback(
+    (
+      instance: Virtualizer<HTMLElement, Element>,
+    ): { index: number; offset: number } | null => {
+      const element = instance.scrollElement;
+      if (!element) return null;
+      const listOffset = element.scrollTop + heldOffsetRef.current;
+      const kept = readingAnchorRef.current;
+      if (kept && Math.abs(kept.at - listOffset) < 0.5) {
+        const index = rowKeysRef.current.indexOf(kept.key);
+        if (index !== -1 && instance.elementsCache.get(kept.key)?.isConnected)
+          return { index, offset: kept.offset };
+      }
+      const viewTop = element.getBoundingClientRect().top;
+      let painted: { top: number; index: number } | undefined;
+      for (const row of instance.elementsCache.values()) {
+        if (!row.isConnected) continue;
+        const box = row.getBoundingClientRect();
+        const index = Number((row as HTMLElement).dataset.index);
+        if (
+          box.height === 0 ||
+          box.top < viewTop - 0.5 ||
+          !Number.isInteger(index)
+        )
+          continue;
+        if (!painted || box.top < painted.top)
+          painted = { top: box.top, index };
+      }
+      if (painted) {
+        const key = rowKeysRef.current[painted.index];
+        if (key !== undefined)
+          readingAnchorRef.current = {
+            key,
+            offset: viewTop - painted.top,
+            at: listOffset,
+          };
+        return { index: painted.index, offset: viewTop - painted.top };
+      }
+      const crossing = instance.getVirtualItemForOffset(listOffset);
+      const anchor =
+        crossing && crossing.start < listOffset
+          ? (measurementsOf(instance)[crossing.index + 1] ?? crossing)
+          : crossing;
+      return anchor
+        ? { index: anchor.index, offset: listOffset - anchor.start }
+        : null;
+    },
+    [],
+  );
+
+  // The view's width is about to change: keep what the reader sees in view.
+  // The bottom while the view follows it, else the reading row.
   const captureResizeAnchor = React.useCallback(
     (instance: Virtualizer<HTMLElement, Element>) => {
       const width = instance.scrollElement?.clientWidth;
@@ -1307,13 +1464,12 @@ export function CopilotChatMessageView({
         !width ||
         instance.scrollElement?.clientHeight === 0 ||
         restoringVisibilityRef.current ||
-        isPinnedToBottomRef.current ||
         instance.options.count === 0 ||
         measuredWidthRef.current === null ||
         width === measuredWidthRef.current
       )
         return;
-      if (resizeAnchorRef.current) {
+      if (resizeAnchorRef.current?.width) {
         // A second resize can arrive before the previous anchor is released.
         // Keep its reading position, but let the old release callback expire.
         if (resizeAnchorRef.current.ready) {
@@ -1324,18 +1480,50 @@ export function CopilotChatMessageView({
         }
         return;
       }
-      const offset =
-        (instance.scrollElement?.scrollTop ?? 0) + heldOffsetRef.current;
-      const anchor = instance.getVirtualItemForOffset(offset);
+      if (isPinnedNow()) {
+        resizeAnchorRef.current = { bottom: true, width: true, ready: false };
+        return;
+      }
+      const anchor = paintedAnchor(instance);
+      if (anchor) {
+        resizeAnchorRef.current = { ...anchor, width: true, ready: false };
+      }
+    },
+    [isPinnedNow, paintedAnchor],
+  );
+
+  // A row is about to take a height other than the one it is placed with:
+  // keep what is in view still, as CSS scroll anchoring does. Not while the
+  // reader scrolls (the held offset covers that), while a width anchor is in
+  // place, or while the view follows the bottom (the bottom is the anchor
+  // there, kept by use-stick-to-bottom).
+  const captureContentAnchor = React.useCallback(
+    (
+      instance: Virtualizer<HTMLElement, Element>,
+      index: number,
+      height: number,
+    ) => {
+      if (
+        resizeAnchorRef.current ||
+        userScrollingRef.current ||
+        restoringVisibilityRef.current ||
+        isPinnedNow() ||
+        !instance.scrollElement?.clientHeight
+      )
+        return;
+      const placedSize = instance.measurementsCache[index]?.size;
+      if (placedSize === undefined || Math.abs(placedSize - height) < 0.5)
+        return;
+      const anchor = paintedAnchor(instance);
       if (anchor) {
         resizeAnchorRef.current = {
-          index: anchor.index,
-          offset: offset - anchor.start,
-          ready: false,
+          ...anchor,
+          ready: true,
+          scrollTop: instance.scrollElement.scrollTop,
         };
       }
     },
-    [],
+    [isPinnedNow, paintedAnchor],
   );
   const measureRowElement = React.useCallback(
     (
@@ -1351,6 +1539,8 @@ export function CopilotChatMessageView({
       // `data-index` is set on every virtual row below, and is what the
       // virtualizer itself uses to identify a measured element.
       const index = Number((el as HTMLElement | null)?.dataset?.index);
+      if (Number.isInteger(index) && el?.isConnected && height > 0)
+        captureContentAnchor(instance, index, height);
       const key = Number.isInteger(index)
         ? rowKeysRef.current[index]
         : undefined;
@@ -1362,11 +1552,20 @@ export function CopilotChatMessageView({
         typeof rect?.top === "number"
           ? instance.scrollElement?.getBoundingClientRect().top
           : undefined;
+      // Only once the virtualizer has placed the row (its transform). A row
+      // measured as it mounts is not placed yet: it sits at the top of the
+      // list, and would read as above the viewport whatever its position.
+      const placed = !!(el as HTMLElement | null)?.style?.transform;
       lastMeasuredRef.current =
+        placed &&
         Number.isInteger(index) &&
         typeof rect?.top === "number" &&
         typeof viewportTop === "number"
-          ? { index, above: rect.top < viewportTop }
+          ? {
+              index,
+              above: rect.top < viewportTop,
+              entirelyAbove: rect.bottom <= viewportTop,
+            }
           : null;
       // Every row measures 0 while the chat is hidden (a display:none tab) or
       // the row is detached; those keep their last visible measurement. In a
@@ -1386,7 +1585,7 @@ export function CopilotChatMessageView({
             ? undefined
             : measuredRef.current.sizes.get(key)) ?? 100);
     },
-    [captureResizeAnchor],
+    [captureResizeAnchor, captureContentAnchor],
   );
 
   const shouldAdjustScrollOnResize = React.useCallback(
@@ -1400,27 +1599,38 @@ export function CopilotChatMessageView({
       // While the pin is following the bottom it owns the scroll position;
       // compensating as well is what makes the two fight (see below).
       if (
-        isPinnedToBottomRef.current ||
+        isPinnedNow() ||
         resizeAnchorRef.current ||
         restoringVisibilityRef.current
       )
         return false;
       // Otherwise keep the rule this property replaces rather than
-      // compensating for every resize: only a row starting above the current
-      // scroll offset can shift what the reader is looking at when it
-      // changes size. Moving the scroll position for a row *below* the
-      // viewport — an overscanned row settling, say — is the same unwanted
-      // motion, just in the other direction. `scrollAdjustments` is not on
-      // the public type but is part of that rule; leaving it out would drop
-      // the corrections already applied.
+      // compensating for every resize: only a row above the current scroll
+      // offset can shift what the reader is looking at when it changes size.
+      // Moving the scroll position for a row *below* the viewport — an
+      // overscanned row settling, say — is the same unwanted motion, just in
+      // the other direction. As the virtualizer decides it: a row measured for
+      // the first time counts when it starts above the viewport, a row
+      // measured again only when it lies entirely above it. A row crossing the
+      // top of the viewport that grows at its bottom (tool calls arriving in
+      // an open group) moves nothing in view, and compensating for it shifted
+      // everything. `scrollAdjustments` is not on the public type but is part
+      // of that rule; leaving it out would drop the corrections already
+      // applied.
       const scrollAdjustments =
         (instance as unknown as { scrollAdjustments?: number })
           .scrollAdjustments ?? 0;
-      const above =
-        measured?.index === item.index
-          ? measured.above
-          : item.start < (instance.scrollOffset ?? 0) + scrollAdjustments;
-      if (!above) return false;
+      const listTop = (instance.scrollOffset ?? 0) + scrollAdjustments;
+      const firstMeasure = !instance.itemSizeCache.has(item.key);
+      const drawn = measured?.index === item.index ? measured : null;
+      const compensate = firstMeasure
+        ? drawn
+          ? drawn.above
+          : item.start < listTop
+        : drawn
+          ? drawn.entirelyAbove
+          : item.end <= listTop;
+      if (!compensate) return false;
       // Also hold while an earlier correction is still settling: a write then
       // goes to list offset minus the held offset, which can lie past the
       // element's scroll range until the rows render, and is cut short.
@@ -1436,7 +1646,7 @@ export function CopilotChatMessageView({
       }
       return true;
     },
-    [keepListTopInView],
+    [keepListTopInView, isPinnedNow],
   );
 
   const observeListOffset = React.useCallback(
@@ -1462,8 +1672,11 @@ export function CopilotChatMessageView({
       const elementOffset = offset - heldOffsetRef.current;
       ownScrollWriteRef.current = elementOffset + (options.adjustments ?? 0);
       elementScroll(elementOffset, options, instance);
+      // A smooth scroll lands over several frames; only a write that lands
+      // now has a position to mark.
+      if (options.behavior !== "smooth") markOwnScroll(instance.scrollElement);
     },
-    [],
+    [markOwnScroll],
   );
 
   const observeScrollRect = React.useCallback(
@@ -1471,76 +1684,136 @@ export function CopilotChatMessageView({
       instance: Virtualizer<HTMLElement, Element>,
       notify: (rect: { width: number; height: number }) => void,
     ) => {
-      let frame: number | undefined;
-      let pendingRect: { width: number; height: number } | undefined;
+      // Every mounted row, measured now. Not `instance.measureElement`: it
+      // skips while the list scrolls, and a resize scrolls (anchor writes,
+      // clamping). Reading a row's box forces its re-wrapped layout, so the
+      // anchor is restored against final heights in the frame of the change;
+      // the rows' own observers can report a frame later.
+      const remeasureMounted = () =>
+        instance.elementsCache.forEach((element) => {
+          if (!element.isConnected) return;
+          const index = instance.indexFromElement(element);
+          if (index >= 0 && index < instance.options.count)
+            instance.resizeItem(
+              index,
+              measureRowElement(element, undefined, instance),
+            );
+        });
+      // The view was hidden (0 px high). Rows measured meanwhile kept their
+      // stored size, and an observer reports a row only when its size changes,
+      // so nothing would measure them again once the view shows.
+      let wasHidden = false;
       const disconnect = observeElementRect(instance, (rect) => {
         if (instance.scrollElement?.clientHeight === 0) {
+          wasHidden = true;
           restoringVisibilityRef.current = true;
           resizeAnchorRef.current = null;
-          if (frame !== undefined) cancelAnimationFrame(frame);
-          frame = undefined;
-          pendingRect = undefined;
           notify(rect);
           return;
+        }
+        if (wasHidden) {
+          wasHidden = false;
+          remeasureMounted();
         }
         const width = instance.scrollElement?.clientWidth ?? rect.width;
         const previousWidth = measuredWidthRef.current;
         if (width > 0 && width !== previousWidth) {
           captureResizeAnchor(instance);
-          if (previousWidth !== null) {
-            pendingRect = rect;
-            if (frame === undefined) {
-              // Resizing the spacer inside ResizeObserver can feed back into
-              // the bottom pin's observer. Commit the new layout next frame.
-              frame = requestAnimationFrame(() => {
-                frame = undefined;
-                const nextRect = pendingRect!;
-                pendingRect = undefined;
-                if (!instance.scrollElement?.clientHeight) return;
-                measuredWidthRef.current =
-                  instance.scrollElement?.clientWidth ?? nextRect.width;
-                if (resizeAnchorRef.current)
-                  resizeAnchorRef.current.ready = true;
-                // Flush pending row updates before invalidating the cached prefix.
-                instance.getTotalSize();
-                measuredRef.current = {
-                  total: 0,
-                  sizes: new Map(),
-                  estimates: new Map(),
-                };
-                // Seed the new estimate before rebuilding offscreen offsets.
-                instance.elementsCache.forEach((element) => {
-                  measureRowElement(element, undefined, instance);
-                });
-                instance.measure();
-                instance.getTotalSize();
-                // Already-resized rows may not emit another notification.
-                instance.elementsCache.forEach((element) => {
-                  instance.measureElement(element);
-                });
-                notify(nextRect);
-              });
-            }
-            return;
-          }
           measuredWidthRef.current = width;
+          // Applied in this callback, before the frame is painted: the rows in
+          // view at the new width with their new positions, and the reading
+          // position (or the bottom) restored from `onChange`. Rows that are
+          // not mounted keep the size they were measured at, as the
+          // virtualizer keeps any measurement, and are measured again when
+          // they mount (with the usual compensation above the view).
+          if (previousWidth !== null) {
+            if (resizeAnchorRef.current) resizeAnchorRef.current.ready = true;
+            remeasureMounted();
+          }
         }
-        if (pendingRect) {
-          pendingRect = rect;
-        } else {
-          notify(rect);
-        }
+        notify(rect);
       });
       return () => {
         disconnect?.();
-        if (frame !== undefined) {
-          cancelAnimationFrame(frame);
-        }
         resizeAnchorRef.current = null;
       };
     },
     [captureResizeAnchor, measureRowElement],
   );
+
+  const virtualizerRef = useRef<ReactVirtualizer<HTMLElement, Element> | null>(
+    null,
+  );
+
+  // Keep the anchor (see resizeAnchorRef) in view, every time the virtualizer
+  // changes until the layout settles. Rows are placed without a render
+  // (`directDomUpdates`), so this runs from `onChange` as well as after each
+  // render. It writes the scroll position itself and keeps the virtualizer's
+  // offset in step, so a row adjusted in the same frame starts from where the
+  // view really is. The target is exact, so a change the browser has already
+  // absorbed (clamping at the end) is not corrected twice.
+  const anchorReleaseFrameRef = useRef<number | undefined>(undefined);
+  const restoreResizeAnchor = React.useCallback(() => {
+    const anchor = resizeAnchorRef.current;
+    const instance = virtualizerRef.current;
+    if (!anchor || !instance || restoringVisibilityRef.current) return;
+    const element = instance.scrollElement;
+    // A content anchor's view moved, and not by the list's own write: the
+    // reader scrolled (a trackpad's momentum sends no input events of its
+    // own), and where they scrolled to wins.
+    if (
+      element &&
+      !anchor.bottom &&
+      anchor.scrollTop !== undefined &&
+      Math.abs(element.scrollTop - anchor.scrollTop) > 0.5 &&
+      Math.abs(element.scrollTop - (ownScrollWriteRef.current ?? NaN)) > 0.5
+    ) {
+      resizeAnchorRef.current = null;
+      return;
+    }
+    // The virtualizer keeps targets within the element's scroll range, which
+    // a held correction makes differ from the list's: release it first.
+    if (element) releaseHeldOffset(element, heldOffsetRef.current);
+    if (element && anchor.bottom) {
+      // Where use-stick-to-bottom pins. One pixel further, its overscroll
+      // guard pulls the view back.
+      const bottom = element.scrollHeight - 1 - element.clientHeight;
+      if (isPinnedNow() && element.scrollTop < bottom - 0.5) {
+        ownScrollWriteRef.current = bottom;
+        element.scrollTop = bottom;
+        markOwnScroll(element);
+        instance.scrollOffset = element.scrollTop + heldOffsetRef.current;
+      }
+    } else if (element && !anchor.bottom) {
+      // From the measurements: `getOffsetForIndex` clamps to the scroll
+      // range, which is not yet the new one near the end.
+      const start = measurementsOf(instance)[anchor.index]?.start;
+      const target = start === undefined ? undefined : start + anchor.offset;
+      if (
+        target !== undefined &&
+        Math.abs(element.scrollTop + heldOffsetRef.current - target) > 0.5
+      ) {
+        const elementOffset = Math.max(0, target - heldOffsetRef.current);
+        ownScrollWriteRef.current = elementOffset;
+        element.scrollTop = elementOffset;
+        markOwnScroll(element);
+        instance.scrollOffset = element.scrollTop + heldOffsetRef.current;
+        // The restore is the anchoring itself: the kept reading row stays.
+        if (readingAnchorRef.current)
+          readingAnchorRef.current.at = instance.scrollOffset;
+      }
+      if (anchor.scrollTop !== undefined) anchor.scrollTop = element.scrollTop;
+    }
+    if (!anchor.ready) return;
+    // Keep the anchor through the row measurements this change causes. Each
+    // one cancels and reschedules the release until the layout settles.
+    if (anchorReleaseFrameRef.current !== undefined)
+      cancelAnimationFrame(anchorReleaseFrameRef.current);
+    anchorReleaseFrameRef.current = requestAnimationFrame(() => {
+      anchorReleaseFrameRef.current = undefined;
+      if (resizeAnchorRef.current === anchor) resizeAnchorRef.current = null;
+    });
+  }, [releaseHeldOffset, isPinnedNow, markOwnScroll]);
 
   // Rows beyond the viewport are rendered by height, not only by count. A row
   // is measured when it mounts, and the virtualizer corrects the scroll
@@ -1550,7 +1823,6 @@ export function CopilotChatMessageView({
   // viewport's edge: the next row with content was first measured in view, and
   // its height change moved what the reader was looking at while scrolling.
   // Overscan therefore reaches at least a viewport's height in each direction.
-  const virtualizerRef = useRef<Virtualizer<HTMLElement, Element> | null>(null);
   const rangeExtractor = React.useCallback((range: Range) => {
     const instance = virtualizerRef.current;
     const items = instance?.measurementsCache;
@@ -1596,11 +1868,46 @@ export function CopilotChatMessageView({
     overscan: 5,
     rangeExtractor,
     measureElement: measureRowElement,
+    // The virtualizer writes the rows' positions and its container's size
+    // itself, in the callback that measured a row, so a size change re-places
+    // the rows after it in the same frame instead of at the next render. The
+    // list applies its own layout in that same callback below.
+    directDomUpdates: shouldVirtualize,
+    onChange: (instance) => {
+      renderedTotalRef.current = instance.getTotalSize();
+      applyHeldOffset();
+      restoreResizeAnchor();
+    },
     // Assume a 600 px viewport before the real element is measured so that
     // the first virtual render shows ~6 items rather than 0.
     initialRect: { width: 0, height: 600 },
   });
   virtualizerRef.current = virtualizer;
+
+  // The rows' ref: the virtualizer observes the row, and its size is taken
+  // now, as it mounts. The virtualizer only measures a newly mounted row while
+  // the list is not scrolling, and following a stream keeps it scrolling: the
+  // row's estimate would stay in the total until its observer reported, a
+  // frame or more later. `resizeItem` ignores a size that did not change.
+  const measureMountedRow = React.useCallback(
+    (element: HTMLDivElement | null) => {
+      const instance = virtualizerRef.current;
+      instance?.measureElement(element);
+      if (!instance || !element?.isConnected) return;
+      const index = Number(element.dataset.index);
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= instance.options.count
+      )
+        return;
+      instance.resizeItem(
+        index,
+        measureRowElement(element, undefined, instance),
+      );
+    },
+    [measureRowElement],
+  );
 
   renderedTotalRef.current = virtualizer.getTotalSize();
   useLayoutEffect(applyHeldOffset);
@@ -1692,30 +1999,16 @@ export function CopilotChatMessageView({
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange =
     shouldAdjustScrollOnResize;
 
-  // Restore the reading row only after the resized spacer has committed;
-  // scrolling sooner can clamp the target to its previous total height.
-  useLayoutEffect(() => {
-    const anchor = resizeAnchorRef.current;
-    if (!anchor?.ready || restoringVisibilityRef.current) return;
-    // The virtualizer keeps targets within the element's scroll range, which
-    // a held correction makes differ from the list's: release it first.
-    if (scrollElement) releaseHeldOffset(scrollElement, heldOffsetRef.current);
-    const position = virtualizer.getOffsetForIndex(anchor.index, "start");
-    if (position && !isPinnedToBottomRef.current) {
-      const target = position[0] + anchor.offset;
-      const listOffset =
-        (scrollElement?.scrollTop ?? 0) + heldOffsetRef.current;
-      if (Math.abs(listOffset - target) > 0.5) {
-        virtualizer.scrollToOffset(target);
-      }
-    }
-    // Keep the anchor through the row measurements caused by this render.
-    // Each measurement cancels and reschedules this release until layout settles.
-    const frame = requestAnimationFrame(() => {
-      if (resizeAnchorRef.current === anchor) resizeAnchorRef.current = null;
-    });
-    return () => cancelAnimationFrame(frame);
-  });
+  // Also after each render: a render can resize the spacer the anchor's
+  // target needs, and a write before it would be clamped to the old height.
+  useLayoutEffect(() => restoreResizeAnchor());
+  useEffect(
+    () => () => {
+      if (anchorReleaseFrameRef.current !== undefined)
+        cancelAnimationFrame(anchorReleaseFrameRef.current);
+    },
+    [],
+  );
 
   // Scroll to the bottom when virtual mode first activates or the thread changes
   // (detected by the first message ID changing). For streaming new messages,
@@ -1912,7 +2205,7 @@ export function CopilotChatMessageView({
     const remember = () => {
       if (suspended || element.clientHeight === 0 || !virtualModeRef.current)
         return;
-      if (isPinnedToBottomRef.current) {
+      if (isPinnedNow()) {
         anchor = null;
         return;
       }
@@ -1949,7 +2242,7 @@ export function CopilotChatMessageView({
       let stableFrames = 0;
       const restore = () => {
         if (!anchor || element.clientHeight === 0) return;
-        if (isPinnedToBottomRef.current) {
+        if (isPinnedNow()) {
           anchor = null;
           suspended = false;
           restoringVisibilityRef.current = false;
@@ -2012,7 +2305,7 @@ export function CopilotChatMessageView({
       element.removeEventListener("touchstart", interrupt);
       element.removeEventListener("keydown", interrupt);
     };
-  }, [scrollElementFromCtx, virtualizer, firstMessageId]);
+  }, [scrollElementFromCtx, virtualizer, firstMessageId, isPinnedNow]);
 
   // Build the flat element list only when we're not virtualizing (avoids
   // creating 500 React elements that we'd immediately discard).
@@ -2081,7 +2374,7 @@ export function CopilotChatMessageView({
               }}
             >
               <div
-                ref={shiftedRowsRef}
+                ref={attachShiftedRows}
                 style={{
                   position: "absolute",
                   top: 0,
@@ -2099,14 +2392,8 @@ export function CopilotChatMessageView({
                       key={rowKey(row)}
                       data-index={virtualItem.index}
                       data-scroll-anchor={rowKey(row)}
-                      ref={virtualizer.measureElement}
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        width: "100%",
-                        transform: `translateY(${virtualItem.start}px)`,
-                      }}
+                      ref={measureMountedRow}
+                      style={VIRTUAL_ROW_STYLE}
                     >
                       {renderRow(row)}
                     </div>
