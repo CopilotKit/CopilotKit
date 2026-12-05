@@ -1,3 +1,4 @@
+import type { Message } from "@ag-ui/client";
 import {
   learningRunSchema,
   learningCandidateSchema,
@@ -2319,6 +2320,24 @@ export class CopilotKitIntelligence {
     );
   }
 
+  /** @internal Read the canonical model messages when the browser holds one page. */
+  async ɵgetThreadModelMessages(
+    threadId: string,
+    userId: string,
+  ): Promise<Message[]> {
+    const query = new URLSearchParams({ userId, format: "agui" });
+    const result = await this.#request<{
+      format?: string;
+      messages: Message[];
+    }>("GET", `/api/threads/${encodeURIComponent(threadId)}/messages?${query}`);
+    if (result.format !== "agui" || !Array.isArray(result.messages)) {
+      throw new Error(
+        "The platform did not return the negotiated AG-UI history",
+      );
+    }
+    return result.messages;
+  }
+
   /**
    * @internal Fetch only the ids of a thread's persisted messages.
    *
@@ -2749,7 +2768,7 @@ function warnOnPartialHostOverride(
     logger.warn(
       `CopilotKitIntelligence: apiUrl is set to "${apiUrl}" but wsUrl is not, ` +
         `so wsUrl falls back to the managed default "${MANAGED_INTELLIGENCE_WS_URL}". ` +
-        `The API and realtime planes are separate hosts — set both when pointing at a self-hosted deployment.`,
+        `HTTP Thread transport uses only apiUrl. Set wsUrl when using self-hosted WebSocket features.`,
     );
     return;
   }

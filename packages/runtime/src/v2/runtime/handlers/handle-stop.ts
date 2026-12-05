@@ -1,3 +1,7 @@
+import {
+  HttpThreadClient,
+  httpThreadError,
+} from "../intelligence-platform/http-threads";
 import type { CopilotRuntimeLike } from "../core/runtime";
 import { isIntelligenceRuntime, resolveAgents } from "../core/runtime";
 import { EventType } from "@ag-ui/client";
@@ -16,6 +20,7 @@ interface StopAgentParameters {
 /** Read `{ runId? }` from a stop request body; a 400 Response when the body is not a valid scope. */
 async function parseStopScope(
   request: Request,
+  httpTransport: boolean,
 ): Promise<{ runId?: string } | Response> {
   try {
     const raw = await request.text();
@@ -25,7 +30,18 @@ async function parseStopScope(
     }
     // Only `runId` is allowed. A misspelt key must not fall through to a
     // thread-wide stop, because a stop cannot be undone.
-    if (Object.keys(body).some((key) => key !== "runId")) {
+    if (
+      Object.keys(body).some(
+        (key) =>
+          key !== "runId" &&
+          !(
+            httpTransport &&
+            key === "threadTransport" &&
+            "threadTransport" in body &&
+            body.threadTransport === "http"
+          ),
+      )
+    ) {
       return Response.json({ error: "Invalid stop request" }, { status: 400 });
     }
     if (!("runId" in body)) return {};
@@ -49,11 +65,15 @@ export async function handleStopAgent({
     // Parse the optional run scope for every runtime kind, from a clone so an
     // identity callback can still read the original body. No body or `{}`
     // keeps the thread-wide stop existing clients rely on.
-    const scope = await parseStopScope(request.clone());
+    const scope = await parseStopScope(
+      request.clone(),
+      runtime.threadTransport === "http",
+    );
     if (isHandlerResponse(scope)) return scope;
     const { runId } = scope;
     let stopThreadId = threadId;
     let ownerId: string | undefined;
+    let httpClient: HttpThreadClient | undefined;
     if (!isIntelligenceRuntime(runtime)) {
       // A run on another identity's thread reports "no active run".
       const owner = await resolveLocalThreadOwner({
@@ -84,6 +104,13 @@ export async function handleStopAgent({
           );
         }
         stopThreadId = thread.id;
+        if (runtime.threadTransport === "http")
+          httpClient = new HttpThreadClient(
+            runtime.intelligence,
+            thread.id,
+            user.id,
+            agentId,
+          );
       } catch (error) {
         const status = getPlatformErrorStatus(error);
         return Response.json(
@@ -107,11 +134,33 @@ export async function handleStopAgent({
       );
     }
 
-    const stopped = await runtime.runner.stop({
-      threadId: stopThreadId,
-      ...(runId === undefined ? {} : { runId }),
-      ...(ownerId === undefined ? {} : { ownerId }),
-    });
+    let stopped: boolean | undefined;
+    if (httpClient) {
+      try {
+        const target =
+          runId ??
+          (
+            await httpClient.replay(
+              {
+                streamMode: "connect",
+                runHistory: { version: 1, limit: 1 },
+                limit: 1,
+              },
+              request.signal,
+            )
+          ).activeRunId;
+        stopped = target
+          ? await httpClient.stop(target, true, request.signal)
+          : false;
+      } catch (error) {
+        return httpThreadError(error);
+      }
+    } else
+      stopped = await runtime.runner.stop({
+        threadId: stopThreadId,
+        ...(runId === undefined ? {} : { runId }),
+        ...(ownerId === undefined ? {} : { ownerId }),
+      });
 
     if (!stopped) {
       return new Response(

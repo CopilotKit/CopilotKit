@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { observedHistoryCases } from "./observed-history-cases.mjs";
+import { httpThreadCases } from "./http-thread-cases.mjs";
 import { uiCases } from "./ui-cases.mjs";
 import { telemetryCases } from "./telemetry-cases.mjs";
 import { runnerCases } from "./runner-cases.mjs";
@@ -24,6 +26,8 @@ export function runInput(overrides = {}) {
 
 /** Inspect both the browser response and platform effects for every case. */
 export const cases = [
+  ...httpThreadCases,
+  ...observedHistoryCases,
   ...entitlementCases,
   ...inspectorCases,
   ...accessCases,
@@ -97,6 +101,7 @@ export const cases = [
       assert.deepEqual(owned.body, {
         threadId: "owned",
         joinToken: "connect-token-owned",
+        runHistoryVersion: 1,
         realtime: {
           clientUrl: `${platform.wsUrl}/client`,
           topic: "thread:owned",
@@ -334,6 +339,7 @@ export const cases = [
         threadId: input.threadId,
         runId: input.runId,
         joinToken: `run-token-${input.runId}`,
+        runHistoryVersion: 1,
         realtime: {
           clientUrl: `${platform.wsUrl}/client`,
           topic: `thread:${input.threadId}`,

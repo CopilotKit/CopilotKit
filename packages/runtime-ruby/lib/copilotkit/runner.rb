@@ -118,7 +118,7 @@ module CopilotKit
   class Runner
     attr_reader :thread_id, :run_id
 
-    def initialize(platform:, url:, auth_token:, lock:, agent:, input:, messages:, telemetry:, on_error: nil,
+    def initialize(platform:, url:, auth_token:, http: nil, lock:, agent:, input:, messages:, telemetry:, on_error: nil,
                    heartbeat_interval: 15, lock_ttl: 20, queue_capacity: 32)
       @platform, @lock, @agent, @input, @messages, @telemetry = platform, lock, agent, input, messages, telemetry
       @on_error = on_error
@@ -129,14 +129,15 @@ module CopilotKit
       @durable_terminal = false
       @terminal_sent = false
       @open_messages, @open_tools = {}, {}
-      @gateway = Gateway.new(url: url, token: auth_token, thread_id: @thread_id, run_id: @run_id, on_stop: -> { request_stop })
+      @http = http
+      @gateway = Gateway.new(url: url, token: auth_token, thread_id: @thread_id, run_id: @run_id, on_stop: -> { request_stop }) unless http
       @sequence, @stopped = 0, false
       @lock_path = '/api/threads/' + URI.encode_www_form_component(lock.fetch('threadId')) + '/lock'
     end
 
     def join_gateway
       raise Error.new(503, 'Run startup was cancelled') if @cancel_code || @stopped
-      @gateway.connect
+      @gateway&.connect
       raise Error.new(503, 'Run startup was cancelled') if @cancel_code || @stopped
     end
 
@@ -149,9 +150,13 @@ module CopilotKit
       return if @lease_thread
       @lease_thread = Thread.new do
         loop do
-          sleep @heartbeat_interval
+          sleep(@http ? @http.poll_delay : @heartbeat_interval)
           break if @stopped
-          @platform.request('PATCH', @lock_path, 'runId' => @lock['runId'], 'ttlSeconds' => @lock_ttl)
+          if @http
+            request_stop if @http.poll
+          else
+            @platform.request('PATCH', @lock_path, 'runId' => @lock['runId'], 'ttlSeconds' => @lock_ttl)
+          end
         rescue StandardError => error
           report_error(error)
           request_stop(code: 'LOCK_RENEWAL_FAILED')
@@ -174,7 +179,7 @@ module CopilotKit
             request_stop(code: 'GATEWAY_UNAVAILABLE')
             break
           end
-        end
+        end unless @http
         outcome = 'completed'
         stream_completed = false
         begin
@@ -189,14 +194,23 @@ module CopilotKit
             raise event if kind == :error
             next if event['type'] == 'RUN_STARTED'
             batch = [event]
-            if @gateway.supports_batch
+            producer_error = nil
+            if @http || @gateway.supports_batch
+              until_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 0.005 if @http
               while batch.length < 32 && !%w[RUN_FINISHED RUN_ERROR].include?(batch.last['type'])
                 begin
                   next_kind, next_event = @events.pop(true)
                   break unless next_kind
-                  raise next_event if next_kind == :error
+                  if next_kind == :error
+                    producer_error = next_event
+                    break
+                  end
                   batch << next_event unless next_event['type'] == 'RUN_STARTED'
                 rescue ThreadError
+                  if @http && !@events.closed? && Process.clock_gettime(Process::CLOCK_MONOTONIC) < until_at
+                    sleep(0.001)
+                    next
+                  end
                   break
                 end
               end
@@ -209,12 +223,17 @@ module CopilotKit
               report_error(Error.new(502, 'Agent run failed'))
             end
             emit_batch(batch)
+            raise producer_error if producer_error
             break if terminal
           end
           if @cancel_code && !terminal
             outcome = 'error'
             @telemetry.emit('oss.runtime.agent_execution_stream_errored')
-            emit('type' => 'RUN_ERROR', 'message' => @cancel_code == 'STOPPED' ? 'Run stopped by user' : 'Run lease was lost', 'code' => @cancel_code)
+            if @http && @cancel_code == 'STOPPED'
+              emit('type' => 'RUN_FINISHED')
+            else
+              emit('type' => 'RUN_ERROR', 'message' => @cancel_code == 'STOPPED' ? 'Run stopped by user' : 'Run lease was lost', 'code' => @cancel_code)
+            end
           elsif !terminal
             outcome = 'error'
             @telemetry.emit('oss.runtime.agent_execution_stream_errored')
@@ -227,7 +246,10 @@ module CopilotKit
           @telemetry.emit('oss.runtime.agent_execution_stream_errored')
           report_error(error)
           begin
-            emit('type' => 'RUN_ERROR', 'message' => 'Agent run failed', 'code' => 'AGENT_RUN_FAILED') unless @stopped || @pending_event
+            unless @stopped || @pending_event || @durable_terminal
+              code = @http && error.is_a?(Error) && error.status == 413 ? 'RUN_EVENT_TOO_LARGE' : 'AGENT_RUN_FAILED'
+              emit('type' => 'RUN_ERROR', 'message' => 'Agent run failed', 'code' => code)
+            end
           rescue StandardError
             nil
           end
@@ -236,13 +258,13 @@ module CopilotKit
           @events.close
           @producer&.kill
           @producer&.join(0.1)
-          heartbeat.kill
-          heartbeat.join
+          heartbeat&.kill
+          heartbeat&.join
           @lease_thread&.kill
           @lease_thread&.join
-          @gateway.close
+          @gateway&.close
           begin
-            Timeout.timeout(3) { @platform.request('DELETE', @lock_path, 'runId' => @lock['runId']) }
+            Timeout.timeout(3) { @platform.request('DELETE', @lock_path, 'runId' => @lock['runId']) } unless @http
           rescue StandardError => error
             report_error(error)
           end
@@ -271,7 +293,7 @@ module CopilotKit
     def stop(timeout: 0.1)
       request_stop
       @stopped = true
-      @gateway.close
+      @gateway&.close
       @lease_thread&.kill
       @lease_thread&.join(timeout)
       return unless @thread&.alive?
@@ -282,7 +304,8 @@ module CopilotKit
     private
 
     def produce
-      @agent.each_event(@input) { |event| @events.push([:event, event]) }
+      agent_input = @http && @lock['backendThreadId'] ? @input.merge('threadId' => @lock['backendThreadId']) : @input
+      @agent.each_event(agent_input) { |event| @events.push([:event, event]) }
     rescue ClosedQueueError
       nil
     rescue StandardError => error
@@ -337,12 +360,19 @@ module CopilotKit
       @terminal_sent = true if events.any? { |event| %w[RUN_FINISHED RUN_ERROR].include?(event['type']) }
       4.times do |attempt|
         begin
-          @gateway.publish(events)
+          @http ? @http.publish(events) : @gateway.publish(events)
           events.each { |event| track_stream(event) }
           @pending_event = nil
           @durable_terminal = true if events.any? { |event| %w[RUN_FINISHED RUN_ERROR].include?(event['type']) }
           return
         rescue StandardError => error
+          if @http
+            if error.is_a?(Error) && error.status == 413
+              @http.fail_run('RUN_EVENT_TOO_LARGE')
+              @durable_terminal = true
+            end
+            raise
+          end
           raise if attempt == 3 || @stopped || error.is_a?(PermanentGatewayError)
           sleep(0.1 * (2**attempt))
           @gateway.reconnect

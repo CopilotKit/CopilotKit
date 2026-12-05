@@ -22,6 +22,7 @@ type publishRequest struct {
 
 // publisher gives one goroutine ownership of socket writes, replies and retries.
 type publisher struct {
+	direct                *directRun
 	ctx                   context.Context
 	cancel                context.CancelFunc
 	url, key, thread, run string
@@ -56,16 +57,31 @@ func newPublisherWithHeartbeat(ctx context.Context, raw, key, thread, run string
 	return p, nil
 }
 
+// newDirectPublisher reuses the bounded producer queue and stable event numbering without opening a socket.
+func newDirectPublisher(ctx context.Context, d *directRun) *publisher {
+	ctx, cancel := context.WithCancel(ctx)
+	p := &publisher{ctx: ctx, cancel: cancel, direct: d, thread: d.thread, run: d.run, seq: 1, done: make(chan struct{}), requests: make(chan publishRequest, 32)}
+	p.batch.Store(true)
+	started := make(chan error, 1)
+	go p.loop(started)
+	<-started
+	return p
+}
+
 // loop keeps idle sockets healthy without competing with event acknowledgements.
 func (p *publisher) loop(startup chan<- error) {
 	defer close(p.done)
 	defer p.cancel()
 	defer p.disconnect()
-	p.ticker = time.NewTicker(p.heartbeatInterval)
-	defer p.ticker.Stop()
-	if err := p.reconnect(time.Now().Add(60 * time.Second)); err != nil {
-		startup <- err
-		return
+	var heartbeat <-chan time.Time
+	if p.direct == nil {
+		p.ticker = time.NewTicker(p.heartbeatInterval)
+		defer p.ticker.Stop()
+		heartbeat = p.ticker.C
+		if err := p.reconnect(time.Now().Add(60 * time.Second)); err != nil {
+			startup <- err
+			return
+		}
 	}
 	startup <- nil
 	for {
@@ -108,14 +124,19 @@ func (p *publisher) loop(startup chan<- error) {
 			if p.batch.Load() {
 				name, payload = "events", map[string]any{"events": events}
 			}
-			err := p.deliver(name, payload)
+			var err error
+			if p.direct != nil {
+				err = p.direct.append(p.ctx, events)
+			} else {
+				err = p.deliver(name, payload)
+			}
 			for _, item := range requests {
 				item.result <- err
 			}
 			if err != nil {
 				return
 			}
-		case <-p.ticker.C:
+		case <-heartbeat:
 			if err := p.push("heartbeat", map[string]any{}, 5*time.Second); err != nil {
 				if p.reconnect(time.Now().Add(60*time.Second)) != nil {
 					return
@@ -311,7 +332,7 @@ func (p *publisher) publish(event Event) error {
 	if err != nil {
 		return err
 	}
-	if len(raw) > 4<<20 {
+	if p.direct == nil && len(raw) > 4<<20 {
 		return errors.New("runner event exceeds 4 MB")
 	}
 	var immutable map[string]any

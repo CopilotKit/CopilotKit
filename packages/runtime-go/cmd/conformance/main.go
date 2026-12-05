@@ -19,6 +19,7 @@ import (
 
 func main() {
 	var c struct {
+		ThreadTransport     string                 `json:"threadTransport"`
 		Port                int                    `json:"port"`
 		APIURL              string                 `json:"apiUrl"`
 		RunnerURL           string                 `json:"runnerUrl"`
@@ -54,7 +55,7 @@ func main() {
 			return runtime.MemoryGrant{User: "read-write", Project: "read-write"}, nil
 		}
 	}
-	rt, err := runtime.New(runtime.Config{APIKey: c.APIKey, APIURL: c.APIURL, RunnerURL: c.RunnerURL, ClientURL: c.ClientURL, TelemetryURL: c.TelemetryURL, TelemetrySampleRate: c.TelemetrySampleRate, TelemetryDisabled: c.TelemetryDisabled, TelemetryID: c.TelemetryID, LicenseToken: c.LicenseToken, A2UI: c.A2UI, MCPApps: c.MCPApps, Agents: map[string]runtime.Agent{"default": &runtime.HTTPAgent{URL: c.AgentURL, DescriptionText: "Conformance agent"}}, IdentifyUser: func(r *http.Request) (runtime.User, error) {
+	rt, err := runtime.New(runtime.Config{ThreadTransport: c.ThreadTransport, APIKey: c.APIKey, APIURL: c.APIURL, RunnerURL: c.RunnerURL, ClientURL: c.ClientURL, TelemetryURL: c.TelemetryURL, TelemetrySampleRate: c.TelemetrySampleRate, TelemetryDisabled: c.TelemetryDisabled, TelemetryID: c.TelemetryID, LicenseToken: c.LicenseToken, A2UI: c.A2UI, MCPApps: c.MCPApps, Agents: map[string]runtime.Agent{"default": &runtime.HTTPAgent{URL: c.AgentURL, DescriptionText: "Conformance agent"}}, IdentifyUser: func(r *http.Request) (runtime.User, error) {
 		id, name := r.Header.Get("x-test-user-id"), r.Header.Get("x-test-user-name")
 		if id == "" {
 			id = "test-user"

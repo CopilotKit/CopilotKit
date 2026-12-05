@@ -33,9 +33,12 @@ class RuntimeConfig:
     shutdown_timeout: float = 15
     allowed_origins: tuple[str, ...] = ()
     telemetry_enabled: bool = True
+    thread_transport: str = "phoenix"
 
     def __post_init__(self) -> None:
         """Reject unusable credentials, URLs, and unbounded transport settings."""
+        if self.thread_transport not in ("phoenix", "http"):
+            raise ValueError("Invalid thread_transport")
         if not self.api_key.strip():
             raise ValueError("api_key is required")
         for value, schemes in [

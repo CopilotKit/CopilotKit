@@ -7,7 +7,7 @@ require 'stringio'
 
 config = JSON.parse(ENV.fetch('CPK_CONFIG'))
 runtime = CopilotKit::Runtime.new(
-  api_key: config.fetch('apiKey'), api_url: config.fetch('apiUrl'),
+  api_key: config.fetch('apiKey'), api_url: config.fetch('apiUrl'), thread_transport: config.fetch('threadTransport', 'phoenix'),
   runner_url: config.fetch('runnerUrl'), client_url: config.fetch('clientUrl'), base_path: '/copilotkit',
   agents: { 'default' => CopilotKit::HttpAgent.new(url: config.fetch('agentUrl'), description: 'Conformance agent') },
   identify_user: ->(env) { { 'id' => env['HTTP_X_TEST_USER_ID'] || 'test-user', 'name' => env['HTTP_X_TEST_USER_NAME'] || 'Test User' } },

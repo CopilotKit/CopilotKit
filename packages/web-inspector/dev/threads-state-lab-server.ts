@@ -111,7 +111,11 @@ function runtimeInfoForRequest(
   requestUrl: URL,
 ): ThreadsStateScenario["runtimeInfo"] {
   const runtimeInfo = cloneFixture(scenario.runtimeInfo);
-  if (!runtimeInfo.intelligence) return runtimeInfo;
+  if (
+    !runtimeInfo.intelligence ||
+    runtimeInfo.intelligence.threadTransport === "http"
+  )
+    return runtimeInfo;
   const protocol = requestUrl.protocol === "https:" ? "wss:" : "ws:";
   return {
     ...runtimeInfo,

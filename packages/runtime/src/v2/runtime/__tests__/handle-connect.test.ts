@@ -261,6 +261,7 @@ describe("handleConnectAgent", () => {
       expect(body).toEqual({
         threadId: "thread-1",
         joinToken: "jt-connect-1",
+        runHistoryVersion: 1,
         realtime: {
           clientUrl: "wss://runtime.example/client",
           topic: "thread:thread-1",
@@ -293,6 +294,7 @@ describe("handleConnectAgent", () => {
       expect(body).toEqual({
         threadId: "thread-1",
         joinToken: "jt-connect-1",
+        runHistoryVersion: 1,
         realtime: {
           clientUrl: "wss://runtime.example/client",
           topic: "thread:thread-1",

@@ -258,6 +258,17 @@ config = RuntimeConfig(
 ```
 
 `api_url`, `runner_url`, and `client_url` select the HTTP API and the two WebSocket endpoints.
+
+Set `thread_transport="http"` in `RuntimeConfig` when your Intelligence
+deployment provides the v2 thread replay and agent-run write APIs. CopilotChat
+pages history, sends runs, and stops an active run through the runtime's HTTP
+endpoint. The runtime identifies the app user through the host callback and
+keeps write credentials on the server. The default transport uses Realtime Gateway.
+
+If another client adds messages after CopilotChat loads a page, the runtime
+returns HTTP 412 before it calls the agent. Reload the thread and retry the
+send to include the other client's turn. Local message edits and deletions
+still apply to the paged input.
 The defaults connect to the managed Intelligence service.
 
 The runtime acquires a lock and joins the authenticated ingestion channel before it returns browser credentials.

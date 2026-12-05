@@ -31,6 +31,7 @@ async def main():
     runtime = IntelligenceRuntime(
         RuntimeConfig(
             api_key=config["apiKey"],
+            thread_transport=config.get("threadTransport", "phoenix"),
             api_url=config["apiUrl"],
             runner_url=config["runnerUrl"],
             client_url=config["clientUrl"],

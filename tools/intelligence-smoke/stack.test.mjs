@@ -11,6 +11,7 @@ import {
   verifyCandidateImports,
 } from "./stack.mjs";
 import { createCredentials } from "./credentials.mjs";
+import { commandRunner } from "./process.mjs";
 import { createHash } from "node:crypto";
 
 const pins = JSON.parse(
@@ -768,3 +769,75 @@ for (const clusterFailure of [false, true]) {
     }
   });
 }
+
+test("bootstrap diagnostics record each bounded probe even when Kubernetes is unavailable", async () => {
+  const calls = [];
+  const stack = createStack({
+    directory: "/tmp/unused",
+    pins,
+    modelPort: 1,
+    yaml: {},
+    run: async (file, args, options) => {
+      calls.push({ file, args, ...options });
+      if (options.step === "stack-owner") return stack.id;
+      if (args.includes("kubectl")) throw new Error("API unavailable");
+      return "";
+    },
+  });
+  const result = await stack.collectEvidence({ bootstrapFailed: true });
+  assert.deepEqual(result.bootstrapDiagnostics, {
+    "bootstrap-node": "collected",
+    "bootstrap-disk": "collected",
+    "bootstrap-containers": "collected",
+    "bootstrap-pods": "unavailable",
+    "bootstrap-events": "unavailable",
+    "bootstrap-pod-logs": "unavailable",
+  });
+  assert.equal(calls[0].step, "stack-owner");
+  for (const call of calls.slice(1)) {
+    assert.equal(call.file, "docker");
+    assert.ok(call.timeoutMs > 0 && call.timeoutMs <= 10_000);
+    if (call.args.includes("kubectl"))
+      assert.ok(call.args.includes("--request-timeout=5s"));
+  }
+  await assert.rejects(stack.collectEvidence(), /API unavailable/);
+});
+
+test("bootstrap keeps redacted, bounded logs from release pods when a Job fails", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "smoke-failed-job-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const secrets = ["fixture-private-value"];
+  const run = commandRunner(directory, secrets);
+  const stack = createStack({
+    directory,
+    pins,
+    modelPort: 1,
+    secrets,
+    run: async (_file, args, options) => {
+      if (options.step === "stack-owner") return stack.id;
+      if (options.step !== "bootstrap-pod-logs") return "";
+      assert.ok(args.includes("logs"));
+      assert.ok(args.includes("--selector=app.kubernetes.io/instance=cpki"));
+      assert.ok(args.includes("--all-containers"));
+      assert.ok(args.includes("--ignore-errors"));
+      assert.ok(args.includes("--prefix"));
+      assert.ok(args.includes("--tail=100"));
+      assert.ok(args.includes("--limit-bytes=32768"));
+      assert.ok(args.includes("--request-timeout=5s"));
+      assert.equal(options.timeoutMs, 8000);
+      return run(
+        process.execPath,
+        ["-e", "console.log('migration failed: fixture-private-value')"],
+        options,
+      );
+    },
+  });
+
+  const result = await stack.collectEvidence({ bootstrapFailed: true });
+
+  assert.equal(result.bootstrapDiagnostics["bootstrap-pod-logs"], "collected");
+  assert.equal(
+    await readFile(join(directory, "bootstrap-pod-logs.log"), "utf8"),
+    "migration failed: [redacted]\n",
+  );
+});

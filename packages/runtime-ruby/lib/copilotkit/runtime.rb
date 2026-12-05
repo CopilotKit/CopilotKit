@@ -6,6 +6,7 @@ require 'securerandom'
 require 'thread'
 require_relative 'telemetry'
 require_relative 'intelligence'
+require_relative 'http_threads'
 
 module CopilotKit
   # Rack endpoint. Mount directly in Rails routes with `mount runtime => '/copilotkit'`.
@@ -13,10 +14,12 @@ module CopilotKit
     attr_reader :intelligence
 
     def initialize(api_key: nil, identify_user:, intelligence: nil, api_url: nil,
-                   runner_url: nil, client_url: nil, agents: {},
+                   runner_url: nil, client_url: nil, agents: {}, thread_transport: :phoenix,
                    base_path: '', memory_access: nil, telemetry: nil, cors_origins: [],
                    learning_container: nil, a2ui: nil, mcp_apps: nil, on_error: nil,
                    lock_heartbeat_interval: 15, lock_ttl: 20, license_token: nil)
+      raise ArgumentError, 'Unknown thread transport' unless %w[phoenix http].include?(thread_transport.to_s)
+      @http_threads = thread_transport.to_s == 'http'
       api_key ||= intelligence&.api_key
       api_url ||= intelligence&.api_url || Intelligence::API_URL
       runner_url ||= intelligence&.runner_url || Intelligence::RUNNER_URL
@@ -94,6 +97,34 @@ module CopilotKit
 
     private
 
+    def observed_tail_changed?(marker, history)
+      return false unless marker.key?('observedThroughMessageId')
+
+      tail = history.reverse_each.find { |message| message['role'] != 'activity' }
+      marker['observedThroughMessageId'] != tail&.dig('id')
+    end
+
+    def restore_hidden_reasoning(stored, submitted, deleted)
+      supplied = submitted.to_h { |message| [message['id'], true] }
+      excluded = deleted.to_h { |id| [id, true] }
+      following = {}
+      restored = []
+      group = restored
+      stored.each do |message|
+        if supplied.key?(message['id'])
+          group = following[message['id']] = []
+        elsif message['role'] == 'reasoning' && !excluded.key?(message['id'])
+          group << message
+        end
+      end
+      submitted.each do |message|
+        restored << message
+        restored.concat(following.fetch(message['id'], []))
+      end
+      restored
+    end
+
+
     def dispatch(method, path, env)
       return [204, nil] if method == 'OPTIONS'
       if path == '/info'
@@ -121,6 +152,11 @@ module CopilotKit
         @telemetry.emit('oss.runtime.copilot_request_created', 'requestType' => action)
         raise Error.new(404, 'Agent not found') unless @agents.key?(agent_id)
         identifier!(body['threadId'])
+        if @http_threads
+          raise Error.new(426, 'This Runtime requires an HTTP-capable client') unless body['threadTransport'] == 'http'
+          return http_connect(body, user, agent_id) if action == 'connect'
+          body = body.reject { |key, _| %w[threadTransport threadReplay].include?(key) }
+        end
         return connect(body['threadId'], user, agent_id) if action == 'connect'
         return run(body, user, agent_id)
       end
@@ -157,6 +193,13 @@ module CopilotKit
 
     def stop_run(agent_id, requested_thread, body, user)
       identifier!(body['runId']) if body.key?('runId')
+      if @http_threads
+        raise Error.new(400, 'Invalid stop request') unless (body.keys - %w[runId threadTransport]).empty?
+        raise Error.new(404, 'Agent not found') unless @agents.key?(agent_id)
+        client = HttpThreads.new(@platform, URI.decode_www_form_component(requested_thread), user['id'], agent_id)
+        id = body['runId'] || client.replay('streamMode' => 'connect', 'limit' => 1, 'runHistory' => { 'version' => 1, 'limit' => 1 })['activeRunId']
+        return [200, { 'stopped' => id ? client.stop(id, 'PUT') : false }]
+      end
       begin
         thread = @platform.request('GET', "/api/threads/#{requested_thread}?userId=#{escaped(user['id'])}").fetch('thread')
       rescue Error => error
@@ -207,9 +250,9 @@ module CopilotKit
         entitlement['error']['retryable'] ? 'unknown' : 'none'
       end
       result = { 'version' => '0.1.0.rc.1', 'mode' => 'intelligence', 'agents' => @agents.to_h { |id, agent| [id, { 'name' => id, 'description' => agent.description, 'className' => agent.class.name }] },
-        'intelligence' => { 'wsUrl' => @client_url }, 'runtimeEntitlements' => entitlement,
+        'intelligence' => (@http_threads ? { 'threadTransport' => 'http' } : { 'wsUrl' => @client_url }), 'runtimeEntitlements' => entitlement,
         'licenseStatus' => license_status,
-        'threadEndpoints' => { 'list' => true, 'inspect' => true, 'mutations' => true, 'realtimeMetadata' => true },
+        'threadEndpoints' => { 'list' => true, 'inspect' => true, 'mutations' => true, 'realtimeMetadata' => !@http_threads },
         'audioFileTranscriptionEnabled' => false, 'a2uiEnabled' => !!@a2ui && @a2ui['enabled'] != false, 'openGenerativeUIEnabled' => false,
         'suggestions' => false, 'telemetryDisabled' => @telemetry.disabled? }
       result['a2ui'] = { 'enabled' => true }.merge(@a2ui.slice('agents')) if result['a2uiEnabled']
@@ -218,7 +261,15 @@ module CopilotKit
     end
 
     def credentials(result)
-      result.slice('threadId', 'runId', 'joinToken').merge('realtime' => { 'clientUrl' => @client_url, 'topic' => "thread:#{result['threadId']}" })
+      result.slice('threadId', 'runId', 'joinToken').merge('runHistoryVersion' => 1, 'realtime' => { 'clientUrl' => @client_url, 'topic' => "thread:#{result['threadId']}" })
+    end
+
+    def http_connect(input, user, agent_id)
+      thread = input.fetch('threadId')
+      client = HttpThreads.new(@platform, thread, user.fetch('id'), agent_id)
+      return [200, client.replay(input['threadReplay'])] if input.key?('threadReplay')
+      page = client.replay('streamMode' => 'connect', 'limit' => 1, 'runHistory' => { 'version' => 1, 'limit' => 1 })
+      [200, { 'threadId' => thread, 'runId' => page['activeRunId'], 'runHistoryVersion' => 1, 'transport' => 'http' }]
     end
 
     def connect(thread_id, user, agent_id)
@@ -233,6 +284,7 @@ module CopilotKit
         return [200, @platform.request('GET', '/api/threads?' + URI.encode_www_form(params))]
       end
       if path == '/threads/subscribe' && method == 'POST'
+        raise Error.new(404, 'Thread metadata subscriptions require realtime transport') if @http_threads
         return [200, @platform.request('POST', '/api/threads/subscribe', 'userId' => user['id'])]
       end
       match = %r{\A/threads/([^/]+)(?:/(messages|events|state|archive))?\z}.match(path)
@@ -338,25 +390,59 @@ module CopilotKit
         end
       end
       runner, lock, started, lock_rejected = nil, nil, false, false
+      http = HttpThreads.new(@platform, thread_id, user.fetch('id'), agent_id) if @http_threads
       begin
         begin
-          lock = @platform.request('POST', "/api/threads/#{escaped(thread_id)}/lock", creation.reject { |key, _| key == 'threadId' }.merge('runId' => input['runId'], 'ttlSeconds' => @lock_ttl))
+          if http
+            backend, owns_run = http.admit(input['runId'], input['parentRunId'])
+            lock = { 'threadId' => thread_id, 'runId' => input['runId'], 'backendThreadId' => backend }
+            receipt = lock.slice('threadId', 'runId').merge('transport' => 'http', 'runHistoryVersion' => 1)
+            return [200, receipt] unless owns_run
+          else
+            lock = @platform.request('POST', "/api/threads/#{escaped(thread_id)}/lock", creation.reject { |key, _| key == 'threadId' }.merge('runId' => input['runId'], 'ttlSeconds' => @lock_ttl))
+          end
         rescue Error => error
           lock_rejected = error.status.between?(400, 499)
           raise
         end
-        %w[threadId runId joinToken].each { |field| raise Error.new(502, 'Invalid platform lock response') unless lock[field].is_a?(String) && !lock[field].empty? }
+        unless http || %w[threadId runId joinToken].all? { |field| lock[field].is_a?(String) && !lock[field].empty? }
+          raise Error.new(502, 'Invalid platform lock response')
+        end
         canonical = input.merge('threadId' => lock['threadId'], 'runId' => lock['runId'])
         a2ui = @a2ui if @a2ui && @a2ui['enabled'] != false && (!@a2ui['agents'] || @a2ui['agents'].include?(agent_id))
         servers = @mcp_servers.select { |server| !server['agentId'] || server['agentId'] == agent_id }
-        agent = UIAgent.new(agent: @agents.fetch(agent_id), a2ui: a2ui, mcp_servers: servers)
-        runner = Runner.new(platform: @platform, url: @runner_url, auth_token: @api_key, lock: lock, agent: agent, input: canonical, messages: [], telemetry: @telemetry, on_error: @on_error, heartbeat_interval: @lock_heartbeat_interval, lock_ttl: @lock_ttl)
+        implementation = @agents.fetch(agent_id)
+        implementation = implementation.with_event_limit(HttpThreads::MAX_BYTES) if http && implementation.is_a?(HttpAgent)
+        agent = UIAgent.new(agent: implementation, a2ui: a2ui, mcp_servers: servers)
+        runner = Runner.new(http: http, platform: @platform, url: @runner_url, auth_token: @api_key, lock: lock, agent: agent, input: canonical, messages: [], telemetry: @telemetry, on_error: @on_error, heartbeat_interval: @lock_heartbeat_interval, lock_ttl: @lock_ttl)
         runner.start_lease
-        history = @platform.request('GET', "/api/threads/#{escaped(lock['threadId'])}/messages?userId=#{escaped(user['id'])}&fields=id").fetch('messages')
-        prior_ids = history.map { |message| message['id'] }
-        fresh = input['messages'].reject { |message| prior_ids.include?(message['id']) }
-        # Stored messages are projection DTOs, not AG-UI model input. Use their
-        # IDs only to avoid persisting messages twice; preserve the client input.
+        props = canonical['forwardedProps']
+        marker = props['__copilotkitRunHistory'] if props.is_a?(Hash)
+        paged = marker.is_a?(Hash) && marker['version'] == 1
+        mode = paged ? 'format=agui' : 'fields=id'
+        reply = @platform.request('GET', "/api/threads/#{escaped(lock['threadId'])}/messages?userId=#{escaped(user['id'])}&#{mode}")
+        history = reply.fetch('messages')
+        prior_ids = history.to_h { |message| [message['id'], true] }
+        fresh = input['messages'].reject { |message| prior_ids.key?(message['id']) }
+        if paged
+          raise Error.new(502, 'Platform did not return negotiated AG-UI history') unless reply['format'] == 'agui'
+          supplied = input['messages'].to_h { |message| [message['id'], true] }
+          inclusive = marker['fromMessageId'].nil? && marker.key?('prefixThroughMessageId')
+          boundary = inclusive ? marker['prefixThroughMessageId'] : marker['fromMessageId']
+          first = history.index { |message| message['id'] == boundary }
+          deleted = marker['deletedReasoningIds']
+          if boundary.nil? && (inclusive || deleted.is_a?(Array) || history.empty?)
+            first = 0
+          elsif inclusive && first
+            first += 1
+          end
+          if first.nil? || observed_tail_changed?(marker, history)
+            raise Error.new(412, 'Thread history changed. Reload the thread before sending.')
+          end
+          prefix = history.take(first).reject { |message| message['role'] == 'activity' || supplied.key?(message['id']) }
+          canonical['messages'] = deleted.is_a?(Array) ? restore_hidden_reasoning(history, input['messages'], deleted) : prefix + input['messages']
+          canonical['forwardedProps'] = props.reject { |key, _| key == '__copilotkitRunHistory' }
+        end
         runner.prepare_input(canonical, fresh)
         runner.join_gateway
         @mutex.synchronize do
@@ -365,12 +451,16 @@ module CopilotKit
           runner.start { @mutex.synchronize { @runs.delete(lock['runId']) } }
           started = true
         end
-        [200, credentials(lock)]
+        [200, http ? receipt : credentials(lock)]
       ensure
         unless started || lock_rejected
           runner&.stop
           begin
-            Timeout.timeout(3) { @platform.request('DELETE', "/api/threads/#{escaped(lock&.dig('threadId') || thread_id)}/lock", 'runId' => lock&.dig('runId') || input['runId']) }
+            if http
+              http.fail_run('RUN_START_FAILED') if owns_run
+            else
+              Timeout.timeout(3) { @platform.request('DELETE', "/api/threads/#{escaped(lock&.dig('threadId') || thread_id)}/lock", 'runId' => lock&.dig('runId') || input['runId']) }
+            end
           rescue StandardError => error
             report_error(error)
           end

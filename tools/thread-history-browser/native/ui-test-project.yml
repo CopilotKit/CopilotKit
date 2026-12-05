@@ -1,0 +1,32 @@
+name: HistoryInteraction
+options:
+  deploymentTarget:
+    iOS: 18.0
+targets:
+  Probe:
+    type: application
+    platform: iOS
+    sources: [Probe]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.history.probe
+        GENERATE_INFOPLIST_FILE: YES
+  Interaction:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Interaction]
+    dependencies:
+      - target: Probe
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.history.interaction
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  HistoryInteraction:
+    build:
+      targets:
+        Probe: all
+        Interaction: [test]
+    test:
+      targets:
+        - Interaction

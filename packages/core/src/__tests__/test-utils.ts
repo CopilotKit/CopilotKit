@@ -329,6 +329,8 @@ export class MockChannel {
   /** The raw join params as given: an object, or a function as phoenix.js accepts. */
   public paramsSource: Record<string, any> | (() => Record<string, any>);
   public joinPayload: Record<string, any> | null = null;
+  /** Params sampled when join() sends the request, as Phoenix does on the wire. */
+  public sentJoinParams: Record<string, any> | null = null;
   /** Number of times `join()` was invoked — proves the consumer actually joined. */
   public joinCount = 0;
   public pushLog: Array<{ event: string; payload: any; push: MockPush }> = [];
@@ -386,6 +388,7 @@ export class MockChannel {
   join(payload?: Record<string, any>): MockPush {
     this.joinCount += 1;
     this.joinPayload = payload ?? null;
+    this.sentJoinParams = this.params;
     return this.joinPush;
   }
 

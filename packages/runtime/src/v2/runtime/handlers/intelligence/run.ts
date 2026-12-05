@@ -1,9 +1,6 @@
-import type {
-  AbstractAgent,
-  BaseEvent,
-  Message,
-  RunAgentInput,
-} from "@ag-ui/client";
+import { prepareThreadInput } from "./prepare-thread-input";
+import { startHttpThreadRun } from "./http-run";
+import type { AbstractAgent, BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import type { CopilotIntelligenceRuntimeLike } from "../../core/runtime";
 import { generateThreadNameForNewThread } from "./thread-names";
@@ -99,6 +96,15 @@ export async function handleIntelligenceRun({
     return user;
   }
   const userId = user.id;
+  if (
+    runtime.threadTransport === "http" &&
+    (await request.clone().json()).threadTransport !== "http"
+  ) {
+    return Response.json(
+      { error: "This runtime requires an HTTP-capable Intelligence client" },
+      { status: 426 },
+    );
+  }
 
   const proxyRequest = (
     input.forwardedProps as Record<string, unknown> | undefined
@@ -221,6 +227,10 @@ export async function handleIntelligenceRun({
     }
   }
 
+  if (runtime.threadTransport === "http") {
+    return startHttpThreadRun(runtime, agent, agentId, thread, userId, input);
+  }
+
   let canonicalThreadId = input.threadId;
   let canonicalRunId = input.runId;
   let joinToken: string | undefined;
@@ -288,35 +298,23 @@ export async function handleIntelligenceRun({
     );
   }
 
-  const canonicalInput: RunAgentInput = {
-    ...input,
-    threadId: canonicalThreadId,
-    runId: canonicalRunId,
-  };
-
-  let persistedInputMessages: Message[] | undefined;
-  if (Array.isArray(input.messages)) {
-    try {
-      const historicMessageIds = new Set(
-        await runtime.intelligence.ɵgetThreadMessageIds({
-          threadId: canonicalThreadId,
-          userId,
-        }),
-      );
-      persistedInputMessages = input.messages.filter(
-        (message) => !historicMessageIds.has(message.id),
-      );
-    } catch (error) {
-      logger.error("Thread history lookup failed:", error);
-      await cleanupLock("thread-history-lookup-failed");
-      return Response.json(
-        {
-          error: "Thread history lookup failed",
-        },
-        { status: 502 },
-      );
-    }
+  const prepared = await prepareThreadInput(
+    runtime.intelligence,
+    agent,
+    input,
+    userId,
+    canonicalThreadId,
+    canonicalRunId,
+  );
+  if (prepared instanceof Response) {
+    await cleanupLock(
+      prepared.status === 412
+        ? "stale-run-history"
+        : "thread-history-lookup-failed",
+    );
+    return prepared;
   }
+  const { canonicalInput, persistedInputMessages } = prepared;
 
   runtimeTelemetry.capture("oss.runtime.agent_execution_stream_started", {});
 
@@ -512,6 +510,7 @@ export async function handleIntelligenceRun({
       threadId: canonicalThreadId,
       runId: canonicalRunId,
       joinToken,
+      runHistoryVersion: 1,
       realtime: buildRealtimeConnectionInfo({
         clientUrl: runtime.intelligence.ɵgetClientWsUrl(),
         threadId: canonicalThreadId,

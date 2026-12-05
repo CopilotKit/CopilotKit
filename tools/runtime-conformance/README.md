@@ -1,6 +1,6 @@
 # Runtime conformance
 
-Run the same socket tests against each runtime library:
+Run the shared HTTP and WebSocket cases against each runtime library:
 
 ```sh
 NX_DAEMON=false pnpm nx run runtime-conformance:conformance -- -- ruby packages/runtime-ruby/examples/conformance.rb
@@ -35,21 +35,22 @@ An empty case selection is an error.
 
 ## Driver configuration
 
-| Key                   | Purpose                                                        |
-| --------------------- | -------------------------------------------------------------- |
-| `port`                | Listen on this loopback port. Zero requests an available port. |
-| `apiUrl`              | Platform HTTP base URL                                         |
-| `runnerUrl`           | Phoenix runner base URL, ending in `/runner`                   |
-| `clientUrl`           | Browser realtime base URL, ending in `/client`                 |
-| `apiKey`              | Fixture project key                                            |
-| `agentUrl`            | Fixture AG-UI HTTP agent                                       |
-| `telemetryUrl`        | Fixture analytics collector                                    |
-| `telemetrySampleRate` | One for deterministic lifecycle assertions                     |
-| `telemetryDisabled`   | Explicit analytics opt-out                                     |
-| `telemetryId`         | Header-only analytics identity                                 |
-| `licenseToken`        | Legacy token with an analytics identity claim                  |
-| `a2ui`                | A2UI configuration for the selected case                       |
-| `mcpApps`             | MCP server configuration for the selected case                 |
+| Key                   | Purpose                                                           |
+| --------------------- | ----------------------------------------------------------------- |
+| `port`                | Listen on this loopback port. Zero requests an available port.    |
+| `threadTransport`     | Set to `http` for gateway-free threads. The default uses Phoenix. |
+| `apiUrl`              | Platform HTTP base URL                                            |
+| `runnerUrl`           | Phoenix runner base URL, ending in `/runner`                      |
+| `clientUrl`           | Browser realtime base URL, ending in `/client`                    |
+| `apiKey`              | Fixture project key                                               |
+| `agentUrl`            | Fixture AG-UI HTTP agent                                          |
+| `telemetryUrl`        | Fixture analytics collector                                       |
+| `telemetrySampleRate` | One for deterministic lifecycle assertions                        |
+| `telemetryDisabled`   | Explicit analytics opt-out                                        |
+| `telemetryId`         | Header-only analytics identity                                    |
+| `licenseToken`        | Legacy token with an analytics identity claim                     |
+| `a2ui`                | A2UI configuration for the selected case                          |
+| `mcpApps`             | MCP server configuration for the selected case                    |
 
 Each driver configures agent `default` and a trusted identity callback.
 The callback uses `x-test-user-id` and `x-test-user-name`, with defaults `test-user` and `Test User`.
@@ -58,8 +59,8 @@ The driver mounts the library without reimplementing routes, middleware, telemet
 
 ## Coverage
 
-The suite has 132 cases. These include 17 initial cases, 31 UI cases, and 18 additional analytics cases.
-Fourteen runner cases, 18 access cases, and five frontend-client cases cover the remaining requirements.
+The suite has 142 cases. These include 17 initial cases, 31 UI cases, and 18 additional analytics cases.
+Seventeen runner cases, 18 access cases, and five frontend-client cases cover the remaining requirements.
 Six Inspector metadata cases cover discovery, independent module validation, action URLs, private responses, server credentials, and the five-second deadline.
 Twenty-three entitlement cases cover current and legacy responses, schema validation, safe errors, server credentials, concurrent requests, and request deadlines.
 Separate deadline cases delay response headers and response bodies. Both must produce a retryable unavailable result, not a configuration error.
@@ -77,6 +78,8 @@ They cover active replay without duplicate text, Stop after reconnect, agent dis
 Network loss consumes the old token and requires fresh credentials. Recovery must deliver text produced during the outage exactly once before Stop. It preserves the replay cursor and active run identity.
 A stale credential case requires Stop to retain its issued run ID and leave a replacement run active.
 These cases run in Node. They do not prove browser layout or every recovery path.
+Five HTTP thread cases disable both Gateway endpoints. They check scoped page reads, restored model input, receipt retries, write-size limits, and cancellation from a second runtime process. The size case checks the exact content of two 4.5 MiB deltas, the terminal error for an oversized event and smaller retries after a platform rejection.
+Both transports check a second tab's committed turn before sending the first tab's paged input to the model. A stale sender gets HTTP 412. Reloading the thread restores the complete peer turn, and a local edit or deletion can still proceed.
 Native tests cover additional cancellation, shutdown, and lease failures beyond the shared cases.
 Access cases require current ownership, canonical stop IDs, valid stop input, agent scope, and memory denial before upstream access.
 They distinguish omitted memory policy from explicit denial and check read-only writes and trusted identity headers.

@@ -89,6 +89,9 @@ func (s *eventFinalizer) finish(cause error, stopped bool) []Event {
 	if cause != nil {
 		code = "AGENT_ERROR"
 	}
+	if errors.Is(cause, errEventTooLarge) {
+		code = "RUN_EVENT_TOO_LARGE"
+	}
 	if errors.Is(cause, errLockLost) {
 		code = "LOCK_RENEWAL_FAILED"
 	}

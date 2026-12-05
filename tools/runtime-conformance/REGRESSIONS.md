@@ -395,3 +395,129 @@ pnpm nx run runtime-conformance:conformance --args='--filter a2ui.action-history
 ```
 
 This is local socket conformance with the existing platform fixture, not live-model or deployed-service validation. No production runtime behavior changed.
+
+## Model context after loading a page of archived runs
+
+Baseline: `3fcde98715`. Shared cases: `runner.paged-history-restores-model-context` and
+`runner.paged-history-rejects-stale-or-unknown-format`.
+
+The browser sends the visible part of the conversation and its first message ID.
+Each runtime fills the missing prefix from the user's scoped, ordered AG-UI messages.
+The prefix includes rich content and tool calls. The visible window keeps the user's
+edits and deletions. An unknown boundary returns 412. A platform that cannot
+acknowledge the AG-UI format returns 502. Neither error starts the model.
+
+Before the fix Python, Go, Ruby and .NET omitted the archived prefix. TypeScript
+failed to deliver the expected tool call from the display DTO to the model. The
+stale-boundary case initially received 200 instead of 412. The existing
+`runner.client-tool-history-is-preserved` case also checks that clients using
+the previous protocol make one ID-only history request.
+
+The following command runs the positive test against the TypeScript driver.
+Substitute the second case ID to test both failure responses.
+
+```sh
+node tools/runtime-conformance/run.mjs --filter runner.paged-history-restores-model-context -- node tools/runtime-conformance/typescript-driver.mjs
+```
+
+All 134 cases passed locally on TypeScript, Python, Go, .NET, Ruby Rack and
+Ruby Rails over HTTP and Phoenix with the platform fixture.
+
+## State-only recent runs
+
+At `c46ef1f9d8` all five runtimes returned 412 when a state-only window followed
+older model messages. The browser now sends the last model message ID established
+by that window. The runtime restores the prefix through that ID, preserves a
+proven empty prefix and rejects a deleted boundary. The local socket regression
+runs these three cases against a real runtime and its model input.
+
+```sh
+node tools/runtime-conformance/run.mjs --filter runner.empty-model-window-keeps-only-the-proven-prefix -- node tools/runtime-conformance/typescript-driver.mjs
+```
+
+## Live snapshots and hidden reasoning
+
+A text-only AG-UI message snapshot retains reasoning omitted by the backend.
+The browser records which visible reasoning messages the caller deleted. The
+runtime uses the same scoped history read to restore the remaining hidden
+reasoning in its original position. An unknown snapshot anchor returns 412.
+At `46432c1201` the driver restored a deleted user message and dropped
+reasoning after the first visible message.
+
+```sh
+node tools/runtime-conformance/run.mjs --filter runner.live-snapshot-retains-only-hidden-reasoning -- node tools/runtime-conformance/typescript-driver.mjs
+```
+
+## Gateway-free HTTP threads
+
+With the runtime in HTTP mode, the four `http-thread.` cases exercise the public
+`/info`, `/connect`, `/run` and `/stop` routes with both Phoenix endpoints disabled.
+Before the transport change, Go and Python failed the discovery assertion. Both
+then failed on two legal 4.5 MiB deltas because their SSE readers rejected the
+first large frame. Each check passed after the runtime changes.
+
+The page test also sends one 17 MiB historical message in an authorized
+`MESSAGES_SNAPSHOT`, with a page limit of one. The original Go and .NET
+drivers returned 502 because their generic JSON caps rejected this valid read.
+The failure occurred on the initial Go HTTP implementation before
+`68a5d3eff5` and on .NET commit `542298556e`.
+The command below exercises the same public assertion after rebuilding the
+driver. It also passed against a packed TypeScript runtime, a Python wheel,
+and the Ruby gem through Rack and Rails. The fixture supplies a synthetic
+historical page on loopback.
+
+```sh
+go -C packages/runtime-go build -o /tmp/copilotkit-go-driver ./cmd/conformance
+node tools/runtime-conformance/run.mjs --filter http-thread.pages-scope-and-discovery -- /tmp/copilotkit-go-driver
+```
+
+The run test separately seeds a 17 MiB prefix on the authorized model-history
+route. It checks that the agent receives the whole stored message followed by
+the new user input, while the newly persisted run contains only new messages.
+The loopback agent accepts the larger input. The fixture keeps the existing
+platform append byte limits.
+
+The durable run test compares all 50 generated text deltas, event IDs, sequence
+numbers and the single terminal event. It drops a start response and an append
+response after the fixture commits each operation. It also checks the admitted
+model session ID, the canonical thread stored with events and the submitted
+parent run. The size test verifies an 8 MiB write budget and a new batch after
+a definite 413, including a small terminal error when a singleton is too large.
+
+A second runtime process attaches to a quiet producer, fails to stop it as
+another user, observes two proof renewals and stops it as the owner. The
+fixture records one model invocation, one durable terminal event and no
+Phoenix grants or joins. An independent engineering review checked the
+assertions, atomic fixture append and separate process launch. In a separate
+local integration run against the real App API, the owner invoked the model
+once, the second runtime invoked it zero times, the wrong owner received 404,
+and the stop produced a durable terminal event.
+
+Run the focused cases with a built driver:
+
+```sh
+go -C packages/runtime-go build -o /tmp/copilotkit-go-driver ./cmd/conformance
+node tools/runtime-conformance/run.mjs --filter http-thread. -- /tmp/copilotkit-go-driver
+```
+
+## Another tab appended messages after a paged view loaded
+
+On baseline `e7ba24e916`, Go and Python both returned 200 and ran the agent
+when a caller had missed a second tab's complete turn. Its earlier page
+boundary still existed. The two `paged-observed-tail` cases require 412 and
+no model invocation for the stale request on HTTP and Phoenix. The loopback
+message reader exposes the other writer's committed AG-UI snapshot.
+
+The optional v1 marker `observedThroughMessageId` identifies the last
+non-activity message the caller observed. Under the admitted run's lease,
+the runtime compares it with the same authorized history already used to
+restore model input. A fresh run after reload receives the peer turn.
+Intentional local deletion of the observed tail still works. Reasoning
+advances the tail, activity does not, and older callers can omit the marker.
+The 17 MiB model-history test also supplies a matching marker.
+
+```sh
+go -C packages/runtime-go build -o /tmp/copilotkit-go-driver ./cmd/conformance
+node tools/runtime-conformance/run.mjs --filter paged-observed-tail -- /tmp/copilotkit-go-driver
+node tools/runtime-conformance/run.mjs --filter paged-observed-tail -- packages/runtime-python/.venv/bin/python packages/runtime-python/examples/conformance.py
+```

@@ -330,11 +330,15 @@ test("the standalone run-activity store is built with the core's instrumented fe
   });
 });
 
-test("thread_run_activity for the current explicit Intelligence thread triggers connectAgent", async () => {
+test("v2 requests paged history on first connect and when the current thread wakes", async () => {
   const rendered = renderChatWithCore({
     intelligence: { wsUrl: "wss://intelligence.example/client" },
     threadEndpoints: { realtimeMetadata: true },
   });
+  const expected = { agent: rendered.agent, intelligenceRunHistory: "paged" };
+  await waitFor(() =>
+    expect(rendered.connectAgent).toHaveBeenCalledWith(expected),
+  );
   await settleInitialConnect(rendered);
 
   emitRunActivity(rendered.store);
@@ -342,7 +346,7 @@ test("thread_run_activity for the current explicit Intelligence thread triggers 
   await waitFor(() => {
     expect(rendered.connectAgent).toHaveBeenCalledTimes(1);
   });
-  expect(rendered.connectAgentCalls[0]?.agent).toBe(rendered.agent);
+  expect(rendered.connectAgent).toHaveBeenCalledWith(expected);
 });
 
 test("standalone explicit Intelligence chat subscribes to run activity without a registered useThreads store", async () => {

@@ -365,6 +365,8 @@ export interface ThreadNameGenerationConfig {
 }
 
 interface CopilotIntelligenceRuntimeBaseOptions extends BaseCopilotRuntimeOptions {
+  /** Transport for web Thread reads and writes. HTTP uses the scoped Intelligence REST APIs. */
+  threadTransport?: "phoenix" | "http";
   /** Configures Intelligence mode for durable threads and realtime events. */
   intelligence: CopilotKitIntelligence;
   /**
@@ -443,6 +445,7 @@ export type CopilotRuntimeOptions =
   | CopilotIntelligenceRuntimeOptions;
 
 export interface CopilotRuntimeLike {
+  readonly threadTransport?: "phoenix" | "http";
   agents: CopilotRuntimeOptions["agents"];
   transcriptionService: CopilotRuntimeOptions["transcriptionService"];
   beforeRequestMiddleware: CopilotRuntimeOptions["beforeRequestMiddleware"];
@@ -683,6 +686,7 @@ export class CopilotIntelligenceRuntime
   extends BaseCopilotRuntime
   implements CopilotIntelligenceRuntimeLike
 {
+  readonly threadTransport: "phoenix" | "http";
   readonly intelligence: CopilotKitIntelligence;
   readonly identifyUser?: IdentifyUserCallback;
   readonly generateThreadNames: boolean | ThreadNameGenerationConfig;
@@ -808,6 +812,7 @@ export class CopilotIntelligenceRuntime
       }),
     );
     this.intelligence = options.intelligence;
+    this.threadTransport = options.threadTransport ?? "phoenix";
     this.learning = options.ɵlearning;
     this.identifyUser = hasWebIdentity
       ? (rawOptions.identifyUser as IdentifyUserCallback)
@@ -1002,6 +1007,12 @@ class CopilotRuntimeShim implements CopilotRuntime {
 
   get generativeUI(): CopilotRuntimeOptions["generativeUI"] {
     return this.delegate.generativeUI;
+  }
+
+  get threadTransport(): "http" | "phoenix" | undefined {
+    return isIntelligenceRuntime(this.delegate)
+      ? this.delegate.threadTransport
+      : undefined;
   }
 
   get intelligence(): CopilotKitIntelligence | undefined {

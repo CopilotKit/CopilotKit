@@ -12,6 +12,7 @@ namespace CopilotKit.Intelligence;
 public sealed class IntelligenceRuntime : IAsyncDisposable
 {
     private readonly RuntimeOptions options;
+    private bool HttpThreads => options.ThreadTransport == "http";
     private readonly HttpClient http;
     private readonly HttpClient mcpHttp = CreateMcpHttpClient();
 
@@ -38,6 +39,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
         internal Task Renewal { get; set; } = Task.CompletedTask;
         internal string RunId { get; } = runId;
         internal string AgentId { get; } = agentId;
+        internal volatile bool StopRequested;
         internal Action? AbortPublisher { get; set; }
     }
 
@@ -112,6 +114,17 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
                 {
                     var stopBody = await ReadBodyAsync(context, ct, allowEmpty: true);
                     var requestedRun = stopBody.ContainsKey("runId") ? RuntimeValidation.RequiredString(stopBody, "runId") : null;
+                    if (HttpThreads)
+                    {
+                        if (stopBody.Any(field => field.Key != "runId" &&
+                            (field.Key != "threadTransport" || field.Value is not JsonValue value || !value.TryGetValue<string>(out var mode) || mode != "http")))
+                            throw new RuntimeRequestException(400, "Invalid stop request");
+                        var client = new HttpThreadClient(Intelligence, segments[3], user.Id, segments[1]);
+                        var target = requestedRun ?? (await client.ReplayAsync(null, ct))["activeRunId"]?.GetValue<string>();
+                        var issued = target is not null && await client.StopAsync(target, true, ct);
+                        context.Response.Headers.CacheControl = "no-store";
+                        await WriteAsync(context, new JsonObject { ["stopped"] = issued }, ct); return;
+                    }
                     var lookup = await PlatformAsync("GET", ThreadPath(segments[3]) + "?userId=" + Escape(user.Id), null, user, ct);
                     var thread = lookup?["thread"] as JsonObject ?? throw new RuntimeRequestException(502, "Invalid thread response");
                     var canonicalThread = RequiredPlatformString(thread, "id");
@@ -123,10 +136,25 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
                 if (segments.Length != 3) throw new RuntimeRequestException(404, "Route not found");
                 if (segments[2] is "run" or "connect") telemetry.Record("oss.runtime.copilot_request_created", operation);
                 var body = await ReadBodyAsync(context, ct);
+                if (HttpThreads && segments[2] is "run" or "connect")
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    if (body["threadTransport"] is not JsonValue mode || !mode.TryGetValue<string>(out var transport) || transport != "http")
+                        throw new RuntimeRequestException(426, "This runtime requires an HTTP-capable Intelligence client");
+                }
                 if (segments[2] == "run") { RuntimeValidation.ValidateRun(body); await WriteAsync(context, await StartRunAsync(context, user, segments[1], agent, body, ct), ct); return; }
                 if (segments[2] == "connect")
                 {
                     var thread = RuntimeValidation.RequiredString(body, "threadId");
+                    if (HttpThreads)
+                    {
+                        if (body.ContainsKey("threadReplay") && body["threadReplay"] is not JsonObject)
+                            throw new RuntimeRequestException(400, "Invalid Thread replay request");
+                        var replay = body["threadReplay"] as JsonObject;
+                        var page = await new HttpThreadClient(Intelligence, thread, user.Id, segments[1]).ReplayAsync(replay, ct);
+                        await WriteAsync(context, replay is null ? HttpThreadClient.Reference(thread, page["activeRunId"]?.GetValue<string>()) : page, ct);
+                        return;
+                    }
                     var result = await PlatformAsync("POST", ThreadPath(thread) + "/connect", new JsonObject { ["userId"] = user.Id, ["agentId"] = segments[1] }, user, ct);
                     if (result is null) { context.Response.StatusCode = 204; return; }
                     var canonical = RequiredPlatformString(result, "threadId"); var token = RequiredPlatformString(result, "joinToken");
@@ -191,8 +219,8 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
         {
             ["version"] = "0.1.0-rc.1", ["mode"] = "intelligence", ["agents"] = agents,
             ["audioFileTranscriptionEnabled"] = false, ["a2uiEnabled"] = options.A2UI?.Enabled == true, ["openGenerativeUIEnabled"] = false,
-            ["threadEndpoints"] = new JsonObject { ["list"] = true, ["inspect"] = true, ["mutations"] = true, ["realtimeMetadata"] = true },
-            ["intelligence"] = new JsonObject { ["wsUrl"] = options.ClientUrl.ToString().TrimEnd('/') },
+            ["threadEndpoints"] = new JsonObject { ["list"] = true, ["inspect"] = true, ["mutations"] = true, ["realtimeMetadata"] = !HttpThreads },
+            ["intelligence"] = HttpThreads ? new JsonObject { ["threadTransport"] = "http" } : new JsonObject { ["wsUrl"] = options.ClientUrl.ToString().TrimEnd('/') },
             ["suggestions"] = false, ["inspectorMetadata"] = true, ["telemetryDisabled"] = telemetry.Disabled, ["runtimeEntitlements"] = JsonSerializer.SerializeToNode(entitlement),
             ["licenseStatus"] = entitlement.Entitlement?.Active == true ? "valid" : entitlement.Error?.Retryable == true ? "unknown" : "none"
         };
@@ -225,6 +253,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
 
     private async Task<JsonObject> StartRunCoreAsync(HttpContext context, RuntimeUser user, string agentId, IRuntimeAgent agent, JsonObject input, CancellationToken ct)
     {
+        if (HttpThreads && agent is HttpAgent remote) agent = remote.ForHttpThreads();
         var mcpServers = options.McpAppsServers.Where(server => server.AgentId is null || server.AgentId == agentId).ToList();
         if (mcpServers.Count > 0 || input["forwardedProps"]?["__proxiedMCPRequest"] is not null) agent = new McpAppsAgent(agent, mcpServers, mcpHttp, name => telemetry.Record(name, "agent.run"));
         var providerCatalog = input["forwardedProps"]?["a2uiCatalogAvailable"] is JsonValue catalog && catalog.TryGetValue<bool>(out var hasCatalog) && hasCatalog;
@@ -239,19 +268,42 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             try { await PlatformAsync("POST", "/api/threads", create, user, ct); }
             catch (RuntimeRequestException race) when (race.StatusCode == 409) { await PlatformAsync("GET", ThreadPath(thread) + "?userId=" + Escape(user.Id), null, user, ct); }
         }
-        var lockBody = new JsonObject { ["runId"] = run, ["userId"] = user.Id, ["agentId"] = agentId, ["ttlSeconds"] = options.LockTtlSeconds };
-        if (container is not null) lockBody["learningContainerId"] = container;
-        if (options.LockKeyPrefix is not null) lockBody["lockKeyPrefix"] = options.LockKeyPrefix;
-        JsonNode? locked;
-        try { locked = await PlatformAsync("POST", ThreadPath(thread) + "/lock", lockBody, user, ct); }
-        catch (RuntimeRequestException error) { throw new RuntimeRequestException(error.StatusCode == 409 ? 409 : 502, "Thread lock denied"); }
-        PhoenixPublisher? publisher = null;
-        ActiveRun? state = null;
+        string? joinToken = null;
+        HttpThreadClient? client = null;
+        HttpThreadClient.Admission? admission = null;
+        if (HttpThreads)
+        {
+            client = new HttpThreadClient(Intelligence, thread, user.Id, agentId);
+            admission = await client.StartAsync(run, input["parentRunId"]?.GetValue<string>(), ct);
+            if (!admission.Execute) return HttpThreadClient.Reference(thread, run);
+        }
+        else
+        {
+            var lockBody = new JsonObject { ["runId"] = run, ["userId"] = user.Id, ["agentId"] = agentId, ["ttlSeconds"] = options.LockTtlSeconds };
+            if (container is not null) lockBody["learningContainerId"] = container;
+            if (options.LockKeyPrefix is not null) lockBody["lockKeyPrefix"] = options.LockKeyPrefix;
+            JsonNode? locked;
+            try { locked = await PlatformAsync("POST", ThreadPath(thread) + "/lock", lockBody, user, ct); }
+            catch (RuntimeRequestException error) { throw new RuntimeRequestException(error.StatusCode == 409 ? 409 : 502, "Thread lock denied"); }
+            try
+            {
+                thread = RequiredPlatformString(locked, "threadId"); run = RequiredPlatformString(locked, "runId");
+                joinToken = RequiredPlatformString(locked, "joinToken");
+            }
+            catch { await CleanupLockAsync(thread, run); throw; }
+        }
+        IThreadPublisher? publisher = null;
+        var state = new ActiveRun(CancellationTokenSource.CreateLinkedTokenSource(stopping.Token), run, agentId);
         try
         {
-            thread = RequiredPlatformString(locked, "threadId"); run = RequiredPlatformString(locked, "runId"); var joinToken = RequiredPlatformString(locked, "joinToken");
-            state = new ActiveRun(CancellationTokenSource.CreateLinkedTokenSource(stopping.Token), run, agentId);
-            state.Renewal = RenewAsync(thread, run, state.Cancellation, state.RenewalStop.Token);
+            if (client is not null && admission is not null)
+            {
+                var httpPublisher = new HttpThreadPublisher(client, run, admission.WriteAccess, options.DeliveryTimeout, state.Cancellation.Cancel);
+                publisher = httpPublisher;
+                state.AbortPublisher = httpPublisher.Abort;
+                state.Renewal = httpPublisher.MonitorAsync(() => { state.StopRequested = true; state.Cancellation.Cancel(); }, state.RenewalStop.Token);
+            }
+            else state.Renewal = RenewAsync(thread, run, state.Cancellation, state.RenewalStop.Token);
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct, state.Cancellation.Token);
             startup.CancelAfter(options.RequestTimeout);
             while (true)
@@ -278,29 +330,101 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
                 await predecessor.Completion.WaitAsync(startup.Token);
             }
             var canonical = (JsonObject)input.DeepClone(); canonical["threadId"] = thread; canonical["runId"] = run;
-            var history = await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + "&fields=id", null, user, startup.Token);
+            if (HttpThreads) { canonical.Remove("threadTransport"); canonical.Remove("threadReplay"); }
+            var props = canonical["forwardedProps"] as JsonObject;
+            var marker = props?["__copilotkitRunHistory"] as JsonObject;
+            var paged = marker?["version"] is JsonValue version && version.TryGetValue<int>(out var supportedVersion) && supportedVersion == 1;
+            var history = await ReadAgentHistoryAsync(thread, user, paged, startup.Token);
             if (history?["messages"] is not JsonArray historic) throw new RuntimeRequestException(502, "Invalid thread history response");
+            if (paged && (history?["format"] is not JsonValue value || !value.TryGetValue<string>(out var format) || format != "agui"))
+                throw new RuntimeRequestException(502, "Platform did not return negotiated AG-UI history");
+            if (paged && marker!.TryGetPropertyValue("observedThroughMessageId", out var observed))
+            {
+                var tail = historic.LastOrDefault(message => message?["role"]?.GetValue<string>() != "activity");
+                if (!JsonNode.DeepEquals(observed, tail?["id"]))
+                    throw new RuntimeRequestException(412, "Thread history changed. Reload the thread before sending.");
+            }
             var ids = historic.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
             var persisted = new JsonArray(input["messages"]!.AsArray().Where(message => !ids.Contains(message?["id"]?.GetValue<string>())).Select(message => message?.DeepClone()).ToArray());
-            var current = state;
-            publisher = new PhoenixPublisher(options, thread, run, telemetry, () => current.Cancellation.Cancel());
-            state.AbortPublisher = publisher.Abort;
-            await publisher.JoinAsync(startup.Token);
+            if (paged)
+            {
+                var messages = canonical["messages"]!.AsArray();
+                var supplied = messages.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
+                var inclusive = marker!["fromMessageId"] is null && marker.ContainsKey("prefixThroughMessageId");
+                var boundary = marker[inclusive ? "prefixThroughMessageId" : "fromMessageId"]?.GetValue<string>();
+                var prefixLength = historic.ToList().FindIndex(message => message?["id"]?.GetValue<string>() == boundary);
+                var deleted = marker["deletedReasoningIds"] as JsonArray;
+                if (boundary is null && (inclusive || deleted is not null || historic.Count == 0)) prefixLength = 0;
+                else if (inclusive && prefixLength >= 0) prefixLength++;
+                if (prefixLength < 0)
+                    throw new RuntimeRequestException(412, "Thread history changed. Reload the thread before sending.");
+                var prefix = historic.Take(prefixLength)
+                    .Where(message => message?["role"]?.GetValue<string>() != "activity" && !supplied.Contains(message?["id"]?.GetValue<string>()));
+                canonical["messages"] = deleted is not null ? RestoreHiddenReasoning(historic, messages, deleted)
+                    : new JsonArray(prefix.Concat(messages).Select(message => message?.DeepClone()).ToArray());
+                props!.Remove("__copilotkitRunHistory");
+            }
+            if (publisher is null)
+            {
+                var phoenix = new PhoenixPublisher(options, thread, run, telemetry, state.Cancellation.Cancel);
+                publisher = phoenix;
+                state.AbortPublisher = phoenix.Abort;
+                await phoenix.JoinAsync(startup.Token);
+            }
             startup.Token.ThrowIfCancellationRequested();
             telemetry.Record("oss.runtime.agent_execution_stream_started", "agent.run");
-            state.Execution = ExecuteRunAsync(agent, canonical, persisted, publisher, state, thread, run);
+            state.Execution = ExecuteRunAsync(agent, canonical, persisted, publisher, state, thread, run, admission?.BackendThread);
+            if (HttpThreads) return HttpThreadClient.Reference(thread, run);
             context.Response.Headers.CacheControl = "no-cache";
-            var result = ConnectionInfo(thread, joinToken); result["runId"] = run; return result;
+            var result = ConnectionInfo(thread, joinToken!); result["runId"] = run; return result;
         }
         catch
         {
-            if (state is not null) await ReleaseRunAsync(thread, run, state, publisher);
-            else { if (publisher is not null) await publisher.DisposeAsync(); await CleanupLockAsync(thread, run); }
+            if (publisher is HttpThreadPublisher)
+            {
+                using var deadline = new CancellationTokenSource(options.RequestTimeout);
+                try
+                {
+                    var error = new JsonObject { ["type"] = "RUN_ERROR", ["message"] = "Thread history unavailable for this run" };
+                    await publisher.PublishAsync(new EventSequencer(thread, run).StampAgentEvent(error), deadline.Token);
+                    await publisher.CompleteAsync(deadline.Token);
+                }
+                catch (Exception failure) { ReportError("agent.run", "RUN_ADMISSION_CLEANUP_FAILED", failure); }
+            }
+            await ReleaseRunAsync(thread, run, state, publisher);
             throw;
         }
     }
 
-    private async Task ExecuteRunAsync(IRuntimeAgent agent, JsonObject input, JsonArray persisted, PhoenixPublisher publisher, ActiveRun state, string thread, string run)
+    private async Task<JsonNode?> ReadAgentHistoryAsync(string thread, RuntimeUser user, bool paged, CancellationToken ct)
+    {
+        if (!paged) return await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + "&fields=id", null, user, ct);
+        try { return await Intelligence.RequestModelHistoryAsync(thread, user.Id, ct); }
+        catch (IntelligenceException error) { throw new RuntimeRequestException(error.StatusCode, "Intelligence thread history lookup failed"); }
+    }
+
+    private static JsonArray RestoreHiddenReasoning(JsonArray stored, JsonArray submitted, JsonArray deleted)
+    {
+        var supplied = submitted.Select(message => message!["id"]!.GetValue<string>()).ToHashSet();
+        var excluded = deleted.Select(id => id!.GetValue<string>()).ToHashSet();
+        var following = new Dictionary<string, List<JsonNode?>>();
+        var restored = new List<JsonNode?>();
+        var group = restored;
+        foreach (var message in stored)
+        {
+            var id = message!["id"]!.GetValue<string>();
+            if (supplied.Contains(id)) group = following[id] = new();
+            else if (message["role"]?.GetValue<string>() == "reasoning" && !excluded.Contains(id)) group.Add(message);
+        }
+        foreach (var message in submitted)
+        {
+            restored.Add(message);
+            if (following.TryGetValue(message!["id"]!.GetValue<string>(), out var after)) restored.AddRange(after);
+        }
+        return new JsonArray(restored.Select(message => message?.DeepClone()).ToArray());
+    }
+
+    private async Task ExecuteRunAsync(IRuntimeAgent agent, JsonObject input, JsonArray persisted, IThreadPublisher publisher, ActiveRun state, string thread, string run, string? backendThread)
     {
         var sequence = new EventSequencer(thread, run);
         var started = false; var terminal = false; var errored = false; var clock = Stopwatch.StartNew();
@@ -313,6 +437,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             if (type == "RUN_STARTED")
             {
+                if (started && HttpThreads) return;
                 var canonicalInput = (JsonObject)input.DeepClone(); canonicalInput["messages"] = persisted.DeepClone(); value["input"] = canonicalInput;
             }
             var messageId = value["messageId"]?.GetValue<string>();
@@ -343,13 +468,21 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             foreach (var (id, tool) in openTools.ToArray())
             {
                 if (!tool.Ended) await Emit(new JsonObject { ["type"] = "TOOL_CALL_END", ["toolCallId"] = id }, cancellationToken);
-                if (!tool.Result) await Emit(new JsonObject { ["type"] = "TOOL_CALL_RESULT", ["toolCallId"] = id, ["messageId"] = id + "-result", ["role"] = "tool", ["content"] = new JsonObject { ["status"] = "error", ["reason"] = "missing_terminal_event", ["message"] = "Run ended without emitting a terminal event" }.ToJsonString() }, cancellationToken);
+                if (!tool.Result) await Emit(new JsonObject { ["type"] = "TOOL_CALL_RESULT", ["toolCallId"] = id, ["messageId"] = id + "-result", ["role"] = "tool", ["content"] = (state.StopRequested
+                    ? new JsonObject { ["status"] = "stopped", ["reason"] = "stop_requested", ["message"] = "Run stopped by user" }
+                    : new JsonObject { ["status"] = "error", ["reason"] = "missing_terminal_event", ["message"] = "Run ended without emitting a terminal event" }).ToJsonString() }, cancellationToken);
             }
         }
         var streamCompleted = false;
         try
         {
-            await foreach (var value in agent.RunAsync(input, state.Cancellation.Token))
+            var agentInput = input;
+            if (backendThread is not null)
+            {
+                agentInput = (JsonObject)input.DeepClone();
+                agentInput["threadId"] = backendThread;
+            }
+            await foreach (var value in agent.RunAsync(agentInput, state.Cancellation.Token))
             {
                 if (!started && value["type"]?.GetValue<string>() != "RUN_STARTED") await Emit(new JsonObject { ["type"] = "RUN_STARTED" }, state.Cancellation.Token);
                 await Emit(value, state.Cancellation.Token);
@@ -376,7 +509,15 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             {
                 if (!started) await Emit(new JsonObject { ["type"] = "RUN_STARTED" }, finalTimeout.Token);
                 await CloseOpenItems(finalTimeout.Token);
-                if (!terminal) await Emit(new JsonObject { ["type"] = "RUN_ERROR", ["message"] = state.Cancellation.IsCancellationRequested ? "Run canceled" : "Agent execution failed" }, finalTimeout.Token);
+                if (!terminal)
+                {
+                    var end = state.StopRequested ? new JsonObject { ["type"] = "RUN_FINISHED" } :
+                        new JsonObject { ["type"] = "RUN_ERROR", ["message"] = state.Cancellation.IsCancellationRequested ? "Run canceled" : "Agent execution failed" };
+                    if (error is HttpThreadEventTooLargeException) end["code"] = "RUN_EVENT_TOO_LARGE";
+                    if (state.StopRequested && input["protocolVersion"] is not null)
+                        end["outcome"] = new JsonObject { ["type"] = "cancelled" };
+                    await Emit(end, finalTimeout.Token);
+                }
                 await publisher.CompleteAsync(finalTimeout.Token);
             }
             catch (Exception) { telemetry.Record("run.durability_failed", "agent.run"); }
@@ -394,13 +535,13 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
     }
 
     /// <summary>Completes the registered lifecycle only after lease and transport cleanup.</summary>
-    private async Task ReleaseRunAsync(string thread, string run, ActiveRun state, PhoenixPublisher? publisher, bool completeLifecycle = true)
+    private async Task ReleaseRunAsync(string thread, string run, ActiveRun state, IThreadPublisher? publisher, bool completeLifecycle = true)
     {
         try
         {
             await state.RenewalStop.CancelAsync(); await state.Renewal;
             if (publisher is not null) await publisher.DisposeAsync();
-            await CleanupLockAsync(thread, run);
+            if (!HttpThreads) await CleanupLockAsync(thread, run);
         }
         finally
         {
@@ -445,6 +586,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
         }
         if (parts.Length == 2 && parts[1] == "subscribe" && method == "POST")
         {
+            if (HttpThreads) throw new RuntimeRequestException(404, "Thread subscriptions are unavailable for HTTP transport");
             var result = await PlatformAsync("POST", "/api/threads/subscribe", new JsonObject { ["userId"] = user.Id }, user, ct);
             await WriteAsync(context, new JsonObject { ["joinToken"] = RequiredPlatformString(result, "joinToken") }, ct); return;
         }
@@ -550,7 +692,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
     private static string Escape(string value) => Uri.EscapeDataString(value);
     private static string ThreadPath(string thread) => "/api/threads/" + Escape(thread);
     private static string RequiredPlatformString(JsonNode? value, string field) => value?[field] is JsonValue item && item.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text) ? text : throw new RuntimeRequestException(502, "Platform credentials unavailable");
-    private JsonObject ConnectionInfo(string thread, string token) => new() { ["threadId"] = thread, ["joinToken"] = token, ["realtime"] = new JsonObject { ["clientUrl"] = options.ClientUrl.ToString().TrimEnd('/'), ["topic"] = "thread:" + thread } };
+    private JsonObject ConnectionInfo(string thread, string token) => new() { ["threadId"] = thread, ["joinToken"] = token, ["runHistoryVersion"] = 1, ["realtime"] = new JsonObject { ["clientUrl"] = options.ClientUrl.ToString().TrimEnd('/'), ["topic"] = "thread:" + thread } };
     private static JsonObject Pick(JsonObject source, params string[] keys)
     {
         var result = new JsonObject(); foreach (var key in keys) if (source.ContainsKey(key)) result[key] = source[key]?.DeepClone(); return result;
@@ -581,7 +723,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
             ReportError("agent.run", "RUN_SHUTDOWN_TIMEOUT", error);
             var outstanding = runs.ToArray();
             foreach (var pair in outstanding) pair.Value.AbortPublisher?.Invoke();
-            await Task.WhenAll(outstanding.Select(pair => CleanupLockAsync(pair.Key, pair.Value.RunId)));
+            if (!HttpThreads) await Task.WhenAll(outstanding.Select(pair => CleanupLockAsync(pair.Key, pair.Value.RunId)));
             try { await Task.WhenAll(admissions).WaitAsync(options.RequestTimeout); }
             catch (TimeoutException pendingError) { ReportError("agent.run", "RUN_SHUTDOWN_TIMEOUT", pendingError); }
         }

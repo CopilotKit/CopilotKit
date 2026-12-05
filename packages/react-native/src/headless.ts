@@ -51,6 +51,7 @@ export {
 // These consume the CopilotKitContext which our provider sets
 export {
   useAgent,
+  useAgentRunHistory,
   useFrontendTool,
   useComponent,
   useHumanInTheLoop,

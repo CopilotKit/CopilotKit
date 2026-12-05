@@ -26,8 +26,9 @@ from copilotkit_intelligence import (
 )
 from copilotkit_intelligence.inspector import parse_inspector_metadata
 
+from . import http_threads
 from .a2ui import A2UIConfig, A2UIMiddleware
-from .agents import Agent
+from .agents import Agent, AgentEventTooLarge, HttpAgent
 from .finalizer import EventFinalizer
 from .gateway import Gateway
 from .mcp_apps import MCPAppsConfig, MCPAppsMiddleware, MCPServer
@@ -39,6 +40,34 @@ IdentifyUser = Callable[[Request], Awaitable[User | None] | User | None]
 MemoryPolicy = Callable[[User, Request], Awaitable[Json | None] | Json | None]
 LearningSelector = Callable[[User, str, Json], Awaitable[str | None] | str | None]
 ErrorHandler = Callable[[Exception, str], Awaitable[None]]
+
+
+def _matches_observed_history(marker: Json, stored: list[Json]) -> bool:
+    """Check the durable history the caller saw, including messages it later edited or removed."""
+    if "observedThroughMessageId" not in marker:
+        return True
+    tail = next((m["id"] for m in reversed(stored) if m.get("role") != "activity"), None)
+    return bool(marker["observedThroughMessageId"] == tail)
+
+
+def _restore_hidden_reasoning(
+    stored: list[dict[str, Any]], submitted: list[dict[str, Any]], deleted: list[str]
+) -> list[dict[str, Any]]:
+    supplied = {message["id"] for message in submitted}
+    excluded = set(deleted)
+    following: dict[str, list[dict[str, Any]]] = {}
+    restored: list[dict[str, Any]] = []
+    group = restored
+    for message in stored:
+        if message["id"] in supplied:
+            group = []
+            following[message["id"]] = group
+        elif message.get("role") == "reasoning" and message["id"] not in excluded:
+            group.append(message)
+    for message in submitted:
+        restored.append(message)
+        restored.extend(following.get(message["id"], []))
+    return restored
 
 
 @dataclass
@@ -235,6 +264,13 @@ class IntelligenceRuntime:
             await self.telemetry.emit("oss.runtime.copilot_request_created", requestType=path[2])
         try:
             return await self._dispatch(request, path)
+        except http_threads.ThreadNotFound:
+            return JSONResponse(
+                {"code": "THREAD_NOT_FOUND", "status": 404, "title": "Thread not found"},
+                status_code=404,
+                media_type="application/problem+json",
+                headers={"Cache-Control": "private, no-store"},
+            )
         except PlatformError as error:
             await self._report_error(error, "platform")
             status = error.status if 400 <= error.status < 500 else 502
@@ -276,6 +312,19 @@ class IntelligenceRuntime:
             agent_id = path[1]
             if agent_id not in self.agents:
                 raise RuntimeErrorResponse(404, "Agent not found")
+            if (
+                self.config.thread_transport == "http"
+                and path[2] in ("connect", "run")
+                and len(path) == 3
+                and method == "POST"
+            ):
+                if body.pop("threadTransport", None) != "http":
+                    raise RuntimeErrorResponse(426, "This runtime requires HTTP thread transport")
+                if path[2] == "connect":
+                    data = await http_threads.connect(
+                        self.platform, required(body, "threadId"), agent_id, user.id, body
+                    )
+                    return JSONResponse(data, headers={"Cache-Control": "private, no-store"})
             if path[2] == "run" and len(path) == 3 and method == "POST":
                 return await self._run(agent_id, body, user)
             if path[2] == "connect" and len(path) == 3 and method == "POST":
@@ -294,10 +343,28 @@ class IntelligenceRuntime:
                         **({"runId": data["runId"]} if "runId" in data else {}),
                         "joinToken": data["joinToken"],
                         "realtime": self._realtime(data["threadId"]),
+                        "runHistoryVersion": 1,
                     },
                     headers={"Cache-Control": "no-cache"},
                 )
             if path[2] == "stop" and len(path) == 4 and method == "POST":
+                if self.config.thread_transport == "http":
+                    if body.keys() - {"runId", "threadTransport"}:
+                        raise RuntimeErrorResponse(400, "Invalid stop request")
+                    chosen: str | None
+                    if "runId" in body:
+                        chosen = required(body, "runId")
+                    else:
+                        current = await http_threads.connect(
+                            self.platform, path[3], agent_id, user.id, {}
+                        )
+                        chosen = current.get("runId")
+                        if chosen is None:
+                            return JSONResponse({"stopped": False})
+                    stopped = await http_threads.stop(
+                        self.platform, path[3], chosen, user.id, agent_id
+                    )
+                    return JSONResponse({"stopped": stopped})
                 requested_run = required(body, "runId") if "runId" in body else None
                 try:
                     result = await self.platform.request(
@@ -389,7 +456,9 @@ class IntelligenceRuntime:
                     }
                     for name, agent in self.agents.items()
                 },
-                "intelligence": {"wsUrl": self.config.client_url},
+                "intelligence": {"threadTransport": "http"}
+                if self.config.thread_transport == "http"
+                else {"wsUrl": self.config.client_url},
                 "threadEndpoints": {
                     "list": True,
                     "inspect": True,
@@ -478,30 +547,85 @@ class IntelligenceRuntime:
                     raise RuntimeErrorResponse(500, "Invalid learning container")
                 fields["learningContainerId"] = container
         await self.platform.get_or_create_thread(fields)
-        lock = await self.platform.request(
-            "POST",
-            f"/api/threads/{segment(thread_id)}/lock",
-            {**fields, "runId": run_id, "ttlSeconds": self.config.lock_ttl_seconds},
-        )
-        canonical_thread = lock.get("threadId", thread_id) if isinstance(lock, dict) else thread_id
-        canonical_run = lock.get("runId", run_id) if isinstance(lock, dict) else run_id
-        gateway = Gateway(
-            self.config, canonical_thread or thread_id, canonical_run or run_id, self.telemetry
-        )
+        gateway: Gateway
+        if self.config.thread_transport == "http":
+            writer = http_threads.DirectWriter(
+                self.platform, thread_id, run_id, agent_id, user.id, self.telemetry
+            )
+            if not await writer.admit(body.get("parentRunId")):
+                return JSONResponse(
+                    http_threads.ack(thread_id, run_id),
+                    headers={"Cache-Control": "private, no-store"},
+                )
+            canonical_thread, canonical_run, gateway = thread_id, run_id, writer
+            lock = {}
+        else:
+            lock = await self.platform.request(
+                "POST",
+                f"/api/threads/{segment(thread_id)}/lock",
+                {**fields, "runId": run_id, "ttlSeconds": self.config.lock_ttl_seconds},
+            )
+            canonical_thread = (
+                lock.get("threadId", thread_id) if isinstance(lock, dict) else thread_id
+            )
+            canonical_run = lock.get("runId", run_id) if isinstance(lock, dict) else run_id
+            gateway = Gateway(
+                self.config, canonical_thread or thread_id, canonical_run or run_id, self.telemetry
+            )
         lease: _Lease | None = None
         try:
-            self._credentials(lock, run=True)
+            if not isinstance(gateway, http_threads.DirectWriter):
+                self._credentials(lock, run=True)
             lease = self._start_lease(gateway)
             self._gateways[canonical_thread] = gateway
+            submitted = body.get("messages", [])
+            props = body.get("forwardedProps")
+            marker = props.get("__copilotkitRunHistory") if isinstance(props, dict) else None
+            version = marker.get("version") if isinstance(marker, dict) else None
+            paged = (
+                isinstance(version, (int, float)) and not isinstance(version, bool) and version == 1
+            )
             history = await self.platform.request(
                 "GET",
                 f"/api/threads/{segment(canonical_thread)}/messages",
-                query={"userId": user.id, "fields": "id"},
+                query={"userId": user.id, **({"format": "agui"} if paged else {"fields": "id"})},
             )
             if not isinstance(history, dict) or not isinstance(history.get("messages"), list):
                 raise PlatformError(502, "Invalid thread history")
             ids = {message["id"] for message in history["messages"]}
             input = {**body, "threadId": canonical_thread, "runId": canonical_run}
+            if isinstance(marker, dict) and isinstance(props, dict) and paged:
+                if history.get("format") != "agui":
+                    raise PlatformError(502, "Platform did not return negotiated AG-UI history")
+                stored = history["messages"]
+                supplied = {message["id"] for message in submitted}
+                inclusive = (
+                    marker.get("fromMessageId") is None and "prefixThroughMessageId" in marker
+                )
+                boundary = marker.get("prefixThroughMessageId" if inclusive else "fromMessageId")
+                start = next((i for i, m in enumerate(stored) if m["id"] == boundary), None)
+                deleted = marker.get("deletedReasoningIds")
+                if boundary is None and (inclusive or isinstance(deleted, list) or not stored):
+                    start = 0
+                elif inclusive and start is not None:
+                    start += 1
+                if start is None or not _matches_observed_history(marker, stored):
+                    raise RuntimeErrorResponse(
+                        412, "Thread history changed. Reload the thread before sending."
+                    )
+                prefix = [
+                    m
+                    for m in stored[:start]
+                    if m["id"] not in supplied and m.get("role") != "activity"
+                ]
+                input["messages"] = (
+                    _restore_hidden_reasoning(stored, submitted, deleted)
+                    if isinstance(deleted, list)
+                    else [*prefix, *submitted]
+                )
+                input["forwardedProps"] = {
+                    k: v for k, v in props.items() if k != "__copilotkitRunHistory"
+                }
             new_messages = [
                 message for message in body.get("messages", []) if message["id"] not in ids
             ]
@@ -516,8 +640,19 @@ class IntelligenceRuntime:
                 lease.task.cancel()
                 await asyncio.gather(lease.task, return_exceptions=True)
             self._leases.pop(gateway, None)
+            if isinstance(gateway, http_threads.DirectWriter):
+                try:
+                    await gateway.send_many(
+                        [
+                            {"type": "RUN_STARTED"},
+                            {"type": "RUN_ERROR", "message": "Run could not start"},
+                        ]
+                    )
+                except Exception as exc:
+                    await self._report_error(exc, "run.cleanup")
+            else:
+                await self._cleanup(canonical_thread or thread_id, canonical_run or run_id)
             await gateway.aclose()
-            await self._cleanup(canonical_thread or thread_id, canonical_run or run_id)
             if self._gateways.get(canonical_thread) is gateway:
                 self._gateways.pop(canonical_thread, None)
             if lease and lease.error:
@@ -531,12 +666,18 @@ class IntelligenceRuntime:
         lease.owner = None
         self._runs[canonical_thread] = (task, user.id, agent_id)
         self._gateways[canonical_thread] = gateway
+        if isinstance(gateway, http_threads.DirectWriter):
+            return JSONResponse(
+                http_threads.ack(canonical_thread, canonical_run),
+                headers={"Cache-Control": "private, no-store"},
+            )
         return JSONResponse(
             {
                 "threadId": canonical_thread,
                 "runId": canonical_run,
                 "joinToken": lock["joinToken"],
                 "realtime": self._realtime(canonical_thread),
+                "runHistoryVersion": 1,
             },
             headers={"Cache-Control": "no-cache"},
         )
@@ -553,6 +694,9 @@ class IntelligenceRuntime:
 
     async def _renew(self, gateway: Gateway) -> None:
         """Renew ownership until shutdown; failure cancels the producer task group."""
+        if isinstance(gateway, http_threads.DirectWriter):
+            await gateway.maintain()
+            return
         while True:
             await asyncio.sleep(self.config.lock_heartbeat_seconds)
             async with asyncio.timeout(
@@ -621,7 +765,12 @@ class IntelligenceRuntime:
                 raise asyncio.CancelledError
             produced = EventFinalizer()
             terminal = False
-            async for event in self._agent_events(agent_id, input, lease):
+            model_input = (
+                {**input, "threadId": gateway.backend_thread_id}
+                if isinstance(gateway, http_threads.DirectWriter)
+                else input
+            )
+            async for event in self._agent_events(agent_id, model_input, lease):
                 if terminal:
                     raise ValueError("Agent emitted after terminal event")
                 if event.get("type") == "RUN_STARTED":
@@ -655,7 +804,11 @@ class IntelligenceRuntime:
                     if first is None:
                         break
                     batch = [first]
-                    await asyncio.sleep(0)
+                    await asyncio.sleep(
+                        0.005
+                        if isinstance(gateway, http_threads.DirectWriter) and not queue.full()
+                        else 0
+                    )
                     while len(batch) < 32 and not queue.empty():
                         item = queue.get_nowait()
                         if item is None:
@@ -705,7 +858,8 @@ class IntelligenceRuntime:
                 await asyncio.gather(lease.task, return_exceptions=True)
             self._leases.pop(gateway, None)
             await gateway.aclose()
-            await self._cleanup(gateway.thread_id, gateway.run_id)
+            if not isinstance(gateway, http_threads.DirectWriter):
+                await self._cleanup(gateway.thread_id, gateway.run_id)
             entry = self._runs.get(gateway.thread_id)
             if entry and entry[0] is asyncio.current_task():
                 self._runs.pop(gateway.thread_id, None)
@@ -739,13 +893,23 @@ class IntelligenceRuntime:
             prepared, ui_tools = await self.mcp_apps.discover(prepared, agent_id)
         if lease and lease.error:
             raise lease.error
-        source = self.agents[agent_id].run(prepared)
+        agent = self.agents[agent_id]
+        source = (
+            agent.stream(prepared, http_threads.HTTP_BODY_BYTES)
+            if isinstance(agent, HttpAgent) and self.config.thread_transport == "http"
+            else agent.run(prepared)
+        )
         if self.mcp_apps:
             source = self.mcp_apps.transform(source, prepared, ui_tools)
         if a2ui:
             source = a2ui.transform(source, input)
-        async for event in source:
-            yield event
+        try:
+            async for event in source:
+                yield event
+        except AgentEventTooLarge:
+            if self.config.thread_transport != "http":
+                raise
+            yield http_threads.oversize_error()
 
     async def _threads(self, request: Request, path: list[str], body: Json, user: User) -> Response:
         """Forward thread operations with trusted identity and explicit ownership checks."""
