@@ -246,14 +246,24 @@ export function createA2UIMessageRenderer(
   const showAfterMs = recovery?.showAfterMs ?? 2000;
   const showAfterAttempts = recovery?.showAfterAttempts ?? 2;
   const optionDebugExposure = recovery?.debugExposure ?? "collapsed";
+  // Messages whose surface this renderer has already shown. A message that
+  // mounts again (a virtualized row scrolled back into view, a list re-keyed)
+  // shows its surface at once rather than crossing over from the loader again.
+  const shownMessageIds = new Set<string>();
 
   return {
     activityType: "a2ui-surface",
     content: A2UISurfaceContentSchema,
-    render: ({ content, agent }) => {
+    render: ({ content, agent, message }) => {
       ensureInitialized();
+      const messageId = message?.id;
 
-      const [operations, setOperations] = useState<any[]>([]);
+      // Start from the operations the message already carries: a message
+      // that mounts again has them from its first render.
+      const [operations, setOperations] = useState<any[]>(() => {
+        const incoming = content?.[A2UI_OPERATIONS_KEY];
+        return Array.isArray(incoming) ? incoming : [];
+      });
       const { copilotkit } = useCopilotKit();
 
       const lastContentRef = useRef<unknown>(null);
@@ -340,8 +350,20 @@ export function createA2UIMessageRenderer(
       // independent of stream latency / payload size / machine speed — a fixed
       // delay can't, since the "right" delay varies with all of those. The timer
       // below is only a safety fallback if onReady never fires. (OSS-162)
-      const [surfaceReady, setSurfaceReady] = useState(false);
+      //
+      //
+      // A surface already shown for this message (see `shownMessageIds`) has
+      // nothing to cross over from: it shows at once, with no loader.
+      const [surfaceReady, setSurfaceReady] = useState(
+        () =>
+          hasOps && messageId !== undefined && shownMessageIds.has(messageId),
+      );
       const readyRef = useRef(false);
+      useEffect(() => {
+        if (messageId === undefined) return;
+        if (surfaceReady) shownMessageIds.add(messageId);
+        else if (!hasOps) shownMessageIds.delete(messageId);
+      }, [messageId, surfaceReady, hasOps]);
       const markSurfaceReady = useCallback(() => {
         if (readyRef.current) return;
         readyRef.current = true;
