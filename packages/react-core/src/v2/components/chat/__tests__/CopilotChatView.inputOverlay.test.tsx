@@ -262,3 +262,84 @@ describe("CopilotChatView input overlay layout", () => {
     }
   });
 });
+
+describe("CopilotChatView inputLayout", () => {
+  /** Renders the view and reports `height` from the input wrapper's observer. */
+  async function renderReportingInputHeight(
+    inputLayout: "overlay" | "inline" | undefined,
+    height: number,
+  ) {
+    const callbacks: Array<{ cb: ResizeObserverCallback; target: Element }> =
+      [];
+    const OriginalRO = global.ResizeObserver;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (global as any).ResizeObserver = class {
+      private cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        callbacks.push({ cb: this.cb, target });
+      }
+      unobserve() {}
+      disconnect() {}
+    };
+    try {
+      const screen = render(
+        <TestWrapper>
+          <LastUserMessageContext.Provider value={{ id: null, sendNonce: 0 }}>
+            <CopilotChatView
+              messages={sampleMessages}
+              inputLayout={inputLayout}
+            />
+          </LastUserMessageContext.Provider>
+        </TestWrapper>,
+      );
+      await waitForMount(screen);
+      const overlay = screen.getByTestId("copilot-input-overlay");
+      for (const { cb, target } of callbacks) {
+        if (target !== overlay) continue;
+        cb(
+          [
+            {
+              target,
+              contentRect: { height } as DOMRectReadOnly,
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      }
+      return { screen, overlay };
+    } finally {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (global as any).ResizeObserver = OriginalRO;
+    }
+  }
+
+  it("overlays the input on the conversation by default", async () => {
+    const { screen, overlay } = await renderReportingInputHeight(
+      undefined,
+      120,
+    );
+    expect(overlay.className).toMatch(/cpk:absolute/);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("copilot-scroll-content").style.paddingBottom,
+      ).toBe("152px"),
+    );
+  });
+
+  it("lays an inline input out below the conversation and keeps no room for it", async () => {
+    const { screen, overlay } = await renderReportingInputHeight("inline", 120);
+
+    expect(overlay.className).not.toMatch(/cpk:absolute/);
+    expect(overlay.className).toMatch(/cpk:relative/);
+    // The input takes its own space below the conversation; padding the
+    // conversation by its height too would leave an input-high blank.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("copilot-scroll-content").style.paddingBottom,
+      ).toBe("32px"),
+    );
+  });
+});
