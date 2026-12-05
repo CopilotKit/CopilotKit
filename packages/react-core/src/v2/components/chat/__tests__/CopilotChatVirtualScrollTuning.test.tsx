@@ -9,7 +9,11 @@ import {
   messageGroup,
   messageRow,
 } from "../CopilotChatMessageView";
-import { ScrollPinnedContext } from "../scroll-pinned-context";
+import {
+  ScrollPinnedContext,
+  ScrollPinnedReaderContext,
+} from "../scroll-pinned-context";
+import type { ScrollPinnedReader } from "../scroll-pinned-context";
 import { ScrollElementContext } from "../scroll-element-context";
 
 /**
@@ -61,12 +65,20 @@ function itemAt(start: number): VirtualItem {
   return { index: 0, key: 0, start, end: start + 100, size: 100, lane: 0 };
 }
 
-/** Just the fields the predicate reads off the virtualizer. */
+/**
+ * Just the fields the predicate reads off the virtualizer. `measuredKeys`:
+ * rows measured before, so the change is a re-measurement.
+ */
 function scrolledTo(
   scrollOffset: number,
   scrollAdjustments = 0,
+  measuredKeys: number[] = [],
 ): CapturedVirtualizer {
-  return { scrollOffset, scrollAdjustments } as unknown as CapturedVirtualizer;
+  return {
+    scrollOffset,
+    scrollAdjustments,
+    itemSizeCache: new Map(measuredKeys.map((key) => [key, 100])),
+  } as unknown as CapturedVirtualizer;
 }
 
 /** A measured row element: `data-index` plus a height. */
@@ -91,13 +103,19 @@ function listOfHeight(height: number): CapturedVirtualizer {
   return {
     scrollElement: { clientHeight: height },
     options: { count: 2 },
+    measurementsCache: [],
   } as unknown as CapturedVirtualizer;
 }
 
-/** The y offset of an element's `translateY(...)` transform, or 0. */
+/**
+ * The y offset of an element's transform, or 0: `translateY(...)` (the held
+ * offset) or `translate3d(0, y, 0)` (a row, placed by the virtualizer).
+ */
 const translateY = (element: HTMLElement | null | undefined) =>
   Number(
-    /translateY\((-?[\d.]+)px\)/.exec(element?.style.transform ?? "")?.[1] ?? 0,
+    /translate(?:Y\(|3d\([^,]+,\s*)(-?[\d.]+)px/.exec(
+      element?.style.transform ?? "",
+    )?.[1] ?? 0,
   );
 
 function message(id: string): Message {
@@ -114,20 +132,25 @@ function Harness({
   isPinnedToBottom,
   initialMessages = [],
   groupMessages,
+  reader = null,
 }: {
   isPinnedToBottom: boolean;
   initialMessages?: Message[];
   groupMessages?: GroupMessages;
+  /** What the pin-to-bottom scroll view would provide. */
+  reader?: ScrollPinnedReader | null;
 }) {
   const [messages, updateMessages] = React.useState(initialMessages);
   setMessages = updateMessages;
   return (
-    <ScrollPinnedContext.Provider value={isPinnedToBottom}>
-      <CopilotChatMessageView
-        messages={messages}
-        groupMessages={groupMessages}
-      />
-    </ScrollPinnedContext.Provider>
+    <ScrollPinnedReaderContext.Provider value={reader}>
+      <ScrollPinnedContext.Provider value={isPinnedToBottom}>
+        <CopilotChatMessageView
+          messages={messages}
+          groupMessages={groupMessages}
+        />
+      </ScrollPinnedContext.Provider>
+    </ScrollPinnedReaderContext.Provider>
   );
 }
 
@@ -135,6 +158,7 @@ function renderMessageView(options: {
   isPinnedToBottom: boolean;
   initialMessages?: Message[];
   groupMessages?: GroupMessages;
+  reader?: ScrollPinnedReader | null;
 }) {
   renderWithCopilotKit({ children: <Harness {...options} /> });
 }
@@ -180,11 +204,28 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
       // Corrections already applied count towards where the viewport is.
       expect(shouldAdjust(itemAt(900), 40, scrolledTo(800, 150))).toBe(true);
     });
+
+    it("compensates a re-measured row only when it lies entirely above the viewport", () => {
+      renderMessageView({ isPinnedToBottom: false });
+      const shouldAdjust =
+        virtualizer().shouldAdjustScrollPositionOnItemSizeChange!;
+
+      // A row from 750 to 850 crosses the top of a viewport at 800. Measured
+      // for the first time, its whole estimate was above the fold: correct.
+      expect(shouldAdjust(itemAt(750), 40, scrolledTo(800))).toBe(true);
+      // Measured again (tool calls arriving in an open group), it grows below
+      // the top of the viewport and moves nothing the reader sees.
+      expect(shouldAdjust(itemAt(750), 40, scrolledTo(800, 0, [0]))).toBe(
+        false,
+      );
+      // Entirely above, a re-measurement still moves what is in view.
+      expect(shouldAdjust(itemAt(600), 40, scrolledTo(800, 0, [0]))).toBe(true);
+    });
   });
 
   describe("container width changes", () => {
     it.each([false, true])(
-      "invalidates offscreen heights and preserves the reading row (rows measured first: %s)",
+      "keeps offscreen heights and the reading row in place (rows measured first: %s)",
       async (rowsFirst) => {
         const callbacks = new Map<Element, Set<ResizeObserverCallback>>();
         const originalObserver = globalThis.ResizeObserver;
@@ -216,7 +257,7 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
             scrollHeight: { get: () => virtualizer().getTotalSize() },
           });
           element.getBoundingClientRect = () =>
-            ({ width, height: 600 }) as DOMRect;
+            ({ top: 0, width, height: 600 }) as DOMRect;
           element.scrollTo = vi.fn(({ top }: ScrollToOptions) => {
             element.scrollTop = top ?? 0;
             element.dispatchEvent(new Event("scroll"));
@@ -224,6 +265,13 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
           return element;
         };
         const container = createContainer();
+        /** Where a row is painted, relative to the top of the viewport. */
+        const onScreen = (row: Element | null) =>
+          translateY(row as HTMLElement) +
+          translateY(row?.parentElement) -
+          container.scrollTop;
+        const painted = (index: number) =>
+          onScreen(document.querySelector(`[data-index="${index}"]`));
         const messages: Message[] = Array.from({ length: 100 }, (_, index) => ({
           id: String(index),
           role: "user",
@@ -242,14 +290,10 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
         const rect = vi
           .spyOn(HTMLElement.prototype, "getBoundingClientRect")
           .mockImplementation(function (this: HTMLElement) {
-            return {
-              width,
-              height: this.hasAttribute("data-index")
-                ? width < 400
-                  ? 600
-                  : 300
-                : 0,
-            } as DOMRect;
+            const isRow = this.hasAttribute("data-index");
+            const height = isRow ? (width < 400 ? 600 : 300) : 0;
+            const top = isRow ? onScreen(this) : 0;
+            return { width, height, top, bottom: top + height } as DOMRect;
           });
         let nextFrame = 0;
         const frames = new Map<number, FrameRequestCallback>();
@@ -269,7 +313,7 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
             children: <ScrollContainerHarness />,
           });
           act(() => {
-            // Row 0 is far above the reader; its measurement must also expire.
+            // Row 0 is far above the reader and not mounted.
             virtualizer().resizeItem(0, 900);
             virtualizer().options.measureElement(
               measuredRow(0, 900),
@@ -288,9 +332,14 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
               virtualizer().measurementsCache[50].start + 25;
             container.dispatchEvent(new Event("scroll"));
           });
-          expect(
-            virtualizer().getVirtualItemForOffset(container.scrollTop)?.index,
-          ).toBe(50);
+          // The row the reader is on: the first one fully in view.
+          const mounted = [
+            ...document.querySelectorAll<HTMLElement>("[data-index]"),
+          ].map((row) => Number(row.dataset.index));
+          const first = Math.min(
+            ...mounted.filter((index) => painted(index) >= 0),
+          );
+          expect(first).toBeGreaterThan(0);
           const resize = (nextWidth: number) =>
             act(() => {
               width = nextWidth;
@@ -317,23 +366,26 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
               frames.clear();
               pending.forEach((callback) => callback(0));
             });
+          const reading = painted(first);
+
           resize(300);
+          // In the observer's callback, before any frame: the mounted rows
+          // are measured at the new width and the reader's row is where it
+          // was.
+          expect(virtualizer().measurementsCache[first].size).toBe(600);
+          expect(painted(first)).toBe(reading);
+          // A row that is not mounted keeps the size it was measured at.
+          expect(virtualizer().measurementsCache[0].size).toBe(900);
           flushFrame();
-          expect(virtualizer().measurementsCache[0].size).toBe(600);
-          expect(
-            container.scrollTop - virtualizer().measurementsCache[50].start,
-          ).toBe(25);
-          expect(virtualizer().options.estimateSize(0)).toBe(600);
+          expect(painted(first)).toBe(reading);
           const total = virtualizer().getTotalSize();
           resize(300);
           expect(virtualizer().getTotalSize()).toBe(total);
           resize(600);
+          expect(virtualizer().measurementsCache[first].size).toBe(300);
+          expect(painted(first)).toBe(reading);
+          expect(virtualizer().measurementsCache[0].size).toBe(900);
           flushFrame();
-          expect(virtualizer().measurementsCache[0].size).toBe(300);
-          expect(virtualizer().options.estimateSize(0)).toBe(300);
-          expect(
-            container.scrollTop - virtualizer().measurementsCache[50].start,
-          ).toBe(25);
           // Replace the viewport after remeasurement, before the next frame
           // releases the old reading anchor.
           const replacement = createContainer();
@@ -379,8 +431,12 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
       });
     }
 
-    function renderRange(heights: number[], visible: [number, number]) {
-      renderMessageView({ isPinnedToBottom: false });
+    function renderRange(
+      heights: number[],
+      visible: [number, number],
+      isPinnedToBottom = false,
+    ) {
+      renderMessageView({ isPinnedToBottom });
       const instance = virtualizer();
       Object.assign(instance, {
         measurementsCache: rowsOf(heights),
@@ -418,6 +474,15 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
     it("stops after a bounded number of rows", () => {
       const { first } = renderRange(Array(1000).fill(0), [900, 909]);
       expect(first).toBe(500);
+    });
+
+    it("keeps the last screen of rows mounted while the view follows the bottom", () => {
+      // Rows a run appends there are measured as they arrive rather than
+      // counted at an estimate the pin would follow.
+      const { last } = renderRange(Array(200).fill(100), [100, 109], true);
+      expect(last).toBe(199);
+      const unpinned = renderRange(Array(200).fill(100), [100, 109]);
+      expect(unpinned.last).toBe(115);
     });
   });
 
@@ -710,6 +775,11 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
         /** Run one animation frame. */
         frame: () => void;
       }) => Promise<void> | void,
+      options: {
+        reader?: ScrollPinnedReader;
+        /** A row's height at the viewport's width (100 px by default). */
+        rowHeight?: (width: number) => number;
+      } = {},
     ) {
       let width = 600;
       const container = document.createElement("div");
@@ -762,10 +832,15 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
       const rect = vi
         .spyOn(HTMLElement.prototype, "getBoundingClientRect")
         .mockImplementation(function (this: HTMLElement) {
-          return {
-            width: 600,
-            height: this.hasAttribute("data-index") ? 100 : 0,
-          } as DOMRect;
+          const isRow = this.hasAttribute("data-index");
+          const height = isRow ? (options.rowHeight?.(width) ?? 100) : 0;
+          // Where it is painted: its own transform and the held offset's.
+          const top = isRow
+            ? translateY(this) +
+              translateY(this.parentElement) -
+              container.scrollTop
+            : 0;
+          return { width: 600, height, top, bottom: top + height } as DOMRect;
         });
       // Frames run only when a test asks: the scroll to the newest message on
       // mount would otherwise keep reconciling and take the list back down.
@@ -801,6 +876,7 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
             <ScrollElementContext.Provider value={container}>
               <Harness
                 isPinnedToBottom={false}
+                reader={options.reader}
                 initialMessages={Array.from({ length: 300 }, (_, index) =>
                   message(`m-${index}`),
                 )}
@@ -828,11 +904,18 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
                 const drawn = document.querySelector(`[data-index="${index}"]`)
                   ? onScreen(index)
                   : undefined;
+                // A drawn row has been placed by the virtualizer (its
+                // transform); its painted position is then what counts.
                 const element = {
                   isConnected: true,
                   dataset: { index: String(index) },
+                  style: { transform: drawn === undefined ? "" : "placed" },
                   getBoundingClientRect: () =>
-                    ({ height, top: drawn }) as DOMRect,
+                    ({
+                      height,
+                      top: drawn,
+                      bottom: drawn === undefined ? undefined : drawn + height,
+                    }) as DOMRect,
                 } as unknown as Element;
                 instance.resizeItem(
                   index,
@@ -1089,6 +1172,193 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
 
         expect(onScreen(290)).toBe(-25);
       });
+    });
+
+    describe("layout in the same frame", () => {
+      it("places the rows and sizes the spacer in the callback that measured a row", async () => {
+        await withListReadAt(200, async ({ idle, onScreen }) => {
+          await idle();
+          const instance = virtualizer();
+          const spacer =
+            document.querySelector<HTMLElement>('[data-index="200"]')!
+              .parentElement!.parentElement!;
+          const before = onScreen(205);
+
+          // Outside act(): no React render runs between the measurement and
+          // the reads below, as none runs before the browser paints.
+          instance.resizeItem(203, 400);
+
+          expect(onScreen(205)).toBe(before + 300);
+          expect(parseFloat(spacer.style.height)).toBe(instance.getTotalSize());
+        });
+      });
+
+      it("tells use-stick-to-bottom about the scroll positions it writes", async () => {
+        const markOwnScroll = vi.fn();
+        await withListReadAt(
+          200,
+          async ({ container, scrollTo, measure, idle }) => {
+            await idle();
+            markOwnScroll.mockClear();
+            scrollTo.mockClear();
+
+            measure(rowsAboveTheReader);
+
+            expect(scrollTo).toHaveBeenCalled();
+            expect(markOwnScroll).toHaveBeenLastCalledWith(container.scrollTop);
+          },
+          { reader: { isPinned: () => false, markOwnScroll } },
+        );
+      });
+    });
+
+    describe("a resize or a rewrap keeps the reader's place", () => {
+      it("keeps the bottom through a width change while the view follows it", async () => {
+        await withListReadAt(
+          290,
+          ({ container, resize, frame }) => {
+            act(() => {
+              container.scrollTop = container.scrollHeight - 1 - 600;
+              container.dispatchEvent(new Event("scroll"));
+            });
+            const before = container.scrollHeight;
+
+            // Narrower, every mounted row re-wraps to twice its height.
+            resize(300);
+
+            // Re-measured and at the bottom (where use-stick-to-bottom pins)
+            // before any frame, and still after it.
+            expect(container.scrollHeight).toBeGreaterThan(before);
+            expect(container.scrollTop).toBe(container.scrollHeight - 1 - 600);
+            frame();
+            expect(container.scrollTop).toBe(container.scrollHeight - 1 - 600);
+          },
+          {
+            reader: { isPinned: () => true, markOwnScroll: () => {} },
+            rowHeight: (width) => (width < 400 ? 200 : 100),
+          },
+        );
+      });
+
+      it("keeps the row in view still when a row above it changes height", async () => {
+        await withListReadAt(200, async ({ onScreen, measure, idle }) => {
+          await idle();
+
+          measure([[192, 36]]);
+
+          expect(onScreen(200)).toBe(-25);
+        });
+      });
+
+      it("lets the reader's own scroll win over a content anchor", async () => {
+        await withListReadAt(200, async ({ container, measure, idle }) => {
+          await idle();
+          // A row above changes height: the view is anchored, and the
+          // anchor stays until the next frame (frames run only on request).
+          measure([[192, 36]]);
+          const anchored = container.scrollTop;
+
+          // Trackpad momentum moves the view, with no input event.
+          act(() => {
+            container.scrollTop = anchored - 50;
+            container.dispatchEvent(new Event("scroll"));
+          });
+          // Another change in the same frame.
+          act(() => virtualizer().resizeItem(250, 150));
+
+          expect(container.scrollTop).toBe(anchored - 50);
+        });
+      });
+    });
+
+    describe("the bottom while the view follows it", () => {
+      it("is kept in the same callback when a row outside the live turn changes height", async () => {
+        await withListReadAt(
+          290,
+          async ({ container, measure, idle }) => {
+            act(() => {
+              container.scrollTop = container.scrollHeight - 1 - 600;
+              container.dispatchEvent(new Event("scroll"));
+            });
+            await idle();
+            const before = container.scrollHeight;
+
+            // A row in view, not new content (no run is going), measured
+            // taller than its estimate.
+            measure([[296, 300]]);
+
+            expect(container.scrollHeight).toBe(before + 200);
+            expect(container.scrollTop).toBe(container.scrollHeight - 1 - 600);
+          },
+          { reader: { isPinned: () => true, markOwnScroll: () => {} } },
+        );
+      });
+    });
+  });
+
+  describe("one row tree", () => {
+    it("keeps the mounted messages when a conversation crosses the virtualization threshold", () => {
+      const container = document.createElement("div");
+      Object.defineProperties(container, {
+        clientWidth: { value: 600 },
+        clientHeight: { value: 600 },
+        offsetWidth: { value: 600 },
+        offsetHeight: { value: 600 },
+        scrollHeight: { value: 5100 },
+      });
+      container.getBoundingClientRect = () =>
+        ({ top: 0, width: 600, height: 600 }) as DOMRect;
+      const rect = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: HTMLElement) {
+          const height = this.hasAttribute("data-scroll-anchor") ? 100 : 0;
+          return { width: 600, height, top: 0, bottom: height } as DOMRect;
+        });
+      const messages = (count: number) =>
+        Array.from({ length: count }, (_, index) => message(`m-${index}`));
+      const firstRowSelector = '[data-scroll-anchor="copilotkit-message:m-0"]';
+      try {
+        renderWithCopilotKit({
+          children: (
+            <ScrollElementContext.Provider value={container}>
+              <Harness
+                isPinnedToBottom={false}
+                initialMessages={messages(50)}
+              />
+            </ScrollElementContext.Provider>
+          ),
+        });
+        const plain = document.querySelector<HTMLElement>(firstRowSelector);
+        expect(plain).not.toBeNull();
+        expect(plain!.hasAttribute("data-index")).toBe(false);
+
+        act(() => setMessages!(messages(51)));
+
+        // The same element, now a virtual row: nothing remounted.
+        const virtual = document.querySelector<HTMLElement>(firstRowSelector);
+        expect(virtual).toBe(plain);
+        expect(virtual!.hasAttribute("data-index")).toBe(true);
+      } finally {
+        rect.mockRestore();
+      }
+    });
+  });
+
+  describe("the pin as it is now", () => {
+    it("is read from the scroll view, not from the last render", () => {
+      let pinned = true;
+      renderMessageView({
+        isPinnedToBottom: true,
+        reader: { isPinned: () => pinned, markOwnScroll: () => {} },
+      });
+      const shouldAdjust =
+        virtualizer().shouldAdjustScrollPositionOnItemSizeChange!;
+      expect(shouldAdjust(itemAt(100), 40, scrolledTo(800))).toBe(false);
+
+      // A wheel-up released the pin synchronously; the list has not
+      // re-rendered since, and a row measured now is already unpinned.
+      pinned = false;
+      expect(shouldAdjust(itemAt(100), 40, scrolledTo(800))).toBe(true);
     });
   });
 });
