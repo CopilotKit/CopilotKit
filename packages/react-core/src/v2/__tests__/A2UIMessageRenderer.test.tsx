@@ -245,6 +245,89 @@ describe("A2UIMessageRenderer rendering integration", () => {
     });
   });
 
+  describe("a message that remounts", () => {
+    const helloOperations = [
+      {
+        version: "v0.9",
+        createSurface: {
+          surfaceId: "remount",
+          catalogId: "https://a2ui.org/specification/v0_9/basic_catalog.json",
+        },
+      },
+      {
+        version: "v0.9",
+        updateComponents: {
+          surfaceId: "remount",
+          components: [
+            { id: "root", component: "Text", text: "Hello", variant: "body" },
+          ],
+        },
+      },
+    ];
+
+    function rendererCountingLoaders() {
+      const loader = vi.fn(() => <div data-testid="a2ui-loader" />);
+      const renderer = createA2UIMessageRenderer({
+        theme: {} as Theme,
+        loadingComponent: loader,
+      });
+      return { RenderComponent: renderer.render as React.FC<any>, loader };
+    }
+
+    const message = { id: "surface-message", role: "activity" };
+
+    it("shows a surface it already showed without the loader when it mounts again", async () => {
+      const { RenderComponent, loader } = rendererCountingLoaders();
+      const content = { a2ui_operations: helloOperations };
+      const first = render(
+        <RenderComponent content={content} message={message} agent={null} />,
+      );
+      await waitFor(() =>
+        expect(first.queryByTestId("a2ui-loader")).toBeNull(),
+      );
+      first.unmount();
+      loader.mockClear();
+
+      // A virtualized row scrolled back into view mounts the activity again,
+      // with the operations already on its message.
+      const again = render(
+        <RenderComponent content={content} message={message} agent={null} />,
+      );
+
+      expect(loader).not.toHaveBeenCalled();
+      const surface = again.container.querySelector(
+        "[data-surface-id='remount']",
+      );
+      expect(surface).not.toBeNull();
+      expect(surface!.closest("[aria-hidden='true']")).toBeNull();
+    });
+
+    it("holds the loader for a surface it has not shown yet", async () => {
+      const { RenderComponent } = rendererCountingLoaders();
+      const view = render(
+        <RenderComponent
+          content={{ status: "building" }}
+          message={message}
+          agent={null}
+        />,
+      );
+      expect(view.getByTestId("a2ui-loader")).toBeTruthy();
+
+      view.rerender(
+        <RenderComponent
+          content={{ a2ui_operations: helloOperations }}
+          message={message}
+          agent={null}
+        />,
+      );
+
+      // The loader stays on screen while the surface paints out of view, then
+      // gives way to it.
+      expect(view.getByTestId("a2ui-loader")).toBeTruthy();
+      await waitFor(() => expect(view.queryByTestId("a2ui-loader")).toBeNull());
+    });
+  });
+
   it("should return null when no operations are provided", async () => {
     const renderer = createA2UIMessageRenderer({
       theme: {} as Theme,
