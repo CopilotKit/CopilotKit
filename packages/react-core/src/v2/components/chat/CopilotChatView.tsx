@@ -40,9 +40,35 @@ import { ScrollPinnedContext } from "./scroll-pinned-context";
 import { normalizeAutoScroll } from "./normalize-auto-scroll";
 import type { AutoScrollMode } from "./normalize-auto-scroll";
 import { usePinToSend } from "../../hooks/use-pin-to-send";
+import { prefersReducedMotion } from "../../lib/prefers-reduced-motion";
 
 // Vertical gap between the scroll-to-bottom button and the input container.
 const SCROLL_BUTTON_OFFSET = 16;
+
+/**
+ * How far Page Up / Page Down typed in the input scroll the conversation: a
+ * browser page (Chrome pages by 87.5% of the view, keeping a line of context).
+ */
+const PAGE_SCROLL_FRACTION = 0.875;
+
+/** Scrolls the conversation a page up (-1) or down (1). */
+export type CopilotChatPageScroll = (direction: -1 | 1) => void;
+
+/**
+ * -1 for Page Up, 1 for Page Down, typed plain (a modifier keeps its own
+ * meaning) and not while an input method composes text; 0 for anything else.
+ */
+function pageKeyDirection(event: React.KeyboardEvent): -1 | 0 | 1 {
+  if (
+    event.shiftKey ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.nativeEvent.isComposing
+  )
+    return 0;
+  return event.key === "PageUp" ? -1 : event.key === "PageDown" ? 1 : 0;
+}
 
 // Forward declaration for WelcomeScreen component type
 export type WelcomeScreenProps = WithSlots<
@@ -224,6 +250,8 @@ export function CopilotChatView({
   const [inputContainerEl, setInputContainerEl] =
     useState<HTMLDivElement | null>(null);
   const [inputContainerHeight, setInputContainerHeight] = useState(0);
+  // Filled in by the scroll view (pin-to-bottom): see the input's onKeyDown.
+  const pageScrollRef = useRef<CopilotChatPageScroll | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const resizeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -345,6 +373,7 @@ export function CopilotChatView({
   const BoundScrollView = renderSlot(scrollView, CopilotChatView.ScrollView, {
     autoScroll,
     scrollThreadId,
+    pageScrollRef,
     inputContainerHeight,
     isResizing,
     children: (
@@ -483,6 +512,16 @@ export function CopilotChatView({
 
       <div
         ref={setInputContainerEl}
+        // Page Up / Page Down typed in the input scroll the conversation, as
+        // in other chat apps: the browser would move the caret, and the
+        // conversation next to it would not scroll. Arrow keys stay with the
+        // input.
+        onKeyDown={(event) => {
+          const direction = pageKeyDirection(event);
+          if (!direction || !pageScrollRef.current) return;
+          event.preventDefault();
+          pageScrollRef.current(direction);
+        }}
         data-testid="copilot-input-overlay"
         className="cpk:absolute cpk:bottom-0 cpk:left-0 cpk:right-0 cpk:z-20 cpk:pointer-events-none"
       >
@@ -512,6 +551,7 @@ export namespace CopilotChatView {
     inputContainerHeight: number;
     isResizing: boolean;
     scrollThreadId?: string;
+    pageScrollRef?: React.MutableRefObject<CopilotChatPageScroll | null>;
   }> = ({
     children,
     scrollToBottomButton,
@@ -519,6 +559,7 @@ export namespace CopilotChatView {
     inputContainerHeight,
     isResizing,
     scrollThreadId,
+    pageScrollRef,
   }) => {
     const { isAtBottom, scrollToBottom, stopScroll, scrollRef, state } =
       useStickToBottomContext();
@@ -635,6 +676,27 @@ export namespace CopilotChatView {
         resizeObserver.disconnect();
       };
     }, [scrollEl, scrollToBottom, stopScroll, scrollThreadId]);
+
+    // Page Up / Page Down typed in the input (see CopilotChatView). Scrolling
+    // up leaves the bottom the way the reader's own wheel does; scrolling
+    // down to the end pins again, as any scroll there does.
+    useEffect(() => {
+      if (!pageScrollRef || !scrollEl) return;
+      const pageScroll: CopilotChatPageScroll = (direction) => {
+        if (direction < 0) {
+          pinIntentRef.current = false;
+          stopScroll();
+        }
+        scrollEl.scrollBy({
+          top: direction * scrollEl.clientHeight * PAGE_SCROLL_FRACTION,
+          behavior: prefersReducedMotion() ? "instant" : "smooth",
+        });
+      };
+      pageScrollRef.current = pageScroll;
+      return () => {
+        if (pageScrollRef.current === pageScroll) pageScrollRef.current = null;
+      };
+    }, [pageScrollRef, scrollEl, stopScroll]);
 
     const startBottomPin = useCallback(
       (instant = false) => {
@@ -819,6 +881,12 @@ export namespace CopilotChatView {
     React.HTMLAttributes<HTMLDivElement> & {
       autoScroll?: AutoScrollMode | boolean;
       scrollThreadId?: string;
+      /**
+       * Set by the view to a function that scrolls the conversation a page
+       * up or down; CopilotChatView calls it for Page Up / Page Down typed in
+       * the input. Filled in the default `"pin-to-bottom"` mode.
+       */
+      pageScrollRef?: React.MutableRefObject<CopilotChatPageScroll | null>;
       scrollToBottomButton?: SlotValue<
         React.FC<React.ButtonHTMLAttributes<HTMLButtonElement>>
       >;
@@ -830,6 +898,7 @@ export namespace CopilotChatView {
     children,
     autoScroll = "pin-to-bottom",
     scrollThreadId,
+    pageScrollRef,
     scrollToBottomButton,
     feather,
     inputContainerHeight = 0,
@@ -999,6 +1068,7 @@ export namespace CopilotChatView {
       >
         <ScrollContent
           scrollThreadId={scrollThreadId}
+          pageScrollRef={pageScrollRef}
           scrollToBottomButton={scrollToBottomButton}
           feather={feather}
           inputContainerHeight={inputContainerHeight}
