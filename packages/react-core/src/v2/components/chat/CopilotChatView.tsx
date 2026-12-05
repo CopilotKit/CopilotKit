@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useMemo,
   useRef,
   useState,
   useEffect,
@@ -36,7 +37,11 @@ import {
   CopilotChatDefaultLabels,
 } from "../../providers/CopilotChatConfigurationProvider";
 import { useKeyboardHeight } from "../../hooks/use-keyboard-height";
-import { ScrollPinnedContext } from "./scroll-pinned-context";
+import {
+  ScrollPinnedContext,
+  ScrollPinnedReaderContext,
+} from "./scroll-pinned-context";
+import type { ScrollPinnedReader } from "./scroll-pinned-context";
 import { normalizeAutoScroll } from "./normalize-auto-scroll";
 import type { AutoScrollMode } from "./normalize-auto-scroll";
 import { usePinToSend } from "../../hooks/use-pin-to-send";
@@ -523,6 +528,18 @@ export namespace CopilotChatView {
     const pinIntentRef = useRef(false);
     const stateRef = useRef(state);
     stateRef.current = state;
+    // Read live by the message list (see ScrollPinnedReaderContext). Its own
+    // scroll writes are marked with `ignoreScrollToTop`, which is how
+    // use-stick-to-bottom tells its own writes from the user scrolling.
+    const scrollReader = useMemo<ScrollPinnedReader>(
+      () => ({
+        isPinned: () => stateRef.current.isAtBottom,
+        markOwnScroll: (scrollTop) => {
+          stateRef.current.ignoreScrollToTop = scrollTop;
+        },
+      }),
+      [],
+    );
     useLayoutEffect(() => {
       setScrollEl(scrollRef.current ?? null);
       // scrollRef is a stable object; omitting from deps is intentional.
@@ -610,6 +627,7 @@ export namespace CopilotChatView {
           } else if (readingOffsetRef.current !== null) {
             stopScroll();
             scrollEl.scrollTop = readingOffsetRef.current;
+            scrollReader.markOwnScroll(scrollEl.scrollTop);
           }
         }
       });
@@ -626,7 +644,7 @@ export namespace CopilotChatView {
         cancelAnimationFrame(settleFrame);
         resizeObserver.disconnect();
       };
-    }, [scrollEl, scrollToBottom, stopScroll, scrollThreadId]);
+    }, [scrollEl, scrollToBottom, stopScroll, scrollThreadId, scrollReader]);
 
     const startBottomPin = useCallback(
       (instant = false) => {
@@ -674,39 +692,44 @@ export namespace CopilotChatView {
             the harmless direction, and what it does by default anyway.
 
             The scroll-to-bottom button keeps the combined flag: it should
-            stay hidden anywhere in the near-bottom band. */}
-        <ScrollPinnedContext.Provider value={state.isAtBottom}>
-          <>
-            <StickToBottom.Content
-              className="cpk:overflow-y-auto cpk:overflow-x-hidden"
-              style={{ flex: "1 1 0%", minHeight: 0 }}
-            >
-              <div className="cpk:px-4 cpk:@3xl:px-0 cpk:[div[data-sidebar-chat]_&]:px-8 cpk:[div[data-popup-chat]_&]:px-6">
-                {children}
-              </div>
-            </StickToBottom.Content>
+            stay hidden anywhere in the near-bottom band.
 
-            {BoundFeather}
-
-            {/* Scroll to bottom button - hidden during resize */}
-            {!isAtBottom && !isResizing && (
-              <div
-                className="cpk:absolute cpk:inset-x-0 cpk:flex cpk:justify-center cpk:z-30 cpk:pointer-events-none"
-                style={{
-                  bottom: `${inputContainerHeight + SCROLL_BUTTON_OFFSET}px`,
-                }}
+            The list reads the pin live through ScrollPinnedReaderContext,
+            which closes the lag described above. */}
+        <ScrollPinnedReaderContext.Provider value={scrollReader}>
+          <ScrollPinnedContext.Provider value={state.isAtBottom}>
+            <>
+              <StickToBottom.Content
+                className="cpk:overflow-y-auto cpk:overflow-x-hidden"
+                style={{ flex: "1 1 0%", minHeight: 0 }}
               >
-                {renderSlot(
-                  scrollToBottomButton,
-                  CopilotChatView.ScrollToBottomButton,
-                  {
-                    onClick: () => startBottomPin(),
-                  },
-                )}
-              </div>
-            )}
-          </>
-        </ScrollPinnedContext.Provider>
+                <div className="cpk:px-4 cpk:@3xl:px-0 cpk:[div[data-sidebar-chat]_&]:px-8 cpk:[div[data-popup-chat]_&]:px-6">
+                  {children}
+                </div>
+              </StickToBottom.Content>
+
+              {BoundFeather}
+
+              {/* Scroll to bottom button - hidden during resize */}
+              {!isAtBottom && !isResizing && (
+                <div
+                  className="cpk:absolute cpk:inset-x-0 cpk:flex cpk:justify-center cpk:z-30 cpk:pointer-events-none"
+                  style={{
+                    bottom: `${inputContainerHeight + SCROLL_BUTTON_OFFSET}px`,
+                  }}
+                >
+                  {renderSlot(
+                    scrollToBottomButton,
+                    CopilotChatView.ScrollToBottomButton,
+                    {
+                      onClick: () => startBottomPin(),
+                    },
+                  )}
+                </div>
+              )}
+            </>
+          </ScrollPinnedContext.Provider>
+        </ScrollPinnedReaderContext.Provider>
       </ScrollElementContext.Provider>
     );
   };
