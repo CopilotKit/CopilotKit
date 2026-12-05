@@ -1,0 +1,174 @@
+ADK JS supports both patterns. A `useHumanInTheLoop` tool is a frontend
+tool, so it reaches your agent with no backend change. For `useInterrupt`,
+the agent pauses itself: ADK's `requestInputTool` asks the user for a value,
+and a tool with `requireConfirmation` asks for approval before it runs.
+`@ag-ui/adk-js` reports both as AG-UI interrupts and resumes ADK with the
+answer. ADK JS has no live demo on these pages yet, so the steps below carry
+the code.
+
+<Steps>
+  <Step>
+    ### Let the model ask the user (`useHumanInTheLoop`)
+
+    Register the tool in the browser. CopilotKit renders it when the model
+    calls it, and `respond` sends the user's answer back as the tool result:
+
+    ```tsx title="app/page.tsx"
+    "use client";
+
+    import { z } from "zod";
+    import { useHumanInTheLoop } from "@copilotkit/react-core/v2";
+
+    export function BookCallTool() {
+      useHumanInTheLoop({
+        name: "book_call",
+        description: "Ask the user to pick a time for a call.",
+        parameters: z.object({
+          topic: z.string().describe("What the call is about"),
+        }),
+        render: ({ args, status, respond }) =>
+          status === "complete" ? (
+            <p>Call booked.</p>
+          ) : (
+            <div>
+              <p>Pick a time for {args.topic ?? "the call"}:</p>
+              <button onClick={() => respond?.({ chosen_label: "Tue 3 PM" })}>Tue 3 PM</button>
+              <button onClick={() => respond?.({ cancelled: true })}>None of these work</button>
+            </div>
+          ),
+      });
+      return null;
+    }
+    ```
+
+    Render `<BookCallTool />` inside your `CopilotKit` provider, and name
+    `book_call` in the agent's `instruction` so the model knows when to use it.
+
+  </Step>
+  <Step>
+    ### Pause the run in your agent (`useInterrupt`)
+
+    Give the agent ADK's `requestInputTool`. When the model calls it
+    (`adk_request_input`), the run stops and the client receives an
+    interrupt with reason `input_required`. Its `message` is the question the
+    model wrote:
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+    import { Agent, requestInputTool } from "@google/adk";
+
+    const agent = new Agent({
+      name: "scheduler",
+      model: "gemini-3.8-flash",
+      instruction: `You schedule meetings.
+    When the user asks to book a meeting without an exact time, call
+    adk_request_input once. Its message must name the meeting topic and ask the
+    user to pick a time. After the user answers, confirm the chosen_label. If the
+    answer says cancelled, say the meeting was not booked.`,
+      tools: [requestInputTool],
+    });
+    ```
+
+  </Step>
+  <Step>
+    ### Handle the interrupt in your frontend
+
+    `resolve(payload)` resumes the run. The adapter returns the payload to ADK
+    as the tool's response and also adds it to the conversation, so the model
+    reads the answer. `cancel()` answers `{ cancelled: true }`.
+
+    ```tsx title="app/page.tsx"
+    "use client";
+
+    import { useInterrupt } from "@copilotkit/react-core/v2";
+
+    const SLOTS = [
+      { iso: "2026-12-08T15:00:00Z", label: "Tue 3 PM" },
+      { iso: "2026-12-09T10:00:00Z", label: "Wed 10 AM" },
+    ];
+
+    export function MeetingPicker() {
+      useInterrupt({
+        render: ({ interrupt, resolve, cancel }) => (
+          <div>
+            <p>{interrupt?.message}</p>
+            {SLOTS.map((slot) => (
+              <button
+                key={slot.iso}
+                onClick={() => resolve({ chosen_time: slot.iso, chosen_label: slot.label })}
+              >
+                {slot.label}
+              </button>
+            ))}
+            <button onClick={() => cancel()}>Cancel</button>
+          </div>
+        ),
+      });
+      return null;
+    }
+    ```
+
+    The element renders in `<CopilotChat>` (or `CopilotSidebar`) while the run
+    waits. When your app already selects an agent in its `CopilotKit`
+    provider, `useInterrupt` uses that agent. Pass `agentId` only to target a
+    different one.
+
+  </Step>
+  <Step>
+    ### Ask before a tool runs
+
+    Set `requireConfirmation: true` on a `FunctionTool`, and ADK pauses before
+    every call to it. The interrupt has reason `confirmation`, and
+    `metadata.toolName` names the tool. Its `message` is ADK's own text for
+    developers, so build the prompt from the tool name instead:
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+    import { Agent, FunctionTool } from "@google/adk";
+    import { z } from "zod";
+
+    const deleteFile = new FunctionTool({
+      name: "delete_file",
+      description: "Delete a file from the workspace.",
+      parameters: z.object({ path: z.string() }),
+      requireConfirmation: true,
+      execute: ({ path }) => ({ deleted: path }),
+    });
+
+    const agent = new Agent({
+      name: "file_manager",
+      model: "gemini-3.8-flash",
+      instruction:
+        "You manage files. Use delete_file when the user asks to delete one. " +
+        "If the call is rejected, tell the user the file was kept.",
+      tools: [deleteFile],
+    });
+    ```
+
+    Answer with `{ approved: true }` to run the tool, or `{ approved: false }`
+    to reject the call. ADK then gives the model an error result instead of
+    running the tool:
+
+    ```tsx title="app/page.tsx"
+    "use client";
+
+    import { useInterrupt } from "@copilotkit/react-core/v2";
+
+    export function ToolApproval() {
+      useInterrupt({
+        render: ({ interrupt, resolve }) => (
+          <div>
+            <p>Allow {String(interrupt?.metadata?.toolName ?? "this tool")} to run?</p>
+            <button onClick={() => resolve({ approved: true })}>Approve</button>
+            <button onClick={() => resolve({ approved: false })}>Reject</button>
+          </div>
+        ),
+      });
+      return null;
+    }
+    ```
+
+    Use one `useInterrupt` per agent. When an agent raises both kinds, branch
+    on `interrupt?.reason` (`input_required` or `confirmation`) inside a
+    single `render`.
+
+  </Step>
+</Steps>
