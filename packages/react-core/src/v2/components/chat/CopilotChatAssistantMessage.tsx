@@ -478,6 +478,14 @@ export function CopilotChatAssistantMessage({
     (isLatest === undefined && messages === undefined
       ? true
       : isLatestAssistantMessage);
+  // Once a reply has streamed here it stays in streaming mode while mounted.
+  // Static is a different render path: switching to it when the run ended (or
+  // a later message took the latest place) rebuilt the whole reply, cutting
+  // its fade-ins short and reflowing text the two paths lay out differently.
+  // A reply that never streamed here (loaded from history) still renders
+  // static.
+  const streamedHereRef = useRef(false);
+  if (isStreaming) streamedHereRef.current = true;
 
   const boundMarkdownRenderer = renderSlot(
     markdownRenderer,
@@ -485,7 +493,7 @@ export function CopilotChatAssistantMessage({
     {
       content: message.content || "",
       messageId: message.id,
-      mode: isStreaming ? "streaming" : "static",
+      mode: streamedHereRef.current ? "streaming" : "static",
     },
   );
 

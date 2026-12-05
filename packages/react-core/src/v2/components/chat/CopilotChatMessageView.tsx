@@ -665,6 +665,13 @@ const measurementsOf = (instance: Virtualizer<HTMLElement, Element>) =>
     instance as unknown as { getMeasurements: () => VirtualItem[] }
   ).getMeasurements();
 
+/**
+ * A row below the virtualization threshold: in normal flow, and a block
+ * formatting context like the absolutely positioned virtual row, so its height
+ * (margins included) is the same on both paths.
+ */
+const PLAIN_ROW_STYLE: React.CSSProperties = { display: "flow-root" };
+
 export function CopilotChatMessageView({
   messages = [],
   assistantMessage,
@@ -817,6 +824,31 @@ export function CopilotChatMessageView({
   }
   const isWorkingOn = (turnKey: string) =>
     isRunning && turnKey === latestTurnKey;
+
+  // The first row of the turn being written while a run goes on (the row of
+  // its user message), else none. At the bottom, these rows' growth is new
+  // content, followed with use-stick-to-bottom's animation; any other row
+  // changing height is a measurement, and the bottom is kept at once.
+  let liveFrom = Infinity;
+  if (isRunning) {
+    liveFrom = 0;
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const row = rows[index]!;
+      const holdsTurnStart =
+        row.type === "group"
+          ? row.messages.some((message) => message.id === latestTurnKey)
+          : row.message.id === latestTurnKey;
+      if (holdsTurnStart) {
+        liveFrom = index;
+        break;
+      }
+    }
+  }
+  const liveFromRef = useRef(liveFrom);
+  liveFromRef.current = liveFrom;
+  // Set when a row outside the live turn changed height at the bottom; the
+  // bottom is then kept in the same callback (see keepBottom).
+  const keepBottomRef = useRef(false);
 
   // Work shows while the agent is on it and folds once the reply is done,
   // unless the user has opened or closed it themselves.
@@ -1264,6 +1296,8 @@ export function CopilotChatMessageView({
   // Draw the rows shifted by the held offset. Applied after every render as
   // well as by the settling below, which changes it without rendering.
   const applyHeldOffset = React.useCallback(() => {
+    // The plain rows share these wrappers and keep their natural size.
+    if (!virtualModeRef.current) return;
     const held = heldOffsetRef.current;
     if (spacerRef.current)
       spacerRef.current.style.height = `${renderedTotalRef.current - held}px`;
@@ -1596,14 +1630,27 @@ export function CopilotChatMessageView({
     ) => {
       const measured = lastMeasuredRef.current;
       lastMeasuredRef.current = null;
-      // While the pin is following the bottom it owns the scroll position;
-      // compensating as well is what makes the two fight (see below).
-      if (
-        isPinnedNow() ||
-        resizeAnchorRef.current ||
-        restoringVisibilityRef.current
-      )
+      if (resizeAnchorRef.current || restoringVisibilityRef.current)
         return false;
+      // While the pin is following the bottom it owns the scroll position;
+      // compensating as well is what makes the two fight (see below). A row
+      // outside the turn being written (any row when no run is going) is not
+      // new content, though: its change is a measurement, and leaving it to
+      // the pin's animation scrolled visibly to an end the list already knew.
+      // Then the bottom is kept in this same callback (see keepBottom). Only
+      // when the view is at the end as the size changes: the pin learns of a
+      // user scrolling away a frame late, and the rows mounting where they
+      // scrolled to would pull them back.
+      if (isPinnedNow()) {
+        const element = instance.scrollElement;
+        if (
+          item.index < liveFromRef.current &&
+          element &&
+          element.scrollHeight - element.clientHeight - element.scrollTop <= 2
+        )
+          keepBottomRef.current = true;
+        return false;
+      }
       // Otherwise keep the rule this property replaces rather than
       // compensating for every resize: only a row above the current scroll
       // offset can shift what the reader is looking at when it changes size.
@@ -1815,6 +1862,24 @@ export function CopilotChatMessageView({
     });
   }, [releaseHeldOffset, isPinnedNow, markOwnScroll]);
 
+  // After a row outside the live turn changed the list's height at the
+  // bottom (see shouldAdjustScrollOnResize): the bottom, in this frame.
+  const keepBottom = React.useCallback(() => {
+    if (!keepBottomRef.current) return;
+    keepBottomRef.current = false;
+    const instance = virtualizerRef.current;
+    const element = instance?.scrollElement;
+    if (!instance || !element || !isPinnedNow() || resizeAnchorRef.current)
+      return;
+    // Where use-stick-to-bottom pins (see restoreResizeAnchor).
+    const bottom = element.scrollHeight - 1 - element.clientHeight;
+    if (element.scrollTop >= bottom - 0.5) return;
+    ownScrollWriteRef.current = bottom;
+    element.scrollTop = bottom;
+    markOwnScroll(element);
+    instance.scrollOffset = element.scrollTop + heldOffsetRef.current;
+  }, [isPinnedNow, markOwnScroll]);
+
   // Rows beyond the viewport are rendered by height, not only by count. A row
   // is measured when it mounts, and the virtualizer corrects the scroll
   // position for a size change only while the row is above the viewport. Rows
@@ -1823,36 +1888,51 @@ export function CopilotChatMessageView({
   // viewport's edge: the next row with content was first measured in view, and
   // its height change moved what the reader was looking at while scrolling.
   // Overscan therefore reaches at least a viewport's height in each direction.
-  const rangeExtractor = React.useCallback((range: Range) => {
-    const instance = virtualizerRef.current;
-    const items = instance?.measurementsCache;
-    const reach = instance?.scrollRect?.height ?? 0;
-    if (!items || items.length !== range.count || reach <= 0)
-      return defaultRangeExtractor(range);
-    let start = range.startIndex;
-    for (
-      let above = 0;
-      start > 0 &&
-      range.startIndex - start < MAX_OVERSCAN_ROWS &&
-      (range.startIndex - start < range.overscan || above < reach);
-    ) {
-      start -= 1;
-      above += items[start]!.size;
-    }
-    let end = range.endIndex;
-    for (
-      let below = 0;
-      end < range.count - 1 &&
-      end - range.endIndex < MAX_OVERSCAN_ROWS &&
-      (end - range.endIndex < range.overscan || below < reach);
-    ) {
-      end += 1;
-      below += items[end]!.size;
-    }
-    const indexes: number[] = [];
-    for (let index = start; index <= end; index++) indexes.push(index);
-    return indexes;
-  }, []);
+  const rangeExtractor = React.useCallback(
+    (range: Range) => {
+      const instance = virtualizerRef.current;
+      const items = instance?.measurementsCache;
+      const reach = instance?.scrollRect?.height ?? 0;
+      if (!items || items.length !== range.count || reach <= 0)
+        return defaultRangeExtractor(range);
+      let start = range.startIndex;
+      for (
+        let above = 0;
+        start > 0 &&
+        range.startIndex - start < MAX_OVERSCAN_ROWS &&
+        (range.startIndex - start < range.overscan || above < reach);
+      ) {
+        start -= 1;
+        above += items[start]!.size;
+      }
+      let end = range.endIndex;
+      for (
+        let below = 0;
+        end < range.count - 1 &&
+        end - range.endIndex < MAX_OVERSCAN_ROWS &&
+        (end - range.endIndex < range.overscan || below < reach);
+      ) {
+        end += 1;
+        below += items[end]!.size;
+      }
+      const indexes: number[] = [];
+      for (let index = start; index <= end; index++) indexes.push(index);
+      // While the view follows the bottom, the rows of the last screen (where
+      // it is heading) stay mounted too: rows a run appends there are measured
+      // as they arrive, never counted at an estimate the pin would follow.
+      if (isPinnedNow()) {
+        let tail = range.count;
+        for (let height = 0; tail > end + 1 && height < reach; ) {
+          tail -= 1;
+          height += items[tail]!.size;
+        }
+        for (let index = tail; index < range.count; index++)
+          indexes.push(index);
+      }
+      return indexes;
+    },
+    [isPinnedNow],
+  );
 
   const virtualizer = useVirtualizer({
     // count=0 disables the virtualizer without changing hook call order.
@@ -1873,10 +1953,16 @@ export function CopilotChatMessageView({
     // the rows after it in the same frame instead of at the next render. The
     // list applies its own layout in that same callback below.
     directDomUpdates: shouldVirtualize,
+    // Where the view already is. A conversation that passes the threshold
+    // while shown hands the virtualizer its scroll element for the first
+    // time, and it scrolls the element to this offset (0 by default: the top).
+    initialOffset: () =>
+      (scrollElement?.scrollTop ?? 0) + heldOffsetRef.current,
     onChange: (instance) => {
       renderedTotalRef.current = instance.getTotalSize();
       applyHeldOffset();
       restoreResizeAnchor();
+      keepBottom();
     },
     // Assume a 600 px viewport before the real element is measured so that
     // the first virtual render shows ~6 items rather than 0.
@@ -2019,12 +2105,47 @@ export function CopilotChatMessageView({
   const lastEndAlignedFirstMessageRef = React.useRef<string | undefined>(
     undefined,
   );
+  // The thread last rendered as plain rows. Plain and virtual rows share one
+  // tree (see the render below), and a plain row's height is recorded as its
+  // estimate in the commit that renders it, and again whenever it changes, so
+  // the virtual layout starts where the plain one was when the thread passes
+  // the threshold.
+  const plainThreadRef = React.useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (shouldVirtualize || !rows.length) return;
+    plainThreadRef.current = firstMessageId;
+    const container = shiftedRowsRef.current;
+    if (!container) return;
+    const record = (row: Element, height: number) => {
+      const key = (row as HTMLElement).dataset.scrollAnchor;
+      if (key !== undefined && height > 0)
+        measuredRef.current.estimates.set(key, height);
+    };
+    for (const row of container.children)
+      record(row, row.getBoundingClientRect().height);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries)
+        record(
+          entry.target,
+          entry.borderBoxSize?.[0]?.blockSize ??
+            entry.target.getBoundingClientRect().height,
+        );
+    });
+    for (const row of container.children) observer.observe(row);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rows are read through rowKeys
+  }, [shouldVirtualize, rowKeys, firstMessageId]);
+
   useLayoutEffect(() => {
     if (!shouldVirtualize || !rows.length) return;
     // Resizing a hidden host can temporarily disable virtualization. Do not
     // align again when the same message list becomes measurable once more.
     if (lastEndAlignedFirstMessageRef.current === firstMessageId) return;
     lastEndAlignedFirstMessageRef.current = firstMessageId;
+    // A thread that passed the threshold while shown stays where it is: only
+    // a thread that opens virtualized starts at its end.
+    if (plainThreadRef.current === firstMessageId) return;
     virtualizer.scrollToIndex(rows.length - 1, {
       align: "end",
     });
@@ -2307,11 +2428,11 @@ export function CopilotChatMessageView({
     };
   }, [scrollElementFromCtx, virtualizer, firstMessageId, isPinnedNow]);
 
-  // Build the flat element list only when we're not virtualizing (avoids
-  // creating 500 React elements that we'd immediately discard).
-  const messageElements: React.ReactElement[] = shouldVirtualize
-    ? []
-    : rows.flatMap(renderRow);
+  // The flat element list is only for the `children` render prop (which never
+  // virtualizes); the list below renders its rows itself.
+  const messageElements: React.ReactElement[] = children
+    ? rows.flatMap(renderRow)
+    : [];
 
   // ---------------------------------------------------------------------------
   // children render prop (custom layout, always non-virtual)
@@ -2362,48 +2483,67 @@ export function CopilotChatMessageView({
           )}
           {...props}
         >
-          {shouldVirtualize ? (
-            // Virtual path: only visible items are in the DOM; outer div maintains
-            // total scroll height so the scrollbar reflects the full list size.
+          {/* One tree for both paths: spacer > rows wrapper > one keyed
+              wrapper per row. A different tree per path remounted every
+              message the moment a conversation crossed the threshold. On the
+              virtual path only the rows in range are in the DOM, and the
+              spacer keeps the total scroll height so the scrollbar reflects
+              the full list; on the plain path the wrappers carry no style and
+              every row is in normal flow. */}
+          <div
+            ref={spacerRef}
+            style={
+              shouldVirtualize
+                ? {
+                    height: renderedTotalRef.current - heldOffsetRef.current,
+                    position: "relative",
+                    overflowAnchor: "none",
+                  }
+                : undefined
+            }
+          >
             <div
-              ref={spacerRef}
-              style={{
-                height: renderedTotalRef.current - heldOffsetRef.current,
-                position: "relative",
-                overflowAnchor: "none",
-              }}
+              ref={attachShiftedRows}
+              style={
+                shouldVirtualize
+                  ? {
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: heldOffsetRef.current
+                        ? `translateY(${-heldOffsetRef.current}px)`
+                        : undefined,
+                    }
+                  : undefined
+              }
             >
-              <div
-                ref={attachShiftedRows}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  transform: heldOffsetRef.current
-                    ? `translateY(${-heldOffsetRef.current}px)`
-                    : undefined,
-                }}
-              >
-                {virtualizer.getVirtualItems().map((virtualItem) => {
-                  const row = rows[virtualItem.index]!;
-                  return (
+              {shouldVirtualize
+                ? virtualizer.getVirtualItems().map((virtualItem) => {
+                    const row = rows[virtualItem.index]!;
+                    return (
+                      <div
+                        key={rowKey(row)}
+                        data-index={virtualItem.index}
+                        data-scroll-anchor={rowKey(row)}
+                        ref={measureMountedRow}
+                        style={VIRTUAL_ROW_STYLE}
+                      >
+                        {renderRow(row)}
+                      </div>
+                    );
+                  })
+                : rows.map((row) => (
                     <div
                       key={rowKey(row)}
-                      data-index={virtualItem.index}
                       data-scroll-anchor={rowKey(row)}
-                      ref={measureMountedRow}
-                      style={VIRTUAL_ROW_STYLE}
+                      style={PLAIN_ROW_STYLE}
                     >
                       {renderRow(row)}
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
             </div>
-          ) : (
-            messageElements
-          )}
+          </div>
           {interruptElement}
           {pendingWorkSummary && renderWorkSummary(latestTurnKey, [])}
           {showCursor && (

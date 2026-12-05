@@ -431,8 +431,12 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
       });
     }
 
-    function renderRange(heights: number[], visible: [number, number]) {
-      renderMessageView({ isPinnedToBottom: false });
+    function renderRange(
+      heights: number[],
+      visible: [number, number],
+      isPinnedToBottom = false,
+    ) {
+      renderMessageView({ isPinnedToBottom });
       const instance = virtualizer();
       Object.assign(instance, {
         measurementsCache: rowsOf(heights),
@@ -470,6 +474,15 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
     it("stops after a bounded number of rows", () => {
       const { first } = renderRange(Array(1000).fill(0), [900, 909]);
       expect(first).toBe(500);
+    });
+
+    it("keeps the last screen of rows mounted while the view follows the bottom", () => {
+      // Rows a run appends there are measured as they arrive rather than
+      // counted at an estimate the pin would follow.
+      const { last } = renderRange(Array(200).fill(100), [100, 109], true);
+      expect(last).toBe(199);
+      const unpinned = renderRange(Array(200).fill(100), [100, 109]);
+      expect(unpinned.last).toBe(115);
     });
   });
 
@@ -1256,6 +1269,78 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
           expect(container.scrollTop).toBe(anchored - 50);
         });
       });
+    });
+
+    describe("the bottom while the view follows it", () => {
+      it("is kept in the same callback when a row outside the live turn changes height", async () => {
+        await withListReadAt(
+          290,
+          async ({ container, measure, idle }) => {
+            act(() => {
+              container.scrollTop = container.scrollHeight - 1 - 600;
+              container.dispatchEvent(new Event("scroll"));
+            });
+            await idle();
+            const before = container.scrollHeight;
+
+            // A row in view, not new content (no run is going), measured
+            // taller than its estimate.
+            measure([[296, 300]]);
+
+            expect(container.scrollHeight).toBe(before + 200);
+            expect(container.scrollTop).toBe(container.scrollHeight - 1 - 600);
+          },
+          { reader: { isPinned: () => true, markOwnScroll: () => {} } },
+        );
+      });
+    });
+  });
+
+  describe("one row tree", () => {
+    it("keeps the mounted messages when a conversation crosses the virtualization threshold", () => {
+      const container = document.createElement("div");
+      Object.defineProperties(container, {
+        clientWidth: { value: 600 },
+        clientHeight: { value: 600 },
+        offsetWidth: { value: 600 },
+        offsetHeight: { value: 600 },
+        scrollHeight: { value: 5100 },
+      });
+      container.getBoundingClientRect = () =>
+        ({ top: 0, width: 600, height: 600 }) as DOMRect;
+      const rect = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: HTMLElement) {
+          const height = this.hasAttribute("data-scroll-anchor") ? 100 : 0;
+          return { width: 600, height, top: 0, bottom: height } as DOMRect;
+        });
+      const messages = (count: number) =>
+        Array.from({ length: count }, (_, index) => message(`m-${index}`));
+      const firstRowSelector = '[data-scroll-anchor="copilotkit-message:m-0"]';
+      try {
+        renderWithCopilotKit({
+          children: (
+            <ScrollElementContext.Provider value={container}>
+              <Harness
+                isPinnedToBottom={false}
+                initialMessages={messages(50)}
+              />
+            </ScrollElementContext.Provider>
+          ),
+        });
+        const plain = document.querySelector<HTMLElement>(firstRowSelector);
+        expect(plain).not.toBeNull();
+        expect(plain!.hasAttribute("data-index")).toBe(false);
+
+        act(() => setMessages!(messages(51)));
+
+        // The same element, now a virtual row: nothing remounted.
+        const virtual = document.querySelector<HTMLElement>(firstRowSelector);
+        expect(virtual).toBe(plain);
+        expect(virtual!.hasAttribute("data-index")).toBe(true);
+      } finally {
+        rect.mockRestore();
+      }
     });
   });
 

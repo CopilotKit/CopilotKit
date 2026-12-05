@@ -45,9 +45,26 @@ import type { ScrollPinnedReader } from "./scroll-pinned-context";
 import { normalizeAutoScroll } from "./normalize-auto-scroll";
 import type { AutoScrollMode } from "./normalize-auto-scroll";
 import { usePinToSend } from "../../hooks/use-pin-to-send";
+import { flushSync } from "react-dom";
 
 // Vertical gap between the scroll-to-bottom button and the input container.
 const SCROLL_BUTTON_OFFSET = 16;
+
+/**
+ * Whether the conversation's last rows are rendered: the lowest rendered row
+ * reaches the end of the virtual list's spacer. A list that is not
+ * virtualized renders every row.
+ */
+function endIsRendered(scrollElement: HTMLElement | null): boolean {
+  const rows = scrollElement?.querySelectorAll("[data-index]");
+  if (!rows || rows.length === 0) return true;
+  const spacer = rows[0]!.parentElement?.parentElement;
+  if (!spacer) return true;
+  let bottom = -Infinity;
+  for (const row of rows)
+    bottom = Math.max(bottom, row.getBoundingClientRect().bottom);
+  return bottom >= spacer.getBoundingClientRect().bottom - 1;
+}
 
 // Forward declaration for WelcomeScreen component type
 export type WelcomeScreenProps = WithSlots<
@@ -244,25 +261,30 @@ export function CopilotChatView({
       for (const entry of entries) {
         const newHeight = entry.contentRect.height;
 
-        // Update height and set resizing state
-        setInputContainerHeight((prevHeight) => {
-          if (newHeight !== prevHeight) {
-            setIsResizing(true);
+        // Update height and set resizing state. Committed in this callback,
+        // so the conversation's padding changes in the frame the input does:
+        // a render a frame later read the padding as new content and animated
+        // the view to it.
+        flushSync(() =>
+          setInputContainerHeight((prevHeight) => {
+            if (newHeight !== prevHeight) {
+              setIsResizing(true);
 
-            // Clear existing timeout
-            if (resizeTimeoutRef.current) {
-              clearTimeout(resizeTimeoutRef.current);
+              // Clear existing timeout
+              if (resizeTimeoutRef.current) {
+                clearTimeout(resizeTimeoutRef.current);
+              }
+
+              // Set isResizing to false after a short delay
+              resizeTimeoutRef.current = setTimeout(() => {
+                setIsResizing(false);
+              }, 250);
+
+              return newHeight;
             }
-
-            // Set isResizing to false after a short delay
-            resizeTimeoutRef.current = setTimeout(() => {
-              setIsResizing(false);
-            }, 250);
-
-            return newHeight;
-          }
-          return prevHeight;
-        });
+            return prevHeight;
+          }),
+        );
       }
     });
 
@@ -540,6 +562,15 @@ export namespace CopilotChatView {
       }),
       [],
     );
+    // The input's height changed (committed in its observer's callback): a
+    // view stuck to the bottom goes back to it in the same layout pass, so the
+    // conversation's end stays on the input's top edge as the input grows or
+    // shrinks.
+    useLayoutEffect(() => {
+      const current = stateRef.current;
+      if (current.isAtBottom && !current.escapedFromLock)
+        current.scrollTop = current.calculatedTargetScrollTop;
+    }, [inputContainerHeight]);
     useLayoutEffect(() => {
       setScrollEl(scrollRef.current ?? null);
       // scrollRef is a stable object; omitting from deps is intentional.
@@ -650,9 +681,20 @@ export namespace CopilotChatView {
       (instant = false) => {
         readingOffsetRef.current = null;
         pinIntentRef.current = true;
-        scrollToBottom(instant ? { animation: "instant" } : undefined);
+        if (!instant || !scrollEl) {
+          scrollToBottom(instant ? { animation: "instant" } : undefined);
+          return;
+        }
+        // Locked and rendered now (the list mounts its last rows while
+        // pinned), then the view at the end in this same task: the next frame
+        // paints the end with its rows. Moved in use-stick-to-bottom's next
+        // animation frame instead, a row streaming in between could paint the
+        // end without it.
+        flushSync(() => scrollToBottom({ animation: "instant" }));
+        scrollEl.scrollTop = scrollEl.scrollHeight - 1 - scrollEl.clientHeight;
+        scrollReader.markOwnScroll(scrollEl.scrollTop);
       },
-      [scrollToBottom],
+      [scrollToBottom, scrollEl, scrollReader],
     );
 
     const previousScrollThreadId = useRef(scrollThreadId);
@@ -699,9 +741,14 @@ export namespace CopilotChatView {
         <ScrollPinnedReaderContext.Provider value={scrollReader}>
           <ScrollPinnedContext.Provider value={state.isAtBottom}>
             <>
+              {/* `overflow-x: clip` clips sideways overflow without making this
+                element a scroll container (`hidden` would turn the other axis
+                into `auto`). The outer element does all the scrolling: an
+                inner scrollbar flashed whenever a virtual row grew past the
+                spacer before it was re-measured, and every reply in view
+                re-wrapped to the narrower width and back. */}
               <StickToBottom.Content
-                className="cpk:overflow-y-auto cpk:overflow-x-hidden"
-                style={{ flex: "1 1 0%", minHeight: 0 }}
+                style={{ flex: "1 1 0%", minHeight: 0, overflowX: "clip" }}
               >
                 <div className="cpk:px-4 cpk:@3xl:px-0 cpk:[div[data-sidebar-chat]_&]:px-8 cpk:[div[data-popup-chat]_&]:px-6">
                   {children}
@@ -722,7 +769,11 @@ export namespace CopilotChatView {
                     scrollToBottomButton,
                     CopilotChatView.ScrollToBottomButton,
                     {
-                      onClick: () => startBottomPin(),
+                      // Smooth only through rendered rows. The pin moves the
+                      // view a frame before the list learns each position, so a
+                      // smooth scroll from far up crossed rows not rendered yet
+                      // and painted them blank; from there it jumps.
+                      onClick: () => startBottomPin(!endIsRendered(scrollEl)),
                     },
                   )}
                 </div>
@@ -1009,7 +1060,11 @@ export namespace CopilotChatView {
           className,
         )}
         resize="smooth"
-        initial="smooth"
+        // The first scroll to the end, when the content first gets its
+        // height, is instant: animated, opening a long conversation painted
+        // its top for a frame and then slid down. Later growth (a streaming
+        // reply) still follows with the smooth `resize` animation.
+        initial="instant"
         {...props}
       >
         <ScrollContent
