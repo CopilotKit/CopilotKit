@@ -27,6 +27,7 @@ import {
 } from "./scroll-pinned-context";
 import type { WithSlots } from "../../lib/slots";
 import { renderSlot, isReactComponentType } from "../../lib/slots";
+import { prefersReducedMotion } from "../../lib/prefers-reduced-motion";
 import CopilotChatAssistantMessage from "./CopilotChatAssistantMessage";
 import type { CopilotChatFeedbackMessage } from "./CopilotChatAssistantMessage";
 import CopilotChatUserMessage from "./CopilotChatUserMessage";
@@ -672,6 +673,100 @@ const measurementsOf = (instance: Virtualizer<HTMLElement, Element>) =>
  */
 const PLAIN_ROW_STYLE: React.CSSProperties = { display: "flow-root" };
 
+/** Entrance fades in the message list: opacity only, no layout change. */
+const ROW_ENTER_FADE: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
+const ROW_ENTER_TIMING: KeyframeAnimationOptions = {
+  duration: 180,
+  easing: "ease-out",
+};
+// From 40 %, so the swap from placeholder to content has no blank moment.
+const PLACEHOLDER_REVEAL_FADE: Keyframe[] = [{ opacity: 0.4 }, { opacity: 1 }];
+const PLACEHOLDER_REVEAL_TIMING: KeyframeAnimationOptions = {
+  duration: 150,
+  easing: "ease-out",
+};
+
+/** A placeholder's look: skeleton lines, themable with `--cpk-message-placeholder`. */
+const PLACEHOLDER_BACKGROUND =
+  "var(--cpk-message-placeholder, repeating-linear-gradient(transparent 0 12px, rgb(127 127 127 / 0.1) 12px 24px, transparent 24px 36px))";
+
+/**
+ * One row of the list, on both paths, so a conversation crossing the
+ * virtualization threshold keeps its rows (one element type, one key).
+ *
+ * A virtual row (`index` set) mounted while the reader seeks with the
+ * scrollbar (`deferred`) shows a placeholder of the row's known size until the
+ * view rests, then renders its content as deferred, interruptible work, so a
+ * fast drag across the history stays smooth. Rows that come into view by
+ * continuous scrolling render at once, and a row keeps its content once shown.
+ * React 18 ignores `useDeferredValue`'s initial value: no placeholders.
+ */
+function ListRow({
+  index,
+  anchorKey,
+  deferred = false,
+  resting = true,
+  size,
+  measureRef,
+  children,
+}: {
+  /** The row's index on the virtual path; unset on the plain path. */
+  index?: number;
+  anchorKey: string;
+  deferred?: boolean;
+  resting?: boolean;
+  size?: number;
+  measureRef?: (element: HTMLDivElement | null) => void;
+  children: React.ReactNode;
+}) {
+  const shownRef = useRef(!deferred);
+  const ready = React.useDeferredValue(shownRef.current || resting, !deferred);
+  if (ready) shownRef.current = true;
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const placeholderShownRef = useRef(!ready);
+  const attachRow = React.useCallback(
+    (element: HTMLDivElement | null) => {
+      rowRef.current = element;
+      measureRef?.(element);
+    },
+    [measureRef],
+  );
+  useLayoutEffect(() => {
+    if (!ready) {
+      placeholderShownRef.current = true;
+      return;
+    }
+    if (!placeholderShownRef.current) return;
+    placeholderShownRef.current = false;
+    if (!prefersReducedMotion())
+      rowRef.current?.animate?.(
+        PLACEHOLDER_REVEAL_FADE,
+        PLACEHOLDER_REVEAL_TIMING,
+      );
+  }, [ready]);
+  const style =
+    index === undefined
+      ? PLAIN_ROW_STYLE
+      : ready
+        ? VIRTUAL_ROW_STYLE
+        : {
+            ...VIRTUAL_ROW_STYLE,
+            height: size,
+            background: PLACEHOLDER_BACKGROUND,
+          };
+  return (
+    <div
+      data-index={index}
+      data-scroll-anchor={anchorKey}
+      data-copilotkit-placeholder={ready ? undefined : ""}
+      ref={attachRow}
+      style={style}
+    >
+      {ready ? children : null}
+    </div>
+  );
+}
+
 export function CopilotChatMessageView({
   messages = [],
   assistantMessage,
@@ -1268,6 +1363,34 @@ export function CopilotChatMessageView({
   // held offset. The rows are drawn in a wrapper shifted up by the held
   // offset, inside a spacer that is that much shorter.
   const heldOffsetRef = React.useRef(0);
+
+  // A mouse or pen holds the view's scrollbar: the reader seeks through the
+  // history rather than reads it, so rows mounting now show a placeholder
+  // until the view rests (see ListRow). Each step of a fast thumb
+  // drag otherwise rendered a dozen messages in full, the drag stuttered, and
+  // the browser dropped pointer moves.
+  const seekingRef = React.useRef(false);
+  // False from a seek until the view has not scrolled for `SCROLL_SETTLE_MS`.
+  const [viewResting, setViewResting] = React.useState(true);
+  const restTimerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const awaitRest = React.useCallback(() => {
+    if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
+    restTimerRef.current = setTimeout(() => {
+      restTimerRef.current = undefined;
+      setViewResting(true);
+    }, SCROLL_SETTLE_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(restTimerRef.current), []);
+
+  // Every message id this list has shown, and the thread they belong to. A
+  // row none of whose messages is known yet is a new message's, and fades in
+  // once. Any other mount (scrolled to, a thread opened, a group taking in
+  // one more message) does not.
+  const knownMessageIdsRef = React.useRef<Set<string> | null>(null);
+  const knownMessagesThreadRef = React.useRef<string | undefined>(undefined);
+
   const spacerRef = React.useRef<HTMLDivElement | null>(null);
   const shiftedRowsRef = React.useRef<HTMLDivElement | null>(null);
   // The rows' wrapper is also the virtualizer's container: with
@@ -1565,6 +1688,19 @@ export function CopilotChatMessageView({
       _entry: ResizeObserverEntry | undefined,
       instance: Virtualizer<HTMLElement, Element>,
     ) => {
+      // A placeholder stands at the size the row is placed with; its own
+      // height says nothing about the row's content.
+      if (
+        (el as HTMLElement | null)?.hasAttribute?.(
+          "data-copilotkit-placeholder",
+        )
+      ) {
+        lastMeasuredRef.current = null;
+        return (
+          instance.measurementsCache[Number((el as HTMLElement).dataset.index)]
+            ?.size ?? el.getBoundingClientRect().height
+        );
+      }
       // Row refs and observers can run before the container observer. Capture
       // the old reading position before any row reports its resized height.
       captureResizeAnchor(instance);
@@ -2029,6 +2165,8 @@ export function CopilotChatMessageView({
     };
     const scrolling = () => {
       userScrollingRef.current = true;
+      // A seek is waiting for the view to rest: it has not yet.
+      if (restTimerRef.current !== undefined) awaitRest();
       if (settleFrame !== undefined) {
         cancelAnimationFrame(settleFrame);
         settleFrame = undefined;
@@ -2052,7 +2190,30 @@ export function CopilotChatMessageView({
       touching = false;
       scrolling();
     };
+    // A mouse or pen held down on the view (its scrollbar's thumb, mostly)
+    // holds the view as a finger does: nothing is settled under the reader's
+    // hand. A press on the scrollbar itself, outside the content box, is a
+    // seek. The press is heard on the view; the release on the window, as it
+    // often lands outside the view. Touch keeps its own events: the browser
+    // cancels the pointer once it takes over panning, finger still down.
+    const onPointerUp = () => {
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerUp, true);
+      touching = false;
+      seekingRef.current = false;
+      if (userScrollingRef.current || heldOffsetRef.current !== 0) scrolling();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === "touch" || event.button !== 0) return;
+      touching = true;
+      const x = event.clientX - element.getBoundingClientRect().left;
+      seekingRef.current =
+        x < element.clientLeft || x >= element.clientLeft + element.clientWidth;
+      window.addEventListener("pointerup", onPointerUp, true);
+      window.addEventListener("pointercancel", onPointerUp, true);
+    };
     element.addEventListener("scroll", onScroll, { passive: true });
+    element.addEventListener("pointerdown", onPointerDown, { passive: true });
     element.addEventListener("wheel", scrolling, { passive: true });
     element.addEventListener("touchstart", onTouchStart, { passive: true });
     element.addEventListener("touchend", onTouchEnd, { passive: true });
@@ -2066,8 +2227,11 @@ export function CopilotChatMessageView({
       element.removeEventListener("touchstart", onTouchStart);
       element.removeEventListener("touchend", onTouchEnd);
       element.removeEventListener("touchcancel", onTouchEnd);
+      element.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerUp, true);
     };
-  }, [shouldVirtualize, scrollElement, releaseHeldOffset]);
+  }, [shouldVirtualize, scrollElement, releaseHeldOffset, awaitRest]);
 
   // While the pin-to-bottom behaviour is following the bottom it is already
   // going to move the scroll position, and its ResizeObserver reads our
@@ -2428,6 +2592,45 @@ export function CopilotChatMessageView({
     };
   }, [scrollElementFromCtx, virtualizer, firstMessageId, isPinnedNow]);
 
+  // A render while the reader seeks with the scrollbar mounts rows the reader
+  // is only passing (see seekingRef). Not while the list keeps an anchor (a
+  // resize) or follows the bottom.
+  const seeking =
+    seekingRef.current && !resizeAnchorRef.current && !isPinnedNow();
+  if (seeking && viewResting) setViewResting(false);
+  useLayoutEffect(() => {
+    if (!viewResting) awaitRest();
+  }, [viewResting, awaitRest]);
+
+  // New rows fade in once (see knownMessageIdsRef), from a layout effect, so
+  // the fade starts before the row's first paint. Web Animations, so no
+  // stylesheet is needed.
+  useLayoutEffect(() => {
+    const idsOf = (row: MessageRow) =>
+      row.type === "message"
+        ? [row.message.id]
+        : row.messages.map((message) => message.id);
+    const known = knownMessageIdsRef.current;
+    if (!known || knownMessagesThreadRef.current !== firstMessageId) {
+      knownMessageIdsRef.current = new Set(rows.flatMap(idsOf));
+      knownMessagesThreadRef.current = firstMessageId;
+      return;
+    }
+    const entering = new Set<string>();
+    for (const row of rows) {
+      const ids = idsOf(row);
+      const isNew = !ids.some((id) => known.has(id));
+      for (const id of ids) known.add(id);
+      if (isNew) entering.add(rowKey(row));
+    }
+    if (entering.size === 0 || prefersReducedMotion()) return;
+    for (const element of shiftedRowsRef.current?.children ?? []) {
+      const key = (element as HTMLElement).dataset.scrollAnchor;
+      if (key !== undefined && entering.has(key))
+        element.animate?.(ROW_ENTER_FADE, ROW_ENTER_TIMING);
+    }
+  });
+
   // The flat element list is only for the `children` render prop (which never
   // virtualizes); the list below renders its rows itself.
   const messageElements: React.ReactElement[] = children
@@ -2522,25 +2725,23 @@ export function CopilotChatMessageView({
                 ? virtualizer.getVirtualItems().map((virtualItem) => {
                     const row = rows[virtualItem.index]!;
                     return (
-                      <div
+                      <ListRow
                         key={rowKey(row)}
-                        data-index={virtualItem.index}
-                        data-scroll-anchor={rowKey(row)}
-                        ref={measureMountedRow}
-                        style={VIRTUAL_ROW_STYLE}
+                        index={virtualItem.index}
+                        anchorKey={rowKey(row)}
+                        deferred={seeking}
+                        resting={(viewResting || isPinnedNow()) && !seeking}
+                        size={virtualItem.size}
+                        measureRef={measureMountedRow}
                       >
                         {renderRow(row)}
-                      </div>
+                      </ListRow>
                     );
                   })
                 : rows.map((row) => (
-                    <div
-                      key={rowKey(row)}
-                      data-scroll-anchor={rowKey(row)}
-                      style={PLAIN_ROW_STYLE}
-                    >
+                    <ListRow key={rowKey(row)} anchorKey={rowKey(row)}>
                       {renderRow(row)}
-                    </div>
+                    </ListRow>
                   ))}
             </div>
           </div>

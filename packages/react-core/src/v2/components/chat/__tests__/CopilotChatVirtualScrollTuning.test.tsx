@@ -118,6 +118,10 @@ const translateY = (element: HTMLElement | null | undefined) =>
     )?.[1] ?? 0,
   );
 
+/** Rows showing a placeholder instead of their content. */
+const placeholders = () =>
+  document.querySelectorAll("[data-copilotkit-placeholder]");
+
 function message(id: string): Message {
   return { id, role: "user", content: id } as Message;
 }
@@ -819,7 +823,7 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
         }
       } as typeof ResizeObserver;
       container.getBoundingClientRect = () =>
-        ({ top: 0, width: 600, height: 600 }) as DOMRect;
+        ({ top: 0, left: 0, width: 600, height: 600 }) as DOMRect;
       // A write lands within the scroll range, as the browser keeps it.
       const scrollTo = vi.fn(({ top }: ScrollToOptions) => {
         container.scrollTop = Math.min(
@@ -1268,6 +1272,67 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
 
           expect(container.scrollTop).toBe(anchored - 50);
         });
+      });
+    });
+
+    describe("seeking with the scrollbar", () => {
+      it("shows placeholders for rows mounted while the scrollbar is held, then their content once the view rests", async () => {
+        await withListReadAt(200, async ({ container, userScroll, idle }) => {
+          await idle();
+          // A press on the scrollbar, right of the 600 px content box.
+          act(() => {
+            container.dispatchEvent(
+              new MouseEvent("pointerdown", { button: 0, clientX: 610 }),
+            );
+          });
+
+          userScroll(-5000);
+
+          expect(placeholders().length).toBeGreaterThan(0);
+          for (const row of placeholders())
+            expect(row.childElementCount).toBe(0);
+
+          act(() => {
+            window.dispatchEvent(new MouseEvent("pointerup"));
+          });
+          await idle();
+
+          expect(placeholders().length).toBe(0);
+        });
+      });
+
+      it("renders rows scrolled to with the wheel or keys at once", async () => {
+        await withListReadAt(200, async ({ userScroll, idle }) => {
+          await idle();
+
+          userScroll(-5000);
+
+          expect(placeholders().length).toBe(0);
+        });
+      });
+
+      it("measures a placeholder at the size its row is placed with", () => {
+        renderMessageView({
+          isPinnedToBottom: false,
+          initialMessages: [message("a"), message("b")],
+        });
+        const instance = virtualizer();
+        Object.assign(instance, {
+          measurementsCache: [
+            { index: 0, key: "a", start: 0, end: 240, size: 240 },
+          ],
+        });
+        const placeholder = {
+          isConnected: true,
+          dataset: { index: "0" },
+          hasAttribute: (name: string) =>
+            name === "data-copilotkit-placeholder",
+          getBoundingClientRect: () => ({ height: 36 }) as DOMRect,
+        } as unknown as Element;
+
+        expect(
+          instance.options.measureElement(placeholder, undefined, instance),
+        ).toBe(240);
       });
     });
 
