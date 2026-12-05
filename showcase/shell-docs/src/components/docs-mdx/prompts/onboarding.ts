@@ -222,6 +222,7 @@ export const FRONTEND_NAMES: Record<string, string> = {
   "react-spa": "React SPA",
   vue: "Vue",
   "react-native": "React Native",
+  flutter: "Flutter",
   angular: "Angular",
   slack: "Slack",
   teams: "Teams",

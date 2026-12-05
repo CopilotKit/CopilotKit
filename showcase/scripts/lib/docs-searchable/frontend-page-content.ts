@@ -36,6 +36,8 @@ const FRONTEND_REFERENCE_SLUGS = {
   vue: "reference/vue",
   "react-native": "reference/react-native",
   angular: "reference/angular",
+  // No Flutter reference on this site yet; the SDK's own API docs are on pub.dev.
+  flutter: "reference",
   slack: "reference/channels",
   teams: "reference/channels",
 } satisfies Record<FrontendPageId, string>;

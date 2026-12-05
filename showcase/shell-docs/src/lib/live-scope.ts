@@ -59,6 +59,7 @@ export function liveFrontend(segment: string | undefined) {
 export const LIVE_FRONTENDS: Record<string, FrontendId> = {
   vue: "vue",
   "react-native": "react-native",
+  flutter: "flutter",
   angular: "angular",
   slack: "slack",
   teams: "teams",
@@ -76,6 +77,7 @@ export const FRONTEND_FOLDERS: Partial<Record<FrontendId, string[]>> = {
   vue: ["frontends/vue"],
   angular: ["frontends/angular"],
   "react-native": ["frontends/react-native"],
+  flutter: ["frontends/flutter"],
   slack: ["frontends/slack", "channels"],
   teams: ["frontends/teams", "channels"],
 };
