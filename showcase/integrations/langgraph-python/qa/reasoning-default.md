@@ -1,4 +1,4 @@
-# QA: Reasoning (Default) — LangGraph (Python)
+# QA: Reasoning (Default) — LangChain (Python)
 
 > Stub — authored for column completeness. This demo verifies the
 > built-in `CopilotChatReasoningMessage` renders without a custom slot

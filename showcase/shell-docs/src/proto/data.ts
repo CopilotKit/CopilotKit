@@ -3,59 +3,11 @@
 // languages, demo counts (the `features` list length) and capabilities come
 // from showcase/integrations/*/manifest.yaml. Page content is illustrative.
 
-import { liveFramework } from "@/lib/live-scope";
-export type FrontendId =
-  | "react"
-  | "vue"
-  | "angular"
-  | "react-native"
-  | "slack"
-  | "teams";
-
-export const FRONTENDS: {
-  id: FrontendId;
-  name: string;
-  summary: string;
-  /** Channels are the chat-platform SDKs (`@copilotkit/channels-*`). */
-  kind: "app" | "channel";
-}[] = [
-  {
-    id: "react",
-    name: "React",
-    summary: "Provider, hooks, and chat components.",
-    kind: "app",
-  },
-  {
-    id: "vue",
-    name: "Vue",
-    summary: "Vue 3 provider, composables, and chat primitives.",
-    kind: "app",
-  },
-  {
-    id: "angular",
-    name: "Angular",
-    summary: "Components, directives, and services.",
-    kind: "app",
-  },
-  {
-    id: "react-native",
-    name: "React Native",
-    summary: "Bindings for React Native and Expo apps.",
-    kind: "app",
-  },
-  {
-    id: "slack",
-    name: "Slack",
-    summary: "Run your agent as a Slack bot.",
-    kind: "channel",
-  },
-  {
-    id: "teams",
-    name: "Teams",
-    summary: "Run your agent as a Microsoft Teams bot.",
-    kind: "channel",
-  },
-];
+import { ROOT_FRAMEWORK, liveFramework } from "@/lib/live-scope";
+// The frontends live in their own small module, which the URL helpers read
+// too; they are re-exported here for the prototypes.
+export { FRONTENDS, frontendById } from "@/lib/frontends";
+export type { FrontendId } from "@/lib/frontends";
 
 export const CAPABILITIES = [
   "Generative UI",
@@ -123,22 +75,22 @@ const ALL_FRAMEWORKS: Framework[] = [
   },
   {
     id: "langgraph-python",
-    name: "LangGraph (Python)",
-    short: "LangGraph",
+    name: "LangChain (Python)",
+    short: "LangChain",
     language: "Python",
     summary:
-      "LangChain's low-level orchestration framework for stateful agents, in Python.",
+      "LangChain's agent framework, built on the LangGraph runtime, in Python.",
     demos: 38,
     caps: ALL,
     popular: true,
   },
   {
     id: "langgraph-typescript",
-    name: "LangGraph (TypeScript)",
-    short: "LangGraph TS",
+    name: "LangChain (JavaScript)",
+    short: "LangChain JS",
     language: "TypeScript",
     summary:
-      "LangChain's low-level orchestration framework for stateful agents, in TypeScript.",
+      "LangChain's agent framework, built on the LangGraph runtime, in TypeScript.",
     demos: 38,
     caps: ALL,
     popular: true,
@@ -253,10 +205,10 @@ const ALL_FRAMEWORKS: Framework[] = [
   },
   {
     id: "langgraph-fastapi",
-    name: "LangGraph (FastAPI)",
-    short: "LangGraph API",
+    name: "LangChain (Python, FastAPI)",
+    short: "LangChain API",
     language: "Python",
-    summary: "LangGraph agents served from your own FastAPI app.",
+    summary: "LangChain agents served from your own FastAPI app.",
     demos: 40,
     caps: ALL,
   },
@@ -368,12 +320,11 @@ export const FRAMEWORK_FAMILIES: {
   variants: { id: string; label: string; lang: VariantLang }[];
 }[] = [
   {
-    name: "LangGraph",
-    summary:
-      "LangChain's low-level orchestration framework for stateful agents.",
+    name: "LangChain",
+    summary: "LangChain's agent framework, built on the LangGraph runtime.",
     variants: [
       { id: "langgraph-python", label: "Python", lang: "python" },
-      { id: "langgraph-typescript", label: "TypeScript", lang: "typescript" },
+      { id: "langgraph-typescript", label: "JavaScript", lang: "typescript" },
       { id: "langgraph-fastapi", label: "FastAPI", lang: "fastapi" },
     ],
   },
@@ -409,12 +360,26 @@ export const FRAMEWORK_FAMILIES: {
   },
 ];
 
+/**
+ * The agent frameworks a reader can bring, one entry each: a framework in
+ * several languages shows once, under its family's name, and CopilotKit's
+ * own built-in agent is left out.
+ */
+export const AGENT_FRAMEWORKS: { id: string; name: string }[] =
+  FRAMEWORKS.flatMap((f) => {
+    if (f.id === ROOT_FRAMEWORK) return [];
+    const family = FRAMEWORK_FAMILIES.find((fam) =>
+      fam.variants.some((v) => v.id === f.id),
+    );
+    if (!family) return [{ id: f.id, name: f.short }];
+    // The family's first variant that has docs stands for it, so a family
+    // whose default variant is hidden still shows.
+    const shown = family.variants.find((v) => liveFramework(v.id));
+    return shown?.id === f.id ? [{ id: f.id, name: family.name }] : [];
+  });
+
 export function frameworkById(id: string): Framework | undefined {
   return FRAMEWORKS.find((f) => f.id === id);
-}
-
-export function frontendById(id: string) {
-  return FRONTENDS.find((f) => f.id === id);
 }
 
 /** Pages that exist for every framework, in sidebar order. */
