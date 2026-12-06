@@ -1,4 +1,4 @@
-# QA: Headless Chat (Simple) — LangGraph (Python)
+# QA: Headless Chat (Simple) — LangChain (Python)
 
 ## Prerequisites
 

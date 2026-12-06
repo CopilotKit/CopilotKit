@@ -2,9 +2,12 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
 import {
   assertMappingCoverage,
+  assessedLibraryRoster,
   COMPATIBILITY_MAPPING,
+  readUndeployedSlugs,
 } from "../../../scripts/compatibility-audit/mapping";
 import type { VariantMapping } from "../../../scripts/compatibility-audit/types";
 import { COMPATIBILITY_SNAPSHOT } from "../../../src/data/compatibility-snapshot";
@@ -23,7 +26,7 @@ describe("Showcase compatibility mapping", () => {
     expect(() =>
       assertMappingCoverage(COMPATIBILITY_MAPPING, manifestSlugs),
     ).not.toThrow();
-    expect(COMPATIBILITY_MAPPING).toHaveLength(22);
+    expect(COMPATIBILITY_MAPPING).toHaveLength(25);
 
     const expected = COMPATIBILITY_SNAPSHOT.rows
       .filter((row) => !row.slug.endsWith("-dotnet"))
@@ -36,14 +39,17 @@ describe("Showcase compatibility mapping", () => {
     const mapped = COMPATIBILITY_MAPPING.flatMap((variant) =>
       variant.libraries.map((pkg) => `${variant.slug}/${pkg.name}`),
     );
-    expect(mapped).toHaveLength(34);
+    expect(mapped).toHaveLength(37);
     expect(mapped.sort()).toEqual(
       [
         ...expected,
         "google-antigravity/google-antigravity",
+        "cloudflare-agents/agents",
         "ms-agent-dotnet/Microsoft.Agents.AI",
         "ms-agent-harness-dotnet/Microsoft.Agents.AI",
         "ms-agent-harness-dotnet/Microsoft.Agents.AI.Harness",
+        "omnara/@omnara/sdk",
+        "openai-agents-python/openai-agents",
       ].sort(),
     );
   });
@@ -69,6 +75,68 @@ describe("Showcase compatibility mapping", () => {
         { name: "ag-ui-antigravity", reason: expect.any(String) },
       ],
     });
+  });
+
+  it("maps the OpenAI Agents SDK to its framework SDK and excludes its AG-UI adapter", () => {
+    expect(
+      COMPATIBILITY_MAPPING.find(
+        (item) => item.slug === "openai-agents-python",
+      ),
+    ).toMatchObject({
+      language: "python",
+      libraries: [
+        {
+          name: "openai-agents",
+          registry: "pypi",
+          required: true,
+          role: "framework",
+          source: {
+            kind: "requirements",
+            path: "showcase/integrations/openai-agents-python/requirements.txt",
+          },
+        },
+      ],
+      excludedLibraries: [
+        { name: "ag-ui-openai-agents", reason: expect.any(String) },
+      ],
+    });
+  });
+
+  it("maps Omnara to its pinned SDK source and excludes its AG-UI adapter", () => {
+    expect(
+      COMPATIBILITY_MAPPING.find((item) => item.slug === "omnara"),
+    ).toMatchObject({
+      language: "typescript",
+      libraries: [
+        {
+          name: "@omnara/sdk",
+          registry: "npm",
+          required: true,
+          role: "framework",
+          source: {
+            kind: "npm",
+            path: "showcase/integrations/omnara/package.json",
+            lockPath: "showcase/integrations/omnara/package-lock.json",
+          },
+        },
+      ],
+      excludedLibraries: [
+        { name: "@ag-ui/omnara", reason: expect.any(String) },
+      ],
+    });
+  });
+
+  it("reads undeployed integrations from manifest deployed flags", () => {
+    const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
+    expect([...readUndeployedSlugs(repo)]).toEqual(["omnara"]);
+  });
+
+  it("leaves excluded and undeployed variants out of the assessed roster", () => {
+    const roster = assessedLibraryRoster(new Set(["omnara"]));
+    expect(roster).not.toHaveProperty("omnara");
+    expect(roster).not.toHaveProperty("built-in-agent");
+    expect(roster.ag2).toEqual(["ag2"]);
+    expect(assessedLibraryRoster(new Set())).toHaveProperty("omnara");
   });
 
   it("keeps historical noncontributing packages explicitly excluded", () => {

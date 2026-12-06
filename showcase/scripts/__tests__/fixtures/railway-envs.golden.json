@@ -47,6 +47,15 @@
       "repoName": "showcase-shell-docs"
     }
   },
+  "docs-preview": {
+    "staging": {
+      "instanceId": "99cd81df-b32e-413a-9c04-91811ec59806",
+      "domain": null,
+      "probe": false,
+      "driver": "shell",
+      "repoName": "docs-preview"
+    }
+  },
   "dojo": {
     "prod": {
       "instanceId": "2ee4f2aa-11ec-4426-9a4a-41a1ad04f16d",
@@ -207,6 +216,22 @@
       "repoName": "showcase-claude-sdk-typescript"
     }
   },
+  "showcase-cloudflare-agents": {
+    "prod": {
+      "instanceId": "ffb0902e-8f43-49a5-821b-b33af6f92902",
+      "domain": "showcase-cloudflare-agents-production.up.railway.app",
+      "probe": true,
+      "driver": "agent",
+      "repoName": "showcase-cloudflare-agents"
+    },
+    "staging": {
+      "instanceId": "9cf643f4-0eab-4e7e-882f-1c4b8d6627ec",
+      "domain": "showcase-cloudflare-agents-staging.up.railway.app",
+      "probe": true,
+      "driver": "agent",
+      "repoName": "showcase-cloudflare-agents"
+    }
+  },
   "showcase-crewai-conversational-flows": {
     "prod": {
       "instanceId": "209031fe-2e02-4fbb-8f12-1276457d1916",
@@ -269,6 +294,31 @@
       "probe": true,
       "driver": "agent",
       "repoName": "showcase-google-antigravity"
+    }
+  },
+  "showcase-omnara": {
+    "staging": {
+      "instanceId": "c5e4f332-6b5b-452e-aaf9-6ffea1ee9851",
+      "domain": "showcase-omnara-staging.up.railway.app",
+      "probe": true,
+      "driver": "agent",
+      "repoName": "showcase-omnara"
+    }
+  },
+  "showcase-openai-agents-python": {
+    "prod": {
+      "instanceId": "a86ab35f-5646-48cd-bdd8-617d394d304f",
+      "domain": "showcase-openai-agents-python-production.up.railway.app",
+      "probe": true,
+      "driver": "agent",
+      "repoName": "showcase-openai-agents-python"
+    },
+    "staging": {
+      "instanceId": "aa2c2665-331f-4a2a-821a-79859ae87994",
+      "domain": "showcase-openai-agents-python-staging.up.railway.app",
+      "probe": true,
+      "driver": "agent",
+      "repoName": "showcase-openai-agents-python"
     }
   },
   "showcase-intelligence-api": {
