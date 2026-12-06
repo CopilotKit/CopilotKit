@@ -768,3 +768,354 @@ for (const clusterFailure of [false, true]) {
     }
   });
 }
+
+// Manifest shapes as the chart renders them: a scale install (Redis, the
+// bundled object storage, Learning Deployments, the queue migration as a hook)
+// and a basic install (PostgreSQL only, the queue migration as an ordinary Job).
+const workload = (kind, name, component, annotations) => ({
+  kind,
+  metadata: {
+    name,
+    labels: component ? { "app.kubernetes.io/component": component } : {},
+    ...(annotations ? { annotations } : {}),
+  },
+});
+const hook = (name, component, hooks, weight) =>
+  workload("Job", name, component, {
+    "helm.sh/hook": hooks,
+    "helm.sh/hook-weight": weight,
+  });
+const renders = {
+  scale: [
+    workload("Deployment", "cpki-app-api", "app-api"),
+    workload("Deployment", "cpki-learning-agent", "learning-agent"),
+    workload("Deployment", "cpki-learning-reconciler", "learning-reconciler"),
+    workload("Deployment", "cpki-realtime-gateway", "realtime-gateway"),
+    workload("StatefulSet", "cpki-postgresql", "primary"),
+    workload("StatefulSet", "cpki-redis-subchart-master", "master"),
+    workload("StatefulSet", "cpki-local-object-storage"),
+    hook("cpki-bootstrap-1", "bootstrap", "post-install,post-upgrade", "10"),
+    hook(
+      "cpki-learning-queue-migration-1",
+      "learning-queue-migration",
+      "post-install,pre-upgrade",
+      "15",
+    ),
+    hook(
+      "cpki-local-object-storage-init",
+      undefined,
+      "post-install,post-upgrade",
+      "15",
+    ),
+    hook("cpki-migrations-1", "migrations", "post-install,pre-upgrade", "5"),
+  ],
+  basic: [
+    workload("Deployment", "cpki-app-api", "app-api"),
+    workload("Deployment", "cpki-realtime-gateway", "realtime-gateway"),
+    workload("StatefulSet", "cpki-postgresql", "primary"),
+    workload(
+      "Job",
+      "cpki-learning-queue-migration-1",
+      "learning-queue-migration",
+      {
+        "argocd.argoproj.io/hook": "Sync",
+        "argocd.argoproj.io/hook-delete-policy":
+          "BeforeHookCreation,HookSucceeded",
+      },
+    ),
+    hook("cpki-bootstrap-1", "bootstrap", "post-install,post-upgrade", "10"),
+    hook("cpki-migrations-1", "migrations", "post-install,pre-upgrade", "5"),
+  ],
+};
+const jsonYaml = {
+  stringify: JSON.stringify,
+  parseAllDocuments: (text) =>
+    JSON.parse(text).map((value) => ({ toJS: () => value })),
+};
+
+async function startRendered(rendered, pods = []) {
+  const directory = await mkdtemp(join(tmpdir(), "smoke-render-"));
+  const digest = (bytes) =>
+    `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+  const archive = Buffer.from("chart");
+  const manifest = JSON.stringify({
+    layers: [
+      {
+        mediaType: "application/vnd.cncf.helm.chart.content.v1.tar+gzip",
+        digest: digest(archive),
+      },
+    ],
+  });
+  const calls = [];
+  const files = {};
+  let stack;
+  const run = async (file, args, options) => {
+    calls.push({ file, args, options });
+    for (const name of ["values.yaml", "stopped.yaml"]) files[name] ??= {};
+    if (options.step === "chart-render") return JSON.stringify(rendered);
+    if (options.step === "dependencies-install") {
+      files["values.yaml"] = JSON.parse(
+        await readFile(join(directory, "values.yaml")),
+      );
+      files["stopped.yaml"] = JSON.parse(
+        await readFile(join(directory, "stopped.yaml")),
+      );
+    }
+    if (options.step === "cluster-discovery") return "[]";
+    if (options.step === "stack-owner") return stack.id;
+    if (options.step === "node-identity") return "a".repeat(64);
+    if (options.step === "hook-logs" && args.includes("job/cpki-bootstrap-1"))
+      return `CPKI_LOCAL_BOOTSTRAP=${JSON.stringify({ organizationId: stack.credentials.organizationId, projectId: "42", projectSlug: "local-app" })}`;
+    if (options.step === "stack-pods") return JSON.stringify({ items: pods });
+    return "";
+  };
+  stack = createStack({
+    directory,
+    pins: { ...pins, chart: { ...pins.chart, digest: digest(manifest) } },
+    modelPort: 19001,
+    yaml: jsonYaml,
+    run,
+    fetch: async (url) =>
+      new Response(
+        url.includes("/token?")
+          ? '{"token":"anonymous"}'
+          : url.includes("/manifests/")
+            ? manifest
+            : archive,
+      ),
+  });
+  const cleanup = () => rm(directory, { recursive: true, force: true });
+  return { stack, calls, files, cleanup };
+}
+
+const stepIndex = (calls, predicate) => calls.findIndex(predicate);
+const waitedStatefulSets = (calls) =>
+  calls
+    .filter(({ options }) => options.step === "dependencies-wait")
+    .map(({ args }) => args.find((arg) => arg.startsWith("statefulset/")));
+const appliedSecrets = (calls) =>
+  calls
+    .filter(({ options }) => options.step === "secrets-apply")
+    .flatMap(({ options }) =>
+      options.input.split("---\n").map((doc) => JSON.parse(doc).metadata.name),
+    );
+
+test("a scale render waits for Redis and the object storage and runs the queue migration hook", async () => {
+  const { stack, calls, files, cleanup } = await startRendered(renders.scale);
+  try {
+    await stack.start();
+    assert.deepEqual(waitedStatefulSets(calls), [
+      "statefulset/cpki-postgresql",
+      "statefulset/cpki-redis-subchart-master",
+      "statefulset/cpki-local-object-storage",
+    ]);
+    assert.deepEqual(
+      calls
+        .filter(({ options }) => options.step === "hook-apply")
+        .map(({ options }) => JSON.parse(options.input).metadata.name),
+      [
+        "cpki-migrations-1",
+        "cpki-bootstrap-1",
+        "cpki-learning-queue-migration-1",
+        "cpki-local-object-storage-init",
+      ],
+    );
+    assert.ok(files["values.yaml"]["redis-subchart"].image);
+    assert.ok(files["values.yaml"].localObjectStorage.image);
+    // The stopped release keeps the gateway at its count (charts refuse 0) and
+    // stops the API in the form without sockets.
+    assert.deepEqual(files["stopped.yaml"], {
+      appApi: { replicaCount: 0, sockets: { enabled: false } },
+      managedChannels: { enabled: false },
+      learning: { enabled: false, globalEnabled: false },
+    });
+    assert.deepEqual(files["values.yaml"].managedChannels, { enabled: false });
+    assert.ok(appliedSecrets(calls).includes("cpki-local-object-storage"));
+    assert.equal(
+      calls.filter(({ options }) => options.step === "job-wait").length,
+      0,
+    );
+  } finally {
+    await stack.stop();
+    await cleanup();
+  }
+});
+
+test("a basic render waits for PostgreSQL only and completes the queue migration Job before app-api starts", async () => {
+  const { stack, calls, files, cleanup } = await startRendered(renders.basic);
+  try {
+    await stack.start();
+    assert.deepEqual(waitedStatefulSets(calls), [
+      "statefulset/cpki-postgresql",
+    ]);
+    const queueWait = stepIndex(
+      calls,
+      ({ options, args }) =>
+        options.step === "job-wait" &&
+        args.includes("job/cpki-learning-queue-migration-1") &&
+        args.includes("--for=condition=complete"),
+    );
+    assert.ok(
+      queueWait >
+        stepIndex(
+          calls,
+          ({ options }) => options.step === "dependencies-install",
+        ),
+    );
+    assert.ok(
+      queueWait <
+        stepIndex(calls, ({ options }) => options.step === "services-start"),
+    );
+    // The ordinary Job belongs to the release; it is never applied as a hook.
+    assert.deepEqual(
+      calls
+        .filter(({ options }) => options.step === "hook-apply")
+        .map(({ options }) => JSON.parse(options.input).metadata.name),
+      ["cpki-migrations-1", "cpki-bootstrap-1"],
+    );
+    assert.equal(files["values.yaml"]["redis-subchart"], undefined);
+    assert.equal(files["values.yaml"].localObjectStorage, undefined);
+    assert.ok(!appliedSecrets(calls).includes("cpki-local-object-storage"));
+    assert.ok(appliedSecrets(calls).includes("cpki-local-gateway"));
+  } finally {
+    await stack.stop();
+    await cleanup();
+  }
+});
+
+test("a basic render without a gateway Deployment does not stop or expect a gateway", async () => {
+  const rendered = renders.basic.filter(
+    ({ metadata }) => metadata.name !== "cpki-realtime-gateway",
+  );
+  const image = `${pins.images.appApi.repository}@${pins.images.appApi.digest}`;
+  const pods = [
+    {
+      metadata: {
+        name: "cpki-app-api-0",
+        labels: { "app.kubernetes.io/component": "app-api" },
+      },
+      spec: { containers: [{ name: "app-api", image }] },
+      status: {
+        containerStatuses: [
+          {
+            name: "app-api",
+            ready: true,
+            imageID: `containerd://sha256:${"a".repeat(64)}`,
+          },
+        ],
+      },
+    },
+  ];
+  const { stack, files, cleanup } = await startRendered(rendered, pods);
+  try {
+    await stack.start();
+    assert.equal(files["stopped.yaml"].realtimeGateway, undefined);
+    assert.equal(files["stopped.yaml"].appApi.replicaCount, 0);
+    assert.equal(files["stopped.yaml"].appApi.sockets.enabled, false);
+    const evidence = await stack.collectEvidence();
+    assert.equal(evidence.workloads.length, 1);
+  } finally {
+    await stack.stop();
+    await cleanup();
+  }
+});
+
+test("a scale render still expects every scale workload in the evidence", async () => {
+  const image = `${pins.images.appApi.repository}@${pins.images.appApi.digest}`;
+  const pods = ["app-api"].map((name) => ({
+    metadata: { name, labels: { "app.kubernetes.io/component": name } },
+    spec: { containers: [{ name, image }] },
+    status: {
+      containerStatuses: [
+        { name, ready: true, imageID: `containerd://sha256:${"a".repeat(64)}` },
+      ],
+    },
+  }));
+  const { stack, cleanup } = await startRendered(renders.scale, pods);
+  try {
+    await stack.start();
+    await assert.rejects(
+      stack.collectEvidence(),
+      /image identity for realtime-gateway/,
+    );
+  } finally {
+    await stack.stop();
+    await cleanup();
+  }
+});
+
+for (const [name, rendered] of [
+  [
+    "no queue migration",
+    renders.basic.filter(
+      ({ metadata }) => metadata.name !== "cpki-learning-queue-migration-1",
+    ),
+  ],
+  [
+    "a queue migration both as a hook and as a Job",
+    [
+      ...renders.basic,
+      hook(
+        "cpki-learning-queue-migration-1",
+        "learning-queue-migration",
+        "post-install,pre-upgrade",
+        "15",
+      ),
+    ],
+  ],
+  [
+    "no bootstrap hook",
+    renders.basic.filter(
+      ({ metadata }) => metadata.name !== "cpki-bootstrap-1",
+    ),
+  ],
+]) {
+  test(`a render with ${name} is refused before any cluster is created`, async () => {
+    const { stack, calls, cleanup } = await startRendered(rendered);
+    try {
+      await assert.rejects(stack.start(), /missing one required/);
+      assert.ok(
+        !calls.some(({ options }) => options.step === "cluster-create"),
+      );
+    } finally {
+      await stack.stop();
+      await cleanup();
+    }
+  });
+}
+
+test("a render with the Channels Deployment expects it on the gateway image", async () => {
+  const rendered = [
+    ...renders.basic,
+    workload("Deployment", "cpki-channels", "channels"),
+  ];
+  const pod = (name, image) => ({
+    metadata: { name, labels: { "app.kubernetes.io/component": name } },
+    spec: {
+      containers: [{ name, image: `${image.repository}@${image.digest}` }],
+    },
+    status: {
+      containerStatuses: [
+        { name, ready: true, imageID: `containerd://sha256:${"a".repeat(64)}` },
+      ],
+    },
+  });
+  const pods = [
+    pod("app-api", pins.images.appApi),
+    pod("realtime-gateway", pins.images.realtimeGateway),
+  ];
+  const { stack, cleanup } = await startRendered(rendered, pods);
+  try {
+    await stack.start();
+    await assert.rejects(
+      stack.collectEvidence(),
+      /image identity for channels/,
+    );
+    pods.push(pod("channels", pins.images.realtimeGateway));
+    const evidence = await stack.collectEvidence();
+    assert.equal(evidence.workloads.length, 3);
+  } finally {
+    await stack.stop();
+    await cleanup();
+  }
+});
