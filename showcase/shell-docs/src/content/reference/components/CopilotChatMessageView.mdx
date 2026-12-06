@@ -88,7 +88,9 @@ import "@copilotkit/react-core/v2/styles.css";
 - `"turn"`: the agent works in the open. A "Working" line sits at the top of
   the reply, narration fades to muted once a call follows it, and calls appear
   as rows. When the reply is done, everything before it folds into "Worked for
-  9s", leaving only the reply. The line is the
+  9s", leaving only the reply. A call that isn't grouped, such as a question
+  card, is not work, so it stays in place. When a reply ends on one, the text
+  before it stays visible as the answer. The line is the
   [`workSummary`](#worksummary) slot.
 - `"separate"`: every call gets its own card.
 
