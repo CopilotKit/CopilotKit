@@ -588,7 +588,8 @@ describe("CopilotChatMessageView toolCallDisplay", () => {
       toolCallDisplay: "turn",
     });
     expect(screen.getByTestId("weather-card").closest("[inert]")).toBeNull();
-    // Nothing folded, so there's no "Used 1 tool" toggle that opens nothing.
+    // Nothing folded, so the summary stays collapsed instead of offering a
+    // "Used 1 tool" toggle that opens nothing.
     expect(
       screen.getByTestId("copilot-work-summary").closest("[inert]"),
     ).not.toBeNull();

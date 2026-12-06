@@ -236,11 +236,8 @@ export function getTurnWork(
       .filter((message) => message.role !== "tool");
     const isLatest = end === rendered.length;
 
-    // Only grouped calls fold away, so only they are work. A call drawn by
-    // its own renderer (a question card, a draft) stays in place as part of
-    // the reply. A message's calls may sit in a group an earlier message owns,
-    // so collect every grouped call first, then find the last message making
-    // one.
+    // A message's calls may sit in a group an earlier message owns, so
+    // collect every grouped call first, then find the last message making one.
     const calls: ToolCallEntry[] = [];
     for (const message of visible) {
       for (const segment of layouts.get(message.id)?.segments ?? []) {
@@ -258,7 +255,7 @@ export function getTurnWork(
       }
     });
 
-    // Work runs past the last tool call, over the thinking and the silent
+    // Work runs past the last grouped call, over the thinking and the silent
     // messages that follow it, and stops at the text that answers. Only past
     // a real call, though: a reply that called nothing has no work summary to
     // fold into (it would read "Used 0 tools"), so folding its thinking would
