@@ -108,6 +108,30 @@ describe("CopilotChat mentions", () => {
     expect(document.body.textContent).not.toContain("private raw value");
   });
 
+  it("sends only the mention part when the composer text is empty", async () => {
+    const agent = new NoopAgent();
+    const addMessage = vi.spyOn(agent, "addMessage");
+    renderChat(agent, { mentionItems: [mentionItem] });
+
+    const textarea = await selectMention();
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => expect(addMessage).toHaveBeenCalled());
+    expect(addMessage.mock.calls.at(-1)?.[0].content).toEqual([
+      {
+        type: "text",
+        text: `Mention: Current document\n${mentionItem.value}`,
+        metadata: {
+          copilotkit: {
+            type: "mention",
+            id: mentionItem.id,
+            label: mentionItem.label,
+          },
+        },
+      },
+    ]);
+  });
+
   it("orders user text, mentions, then attachments", async () => {
     const agent = new NoopAgent();
     const addMessage = vi.spyOn(agent, "addMessage");

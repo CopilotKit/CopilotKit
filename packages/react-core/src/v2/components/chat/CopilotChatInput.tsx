@@ -1037,7 +1037,7 @@ export function CopilotChatInput({
       aria-label={
         triggerMenu?.trigger === "/"
           ? labels.chatInputSlashMenuLabel
-          : "Mentions"
+          : labels.chatInputMentionMenuLabel
       }
       ref={triggerMenuRef}
       className="cpk:absolute cpk:bottom-full cpk:left-0 cpk:right-0 cpk:z-30 cpk:mb-2 cpk:max-h-64 cpk:overflow-y-auto cpk:rounded-lg cpk:border cpk:border-border cpk:bg-white cpk:shadow-lg cpk:dark:border-[#3a3a3a] cpk:dark:bg-[#1f1f1f]"
@@ -1049,7 +1049,7 @@ export function CopilotChatInput({
         <div className="cpk:px-3 cpk:py-2 cpk:text-sm cpk:text-muted-foreground">
           {triggerMenu?.trigger === "/"
             ? labels.chatInputSlashMenuEmptyText
-            : "No mentions found"}
+            : labels.chatInputMentionMenuEmptyText}
         </div>
       ) : (
         filteredTriggerItems.map((item, index) => {

@@ -58,6 +58,8 @@ export const CopilotChatDefaultLabels = {
   reasoningMessageThinkingLabel: "Thinking…",
   chatInputSlashMenuLabel: "Slash commands",
   chatInputSlashMenuEmptyText: "No commands found",
+  chatInputMentionMenuLabel: "Mentions",
+  chatInputMentionMenuEmptyText: "No mentions found",
   attachmentRemoveButtonLabel: "Remove attachment",
   attachmentPlayVideoButtonLabel: "Play video",
   attachmentPreviewCloseButtonLabel: "Close preview",
