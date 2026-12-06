@@ -69,10 +69,8 @@ mappings. It receives every eligible preview train without truncation.
 Google ADK declares an exact framework pin in `requirements.txt`, and its image
 installs a hashed `requirements.lock` generated from that file
 (`showcase/scripts/lock-python-deps.sh`). The audit still reads the
-requirements pin, which is a source fact like any other. AG2 still has its
-`>=0.9.0,<1.0.0` range
-([lock issue](https://github.com/CopilotKit/CopilotKit/issues/7285)).
-This audit changes neither dependency.
+requirements pin, which is a source fact like any other. The audit does not
+change either file.
 
 Registry contracts: [npm package metadata](https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md),
 [PyPI Index API](https://docs.pypi.org/api/index-api/),

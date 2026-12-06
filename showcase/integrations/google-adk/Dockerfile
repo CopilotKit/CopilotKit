@@ -17,15 +17,17 @@ RUN npm run typecheck:json-render
 #
 # Installs exactly the hashed lock (regenerate it with
 # showcase/scripts/lock-python-deps.sh google-adk): `--require-hashes` rejects
-# anything unpinned or altered, `--no-deps` stops pip resolving beyond the lock,
-# and `pip check` fails the build if the lock is missing a dependency. pip
-# itself stays at the base image's version so the installer is pinned too.
+# anything unpinned or altered, `--only-binary :all:` installs hashed wheels
+# only, so no unhashed build dependency is ever fetched, `--no-deps` stops pip
+# resolving beyond the lock, and `pip check` fails the build if the lock is
+# missing a dependency. pip itself stays at the base image's version so the
+# installer is pinned too.
 FROM python:3.12.13 AS agent-builder
 WORKDIR /agent
 RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 COPY requirements.lock ./requirements.lock
-RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock \
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: --no-deps -r requirements.lock \
  && pip check
 
 # Stage 3: Production image with Node.js + Python (runtime only — no pip,

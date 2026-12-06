@@ -713,27 +713,6 @@ jobs:
             showcase/integrations/*/requirements.txt
             showcase/integrations/*/requirements.lock
 
-      # A committed `requirements.lock` must match its `requirements.txt`, so
-      # dependency changes land as reviewed lock diffs. The uv version is
-      # pinned because the lock's formatting is uv's; bump it together with
-      # a regenerated lock.
-      - name: Install uv
-        if: ${{ matrix.python-version == '3.12' }}
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: "0.13.1"
-          enable-cache: false
-
-      - name: Check Python locks match requirements
-        if: ${{ matrix.python-version == '3.12' }}
-        run: |
-          set -euo pipefail
-          for lock in showcase/integrations/*/requirements.lock; do
-            [ -e "$lock" ] || continue
-            slug=$(basename "$(dirname "$lock")")
-            showcase/scripts/lock-python-deps.sh --check "$slug"
-          done
-
       # Node is required so the langgraph-typescript behavioral proof
       # (test_real_package_writes_are_suppressed_behavioral +
       # test_boot_fails_if_namespace_binding_not_patched_high1) can `npm install`
@@ -796,7 +775,7 @@ jobs:
             # langroid: tests import `typing.Self` (3.11+); on 3.10 the import fails
             # at collection time. typing_extensions.Self would fix it but the tests
             # are tightly coupled to the modern typing module.
-            # google-adk: the pinned google-adk==2.12.0 declares `requires-python >=3.11`;
+            # google-adk: the pinned google-adk==2.14.0 declares `requires-python >=3.11`;
             # the package Dockerfile uses Python 3.12.
             # Revisit when ag_ui_strands relaxes its floor or when 3.10 is dropped.
             # llamaindex, openai-agents-python, google-antigravity: they pin
@@ -919,6 +898,33 @@ jobs:
           "$venv/bin/python" -m pip install --quiet pytest -r "$venv/requirements.txt"
           "$venv/bin/python" -m pytest showcase/integrations/langgraph-python/tests/test_model_overrides.py -v
           "$venv/bin/python" -m pytest showcase/shared/python/tests/test_reasoning_chain_requests.py -k langgraph-python -v
+
+      # A committed `requirements.lock` must match its `requirements.txt` and
+      # the index's hashes, so dependency changes land as reviewed lock diffs.
+      # It runs last, after the tests, and checks every lock before failing.
+      # The uv version is pinned because the lock's formatting is uv's; bump
+      # it together with a regenerated lock.
+      - name: Install uv
+        if: ${{ !cancelled() && matrix.python-version == '3.12' }}
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.1"
+          enable-cache: false
+
+      - name: Check Python locks match requirements
+        if: ${{ !cancelled() && matrix.python-version == '3.12' }}
+        run: |
+          set -uo pipefail
+          failed=0
+          for lock in showcase/integrations/*/requirements.lock; do
+            [ -e "$lock" ] || continue
+            slug=$(basename "$(dirname "$lock")")
+            if ! showcase/scripts/lock-python-deps.sh --check "$slug"; then
+              echo "::error file=$lock::$lock is out of date; run showcase/scripts/lock-python-deps.sh $slug"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   notify:
     # Slack #oss-alerts on any red. Never #engr (engr is sacred — release alerts only).
