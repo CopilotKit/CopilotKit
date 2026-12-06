@@ -385,9 +385,10 @@ jobs:
           # residual source-build-hook risk is bounded to a trusted commenter.
           #
           # A package with a hashed requirements.lock installs exactly that
-          # lock, as its Dockerfile does (see showcase/scripts/lock-python-deps.sh).
+          # lock, wheels only, as its Dockerfile does (see
+          # showcase/scripts/lock-python-deps.sh).
           if [ -f requirements.lock ]; then
-            pip install --prefer-binary --require-hashes --no-deps -r requirements.lock
+            pip install --only-binary :all: --require-hashes --no-deps -r requirements.lock
             pip check
           else
             pip install --prefer-binary -r requirements.txt

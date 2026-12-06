@@ -624,6 +624,11 @@ jobs:
         # shellcheck is preinstalled on ubuntu-latest.
         run: shellcheck showcase/scripts/promote-fleet.sh showcase/scripts/verify-prod-display.sh showcase/scripts/reconcile-prod-gate.sh
 
+      - name: Shellcheck Python lock script
+        # The python-unit-tests job below runs it to check every
+        # committed requirements.lock.
+        run: shellcheck showcase/scripts/lock-python-deps.sh
+
       - name: Shellcheck starter shell scripts
         # The starters under examples/integrations/ ship `entrypoint.sh` as the
         # production container's CMD, plus dev helper scripts under scripts/.
@@ -795,10 +800,11 @@ jobs:
             # requirement in the pip call hashed, so the unpinned test deps go
             # in first and the lock second. Where they share a package, the
             # lock's version wins; one already installed at that version is
-            # not hash-checked again.
+            # not hash-checked again. Locks are resolved for Python 3.12 and
+            # newer, so other Pythons fall back to requirements.txt.
             requirements=()
             lock=""
-            if [ -f "${pkg_dir}requirements.lock" ]; then
+            if [ -f "${pkg_dir}requirements.lock" ] && [ "$py_mm" = "3.12" ]; then
               lock="${pkg_dir}requirements.lock"
             elif [ -f "${pkg_dir}requirements.txt" ]; then
               echo "Installing ${pkg_dir}requirements.txt"
