@@ -184,6 +184,12 @@ export async function downloadChart(chart, directory, request = fetch) {
 const hookPhases = (manifest) =>
   manifest?.metadata?.annotations?.["helm.sh/hook"]?.split(",") ?? [];
 
+const countJobs = (list, prefix) =>
+  list.filter(
+    (manifest) =>
+      manifest.kind === "Job" && manifest.metadata.name.startsWith(prefix),
+  ).length;
+
 /**
  * Read what one rendered release contains. A scale render has Redis, the
  * bundled object storage, the Learning Deployments and the queue migration as
@@ -208,18 +214,13 @@ export function renderedRelease(manifests) {
     (manifest) => hookPhases(manifest).length === 0,
   );
   const jobs = resources.filter((manifest) => manifest.kind === "Job");
-  const count = (list, prefix) =>
-    list.filter(
-      (manifest) =>
-        manifest.kind === "Job" && manifest.metadata.name.startsWith(prefix),
-    ).length;
   for (const prefix of ["cpki-migrations-", "cpki-bootstrap-"]) {
-    if (count(hooks, prefix) !== 1)
+    if (countJobs(hooks, prefix) !== 1)
       throw new Error(`Published chart is missing one required ${prefix} hook`);
   }
   // The queue migration is a hook in a scale render and a Job in a basic one.
   const queue = "cpki-learning-queue-migration-";
-  if (count(hooks, queue) + count(jobs, queue) !== 1)
+  if (countJobs(hooks, queue) + countJobs(jobs, queue) !== 1)
     throw new Error(
       `Published chart is missing one required ${queue} hook or Job`,
     );
@@ -441,7 +442,7 @@ export function createStack({
   let candidate;
   let candidateImages = [];
   let effectivePins = pins;
-  let release;
+  let installed;
   const candidateEvidence = () =>
     candidate
       ? {
@@ -555,11 +556,11 @@ export function createStack({
         step: "chart-render",
         sensitive: true,
       });
-      release = renderedRelease(
+      installed = renderedRelease(
         yaml.parseAllDocuments(rendered).map((doc) => doc.toJS()),
       );
-      const { hooks } = release;
-      const overlay = configuration({ release });
+      const { hooks } = installed;
+      const overlay = configuration({ release: installed });
       await writeFile(valuesPath, yaml.stringify(overlay.values), {
         mode: 0o600,
       });
@@ -690,14 +691,14 @@ export function createStack({
         ],
         { step: "dependencies-install" },
       );
-      for (const name of release.statefulSets)
+      for (const name of installed.statefulSets)
         await kube(
           ["rollout", "status", `statefulset/${name}`, "--timeout=600s"],
           "dependencies-wait",
         );
       // Ordinary Jobs (a basic release's queue migration) start with the
       // dependencies; app-api waits for its queues, so finish them first.
-      for (const name of release.jobs)
+      for (const name of installed.jobs)
         await kube(
           ["wait", "--for=condition=complete", `job/${name}`, "--timeout=600s"],
           "job-wait",
@@ -775,7 +776,7 @@ export function createStack({
       // without a gateway; expect only the Deployments the release rendered.
       // Before any render, expect the scale workloads.
       const rendered =
-        release?.components ??
+        installed?.components ??
         new Set(["realtime-gateway", "learning-agent", "learning-reconciler"]);
       const rendersComponent = (component) => rendered.has(component);
       const expected = Object.fromEntries(

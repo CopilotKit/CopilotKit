@@ -1084,25 +1084,26 @@ for (const [name, rendered] of [
   });
 }
 
+const readyPod = (name, image) => ({
+  metadata: { name, labels: { "app.kubernetes.io/component": name } },
+  spec: {
+    containers: [{ name, image: `${image.repository}@${image.digest}` }],
+  },
+  status: {
+    containerStatuses: [
+      { name, ready: true, imageID: `containerd://sha256:${"a".repeat(64)}` },
+    ],
+  },
+});
+
 test("a render with the Channels Deployment expects it on the gateway image", async () => {
   const rendered = [
     ...renders.basic,
     workload("Deployment", "cpki-channels", "channels"),
   ];
-  const pod = (name, image) => ({
-    metadata: { name, labels: { "app.kubernetes.io/component": name } },
-    spec: {
-      containers: [{ name, image: `${image.repository}@${image.digest}` }],
-    },
-    status: {
-      containerStatuses: [
-        { name, ready: true, imageID: `containerd://sha256:${"a".repeat(64)}` },
-      ],
-    },
-  });
   const pods = [
-    pod("app-api", pins.images.appApi),
-    pod("realtime-gateway", pins.images.realtimeGateway),
+    readyPod("app-api", pins.images.appApi),
+    readyPod("realtime-gateway", pins.images.realtimeGateway),
   ];
   const { stack, cleanup } = await startRendered(rendered, pods);
   try {
@@ -1111,7 +1112,7 @@ test("a render with the Channels Deployment expects it on the gateway image", as
       stack.collectEvidence(),
       /image identity for channels/,
     );
-    pods.push(pod("channels", pins.images.realtimeGateway));
+    pods.push(readyPod("channels", pins.images.realtimeGateway));
     const evidence = await stack.collectEvidence();
     assert.equal(evidence.workloads.length, 3);
   } finally {
