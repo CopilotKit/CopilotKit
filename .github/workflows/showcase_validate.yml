@@ -731,8 +731,9 @@ jobs:
         # the pkg dir so those apply.
         #
         # Each package runs in its own virtual environment, which holds the
-        # test deps plus that package's own `requirements.txt` (if present), so
-        # runtime-dep imports in test modules resolve. Conftest-based stub
+        # test deps plus that package's own `requirements.lock`, or else its
+        # `requirements.txt` (if present), so runtime-dep imports in test
+        # modules resolve. Conftest-based stub
         # finders cannot help, because test_*.py imports the target deps
         # BEFORE conftest runs.
         #
@@ -789,10 +790,12 @@ jobs:
             venv="${RUNNER_TEMP}/showcase-venv-${pkg}"
             pkg_python="${venv}/bin/python"
             # A package with a hashed `requirements.lock` (see
-            # showcase/scripts/lock-python-deps.sh) installs exactly that lock,
-            # like its Dockerfile. Hash mode needs every requirement in the
-            # pip call hashed, so the test deps go in first and the lock
-            # second; where they share a package, the lock's version wins.
+            # showcase/scripts/lock-python-deps.sh) installs its runtime deps
+            # from that lock, as its Dockerfile does. Hash mode needs every
+            # requirement in the pip call hashed, so the unpinned test deps go
+            # in first and the lock second. Where they share a package, the
+            # lock's version wins; one already installed at that version is
+            # not hash-checked again.
             requirements=()
             lock=""
             if [ -f "${pkg_dir}requirements.lock" ]; then
@@ -919,10 +922,19 @@ jobs:
           for lock in showcase/integrations/*/requirements.lock; do
             [ -e "$lock" ] || continue
             slug=$(basename "$(dirname "$lock")")
-            if ! showcase/scripts/lock-python-deps.sh --check "$slug"; then
-              echo "::error file=$lock::$lock is out of date; run showcase/scripts/lock-python-deps.sh $slug"
-              failed=1
-            fi
+            rc=0
+            showcase/scripts/lock-python-deps.sh --check "$slug" || rc=$?
+            case "$rc" in
+              0) ;;
+              1)
+                echo "::error file=$lock::$lock is out of date; run showcase/scripts/lock-python-deps.sh $slug"
+                failed=1
+                ;;
+              *)
+                echo "::error file=$lock::checking $lock failed (exit $rc); see the log above"
+                failed=1
+                ;;
+            esac
           done
           exit "$failed"
 
