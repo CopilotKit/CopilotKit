@@ -469,7 +469,7 @@ export async function defaultActivateChannel(
   config: ChannelActivationConfig,
   channel: Channel,
   importChannelsIntelligence: () => Promise<ChannelsIntelligenceModule> = () =>
-    import("@copilotkit/channels-intelligence") as Promise<ChannelsIntelligenceModule>,
+    import("@copilotkit/channels-intelligence"),
   log?: (msg: string, meta?: unknown) => void,
   services?: {
     runner: AgentRunner;

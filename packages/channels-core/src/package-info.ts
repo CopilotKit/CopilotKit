@@ -21,11 +21,15 @@ export function getChannelsCorePackageInfo(): ChannelsCorePackageInfo {
   if (cachedPackageInfo) return cachedPackageInfo;
 
   try {
-    const pkg = createRequire(import.meta.url)("../package.json") as {
-      name?: unknown;
-      version?: unknown;
-    };
-    if (typeof pkg.name === "string" && typeof pkg.version === "string") {
+    const pkg: unknown = createRequire(import.meta.url)("../package.json");
+    if (
+      typeof pkg === "object" &&
+      pkg !== null &&
+      "name" in pkg &&
+      typeof pkg.name === "string" &&
+      "version" in pkg &&
+      typeof pkg.version === "string"
+    ) {
       cachedPackageInfo = { name: pkg.name, version: pkg.version };
       return cachedPackageInfo;
     }

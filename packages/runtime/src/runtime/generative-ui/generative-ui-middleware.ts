@@ -1,16 +1,12 @@
 import { EventType, Middleware } from "@ag-ui/client";
 import type {
   AbstractAgent,
-  ActivitySnapshotEvent,
+  AGUIEventOf,
   BaseEvent,
   Message,
-  MessagesSnapshotEvent,
   RunAgentInput,
-  RunStartedEvent,
-  TextMessageStartEvent,
   ToolCallArgsEvent,
   ToolCallEndEvent,
-  ToolCallResultEvent,
   ToolCallStartEvent,
 } from "@ag-ui/client";
 import { Observable } from "rxjs";
@@ -56,6 +52,14 @@ interface RenderCallState {
   rejected: GenerativeUIRejectedOperation[];
   touched: Set<string>;
   finished: boolean;
+}
+
+/** Whether an event is of one AG-UI type, which narrows it to that event's shape. */
+function isEvent<T extends EventType>(
+  event: BaseEvent,
+  type: T,
+): event is AGUIEventOf<T> {
+  return event.type === type;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -166,33 +170,22 @@ class AnsweredToolCalls {
   }
 
   follow(event: BaseEvent) {
-    switch (event.type) {
-      case EventType.TEXT_MESSAGE_START:
-        this.messageIds.add((event as TextMessageStartEvent).messageId);
-        break;
-      case EventType.ACTIVITY_SNAPSHOT:
-        this.messageIds.add((event as ActivitySnapshotEvent).messageId);
-        break;
-      case EventType.TOOL_CALL_START: {
-        const { parentMessageId } = event as ToolCallStartEvent;
-        if (parentMessageId) this.messageIds.add(parentMessageId);
-        break;
+    if (
+      isEvent(event, EventType.TEXT_MESSAGE_START) ||
+      isEvent(event, EventType.ACTIVITY_SNAPSHOT)
+    ) {
+      this.messageIds.add(event.messageId);
+    } else if (isEvent(event, EventType.TOOL_CALL_START)) {
+      if (event.parentMessageId) this.messageIds.add(event.parentMessageId);
+    } else if (isEvent(event, EventType.TOOL_CALL_RESULT)) {
+      this.messageIds.add(event.messageId);
+      this.answered.add(event.toolCallId);
+    } else if (isEvent(event, EventType.RUN_STARTED)) {
+      for (const message of event.input?.messages ?? []) {
+        if (!this.messageIds.has(message.id)) this.add(message);
       }
-      case EventType.TOOL_CALL_RESULT: {
-        const { messageId, toolCallId } = event as ToolCallResultEvent;
-        this.messageIds.add(messageId);
-        this.answered.add(toolCallId);
-        break;
-      }
-      case EventType.RUN_STARTED:
-        for (const message of (event as RunStartedEvent).input?.messages ??
-          []) {
-          if (!this.messageIds.has(message.id)) this.add(message);
-        }
-        break;
-      case EventType.MESSAGES_SNAPSHOT:
-        this.replace((event as MessagesSnapshotEvent).messages);
-        break;
+    } else if (isEvent(event, EventType.MESSAGES_SNAPSHOT)) {
+      this.replace(event.messages);
     }
   }
 

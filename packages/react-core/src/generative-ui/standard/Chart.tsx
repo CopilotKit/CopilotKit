@@ -42,6 +42,16 @@ export const VISUALLY_HIDDEN: CSSProperties = {
  * shortened to fit the axis, with the full text as a tooltip. Wrapped labels
  * there run into the labels of the neighbouring bars.
  */
+/** The text of a category or cell value. A value with no text of its own shows as empty. */
+function valueText(value: unknown): string {
+  return typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+    ? String(value)
+    : "";
+}
+
 function CategoryTick(props: {
   x?: number;
   y?: number;
@@ -49,7 +59,7 @@ function CategoryTick(props: {
   width: number;
   fill?: string;
 }) {
-  const text = String(props.payload?.value ?? "");
+  const text = valueText(props.payload?.value);
   // About 0.55em per character at 12px.
   const fits = Math.max(4, Math.floor((props.width - 8) / 6.6));
   const shown =
@@ -166,7 +176,7 @@ function makeFormatter(
   return (value: unknown) =>
     typeof value === "number"
       ? (Math.abs(value) >= 10_000 ? compact : plain).format(value)
-      : String(value ?? "");
+      : valueText(value);
 }
 
 /**
@@ -304,7 +314,7 @@ function createRechartsChart(R: RechartsModule) {
     const longestCategory = Math.max(
       0,
       ...data.map((row) =>
-        props.xKey ? String(row[props.xKey] ?? "").length : 0,
+        props.xKey ? valueText(row[props.xKey]).length : 0,
       ),
     );
     const categoryWidth =
@@ -505,7 +515,7 @@ function ChartDataTable({
           <tr key={index}>
             {xKey ? (
               <th scope="row" style={{ ...cell, fontWeight: "normal" }}>
-                {String(row[xKey] ?? "")}
+                {valueText(row[xKey])}
               </th>
             ) : null}
             {series.map((item) => (

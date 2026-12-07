@@ -808,6 +808,7 @@ abstract class BaseCopilotRuntime implements CopilotKitRuntimeLike {
     // The debug feed carries every thread's events to any subscriber, so the
     // bus only exists where the feed is allowed to be served. Resolving
     // `debug` first keeps the bus and the route gate reading one value.
+    // oxlint-disable-next-line typescript/no-unnecessary-boolean-literal-compare -- JavaScript callers can pass a truthy non-boolean; only `true` opens the feed
     this.exposeDebugEvents = options.exposeDebugEvents === true;
     if (isDebugEventFeedEnabled(this.debug, this.exposeDebugEvents)) {
       this.debugEventBus = new DebugEventBus(this.logger);

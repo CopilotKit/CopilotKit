@@ -1040,6 +1040,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       // from its own `host-context-changed` handler right after the user
       // exited, would lock the user out of the chat. See
       // `widgetMayEnterFullscreen` for what counts.
+      // oxlint-disable-next-line typescript/require-await -- the bridge expects a handler that returns a Promise
       bridge.onrequestdisplaymode = async ({ mode }) => {
         if (disposed) return { mode: currentDisplayMode };
         const declaredByApp =

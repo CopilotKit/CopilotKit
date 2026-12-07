@@ -192,7 +192,7 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
           sessionOptions,
           importRenderer: () => import("@copilotkit/mcp-apps-renderer"),
         }),
-      // eslint-disable-next-line react-hooks/exhaustive-deps
+      // oxlint-disable-next-line react-hooks/exhaustive-deps -- mcpAppsKey stands for sessionOptions, which is a new object on each render
       [copilotkit, mcpAppsKey],
     );
 

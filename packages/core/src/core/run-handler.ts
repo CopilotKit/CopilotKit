@@ -2326,7 +2326,9 @@ export class RunHandler {
    * one), and not a human-in-the-loop tool (its handler waits for a response
    * from UI that only the chat renders).
    */
-  private isWebMCPTool(tool: FrontendTool<any>): boolean {
+  private isWebMCPTool<T extends Record<string, unknown>>(
+    tool: FrontendTool<T>,
+  ): boolean {
     if (tool.webmcp !== undefined) {
       return !!tool.webmcp;
     }

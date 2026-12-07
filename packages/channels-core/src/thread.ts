@@ -385,7 +385,9 @@ export class Thread implements ThreadInterface {
     const result = this.agentRunTail.then(operation, operation);
     this.agentRunTail = result.then(
       () => undefined,
-      () => undefined,
+      () => {
+        // The caller gets this rejection from `result`; the tail only orders runs.
+      },
     );
     return result;
   }
@@ -913,6 +915,7 @@ export class Thread implements ThreadInterface {
         try {
           await abandon();
         } catch (retirementError) {
+          // oxlint-disable-next-line eslint/preserve-caught-error -- the cause is in AggregateError's third argument
           throw new AggregateError(
             [retirementError, err],
             "the picker could not be retired in the shared store; its controls may still run in other processes until their deadline",
@@ -929,7 +932,9 @@ export class Thread implements ThreadInterface {
         : Infinity;
       if (remainingMs <= 0) {
         // Past its gate's deadline the picker is retired everywhere anyway.
-        await Promise.resolve(abandon()).catch(() => {});
+        await Promise.resolve(abandon()).catch(() => {
+          // Past its deadline the picker is retired everywhere anyway.
+        });
         throw new ChannelChoiceTimeoutError(timeoutMs);
       }
       // Registered only once the picker is posted (a failed post leaves no
@@ -1148,7 +1153,8 @@ export class Thread implements ThreadInterface {
         ? undefined
         : { user: options.memory.user, project: options.memory.project };
     const subject = options?.subject;
-    const answerableBy = options?.answerableBy ?? "initiator";
+    // `unknown`: JavaScript callers can pass any value, so check it here.
+    const answerableBy: unknown = options?.answerableBy ?? "initiator";
     if (answerableBy !== "initiator" && answerableBy !== "conversation") {
       throw new RangeError(
         'resume answerableBy must be "initiator" or "conversation"',

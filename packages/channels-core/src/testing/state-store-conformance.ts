@@ -118,7 +118,7 @@ export function runStateStoreConformance(
               s.dedup.seen("concurrent", 1000),
               s.dedup.seen("concurrent", 1000),
             ])
-          ).sort(),
+          ).sort((a, b) => Number(a) - Number(b)),
         ).toEqual([false, true]);
       });
       it("does not treat application KV values as seen keys or replace them", async () => {

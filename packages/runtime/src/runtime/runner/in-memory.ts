@@ -354,7 +354,7 @@ function messageEventIds(events: BaseEvent[]): Set<string> {
   const ids = new Set<string>();
   for (const event of events) {
     for (const key of ["messageId", "parentMessageId"]) {
-      const id = (event as unknown as Record<string, unknown>)[key];
+      const id: unknown = key in event ? Reflect.get(event, key) : undefined;
       if (typeof id === "string") ids.add(id);
     }
   }

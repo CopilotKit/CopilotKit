@@ -76,10 +76,11 @@ export function isDebugEventFeedEnabled(
   debug: ResolvedDebugConfig | undefined,
   exposeDebugEvents?: boolean,
 ): boolean {
+  // oxlint-disable-next-line typescript/no-unnecessary-boolean-literal-compare -- JavaScript callers can pass a truthy non-boolean; only `true` opens the feed
   if (exposeDebugEvents === true) return true;
   const nodeEnv = processEnv().NODE_ENV;
   if (nodeEnv === "development") return true;
-  return nodeEnv === "test" && debug?.enabled === true;
+  return nodeEnv === "test" && Boolean(debug?.enabled);
 }
 
 let exposedFeedWarned = false;

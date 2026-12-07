@@ -56,7 +56,7 @@ const MAX_AGENT_NAMES_PER_CLASS = 100;
 const identifiedAgents = new WeakMap<object, Set<string>>();
 
 function agentClassKey(agent: AbstractAgent): object {
-  const constructor = (agent as { constructor?: unknown }).constructor;
+  const constructor: unknown = agent.constructor;
   return typeof constructor === "function" ? constructor : identifiedAgents;
 }
 
@@ -69,13 +69,16 @@ function agentClassKey(agent: AbstractAgent): object {
 export function isHttpAgentLike(agent: unknown): boolean {
   if (agent instanceof HttpAgent) return true;
   if (typeof agent !== "object" || agent === null) return false;
-  const candidate = agent as Record<string, unknown>;
   return (
-    typeof candidate.url === "string" &&
-    typeof candidate.headers === "object" &&
-    candidate.headers !== null &&
-    candidate.abortController instanceof AbortController &&
-    typeof candidate.runAgent === "function"
+    "url" in agent &&
+    typeof agent.url === "string" &&
+    "headers" in agent &&
+    typeof agent.headers === "object" &&
+    agent.headers !== null &&
+    "abortController" in agent &&
+    agent.abortController instanceof AbortController &&
+    "runAgent" in agent &&
+    typeof agent.runAgent === "function"
   );
 }
 
@@ -129,7 +132,10 @@ function capabilitiesWithTimeout(
   // `Promise.resolve().then` turns a synchronous throw into a rejection.
   const capabilities = Promise.resolve()
     .then(() => agent.getCapabilities?.())
-    .catch(() => undefined);
+    .catch(() => {
+      // Capabilities are optional telemetry data; the event is sent without them.
+      return undefined;
+    });
   return Promise.race([capabilities, timeout]).finally(() =>
     clearTimeout(timer),
   );

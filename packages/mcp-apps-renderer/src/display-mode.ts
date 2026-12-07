@@ -21,7 +21,7 @@ export const HOST_SUPPORTED_DISPLAY_MODES: readonly McpAppsDisplayMode[] = [
 
 /** Whether a mode a widget asked for is one this host can render at all. */
 export function isHostDisplayMode(mode: unknown): mode is McpAppsDisplayMode {
-  return HOST_SUPPORTED_DISPLAY_MODES.includes(mode as McpAppsDisplayMode);
+  return HOST_SUPPORTED_DISPLAY_MODES.some((supported) => supported === mode);
 }
 
 /**
