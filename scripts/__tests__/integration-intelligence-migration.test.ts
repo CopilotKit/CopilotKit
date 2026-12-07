@@ -56,6 +56,7 @@ const MANAGED_ENTITLEMENT_CONTRACT_BY_SDK_VERSION = {
     "1.73.2": true,
     "1.78.0": true,
     "1.79.0": true,
+    "1.90.2": true,
   },
   "@copilotkit/react-core": {
     "1.62.2": false,
@@ -68,6 +69,7 @@ const MANAGED_ENTITLEMENT_CONTRACT_BY_SDK_VERSION = {
     "1.73.2": true,
     "1.78.0": true,
     "1.79.0": true,
+    "1.90.2": true,
   },
 } as const satisfies Readonly<
   Record<ManagedSdkPackageName, Readonly<Record<string, boolean>>>
@@ -89,6 +91,8 @@ const INTELLIGENCE_CLI_FRAMEWORKS = [
   "microsoft-agent-framework-dotnet",
   "microsoft-agent-framework-py",
   "mcp-apps",
+  "openai-agents-py",
+  "cloudflare-agents",
   "agentcore-langgraph",
   "agentcore-strands",
   "a2ui",
@@ -151,6 +155,14 @@ const INTELLIGENCE_DEV_STACKS = [
     redisPort: "6395",
     appApiPort: "4207",
     gatewayPort: "4407",
+  },
+  {
+    integration: "openai-agents-python",
+    projectName: "copilotkit-intelligence-dev-openai-agents-python",
+    postgresPort: "5489",
+    redisPort: "6396",
+    appApiPort: "4208",
+    gatewayPort: "4408",
   },
 ] as const;
 
@@ -327,6 +339,18 @@ const STRANDS_RUNTIME_AGENT_CONTRACT = {
   ],
 } as const satisfies RuntimeAgentContract;
 
+const CLOUDFLARE_AGENTS_RUNTIME_AGENT_CONTRACT = {
+  registration: "default",
+  constructorName: "HttpAgent",
+  options: [
+    {
+      property: "url",
+      environmentReads: ["AGENT_URL"],
+      stringLiterals: ["http://localhost:8000", "/agents/assistant"],
+    },
+  ],
+} as const satisfies RuntimeAgentContract;
+
 const INTELLIGENCE_TEMPLATE_CONTRACTS = [
   {
     directory: "langgraph-python",
@@ -399,6 +423,24 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     envPath: ".env.example",
     readmePath: "README.md",
     runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+  },
+  {
+    directory: "openai-agents-python",
+    frameworks: ["openai-agents-py"],
+    runtimePath: "src/app/api/copilotkit/[[...slug]]/route.ts",
+    gatePath: "next.config.ts",
+    envPath: ".env.example",
+    readmePath: "README.md",
+    runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+  },
+  {
+    directory: "cloudflare-agents",
+    frameworks: ["cloudflare-agents"],
+    runtimePath: "src/app/api/copilotkit/[[...slug]]/route.ts",
+    gatePath: "next.config.ts",
+    envPath: ".env.example",
+    readmePath: "README.md",
+    runtimeAgent: CLOUDFLARE_AGENTS_RUNTIME_AGENT_CONTRACT,
   },
   {
     directory: "llamaindex",
@@ -3721,7 +3763,7 @@ jobs:
   ).toThrow();
 });
 
-test("the 17 Intelligence template directories back all 19 in-repo CLI frameworks", () => {
+test("the 19 Intelligence template directories back all 21 in-repo CLI frameworks", () => {
   const frameworks = INTELLIGENCE_TEMPLATE_CONTRACTS.flatMap(
     (contract) => contract.frameworks,
   );
@@ -3729,9 +3771,9 @@ test("the 17 Intelligence template directories back all 19 in-repo CLI framework
     (contract) => "runtimeAgent" in contract,
   );
 
-  expect(INTELLIGENCE_TEMPLATE_CONTRACTS).toHaveLength(17);
-  expect(ordinaryRuntimeContracts).toHaveLength(14);
-  expect(new Set(frameworks).size).toBe(19);
+  expect(INTELLIGENCE_TEMPLATE_CONTRACTS).toHaveLength(19);
+  expect(ordinaryRuntimeContracts).toHaveLength(16);
+  expect(new Set(frameworks).size).toBe(21);
   expect([...frameworks].sort()).toEqual(
     [...INTELLIGENCE_CLI_FRAMEWORKS].sort(),
   );

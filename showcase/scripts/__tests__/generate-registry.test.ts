@@ -107,7 +107,7 @@ describe("Registry Generator", () => {
     const stdout = runGenerator();
 
     expect(stdout).toContain("Generating integration registry");
-    expect(stdout).toContain("LangGraph (Python)");
+    expect(stdout).toContain("LangChain (Python)");
 
     const registryPath = path.join(SHELL_DATA_DIR, "registry.json");
     expect(fs.existsSync(registryPath)).toBe(true);
@@ -121,7 +121,7 @@ describe("Registry Generator", () => {
       (i: any) => i.slug === "langgraph-python",
     );
     expect(langgraph).toBeDefined();
-    expect(langgraph.name).toBe("LangGraph (Python)");
+    expect(langgraph.name).toBe("LangChain (Python)");
     expect(langgraph.category).toBe("popular");
     expect(langgraph.language).toBe("python");
 

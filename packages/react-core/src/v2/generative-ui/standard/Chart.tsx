@@ -1,7 +1,6 @@
 import React, { Suspense, memo, useRef } from "react";
 import type { CSSProperties, ComponentType } from "react";
 import type * as Recharts from "recharts";
-import { z } from "zod";
 import {
   CHART_CURSOR,
   CHART_PALETTE,
@@ -11,90 +10,12 @@ import {
   borderColor,
   textColor,
   textFont,
-} from "./tokens";
+} from "@copilotkit/shared/generative-ui";
+import type { ChartProps, ChartSeries } from "@copilotkit/shared/generative-ui";
 
-// ---- Schema ----
-
-export const chartSeries = z.union([
-  z.string(),
-  z.object({
-    key: z.string(),
-    label: z.string().optional(),
-    color: z.string().optional().describe("A text color token or a CSS color"),
-  }),
-]);
-export type ChartSeries = z.output<typeof chartSeries>;
-
-export const chartSchema = z.object({
-  chartType: z
-    .enum(["bar", "line", "area", "scatter", "pie", "donut"])
-    .optional()
-    .describe('Default "bar"'),
-  data: z
-    .array(z.record(z.string(), z.unknown()))
-    .optional()
-    .describe('A list of objects, or { "@path": "/x" }'),
-  xKey: z.string().optional().describe("The field of the category axis"),
-  series: z
-    .array(chartSeries)
-    .optional()
-    .describe(
-      'The value fields: strings or { "key", "label"?, "color"? }. Default: every number field except xKey',
-    ),
-  stacked: z.boolean().optional(),
-  layout: z
-    .enum(["vertical", "horizontal"])
-    .optional()
-    .describe(
-      '"horizontal" draws the bars from left to right. Default "vertical"',
-    ),
-  yAxis: z
-    .object({
-      label: z.string().optional(),
-      min: z.number().optional(),
-      max: z.number().optional(),
-      width: z.number().optional().describe("Pixels"),
-    })
-    .optional()
-    .describe(
-      'The value axis configuration object: {label?: string, min?: number, max?: number, width?: number}. Example: {label: "Revenue (USD)", min: 0, max: 100}. In horizontal charts, label, min and max apply to the horizontal value axis, and width sets the width of the category axis on the left.',
-    ),
-  showDots: z.boolean().optional().describe("Point markers on a line or area"),
-  barRadius: z
-    .number()
-    .optional()
-    .describe("The corner radius of a bar, in pixels"),
-  innerRadius: z
-    .union([z.number(), z.string()])
-    .optional()
-    .describe("Pie and donut"),
-  outerRadius: z
-    .union([z.number(), z.string()])
-    .optional()
-    .describe("Pie and donut"),
-  startAngle: z.number().optional().describe("Pie and donut. Default 90"),
-  endAngle: z.number().optional().describe("Pie and donut. Default -270"),
-  cornerRadius: z.number().optional().describe("The corners of a slice"),
-  paddingAngle: z.number().optional().describe("The gap between slices"),
-  showLabelLines: z
-    .boolean()
-    .optional()
-    .describe("Leader lines of the slice labels. Default true"),
-  height: z.number().optional().describe("Pixels. Default 240"),
-  showLegend: z.boolean().optional().describe("Default true"),
-  showGrid: z.boolean().optional().describe("Default true"),
-  showTooltip: z.boolean().optional().describe("Default true"),
-  showValueLabels: z.boolean().optional(),
-  format: z
-    .enum(["number", "currency", "percent"])
-    .optional()
-    .describe(
-      'Number formatting. With "percent", data values and axis min/max are fractions: 0.4 displays as 40%. For 0% to 10%, use min: 0 and max: 0.1.',
-    ),
-  currency: z.string().optional().describe('ISO code. Default "USD"'),
-  title: z.string().optional(),
-});
-export type ChartProps = z.output<typeof chartSchema>;
+// The schema lives in `@copilotkit/shared/generative-ui`; tests import the
+// props type from here.
+export type { ChartProps };
 
 type ChartData = NonNullable<ChartProps["data"]>;
 
@@ -116,6 +37,38 @@ export const VISUALLY_HIDDEN: CSSProperties = {
 };
 
 /** Legend labels use the text color, not the series color. */
+/**
+ * A category label on the side axis of a horizontal bar chart: one line,
+ * shortened to fit the axis, with the full text as a tooltip. Wrapped labels
+ * there run into the labels of the neighbouring bars.
+ */
+function CategoryTick(props: {
+  x?: number;
+  y?: number;
+  payload?: { value?: unknown };
+  width: number;
+  fill?: string;
+}) {
+  const text = String(props.payload?.value ?? "");
+  // About 0.55em per character at 12px.
+  const fits = Math.max(4, Math.floor((props.width - 8) / 6.6));
+  const shown =
+    text.length > fits ? `${text.slice(0, fits - 1).trimEnd()}…` : text;
+  return (
+    <text
+      x={props.x}
+      y={props.y}
+      dy="0.35em"
+      textAnchor="end"
+      fontSize={12}
+      fill={props.fill}
+    >
+      <title>{text}</title>
+      {shown}
+    </text>
+  );
+}
+
 function legendFormatter(value: string) {
   return (
     <span style={{ color: textColor("default"), fontSize: 13 }}>{value}</span>
@@ -266,8 +219,16 @@ function createRechartsChart(R: RechartsModule) {
     const showTooltip = props.showTooltip ?? true;
     const height = props.height ?? DEFAULT_HEIGHT;
     const axisTick = { fontSize: 12, fill: textColor("secondary") };
+    // Value labels sit past the end of each bar: above a vertical bar, to the
+    // right of a horizontal one (above it they land on the bar before).
+    const isHorizontal = props.layout === "horizontal";
     const valueLabel = props.showValueLabels
-      ? { position: "top" as const, fontSize: 11, formatter: format }
+      ? {
+          position: isHorizontal ? ("right" as const) : ("top" as const),
+          fontSize: 11,
+          fill: textColor("secondary"),
+          formatter: format,
+        }
       : undefined;
     const tooltip = showTooltip ? (
       <R.Tooltip formatter={format} {...TOOLTIP_PROPS} />
@@ -324,7 +285,6 @@ function createRechartsChart(R: RechartsModule) {
 
     const CartesianChart = cartesianChartOf(R, chartType);
     const stackId = props.stacked ? "stack" : undefined;
-    const isHorizontal = props.layout === "horizontal";
     const xKey = props.xKey;
     // Scatter uses numeric distances when all x values are numbers. Preserve
     // category spacing for string/mixed data and for the other chart types.
@@ -339,6 +299,17 @@ function createRechartsChart(R: RechartsModule) {
       props.yAxis?.min ?? "auto",
       props.yAxis?.max ?? "auto",
     ];
+    // The side axis of a horizontal bar chart fits its longest label, up to
+    // a cap; longer labels are shortened by CategoryTick.
+    const longestCategory = Math.max(
+      0,
+      ...data.map((row) =>
+        props.xKey ? String(row[props.xKey] ?? "").length : 0,
+      ),
+    );
+    const categoryWidth =
+      props.yAxis?.width ??
+      Math.min(168, Math.max(64, Math.ceil(longestCategory * 6.6) + 12));
     const valueAxisLabel = props.yAxis?.label
       ? {
           value: props.yAxis.label,
@@ -417,7 +388,13 @@ function createRechartsChart(R: RechartsModule) {
           data={data}
           // recharts calls the axis layout of a horizontal bar chart "vertical".
           layout={isHorizontal ? "vertical" : "horizontal"}
-          margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+          // A horizontal bar's value label needs room past the longest bar.
+          margin={{
+            top: 8,
+            right: isHorizontal && props.showValueLabels ? 48 : 8,
+            bottom: 0,
+            left: 0,
+          }}
         >
           {showGrid ? (
             <R.CartesianGrid
@@ -437,14 +414,22 @@ function createRechartsChart(R: RechartsModule) {
                 axisLine={{ stroke: borderColor("default") }}
                 tickFormatter={format}
                 label={valueAxisLabel}
+                // Room under the ticks for the label; at the default height
+                // it sits on top of them.
+                height={valueAxisLabel ? 48 : undefined}
               />
               <R.YAxis
                 type={isNumericScatter ? "number" : "category"}
                 dataKey={props.xKey}
-                tick={axisTick}
+                // Every bar gets its label; recharts' default drops labels
+                // that would touch, which leaves bars unnamed.
+                interval={0}
+                tick={
+                  <CategoryTick width={categoryWidth} fill={axisTick.fill} />
+                }
                 tickLine={false}
                 axisLine={false}
-                width={props.yAxis?.width ?? 96}
+                width={categoryWidth}
               />
             </>
           ) : (

@@ -28,6 +28,15 @@ interface Starter {
   agentPath: string;
   chatMessage: string;
   expectedChatUiText?: string;
+  /**
+   * More chat round-trips, each on a fresh page: a prompt and the texts its
+   * generative UI must show.
+   */
+  extraChatChecks?: {
+    name: string;
+    message: string;
+    expectedUiTexts: string[];
+  }[];
   /** Whether the starter has Chat/App mode toggle */
   hasAppMode: boolean;
 }
@@ -50,6 +59,7 @@ const STARTERS: Starter[] = [
   { ...DEFAULT_STARTER, slug: "adk" },
   { ...DEFAULT_STARTER, slug: "agno" },
   { ...DEFAULT_STARTER, slug: "antigravity" },
+  { ...DEFAULT_STARTER, slug: "openai-agents-python" },
   { ...DEFAULT_STARTER, slug: "llamaindex" },
   { ...DEFAULT_STARTER, slug: "langgraph-fastapi", hasAppMode: true },
   { ...DEFAULT_STARTER, slug: "strands-python", hasAppMode: true },
@@ -59,6 +69,22 @@ const STARTERS: Starter[] = [
     chatMessage:
       "First use the query_data tool to fetch the financial sales data, then using A2UI, show me a sales dashboard with total revenue, new customers, and conversion rate metrics. Include a pie chart of revenue by category and a bar chart of monthly sales.",
     expectedChatUiText: "Total Revenue",
+    hasAppMode: true,
+  },
+  {
+    ...DEFAULT_STARTER,
+    slug: "cloudflare-agents",
+    chatMessage:
+      "First use the query_data tool to fetch the financial sales data, then using A2UI, show me a sales dashboard with total revenue, new customers, and conversion rate metrics. Include a pie chart of revenue by category and a bar chart of monthly sales.",
+    expectedChatUiText: "Total Revenue",
+    extraChatChecks: [
+      {
+        // The fixed-schema A2UI surface: a Row of cards templated over a data list.
+        name: "flight cards",
+        message: "Find two flights from SFO to JFK on the flight search.",
+        expectedUiTexts: ["UA 1234", "DL 5678"],
+      },
+    ],
     hasAppMode: true,
   },
   { ...DEFAULT_STARTER, slug: "ms-agent-framework-python" },
@@ -159,6 +185,30 @@ test.describe(`starter-smoke: ${STARTER_SLUG}`, () => {
       expect(result.responseText.length).toBeGreaterThan(0);
     }
   });
+
+  for (const check of activeStarter?.extraChatChecks ?? []) {
+    test(`@chat ${STARTER_SLUG} — ${check.name} via aimock`, async ({
+      page,
+    }) => {
+      test.slow();
+      const result = await sendChatMessage(page, STARTER_URL, check.message);
+      const { agui } = result;
+      const diag = `[agui runFinished=${agui.runFinished} runError=${agui.runError} timedOut=${agui.timedOut}]`;
+      expect(agui.runError, `AG-UI stream contained a RUN_ERROR ${diag}`).toBe(
+        false,
+      );
+      expect(
+        agui.runFinished,
+        `AG-UI stream never reached RUN_FINISHED ${diag}`,
+      ).toBe(true);
+      for (const text of check.expectedUiTexts) {
+        await expect(page.getByText(text, { exact: true }).first()).toBeVisible(
+          { timeout: 10_000 },
+        );
+      }
+      await expect(page.getByText("A2UI render error:")).toHaveCount(0);
+    });
+  }
 
   test(`@interaction ${STARTER_SLUG} — UI interactions work`, async ({
     page,

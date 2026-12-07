@@ -6,15 +6,14 @@ icon: "lucide/Repeat"
 doc_type: how-to
 ---
 
-import { Tabs, Tab } from "fumadocs-ui/components/tabs";
 
 <span id="what-is-this" />
 
 ## Add Intelligence to your existing app
 
-Give users reconnection, catch-up, and delivery across devices around your LangGraph agent. Follow the [Intelligence quickstart](/intelligence/quickstart) to connect your existing CopilotKit app and Runtime, then verify that a new conversation is saved. This enables AG-UI streams for runs through CopilotKit; no historical import is required.
+Give users reconnection, catch-up, and delivery across devices around your LangChain agent. Follow the [Intelligence quickstart](/intelligence/quickstart) to connect your existing CopilotKit app and Runtime, then verify that a new conversation is saved. This enables AG-UI streams for runs through CopilotKit; no historical import is required.
 
-Keep your LangGraph agent and its durable storage connected so you can continue the same conversations after importing them. See [how streams work with framework storage](/intelligence/threads-explained#how-threads-work-with-framework-storage).
+Keep your LangChain agent and its durable storage connected so you can continue the same conversations after importing them. See [how streams work with framework storage](/intelligence/threads-explained#how-threads-work-with-framework-storage).
 
 ## Include earlier conversations (optional)
 
@@ -45,7 +44,7 @@ The command updates the project selected for the current directory and writes it
 
 ## Configure the source
 
-Choose the same setup you use in the [LangGraph quickstart](/quickstart): **LangSmith** for Python or TypeScript agents using LangGraph Server, or **FastAPI** for a Python agent running in your own FastAPI app.
+Choose the same setup you use in the [LangChain quickstart](/quickstart): **LangSmith** for Python or TypeScript agents using LangGraph Server, or **FastAPI** for a Python agent running in your own FastAPI app.
 
 <Tabs groupId="deployment_method" items={['LangSmith', 'FastAPI']}>
   <Tab value="LangSmith">
@@ -56,7 +55,7 @@ Choose the same setup you use in the [LangGraph quickstart](/quickstart): **Lang
     export LANGGRAPH_API_KEY="..."
     ```
 
-    `LANGSMITH_API_KEY` or `LANGCHAIN_API_KEY` can be used instead when that is how your deployment authenticates. If your LangGraph Cloud workspace requires a tenant header, set `LANGGRAPH_TENANT_ID` or `LANGSMITH_TENANT_ID`.
+    `LANGSMITH_API_KEY` or `LANGCHAIN_API_KEY` can be used instead when that is how your deployment authenticates. If your LangSmith Deployment (formerly LangGraph Platform) workspace requires a tenant header, set `LANGGRAPH_TENANT_ID` or `LANGSMITH_TENANT_ID`.
 
     The examples below assume each thread has a top-level `user_id` field in its LangGraph metadata. Its value must match the application user ID returned by your runtime's `identifyUser`. Use `--user-source metadata.user_id` to read that field. If every source thread belongs to one user, use `--user-source literal:user-123` with that user's actual ID.
 
@@ -68,7 +67,7 @@ Choose the same setup you use in the [LangGraph quickstart](/quickstart): **Lang
     Download the export helper into your Python app's tooling directory:
 
     ```bash title="Terminal"
-    curl -fsSL https://unpkg.com/copilotkit@4.22.0/exporters/langgraph/export_checkpointer.py \
+    curl -fsSL https://unpkg.com/copilotkit@latest/exporters/langgraph/export_checkpointer.py \
       -o export_checkpointer.py
     ```
 
@@ -140,7 +139,7 @@ export CPK_INTELLIGENCE_API_KEY="cpk-..."
 
 You can also pass the destination directly with `--api-url` and `--api-key` instead.
 
-## Import the threads
+## Import the conversations
 
 Run the import after the dry run and agent mapping look right. Import earlier history before the first connected run for those threads. If live recording or another import already reserved the native thread ID, the importer reports `IMPORT_NATIVE_ID_CONFLICT`. It does not overwrite that record.
 
@@ -170,7 +169,7 @@ Run the import after the dry run and agent mapping look right. Import earlier hi
 
 For self-hosted CopilotKit Intelligence, add `--api-url "$INTELLIGENCE_API_URL"` and `--api-key "$CPK_INTELLIGENCE_API_KEY"` to the command. Add `--yes` to skip the confirmation prompt.
 
-## Verify the imported threads
+## Verify the imported conversations
 
 Sign in as the application user whose ID you imported. Open the conversation from the Threads Drawer and make sure that its earlier messages appear. Send a message and make sure that LangGraph updates the same native thread. Intelligence records this new interaction alongside the imported history.
 
@@ -184,12 +183,12 @@ Use `--replace` to refresh them; running or continued conversations are left unc
 
 Importing copies supported history; it does not establish ongoing database replication. Intelligence rename, archive, and delete operations affect only Intelligence records, leaving the native LangGraph thread records unchanged.
 
-Your app sends future conversations through CopilotKit to CopilotKit Intelligence. Keep the original LangGraph agent and its durable storage connected, and reopen the imported conversation from the Threads Drawer to pick up where you left off, including supported pending approvals and requests for input.
+Your app sends future conversations through CopilotKit to CopilotKit Intelligence. Keep the original LangChain agent and its durable storage connected. To continue a conversation, open it from the Threads Drawer. Supported pending approvals and requests for input continue too.
 
 - **Threads Drawer:** already included in CLI-created starters. Use the [Threads Drawer guide](/prebuilt-components/copilot-threads-drawer) to customize its ready-made thread UI.
 - **Headless Threads:** use the [Headless Threads guide](/headless-threads) only when you need a custom UI. Select a thread with `useThreads`, store its `thread.id`, and pass that value to your chat component as `threadId`.
 
-If your backend maps CopilotKit thread IDs to LangGraph thread IDs, keep that mapping stable so a resumed CopilotKit thread reaches the expected LangGraph thread. LangGraph Platform thread IDs must be UUIDs, so persist a mapping instead of reusing the CopilotKit `threadId` when necessary.
+If your backend maps CopilotKit thread IDs to LangGraph thread IDs, keep that mapping stable so a resumed CopilotKit thread reaches the expected LangGraph thread. LangSmith Deployment thread IDs must be UUIDs, so persist a mapping rather than reusing the CopilotKit `threadId` when necessary.
 
 Open an imported conversation and send a follow-up to continue it.
 
