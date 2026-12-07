@@ -35,8 +35,8 @@ export function ResearchProvider({ children }: { children: ReactNode }) {
     name: "agent",
     initialState: {},
   });
-  // @ts-expect-error -- force null
   const [localStorageState, setLocalStorageState] =
+    // @ts-expect-error -- force null
     useLocalStorage<ResearchState>("research", null);
 
   useEffect(() => {

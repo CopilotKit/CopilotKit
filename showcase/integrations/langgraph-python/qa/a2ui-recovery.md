@@ -1,4 +1,4 @@
-# QA: A2UI Error Recovery — LangGraph (Python)
+# QA: A2UI Error Recovery — LangChain (Python)
 
 ## Prerequisites
 
