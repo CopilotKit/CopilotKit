@@ -19,6 +19,7 @@ import type { RunEventFinalizer } from "@copilotkit/shared";
 import type { Channel } from "phoenix";
 import { Socket } from "phoenix";
 import { randomUUID } from "node:crypto";
+import { isAuthRefusalStatus, probeHandshakeStatus } from "./handshake-status";
 
 export interface IntelligenceAgentRunnerOptions {
   /** Phoenix runner websocket URL, e.g. "ws://localhost:4000/runner" */
@@ -71,6 +72,26 @@ export class RunnerEventQueueFullError extends Error {
     this.threadId = threadId;
     this.runId = runId;
     this.maxPendingEvents = maxPendingEvents;
+  }
+}
+
+/**
+ * Intelligence's gateway refused the runner's WebSocket handshake with 401 or
+ * 403: it checked the runner's credentials (the CopilotKit Intelligence API
+ * key) and rejected them. Retrying with the same key cannot succeed.
+ */
+export class IntelligenceAuthRefusedError extends Error {
+  readonly status: number;
+
+  constructor(status: number, endpoint: string, attempts: number) {
+    super(
+      `CopilotKit Intelligence refused the runner's credentials (HTTP ${status}) at ${endpoint} ` +
+        `${attempts === 1 ? "on the first attempt" : `on ${attempts} attempts`}. The gateway checked ` +
+        `CPK_INTELLIGENCE_API_KEY and rejected it: the key is wrong, revoked, or belongs to ` +
+        `another Intelligence deployment. Set it to a key Intelligence issued (cpk-…) and restart.`,
+    );
+    this.name = "IntelligenceAuthRefusedError";
+    this.status = status;
   }
 }
 
@@ -141,12 +162,22 @@ interface ThreadState {
   eventFlushTimer: ReturnType<typeof setTimeout> | null;
   eventDeadlineTimer: ReturnType<typeof setTimeout> | null;
   socketReconnectWatchdog: ReturnType<typeof setTimeout> | null;
+  /** Set while a refused handshake waits out its back-off before retrying. */
+  authRetryTimer: ReturnType<typeof setTimeout> | null;
   eventRetryAttempt: number;
   completeRun: () => void;
   failRun: (error: Error) => void;
 }
 
 const MAX_CONSECUTIVE_SOCKET_ERRORS = 5;
+/**
+ * A run whose handshake the gateway refuses (401/403) retries after 2s, then
+ * 4s, and fails on the third refusal. The key does not change while the runtime
+ * runs, so more retries only load the gateway; each new run tries again, so a
+ * key that Intelligence accepts again recovers on the next run.
+ */
+const MAX_AUTH_REFUSALS = 3;
+const AUTH_REFUSAL_RETRY_BASE_MS = 2_000;
 const EVENT_RETRY_BASE_MS = 100;
 const EVENT_RETRY_MAX_MS = 2_000;
 const RUNNER_EVENT_BATCH_CAPABILITY = "runner_event_batch_v1";
@@ -326,7 +357,8 @@ export class IntelligenceAgentRunner extends AgentRunner {
         return;
       }
 
-      const socket = this.createSocket(request.authToken);
+      const authToken = request.authToken ?? this.options.authToken;
+      const socket = this.createSocket(authToken);
 
       const channel = socket.channel(`ingestion:${input.runId}`, {
         thread_id: threadId,
@@ -373,6 +405,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         eventFlushTimer: null,
         eventDeadlineTimer: null,
         socketReconnectWatchdog: null,
+        authRetryTimer: null,
         eventRetryAttempt: 0,
         completeRun: () => observer.complete(),
         failRun: (error) => {
@@ -384,6 +417,81 @@ export class IntelligenceAgentRunner extends AgentRunner {
 
       let consecutiveSocketErrors = 0;
       let plannedRestart = false;
+      let authRefusals = 0;
+      let probingHandshake = false;
+
+      // Node's WebSocket reports a refused handshake as a bare error, the same
+      // as a network failure, and Phoenix retries both forever. Ask the gateway
+      // why: a 401/403 means it rejected the key, which retrying cannot fix.
+      // Network errors keep the reconnect schedule below.
+      const checkHandshakeRefusal = () => {
+        if (probingHandshake || state.authRetryTimer !== null) {
+          return;
+        }
+        probingHandshake = true;
+        void probeHandshakeStatus(socket.endPointURL(), authToken).then(
+          (status) => {
+            probingHandshake = false;
+            if (
+              !this.isCurrentThreadState(threadId, state) ||
+              socket.isConnected() ||
+              status === undefined ||
+              !isAuthRefusalStatus(status)
+            ) {
+              return;
+            }
+            authRefusals += 1;
+            const endpoint = describeEndpoint(socket.endPointURL());
+            if (authRefusals >= MAX_AUTH_REFUSALS) {
+              const error = new IntelligenceAuthRefusedError(
+                status,
+                endpoint,
+                authRefusals,
+              );
+              if (state.hasJoined) {
+                this.failThread(threadId, state, error);
+                return;
+              }
+              observer.next({
+                type: EventType.RUN_ERROR,
+                message: error.message,
+                code: "INTELLIGENCE_AUTH_REFUSED",
+              } as BaseEvent);
+              this.removeThread(threadId, state);
+              startupBoundary?.rejectStartup(error);
+              observer.complete();
+              return;
+            }
+            const delayMs =
+              AUTH_REFUSAL_RETRY_BASE_MS * 2 ** (authRefusals - 1);
+            if (authRefusals === 1) {
+              logger.error(
+                { threadId, runId: state.runId, status, endpoint },
+                `CopilotKit Intelligence refused the runner's credentials (HTTP ${status}) at ${endpoint}: ` +
+                  `the gateway checked CPK_INTELLIGENCE_API_KEY and rejected it. Retrying in ` +
+                  `${delayMs / 1000}s; the run fails after ${MAX_AUTH_REFUSALS} refusals.`,
+              );
+            }
+            if (state.socketReconnectWatchdog !== null) {
+              clearTimeout(state.socketReconnectWatchdog);
+              state.socketReconnectWatchdog = null;
+            }
+            // Set before disconnecting: closing a socket whose handshake failed
+            // raises one more error, which must not start another retry.
+            state.authRetryTimer = setTimeout(() => {
+              state.authRetryTimer = null;
+              if (
+                this.isCurrentThreadState(threadId, state) &&
+                !socket.isConnected()
+              ) {
+                socket.connect();
+              }
+            }, delayMs);
+            // Stops Phoenix's own reconnect timer until the back-off ends.
+            socket.disconnect();
+          },
+        );
+      };
 
       // Phoenix reconnects only from the transport's close event, and it does
       // not retry a normal (1000) close. Node 22's built-in WebSocket raises
@@ -397,7 +505,11 @@ export class IntelligenceAgentRunner extends AgentRunner {
         state.socketReconnectWatchdog = setTimeout(() => {
           if (state.isRunning && !socket.isConnected()) {
             socket.disconnect(() => {
-              if (state.isRunning && !socket.isConnected()) {
+              if (
+                state.isRunning &&
+                state.authRetryTimer === null &&
+                !socket.isConnected()
+              ) {
                 socket.connect();
               }
             });
@@ -409,7 +521,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
       };
 
       socket.onClose((event) => {
-        if (!this.isCurrentThreadState(threadId, state)) {
+        if (
+          !this.isCurrentThreadState(threadId, state) ||
+          state.authRetryTimer !== null
+        ) {
           return;
         }
         plannedRestart = plannedRestart || event?.code === 1012;
@@ -425,12 +540,19 @@ export class IntelligenceAgentRunner extends AgentRunner {
         }
         consecutiveSocketErrors = 0;
         plannedRestart = false;
+        authRefusals = 0;
       });
       socket.onError(() => {
-        if (!this.isCurrentThreadState(threadId, state)) {
+        if (
+          !this.isCurrentThreadState(threadId, state) ||
+          state.authRetryTimer !== null
+        ) {
           return;
         }
         armSocketReconnectWatchdog();
+        if (!socket.isConnected()) {
+          checkHandshakeRefusal();
+        }
         // Once the gateway has accepted the run, transport recovery is not a
         // terminal condition. The agent may still be producing the
         // authoritative answer while Phoenix reconnects and replays durable
@@ -581,10 +703,44 @@ export class IntelligenceAgentRunner extends AgentRunner {
         }
       });
 
+      let closed = false;
       const cleanup = () => {
+        closed = true;
         channel.leave();
         socket.disconnect();
       };
+
+      // A refused handshake would otherwise leave this stream waiting, and
+      // Phoenix reconnecting, for as long as the caller stays subscribed.
+      let probingHandshake = false;
+      socket.onError(() => {
+        if (closed || probingHandshake || socket.isConnected()) {
+          return;
+        }
+        probingHandshake = true;
+        void probeHandshakeStatus(
+          socket.endPointURL(),
+          this.options.authToken,
+        ).then((status) => {
+          probingHandshake = false;
+          if (
+            closed ||
+            socket.isConnected() ||
+            status === undefined ||
+            !isAuthRefusalStatus(status)
+          ) {
+            return;
+          }
+          const error = new IntelligenceAuthRefusedError(
+            status,
+            describeEndpoint(socket.endPointURL()),
+            1,
+          );
+          logger.error({ threadId, status }, error.message);
+          cleanup();
+          observer.error(error);
+        });
+      });
 
       channel
         .join()
@@ -1332,6 +1488,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
       clearTimeout(state.socketReconnectWatchdog);
       state.socketReconnectWatchdog = null;
     }
+    if (state.authRetryTimer !== null) {
+      clearTimeout(state.authRetryTimer);
+      state.authRetryTimer = null;
+    }
 
     try {
       state.channel.leave();
@@ -1384,4 +1544,14 @@ function recordStopWithin(
         },
       );
   });
+}
+
+/** The socket endpoint without its query string, for logs and errors. */
+function describeEndpoint(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  } catch {
+    return "the Intelligence realtime gateway";
+  }
 }

@@ -78,6 +78,10 @@ class MockSocketImpl extends MockSocket {
     return this.connected && !this.disconnected;
   }
 
+  endPointURL(): string {
+    return `${this.url}/websocket?vsn=2.0.0`;
+  }
+
   triggerClose(event?: { code?: number }): void {
     this.connected = false;
     super.triggerClose(event);
@@ -96,6 +100,13 @@ vi.mock("phoenix", () => ({
 }));
 
 vi.mock("ws", () => ({ default: class MockWebSocket {} }));
+
+// These sockets are fakes, so a failed handshake has no gateway to ask.
+vi.mock("../handshake-status", () => ({
+  probeHandshakeStatus: async () => undefined,
+  isAuthRefusalStatus: (status: number | undefined) =>
+    status === 401 || status === 403,
+}));
 
 class MockAgent extends AbstractAgent {
   aborted = false;
