@@ -41,7 +41,7 @@ export function Code({
 export function installCommand(frontend: FrontendId): string {
   // Flutter installs from pub.dev; its runtime is a separate Node server.
   if (frontend === "flutter") {
-    return "flutter pub add copilotkit_flutter flutter_bloc";
+    return 'flutter pub add "copilotkit_flutter:^0.1.0" "flutter_bloc:^9.1.1"';
   }
   const packages: Partial<Record<FrontendId, string>> = {
     react: "@copilotkit/react-core",
