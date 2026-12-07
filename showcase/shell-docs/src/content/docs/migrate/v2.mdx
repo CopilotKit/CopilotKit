@@ -558,6 +558,11 @@ by hand.
 - **The provider logs errors and ends its core.** Without an `onError`
   handler, CopilotKit logs each error. The React provider disposes its core
   when it unmounts. See [Providers in 2.0](/migrate/providers-2.0).
+- **Only the account that started a run can approve it.** In Channels, a
+  click on an approval card from any other account is refused. To let anyone
+  in the conversation approve, pass `answerableBy: "conversation"` to both
+  `thread.assertCanResume()` and `thread.resume()`. See
+  [Choose who can approve](/channels/interactive#choose-who-can-approve).
 
 ## Full Example
 
