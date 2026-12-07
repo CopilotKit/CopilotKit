@@ -241,9 +241,16 @@ Before you turn it on, make sure that every handler checks its own authorization
 <FrontendOnly frontend="react">
 
 ```tsx title="layout.tsx"
-<CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools>
-  {children}
-</CopilotKitProvider>
+import type { ReactNode } from "react";
+import { CopilotKitProvider } from "@copilotkit/react-core";
+
+export function Providers({ children }: { children: ReactNode }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools>
+      {children}
+    </CopilotKitProvider>
+  );
+}
 ```
 
 </FrontendOnly>
@@ -287,6 +294,8 @@ Add `webmcp: false` to the tool. The tool stays available to your own agent.
 ```tsx title="DeleteOrder.tsx"
 import { useFrontendTool } from "@copilotkit/react-core";
 import { z } from "zod";
+// Your own API call that deletes the order.
+import { deleteOrder } from "./orders-api";
 
 export function DeleteOrder() {
   useFrontendTool({

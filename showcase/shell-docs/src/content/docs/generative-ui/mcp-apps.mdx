@@ -229,12 +229,19 @@ To keep widgets inline only, narrow the modes on offer through the host
 options. The option has the same shape in the three frontends:
 
 ```tsx title="React"
-<CopilotKit
-  runtimeUrl="/api/copilotkit"
-  mcpApps={{ hostContext: { availableDisplayModes: ["inline"] } }}
->
-  {children}
-</CopilotKit>
+import type { ReactNode } from "react";
+import { CopilotKitProvider } from "@copilotkit/react-core";
+
+export function Providers({ children }: { children: ReactNode }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      mcpApps={{ hostContext: { availableDisplayModes: ["inline"] } }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}
 ```
 
 ```vue title="Vue"
@@ -247,7 +254,11 @@ options. The option has the same shape in the three frontends:
 ```
 
 ```ts title="Angular"
-provideMCPApps({ hostContext: { availableDisplayModes: ["inline"] } });
+import { provideMCPApps } from "@copilotkit/angular/mcp-apps";
+
+export const mcpAppsProviders = provideMCPApps({
+  hostContext: { availableDisplayModes: ["inline"] },
+});
 ```
 
 ## Let a widget tell the model what the user is looking at

@@ -237,10 +237,24 @@ can update the card and it can show the choice that lost, but only one resumes.
 By default only the provider account that started the run can resume it. To let
 anyone in the conversation approve, pass the same option to both calls:
 
-```ts
-await thread.assertCanResume({ answerableBy: "conversation" });
-// update the card
-await thread.resume(value, { answerableBy: "conversation" });
+```tsx title="approval-card.tsx"
+import { Button } from "@copilotkit/channels/ui";
+
+export const approveButton = (
+  <Button
+    value={{ approved: true }}
+    onClick={async ({ thread, action }) => {
+      const value = action.value;
+      if (value === undefined) return;
+
+      await thread.assertCanResume({ answerableBy: "conversation" });
+      // update the card
+      await thread.resume(value, { answerableBy: "conversation" });
+    }}
+  >
+    Approve
+  </Button>
+);
 ```
 
 The check matches the account id that started the chain, whatever its kind, so
