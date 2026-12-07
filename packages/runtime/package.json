@@ -129,7 +129,7 @@
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@remix-run/node-fetch-server": "^0.13.0",
     "@tanstack/ai": "^1.2.0",
-    "fflate": "0.8.2",
+    "fflate": "^0.8.4",
     "phoenix": "^1.8.4",
     "rxjs": "7.8.1",
     "zod": "^4.2.0"
