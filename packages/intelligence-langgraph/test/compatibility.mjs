@@ -109,7 +109,7 @@ function archive() {
  const bytes=zipSync({'manifest.json':strToU8(JSON.stringify(manifest)), 'refund/SKILL.md':strToU8(text)});
  return {status:'snapshot',bytes,revision,etag:\`"\${createHash('sha256').update(bytes).digest('hex')}"\`,contentType:'application/zip'};
 }
-const client=new CopilotKitIntelligence({apiKey:'local-test'});
+const client=new CopilotKitIntelligence({apiKey:'cpk-1_local_test'});
 client.getLearnedSkillsSnapshot=async()=>{fetches++;return archive()};
 const registry=new SkillRegistry({client,containerId:'local-container',freshnessWindowMs:0});
 const catalogs=[];
@@ -143,7 +143,7 @@ const types = `import { createSkillRegistryMiddleware, SkillRegistry } from '@co
 import { CopilotKitIntelligence } from '@copilotkit/runtime/v2';
 import { createAgent } from 'langchain';
 import { z } from 'zod/v4';
-const registry = new SkillRegistry({client:new CopilotKitIntelligence({apiKey:'local'}),containerId:'container'});
+const registry = new SkillRegistry({client:new CopilotKitIntelligence({apiKey:'cpk-1_local_test'}),containerId:'container'});
 const skills = createSkillRegistryMiddleware({registry});
 const native = createAgent({model:'openai:gpt-4.1-mini',middleware:[skills],responseFormat:z.object({answer:z.string(),count:z.number()})});
 const agent = skills.wrapAgent(native);
