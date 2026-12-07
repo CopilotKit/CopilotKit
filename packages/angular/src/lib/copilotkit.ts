@@ -231,6 +231,7 @@ export class CopilotKit {
     messageFilter: this.#config.messageFilter,
     agents__unsafe_dev_only: this.#initialConfig.agents,
     tools: this.#config.tools,
+    defaultWebMCPTools: this.#config.defaultWebMCPTools,
     suggestionsConfig: this.#config.suggestionsConfig,
     properties: this.#initialConfig.properties,
     debug: this.#config.debug,

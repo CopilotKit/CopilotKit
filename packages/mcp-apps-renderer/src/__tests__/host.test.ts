@@ -15,6 +15,7 @@ function fakeRenderer() {
   const sessions: {
     teardown: ReturnType<typeof vi.fn>;
     syncContent: ReturnType<typeof vi.fn>;
+    setDisplayMode: ReturnType<typeof vi.fn>;
   }[] = [];
   const renderer: McpAppsRendererModule = {
     bindMcpApp(options) {
@@ -23,6 +24,8 @@ function fakeRenderer() {
         sendToolInput: vi.fn(),
         sendToolResult: vi.fn(),
         syncContent: vi.fn(),
+        setDisplayMode: vi.fn(),
+        getDisplayMode: () => "inline" as const,
         teardown: vi.fn(),
       } satisfies McpAppSession;
       sessions.push(session);
@@ -95,6 +98,43 @@ describe("McpAppHost", () => {
     const { hooks, container } = await bound();
     hooks.onSizeChanged!({ height: -1 });
     expect(container.querySelector("iframe")!.style.height).toBe("100px");
+  });
+
+  it("fills the surface in fullscreen and restores the inline size on exit", async () => {
+    const { app, hooks, container } = await bound();
+    const iframe = container.querySelector("iframe")!;
+    hooks.onSizeChanged!({ height: 300 });
+
+    hooks.onDisplayModeChange!("fullscreen");
+    expect(app.getState().displayMode).toBe("fullscreen");
+    expect(iframe.style.height).toBe("100%");
+    expect(document.body.style.overflow).toBe("hidden");
+
+    // A size reported while fullscreen describes the fullscreen layout.
+    hooks.onSizeChanged!({ height: 900 });
+    expect(iframe.style.height).toBe("100%");
+
+    hooks.onDisplayModeChange!("inline");
+    expect(app.getState().displayMode).toBe("inline");
+    expect(iframe.style.height).toBe("300px");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("releases the fullscreen scroll lock on destroy", async () => {
+    const { app, hooks } = await bound();
+    hooks.onDisplayModeChange!("fullscreen");
+    expect(document.body.style.overflow).toBe("hidden");
+    app.destroy();
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("routes a host display-mode change through the session", async () => {
+    const { app, renderer } = await bound();
+    app.setDisplayMode("inline");
+    expect(renderer.sessions[0]!.setDisplayMode).toHaveBeenCalledWith(
+      "inline",
+      undefined,
+    );
   });
 
   it("shows and clears content errors", async () => {

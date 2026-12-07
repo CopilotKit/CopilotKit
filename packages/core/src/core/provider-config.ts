@@ -655,8 +655,33 @@ export interface ɵCopilotKitProviderBaseOptions {
    * - `{ events?: boolean; lifecycle?: boolean; verbose?: boolean }` for granular control.
    */
   debug?: DebugConfig;
-  /** Configuration for the built-in MCP Apps renderer. */
+  /**
+   * Host-side options for MCP Apps widgets: the host identity, capabilities
+   * and UI context announced to widgets, the two timeouts, the sandbox
+   * origin, and whether widgets may report state to the model
+   * (`modelContext`). Every field is optional and merged over the shared
+   * defaults. Use it to narrow what widgets may obtain, for example to keep
+   * them inline:
+   *
+   * ```ts
+   * mcpApps: { hostContext: { availableDisplayModes: ["inline"] } }
+   * ```
+   */
   mcpApps?: {
+    /** Maximum time to wait for a busy agent before a queued request fails. */
+    idleTimeoutMs?: number;
+    /** Maximum time to wait for the sandbox proxy initialization handshake. */
+    initializationTimeoutMs?: number;
+    /** Host identity announced during the MCP Apps initialization handshake. */
+    hostInfo?: { name: string; version: string };
+    /** Additional protocol capabilities announced to embedded MCP Apps. */
+    hostCapabilities?: Record<string, unknown>;
+    /**
+     * Additional non-secret UI context announced to embedded MCP Apps.
+     * `availableDisplayModes` narrows the display modes widgets may obtain
+     * (`inline` always stays); `theme` overrides the `.dark` detection.
+     */
+    hostContext?: Record<string, unknown>;
     /**
      * Restore `allow-same-origin` on the MCP App sandbox. Default `false`.
      *

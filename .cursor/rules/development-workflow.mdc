@@ -1,0 +1,50 @@
+---
+description: Use CopilotKit's monorepo commands, test setup, and documentation paths.
+alwaysApply: false
+---
+# CopilotKit Development Workflow
+
+## Workspace Setup
+CopilotKit uses a monorepo structure with:
+- **[package.json](mdc:package.json)** - Main workspace configuration
+- **[packages/](mdc:packages)** - Core library packages
+- **[examples/](mdc:examples)** - Example applications
+
+## Development Scripts
+Located in [scripts/](mdc:scripts):
+
+### Development Scripts
+- **[develop/](mdc:scripts/develop)** - Development environment setup
+- **[qa/](mdc:scripts/qa)** - Quality assurance and testing scripts
+- **[release/](mdc:scripts/release)** - Release automation scripts
+
+### Documentation Scripts
+- **[docs/](mdc:scripts/docs)** - Documentation generation and management
+
+## Package Management
+- Uses pnpm workspaces for package management
+- Local packages are linked automatically within the workspace
+- Examples reference local packages via workspace protocol
+
+## Testing
+- **[e2e/](mdc:examples/e2e)** - End-to-end testing setup with Playwright
+- **[playwright.config.ts](mdc:examples/e2e/playwright.config.ts)** - Playwright configuration
+
+## Documentation Site
+- **[showcase/shell-docs/](mdc:showcase/shell-docs)** - Next.js documentation workspace
+- **[docs/](mdc:showcase/shell-docs/src/content/docs)** - Markdown and MDX guides
+- **[reference/](mdc:showcase/shell-docs/src/content/reference)** - API reference
+- **[snippets/](mdc:showcase/shell-docs/src/content/snippets)** - Shared documentation snippets
+
+## Shared Configuration
+- **[tailwind-config/](mdc:packages/tailwind-config)** - Tailwind CSS configuration
+- **[tsconfig/](mdc:packages/tsconfig)** - TypeScript configurations
+
+## Development Best Practices
+1. Work within the monorepo structure
+2. Use the provided scripts for common tasks
+3. Test changes with relevant examples
+4. Follow the established patterns in existing code
+5. Update documentation when adding new features
+
+

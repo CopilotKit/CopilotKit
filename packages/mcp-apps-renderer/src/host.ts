@@ -4,6 +4,11 @@
 // frontends can import it statically from the `/activity` entry.
 import type { AbstractAgent } from "@ag-ui/client";
 import type { MCPAppsActivityContent } from "./content-schema";
+import { ɵlockBodyScroll, ɵwatchViewportResize } from "./display-mode";
+import type {
+  McpAppContainerDimensions,
+  McpAppsDisplayMode,
+} from "./display-mode";
 import type { ɵMcpFollowUpHost } from "./follow-up";
 import type {
   BindMcpAppOptions,
@@ -57,10 +62,16 @@ export interface McpAppHostState {
   error: string | null;
   /** Recoverable: the latest content was rejected and not forwarded. */
   contentError: string | null;
-  /** The size the widget reported. */
+  /** The size the widget last reported inline. */
   size: { width?: number; height?: number };
   /** The resource asked the host for a border and background. */
   prefersBorder: boolean;
+  /**
+   * The display mode the session granted. The frontend renders the surface
+   * for it: a closed `<dialog>` in normal flow for `inline`, the same dialog
+   * opened modal for `fullscreen` (see `ɵshowDialogForMode`).
+   */
+  displayMode: McpAppsDisplayMode;
 }
 
 export interface McpAppHostOptions {
@@ -96,12 +107,13 @@ const INITIAL_STATE: McpAppHostState = {
   contentError: null,
   size: {},
   prefersBorder: false,
+  displayMode: "inline",
 };
 
 /**
  * Hosts one MCP App: creates the sandbox iframe in a container, binds the
- * MCP session to it, sizes it as the widget reports, and keeps the state a
- * frontend renders. It binds again (new iframe, new session) only when the
+ * MCP session to it, sizes it as the widget reports, follows the display
+ * mode the session grants, and keeps the state a frontend renders. It binds again (new iframe, new session) only when the
  * container, agent, message id or widget identity (resource URI, server)
  * changes; new tool input or results feed the existing session.
  *
@@ -129,6 +141,10 @@ export class McpAppHost {
   /** Bumped on every bind and on destroy; stale async work checks it. */
   #generation = 0;
   #state: McpAppHostState = INITIAL_STATE;
+  /** Releases the page scroll lock and the viewport watch of fullscreen. */
+  #releaseFullscreen: (() => void) | null = null;
+  /** The iframe size last applied inline, restored when leaving fullscreen. */
+  #inlineSize: { width?: number; height?: number } = {};
 
   constructor(options: McpAppHostOptions) {
     this.#options = options;
@@ -167,6 +183,19 @@ export class McpAppHost {
   setMessageId(messageId: string | undefined) {
     this.#messageId = messageId;
     this.#rebindIfNeeded();
+  }
+
+  /**
+   * Host-initiated display-mode change, such as the fullscreen exit button or
+   * Escape (`"inline"`). Goes through the session, so the widget is told
+   * through its host context exactly like for a change it asked for. Does
+   * nothing before the session is bound.
+   */
+  setDisplayMode(
+    mode: McpAppsDisplayMode,
+    containerDimensions?: Partial<McpAppContainerDimensions>,
+  ) {
+    this.#session?.setDisplayMode(mode, containerDimensions);
   }
 
   /** Tears the session down and removes the iframe. A later setter binds again. */
@@ -215,6 +244,7 @@ export class McpAppHost {
 
     const generation = this.#generation;
     const isCurrent = () => generation === this.#generation;
+    this.#inlineSize = {};
     this.#setState(INITIAL_STATE);
 
     const iframe = document.createElement("iframe");
@@ -271,7 +301,14 @@ export class McpAppHost {
               }
             },
             onSizeChanged: (size) => {
-              if (isCurrent()) this.#applySize(iframe, size);
+              // A size reported while fullscreen describes the fullscreen
+              // layout, not the inline height to restore on exit.
+              if (isCurrent() && this.#state.displayMode === "inline") {
+                this.#applySize(iframe, size);
+              }
+            },
+            onDisplayModeChange: (mode) => {
+              if (isCurrent()) this.#applyDisplayMode(iframe, mode);
             },
             onContentError: (err) => {
               if (!isCurrent()) return;
@@ -302,6 +339,7 @@ export class McpAppHost {
     const next: McpAppHostState["size"] = {};
     if (typeof size.width === "number" && Number.isFinite(size.width)) {
       next.width = size.width;
+      this.#inlineSize.width = size.width;
       // Allow expansion but cap at the container width.
       iframe.style.minWidth = `min(${String(size.width)}px, 100%)`;
       iframe.style.width = "100%";
@@ -309,12 +347,51 @@ export class McpAppHost {
     const height = size.height;
     if (typeof height === "number" && Number.isFinite(height) && height > 0) {
       next.height = Math.ceil(Math.min(height, MCP_APP_MAX_HEIGHT));
+      this.#inlineSize.height = next.height;
       iframe.style.height = `${String(next.height)}px`;
     }
     this.#setState({ ...this.#state, size: next });
   }
 
+  /**
+   * Size the iframe for a granted mode. Fullscreen fills the surface, locks
+   * the page scroll behind it (shared with the other widgets on the page) and
+   * re-advertises the viewport when it resizes. Inline goes back to the size
+   * the widget last reported inline, or to the initial height.
+   */
+  #applyDisplayMode(iframe: HTMLIFrameElement, mode: McpAppsDisplayMode) {
+    if (mode === "fullscreen") {
+      iframe.style.minWidth = "100%";
+      iframe.style.width = "100%";
+      iframe.style.height = "100%";
+      if (!this.#releaseFullscreen) {
+        const stopWatchingViewport = ɵwatchViewportResize((dimensions) =>
+          this.#session?.setDisplayMode("fullscreen", dimensions),
+        );
+        const releaseScrollLock = ɵlockBodyScroll();
+        this.#releaseFullscreen = () => {
+          stopWatchingViewport();
+          releaseScrollLock();
+        };
+      }
+    } else {
+      this.#releaseFullscreen?.();
+      this.#releaseFullscreen = null;
+      const { width, height } = this.#inlineSize;
+      if (width !== undefined) {
+        iframe.style.minWidth = `min(${String(width)}px, 100%)`;
+      } else {
+        iframe.style.removeProperty("min-width");
+      }
+      iframe.style.width = "100%";
+      iframe.style.height = `${String(height ?? INITIAL_HEIGHT_PX)}px`;
+    }
+    this.#setState({ ...this.#state, displayMode: mode });
+  }
+
   #unbind() {
+    this.#releaseFullscreen?.();
+    this.#releaseFullscreen = null;
     this.#generation += 1;
     this.#session?.teardown();
     this.#session = null;

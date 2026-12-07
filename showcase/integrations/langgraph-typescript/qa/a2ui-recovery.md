@@ -1,4 +1,4 @@
-# QA: A2UI Error Recovery — LangGraph (TypeScript)
+# QA: A2UI Error Recovery — LangChain (JavaScript)
 
 ## Prerequisites
 

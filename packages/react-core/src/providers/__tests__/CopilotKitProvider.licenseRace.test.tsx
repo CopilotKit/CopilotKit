@@ -52,6 +52,9 @@ vi.mock("../../lib/react-core", () => {
     setErrorHandler() {}
     connect() {}
     dispose() {}
+    setDefaultWebMCPTools() {}
+    startWebMCP() {}
+    stopWebMCP() {}
     setTools() {}
     setRenderToolCalls() {}
     setRenderActivityMessages() {}

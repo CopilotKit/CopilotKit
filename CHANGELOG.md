@@ -16,6 +16,130 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.91.0 - 2026-12-01
+
+This release adds opt-in WebMCP exposure for frontend tools, brings pagination to thread message reads, and fixes reconnection and metadata-preservation bugs.
+
+## Features
+
+- **Expose frontend tools to WebMCP with `defaultWebMCPTools`** (#8577): A new provider-level setting lets you expose every eligible CopilotKit frontend tool through WebMCP, so your own agent — and any compatible browser agent visiting the page — can call them. The setting is **off by default**; without it, only tools that explicitly set `webmcp` are registered, exactly as before.
+  - Available on `CopilotKitCore` (config, `setDefaultWebMCPTools()`, and a `defaultWebMCPTools` getter), the React and Vue `CopilotKitProvider` (and their v1 wrappers).
+  - A tool's own `webmcp` value always wins: with the setting on, `webmcp: false` keeps a single tool private.
+  - When enabled, a tool is exposed only if it has both a `handler` and a `description`. Human-in-the-loop tools, render-only tools, and the built-in `generateSandboxedUi` tool are never exposed.
+  - **New registration lifecycle:** `CopilotKitCore` gains `startWebMCP()`, `stopWebMCP()`, and a `deferWebMCP` config option so registrations no longer outlive their owner. React registers in a commit-phase effect and releases on unmount; Vue releases in `onBeforeUnmount`. This also fixes `webmcp: true` registrations that previously lingered on the page after a provider unmounted.
+  - **Security note:** When the setting is on, any WebMCP-aware browser agent can call every handler-backed tool on the page, including `agentId`-scoped ones (WebMCP is page-level). Check authorization in every handler before turning it on.
+
+- **Paginate thread message reads** (#8609): The runtime now passes `after`, `before`, and `limit` query params through to Intelligence on `GET /threads/:threadId/messages`, so apps can fetch only new messages or page through long transcripts instead of re-reading the whole thread each time.
+  - `after` and `before` are forwarded only as non-empty strings of at most 256 characters; `limit` only as a positive whole number (values above 1000 are passed through, since the platform caps at 1000). Invalid values are dropped.
+  - Responses pass the platform's new `after`, `before`, and `page` fields through unchanged. All new fields are optional and the change is backward compatible: older platforms and the local runner ignore the params and return the full transcript with no new fields. Treat a response with none of the new fields as a full transcript.
+
+## Fixes
+
+- **Retry the Intelligence socket when its opening handshake is refused on Node 22** (#8574): On Node 22, the built-in WebSocket raises only `error` (no `close`) when a server refuses or fails the opening handshake, so the runner never retried — a new run would strand silently, and a connected run would fail ~60 seconds later. The runner now arms its one-second reconnect watchdog from `error` as well, cycling the socket and recovering as it already did after a close. Node 22 now retries every ~2.5 seconds; timing on Node 24 and later is unchanged.
+
+- **Keep tool result metadata when reconciling run results** (#8481): When a run ended, `reconcilePendingResults` rebuilt tool messages field by field and dropped the `TOOL_CALL_RESULT` event's `metadata` — both when restoring a result a snapshot had dropped and when promoting a kept placeholder. Both paths now preserve metadata (merged with `mergeMetadata` for placeholders), so details like LangGraph tool artifacts survive reconciliation. Results without metadata are unchanged.
+
+## 1.90.2 - 2026-11-23
+
+This is a maintenance release that keeps all `monorepo` lane packages in sync at version `1.90.2`. There are no functional changes since the previous release.
+
+## What's Changed
+
+No user-facing changes. All packages listed below were republished at `1.90.2` to maintain version alignment across the monorepo:
+
+- `@copilotkit/a2ui-renderer`
+- `@copilotkit/agentcore-runner`
+- `@copilotkit/core`
+- `@copilotkit/learning`
+- `@copilotkit/mcp-apps-renderer`
+- `@copilotkit/react-core`
+- `@copilotkit/react-native`
+- `@copilotkit/react-textarea`
+- `@copilotkit/react-ui`
+- `@copilotkit/runtime`
+- `@copilotkit/runtime-client-gql`
+- `@copilotkit/sdk-js`
+- `@copilotkit/shared`
+- `@copilotkit/sqlite-runner`
+- `@copilotkit/voice`
+- `@copilotkit/vue`
+- `@copilotkit/web-components`
+- `@copilotkit/web-inspector`
+
+No migration steps are required. You can safely upgrade to `1.90.2`.
+
+## 1.90.1 - 2026-11-23
+
+This release adds fullscreen support for MCP Apps widgets and improves telemetry accuracy, alongside an important breaking change to runtime thread history and debug event handling.
+
+## Breaking Changes
+
+### Runtime: stored thread history retained, debug feed now opt-in (#8117)
+
+Stored in-memory thread messages are now preserved when clients omit history, while agent updates and the configured run-history limit are still respected. Reconnect replay includes the stored message snapshot, so retained text messages survive run eviction and rejected same-ID client edits no longer replace the stored copy on reconnect.
+
+The `debug` flag now enables the `/cpk-debug-events` feed only in development or test. In all other environments — including an unset `NODE_ENV` — the feed requires `exposeDebugEvents: true`. This opt-in does not bypass the Intelligence runtime's web-identity route gate, and an available feed contains events from all threads.
+
+**Migration:** Production deployments that relied on `debug` to serve `/cpk-debug-events` must now explicitly set `exposeDebugEvents: true` and restrict access to the route.
+
+## Features
+
+### MCP Apps: fullscreen display mode (#7760)
+
+MCP Apps widgets can now switch between `inline` and `fullscreen` display modes in React and Vue via `ui/request-display-mode`. Key details:
+
+- Fullscreen uses a native modal `<dialog>` in the browser top layer, so the surface reliably fills the viewport regardless of the chat container's layout.
+- Widget content stays mounted across mode changes — toggling never reloads the widget — and the previous inline height is restored on return.
+- Requests are honored only when both the host and the widget support the mode; unsupported requests (including `pip`) leave the current mode unchanged.
+- Fullscreen is granted only on a genuine user gesture within the widget, and never immediately after a user exits fullscreen, preventing widgets from forcing the page inert.
+- Fullscreen provides an exit button, supports returning to inline with Escape (focus lands on the exit button so Escape works immediately), and locks page scrolling (ref-counted across widgets) until fullscreen ends.
+- Integrators can keep widgets inline via `<CopilotKit mcpApps={{ hostContext: { availableDisplayModes: ["inline"] } }}>` in React or `<CopilotKitProvider :mcp-apps="...">` in Vue.
+
+New session API: `onDisplayModeChange`, `session.setDisplayMode(mode, containerDimensions?)`, and `session.getDisplayMode()`, plus shared dialog-surface and scroll-lock helpers in the bridge-free `/activity` entry.
+
+### Core: continue capture after Intelligence seals a Trajectory (#8521)
+
+Capture now continues on a new Trajectory after Intelligence seals the current one.
+
+## Fixes
+
+- **Runtime:** Connect telemetry is now captured after agent validation. Previously the `oss.runtime.copilot_request_created` event was emitted before the agent ID was validated, so a client retry-looping against a nonexistent agent billed one event per attempt indefinitely. The capture now runs after the 404 guard, so an unknown agent ID emits nothing; the event is otherwise unchanged on the success path.
+
+## Documentation
+
+- Telemetry comments now accurately describe how anonymous connect events are sampled at the telemetry sink per its configuration, composing the sink's rate into any client-stamped rate, and clarify that the lambda wire is left unsampled at the source by design.
+
+## 1.90.0 - 2026-11-20
+
+This release adds framework-level telemetry to the runtime and sends the CopilotKit version to the Intelligence gateway, giving the gateway the context it needs to tailor behavior to a client's version.
+
+## Features
+
+### Runtime now reports the agent framework each adapter declares (#8500)
+
+The runtime now emits a new telemetry event, `oss.runtime.agent_identified`, which reports the framework each agent runs on. This helps CopilotKit understand which framework integrations are in active use.
+
+- **Sent once per agent class and name per server process**, on the first run of each agent. Apps that build a new `CopilotRuntime` on every request still send it only once.
+- The event is derived from the adapter's AG-UI `identity.type`, matched against a fixed list (`langgraph`, `mastra`, `built-in`, `crewai`, `adk`, and others). Unrecognized values report as `other`; agents with no declaration report as `undeclared`.
+- `BuiltInAgent` now declares `identity: { type: "built-in" }`. An identity override that sets only a name preserves the type.
+- `LangGraphAgent` and `MastraAgent` already declare their frameworks (`langgraph` and `mastra`).
+
+**Privacy and safety:**
+
+- The event never sends agent names, descriptions, URLs, or a developer's free-text `identity.type`.
+- It respects the existing telemetry opt-out.
+- The capabilities lookup runs in the background with a 2-second timeout, and never delays, blocks, or fails a request.
+- The event is sent only to the CopilotKit telemetry sink, never to Segment.
+- Identification runs during the request handler after forwarded headers are applied, so adapters that fetch capabilities remotely (such as ADK) use the caller's auth.
+
+The pinned runtime events are unchanged, so other runtime SDKs require no changes.
+
+### Core sends the CopilotKit version to the Intelligence gateway (#8476)
+
+The `@copilotkit/core` client now includes its CopilotKit version as a socket parameter when connecting the thread socket. This lets the Intelligence gateway tailor behavior to a client's version — for example, to safely send a thread's stored history early only to clients (1.89.0 and later) that hold it until replay completes.
+
+This is an internal connection-level change with no visible behavior difference. Older gateways ignore the parameter. The memory and thread-list sockets are unchanged.
+
 ## 1.89.0 - 2026-11-17
 
 This release improves performance and reliability for long Intelligence threads, adds support for distinct agent display names, and expands MCP Apps with model-context sharing.

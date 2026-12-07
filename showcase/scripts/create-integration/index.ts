@@ -469,7 +469,8 @@ function generateManifest(args: CLIArgs, features: Feature[]): string {
   };
 
   const MANAGED_PLATFORMS: Record<string, { name: string; url: string }> = {
-    LangGraph: { name: "LangGraph Platform", url: "https://langsmith.com" },
+    LangChain: { name: "LangSmith Deployment", url: "https://langsmith.com" },
+    LangGraph: { name: "LangSmith Deployment", url: "https://langsmith.com" },
     Mastra: { name: "Mastra Cloud", url: "https://mastra.ai/cloud" },
     CrewAI: { name: "CrewAI Enterprise", url: "https://crewai.com/amp" },
     Agno: { name: "Agent OS", url: "https://os.agno.com" },
@@ -953,7 +954,8 @@ export const POST = async (req: NextRequest) => {
 }
 
 function generateHealthRoute(args: CLIArgs): string {
-  const isLangGraph = args.name.startsWith("LangGraph");
+  const isLangGraph =
+    args.name.startsWith("LangChain") || args.name.startsWith("LangGraph");
   const isInProcess = args.language === "typescript" && !isLangGraph;
 
   const agentUrl = isInProcess
@@ -962,7 +964,7 @@ function generateHealthRoute(args: CLIArgs): string {
       ? "http://localhost:8123"
       : "http://localhost:8000";
 
-  // LangGraph Platform (dev server default `:8123`) exposes `/ok`; our
+  // LangGraph Server (`langgraph dev` default `:8123`) exposes `/ok`; our
   // custom FastAPI backends expose `/health`. Individual starters may
   // override the port — the template's constant below is only the default for
   // newly-generated packages.
@@ -1040,8 +1042,9 @@ export async function GET(req: NextRequest) {
 }
 
 function generateDebugRoute(args: CLIArgs): string {
-  const isLangGraph = args.name.startsWith("LangGraph");
-  // LangGraph Platform exposes /ok; our backends expose /health
+  const isLangGraph =
+    args.name.startsWith("LangChain") || args.name.startsWith("LangGraph");
+  // LangGraph Server exposes /ok; our backends expose /health
   const probePath = isLangGraph ? "/ok" : "/health";
 
   return `import { NextRequest, NextResponse } from "next/server";

@@ -2,10 +2,16 @@ import type { ComputedRef, InjectionKey, Ref, ShallowRef } from "vue";
 import type { CopilotKitCoreVue } from "../lib/vue-core";
 import type { CopilotChatConfigurationValue } from "./types";
 import type { SandboxFunction } from "../types";
+import type { MCPAppsOptions } from "./CopilotKitProvider.types";
 
 export interface CopilotKitContextValue {
   copilotkit: ShallowRef<CopilotKitCoreVue>;
   executingToolCallIds: Ref<ReadonlySet<string>>;
+  /**
+   * Host-side MCP Apps options from `<CopilotKitProvider :mcp-apps="...">`.
+   * Optional, so a custom provider (tests, other hosts) may leave it out.
+   */
+  mcpApps?: ComputedRef<MCPAppsOptions | undefined>;
 }
 
 export const CopilotKitKey: InjectionKey<CopilotKitContextValue> =

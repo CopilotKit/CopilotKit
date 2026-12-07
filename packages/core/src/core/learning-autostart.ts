@@ -117,6 +117,7 @@ export class ɵLearningAutoStarter {
       .startTrajectory({
         trajectoryId,
         learningContainerIds: config?.learningContainerIds,
+        ...(generatesTrajectoryId ? { ɵreplaceWhenClosed: true } : {}),
       })
       .catch(() => {
         // Expected authentication/connection failures resolve with an error

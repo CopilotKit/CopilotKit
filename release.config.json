@@ -48,6 +48,11 @@
       "sourcePaths": ["packages/intelligence-delivery-core"],
       "versionSource": "@copilotkit/intelligence-mastra",
       "sharedVersion": false
+    },
+    "svelte": {
+      "packages": ["@copilotkit/svelte"],
+      "versionSource": "@copilotkit/svelte",
+      "sharedVersion": false
     }
   }
 }

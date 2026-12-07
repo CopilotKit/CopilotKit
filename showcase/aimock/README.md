@@ -3,9 +3,9 @@
 Tagline: aimock fixture-directory layout, context-routing semantics, schema
 validation, drift-risk surface, and the manual add/update fixture flow. For
 service reconstruction (Railway image / startCommand / fixture URLs) see
-[`./RAILWAY.md`](./RAILWAY.md). For matcher semantics / fixture-authoring
-gotchas (sequenceIndex, hasToolResult, context mirroring) see
-[`../GOTCHAS.md`](../GOTCHAS.md).
+[`./RAILWAY.md`](./RAILWAY.md). See the [fixture authoring gotchas](../GOTCHAS.md#fixture-authoring-gotchas)
+for current-turn `hasToolResult` matching and context routing, and
+[Aimock & Fixture Edge Cases](../GOTCHAS.md#aimock--fixture-edge-cases) for `sequenceIndex` counters.
 
 Deterministic LLM fixture server for showcase E2E testing. Replaces real LLM API calls (OpenAI, Anthropic, Gemini) with pre-recorded responses so Playwright tests can run PR-gated in CI without API keys and without rate limits or non-determinism.
 
@@ -40,7 +40,10 @@ showcase/aimock/
 - **`feature-parity.json`** — 35+ fixtures covering the nine showcase demos across 17 packages: agentic chat (weather, backgrounds, themes), tool rendering (pie/bar charts, weather cards), HITL (plans, steps, approvals), Sales Dashboard (deals, pipelines, todos), and assorted meeting/flight/greeting prompts. Consumed by the per-package `test_e2e-showcase-on-demand` Playwright suites and loaded at Railway boot via GitHub raw URL.
 - **`smoke.json`** — a single minimal fixture (`userMessage: "Respond with exactly: OK"` → `content: "OK"`). Used by `/api/smoke` endpoints in each package to verify the aimock → package → UI round-trip without depending on a real agent.
 
-Fixture match semantics: `userMessage` is a substring match against the last user turn. First fixture to match wins, so more specific prompts should appear before more generic ones (see the `"Based on the following context, write a concise"` entry that precedes the generic `report` / `plan` fixtures to protect CrewAI's startup probe).
+`userMessage` matches a substring of the latest user message. For overlapping
+matches without a `turnIndex`, put more specific prompts first. The
+`"Based on the following context, write a concise"` entry comes before the
+generic `report` and `plan` fixtures to protect CrewAI's startup probe.
 
 ## Sync policy
 

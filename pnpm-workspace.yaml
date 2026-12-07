@@ -14,6 +14,7 @@ packages:
   - "examples/dev/by-frontend/react-router"
   - "examples/templates/generative-ui-shop"
   - "examples/demos/generative-ui-playground"
+  - "examples/demos/a2ui"
   # NOTE: `community/*` is intentionally NOT part of this workspace. Community
   # packages are lightly supported and community-maintained: each ships its
   # own lockfile and pins published `@copilotkit/*` versions exactly, so a

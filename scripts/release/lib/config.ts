@@ -11,7 +11,8 @@ export type ReleaseScope =
   | "monorepo"
   | "channels"
   | "intelligence-langgraph"
-  | "intelligence-mastra";
+  | "intelligence-mastra"
+  | "svelte";
 
 export interface ScopeConfig {
   packages: string[];

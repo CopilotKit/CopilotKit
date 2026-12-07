@@ -1,9 +1,9 @@
-name: LangGraph (FastAPI)
+name: LangChain (Python, FastAPI)
 slug: langgraph-fastapi
 category: emerging
 language: python
 logo: /logos/langgraph-fastapi.svg
-description: CopilotKit integration with LangGraph (FastAPI)
+description: CopilotKit integration with LangChain (Python, FastAPI)
 partner_docs: null
 repo: https://github.com/CopilotKit/CopilotKit/tree/main/showcase/integrations/langgraph-fastapi
 copilotkit_version: 2.0.0
@@ -19,7 +19,7 @@ interaction_modalities:
   - embedded
   - chat
 managed_platform:
-  name: LangGraph Platform
+  name: LangSmith Deployment
   url: https://langsmith.com
 not_supported_features: []
 features:
@@ -550,6 +550,7 @@ demos:
       - src/agents/src/agent.py
       - src/app/demos/voice/page.tsx
       - src/app/demos/voice/sample-audio-button.tsx
+      - src/lib/transcription-service.ts
       - src/app/api/copilotkit-voice/[[...slug]]/route.ts
   - id: agent-config
     name: Agent Config Object

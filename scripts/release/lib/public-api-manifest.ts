@@ -674,6 +674,18 @@ function releasePackages(root: string): Map<string, string> {
   return result;
 }
 
+function communityPackageNames(root: string): Set<string> {
+  const communityRoot = resolve(root, "community");
+  if (!existsSync(communityRoot)) return new Set();
+  return new Set(
+    readdirSync(communityRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => resolve(communityRoot, entry.name, "package.json"))
+      .filter((path) => existsSync(path))
+      .flatMap((path) => readJson<PackageJson>(path).name ?? []),
+  );
+}
+
 function publicPackages(root: string): PublicApiManifest["packages"] {
   const released = releasePackages(root);
   const packagesRoot = resolve(root, "packages");
@@ -691,8 +703,12 @@ function publicPackages(root: string): PublicApiManifest["packages"] {
   });
   const names = new Set(publicManifests.map(({ manifest }) => manifest.name));
   const missingFromRelease = [...names].filter((name) => !released.has(name!));
+  // Community packages (community/<name>/) release through their own scopes
+  // but are best effort, with no API stability promise (community/README.md),
+  // so they are left out of this manifest rather than reported as stale.
+  const community = communityPackageNames(root);
   const staleReleasePackages = [...released.keys()].filter(
-    (name) => !names.has(name),
+    (name) => !names.has(name) && !community.has(name),
   );
   if (missingFromRelease.length || staleReleasePackages.length) {
     throw new Error(

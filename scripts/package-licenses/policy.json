@@ -1,5 +1,11 @@
 [
   {
+    "directory": "community/svelte",
+    "names": ["@copilotkit/svelte"],
+    "license": "MIT",
+    "notice": "LICENSE"
+  },
+  {
     "directory": "packages/agentcore-runner",
     "names": ["@copilotkit/agentcore-runner"],
     "license": "MIT",

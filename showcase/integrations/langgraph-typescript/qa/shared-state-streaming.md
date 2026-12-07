@@ -1,4 +1,4 @@
-# QA: State Streaming — LangGraph (TypeScript)
+# QA: State Streaming — LangChain (JavaScript)
 
 ## Prerequisites
 
