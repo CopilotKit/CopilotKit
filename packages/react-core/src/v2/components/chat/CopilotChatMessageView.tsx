@@ -1157,10 +1157,14 @@ export function CopilotChatMessageView({
   // reader scrolls up, the rows overscanned above the viewport are exactly
   // such rows: each one measured re-estimated the rest, and the content
   // jumped.
+  //
+  // `fallback` is the estimate while no row is measured: 100 px for a new
+  // thread, and the last mean after a width change (see observeScrollRect).
   const measuredRef = React.useRef({
     total: 0,
     sizes: new Map<string, number>(),
     estimates: new Map<string, number>(),
+    fallback: 100,
   });
   const rowKeysRef = React.useRef(rowKeys);
   rowKeysRef.current = rowKeys;
@@ -1260,6 +1264,7 @@ export function CopilotChatMessageView({
       total: 0,
       sizes: new Map(),
       estimates: measuredRef.current.estimates,
+      fallback: 100,
     };
   }
 
@@ -1293,9 +1298,9 @@ export function CopilotChatMessageView({
 
   // Kept per row key, like the sizes: a regroup moves rows to other indexes.
   const estimateRowSize = React.useCallback((index: number) => {
-    const { total, sizes, estimates } = measuredRef.current;
+    const { total, sizes, estimates, fallback } = measuredRef.current;
     const mean =
-      sizes.size > 0 ? Math.max(1, Math.round(total / sizes.size)) : 100;
+      sizes.size > 0 ? Math.max(1, Math.round(total / sizes.size)) : fallback;
     const key = rowKeysRef.current[index];
     if (key === undefined) return mean;
     let estimate = estimates.get(key);
@@ -1519,10 +1524,20 @@ export function CopilotChatMessageView({
                   resizeAnchorRef.current.ready = true;
                 // Flush pending row updates before invalidating the cached prefix.
                 instance.getTotalSize();
+                // The rows may not be mounted yet when the host was hidden
+                // during the change, which leaves nothing to seed the mean
+                // from. Keep the last mean for that case: falling back to
+                // 100 px would shrink the list to a fraction of its height,
+                // clamp the scroll position to the bottom and engage the pin.
+                const { total, sizes, fallback } = measuredRef.current;
                 measuredRef.current = {
                   total: 0,
                   sizes: new Map(),
                   estimates: new Map(),
+                  fallback:
+                    sizes.size > 0
+                      ? Math.max(1, Math.round(total / sizes.size))
+                      : fallback,
                 };
                 // Seed the new estimate before rebuilding offscreen offsets.
                 instance.elementsCache.forEach((element) => {
