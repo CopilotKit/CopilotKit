@@ -1068,6 +1068,9 @@ export type BuiltInAgentFactoryContext = AgentFactoryContext;
  * here: setting it in factory mode throws when the agent is constructed.
  */
 export interface BuiltInAgentAISDKFactoryConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
+
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   type: "aisdk";
@@ -1083,6 +1086,8 @@ export interface BuiltInAgentAISDKFactoryConfig {
  * The factory must return an async iterable of TanStack AI stream chunks.
  */
 export interface BuiltInAgentTanStackFactoryConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   type: "tanstack";
@@ -1095,6 +1100,8 @@ export interface BuiltInAgentTanStackFactoryConfig {
  * Factory config for a custom backend that directly yields AG-UI events.
  */
 export interface BuiltInAgentCustomFactoryConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   type: "custom";
@@ -1115,6 +1122,8 @@ export type BuiltInAgentFactoryConfig =
  * Classic config — BuiltInAgent handles streamText, tools, MCP, state tools, prompt building.
  */
 export interface BuiltInAgentClassicConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   /**
@@ -1286,6 +1295,7 @@ function isFactoryConfig(
 }
 
 export class BuiltInAgent extends AbstractAgent {
+  name?: string;
   private abortController?: AbortController;
   private skillRegistry?: SkillRegistry;
 
@@ -1314,6 +1324,7 @@ export class BuiltInAgent extends AbstractAgent {
 
   constructor(private config: BuiltInAgentConfiguration) {
     super();
+    this.name = config.name;
     if (!isFactoryConfig(config)) {
       this.urlDownload = resolveUrlDownloadSetting(config.urlDownload);
     } else if ("urlDownload" in config) {
@@ -1354,6 +1365,11 @@ export class BuiltInAgent extends AbstractAgent {
       humanInTheLoop: {
         interrupts: true,
       },
+      // The framework this agent runs on. The runtime reports it in
+      // `oss.runtime.agent_identified`; the version is the runtime's own.
+      identity: {
+        type: "built-in",
+      },
     };
 
     // Factory-mode configs have no `capabilities` property.
@@ -1367,9 +1383,12 @@ export class BuiltInAgent extends AbstractAgent {
 
     // Shallow merge at the category level — explicit overrides replace
     // entire categories when provided, inferred defaults fill the rest.
+    // Identity merges one level deeper, so setting only a display name keeps
+    // the framework type.
     return {
       ...inferred,
       ...capabilities,
+      identity: { ...inferred.identity, ...capabilities.identity },
     };
   }
 
@@ -1564,6 +1583,12 @@ export class BuiltInAgent extends AbstractAgent {
         providerOptions: config.providerOptions,
         maxRetries: config.maxRetries,
         experimental_download: this.urlDownload?.(abortController.signal),
+        // Every step's `start-step` part and step result carry that step's
+        // whole request body (the full conversation), and AI SDK keeps every
+        // part of the run in an unread tee branch until the run ends. Keeping
+        // them makes a long tool loop hold one copy of the conversation per
+        // step. Nothing here reads them, so drop them.
+        experimental_include: { requestBody: false },
       };
 
       // Apply forwardedProps overrides (if allowed)
@@ -2675,9 +2700,8 @@ export class BuiltInAgent extends AbstractAgent {
     });
     cloned.config = this.config;
     cloned.skillRegistry = this.skillRegistry;
-    // AbstractAgent.middlewares is private in @ag-ui/client — no public accessor exists.
-    // This coupling is intentional: clone() must preserve middleware chains.
-    // @ts-expect-error accessing private AbstractAgent.middlewares
+    // AbstractAgent.middlewares is protected in @ag-ui/client, with no public
+    // accessor. clone() must preserve middleware chains.
     cloned.middlewares = [...this.middlewares];
     return cloned;
   }

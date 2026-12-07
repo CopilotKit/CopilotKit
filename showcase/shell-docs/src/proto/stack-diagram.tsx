@@ -5,7 +5,6 @@ import type { CSSProperties, ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
-import { frontendHref } from "@/lib/live-scope";
 import { FrameworkLogo } from "@/components/icons/framework-icons";
 import { FrontendLogo } from "@/components/icons/frontend-logo";
 import { FRAMEWORKS, FRONTENDS, frameworkById, frontendById } from "./data";
@@ -13,6 +12,7 @@ import type { FrontendId } from "./data";
 import { useFrontend } from "./frontend";
 import { useLastFramework } from "./last-framework";
 import { frameworkHref } from "./routes";
+import { useStackHref } from "./stack-href";
 
 /*
  * The product in one picture, the way copilotkit.ai draws its protocol map:
@@ -80,6 +80,8 @@ function distinct(ids: string[]) {
   );
 }
 
+// Every frontend, the early-access channels included, on purpose: the
+// diagram shows where CopilotKit runs. (Whether to keep them is open.)
 const FRONTEND_POOL = distinct(FRONTENDS.map((f) => f.id));
 // CopilotKit's own agent is the middle tile, so it isn't in the right column.
 const AGENT_POOL = distinct(
@@ -194,7 +196,7 @@ function useTurns(
 }
 
 const ROW_EASE =
-  "transition-[translate,scale,opacity,background-color,border-color] duration-[640ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none";
+  "transition-[translate,scale,opacity,background-color,border-color,color] duration-[640ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none";
 
 function Tile({
   x,
@@ -231,7 +233,11 @@ function Tile({
       tabIndex={hidden ? -1 : undefined}
       className={cn(
         "absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-[24%] border-2 shadow-[0_14px_26px_rgb(31_38_36/0.12)]",
-        selected ? "border-white bg-white" : "border-stage-rim bg-stage-tile",
+        // Marks drawn in currentColor take plum ink on the white tile, and white
+        // on the dark glass tiles at night, instead of the page's text color.
+        selected
+          ? "border-white bg-white text-brand-plum"
+          : "border-stage-rim bg-stage-tile text-brand-plum dark:text-white",
         className,
       )}
       style={{
@@ -467,6 +473,7 @@ function Wire({
 export function StackDiagram() {
   const { frontend } = useFrontend();
   const [framework] = useLastFramework();
+  const stackHref = useStackHref();
   const [ref, live, running] = useRunning();
   // CopilotKit's own agent is the middle tile, so then nothing is picked on
   // the right and the middle tile is the reader's.
@@ -539,7 +546,8 @@ export function StackDiagram() {
         offset={leftOffset}
         label={(id) => frontendById(id as FrontendId)?.name ?? id}
         logo={(id) => <FrontendLogo icon={id as FrontendId} size={22} />}
-        href={(id) => frontendHref([], id as FrontendId, "")}
+        // A frontend opens with your framework, a framework on your frontend.
+        href={(id) => stackHref("", { frontend: id as FrontendId })}
       />
       <Column
         x={RIGHT_X}
@@ -547,7 +555,11 @@ export function StackDiagram() {
         offset={rightOffset}
         label={(id) => frameworkById(id)?.name ?? id}
         logo={(id) => <FrameworkLogo slug={id} size={22} />}
-        href={(id) => frameworkHref("d", id)}
+        href={(id) =>
+          frontend === "react"
+            ? frameworkHref("d", id)
+            : stackHref("", { framework: id })
+        }
       />
 
       {/* A soft ring as each request or reply passes through CopilotKit. */}
