@@ -1,23 +1,20 @@
 import { phoenixExponentialBackoff } from "@copilotkit/shared";
 import {
   EMPTY,
-  asapScheduler,
   defer,
   firstValueFrom,
   from,
   merge,
   Observable,
-  observeOn,
   of,
+  timer,
 } from "rxjs";
 import {
   catchError,
   concatWith,
   filter,
-  finalize,
   map,
   mergeMap,
-  share,
   shareReplay,
   switchMap,
   take,
@@ -43,10 +40,18 @@ import {
   ɵphoenixSocket$,
   ɵjoinPhoenixChannel$,
   ɵobservePhoenixEvent$,
-  ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixSocketSignals$,
 } from "./utils/phoenix-observable";
-import type { ɵPhoenixChannelSession } from "./utils/phoenix-observable";
+import type {
+  ɵPhoenixChannelSession,
+  ɵPhoenixSocketSession,
+} from "./utils/phoenix-observable";
+import {
+  ɵisRealtimeAuthFailureStatus,
+  ɵobservePhoenixSocketDrop$,
+  ɵRealtimeAuthError,
+  ɵrealtimeReconnectDelayMs,
+} from "./utils/realtime-reconnect";
 
 // Runtime-relative path, mirroring the thread store's `/threads` (NOT
 // `/api/threads`): `runtimeUrl` is the CopilotKit runtime mount (e.g.
@@ -56,8 +61,6 @@ const MEMORIES_PATH = "/memories";
 const MEMORIES_SUBSCRIBE_PATH = "/memories/subscribe";
 const MEMORIES_RECALL_PATH = "/memories/recall";
 const REQUEST_TIMEOUT_MS = 15_000;
-/** Consecutive socket errors tolerated before the realtime stream gives up. */
-const MAX_SOCKET_RETRIES = 5;
 /**
  * HTTP status codes that indicate memory routes are not configured (non-fatal).
  * 404/501 mean the route is absent/unimplemented; 422 is the runtime's
@@ -83,14 +86,16 @@ export type MemoryScope = "user" | "project";
  * live `memory_metadata` deltas. Distinct from `available`/`error`, which
  * describe the REST list route: `realtimeStatus` reports ONLY whether the
  * realtime socket/channel is live so the UI can stop showing a "live" indicator
- * over a frozen snapshot once the socket permanently gives up.
+ * over a frozen snapshot while the socket is down or has stopped.
  *
  * - `"connecting"` — fetching join credentials / opening the socket / joining
  *   the channel (the default, and the state every `contextChanged`/`stopped`
- *   resets to).
+ *   resets to). Also the state while a dropped socket waits to reconnect with
+ *   a new join token.
  * - `"connected"` — the channel join succeeded; live deltas are flowing.
- * - `"unavailable"` — the socket exhausted its retries or the join failed
- *   permanently; the snapshot is frozen and no deltas will arrive. This is a
+ * - `"unavailable"` — the join-token endpoint refused the user (401/403), or
+ *   the channel join was rejected; the snapshot is frozen and no deltas will
+ *   arrive. This is a
  *   silent degrade for `available`/`error` (those stay untouched) — only this
  *   signal flips.
  */
@@ -239,6 +244,9 @@ const memoryDomainEvents = createActionGroup("Memory Domain", {
   realtimeConnecting: props<{ sessionId: number }>(),
   realtimeConnected: props<{ sessionId: number }>(),
   realtimeUnavailable: props<{ sessionId: number }>(),
+  // The socket connection ended; its join token is spent. Back to
+  // "connecting" until a new token opens a new socket and the channel joins.
+  realtimeDisconnected: props<{ sessionId: number }>(),
 });
 
 /** Wire shape of a memory inside a `memory_metadata` payload (carries tenant ids). */
@@ -479,6 +487,7 @@ const memoryReducer = createReducer(
   // and `error` describe the REST list route and are intentionally untouched.
   on(
     memoryDomainEvents.realtimeConnecting,
+    memoryDomainEvents.realtimeDisconnected,
     (state: MemoryState, { sessionId }) => {
       if (sessionId !== state.sessionId) {
         return state;
@@ -726,6 +735,12 @@ function createMemoryCredentialsFetchObservable(
         if (!response.ok) {
           if (ROUTE_UNAVAILABLE_STATUSES.has(response.status)) {
             throw new MemoryRouteUnavailableError(String(response.status));
+          }
+          if (ɵisRealtimeAuthFailureStatus(response.status)) {
+            throw new ɵRealtimeAuthError(
+              `Failed to fetch memory subscribe credentials: ${response.status}`,
+              response.status,
+            );
           }
           throw new MemoryError("MEMORY_CREDENTIALS_FAILED", {
             message: `Failed to fetch memory subscribe credentials: ${response.status}`,
@@ -1256,8 +1271,21 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             ),
           );
 
+          // One socket per channel, keyed by that channel's join token.
+          const openSocket$ = (
+            channelJoinToken: string,
+          ): Observable<ɵPhoenixSocketSession> =>
+            ɵphoenixSocket$({
+              url: context.wsUrl,
+              options: {
+                params: { join_token: channelJoinToken },
+                reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
+                rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
+              },
+            }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+
           // Builds the live `memory_metadata` delta stream for one realtime
-          // channel (its own socket, keyed by that channel's join token). Both
+          // channel on its own socket. Both
           // the user channel and the optional project channel feed the SAME
           // reducer through this, and — critically — both stamp their deltas
           // with the SAME `sessionId` (the D4 landmine): the reducer's
@@ -1266,20 +1294,12 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
           // upsert/invalidate already key by memory id, so interleaving user
           // and project rows is safe (no per-channel bookkeeping needed).
           const channelMetadata$ = (
-            channelJoinToken: string,
+            socket$: Observable<ɵPhoenixSocketSession>,
             topic: string,
           ): Observable<
             | ReturnType<typeof memoryDomainEvents.memoryUpserted>
             | ReturnType<typeof memoryDomainEvents.memoryInvalidated>
           > => {
-            const socket$ = ɵphoenixSocket$({
-              url: context.wsUrl,
-              options: {
-                params: { join_token: channelJoinToken },
-                reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
-                rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
-              },
-            }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
             const channel$ = ɵphoenixChannel$({ socket$, topic }).pipe(
               shareReplay({ bufferSize: 1, refCount: true }),
             );
@@ -1297,7 +1317,7 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             // status deltas — `realtimeStatus` is owned by the user channel so
             // a project-channel join failure never regresses the user-facing
             // "live" indicator (silent degrade). On failure the metadata stream
-            // stays alive for Phoenix's automatic rejoin on reconnect.
+            // stays alive for Phoenix's automatic channel rejoin.
             const join$ = ɵjoinPhoenixChannel$(channel$).pipe(
               catchError((error) => {
                 console.warn(`[memory] failed to join ${topic}`, error);
@@ -1308,46 +1328,30 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
           };
 
           return defer(() => {
-            const socket$ = ɵphoenixSocket$({
-              url: context.wsUrl,
-              options: {
-                params: { join_token: primaryJoinToken },
-                reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
-                rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
-              },
-            }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+            const socket$ = openSocket$(primaryJoinToken);
+            const projectSocket$ =
+              joinToken && joinCode && projectJoinToken && projectJoinCode
+                ? openSocket$(projectJoinToken)
+                : null;
             const channel$ = ɵphoenixChannel$({
               socket$,
               topic: primaryTopic,
             }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
-            const socketSignals$ =
-              ɵobservePhoenixSocketSignals$(socket$).pipe(share());
-            // The socket give-up signal: completes the realtime stream after the
-            // health check throws. ALSO surfaces the give-up as a status delta
-            // (`realtimeUnavailable`) so the UI can drop its "live" indicator —
-            // this is the permanent-death signal that was previously only a
-            // `console.warn`. `available`/`error` stay untouched by design (the
-            // realtime path is a silent degrade for the REST list route).
-            const fatalSocketShutdown$ = ɵobservePhoenixSocketHealth$(
-              socketSignals$,
-              MAX_SOCKET_RETRIES,
-            ).pipe(
-              catchError(() => {
-                console.warn(
-                  `[memory] WebSocket failed after ${MAX_SOCKET_RETRIES} attempts, giving up`,
-                );
-                return of(undefined);
-              }),
-              share(),
-            );
-            // The give-up mapped to a status delta. Emitted from the merged stream
-            // (not the `takeUntil` notifier) so the `realtimeUnavailable` action is
-            // dispatched BEFORE teardown: the merged stream is `takeUntil`'d by a
-            // microtask-deferred copy of the give-up signal, so this synchronous
-            // emission always wins the race and the action reaches the reducer.
-            const fatalStatus$ = fatalSocketShutdown$.pipe(
-              map(() => memoryDomainEvents.realtimeUnavailable({ sessionId })),
-            );
+            // Join tokens are single-use: the gateway deletes one on first
+            // use, so phoenix.js reconnecting with it would be refused (403)
+            // every time. When either socket's connection ends, this session
+            // ends and both sockets disconnect; realtimeReconnectEffect then
+            // fetches new tokens, and their success opens new sockets.
+            const dropped$ = merge(
+              ɵobservePhoenixSocketDrop$(
+                ɵobservePhoenixSocketSignals$(socket$),
+              ),
+              projectSocket$
+                ? ɵobservePhoenixSocketDrop$(
+                    ɵobservePhoenixSocketSignals$(projectSocket$),
+                  )
+                : EMPTY,
+            ).pipe(take(1));
             const metadata$ = channel$.pipe(
               switchMap(({ channel }: ɵPhoenixChannelSession) =>
                 ɵobservePhoenixEvent$<MemoryMetadataEvent>(
@@ -1370,7 +1374,7 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             // failed/timed-out join we KEEP the `console.warn` and emit
             // `realtimeUnavailable`, then swallow the error so a transient
             // rejection doesn't tear down the metadata stream (Phoenix re-attempts
-            // the join on socket reconnect); the next successful join re-emits
+            // the channel join); the next successful join re-emits
             // `realtimeConnected`.
             const join$ = ɵjoinPhoenixChannel$(channel$).pipe(
               // `ɵjoinPhoenixChannel$` emits `never` (it completes on success), so
@@ -1391,13 +1395,12 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             // session stamp (see `channelMetadata$`), so project rows stay live
             // without going stale. Absent project creds -> `EMPTY`: user-only,
             // no second socket, no status regression (silent degrade).
-            const projectMetadata$ =
-              joinToken && joinCode && projectJoinToken && projectJoinCode
-                ? channelMetadata$(
-                    projectJoinToken,
-                    `project_meta:memories:${projectJoinCode}`,
-                  )
-                : EMPTY;
+            const projectMetadata$ = projectSocket$
+              ? channelMetadata$(
+                  projectSocket$,
+                  `project_meta:memories:${projectJoinCode}`,
+                )
+              : EMPTY;
 
             return merge(
               // Surface "connecting" immediately when the realtime stream starts
@@ -1408,27 +1411,79 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
               metadata$,
               join$,
               projectMetadata$,
-              fatalStatus$,
             ).pipe(
-              takeUntil(
-                merge(
-                  shutdown$,
-                  // Defer the give-up teardown by a microtask so `fatalStatus$`'s
-                  // synchronous `realtimeUnavailable` emission is dispatched before
-                  // the stream is torn down. `observeOn(asapScheduler)` schedules
-                  // the teardown after the current microtask drains.
-                  fatalSocketShutdown$.pipe(observeOn(asapScheduler)),
+              takeUntil(dropped$),
+              concatWith(
+                defer(() =>
+                  of(memoryDomainEvents.realtimeDisconnected({ sessionId })),
                 ),
               ),
-              finalize(() => {
-                // Socket/channel teardown is handled by the `finalize` operators
-                // inside `ɵphoenixSocket$`/`ɵphoenixChannel$`; this hook exists to
-                // mirror the thread store's socket-effect lifecycle shape.
-              }),
+              takeUntil(shutdown$),
             );
           });
         }),
       ),
+  );
+
+  // Keeps realtime alive while the store runs. A dropped socket, or a failed
+  // credentials fetch, asks for new join tokens after a capped exponential
+  // backoff with jitter. The new tokens open new sockets (socketEffect). The
+  // backoff resets once the channel joins. Retries stop when the token
+  // endpoint refuses the user (401/403): a retry gets the same answer, so the
+  // status becomes "unavailable". An unconfigured route
+  // (`credentialsUnavailable`) is not retried. switchMap cancels a pending
+  // retry on a context change or stop.
+  const realtimeReconnectEffect = createEffect(
+    (actions$, state$: Observable<MemoryState>) => {
+      let attempt = 0;
+      return actions$.pipe(
+        ofType(
+          memoryDomainEvents.realtimeDisconnected,
+          memoryRestEvents.credentialsFailed,
+          memoryDomainEvents.realtimeConnected,
+          memoryAdapterEvents.contextChanged,
+          memoryAdapterEvents.stopped,
+        ),
+        withLatestFrom(state$),
+        switchMap(([action, state]) => {
+          if (
+            !memoryDomainEvents.realtimeDisconnected.match(action) &&
+            !memoryRestEvents.credentialsFailed.match(action)
+          ) {
+            attempt = 0;
+            return EMPTY;
+          }
+          if (action.sessionId !== state.sessionId || !state.context) {
+            return EMPTY;
+          }
+          if (
+            memoryRestEvents.credentialsFailed.match(action) &&
+            action.error instanceof ɵRealtimeAuthError
+          ) {
+            console.error(
+              `[memory] realtime stopped: the join-token endpoint refused the user (${action.error.status}). Memories will not update live until the context changes or the page reloads.`,
+            );
+            return of(
+              memoryDomainEvents.realtimeUnavailable({
+                sessionId: action.sessionId,
+              }),
+            );
+          }
+          attempt += 1;
+          const delayMs = ɵrealtimeReconnectDelayMs(attempt);
+          console.warn(
+            `[memory] realtime reconnecting with a new join token in ${delayMs} ms (attempt ${attempt})`,
+          );
+          return timer(delayMs).pipe(
+            map(() =>
+              memoryRestEvents.credentialsRequested({
+                sessionId: action.sessionId,
+              }),
+            ),
+          );
+        }),
+      );
+    },
   );
 
   const store = createStore<MemoryState>({
@@ -1440,6 +1495,7 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
       credentialsFetchEffect,
       mutationEffect,
       socketEffect,
+      realtimeReconnectEffect,
     ],
   });
 

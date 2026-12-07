@@ -81,6 +81,12 @@ function getFetchCall(fetchMock: Mock, index: number) {
   return call;
 }
 
+/** The `/threads/subscribe` (join-token) requests a fetch mock received. */
+const subscribeCalls = (fetchMock: Mock) =>
+  fetchMock.mock.calls
+    .map(([url]) => String(url))
+    .filter((url) => url.endsWith("/threads/subscribe"));
+
 describe("thread store", () => {
   const stores: Array<ReturnType<typeof ɵcreateThreadStore>> = [];
 
@@ -1661,6 +1667,189 @@ describe("thread store", () => {
     expect(phoenix.sockets).toHaveLength(2);
     expect(phoenix.sockets[0]?.channels[0]?.topic).toBe("user_meta:jc-1");
     expect(phoenix.sockets[1]?.channels[0]?.topic).toBe("user_meta:jc-2");
+  });
+
+  describe("realtime reconnect", () => {
+    const context = {
+      runtimeUrl: "https://runtime.example.com",
+      headers: {},
+      wsUrl: "ws://localhost:4000/client",
+      agentId: "agent-1",
+    };
+    beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A fetch that answers the list, then a new join token per subscribe. */
+    function tokenFetch(subscribe?: (n: number) => unknown) {
+      let token = 0;
+      return vi.fn(async (url: string) => {
+        if (String(url).endsWith("/threads/subscribe")) {
+          token += 1;
+          return (
+            subscribe?.(token) ?? {
+              ok: true,
+              json: async () => ({ joinToken: `jt-${token}` }),
+            }
+          );
+        }
+        return {
+          ok: true,
+          json: async () => ({ threads: sampleThreads, joinCode: "jc-1" }),
+        };
+      });
+    }
+
+    it("reconnects a dropped socket with a new join token and receives later events", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fetchMock = tokenFetch();
+      const store = ɵcreateThreadStore(
+        createEnvironment(fetchMock as unknown as Mock),
+      );
+      stores.push(store);
+      store.start();
+      store.setContext(context);
+      await vi.advanceTimersByTimeAsync(0);
+
+      const first = phoenix.sockets[0]!;
+      expect(first.opts.params).toEqual({ join_token: "jt-1" });
+      first.triggerOpen();
+      first.channels[0]!.triggerJoin("ok");
+
+      // The gateway restarts. phoenix.js alone would reconnect with jt-1,
+      // which the gateway already deleted, and be refused (403) every time.
+      first.triggerClose({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first.disconnected).toBe(true);
+      expect(first.channels[0]!.left).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(subscribeCalls(fetchMock as unknown as Mock)).toHaveLength(2);
+      expect(phoenix.sockets).toHaveLength(2);
+      const second = phoenix.sockets[1]!;
+      expect(second.opts.params).toEqual({ join_token: "jt-2" });
+      expect(second.channels[0]!.topic).toBe("user_meta:jc-1");
+
+      second.channels[0]!.serverPush("thread_metadata", {
+        operation: "created",
+        threadId: "thread-3",
+        userId: "user-1",
+        organizationId: "org-1",
+        occurredAt: "2026-01-03T00:00:00Z",
+        thread: {
+          id: "thread-3",
+          organizationId: "org-1",
+          agentId: "agent-1",
+          createdById: "user-1",
+          name: "Created while reconnecting",
+          archived: false,
+          createdAt: "2026-01-03T00:00:00Z",
+          updatedAt: "2026-01-03T00:00:00Z",
+        },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ɵselectThreads(store.getState()).map((t) => t.id)).toContain(
+        "thread-3",
+      );
+      warnSpy.mockRestore();
+    });
+
+    it("keeps retrying past the old five-failure limit while the store runs", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fetchMock = tokenFetch();
+      const store = ɵcreateThreadStore(
+        createEnvironment(fetchMock as unknown as Mock),
+      );
+      stores.push(store);
+      store.start();
+      store.setContext(context);
+      await vi.advanceTimersByTimeAsync(0);
+
+      for (let i = 0; i < 8; i += 1) {
+        phoenix.sockets.at(-1)!.triggerError();
+        await vi.advanceTimersByTimeAsync(30_000);
+      }
+
+      expect(phoenix.sockets.map((s) => s.opts.params.join_token)).toEqual([
+        "jt-1",
+        "jt-2",
+        "jt-3",
+        "jt-4",
+        "jt-5",
+        "jt-6",
+        "jt-7",
+        "jt-8",
+        "jt-9",
+      ]);
+
+      // Stopping cancels a pending retry: no new token, no new socket.
+      phoenix.sockets.at(-1)!.triggerError();
+      await vi.advanceTimersByTimeAsync(0);
+      store.stop();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(phoenix.sockets).toHaveLength(9);
+      expect(subscribeCalls(fetchMock as unknown as Mock)).toHaveLength(9);
+      warnSpy.mockRestore();
+    });
+
+    it("retries a failed join-token fetch with backoff", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fetchMock = tokenFetch((n) =>
+        n === 1
+          ? { ok: false, status: 503, json: async () => ({}) }
+          : undefined,
+      );
+      const store = ɵcreateThreadStore(
+        createEnvironment(fetchMock as unknown as Mock),
+      );
+      stores.push(store);
+      store.start();
+      store.setContext(context);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(phoenix.sockets).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(phoenix.sockets).toHaveLength(1);
+      expect(phoenix.sockets[0]!.opts.params).toEqual({ join_token: "jt-2" });
+      warnSpy.mockRestore();
+    });
+
+    it("stops retrying with a clear error when the token endpoint answers 401 or 403", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const fetchMock = tokenFetch((n) =>
+        n === 2
+          ? { ok: false, status: 401, json: async () => ({}) }
+          : undefined,
+      );
+      const store = ɵcreateThreadStore(
+        createEnvironment(fetchMock as unknown as Mock),
+      );
+      stores.push(store);
+      store.start();
+      store.setContext(context);
+      await vi.advanceTimersByTimeAsync(0);
+
+      phoenix.sockets[0]!.triggerClose({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(subscribeCalls(fetchMock as unknown as Mock)).toHaveLength(2);
+      expect(phoenix.sockets).toHaveLength(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("refused the user (401)"),
+      );
+      // The list survives; realtime failure is not a list error.
+      expect(ɵselectThreadsError(store.getState())).toBeNull();
+      expect(ɵselectThreads(store.getState())).toHaveLength(2);
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    });
   });
 
   it("exposes a stable empty server snapshot for SSR", () => {

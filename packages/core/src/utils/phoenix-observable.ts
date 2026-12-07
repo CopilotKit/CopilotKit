@@ -50,6 +50,7 @@ export interface ɵPhoenixSocketLike {
   channel(topic: string, params?: ɵPhoenixChannelParams): ɵPhoenixChannelLike;
   onError(callback: (error?: unknown) => void): unknown;
   onOpen(callback: () => void): unknown;
+  onClose?(callback: (event?: unknown) => void): unknown;
 }
 
 /**
@@ -57,7 +58,8 @@ export interface ɵPhoenixSocketLike {
  */
 export type ɵPhoenixSocketSignal =
   | { type: "open" }
-  | { type: "error"; error?: unknown };
+  | { type: "error"; error?: unknown }
+  | { type: "close"; event?: unknown };
 
 /**
  * Terminal outcomes of a Phoenix channel join attempt.
@@ -114,6 +116,7 @@ function ɵcreatePhoenixSocketSignals$(
   return new Observable<ɵPhoenixSocketSignal>((observer) => {
     socket.onOpen(() => observer.next({ type: "open" }));
     socket.onError((error) => observer.next({ type: "error", error }));
+    socket.onClose?.((event) => observer.next({ type: "close", event }));
   });
 }
 
@@ -269,7 +272,8 @@ export function ɵobservePhoenixSocketSignals$(
 
 /**
  * Error after a socket emits the configured number of consecutive error
- * signals, resetting the counter after each successful open signal.
+ * signals, resetting the counter after each successful open signal. Close
+ * signals do not count: a failed connection reports both.
  */
 export function ɵobservePhoenixSocketHealth$(
   socketSignals$: Observable<ɵPhoenixSocketSignal>,
@@ -278,7 +282,11 @@ export function ɵobservePhoenixSocketHealth$(
   return socketSignals$.pipe(
     scan(
       (consecutiveErrors, signal) =>
-        signal.type === "open" ? 0 : consecutiveErrors + 1,
+        signal.type === "open"
+          ? 0
+          : signal.type === "error"
+            ? consecutiveErrors + 1
+            : consecutiveErrors,
       0,
     ),
     filter((consecutiveErrors) => consecutiveErrors >= maxConsecutiveErrors),

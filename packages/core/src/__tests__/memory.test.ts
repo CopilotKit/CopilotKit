@@ -519,31 +519,164 @@ describe("memory store realtime", () => {
     store.stop();
   });
 
-  it("flips realtimeStatus to 'unavailable' when the socket exhausts its retries", async () => {
+  it("reconnects a dropped socket with a new join token, not the spent one", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const store = await connectedRealtimeStore();
-    const socket = phoenix.sockets[0];
-    if (!socket) {
-      throw new Error("expected a phoenix socket to exist");
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ memories: [] }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ joinToken: "jt-1", joinCode: "jc-1" }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ joinToken: "jt-2", joinCode: "jc-1" }),
+        });
+      vi.stubGlobal("fetch", fetchMock);
+      const store = createMemoryStore(memoryEnvironment(fetchMock));
+      store.start();
+      store.setContext(realtimeContext);
+      await vi.advanceTimersByTimeAsync(0);
+
+      const first = phoenix.sockets[0]!;
+      expect(first.opts.params).toEqual({ join_token: "jt-1" });
+      first.channels[0]!.triggerJoin("ok");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().realtimeStatus).toBe("connected");
+
+      // The gateway goes away. phoenix.js would reconnect with jt-1, which the
+      // gateway already deleted, and be refused (403) on every try.
+      first.triggerClose({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first.disconnected).toBe(true);
+      expect(store.getState().realtimeStatus).toBe("connecting");
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      const subscribes = fetchMock.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.endsWith("/memories/subscribe"));
+      expect(subscribes).toHaveLength(2);
+      expect(phoenix.sockets).toHaveLength(2);
+      expect(phoenix.sockets[1]!.opts.params).toEqual({ join_token: "jt-2" });
+
+      phoenix.sockets[1]!.channels[0]!.triggerJoin("ok");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().realtimeStatus).toBe("connected");
+      store.stop();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
     }
+  });
 
-    // Drive MAX_SOCKET_RETRIES (5) consecutive transport errors with no
-    // intervening `open`, exhausting `ɵobservePhoenixSocketHealth$` so the
-    // realtime stream gives up.
-    for (let i = 0; i < 5; i += 1) {
-      socket.triggerError();
+  it("keeps retrying with backoff while the socket keeps failing", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      let token = 0;
+      const fetchMock = vi.fn(async (url: string) =>
+        String(url).endsWith("/memories/subscribe")
+          ? {
+              ok: true,
+              json: async () => ({
+                joinToken: `jt-${++token}`,
+                joinCode: "jc-1",
+              }),
+            }
+          : { ok: true, json: async () => ({ memories: [] }) },
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const store = createMemoryStore(
+        memoryEnvironment(fetchMock as unknown as Mock),
+      );
+      store.start();
+      store.setContext(realtimeContext);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Far more failures than the old give-up threshold (5).
+      for (let i = 0; i < 8; i += 1) {
+        phoenix.sockets.at(-1)!.triggerError();
+        await vi.advanceTimersByTimeAsync(30_000);
+      }
+
+      expect(phoenix.sockets).toHaveLength(9);
+      expect(
+        phoenix.sockets.map((socket) => socket.opts.params.join_token),
+      ).toEqual([
+        "jt-1",
+        "jt-2",
+        "jt-3",
+        "jt-4",
+        "jt-5",
+        "jt-6",
+        "jt-7",
+        "jt-8",
+        "jt-9",
+      ]);
+      expect(store.getState().realtimeStatus).toBe("connecting");
+      store.stop();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
     }
-    await flushEffects();
+  });
 
-    expect(store.getState().realtimeStatus).toBe("unavailable");
-    // The give-up is still logged (silent-degrade for `available`/`error`).
-    expect(warn).toHaveBeenCalled();
-    // The realtime give-up must NOT touch the REST availability/error state.
-    expect(store.getState().available).toBe(true);
-    expect(store.getState().error).toBeNull();
+  it("stops and reports 'unavailable' when the join-token endpoint refuses the user", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ memories: [] }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ joinToken: "jt-1", joinCode: "jc-1" }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 403,
+          json: async () => ({}),
+        });
+      vi.stubGlobal("fetch", fetchMock);
+      const store = createMemoryStore(memoryEnvironment(fetchMock));
+      store.start();
+      store.setContext(realtimeContext);
+      await vi.advanceTimersByTimeAsync(0);
 
-    warn.mockRestore();
-    store.stop();
+      phoenix.sockets[0]!.triggerClose({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(store.getState().realtimeStatus).toBe("unavailable");
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("403"));
+      // No further token requests and no new socket after the refusal.
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(phoenix.sockets).toHaveLength(1);
+      // The REST list state is untouched (silent degrade).
+      expect(store.getState().available).toBe(true);
+      expect(store.getState().error).toBeNull();
+      store.stop();
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("flips realtimeStatus to 'unavailable' on a permanent join failure", async () => {
