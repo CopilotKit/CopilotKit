@@ -419,6 +419,9 @@ export class IntelligenceAgentRunner extends AgentRunner {
       let plannedRestart = false;
       let authRefusals = 0;
       let probingHandshake = false;
+      // Bumped on every successful open, so that a probe started before a
+      // reconnect cannot count against the connection that followed it.
+      let connectionGeneration = 0;
 
       // Node's WebSocket reports a refused handshake as a bare error, the same
       // as a network failure, and Phoenix retries both forever. Ask the gateway
@@ -429,8 +432,12 @@ export class IntelligenceAgentRunner extends AgentRunner {
           return;
         }
         probingHandshake = true;
+        const probeGeneration = connectionGeneration;
         void probeHandshakeStatus(socket.endPointURL(), authToken).then(
           (status) => {
+            if (probeGeneration !== connectionGeneration) {
+              return;
+            }
             probingHandshake = false;
             if (
               !this.isCurrentThreadState(threadId, state) ||
@@ -448,15 +455,15 @@ export class IntelligenceAgentRunner extends AgentRunner {
                 endpoint,
                 authRefusals,
               );
-              if (state.hasJoined) {
-                this.failThread(threadId, state, error);
-                return;
-              }
               observer.next({
                 type: EventType.RUN_ERROR,
                 message: error.message,
                 code: "INTELLIGENCE_AUTH_REFUSED",
               } as BaseEvent);
+              if (state.hasJoined) {
+                this.failThread(threadId, state, error);
+                return;
+              }
               this.removeThread(threadId, state);
               startupBoundary?.rejectStartup(error);
               observer.complete();
@@ -541,6 +548,8 @@ export class IntelligenceAgentRunner extends AgentRunner {
         consecutiveSocketErrors = 0;
         plannedRestart = false;
         authRefusals = 0;
+        connectionGeneration += 1;
+        probingHandshake = false;
       });
       socket.onError(() => {
         if (

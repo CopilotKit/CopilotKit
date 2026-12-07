@@ -102,8 +102,12 @@ vi.mock("phoenix", () => ({
 vi.mock("ws", () => ({ default: class MockWebSocket {} }));
 
 // These sockets are fakes, so a failed handshake has no gateway to ask.
+const handshakeProbe = vi.hoisted(() => ({
+  next: (): Promise<number | undefined> => Promise.resolve(undefined),
+}));
+
 vi.mock("../handshake-status", () => ({
-  probeHandshakeStatus: async () => undefined,
+  probeHandshakeStatus: () => handshakeProbe.next(),
   isAuthRefusalStatus: (status: number | undefined) =>
     status === 401 || status === 403,
 }));
@@ -2131,6 +2135,90 @@ describe("IntelligenceAgentRunner", () => {
       ).toEqual([4, 5]);
       ch.pushLog[2].push.trigger("ok");
       await eventsPromise;
+    });
+
+    it("emits INTELLIGENCE_AUTH_REFUSED when a joined run's reconnects are refused", async () => {
+      vi.useFakeTimers();
+      handshakeProbe.next = () => Promise.resolve(403);
+      try {
+        const threadId = "t-joined-auth-refused";
+        const input = createRunInput({
+          threadId,
+          runId: "r-joined-auth-refused",
+        });
+        const agent = new MockAgent([]);
+        const events: BaseEvent[] = [];
+        let failure: unknown;
+        runner.run({ threadId, agent, input }).subscribe({
+          next: (event) => events.push(event),
+          error: (error) => {
+            failure = error;
+          },
+        });
+        const ch = mockChannels[0];
+        const socket = mockSockets[0] as MockSocketImpl;
+        ch.triggerJoin("ok", { capabilities: ["runner_event_batch_v1"] });
+        socket.triggerClose({ code: 1006 });
+        for (const delayMs of [0, 2_000, 4_000]) {
+          await vi.advanceTimersByTimeAsync(delayMs);
+          socket.triggerError();
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        expect(failure).toBeDefined();
+        expect(
+          events.some(
+            (event) =>
+              event.type === EventType.RUN_ERROR &&
+              (event as RunErrorEvent).code === "INTELLIGENCE_AUTH_REFUSED",
+          ),
+        ).toBe(true);
+      } finally {
+        handshakeProbe.next = () => Promise.resolve(undefined);
+      }
+    });
+
+    it("ignores a refusal from a probe that started before the socket reconnected", async () => {
+      vi.useFakeTimers();
+      let answer: (status: number) => void = () => {};
+      handshakeProbe.next = () =>
+        new Promise<number | undefined>((resolve) => {
+          answer = resolve;
+        });
+      try {
+        const threadId = "t-stale-probe";
+        const input = createRunInput({ threadId, runId: "r-stale-probe" });
+        const agent = new MockAgent([]);
+        let failure: unknown;
+        const errorLog = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+        runner.run({ threadId, agent, input }).subscribe({
+          error: (error) => {
+            failure = error;
+          },
+        });
+        const ch = mockChannels[0];
+        const socket = mockSockets[0] as MockSocketImpl;
+        ch.triggerJoin("ok", { capabilities: ["runner_event_batch_v1"] });
+        socket.triggerClose({ code: 1006 });
+        socket.triggerError(); // the probe starts and stays pending
+        socket.triggerOpen(); // the reconnect succeeds
+        socket.triggerClose({ code: 1006 }); // then the socket drops again
+        answer(403); // the old probe answers late
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(failure).toBeUndefined();
+        expect(await runner.isRunning({ threadId })).toBe(true);
+        expect(
+          errorLog.mock.calls.some((call) =>
+            call.some((arg) =>
+              String(arg).includes("refused the runner's credentials"),
+            ),
+          ),
+        ).toBe(false);
+        errorLog.mockRestore();
+      } finally {
+        handshakeProbe.next = () => Promise.resolve(undefined);
+      }
     });
 
     it("waits for socket reconnect and rejoin before pushing pending events", async () => {
