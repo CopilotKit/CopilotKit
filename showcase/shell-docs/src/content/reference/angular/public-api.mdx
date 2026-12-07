@@ -3,18 +3,22 @@ title: "Public API inventory"
 description: "Supported entry points and API families for @copilotkit/angular."
 ---
 
-The supported entry points in `@copilotkit/angular` 0.6.0 are `@copilotkit/angular`,
-`@copilotkit/angular/a2ui`, `@copilotkit/angular/mcp-apps`, and
-`@copilotkit/angular/styles.css`.
-
-The release after 0.6.0 adds `@copilotkit/angular/generative-ui` and its
+The supported entry points in `@copilotkit/angular` 0.7.0 are `@copilotkit/angular`,
+`@copilotkit/angular/a2ui`, `@copilotkit/angular/generative-ui` and its
 `/generative-ui/chart`, `/generative-ui/map`, and `/generative-ui/icons`
-subpaths. On 0.6.0, importing them fails. See [Generative UI API family](#generative-ui-api-family).
+subpaths, `@copilotkit/angular/mcp-apps`, and `@copilotkit/angular/styles.css`.
 
-Starting with the release after 0.6.0, the package also includes `API.md`, an
-alphabetized, machine-validated list of every exported value and type. A test
-resolves every TypeScript entry point and requires every export to appear
-exactly once in that inventory.
+The `generative-ui` entry points were added in 0.7.0. On 0.6.0, importing them
+fails. See [Generative UI API family](#generative-ui-api-family).
+
+The source repository keeps
+[`packages/angular/API.md`](https://github.com/CopilotKit/CopilotKit/blob/main/packages/angular/API.md),
+an alphabetized list of the exported values and types. A test resolves the
+root, `a2ui`, `generative-ui`, and `mcp-apps` entry points and requires each of
+their exports to appear exactly once in that list. The `/generative-ui/chart`,
+`/map`, and `/icons` subpaths (`provideGenerativeUIChart`,
+`provideGenerativeUIMap`, and `provideGenerativeUIIcons`) are not in it. The
+0.7.0 npm package doesn't include this file.
 
 ## Root API families
 
@@ -72,7 +76,7 @@ and `CopilotMCPAppsActivityRenderer`/`CopilotMCPAppsWidget` for advanced hosts.
 
 ## Generative UI API family
 
-Ships in the release after 0.6.0. The `@copilotkit/angular/generative-ui` entry
+Added in 0.7.0. The `@copilotkit/angular/generative-ui` entry
 point exports `provideGenerativeUI`, the `CopilotGenerativeUI` components for the
 standard catalog, `standardUI` and the component groups, and helpers such as
 `createGenerativeUI` and `registerGenerativeUIFunction`. `provideGenerativeUI({ ui })`

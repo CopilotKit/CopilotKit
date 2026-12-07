@@ -59,11 +59,41 @@ export const appConfig: ApplicationConfig = {
 MCP resource and tool requests travel through the selected AG-UI agent. The
 browser provider does not take a server URL.
 
+A widget can share its state with the agent through `ui/update-model-context`.
+This is off by default. Turn it on with `provideMCPApps({ modelContext: true })`,
+and only for MCP servers you trust. See
+[Let a widget tell the model what the user is looking at](/generative-ui/mcp-apps#let-a-widget-tell-the-model-what-the-user-is-looking-at).
+
 ## Check the result
 
 Restart the runtime. Then ask the agent to use a tool from your MCP server. The
 tool's app renders in a sandboxed iframe in the chat, and you can click its
 controls.
+
+Starting with 0.7.0, a widget can ask for fullscreen. To keep widgets inline,
+pass `provideMCPApps({ hostContext: { availableDisplayModes: ["inline"] } })`.
+See [Display modes](/generative-ui/mcp-apps#display-modes).
+
+## Widget storage and CORS (changed in 0.7.0)
+
+Starting with 0.7.0, widgets run with an opaque origin. On 0.6.0, they ran
+with your page's origin. A widget can't use `localStorage`, `sessionStorage`,
+`IndexedDB`, or cookies. Its `fetch` and module-script requests are sent with
+`Origin: null`, so serve public widget assets with
+`Access-Control-Allow-Origin: *`.
+
+If you wrote a widget yourself and it needs storage, restore
+`allow-same-origin`:
+
+```ts title="src/app/app.config.ts"
+provideMCPApps({ allowSameOriginFallback: true }),
+```
+
+<Callout type="warn" title="Only for widgets you trust">
+  With `allowSameOriginFallback`, every widget runs with your page's origin.
+  Don't use it if you connect third-party MCP servers. See
+  [Sandbox and widget storage](/generative-ui/mcp-apps#sandbox-and-widget-storage).
+</Callout>
 
 ## Next steps
 
