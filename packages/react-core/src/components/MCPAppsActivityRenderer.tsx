@@ -83,6 +83,74 @@ interface MCPAppsActivityRendererProps {
   modelContext?: boolean;
 }
 
+// One option shape: the provider's `mcpApps`, with the component props
+// taking precedence when given.
+function mergeSessionOptions(
+  mcpApps: MCPAppsOptions | undefined,
+  allowSameOriginFallback: boolean | undefined,
+  modelContext: boolean | undefined,
+): MCPAppsOptions | undefined {
+  if (allowSameOriginFallback === undefined && modelContext === undefined) {
+    return mcpApps;
+  }
+  return {
+    ...mcpApps,
+    ...(allowSameOriginFallback !== undefined
+      ? { allowSameOriginFallback }
+      : {}),
+    ...(modelContext !== undefined ? { modelContext } : {}),
+  };
+}
+
+const FULLSCREEN_DIALOG_STYLE: React.CSSProperties = {
+  position: "fixed",
+  inset: 0,
+  margin: 0,
+  padding: 0,
+  border: "none",
+  maxWidth: "none",
+  maxHeight: "none",
+  width: "100vw",
+  height: "100vh",
+  overflow: "auto",
+  zIndex: 2147483000,
+  // The chat's own background token, so the overlay does not flash white in
+  // dark mode.
+  background: "var(--background, #fff)",
+  color: "inherit",
+};
+
+// Inline, the dialog stays closed in normal flow. prefersBorder: true adds a
+// border and a background.
+function inlineDialogStyle(
+  height: number | undefined,
+  prefersBorder: boolean | undefined,
+): React.CSSProperties {
+  return {
+    // A closed dialog is display: none by default.
+    display: "block",
+    position: "static",
+    margin: 0,
+    padding: 0,
+    border: "none",
+    maxWidth: "none",
+    maxHeight: "none",
+    width: "100%",
+    height: height ? `${height}px` : "auto",
+    minHeight: "100px",
+    overflow: "hidden",
+    background: "transparent",
+    color: "inherit",
+    ...(prefersBorder
+      ? {
+          borderRadius: "8px",
+          backgroundColor: "#f9f9f9",
+          border: "1px solid #e0e0e0",
+        }
+      : {}),
+  };
+}
+
 /**
  * MCP Apps Extension Activity Renderer
  *
@@ -105,30 +173,23 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
     // The activity message id: the session follows it in the agent's store.
     const messageId = (message as { id?: string } | undefined)?.id;
 
-    // One option shape: the provider's `mcpApps`, with the component props
-    // taking precedence when given.
-    const sessionOptions: MCPAppsOptions | undefined =
-      allowSameOriginFallback === undefined && modelContext === undefined
-        ? mcpApps
-        : {
-            ...mcpApps,
-            ...(allowSameOriginFallback !== undefined
-              ? { allowSameOriginFallback }
-              : {}),
-            ...(modelContext !== undefined ? { modelContext } : {}),
-          };
+    const sessionOptions = mergeSessionOptions(
+      mcpApps,
+      allowSameOriginFallback,
+      modelContext,
+    );
     // Options written inline in JSX are a new object on every parent render;
     // a new host object would reload the widget. Key it on their content.
     const mcpAppsKey = JSON.stringify(sessionOptions ?? null);
-    const sessionOptionsRef = useRef(sessionOptions);
-    sessionOptionsRef.current = sessionOptions;
 
-    // A new host or new session options need a new host object.
+    // A new host or new session options need a new host object. The memo
+    // reruns only when the key changes, and then `sessionOptions` holds the
+    // options for that key.
     const app = useMemo(
       () =>
         new ɵMcpAppHost({
           host: copilotkit,
-          sessionOptions: sessionOptionsRef.current,
+          sessionOptions,
           importRenderer: () => import("@copilotkit/mcp-apps-renderer"),
         }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,14 +239,6 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
       if (displayMode === "fullscreen") exitButtonRef.current?.focus();
     }, [displayMode]);
 
-    // prefersBorder: true = border and background; otherwise none.
-    const borderStyle = state.prefersBorder
-      ? {
-          borderRadius: "8px",
-          backgroundColor: "#f9f9f9",
-          border: "1px solid #e0e0e0",
-        }
-      : {};
     const shownError = state.error ?? state.contentError;
 
     // The widget surface is a native <dialog>: inline it stays closed and is
@@ -208,40 +261,8 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
         }}
         style={
           isFullscreen
-            ? {
-                position: "fixed",
-                inset: 0,
-                margin: 0,
-                padding: 0,
-                border: "none",
-                maxWidth: "none",
-                maxHeight: "none",
-                width: "100vw",
-                height: "100vh",
-                overflow: "auto",
-                zIndex: 2147483000,
-                // The chat's own background token, so the overlay does not
-                // flash white in dark mode.
-                background: "var(--background, #fff)",
-                color: "inherit",
-              }
-            : {
-                // A closed dialog is display: none by default.
-                display: "block",
-                position: "static",
-                margin: 0,
-                padding: 0,
-                border: "none",
-                maxWidth: "none",
-                maxHeight: "none",
-                width: "100%",
-                height: state.size.height ? `${state.size.height}px` : "auto",
-                minHeight: "100px",
-                overflow: "hidden",
-                background: "transparent",
-                color: "inherit",
-                ...borderStyle,
-              }
+            ? FULLSCREEN_DIALOG_STYLE
+            : inlineDialogStyle(state.size.height, state.prefersBorder)
         }
       >
         {isFullscreen && (
