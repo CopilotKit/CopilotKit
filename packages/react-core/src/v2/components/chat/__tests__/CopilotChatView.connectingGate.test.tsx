@@ -106,6 +106,57 @@ describe("CopilotChatView connecting indicator", () => {
     expect(screen.queryByTestId("copilot-connecting-indicator")).toBeNull();
   });
 
+  it("shows no run cursor beside the indicator while the connect runs", () => {
+    render(
+      <TestWrapper>
+        <CopilotChatView
+          messages={[]}
+          isConnecting
+          isRunning
+          hasExplicitThreadId
+        />
+      </TestWrapper>,
+    );
+
+    // A connect counts as a run, but nothing is running yet: the indicator
+    // alone says the thread is loading.
+    expect(screen.getByTestId("copilot-connecting-indicator")).toBeDefined();
+    expect(screen.queryByTestId("copilot-loading-cursor")).toBeNull();
+  });
+
+  it("shows the run cursor once restored messages arrive during a live run", () => {
+    render(
+      <TestWrapper>
+        <CopilotChatView
+          messages={[{ id: "m1", role: "user", content: "hello" }]}
+          isConnecting
+          isRunning
+          hasExplicitThreadId
+        />
+      </TestWrapper>,
+    );
+
+    expect(screen.queryByTestId("copilot-connecting-indicator")).toBeNull();
+    expect(screen.getByTestId("copilot-loading-cursor")).toBeDefined();
+  });
+
+  it("keeps the run cursor when connectingIndicator={false}", () => {
+    render(
+      <TestWrapper>
+        <CopilotChatView
+          messages={[]}
+          isConnecting
+          isRunning
+          hasExplicitThreadId
+          connectingIndicator={false}
+        />
+      </TestWrapper>,
+    );
+
+    // With no indicator, the cursor is the only sign the thread is busy.
+    expect(screen.getByTestId("copilot-loading-cursor")).toBeDefined();
+  });
+
   it("does not render the indicator when connectingIndicator={false}", () => {
     render(
       <TestWrapper>

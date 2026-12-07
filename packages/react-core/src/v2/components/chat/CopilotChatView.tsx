@@ -274,9 +274,19 @@ export function CopilotChatView({
     };
   }, [inputContainerEl]);
 
+  // Show a loading indicator while a thread's initial connect is in flight
+  // and nothing has been restored yet. Once the first message arrives the
+  // message view takes over, even if the bootstrap stream is still replaying.
+  const showConnectingIndicator =
+    isConnecting && messages.length === 0 && connectingIndicator !== false;
+
   const BoundMessageView = renderSlot(messageView, CopilotChatMessageView, {
     messages,
-    isRunning,
+    // A connect counts as a run (`AbstractAgent.connectAgent` sets
+    // `isRunning`), so the message view would otherwise show its run cursor
+    // beside the connecting indicator, as if the agent were already working
+    // while the thread is still being restored.
+    isRunning: isRunning && !showConnectingIndicator,
     intelligenceIndicator,
   });
 
@@ -321,11 +331,6 @@ export function CopilotChatView({
       })
     : null;
 
-  // Show a loading indicator while a thread's initial connect is in flight
-  // and nothing has been restored yet. Once the first message arrives the
-  // message view takes over, even if the bootstrap stream is still replaying.
-  const showConnectingIndicator =
-    isConnecting && messages.length === 0 && connectingIndicator !== false;
   const BoundConnectingIndicator = showConnectingIndicator
     ? renderSlot(
         connectingIndicator === true ? undefined : connectingIndicator,
