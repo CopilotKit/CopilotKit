@@ -4,6 +4,14 @@ import { createCopilotRuntimeHandler } from "../core/fetch-handler";
 import { CopilotKitIntelligence } from "../intelligence-platform";
 import { createChannel } from "@copilotkit/channels";
 import { InMemoryAgentRunner } from "../runner/in-memory";
+import { AbstractAgent } from "@ag-ui/client";
+import { EMPTY } from "rxjs";
+
+class SilentAgent extends AbstractAgent {
+  run() {
+    return EMPTY;
+  }
+}
 
 const intelligence = () =>
   new CopilotKitIntelligence({
@@ -88,6 +96,47 @@ describe("CopilotRuntime — channels option", () => {
           options as unknown as ConstructorParameters<typeof CopilotRuntime>[0],
         ),
     ).toThrow(/identifyUser|Channel|surface|memory/i);
+  });
+
+  it("keeps identifyUser when a malformed key turns Intelligence off", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const resolveUser = vi
+      .fn()
+      .mockResolvedValue({ id: "alice", name: "Alice" });
+    try {
+      const runtime = new CopilotRuntime({
+        agents: { a: new SilentAgent() },
+        intelligence: new CopilotKitIntelligence({
+          apiUrl: "https://runtime.example",
+          wsUrl: "wss://runtime.example",
+          apiKey: "local",
+        }),
+        identifyUser: resolveUser,
+      });
+      expect(runtime.identifyUser).toBe(resolveUser);
+      const handler = createCopilotRuntimeHandler({
+        runtime,
+        activateChannels: false,
+      });
+      await handler(
+        new Request("http://runtime.test/agent/a/run", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            threadId: "t-1",
+            runId: "r-1",
+            messages: [],
+            tools: [],
+            context: [],
+            state: {},
+            forwardedProps: {},
+          }),
+        }),
+      );
+      expect(resolveUser).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("keeps web routes hidden for a Channels-only runtime whose key is malformed", async () => {
