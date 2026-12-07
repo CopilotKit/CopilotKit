@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BuiltInAgent } from "../index";
+import type { BuiltInAgentClassicConfig } from "../index";
 import { collectEvents } from "./test-helpers";
 
 // Runs the real `ai` and `@ai-sdk/openai` packages and records the HTTP request
@@ -32,7 +33,7 @@ const ENDPOINTS = {
 // cannot pass on a request for a different API or model.
 async function firstRequest(
   api: "responses" | "chat",
-  config: ConstructorParameters<typeof BuiltInAgent>[0],
+  config: BuiltInAgentClassicConfig,
 ): Promise<Record<string, any>> {
   vi.stubEnv("OPENAI_API_KEY", "test-key");
   vi.stubEnv("COPILOTKIT_OPENAI_API", api);

@@ -51,7 +51,7 @@ Fine-tune the model's output:
 
 ```typescript
 const agent = new BuiltInAgent({
-  model: "openai:gpt-4.1",
+  model: "google:gemini-3.8-flash",
   temperature: 0.7,        // Creativity (0 = deterministic, 1+ = creative)
   topP: 0.9,               // Nucleus sampling
   topK: 40,                // Top-K sampling (provider-dependent)
@@ -102,7 +102,7 @@ Allow the frontend to override specific configuration at runtime. This is useful
 
 ```typescript
 const agent = new BuiltInAgent({
-  model: "openai:gpt-4.1",
+  model: "google:gemini-3.8-flash",
   temperature: 0.5,
   overridableProperties: ["model", "temperature", "prompt"], // [!code highlight]
 });
