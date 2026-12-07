@@ -9,7 +9,7 @@
   },
   "files": [
     "dist",
-    "THIRD_PARTY_LICENSES"
+    "THIRD_PARTY_NOTICES"
   ],
   "type": "module",
   "main": "./dist/index.cjs",
