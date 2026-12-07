@@ -967,3 +967,51 @@ it("hides every message shortcut until reload without disabling Inspector", asyn
   renderMessages();
   expect(screen.queryByTestId("copilot-inspector-button")).toBeNull();
 });
+
+describe("CopilotChatAssistantMessage markdown mode", () => {
+  const reply: AssistantMessage = {
+    id: "reply",
+    role: "assistant",
+    content: "A reply",
+  };
+
+  function renderTrackingMode() {
+    const modes: string[] = [];
+    const MarkdownRenderer = ({ mode }: { mode?: string }) => {
+      modes.push(mode ?? "");
+      return null;
+    };
+    const tree = (isRunning: boolean, isLatest: boolean) => (
+      <CopilotKitProvider>
+        <CopilotChatConfigurationProvider threadId={TEST_THREAD_ID}>
+          <CopilotChatAssistantMessage
+            message={reply}
+            isRunning={isRunning}
+            isLatest={isLatest}
+            markdownRenderer={MarkdownRenderer}
+          />
+        </CopilotChatConfigurationProvider>
+      </CopilotKitProvider>
+    );
+    return { modes, tree };
+  }
+
+  it("keeps a reply that streamed here in streaming mode once the run ends", () => {
+    const { modes, tree } = renderTrackingMode();
+    const view = render(tree(true, true));
+    expect(modes.at(-1)).toBe("streaming");
+
+    // The run ends, then a later message takes the latest place. Switching to
+    // static would rebuild the whole reply.
+    view.rerender(tree(false, true));
+    expect(modes.at(-1)).toBe("streaming");
+    view.rerender(tree(false, false));
+    expect(modes.at(-1)).toBe("streaming");
+  });
+
+  it("renders a reply that never streamed here in static mode", () => {
+    const { modes, tree } = renderTrackingMode();
+    render(tree(false, true));
+    expect(modes.at(-1)).toBe("static");
+  });
+});

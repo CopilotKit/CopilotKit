@@ -147,9 +147,12 @@ describe("CopilotChatView input overlay layout", () => {
       await waitForMount(screen);
 
       const scrollContent = screen.getByTestId("copilot-scroll-content");
+      const overlay = screen.getByTestId("copilot-input-overlay");
 
       // Simulate the overlay wrapper reporting a content height of 120px.
-      for (const { cb } of callbacks) {
+      // Only the observer watching it: the message list observes its rows.
+      for (const { cb, target } of callbacks) {
+        if (target !== overlay) continue;
         cb(
           [
             {
