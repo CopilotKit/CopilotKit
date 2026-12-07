@@ -850,7 +850,7 @@ runs stay in memory:
 ```ts title="src/app/api/copilotkit/[[...slug]]/route.ts"
 const runtime = new CopilotRuntime({
   // ...
-  ...(env.CPK_INTELLIGENCE_API_KEY?.startsWith("cpk")
+  ...(env.CPK_INTELLIGENCE_API_KEY
     ? {
         // Threads (AG-UI Streams) and Product Analytics.
         intelligence: new CopilotKitIntelligence({ // [!code highlight]

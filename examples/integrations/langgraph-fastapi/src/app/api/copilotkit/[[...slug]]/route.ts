@@ -29,7 +29,7 @@ const defaultAgent = new LangGraphHttpAgent({
 const runtime = new CopilotRuntime({
   agents: { default: defaultAgent },
   // --- copilotkit:intelligence (remove this block to opt out) ---
-  ...(process.env.CPK_INTELLIGENCE_API_KEY?.startsWith("cpk")
+  ...(process.env.CPK_INTELLIGENCE_API_KEY
     ? {
         intelligence: new CopilotKitIntelligence({
           apiKey: process.env.CPK_INTELLIGENCE_API_KEY,

@@ -14,10 +14,9 @@ const nextConfig: NextConfig = {
     // NEXT_PUBLIC_* resolves at build time while the Runtime reads the project key
     // per request. Provide CPK_INTELLIGENCE_API_KEY during the host build so the
     // browser gate matches the managed Runtime configuration.
-    NEXT_PUBLIC_COPILOTKIT_THREADS_ENABLED:
-      process.env.CPK_INTELLIGENCE_API_KEY?.startsWith("cpk")
-        ? "true"
-        : "false",
+    NEXT_PUBLIC_COPILOTKIT_THREADS_ENABLED: process.env.CPK_INTELLIGENCE_API_KEY
+      ? "true"
+      : "false",
   },
   typescript: {
     // CrewAIAgent type mismatch with CopilotRuntime — pending upstream fix in @copilotkit/runtime
