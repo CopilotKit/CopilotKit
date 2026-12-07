@@ -18,6 +18,7 @@ const RUNTIME_MANIFEST = "packages/runtime/package.json";
 
 const INSTALL_COMMAND =
   /\b(?:(?:npm|pnpm|bun)\s+(?:install|i|add)|yarn\s+add)\b/;
+const INLINE_CODE = /(?<![`\\])(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
 const AGENT_SIDE_CORE = /@ag-ui\/claude-agent-sdk\b/;
 const RUNTIME_REF = /@copilotkit\/runtime\b/;
 const VERSIONED_RUNTIME = /@copilotkit\/runtime@\d/;
@@ -60,30 +61,38 @@ function readRuntimeRanges(repoRoot = REPO_ROOT) {
   return ranges;
 }
 
+function commandSegments(text) {
+  const inline = [];
+  const outside = text.replace(INLINE_CODE, (_, _ticks, code) => {
+    inline.push(code);
+    return " ";
+  });
+  return [...inline, outside];
+}
+
 export function findPinViolations(file, source, ranges) {
   const violations = [];
   for (const { line, text } of shellCommands(source)) {
-    const cleaned = text.replace(/(?:^|\s)#.*$/, "");
-    for (const subcommand of cleaned.split(/\s*(?:&&|\|\||[;|])\s*/)) {
-      const install = INSTALL_COMMAND.exec(subcommand);
-      if (!install || VERSIONED_RUNTIME.test(subcommand)) continue;
-      let args = subcommand.slice(install.index + install[0].length);
-      if (subcommand.slice(0, install.index).includes("`")) {
-        args = args.split("`", 1)[0];
-      }
-      const agentSideCore =
-        AGENT_SIDE_CORE.test(subcommand) && !RUNTIME_REF.test(subcommand);
-      for (const match of args.matchAll(PKG_SPEC)) {
-        const [, pkg, version] = match;
-        if (pkg === "@ag-ui/core" && agentSideCore) continue;
-        if (
-          !version ||
-          semver.valid(version) !== version ||
-          !semver.satisfies(version, ranges[pkg])
-        ) {
-          violations.push(
-            `${file}:${line} installs ${match[0]}, expected exact ${pkg} in "${ranges[pkg]}"`,
-          );
+    for (const segment of commandSegments(text)) {
+      const cleaned = segment.replace(/(?:^|\s)#.*$/, "");
+      for (const subcommand of cleaned.split(/\s*(?:&&|\|\||[;|])\s*/)) {
+        const install = INSTALL_COMMAND.exec(subcommand);
+        if (!install || VERSIONED_RUNTIME.test(subcommand)) continue;
+        const args = subcommand.slice(install.index + install[0].length);
+        const agentSideCore =
+          AGENT_SIDE_CORE.test(subcommand) && !RUNTIME_REF.test(subcommand);
+        for (const match of args.matchAll(PKG_SPEC)) {
+          const [, pkg, version] = match;
+          if (pkg === "@ag-ui/core" && agentSideCore) continue;
+          if (
+            !version ||
+            semver.valid(version) !== version ||
+            !semver.satisfies(version, ranges[pkg])
+          ) {
+            violations.push(
+              `${file}:${line} installs ${match[0]}, expected exact ${pkg} in "${ranges[pkg]}"`,
+            );
+          }
         }
       }
     }
