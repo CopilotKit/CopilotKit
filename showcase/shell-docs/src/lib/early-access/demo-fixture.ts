@@ -51,15 +51,17 @@ function zonedTime(year: number, month: number, day: number, minute: number) {
   return guess - offsetMinutes(ZONE, first) * 60_000;
 }
 
+/** Formats an instant as its `YYYY-MM-DD` date in `ZONE`. */
+const ZONE_DATE_FORMAT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 /** Open and unavailable times for the next ten weekdays. */
 export function fixtureTimes(now = Date.now()): ChannelDemoTimes {
-  const [year, month, day] = new Intl.DateTimeFormat("en-CA", {
-    timeZone: ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  })
-    .format(now)
+  const [year, month, day] = ZONE_DATE_FORMAT.format(now)
     .split("-")
     .map(Number);
   const slots: { startTime: string }[] = [];

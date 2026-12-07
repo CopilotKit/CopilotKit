@@ -104,6 +104,7 @@ const FRONTEND_ICONS: Record<
  * in its own colors, or, for a frontend with no brand mark (SMS), the solid
  * glyph in the accent.
  */
+// react-doctor-disable-next-line react-doctor/only-export-components -- the glyph kind sits next to the logo table it reads
 export function frontendGlyph(icon: FrontendId): "ink" | "logo" {
   return FRONTEND_ICONS[icon].ink ? "ink" : "logo";
 }
