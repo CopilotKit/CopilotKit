@@ -443,6 +443,13 @@ export type CopilotRuntimeOptions =
   | CopilotIntelligenceRuntimeOptions;
 
 export interface CopilotRuntimeLike {
+  /**
+   * True when every web route but `info` must 404: a Channels-only runtime
+   * (no `identifyUser`) whose Intelligence client is disabled by a malformed
+   * key. Turning Intelligence off must not open those routes to anonymous
+   * callers.
+   */
+  readonly ɵwebRoutesHidden?: boolean;
   agents: CopilotRuntimeOptions["agents"];
   transcriptionService: CopilotRuntimeOptions["transcriptionService"];
   beforeRequestMiddleware: CopilotRuntimeOptions["beforeRequestMiddleware"];
@@ -977,13 +984,21 @@ export interface CopilotRuntimeConstructor {
  */
 class CopilotRuntimeShim implements CopilotRuntime {
   private delegate: CopilotSseRuntime | CopilotIntelligenceRuntime;
+  readonly ɵwebRoutesHidden: boolean;
 
   constructor(options: CopilotRuntimeOptions) {
+    const intelligenceDisabled =
+      hasIntelligenceOptions(options) &&
+      options.intelligence.ɵisDisabled?.() === true;
     this.delegate = hasIntelligenceOptions(options)
-      ? options.intelligence.ɵisDisabled?.()
+      ? intelligenceDisabled
         ? new CopilotSseRuntime(withoutIntelligence(options))
         : new CopilotIntelligenceRuntime(options)
       : new CopilotSseRuntime(options);
+    // The Intelligence runtime hides web routes when it has no `identifyUser`
+    // (Channels-only). Keep them hidden when Intelligence is off.
+    this.ɵwebRoutesHidden =
+      intelligenceDisabled && options.identifyUser === undefined;
 
     const reporter = getRuntimeErrorReporterFromOptions(options);
     if (reporter) {

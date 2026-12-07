@@ -90,6 +90,46 @@ describe("CopilotRuntime — channels option", () => {
     ).toThrow(/identifyUser|Channel|surface|memory/i);
   });
 
+  it("keeps web routes hidden for a Channels-only runtime whose key is malformed", async () => {
+    // A malformed key turns Intelligence off. That must not open the agent
+    // routes that the Channels-only runtime hid to anonymous callers.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const runtime = new CopilotRuntime({
+        agents: { hidden: {} as never },
+        intelligence: new CopilotKitIntelligence({
+          apiUrl: "https://runtime.example",
+          wsUrl: "wss://runtime.example",
+          apiKey: "local",
+        }),
+        channels: [
+          createChannel({ identifyUser: "platform", name: "support" }),
+        ],
+      });
+      const handler = createCopilotRuntimeHandler({
+        runtime,
+        activateChannels: false,
+      });
+      for (const [method, path] of [
+        ["POST", "/agent/hidden/run"],
+        ["POST", "/agent/hidden/connect"],
+        ["POST", "/agent/hidden/stop/thread-1"],
+        ["GET", "/threads"],
+      ] as const) {
+        const response = await handler(
+          new Request(`http://runtime.test${path}`, { method }),
+        );
+        expect(response.status, `${method} ${path}`).toBe(404);
+      }
+      const infoResponse = await handler(
+        new Request("http://runtime.test/info", { method: "GET" }),
+      );
+      expect(infoResponse.status).toBe(200);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("hides every functional web route for a Channels-only runtime", async () => {
     const runtime = new CopilotRuntime({
       agents: { hidden: {} as never },
