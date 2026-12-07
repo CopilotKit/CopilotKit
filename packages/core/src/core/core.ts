@@ -421,7 +421,9 @@ export interface CopilotKitCoreFriendsAccess {
 
   // Getters for internal state
   readonly headers: Readonly<Record<string, string>>;
-  resolveHeaders():
+  resolveHeaders(
+    reportFailure?: boolean,
+  ):
     | Readonly<Record<string, string>>
     | Promise<Readonly<Record<string, string>>>;
   readonly credentials: RequestCredentials | undefined;
@@ -455,7 +457,10 @@ export interface CopilotKitCoreFriendsAccess {
    * awaited first; callers that need the write to have landed before
    * continuing must await a returned promise.
    */
-  prepareAgentHeadersForRun(agent: AbstractAgent): void | Promise<void>;
+  prepareAgentHeadersForRun(
+    agent: AbstractAgent,
+    reportFailure?: boolean,
+  ): void | Promise<void>;
 
   // References to delegate subsystems
   readonly suggestionEngine: {
@@ -786,10 +791,13 @@ export class CopilotKitCore {
    * a promise for an async builder. Concurrent calls share one builder call.
    * The returned object is shared; copy it before modifying.
    */
-  resolveHeaders():
+
+  resolveHeaders(
+    reportFailure = true,
+  ):
     | Readonly<Record<string, string>>
     | Promise<Readonly<Record<string, string>>> {
-    return this.headerSource.resolve();
+    return this.headerSource.resolve(reportFailure);
   }
 
   /** Changes only on `setHeaders` or a new source, never on a new token. */
@@ -1292,8 +1300,9 @@ export class CopilotKitCore {
    */
   private prepareAgentHeadersForRun(
     agent: AbstractAgent,
+    reportFailure = true,
   ): void | Promise<void> {
-    return this.agentRegistry.prepareAgentHeadersForRun(agent);
+    return this.agentRegistry.prepareAgentHeadersForRun(agent, reportFailure);
   }
 
   /**

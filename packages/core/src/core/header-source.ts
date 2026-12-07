@@ -74,6 +74,7 @@ export class HeaderSourceResolver {
   private inFlight?: {
     generation: number;
     promise: Promise<Record<string, string>>;
+    reportFailure: boolean;
   };
 
   constructor(
@@ -120,38 +121,59 @@ export class HeaderSourceResolver {
     return true;
   }
 
-  resolve(): Record<string, string> | Promise<Record<string, string>> {
+  resolve(
+    reportFailure = true,
+  ): Record<string, string> | Promise<Record<string, string>> {
     const source = this.source;
     if (typeof source !== "function") return this.snapshot;
     const generation = this.sourceGeneration;
-    if (this.inFlight?.generation === generation) return this.inFlight.promise;
+
+    if (this.inFlight?.generation === generation) {
+      this.inFlight.reportFailure =
+        this.inFlight.reportFailure && reportFailure;
+      return this.inFlight.promise;
+    }
 
     let value: HeaderRecordInput | Promise<HeaderRecordInput>;
     try {
       value = source();
     } catch (error) {
-      throw this.fail(error);
+      throw this.fail(error, reportFailure);
     }
-    if (!isPromiseLike(value)) return this.accept(value, generation);
 
-    const promise: Promise<Record<string, string>> = Promise.resolve(value)
-      .then(
-        (resolved) => this.accept(resolved, generation),
-        (error: unknown) => {
-          throw this.fail(error);
-        },
-      )
-      .finally(() => {
-        if (this.inFlight?.promise === promise) this.inFlight = undefined;
-      });
-    this.inFlight = { generation, promise };
-    return promise;
+    if (!isPromiseLike(value)) {
+      return this.accept(value, generation, reportFailure);
+    }
+
+    const pending: NonNullable<HeaderSourceResolver["inFlight"]> = {
+      generation,
+      reportFailure,
+      promise: Promise.resolve(value)
+        .then(
+          (resolved) =>
+            this.accept(resolved, generation, pending.reportFailure),
+          (error: unknown) => {
+            throw this.fail(error, pending.reportFailure);
+          },
+        )
+        .finally(() => {
+          if (this.inFlight === pending) this.inFlight = undefined;
+        }),
+    };
+
+    this.inFlight = pending;
+    return pending.promise;
   }
 
-  private accept(value: unknown, generation: number): Record<string, string> {
+  private accept(
+    value: unknown,
+    generation: number,
+    reportFailure = true,
+  ): Record<string, string> {
     if (!isHeaderRecordInput(value)) {
       throw this.fail(
         new TypeError("headers builder must return an object of header values"),
+        reportFailure,
       );
     }
     const normalized = normalizeHeaders(value);
@@ -167,10 +189,13 @@ export class HeaderSourceResolver {
     return normalized;
   }
 
-  private fail(cause: unknown): CopilotKitHeaderResolutionError {
+  private fail(
+    cause: unknown,
+    reportFailure = true,
+  ): CopilotKitHeaderResolutionError {
     if (cause instanceof CopilotKitHeaderResolutionError) return cause;
     const error = new CopilotKitHeaderResolutionError(cause);
-    this.onFailure(error);
+    if (reportFailure) this.onFailure(error);
     return error;
   }
 }
