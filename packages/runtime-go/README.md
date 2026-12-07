@@ -66,7 +66,9 @@ Without a grant, Intelligence applies its policy. Each Memory call requires the 
 `Annotate` records an annotation. Reuse `ClientEventID` when retrying the same annotation.
 Platform failures match `*intelligence.Error` through `errors.As`, with a status but no private response body.
 Cancellation remains available through `errors.Is(err, context.Canceled)`.
-Requests have a 20-second timeout by default and a 16 MiB response limit.
+Requests have a 20-second timeout by default. Buffered responses have a 16 MiB limit.
+For paged runs, `GetThreadRunHistory(ctx, threadID, userID)` streams the authorized AG-UI
+response one message at a time. The complete model input must fit in the runtime process's memory.
 The client does not follow redirects. `Close` releases only owned idle connections.
 By default, the SDK clones the standard `http.DefaultTransport` to keep its connections separate.
 If your application replaces `http.DefaultTransport` with a custom transport, the SDK borrows that transport.
@@ -271,6 +273,19 @@ func main() {
 Point your CopilotKit frontend at `http://127.0.0.1:3000/copilotkit` and supply
 the app authentication headers with its requests. The default mount is
 `/copilotkit`. `BasePath` changes that prefix.
+
+### Page and run threads over HTTP
+
+Set `ThreadTransport: "http"` in `copilotkit.Config` when your Intelligence
+deployment provides the v2 thread replay and agent-run write APIs. CopilotChat
+pages history, sends runs, and stops an active run through the runtime's HTTP
+endpoint. The runtime derives the app user through `IdentifyUser` and keeps
+write credentials on the server. The default transport uses Realtime Gateway.
+
+If another client adds messages after CopilotChat loads a page, the runtime
+returns HTTP 412 before it calls the agent. Reload the thread and retry the
+send to include the other client's turn. Local message edits and deletions
+still apply to the paged input.
 
 ### Use an HTTP agent
 

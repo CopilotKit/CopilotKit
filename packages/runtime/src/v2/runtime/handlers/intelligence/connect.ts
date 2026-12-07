@@ -1,3 +1,4 @@
+import { connectHttpThread } from "./http-connect";
 import type { CopilotIntelligenceRuntimeLike } from "../../core/runtime";
 import { getPlatformErrorStatus } from "../shared/intelligence-utils";
 import { resolveIntelligenceUser } from "../shared/resolve-intelligence-user";
@@ -45,6 +46,9 @@ export async function handleIntelligenceConnect({
       return user;
     }
 
+    if (runtime.threadTransport === "http")
+      return connectHttpThread(runtime, request, threadId, agentId, user.id);
+
     const result = await runtime.intelligence.ɵconnectThread({
       threadId,
       userId: user.id,
@@ -61,6 +65,7 @@ export async function handleIntelligenceConnect({
       {
         threadId: result.threadId,
         joinToken: result.joinToken,
+        runHistoryVersion: 1,
         runId: result.runId,
         realtime: buildRealtimeConnectionInfo({
           clientUrl: runtime.intelligence.ɵgetClientWsUrl(),

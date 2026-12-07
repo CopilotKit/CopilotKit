@@ -33,6 +33,7 @@ const runtime = new CopilotIntelligenceRuntime({
     name: request.headers.get("x-test-user-name") ?? "Test User",
   }),
   generateThreadNames: false,
+  threadTransport: configuration.threadTransport,
   exposeMemoryRoutes: true,
   ...(!configuration.omitMemoryPolicy &&
   Object.hasOwn(configuration, "memoryGrant")

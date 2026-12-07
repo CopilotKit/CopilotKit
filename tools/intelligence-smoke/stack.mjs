@@ -683,8 +683,56 @@ export function createStack({
         { step: "services-start", timeoutMs: 660_000 },
       );
     },
-    async collectEvidence() {
+    async collectEvidence({ bootstrapFailed = false } = {}) {
       await owned();
+      if (bootstrapFailed) {
+        // Kubernetes may have stopped responding. The node probes work without
+        // its API, and one stalled probe cannot hide the other results.
+        const kubectl = ["exec", node, "kubectl", "--request-timeout=5s"];
+        const probes = {
+          "bootstrap-node": [
+            "inspect",
+            "--format",
+            "status={{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} restarts={{.RestartCount}}",
+            node,
+          ],
+          "bootstrap-disk": ["exec", node, "df", "-h", "/var/lib/rancher/k3s"],
+          "bootstrap-containers": ["exec", node, "k3s", "crictl", "ps", "-a"],
+          "bootstrap-pods": [...kubectl, "get", "pods,pvc", "-o", "wide"],
+          "bootstrap-pod-logs": [
+            ...kubectl,
+            "logs",
+            "--selector=app.kubernetes.io/instance=cpki",
+            "--all-containers",
+            "--ignore-errors",
+            "--prefix",
+            "--tail=100",
+            "--limit-bytes=32768",
+          ],
+          "bootstrap-events": [
+            ...kubectl,
+            "get",
+            "events",
+            "--field-selector=type=Warning",
+            "--sort-by=.lastTimestamp",
+          ],
+        };
+        const outcomes = await Promise.allSettled(
+          Object.entries(probes).map(([step, args]) =>
+            run("docker", args, { step, timeoutMs: 8_000 }),
+          ),
+        );
+        return {
+          bootstrapDiagnostics: Object.fromEntries(
+            Object.keys(probes).map((step, index) => [
+              step,
+              outcomes[index].status === "fulfilled"
+                ? "collected"
+                : "unavailable",
+            ]),
+          ),
+        };
+      }
       await kube(
         ["get", "pods,jobs,deployments,statefulsets", "-o", "wide"],
         "stack-status",

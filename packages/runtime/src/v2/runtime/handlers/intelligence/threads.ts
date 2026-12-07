@@ -267,6 +267,11 @@ export async function handleSubscribeToThreads({
     });
     if (isHandlerResponse(user)) return user;
 
+    if (intelligenceRuntime.threadTransport === "http")
+      return errorResponse(
+        "Thread metadata subscriptions require realtime transport",
+        404,
+      );
     const credentials =
       await intelligenceRuntime.intelligence.ɵsubscribeToThreads({
         userId: user.id,

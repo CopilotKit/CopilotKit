@@ -8,7 +8,7 @@ using System.Threading.Channels;
 namespace CopilotKit.Intelligence;
 
 /// <summary>A single-run Phoenix channel with acknowledged delivery and bounded retry. An event remains unchanged until ACK.</summary>
-internal sealed class PhoenixPublisher(RuntimeOptions options, string threadId, string runId, RuntimeTelemetry telemetry, Action stop) : IAsyncDisposable
+internal sealed class PhoenixPublisher(RuntimeOptions options, string threadId, string runId, RuntimeTelemetry telemetry, Action stop) : IThreadPublisher
 {
     /// <summary>Encode the Phoenix bearer token as an unpadded URL-safe subprotocol.</summary>
     internal static string BearerProtocol(string apiKey) => "base64url.bearer.phx." + Convert.ToBase64String(Encoding.UTF8.GetBytes(apiKey)).TrimEnd('=').Replace('+', '-').Replace('/', '_');

@@ -108,6 +108,48 @@ new CopilotKitCore(config: CopilotKitCoreConfig)
   Replaces the full set of local agents. Development only.
 </PropertyReference>
 
+### Page through Intelligence history
+
+`connectAgent({ agent })` replays the full connected history. A headless client
+with an earlier-messages control can request the newest page of runs with
+`intelligenceRunHistory: "paged"`. The runtime and gateway negotiate support.
+An older server still supplies the full connected replay.
+
+```ts
+import {
+  getIntelligenceRunHistory,
+  mergeIntelligenceRunHistoryMessages,
+} from "@copilotkit/core";
+
+// core is the connected CopilotKitCore. This view owns the selected agent.
+const agent = core.getAgent("default");
+if (!agent) throw new Error("The runtime has no default agent");
+agent.threadId = threadId;
+const history = getIntelligenceRunHistory(agent);
+function render() {
+  const page = history?.getSnapshot();
+  list.render(mergeIntelligenceRunHistoryMessages(page?.olderMessages ?? [], agent.messages));
+  earlierButton.hidden = !page?.hasOlder;
+  earlierButton.disabled = !!page?.loadingOlder;
+  earlierButton.textContent = page?.olderError ? "Retry" : "Load earlier messages";
+}
+const stopHistory = history?.subscribe(render);
+const live = agent.subscribe({ onMessagesChanged: render });
+earlierButton.onclick = () => history?.loadOlder().catch(render);
+render();
+const connection = core.connectAgent({ agent, intelligenceRunHistory: "paged" });
+connection.catch(showConnectionError);
+
+// When the view unmounts, stopHistory?.(), live.unsubscribe() and
+// await agent.detachActiveRun() to release the local connection.
+```
+
+`olderMessages` contains the loaded earlier rows in conversation order. If a
+message ID also appears in `agent.messages`, render its current value in its
+earlier position. Append the remaining current messages. Subscribe to the
+agent's message updates as usual to render live changes. The history controller
+is available on Intelligence agents and their proxies.
+
 ### Tools
 
 <PropertyReference name="addTool" type="(tool: FrontendTool) => void" required>

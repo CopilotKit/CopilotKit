@@ -20,6 +20,14 @@ import { catchError, finalize, takeUntil, tap } from "rxjs/operators";
 
 /** Internal connection callbacks; HTTP connections keep their EOF behavior. */
 export interface ConnectionReplayLifecycle {
+  /** Install the reducer for a negotiated Intelligence projection on this connection. */
+  onRunHistory?: (subscriber: AgentSubscriber) => void;
+  /** Begin a full legacy restore after a running client loses its negotiated page protocol. */
+  onFullHistory?: () => void;
+  /** Notify the transport once AG-UI publishes its queued history, or its reducer fails. */
+  onHistoryDelivery?: (settled: (applied: boolean) => void) => void;
+  /** Deliver confirmed history to AG-UI before reporting a later transport failure. */
+  onHistorySourceError?: (error: unknown) => void;
   onReplayStarted?: () => void;
   onReplayFinished?: () => void;
 }
@@ -169,7 +177,41 @@ export async function ɵconnectWithoutEventVerification(
 
     // Only an explicitly live error changes busy state. Connection lifetime
     // remains owned by the transport (Intelligence idle or HTTP EOF).
+    let archiveObservers: Set<AgentSubscriber> | undefined;
+    let historySourceFailure: { error: unknown } | undefined;
+    let historySettled: ((applied: boolean) => void) | undefined;
     const lifecycle: ConnectionReplayLifecycle = {
+      onHistoryDelivery: (settled) => {
+        historySettled = settled;
+      },
+      onHistorySourceError: (error) => {
+        historySourceFailure = { error };
+      },
+      onFullHistory: () => {
+        for (const observer of archiveObservers ?? []) {
+          const index = subscribers.indexOf(observer);
+          if (index >= 0) subscribers.splice(index, 1);
+        }
+        archiveObservers = undefined;
+        agent.setMessages([]);
+        agent.setState({});
+        agent.pendingInterrupts = [];
+        // apply() captured the prior data before opening the websocket. Reset its
+        // internal reducer on the first delivered frame of the full replay too.
+        const reset: AgentSubscriber = {
+          onEvent: () => {
+            delete reset.onEvent;
+            return { messages: [], state: {} };
+          },
+        };
+        subscribers.unshift(reset);
+      },
+      onRunHistory: (projection) => {
+        if (!subscribers.includes(projection)) {
+          subscribers.push(projection);
+          (archiveObservers ??= new Set()).add(projection);
+        }
+      },
       onReplayStarted: () => {
         reportsReplayPhase = true;
         isReplaying = true;
@@ -216,27 +258,41 @@ export async function ɵconnectWithoutEventVerification(
     });
     const processed$ = self.processApplyEvents(input, applied$, subscribers);
 
+    const failConnect = (error: unknown) => {
+      if (self.activeRunDetach$ !== activeRunDetach$) return EMPTY;
+      agent.isRunning = false;
+      // An agent that doesn't implement connect() is not an error worth
+      // surfacing: the base pipeline swallows it, and callers rely on that.
+      // `CopilotKitCore` awaits `detachActiveRun()` before every run, which
+      // only resolves because this path still reaches the finalize block
+      // below (see the historical note in run-handler.ts). Routing it
+      // through onError would also fire run-failure callbacks on every
+      // subscriber for a benign condition.
+      if (error instanceof AGUIConnectNotImplementedError) {
+        return EMPTY;
+      }
+      return self.onError(input, error, subscribers);
+    };
+
     await lastValueFrom(
       processed$.pipe(
-        catchError((error: unknown) => {
-          if (self.activeRunDetach$ !== activeRunDetach$) return EMPTY;
-          agent.isRunning = false;
-          // An agent that doesn't implement connect() is not an error worth
-          // surfacing: the base pipeline swallows it, and callers rely on that.
-          // `CopilotKitCore` awaits `detachActiveRun()` before every run, which
-          // only resolves because this path still reaches the finalize block
-          // below (see the historical note in run-handler.ts). Routing it
-          // through onError would also fire run-failure callbacks on every
-          // subscriber for a benign condition.
-          if (error instanceof AGUIConnectNotImplementedError) {
-            return EMPTY;
-          }
-          return self.onError(input, error, subscribers);
+        catchError((error) => {
+          historySettled?.(false);
+          historySettled = undefined;
+          return failConnect(error);
         }),
-        finalize(() => finalizeRun()),
+        finalize(() => {
+          historySettled?.(true);
+          if (!historySourceFailure) finalizeRun();
+        }),
       ),
       { defaultValue: undefined },
     );
+    if (historySourceFailure) {
+      await lastValueFrom(failConnect(historySourceFailure.error), {
+        defaultValue: undefined,
+      });
+    }
 
     const newMessages = structuredClone_(agent.messages).filter(
       (m) => !previousMessageIds.has(m.id),

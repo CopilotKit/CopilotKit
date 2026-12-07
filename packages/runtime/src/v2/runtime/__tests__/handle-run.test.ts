@@ -712,6 +712,7 @@ describe("handleRunAgent", () => {
         threadId: "thread-1",
         runId: "run-1",
         joinToken: "jt-123",
+        runHistoryVersion: 1,
         realtime: {
           clientUrl: "wss://runtime.example/client",
           topic: "thread:thread-1",

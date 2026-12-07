@@ -449,6 +449,7 @@ interface CopilotRuntimeConstructorParams<T extends Parameter[] | [] = []>
   heartbeatIntervalMs?: CopilotIntelligenceRuntimeOptions["heartbeatIntervalMs"];
   onEventDeliveryStats?: CopilotIntelligenceRuntimeOptions["onEventDeliveryStats"];
   maxPendingEvents?: CopilotIntelligenceRuntimeOptions["maxPendingEvents"];
+  threadTransport?: CopilotIntelligenceRuntimeOptions["threadTransport"];
   lockTtlSeconds?: CopilotIntelligenceRuntimeOptions["lockTtlSeconds"];
   lockKeyPrefix?: CopilotIntelligenceRuntimeOptions["lockKeyPrefix"];
   lockHeartbeatIntervalSeconds?: CopilotIntelligenceRuntimeOptions["lockHeartbeatIntervalSeconds"];
@@ -602,6 +603,7 @@ export class CopilotRuntime<const T extends Parameter[] | [] = []> {
         heartbeatIntervalMs: params.heartbeatIntervalMs,
         onEventDeliveryStats: params.onEventDeliveryStats,
         maxPendingEvents: params.maxPendingEvents,
+        threadTransport: params.threadTransport,
         lockTtlSeconds: params.lockTtlSeconds,
         lockKeyPrefix: params.lockKeyPrefix,
         lockHeartbeatIntervalSeconds: params.lockHeartbeatIntervalSeconds,

@@ -36,6 +36,8 @@ import type {
   ResolvedDebugConfig,
 } from "@copilotkit/shared";
 import { IntelligenceAgent } from "./intelligence-agent";
+import { ProxyRunHistory } from "./intelligence-run-history";
+import type { IntelligenceRunHistory } from "./intelligence-run-history";
 import type { CopilotRuntimeTransport } from "./types";
 import { runtimeInfoError } from "./utils/runtime-info-error";
 import type { RuntimeRequestInit } from "./utils/runtime-request";
@@ -147,6 +149,7 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
   private intelligence?: IntelligenceRuntimeInfo;
   private _capabilities?: AgentCapabilities;
   private delegate?: AbstractAgent;
+  private historyView?: ProxyRunHistory;
   private runtimeInfoPromise?: Promise<void>;
   private connectionAttempt?: object;
   private _messageFilter?: CopilotKitMessageFilter;
@@ -224,8 +227,7 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
    * configuration, so a later `ensureRuntimeConfiguration()` must re-ask
    * rather than treat that answer as current.
    *
-   * Only `wsUrl` is compared on the Intelligence metadata, because that is the
-   * one field the delegate bakes in at construction.
+   * Compare the Intelligence transport and socket URL the delegate uses.
    */
   adoptRuntimeMode(
     runtimeMode: ResolvedRuntimeMode,
@@ -233,7 +235,8 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
   ): void {
     const unchanged =
       this.runtimeMode === runtimeMode &&
-      this.intelligence?.wsUrl === intelligence?.wsUrl;
+      this.intelligence?.wsUrl === intelligence?.wsUrl &&
+      this.intelligence?.threadTransport === intelligence?.threadTransport;
 
     this.runtimeMode = runtimeMode;
     this.intelligence = intelligence;
@@ -245,6 +248,7 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     this.runtimeInfoPromise = undefined;
     const staleDelegate = this.delegate;
     this.delegate = undefined;
+    this.historyView?.bind();
     if (staleDelegate) {
       staleDelegate.abortRun();
     }
@@ -544,7 +548,9 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
   }
 
   override async connectAgent(
-    parameters?: RunAgentParameters,
+    parameters?: RunAgentParameters & {
+      intelligenceRunHistory?: "paged" | "full";
+    },
     subscriber?: AgentSubscriber,
   ): Promise<RunAgentResult> {
     const detached = this.detachActiveRun();
@@ -684,6 +690,16 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
       return this.#connectViaDelegate(input, lifecycle);
     }
     return this.#connectViaHttp(input);
+  }
+
+  override runAgent(
+    parameters?: RunAgentParameters,
+    subscriber?: AgentSubscriber,
+  ): Promise<RunAgentResult> {
+    const run = () => super.runAgent(parameters, subscriber);
+    return this.delegate instanceof IntelligenceAgent
+      ? this.delegate.ɵwithRunHistoryObserver(this, run)
+      : run();
   }
 
   public run(input: RunAgentInput): Observable<BaseEvent> {
@@ -890,6 +906,29 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     delegate?.clearReconnectCursor?.(threadId);
   }
 
+  /** @internal Whether a switch back can resume this already rendered thread. */
+  ɵhasRunHistoryView(threadId: string): boolean {
+    return (
+      this.threadId === threadId &&
+      this.delegate instanceof IntelligenceAgent &&
+      this.delegate.ɵhasRunHistoryView(threadId, this.messages.length)
+    );
+  }
+
+  /** Subscribe before transport discovery. A pending connection starts with an empty snapshot. */
+  get intelligenceRunHistory(): IntelligenceRunHistory | undefined {
+    if (this.runtimeMode === RUNTIME_MODE_SSE && this.transport !== "auto")
+      return undefined;
+    return (this.historyView ??= new ProxyRunHistory(() => {
+      if (
+        this.delegate instanceof IntelligenceAgent &&
+        this.delegate.threadId === this.threadId
+      )
+        return this.delegate.intelligenceRunHistory;
+      return undefined;
+    }));
+  }
+
   private async resolveDelegate(): Promise<RunnableAgent> {
     await this.ensureRuntimeConfiguration();
 
@@ -1064,7 +1103,12 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
 
   private createIntelligenceDelegate(): AbstractAgent {
     const routedId = this.routedAgentId();
-    if (!this.runtimeUrl || !routedId || !this.intelligence?.wsUrl) {
+    if (
+      !this.runtimeUrl ||
+      !routedId ||
+      (!this.intelligence?.wsUrl &&
+        this.intelligence?.threadTransport !== "http")
+    ) {
       throw new Error(
         "Intelligence mode requires runtimeUrl, agentId, and intelligence websocket metadata",
       );
@@ -1073,7 +1117,9 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     const single = this.transport === "single";
 
     return new IntelligenceAgent({
-      url: this.intelligence.wsUrl,
+      ...(this.intelligence.threadTransport === "http"
+        ? { threadTransport: "http" as const }
+        : { url: this.intelligence.wsUrl }),
       // Single-route posts to the endpoint itself, so it needs the caller's URL
       // verbatim: a trailing slash can select a different proxy location
       // (issue #7028). REST needs the slash-stripped form, because it joins
@@ -1095,6 +1141,8 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
     delegate.agentId = this.routedAgentId();
     delegate.description = this.description;
     delegate.threadId = this.threadId;
+    if (delegate instanceof IntelligenceAgent) delegate.ɵbindHistoryView(this);
+    this.historyView?.bind();
     delegate.debugLogger = this.debugLogger;
     delegate.setMessages(this.messages);
     delegate.setState(this.state);

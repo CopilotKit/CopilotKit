@@ -8,6 +8,8 @@ namespace CopilotKit.Intelligence;
 /// <summary>An AG-UI HTTP agent. Only explicit server-configured headers are forwarded.</summary>
 public sealed class HttpAgent(Uri url, HttpClient client, string description = "", IReadOnlyDictionary<string, string>? headers = null) : IRuntimeAgent
 {
+    private int MaxEventCharacters { get; init; } = 4 * 1024 * 1024;
+    internal HttpAgent ForHttpThreads() => new(url, client, Description, headers) { MaxEventCharacters = HttpThreadPublisher.MaxBatchBytes };
     public string Description { get; } = description;
     public async IAsyncEnumerable<JsonObject> RunAsync(JsonObject input, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -31,7 +33,11 @@ public sealed class HttpAgent(Uri url, HttpClient client, string description = "
             else if (line.StartsWith("data:", StringComparison.Ordinal))
             {
                 data.Append(line[5..].TrimStart(' ')).Append('\n');
-                if (data.Length > 4 * 1024 * 1024) throw new RuntimeRequestException(502, "Agent event exceeds the size limit");
+                if (data.Length > MaxEventCharacters)
+                {
+                    if (MaxEventCharacters == HttpThreadPublisher.MaxBatchBytes) throw new HttpThreadEventTooLargeException();
+                    throw new RuntimeRequestException(502, "Agent event exceeds the size limit");
+                }
             }
         }
         if (data.Length > 0 && data.ToString().Trim() != "[DONE]") yield return ParseEvent(data.ToString());
@@ -44,3 +50,5 @@ public sealed class HttpAgent(Uri url, HttpClient client, string description = "
         return value;
     }
 }
+
+internal sealed class HttpThreadEventTooLargeException() : Exception("Agent event exceeds the Intelligence size limit");

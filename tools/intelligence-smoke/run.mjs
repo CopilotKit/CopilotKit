@@ -34,6 +34,7 @@ const evidence = {
   checks: { thread: "not_run", learning: "not_run", models: "not_run" },
 };
 let stack;
+let stackStarted = false;
 let model;
 let failure;
 try {
@@ -137,6 +138,7 @@ try {
     intelligenceSource: values["intelligence-source"],
   });
   await stack.start();
+  stackStarted = true;
   const credentials = stack.credentials;
   secrets.push(
     credentials.serviceToken,
@@ -221,7 +223,9 @@ try {
   }
   if (stack) {
     try {
-      evidence.stack = await stack.collectEvidence();
+      evidence.stack = await stack.collectEvidence({
+        bootstrapFailed: !stackStarted,
+      });
     } catch (error) {
       failure ??= error;
     }

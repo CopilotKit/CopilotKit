@@ -15,7 +15,10 @@ import {
 } from "@copilotkit/shared";
 import type { CopilotKitCore, CopilotKitCoreFriendsAccess } from "./core";
 import { CopilotKitCoreErrorCode } from "./core";
-import { AgentThreadLockedError } from "../intelligence-agent";
+import {
+  AgentThreadLockedError,
+  IntelligenceThreadHistoryChangedError,
+} from "../intelligence-agent";
 import type { FrontendTool } from "../types";
 import { isAbortError } from "../utils/abort-error";
 import { ɵgetConnectRunErrorPhase } from "../utils/connect-replay";
@@ -97,6 +100,8 @@ export interface CopilotKitCoreRunAgentParams {
 
 export interface CopilotKitCoreConnectAgentParams {
   agent: AbstractAgent;
+  /** The v2 chat requests paged Intelligence history. Other clients receive the full compact replay by default. */
+  intelligenceRunHistory?: "paged" | "full";
 }
 
 export interface CopilotKitCoreGetToolParams {
@@ -611,6 +616,7 @@ export class RunHandler {
    */
   async connectAgent({
     agent,
+    intelligenceRunHistory,
   }: CopilotKitCoreConnectAgentParams): Promise<RunAgentResult> {
     const connection = {};
     this._connectionGenerations.set(agent, connection);
@@ -656,7 +662,15 @@ export class RunHandler {
       // messages/state are still the right view of the thread, and the
       // gateway can resume from `lastSeenEventId` instead of replaying
       // the full history.
-      if (isFreshRestore) {
+      const cachedAgent = agent as AbstractAgent & {
+        ɵhasRunHistoryView?: (threadId: string) => boolean;
+      };
+      if (
+        isFreshRestore &&
+        !(
+          incomingThreadId && cachedAgent.ɵhasRunHistoryView?.(incomingThreadId)
+        )
+      ) {
         agent.setMessages([]);
         agent.setState({});
         if (
@@ -706,6 +720,7 @@ export class RunHandler {
 
       const runAgentResult = await agent.connectAgent(
         {
+          ...(intelligenceRunHistory && { intelligenceRunHistory }),
           forwardedProps: this._internal.getPropertiesForAgent(agent.agentId),
           tools: this.buildFrontendTools(agent.agentId),
           context: this._internal.getContextForAgent(
@@ -1031,6 +1046,7 @@ export class RunHandler {
         code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
         context,
       });
+      if (error instanceof IntelligenceThreadHistoryChangedError) throw error;
       return { result: undefined, newMessages: [] };
     } finally {
       const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;

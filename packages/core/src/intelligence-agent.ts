@@ -1,3 +1,11 @@
+import {
+  httpThreadReplaySession,
+  ThreadReplayHttpError,
+} from "./utils/http-thread-replay";
+import type {
+  HttpThreadReplayRequest,
+  ThreadReplaySession,
+} from "./utils/http-thread-replay";
 import type { ConnectionReplayLifecycle } from "./utils/connect-replay";
 import type {
   RunAgentInput,
@@ -5,15 +13,27 @@ import type {
   RunAgentResult,
   AgentSubscriber,
   BaseEvent,
+  ActivityDeltaEvent,
+  ActivitySnapshotEvent,
+  Message,
 } from "@ag-ui/client";
-import { AbstractAgent, EventType } from "@ag-ui/client";
+import {
+  AbstractAgent,
+  defaultApplyEvents,
+  EventType,
+  structuredClone_,
+} from "@ag-ui/client";
 
 import {
   EMPTY,
   Notification,
+  Subject,
   combineLatest,
   defer,
   dematerialize,
+  firstValueFrom,
+  from,
+  fromEvent,
   merge,
   of,
   switchMap,
@@ -27,7 +47,6 @@ import type {
 } from "rxjs";
 import {
   catchError,
-  delay,
   endWith,
   filter,
   finalize,
@@ -46,8 +65,17 @@ import {
   COPILOTKIT_VERSION,
   phoenixExponentialBackoff,
   stripIntelligenceRoutingFields,
+  randomUUID,
 } from "@copilotkit/shared";
 import { ɵconnectWithoutEventVerification } from "./utils/connect-replay";
+import {
+  RunHistoryStore,
+  readRunHistoryPage,
+} from "./intelligence-run-history";
+import type {
+  IntelligenceRunHistory,
+  RunHistoryPage,
+} from "./intelligence-run-history";
 import { ReplayHold } from "./utils/replay-hold";
 import {
   ɵphoenixChannel$,
@@ -83,6 +111,7 @@ const REPLAY_FAILED_EVENT = "replay_failed";
 const STREAM_IDLE_EVENT = "stream_idle";
 const STOP_RUN_EVENT = "stop_run";
 const CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS = 100;
+const RUN_HISTORY_CHECKPOINT_TIMEOUT_MS = 60_000;
 const CONNECT_IDLE_WARNING_MS = 30_000;
 // Credential refreshes allowed in a row for sockets that never opened. Past this,
 // the run fails instead of waiting on a realtime endpoint that is not answering.
@@ -91,6 +120,34 @@ const MAX_UNOPENED_CREDENTIAL_REFRESHES = 2;
 // the same cursor this many times, waiting 1 s, 2 s and 4 s, then fails.
 const MAX_REPLAY_RETRIES = 3;
 const replayRetryDelayMs = phoenixExponentialBackoff(1_000, 4_000);
+
+/** A single timer per page. A large replay may keep making progress for longer than one interval. */
+class RunHistoryCheckpointDeadline {
+  private timer?: ReturnType<typeof setTimeout>;
+  private lastProgress = 0;
+  constructor(private readonly expired: () => void) {}
+  start() {
+    this.stop();
+    this.lastProgress = performance.now();
+    this.timer = setTimeout(this.check, RUN_HISTORY_CHECKPOINT_TIMEOUT_MS);
+  }
+  progress() {
+    if (this.timer !== undefined) this.lastProgress = performance.now();
+  }
+  stop() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+  private check = () => {
+    const remaining =
+      this.lastProgress + RUN_HISTORY_CHECKPOINT_TIMEOUT_MS - performance.now();
+    if (remaining > 0) this.timer = setTimeout(this.check, remaining);
+    else {
+      this.timer = undefined;
+      this.expired();
+    }
+  };
+}
 
 function replayFailureReason(payload: unknown): string {
   const reason = (payload as { reason?: unknown } | null)?.reason;
@@ -179,12 +236,28 @@ interface ControlCursorState {
   replayFailed: boolean;
 }
 
+interface HistoryDelivery {
+  threadId: string;
+  lifecycle: ConnectionReplayLifecycle;
+  missedProxyUpdate?: () => boolean;
+}
+
+class ContinueRunHistory extends Error {}
+
 interface RealtimeConnectionInfo {
   clientUrl: string;
   topic: string;
 }
 
-interface ThreadJoinCredentials {
+interface HttpThreadCredentials {
+  transport: "http";
+  runHistoryVersion: 1;
+  threadId: string;
+  runId: string | null;
+}
+type ThreadJoinCredentials = PhoenixThreadCredentials | HttpThreadCredentials;
+interface PhoenixThreadCredentials {
+  runHistoryVersion?: 1;
   threadId: string;
   runId: string | null;
   joinToken: string;
@@ -209,6 +282,14 @@ function isMcpResourceRead(input: RunAgentInput): boolean {
     request !== null &&
     (request as { method?: unknown }).method === "resources/read"
   );
+}
+
+/** Sending from this saved view requires a fresh connect before a model can run. */
+export class IntelligenceThreadHistoryChangedError extends Error {
+  constructor(readonly threadId: string) {
+    super("Thread history changed. Reopen the thread before sending.");
+    this.name = "IntelligenceThreadHistoryChangedError";
+  }
 }
 
 export class AgentThreadLockedError extends Error {
@@ -277,8 +358,12 @@ export function isRunCompletionAware(
 }
 
 export interface IntelligenceAgentConfig {
+  /** Select a paged view for direct connectAgent calls. Defaults to full compact history. */
+  intelligenceRunHistory?: "paged" | "full";
   /** Phoenix websocket URL, e.g. "ws://localhost:4000/socket" */
-  url: string;
+  url?: string;
+  /** Select HTTP replay against an explicitly configured gateway-free runtime. */
+  threadTransport?: "http" | "phoenix";
   /** Runtime base URL, e.g. "http://localhost:4000" */
   runtimeUrl: string;
   /** HTTP transport for run/connect requests. Defaults to REST. */
@@ -301,6 +386,47 @@ export class IntelligenceAgent extends AbstractAgent {
   // The replay hold of the connect in flight, if any.
   private activeReplayHold: ReplayHold<BaseEvent> | null = null;
   private canonicalRunId: string | null = null;
+  private pendingBaselineThreads?: Set<string>;
+  private viewOwner: AbstractAgent = this;
+  private applyingHistory?: HistoryDelivery;
+  private readonly history = new RunHistoryStore(
+    () => this.threadId,
+    (threadId, before, signal, revision) =>
+      this.readOlderPage(threadId, before, signal, revision),
+    async (threadId, signal) => {
+      const owner = this.viewOwner;
+      this.requireFreshBaseline(threadId);
+      // A page read owns neither a live run nor its reducer. Finish that run
+      // before a fresh connect applies the replacement to the visible agent.
+      const completions = ([this, owner] as unknown[]).filter(
+        isRunCompletionAware,
+      );
+      await Promise.all(
+        completions.map((agent) => agent.activeRunCompletionPromise),
+      );
+      if (signal.aborted || owner.threadId !== threadId) return;
+      const parameters = {
+        intelligenceRunHistory: "paged" as const,
+        tools: [],
+      };
+      await owner.connectAgent(parameters);
+      if (!signal.aborted && this.pendingBaselineThreads?.has(threadId)) {
+        throw new Error("Run history replacement did not complete");
+      }
+    },
+  );
+
+  /** Older run pages for display. They do not change the running agent. */
+  get intelligenceRunHistory(): IntelligenceRunHistory {
+    return this.history;
+  }
+
+  /** @internal The proxy owns the visible agent and any active run. */
+  ɵbindHistoryView(owner: AbstractAgent): void {
+    this.viewOwner = owner;
+    this.history.select(owner.threadId);
+  }
+
   /**
    * Counts the runs and connects this agent has started. A stop settles later
    * than it is sent, so it compares this to tell whether a newer run has taken
@@ -319,6 +445,109 @@ export class IntelligenceAgent extends AbstractAgent {
     super();
     this.config = config;
     this.sharedState = sharedState;
+  }
+
+  private readonly historyObserver: AgentSubscriber = {
+    // AG-UI skips its typed delta callback for IDs outside the live message list.
+    onEvent: ({ event, messages, input }) => {
+      if (event.type === EventType.ACTIVITY_DELTA)
+        return this.applyOlderActivity(
+          event as ActivityDeltaEvent,
+          messages,
+          input,
+        );
+    },
+    onActivitySnapshotEvent: ({ event, messages, input }) =>
+      this.applyOlderActivity(event, messages, input),
+    onMessagesSnapshotEvent: ({ event, messages, input }) => {
+      if (!event.metadata?.cpki_run_history_page)
+        this.history.authoritativeMessages(input.threadId, event, messages);
+    },
+    onRunStartedEvent: ({ event, input }) =>
+      this.history.deliveredInput(input.threadId, event.input?.messages),
+    onTextMessageStartEvent: ({ event, input }) =>
+      this.history.deliveredNewId(input.threadId, event.messageId),
+    onToolCallStartEvent: ({ event, input, messages }) => {
+      const parent = messages.find(
+        (message) => message.id === event.parentMessageId,
+      );
+      if (
+        parent?.role !== "assistant" &&
+        !messages.some(
+          (message) =>
+            message.role === "assistant" &&
+            message.toolCalls?.some((call) => call.id === event.toolCallId),
+        )
+      )
+        this.history.deliveredNewId(
+          input.threadId,
+          parent
+            ? event.toolCallId
+            : (event.parentMessageId ?? event.toolCallId),
+        );
+    },
+    onNewMessage: ({ message, messages, input }) => {
+      if (input && message.role === "tool")
+        this.history.deliveredToolResult(input.threadId, message, messages);
+    },
+    onReasoningMessageStartEvent: ({ event, input }) => {
+      this.history.deliveredNewId(input.threadId, event.messageId, "reasoning");
+      if (this.history.hasView(input.threadId))
+        this.history.deliveredReasoning(event.messageId);
+    },
+  };
+
+  /** Reduce an activity in its historical position without adding it to bounded model input. */
+  private applyOlderActivity(
+    event: ActivityDeltaEvent | ActivitySnapshotEvent,
+    messages: readonly Message[],
+    input: RunAgentInput,
+  ) {
+    const older = this.history.getSnapshot().olderMessages;
+    if (
+      !older.length ||
+      messages.some((message) => message.id === event.messageId)
+    )
+      return;
+    const original = older.find(
+      (message) =>
+        message.id === event.messageId && message.role === "activity",
+    );
+    if (!original) return;
+    const scratch = new IntelligenceAgent(this.config);
+    scratch.setMessages([original]);
+    return firstValueFrom(
+      defaultApplyEvents({ ...input, state: {} }, of(event), scratch, []),
+      { defaultValue: undefined },
+    ).then((update) => {
+      const next = update?.messages?.[0];
+      if (next)
+        this.history.replaceOlderMessage(input.threadId, original, next);
+      return { stopPropagation: true as const };
+    });
+  }
+
+  /** @internal Apply view-only updates during a run that follows a negotiated connection. */
+  async ɵwithRunHistoryObserver<T>(
+    owner: AbstractAgent,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.history.hasView(owner.threadId)) return run();
+    const subscription = owner.subscribe(this.historyObserver);
+    try {
+      return await run();
+    } finally {
+      subscription.unsubscribe();
+    }
+  }
+
+  override runAgent(
+    parameters?: RunAgentParameters,
+    subscriber?: AgentSubscriber,
+  ): Promise<RunAgentResult> {
+    return this.ɵwithRunHistoryObserver(this, () =>
+      super.runAgent(parameters, subscriber),
+    );
   }
 
   /**
@@ -358,8 +587,55 @@ export class IntelligenceAgent extends AbstractAgent {
     this.config = { ...this.config, credentials };
   }
 
+  /** @internal True only while this instance still holds the view for the cursor. */
+  ɵhasRunHistoryView(
+    threadId: string,
+    visibleCount = this.messages.length,
+  ): boolean {
+    return (
+      this.history.hasView(threadId) &&
+      this.threadId === threadId &&
+      (visibleCount > 0 || this.history.knownEmptyView)
+    );
+  }
+
+  /** Raw reconnect positions must follow the view once a client accepts paged history. */
+  private copyCursorState(): IntelligenceAgentSharedState {
+    return {
+      lastSeenEventIds: new Map(this.sharedState.lastSeenEventIds),
+      lastSeenEventSeqs: new Map(this.sharedState.lastSeenEventSeqs),
+    };
+  }
+
   clone(): IntelligenceAgent {
-    return new IntelligenceAgent(this.config, this.sharedState);
+    const hasView = this.ɵhasRunHistoryView(this.threadId);
+    const applying = this.applyingHistory?.threadId === this.threadId;
+    const copy = new IntelligenceAgent(
+      this.config,
+      hasView || applying || this.pendingBaselineThreads?.has(this.threadId)
+        ? this.copyCursorState()
+        : this.sharedState,
+    );
+    if (this.pendingBaselineThreads)
+      copy.pendingBaselineThreads = new Set(this.pendingBaselineThreads);
+    if (!hasView && !applying) {
+      if (
+        this.history.hasTruncatedInput(this.threadId) ||
+        this.history.hasPendingCatchup(this.threadId)
+      )
+        copy.requireFreshBaseline(this.threadId);
+      return copy;
+    }
+    copy.threadId = this.threadId;
+    copy.setMessages(this.messages);
+    copy.setState(this.state);
+    copy.pendingInterrupts = structuredClone_(this.pendingInterrupts);
+    // AG-UI can still be waiting for an async subscriber after the server has
+    // advanced the checkpoint. Keep the displayed rows and restore a baseline
+    // on this copy before using it as model input.
+    if (applying) copy.requireFreshBaseline(this.threadId);
+    else this.history.copyTo(copy.history);
+    return copy;
   }
 
   /**
@@ -376,7 +652,9 @@ export class IntelligenceAgent extends AbstractAgent {
    * the self-hosted `/connect` path shares for the same reason.
    */
   override async connectAgent(
-    parameters?: RunAgentParameters,
+    parameters?: RunAgentParameters & {
+      intelligenceRunHistory?: "paged" | "full";
+    },
     subscriber?: AgentSubscriber,
   ): Promise<RunAgentResult> {
     // A run already in flight owns the canonical run id; reuse it so the
@@ -393,7 +671,8 @@ export class IntelligenceAgent extends AbstractAgent {
       this,
       effectiveParameters,
       subscriber,
-      (input, lifecycle) => this.connect(input, lifecycle),
+      (input, lifecycle) =>
+        this.connect(input, lifecycle, parameters?.intelligenceRunHistory),
     );
   }
 
@@ -405,12 +684,44 @@ export class IntelligenceAgent extends AbstractAgent {
    */
   override async detachActiveRun(): Promise<void> {
     this.activeReplayHold?.discard();
+    if (this.applyingHistory && this.viewOwner !== this) {
+      // A detached proxy no longer mirrors its delegate. A last queued update
+      // can still drain into the delegate after this call.
+      const { messages, state, pendingInterrupts } = this;
+      // The proxy mirrors interrupts at finalize, which a detach skips.
+      if (this.viewOwner.threadId === this.applyingHistory.threadId)
+        this.viewOwner.pendingInterrupts = structuredClone_(pendingInterrupts);
+      this.applyingHistory.missedProxyUpdate = () =>
+        this.messages !== messages ||
+        this.state !== state ||
+        this.pendingInterrupts !== pendingInterrupts;
+    }
     return super.detachActiveRun();
   }
 
   abortRun(): void {
     const channel = this.activeChannel;
     const runId = this.canonicalRunId;
+    if (this.config.threadTransport === "http" && runId) {
+      const generation = this.runGeneration;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5_000);
+      this.postRuntime("stop", { runId }, controller.signal, this.threadId)
+        .then((response) => {
+          if (!response.ok)
+            throw new Error("Thread stop failed (" + response.status + ")");
+        })
+        .catch((error) =>
+          this.debugLogger?.lifecycle("INTELLIGENCE", "HTTP stop failed", {
+            error: String(error),
+          }),
+        )
+        .finally(() => {
+          clearTimeout(timeout);
+          if (generation === this.runGeneration) return this.detachActiveRun();
+        });
+      return;
+    }
     if (!channel || !runId) {
       void this.detachActiveRun();
       this.cleanup();
@@ -467,6 +778,7 @@ export class IntelligenceAgent extends AbstractAgent {
       this.canonicalRunId = input.runId;
     }
 
+    this.history.select(input.threadId);
     return defer(() => this.requestJoinCredentials$("run", input)).pipe(
       switchMap((credentials) => {
         if (credentials === null) {
@@ -500,6 +812,7 @@ export class IntelligenceAgent extends AbstractAgent {
         return this.observeThread$(canonicalInput, credentials, {
           completeOnRunError: false,
           streamMode: "run",
+          paged: true,
         });
       }),
     );
@@ -525,11 +838,25 @@ export class IntelligenceAgent extends AbstractAgent {
   protected connect(
     input: RunAgentInput,
     lifecycle?: ConnectionReplayLifecycle,
+    mode = this.config.intelligenceRunHistory ?? "full",
   ): Observable<BaseEvent> {
     this.runGeneration += 1;
     this.threadId = input.threadId;
     this.canonicalRunId = null;
-    const replayCursor = this.getReconnectCursor(input);
+    // A host can reuse the same logical agent after clearing its UI. An
+    // incremental cursor cannot reconstruct an empty view.
+    if (
+      this.history.hasView(input.threadId) &&
+      !this.messages.length &&
+      !this.history.knownEmptyView
+    ) {
+      this.requireFreshBaseline(input.threadId);
+    }
+    if (mode === "full") this.requireFullReplayIfTruncated(input.threadId);
+    this.history.select(input.threadId);
+    // A server that stops negotiating must send the full legacy baseline.
+    // New gateways select the incremental window using run_history itself.
+    const replayCursor = this.connectReplayCursor(input);
 
     return defer(() =>
       this.requestJoinCredentials$("connect", input, replayCursor),
@@ -547,12 +874,29 @@ export class IntelligenceAgent extends AbstractAgent {
           { fallbackToInputRunId: false },
         );
 
-        return this.observeThread$(canonicalInput, credentials, {
+        const events$ = this.observeThread$(canonicalInput, credentials, {
           completeOnRunError: false,
           streamMode: "connect",
+          paged: mode === "paged",
           replayCursor,
           lifecycle,
         });
+        if (
+          !lifecycle?.onHistorySourceError ||
+          (mode !== "paged" && !this.history.hasView(input.threadId))
+        )
+          return events$;
+        const failAfterApply = lifecycle.onHistorySourceError;
+        // A transport error after a confirmed page must let AG-UI finish that
+        // page. A reducer/subscriber error still invalidates its checkpoint.
+        return events$.pipe(
+          catchError((cause) => {
+            if (this.applyingHistory?.lifecycle !== lifecycle)
+              return throwError(() => cause);
+            failAfterApply(cause);
+            return EMPTY;
+          }),
+        );
       }),
     );
   }
@@ -603,11 +947,45 @@ export class IntelligenceAgent extends AbstractAgent {
     input: RunAgentInput,
     replayCursor?: string | null,
   ): Observable<ThreadJoinCredentials | McpResourceReadResponse | null> {
+    // In HTTP mode the scoped replay operation is the connect request. A
+    // separate credential request would add a round trip without issuing a token.
+    if (mode === "connect" && this.config.threadTransport === "http")
+      return of({
+        transport: "http",
+        runHistoryVersion: 1,
+        threadId: input.threadId,
+        runId: null,
+      });
     return defer(async () => {
       try {
-        const requestFetch = this.config.fetch ?? globalFetch;
+        if (
+          mode === "run" &&
+          !isMcpResourceRead(input) &&
+          (this.pendingBaselineThreads?.has(input.threadId) ||
+            this.history.hasPendingCatchup(input.threadId))
+        ) {
+          throw new IntelligenceThreadHistoryChangedError(input.threadId);
+        }
+        const modelHistory =
+          mode === "run"
+            ? this.history.modelHistory(input.threadId, input.messages)
+            : undefined;
         const body = {
           ...input,
+          ...(this.config.threadTransport === "http" && {
+            threadTransport: "http",
+          }),
+          ...(mode === "connect" && this.history.getSnapshot().negotiated
+            ? { messages: [], state: {}, tools: [], context: [] }
+            : {}),
+          ...(modelHistory
+            ? {
+                forwardedProps: {
+                  ...input.forwardedProps,
+                  __copilotkitRunHistory: modelHistory,
+                },
+              }
+            : {}),
           ...(mode === "connect"
             ? {
                 lastSeenEventId:
@@ -617,33 +995,21 @@ export class IntelligenceAgent extends AbstractAgent {
               }
             : {}),
         };
-        const single = this.config.transport === "single";
-        const response = await requestFetch(
-          single ? this.config.runtimeUrl : this.buildRuntimeUrl(mode),
-          {
-            method: "POST",
-            redirect: "error",
-            headers: {
-              "Content-Type": "application/json",
-              ...this.headers,
-            },
-            // Post the whole RunAgentInput rather than naming each field, so a
-            // protocol field such as `resume` cannot be dropped here again.
-            body: JSON.stringify(
-              single
-                ? {
-                    method: `agent/${mode}`,
-                    params: { agentId: this.config.agentId },
-                    body,
-                  }
-                : body,
-            ),
-            ...(this.credentials ? { credentials: this.credentials } : {}),
-          },
-        );
-
+        const response = await this.postRuntime(mode, body);
         if (response.status === 204 && mode === "connect") {
+          if (!this.history.hasPendingCatchup(input.threadId))
+            this.requireFullReplayIfTruncated(input.threadId);
+          if (
+            this.pendingBaselineThreads?.has(input.threadId) ||
+            this.history.hasPendingCatchup(input.threadId)
+          )
+            throw new Error("Run history replacement did not complete");
           return null;
+        }
+
+        if (response.status === 412 && mode === "run" && modelHistory) {
+          this.requireFreshBaseline(input.threadId);
+          throw new IntelligenceThreadHistoryChangedError(input.threadId);
         }
 
         if (response.status === 409 && mode === "run") {
@@ -681,9 +1047,15 @@ export class IntelligenceAgent extends AbstractAgent {
             result: resource.result,
           };
         }
-        return this.normalizeJoinCredentials(payload, input);
+        const credentials = this.normalizeJoinCredentials(payload, input);
+        if (credentials.runHistoryVersion !== 1)
+          this.requireFullReplayIfTruncated(credentials.threadId);
+        return credentials;
       } catch (error) {
-        if (error instanceof AgentThreadLockedError) {
+        if (
+          error instanceof AgentThreadLockedError ||
+          error instanceof IntelligenceThreadHistoryChangedError
+        ) {
           throw error;
         }
         throw new Error(
@@ -702,6 +1074,23 @@ export class IntelligenceAgent extends AbstractAgent {
       payload && typeof payload === "object"
         ? (payload as Record<string, unknown>)
         : null;
+    if (this.config.threadTransport === "http") {
+      if (
+        envelope?.transport !== "http" ||
+        envelope.runHistoryVersion !== 1 ||
+        typeof envelope.threadId !== "string" ||
+        !envelope.threadId ||
+        typeof envelope.runId !== "string" ||
+        !envelope.runId
+      )
+        throw new Error("Invalid HTTP run admission");
+      return {
+        transport: "http",
+        runHistoryVersion: 1,
+        threadId: envelope.threadId,
+        runId: envelope.runId,
+      };
+    }
     const realtime =
       envelope?.realtime && typeof envelope.realtime === "object"
         ? (envelope.realtime as Record<string, unknown>)
@@ -729,6 +1118,9 @@ export class IntelligenceAgent extends AbstractAgent {
           ? envelope.runId
           : null,
       joinToken: envelope.joinToken,
+      ...(envelope.runHistoryVersion === 1
+        ? { runHistoryVersion: 1 as const }
+        : {}),
       realtime: {
         clientUrl: realtime.clientUrl,
         topic: realtime.topic,
@@ -741,6 +1133,7 @@ export class IntelligenceAgent extends AbstractAgent {
     credentials: ThreadJoinCredentials,
     options: {
       completeOnRunError: boolean;
+      paged: boolean;
       streamMode: "run" | "connect";
       lifecycle?: ConnectionReplayLifecycle;
       channelMode?: "run" | "connect";
@@ -760,7 +1153,10 @@ export class IntelligenceAgent extends AbstractAgent {
       unopenedRefreshes: number;
       failedReplays: number;
     }): Observable<BaseEvent> => {
-      const replayCursor = this.getReconnectCursor(input);
+      const replayCursor =
+        options.streamMode === "run"
+          ? this.getReconnectCursor(input)
+          : this.connectReplayCursor(input);
       return this.requestJoinCredentials$("connect", input, replayCursor).pipe(
         switchMap((refreshedCredentials) =>
           refreshedCredentials === null
@@ -792,6 +1188,12 @@ export class IntelligenceAgent extends AbstractAgent {
           // The session left the channel and dropped the history it held; the
           // cursor is back where the join started. Load the history again,
           // and fail the connect if it keeps failing.
+          if (error instanceof ContinueRunHistory) {
+            return rejoin$({
+              unopenedRefreshes: 0,
+              failedReplays: 0,
+            });
+          }
           if (error instanceof ReplayFailedError) {
             // A failure the gateway calls permanent (a thread over a history
             // limit, say) fails the same way on every attempt.
@@ -813,7 +1215,10 @@ export class IntelligenceAgent extends AbstractAgent {
               ),
             );
           }
-          if (!this.isSocketReconnectExhaustedError(error)) {
+          if (
+            "transport" in credentials ||
+            !this.isSocketReconnectExhaustedError(error)
+          ) {
             return throwError(() => error);
           }
 
@@ -847,11 +1252,298 @@ export class IntelligenceAgent extends AbstractAgent {
     });
   }
 
+  private openSocket$(credentials: PhoenixThreadCredentials) {
+    return ɵphoenixSocket$({
+      url: credentials.realtime.clientUrl,
+      options: {
+        params: {
+          ...this.config.socketParams,
+          // Tells the gateway which client it serves, so it can keep
+          // older clients on behavior they handle (for example, sending a
+          // thread's history only once it has read all of it).
+          copilotkit_version: COPILOTKIT_VERSION,
+          join_token: credentials.joinToken,
+        },
+        reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
+        rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
+      },
+    });
+  }
+
+  /** Only the configured customer runtime receives browser headers and cookies. */
+  private postRuntime(
+    mode: "connect" | "run" | "stop",
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+    stopThreadId?: string,
+  ): Promise<Response> {
+    const single = this.config.transport === "single";
+    const path = single
+      ? this.config.runtimeUrl
+      : this.buildRuntimeUrl(mode) +
+        (stopThreadId ? "/" + encodeURIComponent(stopThreadId) : "");
+    return (this.config.fetch ?? globalFetch)(path, {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...this.headers },
+      ...(this.credentials ? { credentials: this.credentials } : {}),
+      ...(signal && { signal }),
+      body: JSON.stringify(
+        single
+          ? {
+              method: "agent/" + mode,
+              params: {
+                agentId: this.config.agentId,
+                ...(stopThreadId && { threadId: stopThreadId }),
+              },
+              body,
+            }
+          : body,
+      ),
+    });
+  }
+
+  private async readHttpReplay(
+    input: RunAgentInput,
+    query: HttpThreadReplayRequest,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const response = await this.postRuntime(
+      "connect",
+      {
+        threadId: input.threadId,
+        runId: input.runId,
+        messages: [],
+        state: {},
+        tools: [],
+        context: [],
+        forwardedProps: {},
+        threadTransport: "http",
+        threadReplay: query,
+      },
+      signal,
+    );
+    if (
+      (response.status === 404 || response.status === 204) &&
+      query.streamMode === "connect" &&
+      !query.cursor &&
+      !query.lastSeenEventId &&
+      !query.runHistory?.after &&
+      !query.runHistory?.before &&
+      !query.runHistory?.watermark &&
+      !this.history.hasView(input.threadId) &&
+      !this.pendingBaselineThreads?.has(input.threadId)
+    )
+      return {
+        events: [],
+        nextCursor: null,
+        latestEventId: null,
+        activeRunId: null,
+        lockFree: true,
+        historyWindow: null,
+      };
+    if (!response.ok || response.status === 204)
+      throw new ThreadReplayHttpError(
+        response.status,
+        (await response.text()) ||
+          "HTTP thread replay failed (" + response.status + ")",
+      );
+    return response.json();
+  }
+
+  private threadSession(
+    input: RunAgentInput,
+    credentials: ThreadJoinCredentials,
+    params: () => Record<string, unknown>,
+    own?: {
+      socket: (socket: Socket) => void;
+      channel: (channel: Channel) => void;
+      opened?: () => void;
+      active: (runId: string | null) => void;
+      httpRequest: (query: HttpThreadReplayRequest) => void;
+    },
+  ): ThreadReplaySession {
+    if ("transport" in credentials)
+      return httpThreadReplaySession(
+        () => {
+          const p = params();
+          return {
+            streamMode: p.stream_mode === "run" ? "run" : "connect",
+            ...(typeof p.run_id === "string" && { runId: p.run_id }),
+            ...(typeof p.last_seen_event_id === "string" && {
+              lastSeenEventId: p.last_seen_event_id,
+            }),
+            ...(p.run_history && typeof p.run_history === "object"
+              ? { runHistory: p.run_history as Record<string, unknown> }
+              : {}),
+          };
+        },
+        (query, signal) => this.readHttpReplay(input, query, signal),
+        (runId) => own?.active(runId),
+        (query) => own?.httpRequest(query),
+        (reason) => {
+          if (!own) return;
+          if (reason === "invalid") this.requireFreshBaseline(input.threadId);
+          else this.history.awaitCatchup(input.threadId);
+        },
+      );
+    const socket$ = this.openSocket$(credentials).pipe(
+      tap(({ socket }) => own?.socket(socket as Socket)),
+      shareReplay({ bufferSize: 1, refCount: true }),
+    );
+    const channel$ = ɵphoenixChannel$({
+      socket$,
+      topic: credentials.realtime.topic,
+      params,
+    }).pipe(
+      tap(({ channel }) => own?.channel(channel as Channel)),
+      shareReplay({ bufferSize: 1, refCount: true }),
+    );
+    return {
+      observe: <T>(name: string) =>
+        channel$.pipe(
+          switchMapOperator(({ channel }) =>
+            this.observeChannelEvent$<T>(channel, name),
+          ),
+        ),
+      start$: this.joinThreadChannel$(channel$),
+      health$: this.observeSocketHealth$(socket$, own?.opened),
+      socketErrors$: ɵobservePhoenixSocketSignals$(socket$).pipe(
+        filter((signal) => signal.type === "error"),
+      ),
+    };
+  }
+
+  /** Acquire a fresh read credential and close this independent socket at the page boundary. */
+  private async readOlderPage(
+    threadId: string,
+    before: string,
+    signal: AbortSignal,
+    revision?: string,
+  ) {
+    if (signal.aborted) throw new Error("Page request cancelled");
+    const input: RunAgentInput = {
+      threadId,
+      runId: randomUUID(),
+      state: {},
+      messages: [],
+      tools: [],
+      context: [],
+      forwardedProps: {},
+    };
+    const credentials = await firstValueFrom(
+      this.requestJoinCredentials$("connect", input, null),
+    );
+    if (
+      signal.aborted ||
+      !credentials ||
+      credentials.threadId !== threadId ||
+      credentials.runHistoryVersion !== 1
+    ) {
+      throw new Error("Run history is unavailable for this thread");
+    }
+    const session = this.threadSession(input, credentials, () => ({
+      stream_mode: "connect",
+      last_seen_event_id: null,
+      run_history: { version: 1, before, ...(revision ? { revision } : {}) },
+    }));
+    const events: BaseEvent[] = [];
+    const failure$ = new Subject<never>();
+    const deadline = new RunHistoryCheckpointDeadline(() =>
+      failure$.error(new Error("Gateway did not confirm the run history page")),
+    );
+    deadline.start();
+    const page = await firstValueFrom(
+      merge(
+        session.observe<BaseEvent>(CLIENT_AG_UI_EVENT).pipe(
+          tap((event) => {
+            deadline.progress();
+            events.push(event);
+          }),
+          ignoreElements(),
+        ),
+        session
+          .observe(REPLAY_FAILED_EVENT)
+          .pipe(
+            mergeMap((payload) =>
+              throwError(
+                () =>
+                  new Error(
+                    "Run history page failed (" +
+                      replayFailureReason(payload) +
+                      ")",
+                  ),
+              ),
+            ),
+          ),
+        session
+          .observe("phx_error")
+          .pipe(
+            mergeMap(() =>
+              throwError(() => new Error("Run history page disconnected")),
+            ),
+          ),
+        session.observe(REPLAY_COMPLETE_EVENT).pipe(
+          map((payload) => {
+            const checkpoint = readRunHistoryPage(payload);
+            if (!checkpoint) {
+              this.requireFullReplayIfTruncated(threadId);
+              throw new Error("Gateway did not confirm the run history page");
+            }
+            return checkpoint;
+          }),
+        ),
+        failure$,
+        session.health$,
+        session.start$,
+      ).pipe(
+        takeUntil(fromEvent(signal, "abort")),
+        finalize(() => deadline.stop()),
+      ),
+    );
+    const scratch = new IntelligenceAgent(this.config);
+    scratch.threadId = threadId;
+    await ɵconnectWithoutEventVerification(
+      scratch,
+      undefined,
+      undefined,
+      (_input, lifecycle) => {
+        lifecycle.onRunHistory?.(scratch.history.projection);
+        return from(events);
+      },
+    );
+    return { page, messages: scratch.messages };
+  }
+
+  /** A transport checkpoint becomes safe to clone after the AG-UI apply pipeline drains. */
+  private trackHistoryDelivery(
+    threadId: string,
+    lifecycle?: ConnectionReplayLifecycle,
+  ): void {
+    if (
+      !lifecycle?.onHistoryDelivery ||
+      this.applyingHistory?.lifecycle === lifecycle
+    )
+      return;
+    const delivery: HistoryDelivery = {
+      threadId,
+      lifecycle,
+    };
+    this.applyingHistory = delivery;
+    lifecycle.onHistoryDelivery((applied) => {
+      if (this.applyingHistory !== delivery) return;
+      if (!applied || delivery.missedProxyUpdate?.())
+        this.requireFreshBaseline(threadId);
+      this.applyingHistory = undefined;
+    });
+  }
+
   private observeThreadSession$(
     input: RunAgentInput,
     credentials: ThreadJoinCredentials,
     options: {
       completeOnRunError: boolean;
+      paged: boolean;
       streamMode: "run" | "connect";
       lifecycle?: ConnectionReplayLifecycle;
       channelMode?: "run" | "connect";
@@ -871,7 +1563,8 @@ export class IntelligenceAgent extends AbstractAgent {
       let ownSocket: Socket | null = null;
       let ownChannel: Channel | null = null;
       // The canonical run ID this pipeline joined under, set just before it.
-      const ownRunId = this.canonicalRunId;
+      let ownRunId = this.canonicalRunId;
+      const generation = this.runGeneration;
 
       // Silence after replay may mean a long-running agent or an unavailable
       // thread-lock lookup. Diagnose it without declaring an active run idle.
@@ -900,39 +1593,72 @@ export class IntelligenceAgent extends AbstractAgent {
         }, CONNECT_IDLE_WARNING_MS);
       };
 
-      const socket$ = ɵphoenixSocket$({
-        url: credentials.realtime.clientUrl,
-        options: {
-          params: {
-            ...this.config.socketParams,
-            // Tells the gateway which client it serves, so it can keep
-            // older clients on behavior they handle (for example, sending a
-            // thread's history only once it has read all of it).
-            copilotkit_version: COPILOTKIT_VERSION,
-            join_token: credentials.joinToken,
-          },
-          reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
-          rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
-        },
-      }).pipe(
-        tap(({ socket }) => {
-          ownSocket = socket as Socket;
-          this.socket = ownSocket;
-        }),
-        shareReplay({ bufferSize: 1, refCount: true }),
-      );
       const sessionCursor: ThreadSessionCursorState = {
         latest: null,
         delivered: { runs: new Map(), unnumberedIds: new Set<string>() },
       };
-      let reconnectCursor = this.readDurableEventId(
-        options.replayCursor ?? this.getReconnectCursor(input),
+      const advanceCursor = (event: BaseEvent) => {
+        if (!this.updateLastSeenEventId(input.threadId, event)) return false;
+        sessionCursor.latest = this.readEventId(event);
+        return true;
+      };
+      const advanceArchiveCursor = (event: BaseEvent) => {
+        if (!advanceCursor(event) || !sessionCursor.latest) return;
+        const position = this.readEventSequencePosition(event);
+        const source = event as BaseEvent & { run_id?: string; runId?: string };
+        const runId = position?.runId ?? source.run_id ?? source.runId;
+        if (runId)
+          this.history.delivered(input.threadId, {
+            runId,
+            eventId: sessionCursor.latest,
+            ...(position && { seq: position.seq }),
+          });
+      };
+      let activeCursor =
+        options.streamMode === "run" && this.history.hasView(input.threadId)
+          ? advanceArchiveCursor
+          : advanceCursor;
+      // Old credentials bind the original cursor callback once. Its hot path reads no archive state.
+      const track = this.trackDelivered(
+        input.threadId,
+        sessionCursor,
+        options.paged && credentials.runHistoryVersion === 1
+          ? (event) => activeCursor(event)
+          : advanceCursor,
       );
+      let reconnectCursor = this.readDurableEventId(
+        options.replayCursor === undefined
+          ? this.getReconnectCursor(input)
+          : options.replayCursor,
+      );
+      let replacingView =
+        options.streamMode === "connect" &&
+        this.pendingBaselineThreads?.has(input.threadId);
       const initialParams = this.createThreadChannelParams(
         input,
         options.channelMode ?? options.streamMode,
         options.replayCursor,
+        options.paged ? credentials.runHistoryVersion : undefined,
+        options.streamMode === "run",
       );
+      let pageRequest = initialParams;
+      const needsPageCheckpoint =
+        options.streamMode === "connect" && Boolean(initialParams.run_history);
+      const checkpointFailure$ = needsPageCheckpoint
+        ? new Subject<never>()
+        : undefined;
+      const deadline =
+        checkpointFailure$ &&
+        new RunHistoryCheckpointDeadline(() => {
+          replayHold.discard();
+          if (this.history.hasView(input.threadId))
+            this.history.awaitCatchup(input.threadId);
+          else this.requireFreshBaseline(input.threadId);
+          checkpointFailure$.error(
+            new Error("Gateway did not confirm the run history checkpoint"),
+          );
+        });
+      let startingAttempt = true;
       // phoenix.js calls this on the first join and again on every rejoin of
       // the same channel (after `phx_error`, or after the socket reconnects on
       // its own). Re-sending the first join's params would ask the gateway to
@@ -945,47 +1671,74 @@ export class IntelligenceAgent extends AbstractAgent {
       // Client-side run semantics follow `options.streamMode`, not the channel
       // mode, so run completion, run errors and stop are unchanged.
       const params = () => {
+        if (startingAttempt) {
+          startingAttempt = false;
+          deadline?.start();
+        }
         if (sessionCursor.latest === null) return initialParams;
         reconnectCursor = sessionCursor.latest;
-        return this.createThreadChannelParams(
+        pageRequest = this.createThreadChannelParams(
           input,
           "connect",
           sessionCursor.latest,
+          options.paged ? credentials.runHistoryVersion : undefined,
+          options.streamMode === "run",
         );
+        return pageRequest;
       };
-      const channel$ = ɵphoenixChannel$({
-        socket$,
-        topic: credentials.realtime.topic,
-        params,
-      }).pipe(
-        tap(({ channel }) => {
-          ownChannel = channel as Channel;
-          this.activeChannel = ownChannel;
-        }),
-        shareReplay({ bufferSize: 1, refCount: true }),
-      );
+      const session = this.threadSession(input, credentials, params, {
+        httpRequest: (q) => {
+          pageRequest = {
+            stream_mode: q.streamMode,
+            last_seen_event_id: q.lastSeenEventId ?? null,
+            run_history: q.runHistory,
+          };
+        },
+        socket: (socket) => {
+          ownSocket = socket;
+          this.socket = socket;
+        },
+        channel: (channel) => {
+          ownChannel = channel;
+          this.activeChannel = channel;
+        },
+        opened: options.onSocketOpen,
+        active: (runId) => {
+          if (
+            options.streamMode === "connect" &&
+            this.threadId === input.threadId &&
+            generation === this.runGeneration
+          )
+            this.canonicalRunId = ownRunId = runId;
+        },
+      });
       let latestObservedReplayCursor: string | null = null;
+      const observeReplayEvent = (payload: BaseEvent) => {
+        latestObservedReplayCursor =
+          this.readEventId(payload) ?? latestObservedReplayCursor;
+        scheduleIdleWarning();
+      };
       const threadEvents$ = this.observeThreadEvents$(
-        input.threadId,
-        channel$,
+        session.observe<BaseEvent>(CLIENT_AG_UI_EVENT),
         options,
-        sessionCursor,
+        track,
       ).pipe(
-        tap((payload) => {
-          latestObservedReplayCursor =
-            this.readEventId(payload) ?? latestObservedReplayCursor;
-          scheduleIdleWarning();
-        }),
+        tap(
+          deadline
+            ? (event) => {
+                deadline.progress();
+                observeReplayEvent(event);
+              }
+            : observeReplayEvent,
+        ),
         share(),
       );
       const controlCursor: ControlCursorState = {
         applied: null,
         replayFailed: false,
       };
-      // A connect holds its replayed history and passes it on in one burst
-      // when the replay ends (see ReplayHold). It is released on
-      // replay_complete or stream_idle, and when the stream ends; a rejoin
-      // drops what is held and holds the replay that follows.
+      // A connect releases confirmed replay in one burst. Only a full join can
+      // use the legacy idle fallback. A rejoin drops the previous epoch's hold.
       const replayHold = new ReplayHold<BaseEvent>(
         options.streamMode === "connect",
       );
@@ -997,17 +1750,34 @@ export class IntelligenceAgent extends AbstractAgent {
       // the channel before anything else arrives; `observeThread$` then loads
       // the history again from that cursor. The gateway only repeats a cursor
       // it has, and a first open has none.
-      const replayFailed$ = channel$.pipe(
-        switchMapOperator(({ channel }) =>
-          this.observeChannelEvent$<unknown>(channel, REPLAY_FAILED_EVENT),
-        ),
-        tap(() => {
+      const replayFailed$ = session.observe(REPLAY_FAILED_EVENT).pipe(
+        tap((payload) => {
           controlCursor.replayFailed = true;
           replayHold.discard();
           // Ending the stream here skips the replay_complete that would
           // restore the join's checkpoint, so restore it now. Otherwise an
           // event that advanced the cursor makes the next join skip the
           // history this replay failed to deliver.
+          const history = pageRequest.run_history as
+            | { watermark?: unknown; before?: string; after?: string }
+            | undefined;
+          // On the first paged join, the gateway treats a legacy event ID
+          // without a before/after cursor as a watermark too.
+          if (
+            ((history &&
+              (history.watermark ||
+                (pageRequest.last_seen_event_id &&
+                  !history.before &&
+                  !history.after))) ||
+              ("transport" in credentials &&
+                options.streamMode === "run" &&
+                pageRequest.last_seen_event_id)) &&
+            replayFailureReason(payload) === "archive_watermark_unknown"
+          ) {
+            this.requireFreshBaseline(input.threadId);
+            if (options.streamMode === "connect")
+              throw new ContinueRunHistory();
+          }
           this.resetLastSeenEventId(input.threadId, reconnectCursor);
           // A live run cannot continue from an incomplete replay: the events
           // after it would be verified against a lifecycle missing its start.
@@ -1039,16 +1809,73 @@ export class IntelligenceAgent extends AbstractAgent {
       // Hand on the held history before the phase changes (these events are
       // history, and a RUN_ERROR among them must not count as live) and before
       // the control frame's cursor is saved, which covers them.
+      const commitReplacement = () => {
+        this.history.reset(input.threadId);
+        this.clearDurablePosition(input.threadId);
+        if (replacingView) {
+          this.pendingBaselineThreads?.delete(input.threadId);
+          replacingView = false;
+        }
+      };
+      const rollbackToFullHistory = () => {
+        if (options.streamMode !== "connect") return;
+        activeCursor = advanceCursor;
+        if (replacingView || this.history.hasView(input.threadId)) {
+          this.trackHistoryDelivery(input.threadId, options.lifecycle);
+          commitReplacement();
+          options.lifecycle?.onFullHistory?.();
+        }
+      };
+      let page: RunHistoryPage | undefined;
       const replayComplete$ = this.observeControlEvent$(
         input.threadId,
-        channel$,
-        REPLAY_COMPLETE_EVENT,
+        session.observe(REPLAY_COMPLETE_EVENT),
         controlCursor,
         sessionCursor,
-        () => replayHold.release(),
+        (payload) => {
+          page = undefined;
+          if (options.paged && credentials.runHistoryVersion === 1) {
+            if (options.streamMode === "connect") {
+              const after = (
+                pageRequest.run_history as { after?: string } | undefined
+              )?.after;
+              page = this.readReplayCheckpoint(input.threadId, payload, after);
+            } else {
+              page = readRunHistoryPage(payload);
+            }
+          }
+          deadline?.stop();
+          if (page) {
+            if (options.streamMode === "connect") {
+              // Clones created before negotiation still share the legacy raw
+              // cursor map. The page about to advance it belongs to this view.
+              if (!this.history.hasView(input.threadId))
+                this.sharedState = this.copyCursorState();
+              this.trackHistoryDelivery(input.threadId, options.lifecycle);
+            }
+            if (
+              options.streamMode === "connect" &&
+              (replacingView || page.resetView)
+            ) {
+              // The gateway has confirmed a replacement. Until now the prior
+              // committed view, model boundary, and older-page retry remained valid.
+              commitReplacement();
+            }
+            activeCursor = advanceArchiveCursor;
+            options.lifecycle?.onRunHistory?.(this.historyObserver);
+            options.lifecycle?.onRunHistory?.(this.history.projection);
+          } else {
+            rollbackToFullHistory();
+          }
+          replayHold.release();
+        },
       ).pipe(
         // Notify before idle completion can unsubscribe other observers.
         tap(() => {
+          if (options.streamMode === "connect" && page) {
+            this.history.accept(input.threadId, page);
+            if (page.hasNewer) throw new ContinueRunHistory();
+          }
           replayFinished = true;
           scheduleIdleWarning();
           options.lifecycle?.onReplayFinished?.();
@@ -1057,26 +1884,35 @@ export class IntelligenceAgent extends AbstractAgent {
       );
       const streamIdle$ = this.observeControlEvent$(
         input.threadId,
-        channel$,
-        STREAM_IDLE_EVENT,
+        session.observe(STREAM_IDLE_EVENT),
         controlCursor,
         sessionCursor,
-        () => replayHold.release(),
+        () => {
+          // Idle can precede the checkpoint. Neither those frames nor the
+          // idle's raw cursor belong to a confirmed page yet.
+          if (!replayFinished && needsPageCheckpoint) return false;
+          if (
+            replayFinished ||
+            (!replacingView && !this.history.hasView(input.threadId))
+          )
+            replayHold.release();
+        },
       ).pipe(share());
       const replayRestart$ = merge(
         this.observeControlEvent$(
           input.threadId,
-          channel$,
-          "phx_error",
+          session.observe("phx_error"),
           controlCursor,
           sessionCursor,
         ),
-        ɵobservePhoenixSocketSignals$(socket$).pipe(
-          filter((signal) => signal.type === "error"),
-        ),
+        session.socketErrors$,
       ).pipe(
         tap(() => {
+          // A normal transport close can emit phx_error without a rejoin.
+          // Keep the active deadline; a previously confirmed page starts one now.
+          if (replayFinished) deadline?.start();
           replayFinished = false;
+          startingAttempt = true;
           warnedAboutIdle = false;
           clearIdleWarning();
           // Phoenix rejoins from the last event passed on (see `params`), and
@@ -1100,27 +1936,34 @@ export class IntelligenceAgent extends AbstractAgent {
                     replayComplete$.pipe(take(1)),
                     streamIdle$.pipe(take(1)),
                   ]),
-                  streamIdle$.pipe(
-                    take(1),
-                    filter((payload) =>
-                      this.canFallbackCompleteConnect(
-                        payload,
-                        reconnectCursor,
-                        latestObservedReplayCursor,
+                  checkpointFailure$ ??
+                    streamIdle$.pipe(
+                      take(1),
+                      filter((payload) =>
+                        this.canFallbackCompleteConnect(
+                          payload,
+                          reconnectCursor,
+                          latestObservedReplayCursor,
+                        ),
                       ),
+                      switchMap(() =>
+                        timer(CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS),
+                      ),
+                      tap(() => {
+                        if (!replayFinished) {
+                          rollbackToFullHistory();
+                          replayHold.release();
+                        }
+                        this.debugLogger?.lifecycle(
+                          "INTELLIGENCE",
+                          "Completing connection on stream_idle fallback without replay_complete.",
+                          {
+                            threadId: input.threadId,
+                            fallbackMs: CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS,
+                          },
+                        );
+                      }),
                     ),
-                    delay(CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS),
-                    tap(() => {
-                      this.debugLogger?.lifecycle(
-                        "INTELLIGENCE",
-                        "Completing connection on stream_idle fallback without replay_complete.",
-                        {
-                          threadId: input.threadId,
-                          fallbackMs: CONNECT_STREAM_IDLE_REPLAY_FALLBACK_MS,
-                        },
-                      );
-                    }),
-                  ),
                 ),
               ),
               take(1),
@@ -1138,10 +1981,8 @@ export class IntelligenceAgent extends AbstractAgent {
         // Install replay/idle observers before joining the channel.
         replayFailed$.pipe(ignoreElements(), takeUntil(terminal$)),
         replayComplete$.pipe(ignoreElements(), takeUntil(terminal$)),
-        this.joinThreadChannel$(channel$),
-        this.observeSocketHealth$(socket$, options.onSocketOpen).pipe(
-          takeUntil(terminal$),
-        ),
+        session.start$.pipe(takeUntil(terminal$)),
+        session.health$.pipe(takeUntil(terminal$)),
         // The reconnect cursor follows the events passed on, not the events
         // received: whatever the hold drops was never passed on, so the next
         // join asks for it again.
@@ -1150,7 +1991,7 @@ export class IntelligenceAgent extends AbstractAgent {
         options.streamMode === "connect"
           ? replayHold
               .through(threadEvents$.pipe(takeUntil(streamIdleCompletion$)))
-              .pipe(this.trackDelivered(input.threadId, sessionCursor))
+              .pipe(track)
           : threadEvents$.pipe(takeUntil(streamIdleCompletion$)),
         streamIdleCompletion$.pipe(
           ignoreElements(),
@@ -1158,6 +1999,7 @@ export class IntelligenceAgent extends AbstractAgent {
         ),
       ).pipe(
         finalize(() => {
+          deadline?.stop();
           clearIdleWarning();
           if (this.activeReplayHold === replayHold) {
             this.activeReplayHold = null;
@@ -1199,6 +2041,7 @@ export class IntelligenceAgent extends AbstractAgent {
   private trackDelivered(
     threadId: string,
     sessionCursor: ThreadSessionCursorState,
+    advance: (event: BaseEvent) => void,
   ): MonoTypeOperatorFunction<BaseEvent> {
     return (events$) =>
       events$.pipe(
@@ -1215,11 +2058,7 @@ export class IntelligenceAgent extends AbstractAgent {
           );
           return false;
         }),
-        tap((payload) => {
-          if (this.updateLastSeenEventId(threadId, payload)) {
-            sessionCursor.latest = this.readEventId(payload);
-          }
-        }),
+        tap(advance),
       );
   }
 
@@ -1230,17 +2069,13 @@ export class IntelligenceAgent extends AbstractAgent {
    * hold drops were never delivered, and the gateway must send them again.
    */
   private observeThreadEvents$(
-    threadId: string,
-    channel$: Observable<ɵPhoenixChannelSession>,
+    events$: Observable<BaseEvent>,
     options: { completeOnRunError: boolean; streamMode: "run" | "connect" },
-    sessionCursor: ThreadSessionCursorState,
+    track: MonoTypeOperatorFunction<BaseEvent>,
   ): Observable<BaseEvent> {
-    return channel$.pipe(
-      switchMapOperator(({ channel }) =>
-        this.observeChannelEvent$<BaseEvent>(channel, CLIENT_AG_UI_EVENT),
-      ),
+    return events$.pipe(
       options.streamMode === "run"
-        ? this.trackDelivered(threadId, sessionCursor)
+        ? track
         : (events$: Observable<BaseEvent>) => events$,
       // Only the run stream goes through AG-UI 1.0 enforcement, which would
       // strip these fields with a warning each. Replays stay as sent.
@@ -1262,23 +2097,19 @@ export class IntelligenceAgent extends AbstractAgent {
   }
 
   /**
-   * A control frame of `eventName`, after `beforeCursor` ran and the frame's
-   * cursor was saved.
+   * Observe a control frame. An unconfirmed idle returns false from beforeCursor
+   * so it cannot advance the durable position before the matching checkpoint.
    */
   private observeControlEvent$(
     threadId: string,
-    channel$: Observable<ɵPhoenixChannelSession>,
-    eventName: string,
+    events$: Observable<unknown>,
     controlCursor: ControlCursorState,
     sessionCursor: ThreadSessionCursorState,
-    beforeCursor?: () => void,
+    beforeCursor?: (payload: unknown) => boolean | void,
   ): Observable<unknown> {
-    return channel$.pipe(
-      switchMapOperator(({ channel }) =>
-        this.observeChannelEvent$<unknown>(channel, eventName),
-      ),
+    return events$.pipe(
       tap((payload) => {
-        beforeCursor?.();
+        if (beforeCursor?.(payload) === false) return;
         const applied = this.updateLastSeenEventIdFromControl(
           threadId,
           payload,
@@ -1327,7 +2158,7 @@ export class IntelligenceAgent extends AbstractAgent {
     return [Notification.createNext(payload)];
   }
 
-  private buildRuntimeUrl(mode: "run" | "connect"): string {
+  private buildRuntimeUrl(mode: "run" | "connect" | "stop"): string {
     const path = `${this.config.runtimeUrl}/agent/${encodeURIComponent(this.config.agentId)}/${mode}`;
     const origin =
       typeof window !== "undefined" && window.location
@@ -1341,19 +2172,94 @@ export class IntelligenceAgent extends AbstractAgent {
     input: RunAgentInput,
     streamMode: "run" | "connect",
     replayCursor?: string | null,
+    runHistoryVersion?: 1,
+    followsActiveRun = false,
   ): Record<string, unknown> {
-    return streamMode === "run"
-      ? {
-          stream_mode: "run",
-          run_id: input.runId,
-        }
-      : {
-          stream_mode: "connect",
-          last_seen_event_id:
-            replayCursor === undefined
-              ? this.getReconnectCursor(input)
-              : replayCursor,
-        };
+    if (streamMode === "run")
+      return { stream_mode: "run", run_id: input.runId };
+    const cursor =
+      replayCursor === undefined
+        ? this.getReconnectCursor(input)
+        : replayCursor;
+    const params = {
+      stream_mode: "connect",
+      last_seen_event_id:
+        !followsActiveRun && this.history.hasView(input.threadId)
+          ? null
+          : cursor,
+    };
+    if (runHistoryVersion !== 1) return params;
+    const history =
+      !followsActiveRun && this.pendingBaselineThreads?.has(input.threadId)
+        ? { version: 1 }
+        : this.history.request();
+    const position = this.sharedState.lastSeenEventSeqs?.get(input.threadId);
+    // A brand-new thread can start streaming its first run before a history
+    // page has ever been negotiated. Its first reconnect still needs raw frames.
+    if (
+      followsActiveRun &&
+      !this.history.getSnapshot().negotiated &&
+      cursor &&
+      position
+    ) {
+      return {
+        ...params,
+        run_history: {
+          ...history,
+          watermark: {
+            runId: position.runId,
+            eventId: cursor,
+            seq: position.seq,
+          },
+        },
+      };
+    }
+    return { ...params, run_history: history };
+  }
+
+  /** A malformed negotiated checkpoint cannot confirm a new model boundary or safely advance a cursor. */
+  private readReplayCheckpoint(
+    threadId: string,
+    payload: unknown,
+    after?: string,
+  ): RunHistoryPage | undefined {
+    try {
+      const page = readRunHistoryPage(payload);
+      if (
+        page?.hasNewer &&
+        (!page.newerCursor || page.newerCursor === after || page.watermark)
+      ) {
+        throw new Error("Run history did not advance to a completed turn");
+      }
+      return page;
+    } catch (error) {
+      this.requireFreshBaseline(threadId);
+      throw error;
+    }
+  }
+
+  /** Keep the visible page, retry cursor, and model guard until a valid replacement arrives. */
+  private requireFreshBaseline(threadId: string): void {
+    (this.pendingBaselineThreads ??= new Set()).add(threadId);
+  }
+
+  /** A full-only peer cannot rebuild a partial model input from a browser marker. */
+  private requireFullReplayIfTruncated(threadId: string): void {
+    if (
+      this.history.hasTruncatedInput(threadId) ||
+      this.history.hasPendingCatchup(threadId)
+    )
+      this.requireFreshBaseline(threadId);
+  }
+
+  /** A connect using run history must also work against an older peer that replays by event ID. */
+  private connectReplayCursor(input: RunAgentInput): string | null {
+    if (
+      this.pendingBaselineThreads?.has(input.threadId) ||
+      this.history.hasView(input.threadId)
+    )
+      return null;
+    return this.getReconnectCursor(input);
   }
 
   private getLastSeenEventId(threadId: string): string | null {
@@ -1373,6 +2279,14 @@ export class IntelligenceAgent extends AbstractAgent {
    * churn so the gateway can resume.
    */
   public clearReconnectCursor(threadId: string): void {
+    this.clearDurablePosition(threadId);
+    if (this.threadId !== threadId) return;
+    this.requireFullReplayIfTruncated(threadId);
+    if (!this.pendingBaselineThreads?.has(threadId))
+      this.history.reset(threadId);
+  }
+
+  private clearDurablePosition(threadId: string): void {
     this.sharedState.lastSeenEventIds.delete(threadId);
     this.sharedState.lastSeenEventSeqs?.delete(threadId);
   }
@@ -1449,7 +2363,8 @@ export class IntelligenceAgent extends AbstractAgent {
    */
   private resetLastSeenEventId(threadId: string, eventId: string | null): void {
     if (eventId === null) {
-      this.clearReconnectCursor(threadId);
+      this.sharedState.lastSeenEventIds.delete(threadId);
+      this.sharedState.lastSeenEventSeqs?.delete(threadId);
       return;
     }
     this.advanceLastSeenEventId(threadId, eventId);

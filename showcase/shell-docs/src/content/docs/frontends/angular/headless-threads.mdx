@@ -67,3 +67,22 @@ promises. Deletion is permanent; ask the user before calling `deleteThread`.
 
 - [injectThreads API](/reference/angular/functions/injectThreads)
 - [Threads Drawer](/angular/prebuilt-components/copilot-threads-drawer)
+
+
+## Page through a selected thread
+
+The built-in Angular chat opens its full connected history. A custom transcript
+can use `getIntelligenceRunHistory` from `@copilotkit/core` with the agent from
+`injectAgentStore()`. Wait for `CopilotKit.runtimeConnectionStatus()` to become
+`"connected"`, select the agent's `threadId`, subscribe to the history
+controller, and call `core.connectAgent({ agent, intelligenceRunHistory: "paged" })`.
+
+Bridge `history.getSnapshot()` to an Angular signal in the subscription. Use a
+`computed` to combine `page().olderMessages` and the agent store's `messages()`
+with `mergeIntelligenceRunHistoryMessages`. Read `hasOlder`, `loadingOlder` and
+`olderError` to update the control. Catch the promise rejection from
+`history.loadOlder()` and let the reader call it again. Register the
+unsubscribe function with the effect's cleanup, and detach the agent when
+the view closes.
+
+[Open the tested Angular component](https://github.com/CopilotKit/CopilotKit/blob/main/packages/angular/browser/run-history.fixture.ts).

@@ -158,7 +158,7 @@ describe("useCopilotChatInternal – connectAgent guard", () => {
     expect(mockConnectAgent).not.toHaveBeenCalled();
   });
 
-  it("calls connectAgent once when status transitions to Connected", async () => {
+  it("opens the full history once when status transitions to Connected", async () => {
     mockRuntimeConnectionStatus =
       CopilotKitCoreRuntimeConnectionStatus.Disconnected;
     applyMocks();
@@ -179,6 +179,7 @@ describe("useCopilotChatInternal – connectAgent guard", () => {
     // Wait for the async connectAgent call
     await vi.waitFor(() => {
       expect(mockConnectAgent).toHaveBeenCalledTimes(1);
+      expect(mockConnectAgent).toHaveBeenCalledWith({ agent: mockAgent });
     });
   });
 

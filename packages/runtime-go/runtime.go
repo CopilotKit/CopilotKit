@@ -45,6 +45,8 @@ type MemoryGrant struct {
 
 // Config contains host-controlled credentials, transports, agents and policies.
 type Config struct {
+	// ThreadTransport selects "http" for gateway-free replay and durable runs. The default is Phoenix.
+	ThreadTransport                                string
 	Intelligence                                   *intelligence.Client
 	APIKey, APIURL, RunnerURL, ClientURL, BasePath string
 	IdentifyUser                                   func(*http.Request) (User, error)
@@ -85,6 +87,9 @@ type Runtime struct {
 
 // New validates configuration before accepting requests.
 func New(c Config) (*Runtime, error) {
+	if c.ThreadTransport != "" && c.ThreadTransport != "http" && c.ThreadTransport != "phoenix" {
+		return nil, errors.New("invalid ThreadTransport")
+	}
 	if c.Intelligence != nil {
 		sdkConfig := c.Intelligence.Configuration()
 		if c.APIURL != "" {
@@ -263,6 +268,10 @@ func (r *Runtime) platform(ctx context.Context, method, path string, body any, h
 	return result, e
 }
 func statusOf(e error) int {
+	var direct *directError
+	if errors.As(e, &direct) {
+		return direct.status
+	}
 	var sdkError *intelligence.Error
 	if errors.As(e, &sdkError) {
 		return sdkError.Status
@@ -275,7 +284,9 @@ func statusOf(e error) int {
 }
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-cache")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
 	w.WriteHeader(status)
 	if v != nil {
 		json.NewEncoder(w).Encode(v)
@@ -401,6 +412,20 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			bad(w, 400, "Invalid JSON input")
 			return
 		}
+		if r.config.ThreadTransport == "http" {
+			w.Header().Set("Cache-Control", "private, no-store")
+		}
+		if r.config.ThreadTransport == "http" && (parts[2] == "run" || parts[2] == "connect") {
+			if body["threadTransport"] != "http" {
+				bad(w, 426, "This runtime requires HTTP thread transport")
+				return
+			}
+			delete(body, "threadTransport")
+			if parts[2] == "connect" {
+				r.directConnect(w, req, user, parts[1], body)
+				return
+			}
+		}
 		switch parts[2] {
 		case "run":
 			r.capture("oss.runtime.copilot_request_created", map[string]any{"requestType": "run", "cloud.guardrails.enabled": false, "cloud.api_key_provided": false})
@@ -413,6 +438,10 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		case "stop":
 			if len(parts) != 4 {
 				break
+			}
+			if r.config.ThreadTransport == "http" {
+				r.directStop(w, req, user, parts[1], parts[3], body)
+				return
 			}
 			runID := ""
 			if value, present := body["runId"]; present {
@@ -480,6 +509,9 @@ func (r *Runtime) info(w http.ResponseWriter, req *http.Request) {
 		agents[id] = map[string]any{"name": id, "description": description, "className": "Agent"}
 	}
 	info := map[string]any{"version": "0.1.0", "mode": "intelligence", "agents": agents, "intelligence": map[string]any{"wsUrl": r.config.ClientURL}, "runtimeEntitlements": ent, "threadEndpoints": map[string]any{"list": true, "inspect": true, "mutations": true, "realtimeMetadata": true}, "a2uiEnabled": r.config.A2UI != nil && (r.config.A2UI.Enabled == nil || *r.config.A2UI.Enabled), "audioFileTranscriptionEnabled": false, "openGenerativeUIEnabled": false, "telemetryDisabled": r.config.TelemetryDisabled}
+	if r.config.ThreadTransport == "http" {
+		info["intelligence"] = map[string]any{"threadTransport": "http"}
+	}
 	info["telemetryDisabled"] = r.telemetry.disabled
 	info["inspectorMetadata"] = true
 	info["licenseStatus"] = licenseStatus
@@ -525,7 +557,7 @@ func (r *Runtime) connect(w http.ResponseWriter, req *http.Request, u User, id s
 		return
 	}
 	m := object(v)
-	response := map[string]any{"threadId": m["threadId"], "joinToken": m["joinToken"], "realtime": r.realtime(str(m["threadId"]))}
+	response := map[string]any{"threadId": m["threadId"], "joinToken": m["joinToken"], "runHistoryVersion": 1, "realtime": r.realtime(str(m["threadId"]))}
 	if runID, ok := m["runId"]; ok {
 		response["runId"] = runID
 	}

@@ -1,7 +1,7 @@
 # CopilotKit Intelligence Runtime for ASP.NET Core
 
 Host the CopilotKit browser API in an ASP.NET Core application with .NET 8.
-The library implements the Intelligence Runner and sends agent events to the Intelligence gateway for persistence and replay.
+The default transport sends agent events to the Intelligence gateway. An HTTP transport supports deployments that run the Intelligence App API without a gateway.
 Agents can run in your .NET process or at a remote AG-UI endpoint.
 
 For scripts and workers, use the separate [Intelligence SDK](sdk/README.md).
@@ -112,6 +112,18 @@ The runtime keeps the API key on the server.
 The sample renews pooled connections because the singleton agent retains its HTTP client.
 For cross-origin requests, set `AllowedOrigins` to the exact browser origins.
 An empty set adds no CORS response headers and applies no origin restriction.
+
+## Run Thread chat over HTTP
+
+For a gateway-free installation, use an Intelligence App API that supports v2 run writes, replay pages, and stop requests. Enable v2 run writes and configure its receipt keyring. The runtime uses your project API key and the application user returned by `IdentifyUser`.
+
+In the host example above, replace the `RunnerUrl` and `ClientUrl` assignments with this option:
+
+```csharp
+ThreadTransport = "http",
+```
+
+Keep `ApiUrl`, `ApiKey`, and the registered agents. Point an HTTP-capable CopilotKit client at the same `/copilotkit` URL. It discovers the mode through `GET /copilotkit/info`. Agent execution stays in the runtime. The App API stores events, serves replay pages, and coordinates stop requests across runtime replicas. Enable the archive and its projection worker for paginated run history.
 
 ## Show Inspector metadata
 
