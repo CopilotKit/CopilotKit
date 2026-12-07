@@ -78,6 +78,7 @@ export interface DecompileLayers {
  * Runs one decompile ("toSource") or compile back, and calls `onDone` at
  * the end. Returns a function that stops it and clears every style it set.
  */
+// react-doctor-disable-next-line react-doctor/only-export-components -- the transition runner sits next to the filter whose attributes it animates
 export function runDecompile(
   { view, viewFilter, plate, plateFilter }: DecompileLayers,
   toSource: boolean,

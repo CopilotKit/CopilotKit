@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -84,10 +85,13 @@ export function ModelProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const value = useMemo(
+    () => ({ model, setModel, path, setPath, remember }),
+    [model, setModel, path, setPath, remember],
+  );
+
   return (
-    <ModelContext.Provider value={{ model, setModel, path, setPath, remember }}>
-      {children}
-    </ModelContext.Provider>
+    <ModelContext.Provider value={value}>{children}</ModelContext.Provider>
   );
 }
 

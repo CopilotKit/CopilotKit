@@ -207,6 +207,7 @@ function DeskProviders({
 }
 
 /** Threads on the left, the chat in the middle, the report on the right. */
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- the page shell wires the three panes; splitting it would only move the props around
 function Shell({
   model,
   onModelChange,
