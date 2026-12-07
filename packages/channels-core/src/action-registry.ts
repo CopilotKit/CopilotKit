@@ -833,21 +833,24 @@ export class ActionRegistry {
       { path: [], conversationKey: "" },
       lifetimeMs,
     );
-    for (const id of ids) {
-      const hot = this.hot.get(id);
-      if (hot) this.hot.set(id, { ...hot, choiceGate: gate });
-      const snap = await this.store.get(id);
-      if (!snap) continue;
-      const gated: ActionSnapshot = {
-        ...snap,
-        ...(opts.ownerActorId !== undefined
-          ? { ownerActorId: opts.ownerActorId }
-          : {}),
-        choiceGateId: gate.id,
-        choiceGateDeadline: gate.deadline,
-      };
-      await this.store.put(id, gated, this.renewalTtl(gated));
-    }
+    // Each control's record is independent, so they are gated in parallel.
+    await Promise.all(
+      Array.from(ids, async (id) => {
+        const hot = this.hot.get(id);
+        if (hot) this.hot.set(id, { ...hot, choiceGate: gate });
+        const snap = await this.store.get(id);
+        if (!snap) return;
+        const gated: ActionSnapshot = {
+          ...snap,
+          ...(opts.ownerActorId !== undefined
+            ? { ownerActorId: opts.ownerActorId }
+            : {}),
+          choiceGateId: gate.id,
+          choiceGateDeadline: gate.deadline,
+        };
+        await this.store.put(id, gated, this.renewalTtl(gated));
+      }),
+    );
     return gate;
   }
 
