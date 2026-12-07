@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 // `zod/v4`: shell-docs' own zod 4 serves it, and so does the repo root's zod
-// 3.25, which is what the unit tests in showcase/scripts resolve.
+// 4, which is what the unit tests in showcase/scripts resolve.
 import { z } from "zod/v4";
 import { createRateLimit } from "../rate-limit";
 import {
