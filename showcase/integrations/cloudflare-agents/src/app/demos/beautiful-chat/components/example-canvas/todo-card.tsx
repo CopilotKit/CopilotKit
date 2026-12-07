@@ -182,6 +182,9 @@ export function TodoCard({
             <button
               type="button"
               onClick={() => startEdit("description")}
+              aria-label={
+                truncatedDescription ? undefined : "Add a todo description"
+              }
               className={cn(
                 "block w-full text-left mt-1.5 text-sm leading-relaxed cursor-text",
                 isCompleted
@@ -189,7 +192,9 @@ export function TodoCard({
                   : "text-[var(--muted-foreground)]",
               )}
             >
-              {truncatedDescription}
+              {truncatedDescription || (
+                <span className="italic">Add a description</span>
+              )}
             </button>
           )}
         </div>
