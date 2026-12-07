@@ -4,8 +4,6 @@
     "copilotkit(no-swallowed-error)": {
       "packages/angular/src/generative-ui/lib/standard/media/icon.ts": 1,
       "packages/angular/src/generative-ui/lib/standard/text/math.ts": 1,
-      "packages/channels-core/src/create-channel.ts": 1,
-      "packages/channels-core/src/thread.ts": 1,
       "packages/channels-intelligence/src/delivery-transport.ts": 4,
       "packages/channels-intelligence/src/realtime-gateway.ts": 1,
       "packages/channels-slack/src/chunked-message-stream.ts": 1,
