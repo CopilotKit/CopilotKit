@@ -14,6 +14,7 @@ export * from "./transcription-service/transcription-service";
 // Export CopilotKit Intelligence client and types
 export {
   CopilotKitIntelligence,
+  isCopilotKitIntelligenceApiKey,
   PlatformRequestError,
   LearnedSkillsError,
   type LearnedSkillsErrorCode,

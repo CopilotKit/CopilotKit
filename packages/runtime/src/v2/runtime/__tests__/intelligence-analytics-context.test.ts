@@ -163,7 +163,7 @@ afterEach(() => {
 
 function createClient() {
   return new CopilotKitIntelligence({
-    apiKey: "test-key",
+    apiKey: "cpk-1_testkey_fixture",
     apiUrl: fake.url,
     wsUrl: "ws://127.0.0.1:9",
   });

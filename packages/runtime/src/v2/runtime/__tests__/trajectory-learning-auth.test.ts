@@ -24,7 +24,7 @@ function setup(mode: Mode) {
     agents: {},
     identifyUser,
     intelligence: new CopilotKitIntelligence({
-      apiKey: "server-project-key",
+      apiKey: "cpk-1_serverprojectkey_fixture",
       apiUrl: "https://intelligence.example",
       wsUrl: "wss://gateway.example",
       getTrajectoryLearningContainerIds: selector,
@@ -89,7 +89,7 @@ test.each(["single-route", "multi-route"] as const)(
         "https://intelligence.example/api/trajectories/join",
         expect.objectContaining({
           headers: {
-            Authorization: "Bearer server-project-key",
+            Authorization: "Bearer cpk-1_serverprojectkey_fixture",
             "Content-Type": "application/json",
           },
           body: JSON.stringify({

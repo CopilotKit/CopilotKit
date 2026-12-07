@@ -844,6 +844,38 @@ function requireThreadReadUserId(method: string, userId: unknown): void {
   }
 }
 
+/**
+ * Matches the keys Intelligence issues: `cpk-{projectId}_{shortToken}_{longToken}`,
+ * where both tokens are base58 (zero-padded). The project-less `cpk_…` form
+ * is what a local Intelligence seeds for development. The token lengths are
+ * not pinned: the issuer takes them as parameters.
+ */
+const INTELLIGENCE_API_KEY_PATTERN =
+  /^cpk(?:-[1-9]\d*)?_[A-Za-z0-9]+_[A-Za-z0-9]+$/;
+
+/**
+ * Whether `value` has the shape of a CopilotKit Intelligence project API key
+ * (`cpk-{projectId}_…_…`). Use it to decide whether to enable Intelligence
+ * from an environment variable, so that a placeholder such as `ck_dummy_…`
+ * leaves Intelligence off instead of sending a key the platform will refuse.
+ * It checks the shape only; Intelligence still decides whether the key is valid.
+ *
+ * ```ts
+ * const apiKey = process.env.CPK_INTELLIGENCE_API_KEY;
+ * const runtime = new CopilotRuntime({
+ *   agents,
+ *   ...(isCopilotKitIntelligenceApiKey(apiKey)
+ *     ? { intelligence: new CopilotKitIntelligence({ apiKey }) }
+ *     : { runner: new InMemoryAgentRunner() }),
+ * });
+ * ```
+ */
+export function isCopilotKitIntelligenceApiKey(
+  value: unknown,
+): value is string {
+  return typeof value === "string" && INTELLIGENCE_API_KEY_PATTERN.test(value);
+}
+
 export class CopilotKitIntelligence {
   /** Experimental server-side APIs; their contracts may change before release. */
   readonly experimental: { readonly learning: ExperimentalLearningManagement } =
@@ -2722,7 +2754,21 @@ function configuredUrl(url: string | undefined): string | undefined {
  */
 function assertConfiguredApiKey(apiKey: string): void {
   if (typeof apiKey === "string" && apiKey.trim() !== "") {
-    return;
+    if (isCopilotKitIntelligenceApiKey(apiKey)) {
+      return;
+    }
+    // A placeholder that is not blank (`ck_dummy_…`, `changeme`) used to pass
+    // here and point the runtime at the managed gateway, which refused it on
+    // every connection attempt, forever. Fail at startup instead, the same way
+    // a blank key does, and echo none of the value.
+    throw new Error(
+      "CPK_INTELLIGENCE_API_KEY does not look like a CopilotKit Intelligence " +
+        'key (expected "cpk-{projectId}_<token>_<token>"), so ' +
+        "CopilotKitIntelligence will not start. The CopilotKitIntelligence `apiKey` must be the project API " +
+        "key Intelligence issued, not a placeholder. Run `copilotkit project " +
+        "select` to provision one, or leave CPK_INTELLIGENCE_API_KEY unset to " +
+        "run without Intelligence. (The key value is omitted here.)",
+    );
   }
   // The whole key is a `cpk-…` secret, so name the variable that carries it
   // and echo none of the value — the same rule `parseProjectIdFromApiKey`

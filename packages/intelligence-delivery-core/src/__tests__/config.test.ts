@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { resolveRegistryConfig } from "../index.js";
 
 const environment = {
-  CPK_INTELLIGENCE_API_KEY: "environment-key",
+  CPK_INTELLIGENCE_API_KEY: "cpk-1_environmentkey_fixture",
   INTELLIGENCE_API_URL: "https://selfhosted.example.com",
   CPK_INTELLIGENCE_LEARNING_CONTAINER_ID: "environment-container",
   CPK_INTELLIGENCE_SKILLS_REVISION: "environment-revision",
@@ -12,7 +12,7 @@ describe("registry configuration", () => {
   it("uses explicit values before environment and defaults to five seconds", () => {
     const result = resolveRegistryConfig(
       {
-        apiKey: "explicit-key",
+        apiKey: "cpk-1_explicitkey_fixture",
         apiUrl: "https://explicit.example.com",
         containerId: "explicit-container",
         revision: "opaque-revision",
@@ -20,7 +20,7 @@ describe("registry configuration", () => {
       environment,
     );
     expect(result.client.ɵgetApiUrl()).toBe("https://explicit.example.com");
-    expect(result.client.ɵgetApiKey()).toBe("explicit-key");
+    expect(result.client.ɵgetApiKey()).toBe("cpk-1_explicitkey_fixture");
     expect(result).toMatchObject({
       containerId: "explicit-container",
       revision: "opaque-revision",
@@ -41,7 +41,9 @@ describe("registry configuration", () => {
     });
   });
   it("does not inspect connection configuration when a client is injected", () => {
-    const client = new CopilotKitIntelligence({ apiKey: "injected-key" });
+    const client = new CopilotKitIntelligence({
+      apiKey: "cpk-1_injectedkey_fixture",
+    });
     const env = new Proxy(environment, {
       get(target, key) {
         if (
@@ -83,7 +85,7 @@ describe("registry configuration", () => {
   });
   it("uses managed defaults and latest when optional environment values are absent", () => {
     const result = resolveRegistryConfig(
-      { apiKey: "key", containerId: "container" },
+      { apiKey: "cpk-1_key_fixture", containerId: "container" },
       {},
     );
     expect(result.client.ɵgetApiUrl()).toBe(
@@ -103,7 +105,7 @@ describe("registry configuration", () => {
   ])("returns a typed invalid configuration error", (override) => {
     expect(() =>
       resolveRegistryConfig(
-        { apiKey: "key", containerId: "container", ...override },
+        { apiKey: "cpk-1_key_fixture", containerId: "container", ...override },
         {},
       ),
     ).toThrowError(

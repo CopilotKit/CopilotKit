@@ -75,7 +75,7 @@ class DeferredRenewalIntelligence extends CopilotKitIntelligence {
 
   constructor() {
     super({
-      apiKey: "test-api-key",
+      apiKey: "cpk-1_testapikey_fixture",
       apiUrl: "https://intelligence.example",
       wsUrl: "wss://intelligence.example",
     });
@@ -173,7 +173,7 @@ class ScriptedRenewalIntelligence extends CopilotKitIntelligence {
 
   constructor(private readonly acquiredTtlSeconds?: number) {
     super({
-      apiKey: "test-api-key",
+      apiKey: "cpk-1_testapikey_fixture",
       apiUrl: "https://intelligence.example",
       wsUrl: "wss://intelligence.example",
     });

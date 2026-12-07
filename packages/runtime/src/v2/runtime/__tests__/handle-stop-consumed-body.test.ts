@@ -8,7 +8,7 @@ test("stop retains its run ID when the identity callback consumes the body", asy
   const intelligence = new CopilotKitIntelligence({
     apiUrl: "http://localhost:9999",
     wsUrl: "ws://localhost:9999",
-    apiKey: "fixture-key",
+    apiKey: "cpk-1_fixturekey_fixture",
   });
   const identifyUser = vi.fn(async (request: Request) => {
     await request.json();
