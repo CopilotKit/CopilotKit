@@ -21,7 +21,7 @@ const runtime = new CopilotRuntime({
   agents: { my_a2ui_agent: agent },
   a2ui: {},
   // --- copilotkit:intelligence (remove this block to opt out) ---
-  ...(process.env.CPK_INTELLIGENCE_API_KEY
+  ...(process.env.CPK_INTELLIGENCE_API_KEY?.startsWith("cpk")
     ? {
         intelligence: new CopilotKitIntelligence({
           apiKey: process.env.CPK_INTELLIGENCE_API_KEY,

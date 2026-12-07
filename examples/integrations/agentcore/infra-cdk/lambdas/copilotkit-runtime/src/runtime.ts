@@ -115,7 +115,7 @@ export function buildApp(
   if (!defaultAgent)
     throw new Error("At least one CopilotKit agent URL must be configured");
 
-  const runtime = process.env.CPK_INTELLIGENCE_API_KEY
+  const runtime = process.env.CPK_INTELLIGENCE_API_KEY?.startsWith("cpk")
     ? new CopilotRuntime({
         agents: { ...agents, default: defaultAgent },
         intelligence: new CopilotKitIntelligence({

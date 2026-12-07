@@ -21,7 +21,7 @@ const runtime = new CopilotRuntime({
   // it in the tool result and paints the surface. The agent owns its tools,
   // so the runtime does not inject its own render_a2ui tool.
   a2ui: { injectA2UITool: false },
-  ...(env.CPK_INTELLIGENCE_API_KEY
+  ...(env.CPK_INTELLIGENCE_API_KEY?.startsWith("cpk")
     ? {
         // Threads (AG-UI Streams) and Product Analytics.
         intelligence: new CopilotKitIntelligence({

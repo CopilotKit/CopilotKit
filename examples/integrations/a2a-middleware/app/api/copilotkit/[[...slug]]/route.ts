@@ -12,7 +12,7 @@ const runtime = new CopilotRuntime({
     a2a_chat: createDefaultAgent(),
   },
   // --- copilotkit:intelligence (remove this block to opt out) ---
-  ...(process.env.CPK_INTELLIGENCE_API_KEY
+  ...(process.env.CPK_INTELLIGENCE_API_KEY?.startsWith("cpk")
     ? {
         intelligence: new CopilotKitIntelligence({
           apiKey: process.env.CPK_INTELLIGENCE_API_KEY,
