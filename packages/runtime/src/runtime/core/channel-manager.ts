@@ -380,6 +380,16 @@ interface ChannelEntry {
 }
 
 /**
+ * Runtime installs this pure-ESM package as a direct dependency, but the
+ * specifier must stay non-literal so it never becomes a static dependency of
+ * the runtime's CJS build, and edge bundlers do not pull the channels code
+ * (which uses Node built-ins) into a Worker that never starts a Channel. The
+ * packed-consumer contract is enforced by
+ * `scripts/release/verify-runtime-package.ts`.
+ */
+const CHANNELS_INTELLIGENCE_SPECIFIER = "@copilotkit/channels-intelligence";
+
+/**
  * Structural view of the `@copilotkit/channels-intelligence` module surface the
  * default engine consumes. Declared locally (not imported) for the same
  * CJS/ESM-boundary reason the {@link ChannelsHandle} view is.
@@ -447,9 +457,9 @@ export interface ChannelsIntelligenceModule {
  * Default engine: wrap the channels-intelligence Realtime Gateway launcher.
  *
  * The module is reached through an injectable importer that defaults to a
- * dynamic `import()` of a literal specifier, so the pure-ESM
+ * dynamic `import()` of a non-literal specifier, so the pure-ESM
  * `@copilotkit/channels-intelligence` never becomes a static dependency of this
- * CJS package and edge-runtime bundlers can resolve it. The `import`
+ * CJS package (mirrors the runtime's other channels seams). The `import`
  * seam is a parameter purely so this function's config→opts mapping and its
  * module-not-found / generic-error branches are unit-testable WITHOUT the real
  * package installed; production always uses the default importer.
@@ -469,7 +479,9 @@ export async function defaultActivateChannel(
   config: ChannelActivationConfig,
   channel: Channel,
   importChannelsIntelligence: () => Promise<ChannelsIntelligenceModule> = () =>
-    import("@copilotkit/channels-intelligence"),
+    import(
+      CHANNELS_INTELLIGENCE_SPECIFIER
+    ) as Promise<ChannelsIntelligenceModule>,
   log?: (msg: string, meta?: unknown) => void,
   services?: {
     runner: AgentRunner;

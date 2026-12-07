@@ -1070,7 +1070,7 @@
       "packages/runtime/src/agent/converters/tanstack.ts": 24,
       "packages/runtime/src/agent/index.ts": 3,
       "packages/runtime/src/agent/state-delta.ts": 9,
-      "packages/runtime/src/runtime/core/channel-manager.ts": 3,
+      "packages/runtime/src/runtime/core/channel-manager.ts": 4,
       "packages/runtime/src/runtime/core/runtime.ts": 6,
       "packages/runtime/src/runtime/core/thread-run.ts": 2,
       "packages/runtime/src/runtime/core/web-crypto.ts": 1,
