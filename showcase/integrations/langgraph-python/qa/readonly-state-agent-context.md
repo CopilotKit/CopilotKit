@@ -1,4 +1,4 @@
-# QA: Read-Only Agent Context — LangGraph (Python)
+# QA: Read-Only Agent Context — LangChain (Python)
 
 ## Prerequisites
 

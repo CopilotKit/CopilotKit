@@ -33,7 +33,7 @@ Call `useAgentContext({ description, value })` once per value you want to send. 
 
 - Refreshed whenever `value` changes.
 - Removed when the component unmounts.
-- Sent to the agent with every run. The Built-in Agent adds each entry to the system prompt. Python LangGraph agents need `CopilotKitMiddleware` to add the entries, and ADK agents need an instruction provider. Microsoft Agent Framework, CrewAI Flows, and Pydantic AI agents drop the entries silently unless you wire them. The setup above shows the code for your framework.
+- Sent to the agent with every run. The Built-in Agent adds each entry to the system prompt. Python LangChain agents need `CopilotKitMiddleware` to add the entries, and ADK agents need an instruction provider. Microsoft Agent Framework, CrewAI Flows, and Pydantic AI agents drop the entries silently unless you wire them. The setup above shows the code for your framework.
 
 ```tsx title="src/ProfileScreen.tsx"
 import { Text, View } from "react-native";

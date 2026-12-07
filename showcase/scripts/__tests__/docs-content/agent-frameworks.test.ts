@@ -27,9 +27,9 @@ import { AGENT_FRAMEWORKS } from "../../../shell-docs/src/proto/data";
 
 describe("the agent frameworks a reader can bring", () => {
   test("a family whose default variant is hidden still shows, once", () => {
-    const langgraph = AGENT_FRAMEWORKS.filter((f) => f.name === "LangGraph");
-    expect(langgraph).toEqual([
-      { id: "langgraph-typescript", name: "LangGraph" },
+    const langchain = AGENT_FRAMEWORKS.filter((f) => f.name === "LangChain");
+    expect(langchain).toEqual([
+      { id: "langgraph-typescript", name: "LangChain" },
     ]);
   });
 

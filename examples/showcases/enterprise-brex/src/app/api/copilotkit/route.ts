@@ -5,6 +5,7 @@ import {
 } from "@copilotkit/runtime";
 import OpenAI from "openai";
 import type { NextRequest } from "next/server";
+import type { Action } from "@copilotkit/shared";
 import { PERMISSIONS } from "../v1/permissions";
 import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
 import { Document } from "@langchain/core/documents";
@@ -16,10 +17,7 @@ import {
   RunnableSequence,
 } from "@langchain/core/runnables";
 import { AIMessageChunk } from "@langchain/core/messages";
-import {
-  SERVICE_NOW_BASE_URL,
-  serviceNowApiHeaders,
-} from "@/app/api/servicenow/[...path]/route";
+import { SERVICE_NOW_BASE_URL, serviceNowApiHeaders } from "@/lib/servicenow";
 import { DocxLoader } from "@langchain/community/document_loaders/fs/docx";
 import * as path from "path";
 
@@ -59,7 +57,7 @@ const getKBArticlesByQuery = async (
 };
 
 const runtime = new CopilotRuntime({
-  actions: ({ properties }) => {
+  actions: ({ properties }): Action<any>[] => {
     if (!PERMISSIONS.READ_MSA.includes(properties.userRole)) {
       return [];
     }
@@ -88,7 +86,7 @@ const runtime = new CopilotRuntime({
             description: "The query/user issue for query result.",
           },
         ],
-        handler: async ({ query }: { query: string }) => {
+        handler: async ({ query }: Record<string, any>) => {
           const articles = await getKBArticlesByQuery(query);
           // TODO: a better answer here maybe?
           if (!articles) return "Could not fetch articles to base answer upon";
@@ -110,7 +108,7 @@ const runtime = new CopilotRuntime({
         parameters: [
           { name: "query", type: "string", description: "The question" },
         ],
-        handler: async ({ query }: { query: string }) => {
+        handler: async ({ query }: Record<string, any>) => {
           // Pass the File to the DocxLoader
           const loader = new DocxLoader(
             path.resolve(process.cwd(), "./assets/all_about_tensai.docx"),
@@ -134,7 +132,7 @@ export const POST = async (req: NextRequest) => {
   return handleRequest(req);
 };
 
-export async function performRagByDocuments(
+async function performRagByDocuments(
   userQuery: string,
   docs: Document[],
 ): Promise<AIMessageChunk> {

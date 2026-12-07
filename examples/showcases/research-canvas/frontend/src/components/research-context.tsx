@@ -1,12 +1,7 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useState,
-  ReactNode,
-  useEffect,
-} from "react";
+import type { ReactNode } from "react";
+import { createContext, useContext, useState, useEffect } from "react";
 import type { ResearchState } from "@/lib/types";
 import { useCoAgent } from "@copilotkit/react-core";
 import useLocalStorage from "@/lib/hooks/useLocalStorage";
@@ -35,8 +30,8 @@ export function ResearchProvider({ children }: { children: ReactNode }) {
     name: "agent",
     initialState: {},
   });
-  // @ts-expect-error -- force null
   const [localStorageState, setLocalStorageState] =
+    // @ts-expect-error -- force null
     useLocalStorage<ResearchState>("research", null);
 
   useEffect(() => {
