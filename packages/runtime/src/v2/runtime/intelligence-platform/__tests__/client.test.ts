@@ -1,5 +1,6 @@
 import { describe, it, expect, test, vi, beforeEach } from "vitest";
-import { logger } from "@copilotkit/shared";
+import { logger, RUNTIME_MODE_SSE } from "@copilotkit/shared";
+import { CopilotRuntime } from "../../core/runtime";
 import {
   CopilotKitIntelligence,
   PlatformRequestError,
@@ -566,17 +567,45 @@ describe("CopilotKitIntelligence", () => {
       ["a key with no tokens", "cpk-1_key"],
       ["another vendor's key", "sk-live_abc_def"],
       ["a key with a project id of 0", "cpk-0_abcdefgh_ijklmnop"],
-    ])("rejects %s at construction, without echoing it", (_label, apiKey) => {
-      let message = "";
-      try {
-        new CopilotKitIntelligence({ apiKey });
-      } catch (error) {
-        message = (error as Error).message;
-      }
-      expect(message).toMatch(
-        /CPK_INTELLIGENCE_API_KEY does not look like a CopilotKit Intelligence key/,
-      );
-      expect(message).not.toContain(apiKey);
+      ["a local dev placeholder", "local-test"],
+    ])(
+      "disables Intelligence for %s with one warning, without throwing or echoing it",
+      (_label, apiKey) => {
+        const warn = consoleWarnSpy;
+        warn.mockClear();
+        fetchMock.mockClear();
+        try {
+          const client = new CopilotKitIntelligence({ apiKey });
+          expect(client.ɵisDisabled()).toBe(true);
+          expect(warn).toHaveBeenCalledTimes(1);
+          const message = String(warn.mock.calls[0]?.[0]);
+          expect(message).toMatch(
+            /CPK_INTELLIGENCE_API_KEY does not look like a CopilotKit Intelligence key/,
+          );
+          expect(message).toMatch(/Intelligence is disabled/);
+          expect(message).not.toContain(apiKey);
+
+          // The app keeps running, without Intelligence and without any
+          // Intelligence connection.
+          const runtime = new CopilotRuntime({
+            agents: {},
+            intelligence: client,
+            identifyUser: () => ({ id: "u", name: "U" }),
+          });
+          expect(runtime.mode).toBe(RUNTIME_MODE_SSE);
+          expect(runtime.intelligence).toBeUndefined();
+          expect(fetchMock).not.toHaveBeenCalled();
+        } finally {
+          warn.mockClear();
+        }
+      },
+    );
+
+    it("keeps Intelligence on for a valid key", () => {
+      const client = new CopilotKitIntelligence({
+        apiKey: "cpk-1_7Hn3kQ2p_4Rt8Wm1Xc9Zb2Lq6Ns5Df3Gh7",
+      });
+      expect(client.ɵisDisabled()).toBe(false);
     });
   });
 

@@ -907,6 +907,8 @@ export class CopilotKitIntelligence {
   #threadUpdatedListeners = new Set<(thread: ThreadSummary) => void>();
   #threadDeletedListeners = new Set<(params: ThreadDeletedPayload) => void>();
 
+  #disabled: boolean;
+
   constructor(config: CopilotKitIntelligenceConfig) {
     if (
       config.getLearningContainerId !== undefined &&
@@ -916,7 +918,7 @@ export class CopilotKitIntelligence {
         "CopilotKitIntelligence `getLearningContainerId` must be a callback",
       );
     }
-    assertConfiguredApiKey(config.apiKey);
+    this.#disabled = !checkConfiguredApiKey(config.apiKey);
     if (
       config.getTrajectoryLearningContainerIds !== undefined &&
       typeof config.getTrajectoryLearningContainerIds !== "function"
@@ -1031,6 +1033,14 @@ export class CopilotKitIntelligence {
 
   ɵgetChannelsWsUrl(): string {
     return this.#channelsWsUrl;
+  }
+
+  /**
+   * True when the configured `apiKey` is not shaped like an Intelligence key.
+   * `CopilotRuntime` then runs without Intelligence.
+   */
+  ɵisDisabled(): boolean {
+    return this.#disabled;
   }
 
   ɵgetRunnerAuthToken(): string {
@@ -2752,23 +2762,24 @@ function configuredUrl(url: string | undefined): string | undefined {
  * throws at construction: callers build the client during boot, which puts the
  * error at startup rather than on a user's first message.
  */
-function assertConfiguredApiKey(apiKey: string): void {
+function checkConfiguredApiKey(apiKey: string): boolean {
   if (typeof apiKey === "string" && apiKey.trim() !== "") {
     if (isCopilotKitIntelligenceApiKey(apiKey)) {
-      return;
+      return true;
     }
-    // A placeholder that is not blank (`ck_dummy_…`, `changeme`) used to pass
+    // A placeholder that is not blank (`ck_dummy_…`, `local`) used to pass
     // here and point the runtime at the managed gateway, which refused it on
-    // every connection attempt, forever. Fail at startup instead, the same way
-    // a blank key does, and echo none of the value.
-    throw new Error(
+    // every connection attempt, forever. Leave Intelligence off instead of
+    // failing the app, say so once, and echo none of the value.
+    logger.warn(
       "CPK_INTELLIGENCE_API_KEY does not look like a CopilotKit Intelligence " +
-        'key (expected "cpk-{projectId}_<token>_<token>"), so ' +
-        "CopilotKitIntelligence will not start. The CopilotKitIntelligence `apiKey` must be the project API " +
-        "key Intelligence issued, not a placeholder. Run `copilotkit project " +
-        "select` to provision one, or leave CPK_INTELLIGENCE_API_KEY unset to " +
-        "run without Intelligence. (The key value is omitted here.)",
+        'key (expected "cpk-{projectId}_<token>_<token>"), so Intelligence is ' +
+        "disabled: the runtime runs without it and makes no Intelligence " +
+        "connections. Set it to the project API key Intelligence issued (run " +
+        "`copilotkit project select`), or leave it unset to run without " +
+        "Intelligence. (The key value is omitted here.)",
     );
+    return false;
   }
   // The whole key is a `cpk-…` secret, so name the variable that carries it
   // and echo none of the value — the same rule `parseProjectIdFromApiKey`

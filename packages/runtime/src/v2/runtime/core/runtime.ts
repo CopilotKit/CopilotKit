@@ -854,6 +854,27 @@ function hasIntelligenceOptions(
   return "intelligence" in options && !!options.intelligence;
 }
 
+/**
+ * The options for running without Intelligence when its client is disabled
+ * (its `apiKey` is not an Intelligence key; the client already logged why).
+ * Options that only the Intelligence runtime accepts are dropped so that the
+ * app still starts.
+ */
+function withoutIntelligence(
+  options: CopilotIntelligenceRuntimeOptions,
+): CopilotSseRuntimeOptions {
+  const {
+    intelligence: _intelligence,
+    channels: _channels,
+    ɵlearning: _learning,
+    ...rest
+  } = options as CopilotIntelligenceRuntimeOptions & {
+    channels?: unknown;
+    ɵlearning?: unknown;
+  };
+  return rest as CopilotSseRuntimeOptions;
+}
+
 export function isIntelligenceRuntime(
   runtime: CopilotRuntimeLike,
 ): runtime is CopilotIntelligenceRuntimeLike {
@@ -959,7 +980,9 @@ class CopilotRuntimeShim implements CopilotRuntime {
 
   constructor(options: CopilotRuntimeOptions) {
     this.delegate = hasIntelligenceOptions(options)
-      ? new CopilotIntelligenceRuntime(options)
+      ? options.intelligence.ɵisDisabled?.()
+        ? new CopilotSseRuntime(withoutIntelligence(options))
+        : new CopilotIntelligenceRuntime(options)
       : new CopilotSseRuntime(options);
 
     const reporter = getRuntimeErrorReporterFromOptions(options);
