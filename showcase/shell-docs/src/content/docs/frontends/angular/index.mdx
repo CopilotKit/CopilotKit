@@ -239,7 +239,7 @@ Use this prompt to connect your Angular app to Copilot Runtime with the selected
                 - **CORS errors**: Keep `cors: true` in `createCopilotNodeListener` for local development, or configure CORS to allow your Angular app's origin in production.
                 - **Model auth errors**: Confirm `OPENAI_API_KEY` is set in the terminal running `npx tsx server.ts`.
                 - **Peer-dependency error on install**: `@angular/cdk` must match your Angular major version. Install the matching major, for example `@angular/cdk@^22` on Angular 22.
-                - **`ng build` fails with `bundle initial exceeded maximum budget`**: CopilotKit pulls in markdown and syntax-highlighting dependencies, so the initial bundle of a fresh app is about 5 MB, over the 1 MB budget that `ng new` sets. In `angular.json`, raise the `initial` budget, for example to `"maximumWarning": "6MB"` and `"maximumError": "8MB"`.
+                - **`ng build` fails with `bundle initial exceeded maximum budget`**: CopilotKit pulls in markdown and syntax-highlighting dependencies, so the initial bundle of a fresh app is several MB (about 3.6 MB with 0.7.0), over the 1 MB budget that `ng new` sets. In `angular.json`, raise the `initial` budget, for example to `"maximumWarning": "6MB"` and `"maximumError": "8MB"`.
             </Accordion>
         </Accordions>
       </Step>
@@ -272,7 +272,7 @@ Use this prompt to connect your Angular app to Copilot Runtime with the selected
                 - **CORS errors**: Keep `cors: true` in `createCopilotNodeListener` for local development. Configure an explicit allowed origin before deploying.
                 - **Model auth errors**: The agent calls the model, so its key goes in the agent's environment, not the runtime's.
                 - **Peer-dependency error on install**: `@angular/cdk` must match your Angular major version. Install the matching major, for example `@angular/cdk@^22` on Angular 22.
-                - **`ng build` fails with `bundle initial exceeded maximum budget`**: CopilotKit pulls in markdown and syntax-highlighting dependencies, so the initial bundle of a fresh app is about 5 MB, over the 1 MB budget that `ng new` sets. In `angular.json`, raise the `initial` budget, for example to `"maximumWarning": "6MB"` and `"maximumError": "8MB"`.
+                - **`ng build` fails with `bundle initial exceeded maximum budget`**: CopilotKit pulls in markdown and syntax-highlighting dependencies, so the initial bundle of a fresh app is several MB (about 3.6 MB with 0.7.0), over the 1 MB budget that `ng new` sets. In `angular.json`, raise the `initial` budget, for example to `"maximumWarning": "6MB"` and `"maximumError": "8MB"`.
             </Accordion>
         </Accordions>
       </Step>

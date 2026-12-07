@@ -124,9 +124,10 @@ agent replies about it. The chosen model and backend converter must support
 each MIME type you send.
 
 <Callout type="warn" title="TS2739 on `runAgent({ agent })`">
-  `@copilotkit/angular` 0.6.0 pins `@ag-ui/client` 1.0.2, and the
-  `@copilotkit/core` it installs pins 1.0.5. The two `AbstractAgent` types then
-  differ, and `ng serve` fails with `TS2739` on the `runAgent` line. Make both
+  This happens on `@copilotkit/angular` 0.6.0. It pins `@ag-ui/client` 1.0.2,
+  and the `@copilotkit/core` it installs pins 1.0.5. The two `AbstractAgent`
+  types then differ, and `ng serve` fails with `TS2739` on the `runAgent` line.
+  Upgrade to 0.7.0, which uses 1.0.5 throughout. To stay on 0.6.0, make both
   use one version. Add this to `package.json` and run `npm install`:
 
   ```json title="package.json"
