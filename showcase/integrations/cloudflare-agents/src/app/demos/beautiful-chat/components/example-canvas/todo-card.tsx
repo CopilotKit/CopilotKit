@@ -40,6 +40,11 @@ export function TodoCard({
   const [editValue, setEditValue] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
+  const descriptionButtonRef = useRef<HTMLButtonElement>(null);
+  // Set when Enter or Escape closes an editor, so focus goes back to its
+  // button. A blur (the user tabbed away) leaves focus where the user put it.
+  const focusAfterEdit = useRef<"title" | "description" | null>(null);
 
   const isCompleted = todo.status === "completed";
   const truncatedDescription =
@@ -68,6 +73,16 @@ export function TodoCard({
     setEditingField(null);
     setEditValue("");
   };
+
+  useEffect(() => {
+    if (editingField !== null || focusAfterEdit.current === null) return;
+    const button =
+      focusAfterEdit.current === "title"
+        ? titleButtonRef.current
+        : descriptionButtonRef.current;
+    focusAfterEdit.current = null;
+    button?.focus();
+  }, [editingField]);
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -142,8 +157,14 @@ export function TodoCard({
               onChange={(e) => setEditValue(e.target.value)}
               onBlur={() => saveEdit("title")}
               onKeyDown={(e) => {
-                if (e.key === "Enter") saveEdit("title");
-                if (e.key === "Escape") cancelEdit();
+                if (e.key === "Enter") {
+                  focusAfterEdit.current = "title";
+                  saveEdit("title");
+                }
+                if (e.key === "Escape") {
+                  focusAfterEdit.current = "title";
+                  cancelEdit();
+                }
               }}
               className="w-full text-base font-semibold focus:outline-none bg-transparent text-[var(--foreground)] border-b-2 border-[var(--primary)] pb-[2px]"
               autoFocus
@@ -151,6 +172,7 @@ export function TodoCard({
             />
           ) : (
             <button
+              ref={titleButtonRef}
               type="button"
               onClick={() => startEdit("title")}
               className={cn(
@@ -171,7 +193,10 @@ export function TodoCard({
               onChange={(e) => setEditValue(e.target.value)}
               onBlur={() => saveEdit("description")}
               onKeyDown={(e) => {
-                if (e.key === "Escape") cancelEdit();
+                if (e.key === "Escape") {
+                  focusAfterEdit.current = "description";
+                  cancelEdit();
+                }
               }}
               className="w-full mt-1.5 text-sm leading-relaxed focus:outline-none resize-none bg-transparent text-[var(--muted-foreground)] border-b-2 border-[var(--primary)] pb-[2px]"
               rows={1}
@@ -180,6 +205,7 @@ export function TodoCard({
             />
           ) : (
             <button
+              ref={descriptionButtonRef}
               type="button"
               onClick={() => startEdit("description")}
               aria-label={
