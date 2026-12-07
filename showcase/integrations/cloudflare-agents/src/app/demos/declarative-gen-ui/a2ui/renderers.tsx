@@ -14,6 +14,7 @@
  *   https://docs.copilotkit.ai/integrations/langgraph/generative-ui/a2ui
  */
 import React from "react";
+// react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the chart draws as soon as the tool call arrives; a lazy load would show an empty card first
 import {
   PieChart as RechartsPieChart,
   Pie,
@@ -110,6 +111,7 @@ function CardShell({
 }
 
 // @region[renderers-react]
+// react-doctor-disable-next-line react-doctor/only-export-components -- the A2UI catalog renderer map: its components are defined inline in this object
 export const myRenderers: CatalogRenderers<MyDefinitions> = {
   Row: ({ props, children }) => {
     const justifyMap: Record<string, string> = {
@@ -132,6 +134,7 @@ export const myRenderers: CatalogRenderers<MyDefinitions> = {
         }}
       >
         {items.map((id, i) => (
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
           <div key={`${id}-${i}`} style={{ flex: "1 1 0", minWidth: 0 }}>
             {children(id)}
           </div>
@@ -152,6 +155,7 @@ export const myRenderers: CatalogRenderers<MyDefinitions> = {
         }}
       >
         {items.map((id, i) => (
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
           <React.Fragment key={`${id}-${i}`}>{children(id)}</React.Fragment>
         ))}
       </div>
@@ -312,6 +316,7 @@ export const myRenderers: CatalogRenderers<MyDefinitions> = {
                 pk !== undefined ? `${pk}-${i}` : JSON.stringify(row);
               return (
                 <tr
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                   key={rowKey}
                   className="border-b border-[var(--border)] last:border-b-0"
                 >
@@ -391,6 +396,7 @@ export const myRenderers: CatalogRenderers<MyDefinitions> = {
                 >
                   {data.map((_, i) => (
                     <Cell
+                      // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                       key={i}
                       fill={CHART_COLORS[i % CHART_COLORS.length]}
                     />

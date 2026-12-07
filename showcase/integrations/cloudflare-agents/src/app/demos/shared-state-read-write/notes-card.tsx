@@ -75,6 +75,7 @@ export function NotesCard({ notes, onClear }: NotesCardProps) {
           >
             {notes.map((note, i) => (
               <li
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- items are edited in place and never reordered, and the text can repeat, so the position is the identity
                 key={i}
                 data-testid="note-item"
                 className="flex gap-2 rounded-lg border border-[#E9E9EF] bg-[#FAFAFC] px-3 py-2 dark:border-border dark:bg-muted"

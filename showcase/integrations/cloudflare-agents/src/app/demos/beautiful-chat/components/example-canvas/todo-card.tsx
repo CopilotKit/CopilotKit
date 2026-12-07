@@ -150,17 +150,18 @@ export function TodoCard({
               aria-label="Edit todo title"
             />
           ) : (
-            <div
+            <button
+              type="button"
               onClick={() => startEdit("title")}
               className={cn(
-                "text-base font-semibold cursor-text break-words leading-snug",
+                "block w-full text-left text-base font-semibold cursor-text break-words leading-snug",
                 isCompleted
                   ? "text-[var(--muted-foreground)] line-through"
                   : "text-[var(--foreground)]",
               )}
             >
               {todo.title}
-            </div>
+            </button>
           )}
 
           {editingField === "description" ? (
@@ -178,17 +179,18 @@ export function TodoCard({
               aria-label="Edit todo description"
             />
           ) : (
-            <p
+            <button
+              type="button"
               onClick={() => startEdit("description")}
               className={cn(
-                "mt-1.5 text-sm leading-relaxed cursor-text",
+                "block w-full text-left mt-1.5 text-sm leading-relaxed cursor-text",
                 isCompleted
                   ? "text-[var(--muted-foreground)] line-through"
                   : "text-[var(--muted-foreground)]",
               )}
             >
               {truncatedDescription}
-            </p>
+            </button>
           )}
         </div>
       </div>

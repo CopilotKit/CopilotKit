@@ -20,6 +20,7 @@ export function WeatherCard({
   conditions,
 }: WeatherCardProps) {
   return (
+    // react-doctor-disable-next-line react-doctor/duplicate-jsx-subtree -- each demo folder stays self-contained, so this card repeats one in a sibling demo
     <div
       data-testid="weather-card"
       className="rounded-2xl mt-4 mb-4 max-w-md w-full bg-[#EDEDF5] dark:bg-muted border border-[#DBDBE5] dark:border-border text-[#010507] dark:text-foreground shadow-sm"
