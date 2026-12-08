@@ -46,6 +46,7 @@ export const BACKENDS: readonly Backend[] = [
     name: "Strands Agents (TypeScript)",
     language: "TypeScript",
   },
+  { id: "google-adk-js", name: "ADK JS", language: "TypeScript" },
   {
     id: "langgraph-python",
     name: "LangChain (Python)",
