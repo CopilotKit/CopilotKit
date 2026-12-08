@@ -171,6 +171,23 @@ const DOCS_ONLY_INTEGRATIONS: Integration[] = [
     features: [],
     demos: [],
   },
+  {
+    name: "ADK JS",
+    slug: "google-adk-js",
+    category: "agent-framework",
+    language: "typescript",
+    description:
+      "Google ADK agents in TypeScript, run inside the CopilotKit runtime by @ag-ui/adk-js.",
+    partner_docs: null,
+    repo: "",
+    copilotkit_version: "",
+    backend_url: "",
+    deployed: true,
+    docs_mode: "generated",
+    sort_order: 16,
+    features: [],
+    demos: [],
+  },
 ];
 
 function allIntegrations(): Integration[] {
@@ -197,7 +214,7 @@ export function getIntegration(slug: string): Integration | undefined {
  * Frameworks that have no `showcase/integrations/<slug>/` package (and
  * therefore no `manifest.yaml`) but DO have a `frameworkOverviews`
  * entry and/or per-framework docs MDX. These are the "docs-only"
- * frameworks (`a2a`, `agent-spec`, `deepagents`). They never come
+ * frameworks (`a2a`, `agent-spec`, `deepagents`, `google-adk-js`). They never come
  * through the registry, so `docs_mode` resolution falls through to
  * this map. Keep entries here in sync with `DOCS_ONLY_FRAMEWORK_MODES` in
  * `showcase/shell-docs/src/components/docs-mdx/data.ts` and in
@@ -208,6 +225,7 @@ const DOCS_ONLY_FRAMEWORK_MODES: Record<string, "generated" | "authored"> = {
   a2a: "generated",
   "agent-spec": "generated",
   deepagents: "authored",
+  "google-adk-js": "generated",
 };
 
 /**
