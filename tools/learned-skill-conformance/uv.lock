@@ -582,7 +582,7 @@ wheels = [
 
 [[package]]
 name = "copilotkit-intelligence-adk"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../../packages/intelligence-adk-python" }
 dependencies = [
     { name = "copilotkit-intelligence-runtime" },
@@ -605,7 +605,7 @@ dev = [
 
 [[package]]
 name = "copilotkit-intelligence-langgraph"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../../packages/intelligence-langgraph-python" }
 dependencies = [
     { name = "copilotkit-intelligence-runtime" },
@@ -630,7 +630,7 @@ dev = [
 
 [[package]]
 name = "copilotkit-intelligence-runtime"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../../packages/runtime-python" }
 dependencies = [
     { name = "httpx" },
