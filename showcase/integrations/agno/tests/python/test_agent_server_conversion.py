@@ -16,9 +16,6 @@ Covers PR-A backlog fixes:
    client instead of reporting a successful, empty/partial run.
 """
 
-import sys
-from pathlib import Path
-
 import pytest
 from ag_ui.core import (
     EventType,
@@ -33,8 +30,6 @@ from ag_ui.core.types import (
     ToolMessage,
     UserMessage,
 )
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
 def _import_agent_server():
