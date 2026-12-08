@@ -1108,7 +1108,7 @@ importers:
         specifier: 1.3.28
         version: 1.3.28(@langchain/core@1.5.2(@opentelemetry/api@1.9.0)(openai@7.59.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@3.25.76))(ws@8.23.1))
       '@langchain/core':
-        specifier: ^1.3.2
+        specifier: 1.5.2
         version: 1.5.2(@opentelemetry/api@1.9.0)(openai@7.59.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@3.25.76))(ws@8.23.1)
       '@langchain/google-genai':
         specifier: 2.1.29
@@ -2464,8 +2464,8 @@ importers:
         version: 3.5.47(typescript@5.8.2)
     devDependencies:
       '@vitejs/plugin-vue':
-        specifier: ^5.2.1
-        version: 5.2.4(vite@7.3.8(@types/node@25.6.0)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(vue@3.5.47(typescript@5.8.2))
+        specifier: ^6.0.1
+        version: 6.1.1(vite@7.3.8(@types/node@25.6.0)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(vue@3.5.47(typescript@5.8.2))
       typescript:
         specifier: 5.8.2
         version: 5.8.2
@@ -4330,8 +4330,8 @@ importers:
         specifier: ^22.15.3
         version: 22.19.11
       '@vitejs/plugin-vue':
-        specifier: ^5.2.1
-        version: 5.2.4(vite@7.3.8(@types/node@22.19.11)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(vue@3.5.47(typescript@5.8.2))
+        specifier: ^6.0.1
+        version: 6.1.1(vite@7.3.8(@types/node@22.19.11)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(vue@3.5.47(typescript@5.8.2))
       '@vue/compiler-sfc':
         specifier: ^3.5.46
         version: 3.5.47
@@ -17126,7 +17126,7 @@ packages:
     resolution: {integrity: sha512-7Yx/SXSOcQq5HiiV3orevHUFn+pmMB4cgbEkDYgnkUWb0WfeQ/wa2yFv6D5ICiCQOVpjA7vYDXrC7AGO8yjDHA==}
     engines: {node: ^18.0.0 || >=20.0.0}
     peerDependencies:
-      vite: 7.3.8
+      vite: '>=6.4.2'
       vue: ^3.5.46
 
   '@vitejs/plugin-vue@6.0.7':
@@ -29805,8 +29805,8 @@ snapshots:
 
   '@a2ui/web_core@0.8.0':
     dependencies:
-      zod: 3.25.76
-      zod-to-json-schema: 3.25.2(zod@3.25.76)
+      zod: 4.6.7
+      zod-to-json-schema: 3.25.2(zod@4.6.7)
 
   '@adobe/css-tools@4.4.4': {}
 
@@ -35552,7 +35552,7 @@ snapshots:
 
   '@composio/json-schema-to-zod@0.4.0(zod@3.25.76)':
     dependencies:
-      '@cfworker/json-schema': 4.1.1
+      '@cfworker/json-schema': 4.1.8
       dequal: 2.0.3
       re2js: 2.8.6
       zod: 3.25.76
@@ -38600,7 +38600,7 @@ snapshots:
 
   '@langchain/core@0.3.80(@opentelemetry/api@1.9.0)(openai@7.59.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@3.25.76))(ws@8.23.1)':
     dependencies:
-      '@cfworker/json-schema': 4.1.1
+      '@cfworker/json-schema': 4.1.8
       ansi-styles: 5.2.0
       camelcase: 6.3.0
       decamelize: 1.2.0
@@ -46527,11 +46527,6 @@ snapshots:
       vite: 7.3.8(@types/node@22.19.11)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0)
       vue: 3.5.47(typescript@5.8.2)
 
-  '@vitejs/plugin-vue@5.2.4(vite@7.3.8(@types/node@25.6.0)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(vue@3.5.47(typescript@5.8.2))':
-    dependencies:
-      vite: 7.3.8(@types/node@25.6.0)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0)
-      vue: 3.5.47(typescript@5.8.2)
-
   '@vitejs/plugin-vue@6.0.7(vite@7.3.8(@types/node@22.19.11)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(vue@3.5.47(typescript@5.8.2))':
     dependencies:
       '@rolldown/pluginutils': 1.0.1
@@ -46542,6 +46537,12 @@ snapshots:
     dependencies:
       '@rolldown/pluginutils': 1.1.1
       vite: 7.3.8(@types/node@22.19.11)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0)
+      vue: 3.5.47(typescript@5.8.2)
+
+  '@vitejs/plugin-vue@6.1.1(vite@7.3.8(@types/node@25.6.0)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(vue@3.5.47(typescript@5.8.2))':
+    dependencies:
+      '@rolldown/pluginutils': 1.1.1
+      vite: 7.3.8(@types/node@25.6.0)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0)
       vue: 3.5.47(typescript@5.8.2)
 
   '@vitest/coverage-v8@3.2.4(vitest@3.2.4)':
@@ -46594,7 +46595,7 @@ snapshots:
       obug: 2.1.1
       std-env: 4.0.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.5(@opentelemetry/api@1.9.0)(@types/node@22.19.11)(@vitest/coverage-v8@4.1.5)(jsdom@29.1.0(@noble/hashes@1.8.0))(vite@7.3.8(@types/node@22.19.11)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))
+      vitest: 4.1.5(@opentelemetry/api@1.9.0)(@types/node@20.19.27)(@vitest/coverage-v8@4.1.5)(jsdom@26.1.0)(vite@8.3.7(@types/node@20.19.27)(esbuild@0.27.3)(jiti@2.7.0)(less@4.6.7)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))
 
   '@vitest/expect@3.2.4':
     dependencies:
@@ -59893,7 +59894,7 @@ snapshots:
   rolldown@1.2.0:
     dependencies:
       '@oxc-project/types': 0.140.0
-      '@rolldown/pluginutils': 1.0.1
+      '@rolldown/pluginutils': 1.1.1
     optionalDependencies:
       '@rolldown/binding-android-arm64': 1.2.0
       '@rolldown/binding-darwin-arm64': 1.2.0
@@ -62399,7 +62400,7 @@ snapshots:
   unplugin@3.7.0(esbuild@0.27.3)(rolldown@1.2.19)(rollup@4.60.2)(vite@7.3.8(@types/node@22.19.11)(jiti@2.7.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(webpack@5.109.2(@swc/core@1.15.8(@swc/helpers@0.5.23))(esbuild@0.27.3)(lightningcss@1.33.0)(postcss@8.5.33)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
-      '@rolldown/pluginutils': 1.0.1
+      '@rolldown/pluginutils': 1.1.1
       picomatch: 4.0.7
       webpack-virtual-modules: 0.6.2
     optionalDependencies:
@@ -62412,7 +62413,7 @@ snapshots:
   unplugin@3.7.0(esbuild@0.27.3)(rolldown@1.2.19)(rollup@4.60.2)(vite@8.3.7(@types/node@22.19.11)(esbuild@0.27.3)(jiti@2.7.0)(less@4.6.7)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0))(webpack@5.109.2(@swc/core@1.15.8(@swc/helpers@0.5.23))(esbuild@0.27.3)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
-      '@rolldown/pluginutils': 1.0.1
+      '@rolldown/pluginutils': 1.1.1
       picomatch: 4.0.7
       webpack-virtual-modules: 0.6.2
     optionalDependencies:
