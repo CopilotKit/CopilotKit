@@ -125,6 +125,23 @@ export function loadCases(split: Split, dir = CASES_DIR): EvalCase[] {
   return parseCases(readFileSync(file, "utf8"), file);
 }
 
+let bundled: Map<string, string> | undefined;
+
+/**
+ * Whether a case is one of the tool's own cases, unchanged: a case of a
+ * cases file can reuse an id such as "loan-calculator" for another request,
+ * and only the tool's own case has the reference answer of that id.
+ */
+export function isBundledCase(c: EvalCase) {
+  bundled ??= new Map(
+    [...loadCases("train"), ...loadCases("heldout")].map((own) => [
+      own.id,
+      JSON.stringify(own),
+    ]),
+  );
+  return bundled.get(c.id) === JSON.stringify(c);
+}
+
 /** The cases of a JSONL file outside the tool, e.g. the queries for another catalog. */
 export function loadCasesFile(file: string): EvalCase[] {
   const path = resolve(file);

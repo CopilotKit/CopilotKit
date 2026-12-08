@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 import type { GenerativeUIPromptSpec } from "@copilotkit/shared";
-import { caseContext, checkCasesFit, loadCases, selectCases } from "./cases";
+import {
+  caseContext,
+  checkCasesFit,
+  isBundledCase,
+  loadCases,
+  selectCases,
+} from "./cases";
 import type { EvalCase, Split } from "./cases";
 import type { EvalConfig, ModelEntry, ResolvedPlan, Transport } from "./config";
 import {
@@ -462,8 +468,11 @@ async function runTask(
     task.case,
     out,
     checks,
-    // The reference answers are written for the standard catalog.
-    isStandard(ctx.catalog) ? await referenceOutput(task.case) : undefined,
+    // The reference answers are written for the standard catalog's own
+    // cases; a case of a cases file can reuse one of their ids.
+    isStandard(ctx.catalog) && isBundledCase(task.case)
+      ? await referenceOutput(task.case)
+      : undefined,
   );
   const judgeScore = verdict.judgement.score;
   const qualityScore = verdict.quality.score;
@@ -485,6 +494,10 @@ async function runTask(
   const sample: SampleRecord = {
     case: task.case.id,
     request: task.case.message,
+    caseHash: createHash("sha256")
+      .update(JSON.stringify(task.case))
+      .digest("hex")
+      .slice(0, 16),
     split: task.split,
     tags: task.case.tags,
     model: task.entry.id,

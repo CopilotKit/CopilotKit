@@ -348,6 +348,7 @@ function buildInput(
 /** What a run sent back: the reply, the tool calls and the surfaces. */
 interface Collected {
   text: string;
+  /** The arguments of each render_ui call (not other tools). */
   toolArgs: string[];
   surfaces: Map<string, GenerativeUISurfaceContent>;
   /** What the runtime told the model about each render_ui call (not other tools). */
@@ -370,6 +371,10 @@ export function collect(events: Observable<BaseEvent>) {
       reason?: string;
     }> = [];
     let error: string | undefined;
+    const renderArgs = () =>
+      [...args]
+        .filter(([id]) => toolNames.get(id) === GENERATIVE_UI_RENDER_TOOL)
+        .map(([, value]) => value);
     events.subscribe({
       next: (event: any) => {
         switch (event.type) {
@@ -430,7 +435,7 @@ export function collect(events: Observable<BaseEvent>) {
       error: (e: unknown) =>
         resolve({
           text,
-          toolArgs: [...args.values()],
+          toolArgs: renderArgs(),
           surfaces,
           toolResults,
           error: String((e as Error)?.message ?? e),
@@ -438,7 +443,7 @@ export function collect(events: Observable<BaseEvent>) {
       complete: () =>
         resolve({
           text,
-          toolArgs: [...args.values()],
+          toolArgs: renderArgs(),
           surfaces,
           toolResults,
           error,

@@ -171,6 +171,51 @@ describe("buildReport", () => {
     expect(same.base!.warnings).toEqual([]);
   });
 
+  it("does not compare a case whose content changed under the same id", () => {
+    const report = buildReport(
+      {
+        run: run("after"),
+        samples: [
+          sample({
+            pass: false,
+            caseHash: "aaa",
+            request: "Show the loan calculator",
+          }),
+          sample({ case: "c2", caseHash: "c2", request: "same" }),
+        ],
+      },
+      {
+        run: run("before"),
+        samples: [
+          sample({
+            caseHash: "bbb",
+            request: "Show the loan calculator",
+          }),
+          sample({ case: "c2", pass: false, caseHash: "c2", request: "same" }),
+        ],
+      },
+    );
+    // c1 changed, so fidelity compares c2 only: 0% before, 100% after (with
+    // c1 it would be 50% against 50%).
+    expect(report.base!.delta.find((d) => d.tier === "fidelity")?.delta).toBe(
+      1,
+    );
+    expect(report.base!.warnings).toEqual([
+      "1 case(s) changed since the baseline (c1); not compared",
+    ]);
+    // Older runs have the request only.
+    const legacy = buildReport(
+      { run: run("after"), samples: [sample({ request: "Show a map" })] },
+      {
+        run: run("before"),
+        samples: [sample({ pass: false, request: "Show a chart" })],
+      },
+    );
+    expect(legacy.base!.warnings).toEqual([
+      "1 case(s) changed since the baseline (c1); not compared",
+    ]);
+  });
+
   it("does not compare raw validity with legacy post-repair validity", () => {
     const before = run("before");
     delete before.validityMode;

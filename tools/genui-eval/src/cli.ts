@@ -328,22 +328,30 @@ function commandReport(values: Values, positionals: string[]) {
 }
 
 /**
- * The request of each case of an older run, by case id: from its cases
- * file, or the training cases. A newer run keeps the request of each sample.
+ * The request of a case of an older run, by case id: from its cases file, or
+ * the training cases. A newer run keeps the request of each sample, so the
+ * cases are read only the first time a sample without one asks, and a cases
+ * file changed since never blocks reading a newer run.
  */
 function caseMessages(run: { casesFile?: string }) {
-  const cases =
-    run.casesFile && existsSync(resolve(run.casesFile))
-      ? loadCasesFile(run.casesFile)
-      : loadCases("train");
-  return Object.fromEntries(cases.map((c) => [c.id, c.message]));
+  let messages: Record<string, string> | undefined;
+  return (id: string): string | undefined => {
+    if (!messages) {
+      const cases =
+        run.casesFile && existsSync(resolve(run.casesFile))
+          ? loadCasesFile(run.casesFile)
+          : loadCases("train");
+      messages = Object.fromEntries(cases.map((c) => [c.id, c.message]));
+    }
+    return messages[id];
+  };
 }
 
 function commandFailures(values: Values, positionals: string[]) {
   const { run, samples } = readRun(positionals[0] ?? "latest");
   if (values.tier && !TIERS.includes(values.tier as Tier))
     throw new Error(`Unknown tier "${values.tier}"`);
-  const messages = caseMessages(run);
+  const messageOf = caseMessages(run);
   const rows = failures(samples, {
     model: values.model,
     tier: values.tier as Tier | undefined,
@@ -351,7 +359,7 @@ function commandFailures(values: Values, positionals: string[]) {
     limit: num(values.limit, "limit"),
   }).map(({ request, ...row }) => ({
     ...row,
-    message: request ?? messages[row.case],
+    message: request ?? messageOf(row.case),
   }));
   const text = rows
     .map(
@@ -410,11 +418,11 @@ function commandLabel(values: Values, positionals: string[]) {
     );
   const step = Math.max(1, Math.floor(graded.length / n));
   const picked = graded.filter((_, i) => i % step === 0).slice(0, n);
-  const messages = caseMessages(run);
+  const messageOf = caseMessages(run);
   const rows: LabelRow[] = picked.map((s) => ({
     key: `${s.case}|${s.model}|${s.transport}|${s.sample}`,
     case: s.case,
-    message: s.request ?? messages[s.case] ?? "",
+    message: s.request ?? messageOf(s.case) ?? "",
     reply: s.output.text,
     surfaces: s.output.toolCalls.length
       ? JSON.stringify(s.output.toolCalls)

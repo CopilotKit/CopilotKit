@@ -232,14 +232,42 @@ export function buildReport(
     const group = (s: SampleRecord) =>
       `${s.model}|${s.split}|${s.case}|${s.transport}`;
     const theirGroups = new Set(base.samples.map(group));
+    // A case id that names another case in the baseline (a cases file can
+    // reuse an id) is not compared: its request or its content changed.
+    const caseOf = (s: SampleRecord) => `${s.split}|${s.case}`;
+    const contentOf = (xs: readonly SampleRecord[]) =>
+      new Map(xs.map((s) => [caseOf(s), s] as const));
+    const theirContent = contentOf(base.samples);
+    const changedCases = new Set(
+      [...contentOf(samples)].flatMap(([key, mine]) => {
+        const theirs = theirContent.get(key);
+        if (!theirs) return [];
+        // The hash covers the whole case; older runs have the request only.
+        const changed =
+          mine.caseHash !== undefined && theirs.caseHash !== undefined
+            ? mine.caseHash !== theirs.caseHash
+            : mine.request !== undefined &&
+              theirs.request !== undefined &&
+              mine.request !== theirs.request;
+        return changed ? [key] : [];
+      }),
+    );
     const shared = new Set(
-      samples.map(group).filter((g) => theirGroups.has(g)),
+      samples
+        .filter((s) => !changedCases.has(caseOf(s)))
+        .map(group)
+        .filter((g) => theirGroups.has(g)),
     );
     const caseSet = (xs: readonly SampleRecord[]) =>
       new Set(xs.map((s) => `${s.split}|${s.case}`));
     const myCases = caseSet(samples);
     const theirCases = caseSet(base.samples);
     const warnings: string[] = [];
+    if (changedCases.size) {
+      warnings.push(
+        `${changedCases.size} case(s) changed since the baseline (${[...changedCases].map((key) => key.split("|")[1]).join(", ")}); not compared`,
+      );
+    }
     const incompatible = new Set<string>();
     const unverified = new Set<string>();
     const parameters = (value: RunRecord["models"][number]["params"]) =>

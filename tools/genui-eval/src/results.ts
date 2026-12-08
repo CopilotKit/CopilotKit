@@ -32,6 +32,8 @@ export interface SampleRecord {
   case: string;
   /** The request of the case as the sample ran it; absent in older runs. */
   request?: string;
+  /** A hash of the whole case (request, context, history, expectations); absent in older runs. */
+  caseHash?: string;
   split: Split;
   tags: string[];
   /** The model id of the config, e.g. "claude". */

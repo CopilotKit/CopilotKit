@@ -214,13 +214,14 @@ describe("runSample, what the user sees", () => {
 });
 
 describe("collect", () => {
-  it("reads the results of render_ui only, not of an endpoint's own tools", async () => {
+  it("reads the calls and results of render_ui only, not of an endpoint's own tools", async () => {
     const events = [
       {
         type: EventType.TOOL_CALL_START,
         toolCallId: "t1",
         toolCallName: "lookup",
       },
+      { type: EventType.TOOL_CALL_ARGS, toolCallId: "t1", delta: '{"id":7}' },
       {
         type: EventType.TOOL_CALL_RESULT,
         toolCallId: "t1",
@@ -233,6 +234,11 @@ describe("collect", () => {
         toolCallName: "render_ui",
       },
       {
+        type: EventType.TOOL_CALL_ARGS,
+        toolCallId: "t2",
+        delta: '{"operations":[]}',
+      },
+      {
         type: EventType.TOOL_CALL_RESULT,
         toolCallId: "t2",
         messageId: "m2",
@@ -243,6 +249,8 @@ describe("collect", () => {
     expect(collected.toolResults).toEqual([
       { rejected: [], reason: "bad operation" },
     ]);
+    // Another tool's arguments are not a render_ui call.
+    expect(collected.toolArgs).toEqual(['{"operations":[]}']);
   });
 });
 
