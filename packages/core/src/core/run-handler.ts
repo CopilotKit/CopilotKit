@@ -1436,16 +1436,6 @@ export class RunHandler {
       }
     }
 
-    // Append each collected string follow-up as its own user message, in
-    // tool-call order, at the end of the transcript — after every tool
-    // result of the batch, which some providers (OpenAI) require to stay
-    // grouped — then trigger exactly one agent re-run for the whole batch.
-    for (const content of followUpMessages) {
-      editAgentMessages(agent, (messages) =>
-        messages.push({ id: randomUUID(), role: "user", content }),
-      );
-    }
-
     if (needsFollowUp && agent.threadId === threadId && !signal?.aborted) {
       // Circuit breaker: bail out instead of recursing once the follow-up
       // chain exceeds an absolute safety cap. `_runDepths` holds this agent's
@@ -1503,6 +1493,19 @@ export class RunHandler {
         }
         const continuationHandoff =
           this._internal.stateManager.markNextRunAsContinuation(agent, runId);
+        // Append each collected string follow-up as its own user message, in
+        // tool-call order, at the end of the transcript — after every tool
+        // result of the batch, which some providers (OpenAI) require to stay
+        // grouped — then trigger exactly one agent re-run for the whole batch.
+        // This runs only after every guard above passed (thread, cancellation,
+        // generation, restore eligibility): a stale batch appends nothing to
+        // a replacement thread, and a restored response is judged eligible on
+        // the transcript without the synthetic message (#3206).
+        for (const content of followUpMessages) {
+          editAgentMessages(agent, (messages) =>
+            messages.push({ id: randomUUID(), role: "user", content }),
+          );
+        }
         return await this.runAgent(
           {
             agent,

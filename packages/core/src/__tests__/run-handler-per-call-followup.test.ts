@@ -12,6 +12,7 @@ import {
   createToolResultMessage,
   createTool,
   createMultipleToolCallsMessage,
+  waitForCondition,
 } from "./test-utils";
 
 /**
@@ -44,6 +45,15 @@ describe("RunHandler per-call followUp (#3206)", () => {
       }
     };
     return copilotKitCore.runAgent({ agent: agent as any });
+  }
+
+  /** A promise the test resolves by hand, to hold a handler pending. */
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
   }
 
   function addAgent(agent: MockAgent) {
@@ -148,34 +158,74 @@ describe("RunHandler per-call followUp (#3206)", () => {
     ).toEqual(["first note", "second note"]);
   });
 
-  it("two concurrent responses for the same tool each own their follow-up", async () => {
+  it("two concurrent executions of the same tool each own their follow-up", async () => {
+    // Both handlers stay pending at once: each execution waits on its own
+    // deferred, so a per-call override written to the shared registration
+    // (and read after the await) would leak across executions.
+    const first = deferred();
+    const second = deferred();
+    let invoked = 0;
     const tool = createTool({
       name: "sameTool",
-      handler: vi.fn(async (args: { which: number }) =>
-        args.which === 1
-          ? wrapToolResultWithFollowUp("a", false)
-          : wrapToolResultWithFollowUp("b", "go on"),
-      ),
+      handler: vi.fn(async (args: { which: number }) => {
+        invoked++;
+        if (args.which === 1) {
+          await first.promise;
+          return wrapToolResultWithFollowUp("a", false);
+        }
+        await second.promise;
+        return wrapToolResultWithFollowUp("b", "go on");
+      }),
       followUp: true,
     });
     copilotKitCore.addTool(tool);
 
-    const message = createMultipleToolCallsMessage([
-      { name: "sameTool", args: { which: 1 } },
-      { name: "sameTool", args: { which: 2 } },
-    ]);
-    const agent = new MockAgent({ newMessages: [message] });
-    addAgent(agent);
+    const agent1 = new MockAgent({
+      agentId: "test-1",
+      newMessages: [createToolCallMessage("sameTool", { which: 1 })],
+    });
+    const agent2 = new MockAgent({
+      agentId: "test-2",
+      newMessages: [createToolCallMessage("sameTool", { which: 2 })],
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test-1",
+      agent: agent1 as any,
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test-2",
+      agent: agent2 as any,
+    });
 
-    await runWithFollowUpStub(agent);
+    const run1 = runWithFollowUpStub(agent1);
+    const run2 = runWithFollowUpStub(agent2);
 
-    expect(agent.runAgentCalls).toHaveLength(2);
+    // Both handlers are pending at the same time before either resolves.
+    await waitForCondition(() => invoked === 2);
+    expect(tool.handler).toHaveBeenCalledTimes(2);
+
+    // Resolve in reverse order: the second execution finishes first.
+    second.resolve();
+    first.resolve();
+    await Promise.all([run1, run2]);
+
+    // Each execution owns its result and follow-up independently.
+    expect(agent1.runAgentCalls).toHaveLength(1);
     expect(
-      agent.messages.filter((m) => m.role === "tool").map((m) => m.content),
-    ).toEqual(["a", "b"]);
+      agent1.messages.filter((m) => m.role === "tool").map((m) => m.content),
+    ).toEqual(["a"]);
+    expect(agent1.messages.filter((m) => m.role === "user")).toHaveLength(0);
+
+    expect(agent2.runAgentCalls).toHaveLength(2);
     expect(
-      agent.messages.filter((m) => m.role === "user").map((m) => m.content),
+      agent2.messages.filter((m) => m.role === "tool").map((m) => m.content),
+    ).toEqual(["b"]);
+    expect(
+      agent2.messages.filter((m) => m.role === "user").map((m) => m.content),
     ).toEqual(["go on"]);
+
+    // Neither per-call override mutated the registered followUp.
+    expect(tool.followUp).toBe(true);
   });
 
   it("a registered string followUp injects a user message", async () => {
