@@ -10,9 +10,7 @@
       "copilotkit": {
         "ui": {
           "1.0": {
-            "supportedCatalogIds": [
-              "wire"
-            ],
+            "supportedCatalogIds": ["wire"],
             "inlineCatalogs": [
               {
                 "catalogId": "wire",
@@ -46,9 +44,7 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "text"
-                      ],
+                      "required": ["text"],
                       "additionalProperties": false
                     }
                   },
@@ -60,9 +56,7 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "label"
-                      ],
+                      "required": ["label"],
                       "additionalProperties": false
                     },
                     "events": {
@@ -86,9 +80,7 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "label"
-                      ],
+                      "required": ["label"],
                       "additionalProperties": false
                     }
                   }
@@ -508,18 +500,12 @@
             "root": {
               "type": "Card",
               "slots": {
-                "child": [
-                  "col"
-                ]
+                "child": ["col"]
               }
             },
             "col": {
               "type": "Column",
-              "children": [
-                "title",
-                "field",
-                "submit"
-              ]
+              "children": ["title", "field", "submit"]
             },
             "title": {
               "type": "Text",

@@ -10,9 +10,7 @@
       "copilotkit": {
         "ui": {
           "1.0": {
-            "supportedCatalogIds": [
-              "wire"
-            ],
+            "supportedCatalogIds": ["wire"],
             "inlineCatalogs": [
               {
                 "catalogId": "wire",
@@ -46,9 +44,7 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "text"
-                      ],
+                      "required": ["text"],
                       "additionalProperties": false
                     }
                   },
@@ -60,9 +56,7 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "label"
-                      ],
+                      "required": ["label"],
                       "additionalProperties": false
                     },
                     "events": {
@@ -86,9 +80,7 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "label"
-                      ],
+                      "required": ["label"],
                       "additionalProperties": false
                     }
                   }
@@ -188,9 +180,7 @@
             "root": {
               "type": "Card",
               "slots": {
-                "child": [
-                  "co"
-                ]
+                "child": ["co"]
               }
             }
           }
@@ -213,9 +203,7 @@
           "value": {
             "type": "Card",
             "slots": {
-              "child": [
-                "col"
-              ]
+              "child": ["col"]
             }
           }
         }
@@ -248,14 +236,7 @@
             "dev.standard-ui/openui": {
               "values": {
                 "col": {
-                  "sites": [
-                    [
-                      "components",
-                      "root",
-                      "props",
-                      "child"
-                    ]
-                  ]
+                  "sites": [["components", "root", "props", "child"]]
                 }
               }
             }
@@ -279,9 +260,7 @@
           "value": {
             "type": "Card",
             "slots": {
-              "child": [
-                "col"
-              ]
+              "child": ["col"]
             }
           }
         },
@@ -290,9 +269,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "tit"
-            ]
+            "children": ["tit"]
           }
         },
         {
@@ -316,10 +293,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "title",
-              "fie"
-            ]
+            "children": ["title", "fie"]
           }
         }
       ]
@@ -339,11 +313,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "title",
-              "field",
-              "sub"
-            ]
+            "children": ["title", "field", "sub"]
           }
         }
       ]
@@ -363,11 +333,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "title",
-              "field",
-              "submit"
-            ]
+            "children": ["title", "field", "submit"]
           }
         }
       ]
@@ -460,10 +426,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "title",
-              "submit"
-            ],
+            "children": ["title", "submit"],
             "meta": {
               "dev.standard-ui/openui": {
                 "shapes": {
@@ -516,11 +479,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "title",
-              "field",
-              "submit"
-            ]
+            "children": ["title", "field", "submit"]
           }
         },
         {
@@ -607,10 +566,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "title",
-              "field"
-            ],
+            "children": ["title", "field"],
             "meta": {
               "dev.standard-ui/openui": {
                 "shapes": {
@@ -663,11 +619,7 @@
           "path": "/document/components/col",
           "value": {
             "type": "Column",
-            "children": [
-              "title",
-              "field",
-              "submit"
-            ]
+            "children": ["title", "field", "submit"]
           }
         },
         {
@@ -727,9 +679,7 @@
               "label": "Submit"
             },
             "slots": {
-              "onClick": [
-                "submit"
-              ]
+              "onClick": ["submit"]
             },
             "meta": {
               "dev.standard-ui/openui": {
