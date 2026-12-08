@@ -9,7 +9,7 @@ description: "Choose how the agent sends generated UI: with the render_ui tool, 
 The agent must send the UI to the app somehow: the browser, or a React Native app. Some agents are good at tool calls. Others only stream text, or you build their prompt yourself. A **transport** is the way the UI travels:
 
 - **Tool** (the default): the agent calls a `render_ui` tool.
-- **Markdown**: the agent writes the UI in `a2ui` code blocks inside its reply.
+- **Markdown**: the agent writes the UI in code blocks inside its reply: `a2ui` blocks for A2UI, or `ui` blocks with a `language` attribute for another library.
 
 Both transports use the same catalogs, surfaces, and components. Only the path between the agent and the app changes.
 
@@ -17,7 +17,7 @@ Both transports use the same catalogs, surfaces, and components. Only the path b
 
 | | Tool | Markdown |
 | --- | --- | --- |
-| The agent writes UI | as `render_ui` tool calls | in `a2ui` code blocks in its reply |
+| The agent writes UI | as `render_ui` tool calls | in `a2ui` or `ui language="..."` code blocks in its reply |
 | Checked before the app gets it | yes, by the runtime, and again in the app | in the app |
 | Text around the UI | a separate message | the same reply, before and after the UI |
 | Works with | agents that use the run's tools and context | any agent that streams text |
@@ -112,7 +112,7 @@ export const POST = handler;
 
 Your agent must use the tools and the context entries of the run. The built-in agent does this. For a LangGraph Python agent, add `CopilotKitMiddleware`.
 
-To make the model write json-render, add `format: jsonRender()` to this option. See [Formats](/generative-ui/components/formats#tool-transport-set-the-format-on-the-runtime).
+To make an agent write OpenUI Lang, json-render or Hashbrown, add `format` to this option. See [Agent UI libraries](/generative-ui/components/formats).
 
 ## Markdown transport
 
@@ -158,16 +158,11 @@ Set `transport: "markdown"`:
   </Tab>
 </Tabs>
 
-The provider sends the component schemas and a writing guide as context, and the agent writes the UI in its reply. See [Markdown mode](/generative-ui/components/markdown-mode) for what the agent writes, how it streams, and how to build your own prompt.
+The runtime adds a writing guide to the agent's context, and the agent writes the UI in its reply. The runtime turns each code block into a surface. See [Markdown mode](/generative-ui/components/markdown-mode) for what the agent writes, how it streams, and how to build your own prompt.
 
-## Choose the format
+## Choose the library
 
-The format is the language that the model writes its UI in. The default is A2UI 1.0. Each transport sets the format in a different place:
-
-- **Tool transport**: the runtime sets it, with `generativeUI: { format: jsonRender() }`.
-- **Markdown transport**: the provider sets it, with `format: jsonRender()` next to `transport: "markdown"`.
-
-The format is experimental. See [Formats](/generative-ui/components/formats) for the formats that you can use and the code for each framework.
+The agent writes A2UI 1.0 by default, on both transports. To give an agent another library, set `format` in the runtime option `generativeUI`. The provider does not change. See [Agent UI libraries](/generative-ui/components/formats).
 
 ## Only some agents
 

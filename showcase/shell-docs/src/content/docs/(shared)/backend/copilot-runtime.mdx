@@ -213,15 +213,17 @@ const runtime = new CopilotKitRuntime({
 });
 ```
 
-An agent that writes A2UI v0.9 (for example, with the Python `copilotkit.a2ui` helpers) needs `a2uiVersion: "0.9"`. The runtime then converts its surfaces to A2UI 1.0:
+By default, the agent writes A2UI 1.0. To give an agent another UI library, such as OpenUI Lang, json-render or Hashbrown, set `format`. See [Agent UI libraries](/generative-ui/components/formats).
+
+An agent that writes A2UI v0.9 (for example, with the Python `copilotkit.a2ui` helpers) needs `format: a2uiV09()`. The runtime then converts its surfaces to A2UI 1.0:
 
 ```ts title="app/api/copilotkit/route.ts"
 import { HttpAgent } from "@ag-ui/client";
-import { CopilotKitRuntime } from "@copilotkit/runtime";
+import { CopilotKitRuntime, a2uiV09 } from "@copilotkit/runtime";
 
 const runtime = new CopilotKitRuntime({
   agents: { default: new HttpAgent({ url: "http://localhost:8000/" }) },
-  generativeUI: { a2uiVersion: "0.9" },
+  generativeUI: { format: a2uiV09() },
 });
 ```
 

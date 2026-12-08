@@ -161,7 +161,7 @@ const runtime = new CopilotKitRuntime({
 });
 ```
 
-For a different format per agent, pass a record of agent id to format. An agent that is not in the record uses `a2ui()`, A2UI 1.0:
+For a different format per agent, pass a record of agent id to format. An agent that is not in the record uses `a2uiFromCatalog()`, A2UI 1.0:
 
 ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
 import { HttpAgent } from "@ag-ui/client";
@@ -198,14 +198,14 @@ That is all. The agent keeps its code, and its surfaces render in the chat.
 
 | `format`           | The agent gets                                                      | It writes |
 | ------------------ | ------------------------------------------------------------------- | --------- |
-| `a2ui()` (default) | The `render_ui` tool and the generative UI guide                    | A2UI 1.0  |
+| `a2uiFromCatalog()` (default) | The `render_ui` tool and the generative UI guide         | A2UI 1.0  |
 | `a2uiV09()`        | The v0.9 `render_a2ui` tool, its guide, and a v0.9 component schema | A2UI v0.9 |
 
 The runtime builds the v0.9 component schema from the client catalog. It has the 18 basic components of A2UI v0.9 (for example `Text`, `Row`, `Button`, `TextField`) and the components of your app. A run without a client catalog gets no schema.
 
 ### What the runtime converts
 
-- **Surfaces.** The runtime converts every v0.9 operation to 1.0 before it reaches the browser. This applies to an `a2ui()` agent too, for example when a tool result has v0.9 operations.
+- **Surfaces.** The runtime converts every v0.9 operation to 1.0 before it reaches the browser. This applies to an A2UI 1.0 agent too, for example when a tool result has v0.9 operations.
 - **Bindings.** `{ "path": "/x" }` becomes `{ "@path": "/x" }`, and `{ "call": ... }` becomes `{ "@call": ... }`.
 - **Basic components.** `Button.action` becomes `onClick`. A heading `Text` becomes `Title`, and a caption `Text` becomes `Caption`.
 - **The catalog id.** The v0.9 basic catalog id becomes the standard catalog id. A custom catalog id stays the same.

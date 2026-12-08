@@ -21,7 +21,7 @@ You have a chat surface and you want the agent to draw a dashboard from a typed 
 
 If you'd rather have a streaming progressive render than a one-shot JSON render, see the sibling page [Hashbrown](/generative-ui/hashbrown) for the same scenario with `@hashbrownai/react`.
 
-If you render with a CopilotKit catalog from `createGenerativeUI`, you do not need this renderer. Set the `jsonRender()` format, and the model writes json-render that your catalog renders, with no extra package. See [Formats](/generative-ui/components/formats#move-your-json-render-specs).
+If you render with a CopilotKit catalog from `createGenerativeUI`, you do not need this renderer. Set the json-render adapter for the agent on the runtime, and your catalog draws the json-render that the model writes. See [Agent UI libraries](/generative-ui/components/formats#json-render).
 
 ## Frontend
 

@@ -1,331 +1,120 @@
 ---
-title: "Write a custom format"
+title: "Write your own adapter"
 icon: "lucide/Puzzle"
-description: "Teach the model your own UI language with a GenerativeUIFormat, and render what it writes with your CopilotKit catalog."
+description: "Teach the agent your own UI language with a Standard UI adapter, and draw what it writes with your CopilotKit catalog."
 ---
 
 ## What is this?
 
-You have your own UI language. Or your model writes a short language better than A2UI or json-render. You want the model to write that language, and you want CopilotKit to render it with your catalog.
+Your agent writes a UI language that has no Standard UI adapter. It can be an in-house language, or a short language that your model writes well. You want the chat to draw it with your own catalog.
 
-Write a format. A format does two jobs:
+Write a Standard UI adapter. An adapter does two jobs:
 
-- **Teach.** `prompt` returns the guide that the model reads.
-- **Translate.** `createTranslator` turns what the model writes into A2UI 1.0 operations. The engine renders these operations with your catalog.
+- **Teach.** `instructions` returns the guide that the agent reads.
+- **Convert.** `toCore` turns what the agent writes into a Standard UI core document. The runtime sends the document to the chat, and your catalog draws it.
 
-For the built-in formats, `a2ui()` and `jsonRender()`, see [Formats](/generative-ui/components/formats).
+For the adapters that exist, see [Agent UI libraries](/generative-ui/components/formats).
 
-<Callout type="warn" title="Custom formats are experimental">
-  `GenerativeUIFormat` and its types are experimental. They can change in a
-  minor release. A custom format on the tool transport needs the TypeScript
-  runtime.
+<Callout type="warn" title="Preview">
+  The Standard UI packages are in preview and are not on npm yet. The `format`
+  option is experimental and needs the TypeScript runtime.
 </Callout>
 
 ## The interface
 
-| Member                        | Required | What it does                                                                                                                                                             |
-| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`                          | Yes      | The name of the format. CopilotKit knows a format by its `id`.                                                                                                           |
-| `prompt(manifest, transport)` | Yes      | Returns the guide that the model reads, for `"tool"` or for `"markdown"`.                                                                                                |
-| `createTranslator(context)`   | Yes      | Makes a translator for one tool call or for one code block.                                                                                                              |
-| `tool`                        | No       | `{ name, description, parameters(manifest) }`: the tool that the model calls. Without it, the runtime adds no tool and no guide, and the run continues without a change. |
-| `fence`                       | No       | The language of the markdown code block. Without it, the format does not work on the markdown transport.                                                                 |
+An adapter is an object with a `"~standard-ui"` property. These are the members that the runtime uses:
 
-The translator gets a context:
+| Member         | Required | What it does                                                                     |
+| -------------- | -------- | -------------------------------------------------------------------------------- |
+| `vendor`       | Yes      | The name of the language.                                                        |
+| `language`     | Yes      | The media type of the language, for example `text/vnd.acme.text-lines;version=1`. The agent writes it in the `language` attribute of a markdown fence. |
+| `validate`     | Yes      | Checks a whole document in your language. Returns `{ value }` or `{ issues }`.   |
+| `toCore`       | Yes      | Converts a document to the core document.                                        |
+| `instructions` | No       | The guide that the agent reads.                                                  |
 
-- `transport`: `"tool"` or `"markdown"`.
-- `manifest`: the components, functions, targets and surfaces of the run.
-- `fallbackSurfaceId`: markdown only. The surface id for this code block.
+Later, when you need them:
 
-The translator has two methods:
+- `parser`: streams the UI while the agent writes it. Without a parser, a surface shows when the agent has written all of it.
+- `outputSchema`: a JSON Schema for a JSON language. With it, the `render_ui` arguments are the document itself. Without it, `render_ui` takes your text in one string argument, `ui`.
 
-- `push(delta)`: gets the next part of the text. It returns the outputs that this part completes. On the tool transport, it also returns `target` when the text names the target.
-- `end()`: the text is complete. It returns the last outputs, and `truncated: true` when the text stopped inside an item.
+The full interface is the [Standard UI library interface](https://standard-ui.dev/spec/0.1/library-interface).
 
-Each output has one of two shapes:
-
-- `{ operation }`: an A2UI 1.0 operation: `createSurface`, `updateComponents`, `updateDataModel` or `deleteSurface`. The engine validates it against your catalog before it renders it.
-- `{ rejected }`: the reason why the translator did not translate an item. The model reads the reason in the next run.
-
-## Write a format
-
-This example language has one kind of line. Each line `text <id> <words>` shows one `Text` component:
-
-```text
-text greeting Hello!
-text status Your order ships today.
-```
+## Write the adapter
 
 <Steps>
 <Step>
-### Write the format
+### Convert your language
 
-```ts title="app/text-lines.ts"
-import type {
-  GenerativeUIFormat,
-  GenerativeUIFormatOutput,
-} from "@copilotkit/runtime";
+This language has one line of text for each line of a card. `toCore` puts each line in a `Text` component inside a `Card`. Both are components of the [standard catalog](/generative-ui/components/standard-catalog):
 
-const LANGUAGE = [
-  "Write the UI as lines. Each line is: text <id> <words>",
-  "<id> is a new name with no spaces. <words> is the text to show.",
-  "Example:",
-  "text greeting Hello!",
-  "text status Your order ships today.",
-].join("\n");
+{/* kiira: ignore, imports @standard_ui/ag-ui, which is in preview and not on npm yet */}
 
-/**
- * Reads the lines of one surface. Each line `text <id> <words>` adds a
- * Text component to the root Column of the surface.
- */
-function createLineReader(surfaceId: string) {
-  const childIds: string[] = [];
-  return (line: string) => {
-    const outputs: GenerativeUIFormatOutput[] = [];
-    if (line.trim() === "") return outputs;
-    const [kind, id, ...words] = line.trim().split(/\s+/);
-    if (kind !== "text" || !id || words.length === 0) {
-      outputs.push({ rejected: `cannot read "${line}". ${LANGUAGE}` });
-      return outputs;
-    }
-    if (childIds.length === 0) {
-      outputs.push({
-        operation: { version: "1.0", createSurface: { surfaceId } },
+```ts ignore title="app/api/copilotkit/text-lines.ts"
+import type { StandardUIV1 } from "@standard_ui/ag-ui";
+
+type Lines = string[];
+
+export const textLines: StandardUIV1<Lines> = {
+  "~standard-ui": {
+    version: 1,
+    vendor: "text-lines",
+    language: "text/vnd.acme.text-lines;version=1",
+    catalog: () => ({}),
+    validate(value) {
+      if (typeof value !== "string") {
+        return { issues: [{ message: "Write the UI as text." }] };
+      }
+      const lines = value.split("\n").filter((line) => line.trim() !== "");
+      return { value: lines };
+    },
+    toCore(lines) {
+      const ids = lines.map((_, index) => `line-${index}`);
+      const components: Record<string, unknown> = {
+        root: { type: "Card", children: ids },
+      };
+      lines.forEach((text, index) => {
+        components[ids[index]] = { type: "Text", props: { text } };
       });
-    }
-    childIds.push(id);
-    outputs.push({
-      operation: {
-        version: "1.0",
-        updateComponents: {
-          surfaceId,
-          components: [
-            { id: "root", component: "Column", children: [...childIds] },
-            { id, component: "Text", text: words.join(" ") },
-          ],
-        },
-      },
-    });
-    return outputs;
-  };
-}
-
-/** Tool transport: waits for the complete args, then reads every line. */
-function createToolTranslator() {
-  let text = "";
-  let done = false;
-  return {
-    push(delta: string) {
-      text += delta;
-      if (done) return { outputs: [] };
-      let args;
-      try {
-        args = JSON.parse(text);
-      } catch {
-        return { outputs: [] }; // The args are not complete yet.
-      }
-      done = true;
-      const { target, surfaceId, lines } = args;
-      const isValid =
-        typeof target === "string" &&
-        typeof surfaceId === "string" &&
-        Array.isArray(lines);
-      if (!isValid) {
-        return { outputs: [{ rejected: "send target, surfaceId and lines" }] };
-      }
-      const readLine = createLineReader(surfaceId);
-      return { target, outputs: lines.map(String).flatMap(readLine) };
+      return { value: { root: "root", components } };
     },
-    end() {
-      return { outputs: [], truncated: !done };
-    },
-  };
-}
-
-/** Markdown transport: reads each complete line of the code block. */
-function createMarkdownTranslator(surfaceId: string) {
-  const readLine = createLineReader(surfaceId);
-  let pending = "";
-  return {
-    push(delta: string) {
-      const lines = (pending + delta).split("\n");
-      pending = lines.pop() ?? ""; // Keep the unfinished last line.
-      return { outputs: lines.flatMap(readLine) };
-    },
-    end() {
-      const outputs = readLine(pending);
-      pending = "";
-      return { outputs, truncated: false };
-    },
-  };
-}
-
-/** The text-lines format: one Text component on each line. */
-export function textLines() {
-  const format: GenerativeUIFormat = {
-    id: "text-lines",
-    fence: "text-lines",
-    tool: {
-      name: "render_text_lines",
-      description: "Show UI as lines of text. Follow the guide in context.",
-      parameters: (manifest) => ({
-        type: "object",
-        properties: {
-          target: { type: "string", enum: manifest.targets.map((t) => t.id) },
-          surfaceId: {
-            type: "string",
-            description: "A new id for each surface.",
-          },
-          lines: { type: "array", items: { type: "string" } },
-        },
-        required: ["target", "surfaceId", "lines"],
-      }),
-    },
-    prompt: (_manifest, transport) =>
-      transport === "tool"
-        ? `To show UI, call render_text_lines. ${LANGUAGE}`
-        : `To show UI, write a text-lines code block. ${LANGUAGE}`,
-    createTranslator: ({ transport, fallbackSurfaceId }) =>
-      transport === "tool"
-        ? createToolTranslator()
-        : // The markdown transport always gives an id for the code block.
-          createMarkdownTranslator(fallbackSurfaceId ?? "text-lines"),
-  };
-  return format;
-}
+    instructions: () =>
+      "To show a card, write one line of plain text for each line of the card.",
+  },
+};
 ```
 
-What each part does:
-
-- **`createLineReader`** turns one line into operations. The first line also creates the surface. Each line adds a `Text` to the `Column` with the id `root`, because a surface renders from the component `root`.
-- **The tool translator** waits for the complete args, then reads all lines. The model sends `{ target, surfaceId, lines }`.
-- **The markdown translator** reads each complete line, and keeps the unfinished last line for later. The surface fills in line by line while the reply streams.
-- **A line that does not match** becomes `{ rejected }`. The model reads the reason and can correct the line.
-
-In an app that has no `@copilotkit/runtime`, import the same types from `@copilotkit/react-core/generative-ui`, `@copilotkit/angular/generative-ui` or `@copilotkit/vue/generative-ui`.
+The `type` of each component must be a component name in your client catalog.
 
 </Step>
 <Step>
-### Set it on the runtime (tool transport)
+### Set the adapter on the runtime
 
-Add the format to the runtime option `generativeUI`:
+Pass the adapter in `generativeUI.format`, for all agents or for one agent:
 
-```ts title="app/api/copilotkit/[[...slug]]/route.ts"
-import {
-  CopilotKitRuntime,
-  createCopilotKitRuntimeHandler,
-} from "@copilotkit/runtime";
+{/* kiira: ignore, imports the reader's own adapter file */}
+
+```ts ignore title="app/api/copilotkit/[[...slug]]/route.ts"
+import { CopilotKitRuntime } from "@copilotkit/runtime";
 import { BuiltInAgent } from "@copilotkit/runtime/agent";
 import { openaiText } from "@tanstack/ai-openai";
-import { textLines } from "../../../text-lines";
+import { textLines } from "../text-lines";
 
 const runtime = new CopilotKitRuntime({
   agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
-  generativeUI: { format: textLines() },
+  generativeUI: { format: textLines },
 });
-
-const handler = createCopilotKitRuntimeHandler({
-  runtime,
-  basePath: "/api/copilotkit",
-});
-
-export const GET = handler;
-export const POST = handler;
 ```
-
-The agent gets the `render_text_lines` tool and your guide. To set the format for one agent only, pass a record of agent id to format, for example `format: { shop: textLines() }`. An agent that is not in the record uses `a2ui()`.
-
-</Step>
-<Step>
-### Set it on the client (markdown transport)
-
-Add `format` next to `transport: "markdown"`. Create the format one time, outside your components:
-
-<Tabs groupId="frontend_framework" items={["React", "Angular", "React Native", "Vue"]} persist>
-  <Tab value="React">
-    ```tsx title="app/providers.tsx"
-    "use client";
-    import { CopilotKitProvider } from "@copilotkit/react-core";
-    import { standardUI } from "@copilotkit/react-core/generative-ui";
-    import { textLines } from "./text-lines";
-
-    const format = textLines();
-
-    export function Providers({ children }: { children: React.ReactNode }) {
-      return (
-        <CopilotKitProvider
-          runtimeUrl="/api/copilotkit"
-          generativeUI={{ ui: standardUI, transport: "markdown", format }}
-        >
-          {children}
-        </CopilotKitProvider>
-      );
-    }
-    ```
-
-  </Tab>
-  <Tab value="Angular">
-    ```ts title="src/app/app.config.ts"
-    import type { ApplicationConfig } from "@angular/core";
-    import { provideCopilotKit } from "@copilotkit/angular";
-    import { provideGenerativeUI, standardUI } from "@copilotkit/angular/generative-ui";
-    import { textLines } from "./text-lines";
-
-    export const appConfig: ApplicationConfig = {
-      providers: [
-        provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
-        provideGenerativeUI({ ui: standardUI, transport: "markdown", format: textLines() }),
-      ],
-    };
-    ```
-
-  </Tab>
-  <Tab value="React Native">
-    React Native always uses the tool transport, so the client has no `format` option. Set the format on the runtime, as in the step before this one.
-  </Tab>
-  <Tab value="Vue">
-    ```vue title="src/App.vue"
-    <script setup lang="ts">
-    import { CopilotKitProvider } from "@copilotkit/vue";
-    import { standardUI } from "@copilotkit/vue/generative-ui";
-    import { textLines } from "./text-lines";
-
-    const format = textLines();
-    </script>
-
-    <template>
-      <CopilotKitProvider runtime-url="/api/copilotkit" :generativeUI="{ ui: standardUI, transport: 'markdown', format }">
-        <slot />
-      </CopilotKitProvider>
-    </template>
-    ```
-
-  </Tab>
-</Tabs>
-
-The provider sends your guide as context. The model then writes its UI in `text-lines` code blocks:
-
-````markdown
-Here is your update:
-
-```text-lines
-text greeting Hello!
-text status Your order ships today.
-```
-````
-
-See [Markdown mode](/generative-ui/components/markdown-mode) for how the code blocks stream and render.
 
 </Step>
 </Steps>
 
-## Hide and react
+What the agent gets:
 
-Your translator can put two CopilotKit extensions on a component, at `metadata.extensions.copilotkit`:
+- **Tool transport**: `render_ui`, with your text in its `ui` argument, and your instructions.
+- **Markdown transport**: your instructions, and a guide to write the UI in a ```` ```ui language="text/vnd.acme.text-lines;version=1" ```` fence.
 
-- `visible`: when it is false, the component does not render.
-- `watch`: runs an action when a value in the data model changes.
+## Use the catalog of the client
 
-They work for every format. See [Hide and react](/generative-ui/components/formats#hide-and-react-visible-and-watch) for their shape.
+Sometimes your adapter needs the components that the client sends, for example to list them in `instructions`. Pass a function in place of the adapter. The runtime calls it on each run, with the catalog of the client, and uses the adapter that it returns. `a2uiFromCatalog()` from `@copilotkit/runtime` works this way.
 
-Ask the agent to say hello. It writes `text-lines`, and your catalog renders each line as a `Text` component.
+Ask the agent to say hello. It writes two lines of text, and the chat draws them as a card.

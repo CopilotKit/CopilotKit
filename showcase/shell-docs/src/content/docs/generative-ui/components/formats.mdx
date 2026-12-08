@@ -1,55 +1,35 @@
 ---
-title: "Formats"
+title: "Agent UI libraries"
 icon: "lucide/Braces"
-description: "Choose the language that the model writes its UI in: A2UI 1.0, json-render, OpenUI Lang, or A2UI v0.9. The same catalog renders every format."
+description: "Let each agent write UI in the library it knows: A2UI by default, or OpenUI, json-render or Hashbrown. Your catalog draws the same components for every library."
 ---
 
 ## What is this?
 
-Your team already knows json-render or OpenUI Lang. Or your model writes one of them better than A2UI operations. Or you want shorter UI replies, so the UI shows sooner. You want the model to write that language, and you still want your own catalog to render the result.
+Your agent writes UI in one library, and your app draws it with your own components. Some agents write A2UI. Other agents already know OpenUI Lang, json-render or Hashbrown, and you do not want to teach them a new language.
 
-A **format** is the language that the model writes its UI in. You pick the format, and CopilotKit translates it. Your catalog, your components, your targets, and your functions stay the same for every format.
+You set the library of each agent on the runtime. The runtime converts what the agent writes, so the chat draws the components of your catalog, whatever the library.
 
-<Callout type="warn" title="Formats are experimental">
-  The `format` option and the format functions are experimental. Their names and
-  their options can change in a minor release.
+<Callout type="warn" title="Preview">
+  The `@standard_ui/*` packages are in preview and are not on npm yet. The
+  `format` option is experimental. Its name and its values can change in a
+  minor release.
 </Callout>
 
-## Pick a format
+## Use A2UI: nothing to do
 
-| Format         | The model writes                              | Transports                         | Use it when                                                                                                             |
-| -------------- | --------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `a2ui()`       | [A2UI 1.0](https://a2ui.org) operations       | tool, markdown                     | You start a new app. This is the default.                                                                               |
-| `jsonRender()` | json-render specs, as JSON patches (RFC 6902) | tool, markdown                     | Your team or your model knows json-render.                                                                              |
-| `openuiLang()` | [OpenUI Lang](https://www.openui.com/docs/openui-lang) programs, one statement per line | tool, markdown | You want short UI replies, or your team or your model knows OpenUI Lang. |
-| `a2uiV09()`    | A2UI v0.9                                     | tool, set on the runtime only      | You have an agent that writes A2UI v0.9. See [Keep a v0.9 agent](/generative-ui/components/from-a2ui#keep-a-v09-agent). |
-| Your own       | Your own language                             | the ones that your format supports | No built-in format fits. See [Write a custom format](/generative-ui/components/custom-format).                          |
-
-An OpenUI Lang statement has no JSON keys and no quotes around names. So a program is shorter than the same UI in a JSON format, and its stream ends sooner.
-
-`jsonRender()` and `openuiLang()` are part of CopilotKit. You do not install a json-render package or an OpenUI package.
-
-The [transport](/generative-ui/components/transports) decides where you set the format:
-
-- **Tool transport**: the runtime sets the format.
-- **Markdown transport**: the client sets the format.
-
-## Tool transport: set the format on the runtime
-
-Add `format` to the runtime option `generativeUI`:
+A2UI 1.0 is the default. With no `format`, the agent writes A2UI 1.0 over the catalog that your client sends. Your provider and your runtime stay as they are:
 
 ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
 import {
   CopilotKitRuntime,
   createCopilotKitRuntimeHandler,
-  jsonRender,
 } from "@copilotkit/runtime";
 import { BuiltInAgent } from "@copilotkit/runtime/agent";
 import { openaiText } from "@tanstack/ai-openai";
 
 const runtime = new CopilotKitRuntime({
   agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
-  generativeUI: { format: jsonRender() },
 });
 
 const handler = createCopilotKitRuntimeHandler({
@@ -61,265 +41,220 @@ export const GET = handler;
 export const POST = handler;
 ```
 
-The agent gets the `render_ui` tool and the guide of the format. The provider in your app does not change.
+This is the same as `generativeUI: { format: a2uiFromCatalog() }`. You do not need to write it.
 
-For OpenUI Lang, import `openuiLang` from `@copilotkit/runtime` and set `generativeUI: { format: openuiLang() }`.
+## Use another library for one agent
 
-To give each agent its own format, pass a record of agent id to format:
+Each library has a Standard UI adapter. You give the adapter to the runtime:
 
-{/* kiira: ignore, imports the reader's own agents, which kiira cannot see */}
+| Library     | Install                                | `format` value                                          |
+| ----------- | -------------------------------------- | ------------------------------------------------------- |
+| A2UI 1.0    | (built in)                             | `a2uiFromCatalog()` (the default)                       |
+| OpenUI Lang | `npm install @standard_ui/openui`      | `createOpenUI({ library })`                             |
+| json-render | `npm install @standard_ui/json-render` | `jsonRender`, or `createJsonRenderAdapter({ catalog })` |
+| Hashbrown   | `npm install @standard_ui/hashbrown`   | `createHashbrownAdapter({ components })`                |
 
-```ts ignore
-import { CopilotKitRuntime, a2uiV09, jsonRender } from "@copilotkit/runtime";
-import { currentAgent, legacyAgent } from "./agents";
+This example gives the `shop` agent OpenUI Lang. The other agents keep A2UI.
 
-const runtime = new CopilotKitRuntime({
-  agents: { legacy: legacyAgent, current: currentAgent },
-  generativeUI: { format: { legacy: a2uiV09(), current: jsonRender() } },
+<Steps>
+<Step>
+### Install the adapter
+
+```bash
+npm install @standard_ui/openui
+```
+
+</Step>
+<Step>
+### Describe your components to the adapter
+
+The adapter teaches the model which components it can write. Use the names and the props of the components in your client catalog. This one describes `ProductCard` from the [shop catalog](/generative-ui/components/catalogs):
+
+{/* kiira: ignore, imports @standard_ui/openui, which is in preview and not on npm yet */}
+
+```ts ignore title="app/api/copilotkit/openui.ts"
+import { createOpenUI } from "@standard_ui/openui";
+
+export const shopOpenUI = createOpenUI({
+  library: {
+    root: "ProductCard",
+    schema: {
+      properties: { ProductCard: { $ref: "#/$defs/ProductCard" } },
+      $defs: {
+        ProductCard: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            price: { type: "number" },
+            imageUrl: { type: "string" },
+          },
+          required: ["name", "price", "imageUrl"],
+        },
+      },
+    },
+  },
 });
 ```
 
-An agent that is not in the record uses `a2ui()`.
+If you already have an OpenUI library from `createLibrary`, pass `library.toSpec()`.
 
-On the client, `format` is for the markdown transport only. With the tool transport, a `format` on the provider is a type error, because the runtime picks the format.
+</Step>
+<Step>
+### Set the adapter for the agent
 
-<Callout type="info" title="Other runtimes">
-  The json-render and OpenUI Lang tool transport needs the TypeScript runtime.
-  The Python, Go, Ruby and .NET runtimes support A2UI 1.0 and A2UI v0.9 on the
-  tool transport. To use json-render or OpenUI Lang with those runtimes, use the
-  markdown transport. The browser translates the fences, so it works with any
-  runtime.
-</Callout>
+Pass a record of agent id to format:
 
-## Markdown transport: set the format on the client
+{/* kiira: ignore, imports the reader's own agents and the preview @standard_ui/openui package */}
 
-Add `format` next to `transport: "markdown"`:
+```ts ignore title="app/api/copilotkit/[[...slug]]/route.ts"
+import { CopilotKitRuntime } from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+import { shopOpenUI } from "../openui";
 
-<Tabs groupId="frontend_framework" items={["React", "Angular", "React Native", "Vue"]} persist>
-  <Tab value="React">
-    ```tsx title="app/providers.tsx"
-    "use client";
-    import { CopilotKitProvider } from "@copilotkit/react-core";
-    import { jsonRender, standardUI } from "@copilotkit/react-core/generative-ui";
+const runtime = new CopilotKitRuntime({
+  agents: {
+    shop: new BuiltInAgent({ model: openaiText("gpt-6-luna") }),
+    support: new BuiltInAgent({ model: openaiText("gpt-6-luna") }),
+  },
+  generativeUI: { format: { shop: shopOpenUI } },
+});
+```
 
-    export function Providers({ children }: { children: React.ReactNode }) {
-      return (
-        <CopilotKitProvider
-          runtimeUrl="/api/copilotkit"
-          generativeUI={{ ui: standardUI, transport: "markdown", format: jsonRender() }}
-        >
-          {children}
-        </CopilotKitProvider>
-      );
-    }
-    ```
+An agent that is not in the record uses A2UI 1.0. To set one library for every agent, pass the adapter itself: `generativeUI: { format: shopOpenUI }`.
 
-  </Tab>
-  <Tab value="Angular">
-    ```ts title="src/app/app.config.ts"
-    import type { ApplicationConfig } from "@angular/core";
-    import { provideCopilotKit } from "@copilotkit/angular";
-    import { jsonRender, provideGenerativeUI, standardUI } from "@copilotkit/angular/generative-ui";
+</Step>
+</Steps>
 
-    export const appConfig: ApplicationConfig = {
-      providers: [
-        provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
-        provideGenerativeUI({ ui: standardUI, transport: "markdown", format: jsonRender() }),
-      ],
-    };
-    ```
+Ask the `shop` agent to show a product. It calls `render_ui` with an OpenUI Lang program, and the chat draws your `ProductCard`. The arguments of a component follow the order of its `properties` in the spec:
 
-  </Tab>
-  <Tab value="React Native">
-    React Native always uses the tool transport, so the client has no `format` option. Set the format on the runtime, as in [Tool transport](#tool-transport-set-the-format-on-the-runtime).
-  </Tab>
-  <Tab value="Vue">
-    ```vue title="src/App.vue"
-    <script setup lang="ts">
-    import { CopilotKitProvider } from "@copilotkit/vue";
-    import { jsonRender, standardUI } from "@copilotkit/vue/generative-ui";
+```json
+{ "ui": "root = ProductCard(\"Desk lamp\", 59, \"/lamp.png\")" }
+```
 
-    const format = jsonRender();
-    </script>
+The provider in your app does not change.
 
-    <template>
-      <CopilotKitProvider runtime-url="/api/copilotkit" :generativeUI="{ ui: standardUI, transport: 'markdown', format }">
-        <slot />
-      </CopilotKitProvider>
-    </template>
-    ```
+### What the agent gets
 
-  </Tab>
-</Tabs>
-
-The provider sends the json-render guide as context. The model then writes its UI in `json-render` code blocks. See [Markdown mode](/generative-ui/components/markdown-mode) for how the blocks stream and render.
-
-For OpenUI Lang, import `openuiLang` from the same entry point and pass `format: openuiLang()`. The model then writes its UI in `openui` code blocks.
-
-## What the model writes
+- **Tool transport**: the `render_ui` tool, with the schema and the instructions of the adapter. Each call shows a new surface. When your app has targets other than the chat, the tool also takes a `target` argument. See [Surfaces](/generative-ui/components/surfaces).
+- **Markdown transport**: no tool. The guide tells the agent to write its UI in a ```` ```ui ```` code fence, with the media type of the library in its `language` attribute, for example ```` ```ui language="text/vnd.openui-lang;version=1.0" ````. For A2UI, the fence is ```` ```a2ui ````. See [Markdown mode](/generative-ui/components/markdown-mode#write-blocks-of-another-library).
 
 ### json-render
 
-With `jsonRender()`, the model builds a spec of elements with JSON patches. In markdown, each line of a `json-render` block is one patch:
+The `jsonRender` adapter reads any json-render spec. Pass it as it is. Do not call it:
 
-````markdown
-Move the slider to change the seat count:
+{/* kiira: ignore, imports the reader's own agents and the preview @standard_ui/json-render package */}
 
-```json-render
-{"op":"add","path":"/state","value":{"seats":10}}
-{"op":"add","path":"/root","value":"plan"}
-{"op":"add","path":"/elements/plan","value":{"type":"Card","props":{},"children":["title","seats","total","discount"]}}
-{"op":"add","path":"/elements/title","value":{"type":"Title","props":{"text":"Plan estimator"}}}
-{"op":"add","path":"/elements/seats","value":{"type":"Slider","props":{"label":"Seats","min":1,"max":50,"value":{"$bindState":"/seats"}}}}
-{"op":"add","path":"/elements/total","value":{"type":"Text","props":{"text":{"$template":"${/seats} seats selected"}}}}
-{"op":"add","path":"/elements/discount","value":{"type":"Text","props":{"text":"Volume discount applies"},"visible":{"$state":"/seats","gt":20}}}
+```ts ignore
+import { jsonRender } from "@standard_ui/json-render";
+
+const runtime = new CopilotKitRuntime({
+  agents: { dashboard: dashboardAgent },
+  generativeUI: { format: { dashboard: jsonRender } },
+});
 ```
-````
 
-With the tool transport, the model puts the same patches in the `patches` array of `render_ui`. This call shows the first two:
+If you have a json-render catalog from `defineCatalog`, use `createJsonRenderAdapter({ catalog })` to also check the component types. The `type` of each element must be a component name in your client catalog.
+
+### Hashbrown
+
+Create the adapter from the components that the model can write. Give each prop a JSON Schema:
+
+{/* kiira: ignore, imports the preview @standard_ui/hashbrown package */}
+
+```ts ignore
+import { createHashbrownAdapter } from "@standard_ui/hashbrown";
+
+export const shopHashbrown = createHashbrownAdapter({
+  components: [
+    {
+      name: "ProductCard",
+      description: "One product.",
+      props: {
+        name: { type: "string" },
+        price: { type: "number" },
+        imageUrl: { type: "string" },
+      },
+    },
+  ],
+});
+```
+
+If your server already uses Hashbrown, pass `responseSchema: createUiJsonSchema({ components })` from `@hashbrownai/core` in place of `components`.
+
+### A v0.9 agent
+
+An agent that writes A2UI v0.9 uses `a2uiV09()` from `@copilotkit/runtime`. See [Keep a v0.9 agent](/generative-ui/components/from-a2ui#keep-a-v09-agent).
+
+### No adapter for your library
+
+Write your own adapter. See [Write your own adapter](/generative-ui/components/custom-format).
+
+## Return UI from a backend tool
+
+Your backend tool already has the data. You want its result to show a card, and you do not want the model to call `render_ui` with the same data again.
+
+Return an object with a `standard-ui` key. Its value is a list of Standard UI messages:
 
 ```json
 {
-  "target": "chat",
-  "surfaceId": "plan",
-  "patches": [
-    { "op": "add", "path": "/state", "value": { "seats": 10 } },
-    { "op": "add", "path": "/root", "value": "plan" }
+  "standard-ui": [
+    {
+      "type": "surface.create",
+      "surfaceId": "lamp-card",
+      "document": {
+        "root": "card",
+        "components": {
+          "card": {
+            "type": "ProductCard",
+            "props": { "name": "Desk lamp", "price": 59, "imageUrl": "/lamp.png" }
+          }
+        }
+      }
+    }
   ]
 }
 ```
 
-The surface renders each element as soon as its patch arrives.
+Rules for the message:
 
-### OpenUI Lang
+- `surfaceId`: an id that no open surface of the thread has.
+- `document.root`: the id of the component that the surface shows.
+- `type` of each component: a component name in your client catalog.
 
-With `openuiLang()`, the model writes a program. In markdown, the program goes in an `openui` block. This one uses the standard catalog:
+For example, a LangGraph tool in Python returns the object as JSON text:
 
-````markdown
-Enter your email to join the beta:
+```python
+import json
+import uuid
+from langchain_core.tools import tool
 
-```openui
-root = Card([title, email, buttons])
-$email = ""
-title = Title("Join the beta")
-email = TextField("Email", $email)
-buttons = Row([Button("Clear", @Reset($email)), Button("Join", @ToAssistant("Join the beta", {email: $email}))])
-```
-````
-
-How to read it:
-
-- Each line is one statement: `name = Expression`. The model writes `root` first. `root` is the component that the surface shows.
-- A name is the id of the component. A parent lists its children by name. A child can be defined on a later line.
-- The args go in the order of the catalog: `Button` takes `label`, then `onClick`. To skip an optional arg, the model gives the args after it by name, last: `Card([title], footer=buttons)`.
-- `$email = ""` declares a variable with its default. `TextField("Email", $email)` writes what the user types to `$email`.
-- The surface renders each statement as soon as its line is complete.
-
-With the tool transport, the model puts the same lines in the `program` string of `render_ui`, separated by `\n`. To change the surface later, it sends only the statements that change:
-
-```json
-{
-  "target": "chat",
-  "surfaceId": "beta",
-  "program": "title = Title(\"The beta is full. Join the waitlist\")"
-}
-```
-
-The surface keeps its other statements and replaces `title`. `root = null` deletes the surface.
-
-## Move your json-render specs
-
-Most of json-render works as you know it. The component names come from your CopilotKit catalog, not from a json-render catalog.
-
-| json-render                                     | In CopilotKit                                                                                                                                       |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `root`, `elements`, `type`, `props`, `children` | Supported. `children` fills the one list slot of the component. A component with no list slot cannot take children.                                 |
-| `state`, `$state`, `$bindState`                 | Supported. `$bindState` writes what the user enters back to the state.                                                                              |
-| `$template`, `$cond`, conditions                | Supported. Conditions use `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `not`, `$and` and `$or`.                                                           |
-| `$computed`                                     | Only with [function values](/generative-ui/components/state-and-actions#compute-values-in-the-browser), such as `calc` and `formatCurrency`.        |
-| `repeat`, `$item`, `$bindItem`, `$index`        | Supported.                                                                                                                                          |
-| `on`                                            | An action with the name of a catalog function runs that function in the browser. An action with any other name goes to the agent as a user message. |
-| `visible`, `watch`                              | Supported. See the next section.                                                                                                                    |
-
-A patch can use the ops `add`, `replace` and `remove`. The runtime (or, in markdown, the browser) rejects other ops and tells the model why.
-
-## Move your OpenUI Lang prompts
-
-CopilotKit reads a subset of OpenUI Lang. The component names come from your CopilotKit catalog, not from an OpenUI library. Each component takes its args in its `parameterOrder`. See [Positional parameter order](/generative-ui/components/catalogs#positional-parameter-order). After those, an arg can also go by name.
-
-Statements and values:
-
-| OpenUI Lang | In CopilotKit |
-| --- | --- |
-| `root = Card(...)`, `title = Title("Hi")` | Supported. The name is the id of the component. Write the same name again to replace the component. |
-| An inline call, such as `Row([Button("Ok")])` | Supported. CopilotKit gives the inline component an id. |
-| `$name = "default"`, `$name` in an arg | Supported. An input writes what the user enters to the variable. |
-| `plan = {price: 29}`, `plan` or `plan.price` in an arg | Supported. The statement declares data, and the arg reads it. |
-| Strings, numbers, `true`, `false`, `null`, `[lists]`, `{key: value}` | Supported. Object keys can have quotes or not. |
-| Named args, such as `TextField("Name", $name, placeholder="Your name")` | Supported after the other args. The name must be a prop, slot or event of the component. |
-
-Actions, in an event arg:
-
-| OpenUI Lang | In CopilotKit |
-| --- | --- |
-| `@ToAssistant("message", {key: value})` | Sends the message and the values to the agent as a user message. |
-| `@OpenUrl("https://...")` | Opens the URL in a new tab. |
-| `@Set($name, value)`, `@Reset($name)` | Set the variable, or set it back to its default, in the browser with [`setData`](/generative-ui/components/state-and-actions#set-a-value-on-a-click). The agent is not told. For `@Reset`, write `$name = <value>` on an earlier line. |
-| `@addToCart("p-1", 2)` | Runs the catalog function `addToCart` in the browser. The args follow the order of its parameters. You can also give them by name, `@addToCart(productId="p-1", quantity=2)`, or pass one object. |
-| `@Name({key: value})` with any other name | Sends the event `Name` and the values to the agent as a user message. |
-
-`Action([...])` works with one action in it.
-
-CopilotKit drops a statement that uses one of these, and tells the model why:
-
-- `Query` and `Mutation`. Write the data as a statement: `items = [...]`.
-- `@Run` and the built-in functions, such as `@Filter`, `@Sort`, `@Count`, `@Sum` and `@Each`.
-- Ternaries (`a ? b : c`) and `+`.
-- More than one action in one event.
-- A component that is not in your catalog.
-- A named arg that the component does not have, such as `Card(variant="outline")` when `Card` has no `variant` prop.
-- A named arg in a built-in action, such as `@Set($name, value="")`.
-
-## Hide and react: `visible` and `watch`
-
-Two element keys work with every format:
-
-- `visible`: a condition. When it is false, the element does not render.
-- `watch`: a map from a state path to an action. The action runs when the value at that path changes. It does not run on the first render.
-
-The json-render guide teaches both keys to the model. In A2UI 1.0, put them on the component at `metadata.extensions.copilotkit`:
-
-```json
-{
-  "id": "discount",
-  "component": "Text",
-  "text": "Volume discount applies",
-  "metadata": {
-    "extensions": {
-      "copilotkit": {
-        "visible": {
-          "@call": "calc",
-          "args": { "expression": "seats > 20", "seats": { "@path": "/seats" } }
+@tool
+def show_product(name: str, price: float, image_url: str) -> str:
+    """Show one product card to the user."""
+    card = {
+        "type": "surface.create",
+        "surfaceId": f"product-{uuid.uuid4()}",
+        "document": {
+            "root": "card",
+            "components": {
+                "card": {
+                    "type": "ProductCard",
+                    "props": {"name": name, "price": price, "imageUrl": image_url},
+                },
+            },
         },
-        "watch": { "/seats": { "event": { "name": "seatsChanged" } } }
-      }
     }
-  }
-}
+    return json.dumps({"standard-ui": [card]})
 ```
 
-In A2UI 1.0:
-
-- `visible` is a literal boolean, a binding (`{"@path": "/show"}`), or a function value (`{"@call": ...}`).
-- `watch` takes the same actions as an event: `{ "event": { "name", "context" } }` sends an event to the agent, and `{ "functionCall": ... }` runs a function in the browser.
-
-Other A2UI renderers ignore `metadata`, so these keys do not break them.
+The runtime reads the tool result on every run, for every library and both transports. The agent needs no `render_ui` tool for this.
 
 ## Limits
 
-- **React Native**: the client always uses the tool transport. Set the format on the runtime.
-- **json-render and OpenUI Lang on the tool transport**: only the TypeScript runtime supports them. The markdown transport works with every runtime.
-- **OpenUI Lang in markdown**: each `openui` block makes a new surface. To change a surface with only the changed statements, use the tool transport.
-- **`$computed`**: only function values. A function that you declare in the catalog runs from an action (`on`), not from `$computed`.
+- **One surface per call.** Each `render_ui` call and each code fence shows a new surface. The agent cannot change a surface that it showed before.
+- **No target in a fence.** A code fence always shows its surface in the chat.
+- **TypeScript runtime.** `format` is an option of the TypeScript runtime.
+- **Frameworks.** This page covers React and Vue apps.
 
-Your model now writes json-render or OpenUI Lang, and your own catalog renders it.
+Ask your agent for a product now. It writes OpenUI Lang, json-render or Hashbrown, and the chat draws your own `ProductCard`.
