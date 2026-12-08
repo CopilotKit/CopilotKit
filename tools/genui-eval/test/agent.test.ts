@@ -85,6 +85,24 @@ const REPLIES: Record<string, string> = {
   })}`,
   "demo-define-churn":
     "Churn is the share of customers who stop paying in a period.",
+  // A button that calls an app function of the manifest.
+  "demo-lookup": `Look it up.\n\n${fence({
+    version: "1.0",
+    createSurface: {
+      surfaceId: "lookup",
+      components: [
+        { id: "root", component: "Column", children: ["go"] },
+        {
+          id: "go",
+          component: "Button",
+          label: "Look up revenue",
+          onPress: {
+            functionCall: { "@call": "lookup", args: { metric: "revenue" } },
+          },
+        },
+      ],
+    },
+  })}`,
 };
 
 /** A model that streams a fixed text reply. */
@@ -118,8 +136,8 @@ function scriptedModel(text: string) {
 
 /**
  * A plain AG-UI agent over HTTP: it takes RunAgentInput as JSON and streams
- * the events of a built-in agent back as SSE. The harness's `eval-<case>`
- * thread id picks the reply.
+ * the events of a built-in agent back as SSE. The harness's
+ * `eval-<case>-<uuid>` thread id picks the reply.
  */
 let server: Server;
 let url: string;
@@ -131,7 +149,8 @@ beforeAll(async () => {
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const input = JSON.parse(Buffer.concat(chunks).toString()) as RunAgentInput;
     received.push(input);
-    const reply = REPLIES[input.threadId.replace(/^eval-/, "")] ?? "Hello.";
+    const caseId = input.threadId.replace(/^eval-(.*)-[0-9a-f-]{36}$/, "$1");
+    const reply = REPLIES[caseId] ?? "Hello.";
     const agent = new BuiltInAgent({
       model: scriptedModel(reply),
       maxSteps: 1,
@@ -211,6 +230,69 @@ describe("runSample with an agent endpoint", () => {
     expect(input.context.some((e) => e.value.includes("42000"))).toBe(true);
   });
 
+  it("gives each sample its own thread, so samples of a case can run at once", async () => {
+    received.length = 0;
+    const c = cases["demo-revenue-kpi"];
+    const outs = await Promise.all(
+      [0, 1].map(() =>
+        runSample({
+          case: c,
+          transport: "markdown",
+          entry: { model: `agui:${url}` },
+          catalog,
+        }),
+      ),
+    );
+    expect(outs.map((o) => o.surfaces.length)).toEqual([1, 1]);
+    const threads = received.map((input) => input.threadId);
+    expect(new Set(threads).size).toBe(2);
+    for (const thread of threads)
+      expect(thread.startsWith("eval-demo-revenue-kpi-")).toBe(true);
+  });
+
+  it("offers the app functions of the manifest to the agent and the client", async () => {
+    if (catalog.source.kind !== "manifest") throw new Error("not a manifest");
+    const withLookup = loadCatalog({
+      ...catalog.source,
+      manifest: {
+        ...catalog.source.manifest,
+        functions: {
+          ...catalog.source.manifest.functions,
+          lookup: {
+            description: "Looks up a metric",
+            parameters: {
+              type: "object",
+              properties: { metric: { type: "string" } },
+            },
+          },
+        },
+      },
+    });
+    const c = { ...cases["demo-revenue-kpi"], id: "demo-lookup" };
+    received.length = 0;
+    const out = await runSample({
+      case: c,
+      transport: "markdown",
+      entry: { model: `agui:${url}` },
+      catalog: withLookup,
+    });
+    const envelope = (received[0].forwardedProps as any).copilotkit.ui["1.0"];
+    expect(Object.keys(envelope.inlineCatalogs[0].functions)).toContain(
+      "lookup",
+    );
+    expect(out.rejected).toEqual([]);
+    // Without it in the manifest, the call names no function.
+    const without = await runSample({
+      case: c,
+      transport: "markdown",
+      entry: { model: `agui:${url}` },
+      catalog,
+    });
+    expect(without.rejected.map((r) => r.reason).join(" ")).toContain(
+      'function "lookup" is not exposed',
+    );
+  });
+
   it("runs the middleware here for agui: and leaves it to the runtime for runtime:", async () => {
     received.length = 0;
     const c = cases["demo-revenue-kpi"];
@@ -255,6 +337,9 @@ describe("runEval with an agent endpoint and a catalog", () => {
 
     const byCase = Object.fromEntries(samples.map((s) => [s.case, s]));
     const kpi = byCase["demo-revenue-kpi"];
+    // The request is kept with the sample, so a later edit of the cases
+    // file does not pair a new request with an old reply.
+    expect(kpi.request).toBe(cases["demo-revenue-kpi"].message);
     expect(kpi.tiers.validity.pass).toBe(true);
     expect(kpi.tiers.fidelity.pass).toBe(true);
     expect(kpi.components).toEqual(["Column", "KpiCard"]);

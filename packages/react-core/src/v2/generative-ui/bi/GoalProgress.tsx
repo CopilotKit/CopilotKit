@@ -40,15 +40,20 @@ function dayNumber(date: Date) {
  */
 export function goalFigures(props: GoalProgressProps) {
   const value = isFigure(props.value) ? props.value : undefined;
-  const target =
-    isFigure(props.target) && props.target !== 0 ? props.target : undefined;
+  // Zero is a target (no incidents), and so is a negative one; both are
+  // shown and compared with. Only a positive target gives a share: a share
+  // of zero or of a negative figure has no meaning, so no bar fills.
+  const target = isFigure(props.target) ? props.target : undefined;
   const share =
-    value !== undefined && target !== undefined ? value / target : undefined;
+    value !== undefined && target !== undefined && target > 0
+      ? value / target
+      : undefined;
   const start = parseDay(props.start);
   const end = parseDay(props.end);
   const asOf = parseDay(props.asOf) ?? new Date();
   let elapsed: number | undefined;
-  if (start && end && dayNumber(end) > dayNumber(start)) {
+  // A period of one day counts too: it is over at the end of that day.
+  if (start && end && dayNumber(end) >= dayNumber(start)) {
     // Both ends count: 1 Oct to 31 Dec is 92 days, and on 1 Oct one has passed.
     const days = dayNumber(end) - dayNumber(start) + 1;
     const passed = dayNumber(asOf) - dayNumber(start) + 1;
@@ -60,7 +65,7 @@ export function goalFigures(props: GoalProgressProps) {
       : undefined;
   const up = props.goodWhen !== "down";
   let status: { text: string; tone: Tone } | undefined;
-  if (share !== undefined && target !== undefined && value !== undefined) {
+  if (target !== undefined && value !== undefined) {
     if (up && value >= target)
       status = { text: "Target reached", tone: "positive" };
     else if (!up && value > target)

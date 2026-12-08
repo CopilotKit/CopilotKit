@@ -145,6 +145,32 @@ describe("buildReport", () => {
     );
   });
 
+  it("does not compare runs of different catalogs, a legacy run being standard", () => {
+    const report = buildReport(
+      {
+        run: { ...run("after"), catalog: "demo/cards@1" },
+        samples: [sample({})],
+      },
+      { run: run("before"), samples: [sample({ pass: false })] },
+    );
+    expect(report.base!.delta).toEqual([]);
+    expect(report.base!.warnings).toEqual([
+      "the runs used different catalogs (demo/cards@1 vs standard); no baseline comparison",
+    ]);
+    const same = buildReport(
+      {
+        run: { ...run("after"), catalog: "demo/cards@1" },
+        samples: [sample({})],
+      },
+      {
+        run: { ...run("before"), catalog: "demo/cards@1" },
+        samples: [sample({ pass: false })],
+      },
+    );
+    expect(same.base!.delta.length).toBeGreaterThan(0);
+    expect(same.base!.warnings).toEqual([]);
+  });
+
   it("does not compare raw validity with legacy post-repair validity", () => {
     const before = run("before");
     delete before.validityMode;

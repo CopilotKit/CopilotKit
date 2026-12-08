@@ -4,7 +4,12 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { checkCasesFit, loadCases, loadCasesFile, selectCases } from "./cases";
 import type { EvalCase } from "./cases";
-import { catalogSource, isStandard, loadCatalog } from "./catalog";
+import {
+  appFunctions,
+  catalogSource,
+  isStandard,
+  loadCatalog,
+} from "./catalog";
 import type { EvalConfig, Preset, Transport } from "./config";
 import { resolvePlan, TRANSPORTS } from "./config";
 import { renderedPrompts } from "./harness";
@@ -255,8 +260,15 @@ async function commandRun(config: EvalConfig, values: Values) {
     cases.map((c) => c.case),
     { id: catalog.id, standard: isStandard(catalog) },
   );
-  const estimate = estimateRun({ config, plan, spec, catalog, caseCount });
   const { tasks, skipped } = planTasks(cases, plan);
+  const estimate = estimateRun({
+    config,
+    plan,
+    spec,
+    catalog,
+    caseCount,
+    tasks,
+  });
   const samples = tasks.length;
   process.stderr.write(
     `${samples} samples (${caseCount} cases × ${plan.models.length} models × ${plan.transports.length} transports × ${plan.samples}${skipped.length ? `, ${skipped.length} skipped` : ""}), estimated $${estimate.toFixed(2)}, budget $${budgetUsd.toFixed(2)}\n`,
@@ -315,7 +327,10 @@ function commandReport(values: Values, positionals: string[]) {
   print(values, report, formatReport(report));
 }
 
-/** The request of each case of a run, by case id: from its cases file, or the training cases. */
+/**
+ * The request of each case of an older run, by case id: from its cases
+ * file, or the training cases. A newer run keeps the request of each sample.
+ */
 function caseMessages(run: { casesFile?: string }) {
   const cases =
     run.casesFile && existsSync(resolve(run.casesFile))
@@ -334,7 +349,10 @@ function commandFailures(values: Values, positionals: string[]) {
     tier: values.tier as Tier | undefined,
     case: values.case,
     limit: num(values.limit, "limit"),
-  }).map((row) => ({ ...row, message: messages[row.case] }));
+  }).map(({ request, ...row }) => ({
+    ...row,
+    message: request ?? messages[row.case],
+  }));
   const text = rows
     .map(
       (r) =>
@@ -361,10 +379,8 @@ function commandPrompt(values: Values) {
     );
     return;
   }
-  const prompts = renderedPrompts(
-    spec,
-    loadCatalog(catalogSource(values.catalog)).ui,
-  );
+  const catalog = loadCatalog(catalogSource(values.catalog));
+  const prompts = renderedPrompts(spec, catalog.ui, appFunctions(catalog));
   const transport = values.transport as Transport | undefined;
   if (transport && !TRANSPORTS.includes(transport))
     throw new Error(`Unknown transport "${transport}"`);
@@ -398,7 +414,7 @@ function commandLabel(values: Values, positionals: string[]) {
   const rows: LabelRow[] = picked.map((s) => ({
     key: `${s.case}|${s.model}|${s.transport}|${s.sample}`,
     case: s.case,
-    message: messages[s.case] ?? "",
+    message: s.request ?? messages[s.case] ?? "",
     reply: s.output.text,
     surfaces: s.output.toolCalls.length
       ? JSON.stringify(s.output.toolCalls)

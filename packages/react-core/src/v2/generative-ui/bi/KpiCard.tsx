@@ -39,11 +39,13 @@ function aggregateOf(
   aggregate: KpiCardProps["aggregate"],
 ) {
   if (!key) return undefined;
+  // The last value is the final row's, also when it is missing: headcount
+  // without a September figure is not August's headcount.
+  if (aggregate === "last") return numberAt(rows[rows.length - 1], key);
   const values = rows
     .map((row) => numberAt(row, key))
     .filter((value): value is number => value !== undefined);
   if (values.length === 0) return undefined;
-  if (aggregate === "last") return values[values.length - 1];
   const sum = values.reduce((total, value) => total + value, 0);
   return aggregate === "average" ? sum / values.length : sum;
 }
@@ -90,6 +92,11 @@ export function kpiFigures(props: KpiCardProps) {
   const format = props.format ?? (fromCounts ? "percent" : "number");
   const options = { format, currency: props.currency, unit: props.unit };
   const moved = changeOf(value, props.previous, format);
+  // The amount it moved, also from zero, where there is no percentage.
+  const difference =
+    value !== undefined && isFigure(props.previous)
+      ? value - props.previous
+      : undefined;
   return {
     value,
     format,
@@ -98,9 +105,9 @@ export function kpiFigures(props: KpiCardProps) {
     change: moved?.change,
     changeText: moved?.text,
     amount:
-      moved === undefined || format === "percent" || moved.difference === 0
+      difference === undefined || format === "percent" || difference === 0
         ? undefined
-        : formatDelta(moved.difference, options),
+        : formatDelta(difference, options),
     counts: fromCounts
       ? `${formatFigure(props.numerator)} of ${formatFigure(props.denominator)}`
       : undefined,
@@ -215,7 +222,8 @@ export function KpiCard(props: KpiCardProps) {
         </div>
       </div>
       <Sparkline values={sparkline} />
-      {figures.changeText !== undefined && figures.change !== undefined ? (
+      {(figures.changeText !== undefined && figures.change !== undefined) ||
+      figures.amount ? (
         <div
           style={{
             display: "flex",
@@ -225,11 +233,13 @@ export function KpiCard(props: KpiCardProps) {
             ...textFont("xs"),
           }}
         >
-          <ChangeBadge
-            change={figures.change}
-            text={figures.changeText}
-            tone={changeTone(figures.change, props.goodWhen)}
-          />
+          {figures.changeText !== undefined && figures.change !== undefined ? (
+            <ChangeBadge
+              change={figures.change}
+              text={figures.changeText}
+              tone={changeTone(figures.change, props.goodWhen)}
+            />
+          ) : null}
           {comparison ? <span style={SMALL_MUTED}>{comparison}</span> : null}
         </div>
       ) : null}

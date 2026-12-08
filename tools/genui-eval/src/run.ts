@@ -11,7 +11,7 @@ import {
   tokenBound,
   worstSampleCost,
 } from "./cost";
-import { isStandard, loadCatalog } from "./catalog";
+import { appFunctions, isStandard, loadCatalog } from "./catalog";
 import type { EvalCatalog } from "./catalog";
 import { catalogFor, renderedPrompts, runSample } from "./harness";
 import { JUDGE_PASS, judgeSample } from "./judge";
@@ -180,7 +180,11 @@ export function promptFingerprint(
   transports: Transport[],
   catalog?: EvalCatalog,
 ) {
-  const prompts = renderedPrompts(spec, catalog?.ui);
+  const prompts = renderedPrompts(
+    spec,
+    catalog?.ui,
+    catalog ? appFunctions(catalog) : {},
+  );
   const hashes: RunRecord["promptHashes"] = {};
   const sizes: RunRecord["promptSizes"] = {};
   /** Token upper bounds of each guide (its UTF-8 bytes), for the budget. */
@@ -217,6 +221,8 @@ export function providerStop(
 export function estimateRun(
   options: Pick<RunOptions, "config" | "plan" | "spec" | "catalog"> & {
     caseCount: number;
+    /** The planned tasks (see `planTasks`): only these are priced. */
+    tasks?: ReadonlyArray<Pick<Task, "entry" | "transport">>;
   },
 ) {
   const { sizes } = promptFingerprint(
@@ -224,6 +230,19 @@ export function estimateRun(
     options.plan.transports,
     options.catalog,
   );
+  if (options.tasks) {
+    return options.tasks.reduce(
+      (total, task) =>
+        total +
+        estimateSampleCost(
+          options.config,
+          task.entry.model,
+          options.plan.judge,
+          sizes[task.transport] ?? 0,
+        ),
+      0,
+    );
+  }
   let total = 0;
   for (const entry of options.plan.models) {
     for (const t of options.plan.transports) {
@@ -266,14 +285,15 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
   const unknownDescriptions = spec
     ? catalogFor(spec, catalog.ui).unknownDescriptions
     : [];
+  const { tasks, skipped } = planTasks(cases, plan);
   const estimatedCostUsd = estimateRun({
     config,
     plan,
     spec,
     catalog,
     caseCount: cases.length,
+    tasks,
   });
-  const { tasks, skipped } = planTasks(cases, plan);
   const run: RunRecord = {
     id: newRunId(),
     kind: options.kind ?? "run",
@@ -464,6 +484,7 @@ async function runTask(
     : code.validity.reasons;
   const sample: SampleRecord = {
     case: task.case.id,
+    request: task.case.message,
     split: task.split,
     tags: task.case.tags,
     model: task.entry.id,

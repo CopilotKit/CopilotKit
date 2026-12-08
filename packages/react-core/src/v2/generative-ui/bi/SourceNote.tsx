@@ -18,6 +18,14 @@ export type SourceNoteProps = Partial<z.output<typeof sourceNoteSchema>>;
  * behind "How this was calculated". A figure without its source and period
  * is a figure nobody can check.
  */
+function hostOf(href: string) {
+  try {
+    return new URL(href).hostname || href;
+  } catch {
+    return href;
+  }
+}
+
 export function SourceNote({
   source,
   url,
@@ -28,8 +36,9 @@ export function SourceNote({
   sample,
   query,
 }: SourceNoteProps) {
-  const named = source?.trim() ?? "";
   const href = url ? safeHref(url) : undefined;
+  // A link needs a name: without a source, the link's host names it.
+  const named = source?.trim() || (href ? hostOf(href) : "");
   const parts: string[] = [];
   if (dateRange?.trim()) parts.push(dateRange.trim());
   if (units?.trim()) parts.push(units.trim());

@@ -360,7 +360,8 @@ export const SAMPLES: Sample[] = [
   {
     id: "filters",
     name: "FilterBar + SourceNote",
-    question: "Show monthly churn rate for 2026 and let me filter by segment.",
+    question:
+      "Show bookings for Q3 2026 and let me filter by period or segment.",
     components: [
       {
         id: "root",

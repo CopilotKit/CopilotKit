@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { fireEvent, within } from "@testing-library/react";
+import { act, fireEvent, within } from "@testing-library/react";
 import {
   BI_CATALOG_ID,
+  GenerativeUIError,
   biDeclarations,
   makeFormatter,
 } from "@copilotkit/shared/generative-ui";
-import { renderSurface } from "../../standard/__tests__/render";
+import { SURFACE_ID, renderSurface } from "../../standard/__tests__/render";
 import { valueDomain } from "../../standard/Chart";
 import { biUI } from "../index";
 import { toCsv, totalsOf, columnsOf } from "../DataTable";
@@ -14,7 +15,7 @@ import { goalFigures } from "../GoalProgress";
 import { kpiFigures } from "../KpiCard";
 import { rankItems } from "../Ranking";
 import { groupedBy } from "../parts";
-import { chartRows, inTimeOrder } from "../TrendChart";
+import { chartRows, inTimeOrder, isolatedDot } from "../TrendChart";
 
 const render = (
   ...args: Parameters<typeof renderSurface> extends [unknown, ...infer Rest]
@@ -705,5 +706,333 @@ describe("standard Chart fixes", () => {
   it("keeps one decimal in compact figures", () => {
     expect(makeFormatter("currency", "USD")!(1_500_000)).toBe("$1.5M");
     expect(makeFormatter("number", undefined)!(4_580_000)).toBe("4.6M");
+  });
+});
+
+describe("review fixes", () => {
+  const regions = {
+    id: "region",
+    label: "Region",
+    value: "all",
+    options: [
+      { label: "All", value: "all" },
+      { label: "Enterprise", value: "ent" },
+    ],
+  };
+
+  it("FilterBar takes back a pick the runtime did not send", async () => {
+    const v = render([
+      {
+        id: "root",
+        component: "FilterBar",
+        filters: [regions],
+        onChange: { event: { name: "filter" } },
+      },
+    ]);
+    const select = (await v.findByLabelText("Region")) as HTMLSelectElement;
+    v.forwardEvent.mockResolvedValueOnce({
+      ok: false,
+      error: new GenerativeUIError("agent_busy", "busy"),
+    });
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "ent" } });
+    });
+    expect(select.value).toBe("all");
+    // A pick that was sent stays until the model answers.
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "ent" } });
+    });
+    expect(select.value).toBe("ent");
+  });
+
+  it("FilterBar shows the model's filters when it sends them again, even unchanged", async () => {
+    const component = {
+      id: "root",
+      component: "FilterBar",
+      filters: [regions],
+      onChange: { event: { name: "filter" } },
+    };
+    const v = render([component]);
+    const select = (await v.findByLabelText("Region")) as HTMLSelectElement;
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "ent" } });
+    });
+    expect(select.value).toBe("ent");
+    act(() =>
+      v.update({
+        version: "1.0",
+        updateComponents: {
+          surfaceId: SURFACE_ID,
+          components: [{ ...component, filters: [{ ...regions }] }],
+        },
+      }),
+    );
+    expect(select.value).toBe("all");
+  });
+
+  it("FilterBar only shows when no event is bound, and keeps one control per id", async () => {
+    const v = render([
+      {
+        id: "root",
+        component: "FilterBar",
+        filters: [regions, { ...regions, label: "Again", value: "ent" }],
+      },
+    ]);
+    const select = (await v.findByLabelText("Region")) as HTMLSelectElement;
+    expect(select.disabled).toBe(true);
+    expect(select.value).toBe("all");
+    expect(bi("FilterBar").querySelectorAll("select").length).toBe(1);
+  });
+
+  it("DataTable opens a row from the keyboard, once per click", async () => {
+    const v = render([
+      {
+        id: "root",
+        component: "DataTable",
+        title: "Deals",
+        data: [{ account: "Globex", amount: 5 }],
+        onRowSelect: { event: { name: "open_deal" } },
+      },
+    ]);
+    await v.findByText("Deals");
+    const open = v.getByRole("button", { name: "Globex" });
+    expect(open.closest("td")).not.toBeNull();
+    fireEvent.click(open);
+    expect(v.forwardEvent).toHaveBeenCalledTimes(1);
+    expect(v.forwardEvent.mock.calls[0][0].context).toMatchObject({
+      row: { account: "Globex" },
+    });
+    // The row still opens on a click anywhere in it.
+    fireEvent.click(v.getByText("5"));
+    expect(v.forwardEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it("DataTable's CSV never runs a formula and quotes a carriage return", () => {
+    const cols = columnsOf({}, [{ name: "", amount: 0 }]);
+    expect(
+      toCsv(
+        [
+          { name: "=HYPERLINK(1)", amount: -5 },
+          { name: "@SUM(A1)", amount: "-12.5" },
+          { name: "+1+1", amount: "a\rb" },
+        ],
+        cols,
+      ),
+    ).toBe("name,amount\n'=HYPERLINK(1),-5\n'@SUM(A1),-12.5\n'+1+1,\"a\rb\"");
+    expect(toCsv([], [{ key: "x", label: "-cmd", format: "text" }])).toBe(
+      "'-cmd",
+    );
+  });
+
+  it("DataTable sorts mixed numbers and text in one order, totals only its own sums, and pages at least one row", async () => {
+    const v = render([
+      {
+        id: "root",
+        component: "DataTable",
+        title: "Mixed",
+        data: [
+          { id: 2, toString: "a" },
+          { id: "15", toString: "b" },
+          { id: 10, toString: "c" },
+        ],
+        columns: [{ key: "id" }, { key: "toString", format: "text" }],
+        sortBy: { key: "id", direction: "asc" },
+        totals: true,
+        pageSize: 0.5,
+      },
+    ]);
+    await v.findByText("Mixed");
+    const ids = () =>
+      [...bi("DataTable").querySelectorAll("[data-bi-row] td:first-child")].map(
+        (cell) => cell.textContent,
+      );
+    expect(ids()).toEqual(["2"]);
+    fireEvent.click(v.getByRole("button", { name: "Next" }));
+    expect(ids()).toEqual(["10"]);
+    fireEvent.click(v.getByRole("button", { name: "Next" }));
+    expect(ids()).toEqual(["15"]);
+    const total = bi("DataTable").querySelector("[data-bi-total]")!;
+    expect(total.textContent).not.toContain("function");
+  });
+
+  it("keeps grouped series apart from an xKey that looks like one", () => {
+    const grouped = groupedBy({
+      data: [{ "group:0": "2026-01", region: "NA", revenue: 100 }],
+      xKey: "group:0",
+      seriesKey: "region",
+      series: ["revenue"],
+    });
+    expect(grouped.data).toEqual([{ "group:0": "2026-01", "series:0": 100 }]);
+    expect(grouped.series).toEqual([{ key: "series:0", label: "NA" }]);
+  });
+
+  it("KpiCard takes the final row for last, and shows the amount moved from zero", async () => {
+    expect(
+      kpiFigures({
+        data: [
+          { month: "2026-08", headcount: 100 },
+          { month: "2026-09", headcount: null },
+        ],
+        valueKey: "headcount",
+        aggregate: "last",
+      }).value,
+    ).toBeUndefined();
+    const figures = kpiFigures({ value: 150, previous: 0, format: "currency" });
+    expect(figures.changeText).toBeUndefined();
+    expect(figures.amount).toBe("+$150");
+    const v = render([
+      {
+        id: "root",
+        component: "KpiCard",
+        label: "New revenue",
+        value: 150,
+        previous: 0,
+        previousLabel: "vs last month",
+        format: "currency",
+      },
+    ]);
+    await v.findByText("New revenue");
+    expect(bi("KpiCard").textContent).toContain("vs last month · +$150");
+    expect(bi("KpiCard").querySelector("[data-bi-change]")).toBeNull();
+  });
+
+  it("DataView's tabs are one tab stop the arrow keys move along, over a labelled panel", async () => {
+    const v = render([
+      {
+        id: "root",
+        component: "DataView",
+        title: "Win rate",
+        data: [
+          { region: "NA", rate: 0.42 },
+          { region: "EMEA", rate: 0.3 },
+        ],
+        xKey: "region",
+        format: "percent",
+      },
+    ]);
+    await v.findByText("Win rate");
+    const chart = v.getByRole("tab", { name: "Chart" });
+    const table = v.getByRole("tab", { name: "Table" });
+    expect(chart.tabIndex).toBe(0);
+    expect(table.tabIndex).toBe(-1);
+    chart.focus();
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    expect(table.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(table);
+    const panel = v.getByRole("tabpanel");
+    expect(panel.getAttribute("aria-labelledby")).toBe(table.id);
+    // With no series, the table formats the measure as the chart does.
+    expect(panel.textContent).toContain("42%");
+    expect(panel.textContent).not.toContain("0.42");
+    fireEvent.keyDown(table, { key: "Home" });
+    expect(chart.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("Drivers shows a material gap on a large metric, and a rate's drivers in points", async () => {
+    const big = driversOf({
+      start: 10_000_000,
+      end: 10_010_000,
+      data: [{ region: "NA", change: 6_000 }],
+      labelKey: "region",
+      changeKey: "change",
+    });
+    expect(big.at(-1)).toEqual({
+      label: "Everything else",
+      change: 4_000,
+      rest: true,
+    });
+    // Rounding noise still stays out.
+    expect(
+      driversOf({
+        start: 10_000_000,
+        end: 10_010_000.01,
+        data: [{ region: "NA", change: 10_000 }],
+        labelKey: "region",
+        changeKey: "change",
+      }).map((driver) => driver.label),
+    ).toEqual(["NA"]);
+    const v = render([
+      {
+        id: "root",
+        component: "Drivers",
+        metric: "Win rate",
+        startLabel: "Q2",
+        start: 0.24,
+        endLabel: "Q3",
+        end: 0.27,
+        data: [{ segment: "SMB", change: 0.03 }],
+        labelKey: "segment",
+        changeKey: "change",
+        format: "percent",
+      },
+    ]);
+    await v.findByText("SMB");
+    expect(
+      bi("Drivers").querySelector("[data-bi-driver-change]")?.textContent,
+    ).toBe("+3 pts");
+  });
+
+  it("GoalProgress handles a one-day period, a zero target and a negative target", () => {
+    expect(
+      goalFigures({
+        value: 5,
+        target: 10,
+        start: "2026-10-01",
+        end: "2026-10-01",
+        asOf: "2026-10-01",
+      }).status,
+    ).toEqual({ text: "Target missed", tone: "negative" });
+    const incidents = goalFigures({ value: 1, target: 0, goodWhen: "down" });
+    expect(incidents.target).toBe(0);
+    expect(incidents.share).toBeUndefined();
+    expect(incidents.status).toEqual({ text: "Over target", tone: "negative" });
+    const loss = goalFigures({ value: -20, target: -10 });
+    expect(loss.share).toBeUndefined();
+    expect(loss.status).toBeUndefined();
+    expect(goalFigures({ value: -5, target: -10 }).status?.text).toBe(
+      "Target reached",
+    );
+  });
+
+  it("SourceNote names a link whose source is blank", async () => {
+    const v = render([
+      {
+        id: "root",
+        component: "SourceNote",
+        source: "  ",
+        url: "https://example.com/dash",
+      },
+    ]);
+    const link = await v.findByRole("link");
+    expect(link.textContent).toBe("example.com");
+  });
+
+  it("Ranking shows at least one row for a fractional limit", () => {
+    expect(
+      rankItems({
+        data: [
+          { p: "A", v: 2 },
+          { p: "B", v: 1 },
+        ],
+        labelKey: "p",
+        valueKey: "v",
+        limit: 0.5,
+        showOther: false,
+      }).map((item) => item.label),
+    ).toEqual(["A"]);
+  });
+
+  it("TrendChart dots only the values no line can reach", () => {
+    const data = [
+      { "a::actual": 1, "b::actual": undefined },
+      { "a::actual": 2, "b::actual": undefined },
+      { "a::actual": 3, "b::actual": 5 },
+    ];
+    expect(isolatedDot(data, "a::actual", "red")).toBe(false);
+    const dot = isolatedDot(data, "b::actual", "red");
+    expect(typeof dot).toBe("function");
+    if (typeof dot !== "function") return;
+    expect(dot({ index: 0, cx: 1, cy: 1 })).toBeNull();
+    expect(dot({ index: 2, cx: 1, cy: 1 })).not.toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import {
   GENERATIVE_UI_CONTEXT_DESCRIPTION,
   GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
   GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
+  GENERATIVE_UI_RENDER_TOOL,
   applyDescriptionOverrides,
   buildGenerativeUIMarkdownGuidelines,
   buildGenerativeUIPrompt,
@@ -19,6 +20,7 @@ import {
   validateOperation,
 } from "@copilotkit/shared";
 import type {
+  GenerativeUIFunctionManifest,
   GenerativeUIPromptSpec,
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
@@ -43,7 +45,7 @@ import {
 import type { GenerativeUI } from "./engine";
 import { MAX_OUTPUT_TOKENS, tokenBound } from "./cost";
 import { agentUrl, isAgentModel, isFakeModel } from "./models";
-import { loadCatalog } from "./catalog";
+import { appFunctions, loadCatalog } from "./catalog";
 import {
   callCompose,
   composeArgs,
@@ -87,17 +89,19 @@ export interface SampleOutput {
  * The parts of the catalog that one run uses, with the description
  * overrides. The overrides name standard components; on another catalog
  * the ones it does not have are reported in `unknownDescriptions`.
+ * `functions` are the app functions the client exposes (see `appFunctions`).
  */
 export function catalogFor(
   spec: GenerativeUIPromptSpec,
   ui: GenerativeUI = standardUI,
+  functions: Record<string, GenerativeUIFunctionManifest> = {},
 ) {
-  const base = buildCatalogManifest(ui);
+  const base = buildCatalogManifest(ui, { functions });
   const { manifest, unknown } = applyDescriptionOverrides(
     base,
     spec.descriptions,
   );
-  return { ui, manifest, unknownDescriptions: unknown };
+  return { ui, functions, manifest, unknownDescriptions: unknown };
 }
 
 /** The text of a model prompt, for the record and the token estimate. */
@@ -296,9 +300,13 @@ function buildInput(
       instructions,
     },
   );
-  // The descriptions of the spec reach the runtime through the catalog.
+  // The descriptions of the spec and the app functions reach the runtime
+  // through the catalog.
   const inline = envelope["1.0"].inlineCatalogs?.[0];
-  if (inline) inline.components = manifest.components;
+  if (inline) {
+    inline.components = manifest.components;
+    inline.functions = manifest.functions;
+  }
   const guide =
     transport === "markdown"
       ? [
@@ -325,7 +333,9 @@ function buildInput(
     { id: randomUUID(), role: "user", content: `${c.message}${marker}` },
   ];
   return {
-    threadId: `eval-${c.id}`,
+    // One thread per sample: samples of a case can run at the same time, and
+    // a runtime refuses a second run on a thread that is running.
+    threadId: `eval-${c.id}-${randomUUID()}`,
     runId: randomUUID(),
     messages,
     tools: [],
@@ -340,7 +350,7 @@ interface Collected {
   text: string;
   toolArgs: string[];
   surfaces: Map<string, GenerativeUISurfaceContent>;
-  /** What the runtime told the model about each render_ui call. */
+  /** What the runtime told the model about each render_ui call (not other tools). */
   toolResults: Array<{
     rejected: GenerativeUIRejectedOperation[];
     reason?: string;
@@ -349,10 +359,11 @@ interface Collected {
 }
 
 /** Collects the events of a run into the reply, the tool calls and the surfaces. */
-function collect(events: Observable<BaseEvent>) {
+export function collect(events: Observable<BaseEvent>) {
   return new Promise<Collected>((resolve) => {
     let text = "";
     const args = new Map<string, string>();
+    const toolNames = new Map<string, string>();
     const surfaces = new Map<string, GenerativeUISurfaceContent>();
     const toolResults: Array<{
       rejected: GenerativeUIRejectedOperation[];
@@ -367,6 +378,7 @@ function collect(events: Observable<BaseEvent>) {
             break;
           case EventType.TOOL_CALL_START:
             args.set(event.toolCallId, "");
+            toolNames.set(event.toolCallId, event.toolCallName);
             break;
           case EventType.TOOL_CALL_ARGS:
             args.set(
@@ -389,6 +401,10 @@ function collect(events: Observable<BaseEvent>) {
             break;
           }
           case EventType.TOOL_CALL_RESULT: {
+            // An endpoint's own tools (a lookup that fails, say) say
+            // nothing about the UI.
+            if (toolNames.get(event.toolCallId) !== GENERATIVE_UI_RENDER_TOOL)
+              break;
             try {
               const result = JSON.parse(event.content) as {
                 status?: string;
@@ -522,7 +538,8 @@ export async function runSample(input: {
   catalog?: EvalCatalog;
 }): Promise<SampleOutput> {
   const spec = input.spec ?? defaultGenerativeUIPromptSpec();
-  const catalog = catalogFor(spec, (input.catalog ?? loadCatalog()).ui);
+  const evalCatalog = input.catalog ?? loadCatalog();
+  const catalog = catalogFor(spec, evalCatalog.ui, appFunctions(evalCatalog));
   // Only a fake needs to know the case, to pick its scripted reply.
   const marker = isFakeModel(input.entry.model)
     ? ` [case:${input.case.id}] [transport:${input.transport}]`
@@ -582,7 +599,7 @@ export async function runSample(input: {
     } as Message;
     const result = buildMarkdownSurfaces([message], {
       ui: catalog.ui,
-      functions: {},
+      functions: catalog.functions,
       running: false,
     });
     const built = result.surfaces;
@@ -648,8 +665,9 @@ export async function runSample(input: {
 export function renderedPrompts(
   spec: GenerativeUIPromptSpec = defaultGenerativeUIPromptSpec(),
   ui: GenerativeUI = standardUI,
+  functions: Record<string, GenerativeUIFunctionManifest> = {},
 ) {
-  const { manifest } = catalogFor(spec, ui);
+  const { manifest } = catalogFor(spec, ui, functions);
   const guideline = buildGenerativeUIMarkdownGuidelines(
     generativeUIGuideFeatures(manifest),
     spec,

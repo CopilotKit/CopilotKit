@@ -281,6 +281,14 @@ export function buildReport(
         );
       }
     }
+    // A run without a catalog id used the standard catalog.
+    const catalogs = [run, base.run].map((r) => r.catalog ?? "standard");
+    const sameCatalog = catalogs[0] === catalogs[1];
+    if (!sameCatalog) {
+      warnings.push(
+        `the runs used different catalogs (${catalogs[0]} vs ${catalogs[1]}); no baseline comparison`,
+      );
+    }
     const sameValidity = run.validityMode === base.run.validityMode;
     if (!sameValidity)
       warnings.push(
@@ -304,7 +312,7 @@ export function buildReport(
       );
     }
     const delta: NonNullable<Report["base"]>["delta"] = [];
-    for (const id of ids) {
+    for (const id of sameCatalog ? ids : []) {
       if (incompatible.has(id)) continue;
       for (const split of ["train", "heldout"] as const) {
         const pick = (xs: readonly SampleRecord[]) =>
@@ -482,6 +490,7 @@ export function failures(
     .slice(0, filters.limit ?? 20)
     .map(({ sample, tiers }) => ({
       case: sample.case,
+      ...(sample.request !== undefined ? { request: sample.request } : {}),
       model: sample.model,
       transport: sample.transport,
       sample: sample.sample,

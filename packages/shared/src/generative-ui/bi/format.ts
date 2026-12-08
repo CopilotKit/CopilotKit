@@ -151,6 +151,15 @@ export function parseDay(value: unknown): Date | undefined {
   if (typeof value !== "string") return undefined;
   const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   if (!day) return undefined;
-  const date = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
-  return Number.isNaN(date.getTime()) ? undefined : date;
+  const year = Number(day[1]);
+  const month = Number(day[2]) - 1;
+  const date = new Date(year, month, Number(day[3]));
+  // The constructor rolls a day that does not exist over: "2026-02-31"
+  // would become 3 March. Such a day is not a day.
+  return Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month ||
+    date.getDate() !== Number(day[3])
+    ? undefined
+    : date;
 }

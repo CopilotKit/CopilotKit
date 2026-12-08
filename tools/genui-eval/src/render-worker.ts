@@ -314,9 +314,9 @@ const THREAD = "eval";
  */
 function placeholderFor(name: string) {
   return (props: Record<string, unknown>) => {
-    const children = Object.values(props)
-      .flatMap((value) => (Array.isArray(value) ? value : [value]))
-      .filter((value) => React.isValidElement(value));
+    const children = catalogModule.childElements(props, (value) =>
+      React.isValidElement(value),
+    );
     return React.createElement(
       "div",
       { "data-component": name },

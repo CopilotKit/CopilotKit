@@ -136,10 +136,18 @@ export function numbersIn(value: unknown, into = new Set<number>()) {
 /**
  * The figures of a component that must come from the data: its single
  * figures, and every number in its data rows. Settings (height, limit,
- * pageSize) and ids are not figures.
+ * pageSize) and ids are not figures. A KpiCard's rows count, not the total
+ * it adds up from them.
  */
 const FIGURE_PROPS: Record<string, string[]> = {
-  KpiCard: ["value", "previous", "numerator", "denominator", "sparkline"],
+  KpiCard: [
+    "value",
+    "previous",
+    "numerator",
+    "denominator",
+    "sparkline",
+    "data",
+  ],
   GoalProgress: ["value", "target"],
   Drivers: ["start", "end", "data"],
   Breakdown: ["items"],
@@ -156,12 +164,16 @@ function figuresOf(instance: Instance) {
   for (const path of FIGURE_PROPS[instance.component] ?? []) {
     const value = valueAt(instance.props, path);
     if (path === "items") {
-      // Breakdown parts: only the amounts are figures.
+      // Breakdown parts: only the amounts are figures, in `amountKey`.
+      const key =
+        typeof instance.props.amountKey === "string" && instance.props.amountKey
+          ? instance.props.amountKey
+          : "amount";
       if (Array.isArray(value)) {
         value.forEach((part, index) => {
-          const amount = (part as { amount?: unknown } | null)?.amount;
+          const amount = (part as Record<string, unknown> | null)?.[key];
           if (typeof amount === "number")
-            found.push({ at: `items.${index}.amount`, value: amount });
+            found.push({ at: `items.${index}.${key}`, value: amount });
         });
       }
       continue;

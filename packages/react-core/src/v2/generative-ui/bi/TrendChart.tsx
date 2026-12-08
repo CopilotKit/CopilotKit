@@ -126,6 +126,29 @@ export function chartRows(props: TrendChartProps, rows: Row[], lines: Line[]) {
   });
 }
 
+/**
+ * The dot of a line: only at a value with no value beside it, since a line
+ * needs two points. A group seen in one period alone (or a value between
+ * gaps) would otherwise not show at all. Gaps stay gaps.
+ */
+export function isolatedDot(data: Row[], dataKey: string, color: string) {
+  const has = (index: number) => numberAt(data[index], dataKey) !== undefined;
+  const isolated = (index: number) =>
+    has(index) && !has(index - 1) && !has(index + 1);
+  if (!data.some((_, index) => isolated(index))) return false;
+  return function IsolatedDot(dot: {
+    index: number;
+    cx?: number;
+    cy?: number;
+  }) {
+    return isolated(dot.index) &&
+      dot.cx !== undefined &&
+      dot.cy !== undefined ? (
+      <circle cx={dot.cx} cy={dot.cy} r={3} fill={color} />
+    ) : null;
+  };
+}
+
 type RechartsModule = typeof Recharts;
 type ChartComponent = ComponentType<{ props: TrendChartProps }>;
 
@@ -220,7 +243,7 @@ function createTrendChart(R: RechartsModule) {
               name={line.label}
               stroke={line.color}
               strokeWidth={2}
-              dot={false}
+              dot={isolatedDot(data, `${line.key}::actual`, line.color)}
               connectNulls={false}
               isAnimationActive={false}
             />
@@ -234,7 +257,7 @@ function createTrendChart(R: RechartsModule) {
                   stroke={line.color}
                   strokeDasharray="6 4"
                   strokeWidth={2}
-                  dot={false}
+                  dot={isolatedDot(data, `${line.key}::forecast`, line.color)}
                   isAnimationActive={false}
                 />
               ))
@@ -242,6 +265,9 @@ function createTrendChart(R: RechartsModule) {
           {props.target ? (
             <R.ReferenceLine
               y={props.target.value}
+              // A target outside the values widens the axis rather than
+              // being dropped: 1,000 stays visible over values of 100.
+              ifOverflow="extendDomain"
               stroke={TARGET_COLOR}
               strokeDasharray="2 3"
               label={{

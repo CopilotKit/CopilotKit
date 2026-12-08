@@ -14,7 +14,14 @@ import type {
   dataTableSchema,
   rowSelectArgs,
 } from "@copilotkit/shared/generative-ui";
-import { FRAME, Heading, NUMERIC, SMALL_MUTED, rowsOf } from "./parts";
+import {
+  FRAME,
+  FocusRing,
+  Heading,
+  NUMERIC,
+  SMALL_MUTED,
+  rowsOf,
+} from "./parts";
 import type { Row } from "./parts";
 
 export type DataTableProps = Partial<z.output<typeof dataTableSchema>> & {
@@ -81,17 +88,37 @@ function sortKey(value: unknown, column: Column): number | string {
   return String(value ?? "").toLowerCase();
 }
 
+/**
+ * Empty cells last, numbers before text, then numbers by size and text in
+ * the reader's order. Comparing a number with text as text would break the
+ * order: 2 < 10 < "15" < 2.
+ */
 function compare(a: number | string, b: number | string) {
   if (a === "" && b !== "") return 1;
   if (b === "" && a !== "") return -1;
   if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
+  if (typeof a === "number") return -1;
+  if (typeof b === "number") return 1;
+  return a.localeCompare(b);
 }
 
-/** A CSV field, quoted when it holds a comma, a quote or a line break. */
+/**
+ * A CSV field, quoted when it holds a comma, a quote or a line break. Text
+ * that a spreadsheet would run as a formula (=, +, -, @, a tab or a carriage
+ * return first) gets a leading apostrophe, since the rows come from a query
+ * and the headers from the model. Numbers, and text that is only a number
+ * such as "-12.5", stay numbers.
+ */
 function escapeCsv(value: unknown) {
-  const text = value === undefined || value === null ? "" : String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  let text = value === undefined || value === null ? "" : String(value);
+  if (
+    typeof value !== "number" &&
+    /^[=+\-@\t\r]/.test(text) &&
+    !/^[+-]?\d+(\.\d+)?$/.test(text)
+  ) {
+    text = `'${text}`;
+  }
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /** The table as CSV: the headers, then each row's raw values. */
@@ -157,9 +184,10 @@ export function DataTable(props: DataTableProps) {
       setSort({ key: given.key, direction: given.direction ?? "desc" });
   }, [sortKeyGiven]);
   const [page, setPage] = useState(0);
+  // At least one row a page: 0.5 must not round down to an empty page.
   const pageSize =
     props.pageSize !== undefined && props.pageSize > 0
-      ? Math.floor(props.pageSize)
+      ? Math.max(1, Math.floor(props.pageSize))
       : 10;
   const sorted = useMemo(() => {
     if (!sort) return rows;
@@ -189,6 +217,7 @@ export function DataTable(props: DataTableProps) {
   };
   return (
     <div data-bi="DataTable" style={FRAME}>
+      <FocusRing />
       <div
         style={{
           display: "flex",
@@ -247,6 +276,7 @@ export function DataTable(props: DataTableProps) {
                   >
                     <button
                       type="button"
+                      data-bi-press=""
                       onClick={() => {
                         setSort({
                           key: column.key,
@@ -275,23 +305,44 @@ export function DataTable(props: DataTableProps) {
                 onClick={select ? () => void select({ row }) : undefined}
                 style={select ? { cursor: "pointer" } : undefined}
               >
-                {columns.map((column) => (
-                  <td
-                    key={column.key}
-                    style={{
-                      ...CELL,
-                      ...(isNumeric(column) ? NUMERIC : {}),
-                      textAlign: isNumeric(column) ? "end" : "start",
-                      whiteSpace:
-                        isNumeric(column) || column.format === "date"
-                          ? "nowrap"
-                          : undefined,
-                      color: textColor("default"),
-                    }}
-                  >
-                    {cellText(row[column.key], column)}
-                  </td>
-                ))}
+                {columns.map((column, at) => {
+                  const text = cellText(row[column.key], column);
+                  return (
+                    <td
+                      key={column.key}
+                      style={{
+                        ...CELL,
+                        ...(isNumeric(column) ? NUMERIC : {}),
+                        textAlign: isNumeric(column) ? "end" : "start",
+                        whiteSpace:
+                          isNumeric(column) || column.format === "date"
+                            ? "nowrap"
+                            : undefined,
+                        color: textColor("default"),
+                      }}
+                    >
+                      {select && at === 0 ? (
+                        // A row is not a tab stop, so the first cell is a
+                        // button that opens it from the keyboard. The click
+                        // stops here, or the row would open it twice.
+                        <button
+                          type="button"
+                          data-bi-press=""
+                          aria-label={text ? undefined : "Open row"}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void select({ row });
+                          }}
+                          style={{ all: "unset", cursor: "pointer" }}
+                        >
+                          {text}
+                        </button>
+                      ) : (
+                        text
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -309,7 +360,7 @@ export function DataTable(props: DataTableProps) {
                       background: backgroundColor("surface-secondary"),
                     }}
                   >
-                    {column.key in totals
+                    {Object.prototype.hasOwnProperty.call(totals, column.key)
                       ? cellText(totals[column.key], column)
                       : index === 0
                         ? "Total"

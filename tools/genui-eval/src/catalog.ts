@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isA2UIBasicFunction } from "@copilotkit/shared";
-import type { GenerativeUIManifest } from "@copilotkit/shared";
+import type {
+  GenerativeUIFunctionManifest,
+  GenerativeUIManifest,
+} from "@copilotkit/shared";
 import { biUI, createGenerativeUI, standardUI } from "./engine";
 import type { GenerativeUI } from "./engine";
 
@@ -35,6 +38,26 @@ export const isStandard = (catalog: Pick<EvalCatalog, "source">) =>
 
 /** A React component, as a manifest catalog gets it. */
 export type PlaceholderComponent = (props: Record<string, unknown>) => unknown;
+
+/**
+ * The rendered children in the props of a stand-in component, at any
+ * depth: a child reference inside an object (`tabs: [{ title, child }]`)
+ * arrives as an element there too. An element is not searched further.
+ */
+export function childElements(
+  value: unknown,
+  isElement: (value: unknown) => boolean,
+  into: unknown[] = [],
+): unknown[] {
+  if (isElement(value)) into.push(value);
+  else if (Array.isArray(value)) {
+    for (const item of value) childElements(item, isElement, into);
+  } else if (isRecord(value)) {
+    for (const item of Object.values(value))
+      childElements(item, isElement, into);
+  }
+  return into;
+}
 
 /** A component that the main process never renders: it only names the component. */
 const renderNothing: PlaceholderComponent = () => null;
@@ -197,6 +220,22 @@ export function uiOf(
   if (source.kind === "standard") return standardUI;
   if (source.kind === "bi") return biUI;
   return uiFromManifest(source.manifest, componentFor);
+}
+
+/**
+ * The app functions the client of a catalog exposes. A manifest lists the
+ * functions its app mounted, so they are exposed as the manifest declares
+ * them. The standard and BI catalogs mount none here.
+ */
+export function appFunctions(
+  catalog: EvalCatalog,
+): Record<string, GenerativeUIFunctionManifest> {
+  if (catalog.source.kind !== "manifest") return {};
+  return Object.fromEntries(
+    Object.entries(catalog.source.manifest.functions ?? {}).filter(([name]) =>
+      catalog.ui.functions.has(name),
+    ),
+  );
 }
 
 /** The catalog of a source. */

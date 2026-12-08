@@ -79,6 +79,9 @@ export function groupedBy<
           numberAt(rows[0], key) !== undefined,
       );
   if (!valueKey) return props;
+  // A group field must never be xKey, or its value would replace the period.
+  // xKey can match only one of the two patterns.
+  const prefix = /^group:\d+$/.test(xKey) ? "series:" : "group:";
   const groups: string[] = [];
   const byX = new Map<string, Row>();
   for (const row of rows) {
@@ -91,15 +94,42 @@ export function groupedBy<
     if (!out) byX.set(String(x), (out = { [xKey]: x }));
     const value = numberAt(row, valueKey);
     if (value === undefined) continue;
-    const key = `group:${index}`;
+    const key = `${prefix}${index}`;
     out[key] = (numberAt(out, key) ?? 0) + value;
   }
   return {
     ...props,
     data: [...byX.values()],
-    series: groups.map((label, index) => ({ key: `group:${index}`, label })),
+    series: groups.map((label, index) => ({ key: `${prefix}${index}`, label })),
     seriesKey: undefined,
   };
+}
+
+/**
+ * React keys for a list that the model can reorder: each label, with a
+ * count for a label seen again, so a row keeps its key (and its focused
+ * button) when its rank changes.
+ */
+export function stableKeys(labels: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return labels.map((label) => {
+    const count = seen.get(label) ?? 0;
+    seen.set(label, count + 1);
+    return `${label}#${count}`;
+  });
+}
+
+/**
+ * The focus ring of the BI buttons marked `data-bi-press`. They are reset
+ * with `all: "unset"`, which drops the browser's own ring too, and an inline
+ * style beats a stylesheet, hence `!important`. The same ring as the
+ * standard components.
+ */
+const FOCUS_CSS =
+  "[data-bi-press]:focus-visible{outline:2px solid var(--a2ui-color-focus,#0285ff)!important;outline-offset:2px}";
+
+export function FocusRing() {
+  return <style>{FOCUS_CSS}</style>;
 }
 
 /** The format options of a component's props. */

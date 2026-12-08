@@ -14,7 +14,7 @@ import { defineEvalConfig, resolvePlan } from "../src/config";
 import { runSample } from "../src/harness";
 import { failures } from "../src/report";
 import { readRun } from "../src/results";
-import { COMPOSE_NO_UI, planTasks, runEval } from "../src/run";
+import { COMPOSE_NO_UI, estimateRun, planTasks, runEval } from "../src/run";
 
 const fixture = (name: string) =>
   fileURLToPath(new URL(`../fixtures/catalogs/${name}`, import.meta.url));
@@ -309,5 +309,34 @@ describe("runEval with a Compose server", () => {
     expect(() =>
       planTasks(allCases(), { ...plan(), transports: ["tool"] }),
     ).toThrow("the transports must include markdown");
+  });
+
+  it("estimates only the samples it plans", () => {
+    const priced = {
+      ...config,
+      prices: { "fake:judge": { input: 1, output: 1 } },
+    };
+    const both = {
+      ...plan(),
+      transports: ["markdown", "tool"] as Array<"markdown" | "tool">,
+    };
+    const { tasks } = planTasks(allCases(), both);
+    const perSample = estimateRun({
+      config: priced,
+      plan: both,
+      catalog,
+      caseCount: 1,
+      tasks: tasks.slice(0, 1),
+    });
+    expect(perSample).toBeGreaterThan(0);
+    expect(
+      estimateRun({
+        config: priced,
+        plan: both,
+        catalog,
+        caseCount: allCases().length,
+        tasks,
+      }),
+    ).toBeCloseTo(3 * perSample, 10);
   });
 });

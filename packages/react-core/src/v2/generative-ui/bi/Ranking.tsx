@@ -15,6 +15,7 @@ import type {
 import {
   ChangeBadge,
   FRAME,
+  FocusRing,
   Heading,
   NUMERIC,
   SMALL_MUTED,
@@ -23,6 +24,7 @@ import {
   numberAt,
   paletteAt,
   rowsOf,
+  stableKeys,
   textAt,
 } from "./parts";
 
@@ -59,8 +61,11 @@ export function rankItems(props: RankingProps): RankedItem[] {
   });
   const bottom = props.order === "bottom";
   items.sort((a, b) => (bottom ? a.value - b.value : b.value - a.value));
+  // At least one row: a limit of 0.5 must not round down to none.
   const limit =
-    props.limit !== undefined && props.limit > 0 ? Math.floor(props.limit) : 10;
+    props.limit !== undefined && props.limit > 0
+      ? Math.max(1, Math.floor(props.limit))
+      : 10;
   if (items.length <= limit) return items;
   const shown = items.slice(0, limit);
   const rest = items.slice(limit);
@@ -89,8 +94,10 @@ export function Ranking(props: RankingProps) {
   const options = figureOptions(props);
   const largest = Math.max(0, ...items.map((item) => Math.abs(item.value)));
   const select = props.onSelect;
+  const keys = stableKeys(items.map((item) => item.label));
   return (
     <div data-bi="Ranking" style={FRAME}>
+      <FocusRing />
       <Heading>{props.title}</Heading>
       <ol
         style={{
@@ -167,10 +174,14 @@ export function Ranking(props: RankingProps) {
             </>
           );
           return (
-            <li key={`${item.label}-${index}`} data-bi-rank={index + 1}>
+            <li
+              key={item.other ? "other" : keys[index]}
+              data-bi-rank={index + 1}
+            >
               {clickable ? (
                 <button
                   type="button"
+                  data-bi-press=""
                   onClick={() => void select({ label: item.label })}
                   style={{
                     all: "unset",

@@ -45,7 +45,7 @@ interface Metric {
   sql: string;
   /** Additive metrics can be split into drivers. */
   additive: boolean;
-  /** The last day with data. */
+  /** The last day with data. Monthly data covers the whole last month. */
   end: string;
 }
 
@@ -96,6 +96,12 @@ const budgetFacts = () =>
   }));
 
 const DEAL_DIMENSIONS = ["region", "product", "segment", "channel", "owner"];
+
+/** Pipeline runs a month ahead of bookings, so it ends before the deals do. */
+const PIPELINE_END = PIPELINE.reduce(
+  (last, record) => (record.date > last ? record.date : last),
+  DATA_START,
+);
 
 export const METRICS: Record<string, Metric> = {
   bookings: {
@@ -160,7 +166,7 @@ export const METRICS: Record<string, Metric> = {
     aggregate: sum("amount"),
     sql: "SUM(amount)",
     additive: true,
-    end: DATA_END,
+    end: PIPELINE_END,
   },
   churn_rate: {
     name: "churn_rate",
@@ -181,7 +187,7 @@ export const METRICS: Record<string, Metric> = {
     },
     sql: "SUM(churned) / SUM(start_customers)",
     additive: false,
-    end: "2026-11-01",
+    end: "2026-11-30",
   },
   new_customers: {
     name: "new_customers",
@@ -196,7 +202,7 @@ export const METRICS: Record<string, Metric> = {
     aggregate: sum("added"),
     sql: "SUM(added)",
     additive: true,
-    end: "2026-11-01",
+    end: "2026-11-30",
   },
   active_customers: {
     name: "active_customers",
@@ -218,7 +224,7 @@ export const METRICS: Record<string, Metric> = {
     },
     sql: "SUM(end_customers) at the last month",
     additive: false,
-    end: "2026-11-01",
+    end: "2026-11-30",
   },
   marketing_spend: {
     name: "marketing_spend",
@@ -234,9 +240,25 @@ export const METRICS: Record<string, Metric> = {
     aggregate: sum("amount"),
     sql: "SUM(amount)",
     additive: true,
-    end: "2026-12-01",
+    end: "2026-12-31",
   },
 };
+
+/** A registered metric by name; never an inherited property such as "constructor". */
+function metricOf(name: string): Metric | undefined {
+  return Object.hasOwn(METRICS, name) ? METRICS[name] : undefined;
+}
+
+/** The dimensions a metric doesn't have, of those asked for. */
+function unknownDimensions(metric: Metric, keys: string[]) {
+  return keys.filter((key) => !metric.dimensions.includes(key));
+}
+
+function dimensionError(metric: Metric, unknown: string[]) {
+  return {
+    error: `${metric.name} has no dimension ${unknown.map((key) => `"${key}"`).join(", ")}. Its dimensions: ${metric.dimensions.join(", ")}.`,
+  };
+}
 
 // ---- Periods ----
 
@@ -334,6 +356,16 @@ export function rangeOf(
   match = /^(\d{4})$/.exec(period);
   if (match) return { from: `${period}-01-01`, to: `${period}-12-31` };
   return undefined;
+}
+
+/** Every bucket of a range at a grain, in order, with or without data. */
+function bucketsOf(from: string, to: string, grain: Grain) {
+  const buckets: string[] = [];
+  for (let day = from; day <= to; day = addDays(day, 1)) {
+    const bucket = bucketOf(day, grain);
+    if (buckets[buckets.length - 1] !== bucket) buckets.push(bucket);
+  }
+  return buckets;
 }
 
 function daysBetween(from: string, to: string) {
@@ -463,7 +495,7 @@ function run(
 }
 
 export function queryMetric(input: QueryInput) {
-  const metric = METRICS[input.metric];
+  const metric = metricOf(input.metric);
   if (!metric) {
     return {
       error: `Unknown metric "${input.metric}". Call list_metrics for the metrics.`,
@@ -471,14 +503,11 @@ export function queryMetric(input: QueryInput) {
   }
   const grain = input.grain ?? "none";
   const groupBy = (input.groupBy ?? []).filter(Boolean);
-  const unknown = [...groupBy, ...Object.keys(input.filters ?? {})].filter(
-    (key) => !metric.dimensions.includes(key),
-  );
-  if (unknown.length > 0) {
-    return {
-      error: `${metric.name} has no dimension ${unknown.map((key) => `"${key}"`).join(", ")}. Its dimensions: ${metric.dimensions.join(", ")}.`,
-    };
-  }
+  const unknown = unknownDimensions(metric, [
+    ...groupBy,
+    ...Object.keys(input.filters ?? {}),
+  ]);
+  if (unknown.length > 0) return dimensionError(metric, unknown);
   const current = run(
     metric,
     input.from,
@@ -502,6 +531,8 @@ export function queryMetric(input: QueryInput) {
     grain,
     groupBy,
     asOf: TODAY,
+    // The range runs past the data: the figures stop at this day.
+    ...(input.to > metric.end ? { lastDay: metric.end } : {}),
     query: sqlOf(metric, input, grain, groupBy),
   };
   if (current.length === 0) {
@@ -524,13 +555,14 @@ export function queryMetric(input: QueryInput) {
       groupBy,
       input.filters,
     );
-    // Buckets line up by their place in time; groups by their dimension values.
-    const buckets = [...new Set(previous.map((row) => row.bucket))];
-    const currentBuckets = [...new Set(current.map((row) => row.bucket))];
+    // Buckets line up by their place in their range, with or without data,
+    // so a missing day moves no later pair; groups by their dimension values.
+    const buckets = bucketsOf(range.from, range.to, grain);
+    const currentBuckets = bucketsOf(input.from, input.to, grain);
     previousByKey = new Map();
     for (const row of previous) {
-      const at = buckets.indexOf(row.bucket);
-      const bucket = currentBuckets[at] ?? `#${at}`;
+      const bucket = currentBuckets[buckets.indexOf(row.bucket)];
+      if (bucket === undefined) continue;
       previousByKey.set(JSON.stringify([bucket, row.dims]), row.value);
     }
   }
@@ -573,18 +605,20 @@ export interface DriversInput {
 }
 
 export function metricDrivers(input: DriversInput) {
-  const metric = METRICS[input.metric];
+  const metric = metricOf(input.metric);
   if (!metric) return { error: `Unknown metric "${input.metric}".` };
   if (!metric.additive) {
     return {
       error: `${metric.name} is a ratio, so it cannot be split into drivers. Use an additive metric such as bookings.`,
     };
   }
-  if (!metric.dimensions.includes(input.by)) {
-    return {
-      error: `${metric.name} has no dimension "${input.by}". Its dimensions: ${metric.dimensions.join(", ")}.`,
-    };
-  }
+  // A filter on a dimension the metric doesn't have would drop every fact
+  // and look like a real zero.
+  const unknown = unknownDimensions(metric, [
+    input.by,
+    ...Object.keys(input.filters ?? {}),
+  ]);
+  if (unknown.length > 0) return dimensionError(metric, unknown);
   const total = (from: string, to: string) =>
     run(metric, from, to, "none", [], input.filters)[0]?.value ?? 0;
   const byDim = (from: string, to: string) =>
@@ -646,7 +680,7 @@ export function metricTarget(input: {
   period: string;
   region?: string;
 }) {
-  const metric = METRICS[input.metric];
+  const metric = metricOf(input.metric);
   if (
     !metric ||
     (metric.name !== "bookings" && metric.name !== "pipeline_created")
@@ -660,12 +694,13 @@ export function metricTarget(input: {
     };
   }
   const filters = input.region ? { region: input.region } : undefined;
+  const region = input.region ? ` AND region = '${input.region}'` : "";
   // The plan: the same period a year earlier, plus 22%.
   const last = compareRange(range.from, range.to, "previous_year");
   const base =
     run(metric, last.from, last.to, "none", [], filters)[0]?.value ?? 0;
   const target = roundTo(base * 1.22, 50000);
-  const until = range.to < DATA_END ? range.to : DATA_END;
+  const until = range.to < metric.end ? range.to : metric.end;
   const actual =
     until < range.from
       ? 0
@@ -683,9 +718,10 @@ export function metricTarget(input: {
     target,
     actual,
     filters: filters ?? {},
-    source: `northwind.plan_targets, ${metric.table} · ${SOURCE}`,
+    source: `${metric.table} · ${SOURCE}`,
     sample: true,
-    query: `SELECT t.target, ${metric.sql} AS actual\nFROM northwind.plan_targets t, ${metric.table}\nWHERE t.period = '${input.period}'${input.region ? ` AND t.region = '${input.region}'` : ""}\n  AND ${metric.dateColumn} BETWEEN '${range.from}' AND '${until}'${input.region ? ` AND region = '${input.region}'` : ""}`,
+    // How the target was set, and the actual up to the last day of data.
+    query: `-- The target: ${metric.label} in ${labelOf(last.from, last.to)} plus 22%, rounded to $50,000. The actual: up to ${until}.\nWITH plan AS (\n  SELECT ROUND(${metric.sql} * 1.22 / 50000) * 50000 AS target\n  FROM ${metric.table}\n  WHERE ${metric.dateColumn} BETWEEN '${last.from}' AND '${last.to}'${region}\n)\nSELECT plan.target, ${metric.sql} AS actual\nFROM plan, ${metric.table}\nWHERE ${metric.dateColumn} BETWEEN '${range.from}' AND '${until}'${region}\nGROUP BY plan.target`,
   };
 }
 

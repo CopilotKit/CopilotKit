@@ -2,7 +2,15 @@ import type { LanguageModelV3 } from "@ai-sdk/provider";
 import { describe, expect, it } from "vitest";
 import { loadCases } from "../src/cases";
 import { createFakeModel } from "../src/fake";
-import { applyPatch, fenceParseErrors, runSample } from "../src/harness";
+import { EventType } from "@ag-ui/client";
+import type { BaseEvent } from "@ag-ui/client";
+import { from } from "rxjs";
+import {
+  applyPatch,
+  collect,
+  fenceParseErrors,
+  runSample,
+} from "../src/harness";
 
 const cases = Object.fromEntries(loadCases("train").map((c) => [c.id, c]));
 const entry = { model: "fake:offline" };
@@ -202,6 +210,39 @@ describe("runSample, what the user sees", () => {
     expect(out.rejected.map((r) => r.reason).join(" ")).toContain(
       "callRendererFunction",
     );
+  });
+});
+
+describe("collect", () => {
+  it("reads the results of render_ui only, not of an endpoint's own tools", async () => {
+    const events = [
+      {
+        type: EventType.TOOL_CALL_START,
+        toolCallId: "t1",
+        toolCallName: "lookup",
+      },
+      {
+        type: EventType.TOOL_CALL_RESULT,
+        toolCallId: "t1",
+        messageId: "m1",
+        content: JSON.stringify({ status: "error", reason: "not found" }),
+      },
+      {
+        type: EventType.TOOL_CALL_START,
+        toolCallId: "t2",
+        toolCallName: "render_ui",
+      },
+      {
+        type: EventType.TOOL_CALL_RESULT,
+        toolCallId: "t2",
+        messageId: "m2",
+        content: JSON.stringify({ status: "error", reason: "bad operation" }),
+      },
+    ] as BaseEvent[];
+    const collected = await collect(from(events));
+    expect(collected.toolResults).toEqual([
+      { rejected: [], reason: "bad operation" },
+    ]);
   });
 });
 

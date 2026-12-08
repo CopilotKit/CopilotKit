@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  appFunctions,
   catalogSource,
+  childElements,
   loadCatalog,
   parseManifest,
   readManifestFile,
@@ -60,5 +62,45 @@ describe("catalogSource", () => {
     expect(() =>
       parseManifest({ catalogId: "a@1", components: { A: {} } }, "x.json"),
     ).toThrow('x.json: component "A" has no props JSON Schema');
+  });
+});
+
+describe("childElements", () => {
+  it("finds the children in nested objects and lists, not inside a child", () => {
+    const el = (id: string) => ({ $$el: id, props: { inner: { $$el: "x" } } });
+    const isElement = (value: unknown) =>
+      typeof value === "object" && value !== null && "$$el" in value;
+    const props = {
+      title: "Tabs",
+      child: el("a"),
+      children: [el("b"), "text"],
+      tabs: [
+        { title: "One", child: el("c") },
+        { title: "Two", child: el("d") },
+      ],
+      setValue: () => undefined,
+    };
+    expect(
+      childElements(props, isElement).map((e) => (e as { $$el: string }).$$el),
+    ).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("appFunctions", () => {
+  it("exposes the app functions of a manifest, and none for the standard catalog", () => {
+    const manifest = readManifestFile(DEMO);
+    const catalog = loadCatalog({
+      kind: "manifest",
+      file: DEMO,
+      manifest: {
+        ...manifest,
+        functions: {
+          ...manifest.functions,
+          lookup: { parameters: { type: "object" } },
+        },
+      },
+    });
+    expect(Object.keys(appFunctions(catalog))).toEqual(["lookup"]);
+    expect(appFunctions(loadCatalog())).toEqual({});
   });
 });

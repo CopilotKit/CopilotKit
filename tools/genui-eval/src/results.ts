@@ -30,6 +30,8 @@ export interface TierRecord {
 /** One line of samples.jsonl. */
 export interface SampleRecord {
   case: string;
+  /** The request of the case as the sample ran it; absent in older runs. */
+  request?: string;
   split: Split;
   tags: string[];
   /** The model id of the config, e.g. "claude". */

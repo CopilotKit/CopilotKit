@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import type { z } from "zod";
 import {
   FONT_WEIGHT,
@@ -16,6 +17,11 @@ export type DataViewProps = Partial<z.output<typeof dataViewSchema>>;
 
 type View = "chart" | "table";
 
+const VIEWS: { name: View; label: string }[] = [
+  { name: "chart", label: "Chart" },
+  { name: "table", label: "Table" },
+];
+
 /**
  * One dataset the user switches between a chart and a table, as Power BI's
  * and Genie's answers do: the shape and the exact values of the same rows,
@@ -29,30 +35,64 @@ export function DataView(given: DataViewProps) {
     if (props.view) setView(props.view);
   }, [props.view]);
   const rows = rowsOf(props.data);
-  const seriesKeys = (props.series ?? []).map((item) =>
-    typeof item === "string" ? item : item.key,
-  );
+  const measure = { format: props.format, currency: props.currency };
+  const first = rows[0];
+  // The table's columns: xKey and the series with the chart's format. With
+  // no series the chart draws every number field of the first row, so the
+  // table formats those the same and keeps the other fields as they are.
   const columns =
-    props.xKey && seriesKeys.length > 0
-      ? [
-          { key: props.xKey },
-          ...(props.series ?? []).map((item) =>
-            typeof item === "string"
-              ? { key: item, format: props.format, currency: props.currency }
-              : {
-                  key: item.key,
-                  label: item.label,
-                  format: props.format,
-                  currency: props.currency,
-                },
-          ),
-        ]
-      : undefined;
+    props.series && props.series.length > 0
+      ? props.xKey
+        ? [
+            { key: props.xKey },
+            ...props.series.map((item) =>
+              typeof item === "string"
+                ? { key: item, ...measure }
+                : { key: item.key, label: item.label, ...measure },
+            ),
+          ]
+        : undefined
+      : first
+        ? Object.keys(first).map((key) =>
+            key !== props.xKey && typeof first[key] === "number"
+              ? { key, ...measure }
+              : { key },
+          )
+        : undefined;
+  // One tab stop: the arrow keys, Home and End move between the views and
+  // open them, as the standard Tabs do.
+  const id = useId();
+  const tabRefs = useRef<Partial<Record<View, HTMLButtonElement | null>>>({});
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = VIEWS.findIndex((entry) => entry.name === view);
+    const next =
+      event.key === "ArrowRight"
+        ? (at + 1) % VIEWS.length
+        : event.key === "ArrowLeft"
+          ? (at - 1 + VIEWS.length) % VIEWS.length
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? VIEWS.length - 1
+              : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    const name = VIEWS[next].name;
+    setView(name);
+    tabRefs.current[name]?.focus();
+  };
   const tab = (name: View, label: string) => (
     <button
+      key={name}
+      ref={(element) => {
+        tabRefs.current[name] = element;
+      }}
       type="button"
       role="tab"
+      id={`${id}-tab-${name}`}
       aria-selected={view === name}
+      aria-controls={`${id}-panel`}
+      tabIndex={view === name ? 0 : -1}
       data-bi-view={name}
       onClick={() => setView(name)}
       style={{
@@ -86,6 +126,7 @@ export function DataView(given: DataViewProps) {
         <div
           role="tablist"
           aria-label="Show as"
+          onKeyDown={onKeyDown}
           style={{
             display: "inline-flex",
             gap: 2,
@@ -94,24 +135,29 @@ export function DataView(given: DataViewProps) {
             background: backgroundColor("surface-secondary"),
           }}
         >
-          {tab("chart", "Chart")}
-          {tab("table", "Table")}
+          {VIEWS.map((entry) => tab(entry.name, entry.label))}
         </div>
       </div>
-      {view === "chart" ? (
-        <Chart
-          data={rows}
-          xKey={props.xKey}
-          series={props.series}
-          chartType={props.chartType}
-          layout={props.layout}
-          format={props.format}
-          currency={props.currency}
-          showLegend={(props.series?.length ?? 0) > 1}
-        />
-      ) : (
-        <DataTable data={rows} columns={columns} />
-      )}
+      <div
+        role="tabpanel"
+        id={`${id}-panel`}
+        aria-labelledby={`${id}-tab-${view}`}
+      >
+        {view === "chart" ? (
+          <Chart
+            data={rows}
+            xKey={props.xKey}
+            series={props.series}
+            chartType={props.chartType}
+            layout={props.layout}
+            format={props.format}
+            currency={props.currency}
+            showLegend={(props.series?.length ?? 0) > 1}
+          />
+        ) : (
+          <DataTable data={rows} columns={columns} />
+        )}
+      </div>
     </div>
   );
 }

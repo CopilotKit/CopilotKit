@@ -124,7 +124,7 @@ pnpm -s --filter genui-eval eval failures latest --limit 1
 What is different from a run of the built-in agent:
 
 - The endpoint runs and pays for its own model. The eval does not see its prompt or its token counts, so the model cost is 0 and the budget covers only the judge. The judge still needs `OPENROUTER_API_KEY`.
-- The quality tier has no reference answer, because the reference answers are written for the standard catalog.
+- With a catalog other than the standard one, the quality tier has no reference answer, because the reference answers are written for the standard catalog. This holds for the built-in agent too; an endpoint run with the standard catalog still gets them.
 - Props of a manifest catalog are not type-checked when the surface renders. The checks against the manifest still run: unknown components and props, required props, child references, events and slots.
 - `--spec` changes the prompt only where the harness builds it: the markdown guide, and the tool guide of an `agui:` endpoint. A `runtime:` endpoint builds its own tool guide.
 

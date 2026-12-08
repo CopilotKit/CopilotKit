@@ -6,6 +6,7 @@ import {
   changeTone,
   formatDelta,
   formatFigure,
+  formatPoints,
   formatShort,
   isFigure,
   textColor,
@@ -18,6 +19,7 @@ import type {
 import {
   ChangeBadge,
   FRAME,
+  FocusRing,
   HAIRLINE,
   Heading,
   MUTED,
@@ -25,6 +27,7 @@ import {
   figureOptions,
   numberAt,
   rowsOf,
+  stableKeys,
   textAt,
   toneText,
 } from "./parts";
@@ -55,9 +58,14 @@ export function driversOf(props: DriversProps): Driver[] {
   if (!isFigure(props.start) || !isFigure(props.end)) return drivers;
   const explained = drivers.reduce((sum, driver) => sum + driver.change, 0);
   const rest = props.end - props.start - explained;
-  // Rounding in the query leaves cents; only a real gap is shown.
-  const scale = Math.max(Math.abs(props.start), Math.abs(props.end), 1);
-  if (Math.abs(rest) / scale < 0.0005) return drivers;
+  // Rounding in the query leaves cents; only a real gap is shown. The gap
+  // is measured against the change and the bars drawn, not the level of the
+  // metric: $4,000 of a $10,000 move matters even on a $10M metric.
+  const scale = Math.max(
+    Math.abs(props.end - props.start),
+    ...drivers.map((driver) => Math.abs(driver.change)),
+  );
+  if (Math.abs(rest) <= scale * 0.0005) return drivers;
   return [...drivers, { label: "Everything else", change: rest, rest: true }];
 }
 
@@ -114,8 +122,16 @@ export function Drivers(props: DriversProps) {
   );
   const moved = changeOf(props.end, props.start, props.format);
   const select = props.onSelect;
+  // A rate's driver moves it in points, as the headline does: 24% to 27%
+  // is "+3 pts", not "+3%".
+  const changeText = (change: number) =>
+    props.format === "percent"
+      ? formatPoints(change)
+      : formatDelta(change, options);
+  const keys = stableKeys(drivers.map((driver) => driver.label));
   return (
     <div data-bi="Drivers" style={FRAME}>
+      <FocusRing />
       <Heading>{props.title}</Heading>
       <div
         style={{
@@ -210,20 +226,25 @@ export function Drivers(props: DriversProps) {
               <span
                 data-bi-driver-change=""
                 style={{ ...NUMERIC, color, textAlign: "end", minWidth: 64 }}
-                title={formatFigure(driver.change, options)}
+                title={
+                  props.format === "percent"
+                    ? formatPoints(driver.change)
+                    : formatFigure(driver.change, options)
+                }
               >
-                {formatDelta(driver.change, options)}
+                {changeText(driver.change)}
               </span>
             </div>
           );
           return (
             <li
-              key={`${driver.label}-${index}`}
+              key={driver.rest ? "rest" : keys[index]}
               data-bi-driver={driver.rest ? "rest" : tone}
             >
               {select && !driver.rest ? (
                 <button
                   type="button"
+                  data-bi-press=""
                   onClick={() => void select({ label: driver.label })}
                   style={{
                     all: "unset",

@@ -36,8 +36,22 @@ function given<T>(value: T): Given<T> {
   return value as Given<T>;
 }
 
+/** A real calendar day as "YYYY-MM-DD": not "", "2026-7-1" or "2026-02-30". */
+function isDay(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return (
+    !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value
+  );
+}
+
+// Checked before `given` drops empty fields, so a required date can't go
+// missing; the check isn't in the JSON Schema the model sees.
 const day = (what: string) =>
-  z.string().describe(`${what}, an ISO date such as "2026-07-01"`);
+  z
+    .string()
+    .refine(isDay, { message: 'Expected a real date such as "2026-07-01"' })
+    .describe(`${what}, an ISO date such as "2026-07-01"`);
 
 const Filters = z
   .object({

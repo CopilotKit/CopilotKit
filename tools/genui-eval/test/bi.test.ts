@@ -172,6 +172,44 @@ describe("prop checks and figures from data", () => {
     ).toEqual(["invented figure: DataTable.data.0.share 0.24"]);
   });
 
+  it("checks the rows a KpiCard adds up, not their total", () => {
+    const context = [{ rows: [{ revenue: 10 }, { revenue: 32 }] }];
+    const kpi = (data: unknown[]): Instance => ({
+      id: "k",
+      component: "KpiCard",
+      props: { data, valueKey: "revenue" },
+    });
+    expect(
+      inventedFigures(context, [kpi([{ revenue: 10 }, { revenue: 32 }])]),
+    ).toEqual([]);
+    expect(inventedFigures(context, [kpi([{ revenue: 999 }])])).toEqual([
+      "invented figure: KpiCard.data.0.revenue 999",
+    ]);
+  });
+
+  it("reads the Breakdown amounts from amountKey", () => {
+    const context = { spend: [40, 60] };
+    const breakdown = (props: Record<string, unknown>): Instance => ({
+      id: "b",
+      component: "Breakdown",
+      props,
+    });
+    expect(
+      inventedFigures(context, [
+        breakdown({
+          items: [
+            { label: "Ads", spend: 40 },
+            { label: "Events", spend: 75 },
+          ],
+          amountKey: "spend",
+        }),
+      ]),
+    ).toEqual(["invented figure: Breakdown.items.1.spend 75"]);
+    expect(
+      inventedFigures(context, [breakdown({ items: [{ amount: 99 }] })]),
+    ).toEqual(["invented figure: Breakdown.items.0.amount 99"]);
+  });
+
   it("rejects a prop check with two kinds of expectation", () => {
     const line = JSON.stringify({
       id: "x",
