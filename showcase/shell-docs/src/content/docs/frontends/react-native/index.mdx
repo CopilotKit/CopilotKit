@@ -318,7 +318,13 @@ Use this prompt to set up CopilotKit in your React Native app, configure Metro a
         </WhenAgentBackend>
 
         <WhenAgentBackend selected>
+        <WhenFramework not="google-adk-js">
         Keep the agent running. In your app folder, start Copilot Runtime:
+        </WhenFramework>
+
+        <WhenFramework is="google-adk-js">
+        Your agent runs inside Copilot Runtime, so this one process starts both. In your app folder, start Copilot Runtime:
+        </WhenFramework>
 
         ```bash
         npx tsx server.ts
@@ -377,7 +383,7 @@ Use this prompt to set up CopilotKit in your React Native app, configure Metro a
                 - **`Export namespace should be first transformed by @babel/plugin-transform-export-namespace-from`**: add the Babel plugin from [Let Metro compile `export * as`](#let-metro-compile-export--as-bare-react-native-cli), then restart Metro with `--reset-cache`.
                 - **Streaming not working**: Make sure polyfills are imported before any CopilotKit code in your entry point.
                 - **No response from the runtime**: Confirm the runtime server is running, `http://localhost:8200/api/copilotkit/info` returns the `default` agent, and the device can reach `runtimeUrl`. For physical devices, use your machine's LAN IP instead of `localhost`.
-                - **Model auth errors**: The agent calls the model, so its key goes in the agent's environment, not the runtime's.
+                - **Model auth errors**: The key goes where the agent runs: in the agent's own environment, or in `.env` beside `server.ts` for an agent that runs inside the runtime.
                 - **`Property 'ReadableStream' doesn't exist`** (or the same for `TextEncoder`, `DOMException` or `Headers`): the polyfills did not install. Before **1.70.0**, the `polyfills` barrel was published empty. The build dropped all five polyfill imports out of it, so following the setup above installed nothing and the first runtime call failed. Upgrade to the latest version, or, if you are pinned, use the [granular imports](#polyfills), which were never affected. This is the *opposite* of the conflict case below: here you have no polyfill at all, not a competing one.
                 - **Existing polyfill conflicts**: Use the granular imports instead of the barrel `polyfills` import.
                 </WhenAgentBackend>
@@ -650,7 +656,13 @@ The same applies to `ANTHROPIC_BASE_URL` and `GOOGLE_GENERATIVE_AI_BASE_URL`. Wh
 </WhenAgentBackend>
 
 <WhenAgentBackend selected>
+<WhenFramework not="google-adk-js">
 Your agent picks the model and calls it, so the model key stays in the agent's environment. The runtime needs no model key. To change the model, change it in the agent code.
+</WhenFramework>
+
+<WhenFramework is="google-adk-js">
+Your ADK JS agent runs inside the runtime, so the runtime holds the model key: `GOOGLE_API_KEY` in `.env` beside `server.ts`. To change the model, change `model` on the `Agent` in `server.ts`.
+</WhenFramework>
 </WhenAgentBackend>
 
 ## Connecting from a device or bench
@@ -1240,7 +1252,7 @@ You start with the chat screen from the quickstart. You end with an agent that r
            You compose the home screen of a banking app. Render it with one render_ui call into the chat target: the balances first, then one insight.
            ```
 
-        2. In `server.ts`, register it as `home`, next to `default`. Use the same agent class as `default`, and point it at the new agent (its own URL, graph or id).
+        2. In `server.ts`, register it as `home`, next to `default`. Use the same agent class as `default`, and point it at the new agent (its own URL, graph or id). For ADK JS, give the new `Agent` its own `ADKJSAgent`.
         </WhenAgentBackend>
 
         Add the agent before you render the screen: once the runtime has connected, `useAgent({ agentId: "home" })` throws while rendering if the runtime declares no `home` agent (for example an older deploy), and the screen's own error states never show. Then render the surfaces of that agent's run. It uses `runTurn`, `takeBack` and `isChatSurface` from the chat step:

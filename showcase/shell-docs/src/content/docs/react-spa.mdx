@@ -255,7 +255,13 @@ Use this prompt to connect your React single-page app to a separately hosted Cop
     <Step>
         ### Run the runtime and app
 
+        <WhenFramework not="google-adk-js">
         Keep the agent running. In your app folder, start Copilot Runtime:
+        </WhenFramework>
+
+        <WhenFramework is="google-adk-js">
+        Your agent runs inside Copilot Runtime, so this one process starts both. In your app folder, start Copilot Runtime:
+        </WhenFramework>
 
         ```bash
         npx tsx server.ts
@@ -263,7 +269,7 @@ Use this prompt to connect your React single-page app to a separately hosted Cop
 
         Check that it found your agent: `http://localhost:8200/api/copilotkit/info` lists an agent named `default`.
 
-        Start the React app in a third terminal:
+        Start the React app in another terminal:
 
         ```bash
         npm run dev
@@ -276,9 +282,9 @@ Use this prompt to connect your React single-page app to a separately hosted Cop
                 - **The runtime logs that listing and clearing threads need a caller identity**: This is expected in this quickstart. It only affects the thread list endpoints, not chat. Add `identifyUser` when you add [threads](/headless-threads).
                 - **CORS errors, or requests failing on preflight**: Keep `cors: true` in `createCopilotNodeListener`. It is off by default.
                 - **404s on `/api/copilotkit`**: Your `runtimeUrl` is relative. A SPA needs the absolute `http://localhost:8200/api/copilotkit`.
-                - **`/info` lists no `default` agent, or the chat shows a connection error**: Check that the agent is still running, on the port `server.ts` points at.
+                - **`/info` lists no `default` agent, or the chat shows a connection error**: If your agent runs as its own server, check that it is still running, on the port `server.ts` points at. If it runs inside `server.ts`, read the error in the runtime's terminal.
                 - **Chat renders unstyled**: Make sure you imported `@copilotkit/react-core/v2/styles.css` in your app entry.
-                - **Model auth errors**: The agent calls the model, so its key goes in the agent's environment, not the runtime's.
+                - **Model auth errors**: The key goes where the agent runs: in the agent's own environment, or in `.env` beside `server.ts` for an agent that runs inside the runtime.
             </Accordion>
         </Accordions>
     </Step>
@@ -297,7 +303,13 @@ To connect an agent framework instead of `BuiltInAgent`, pick it in the sidebar'
 </WhenAgentBackend>
 
 <WhenAgentBackend selected>
+<WhenFramework not="google-adk-js">
 If you want Intelligence with this agent, read the next section.
+</WhenFramework>
+
+<WhenFramework is="google-adk-js">
+Your ADK JS agent runs inside `server.ts`, not as its own server, so the next section does not apply. To add Intelligence, pass `intelligence` and `identifyUser` to the `CopilotRuntime` in `server.ts`, as the [ADK JS quickstart](/google-adk-js/quickstart) shows.
+</WhenFramework>
 </WhenAgentBackend>
 
 ## Connect a remote agent with Intelligence

@@ -6,7 +6,7 @@ import {
 import type { DocsScope } from "@/components/docs-mdx/scope";
 import {
   frameworkHas,
-  frameworkIs,
+  frameworkGate,
   hasAgentBackend,
 } from "@/components/docs-mdx/showcase/framework-gates";
 import {
@@ -81,10 +81,10 @@ export function expandShowcase(body: string, page: ShowcasePage): string {
       (attrs.selected !== false),
   );
   out = filterBlocks(out, "WhenFramework", (attrs) =>
-    frameworkIs(
-      scope.framework ?? text(attrs.currentFramework),
-      text(attrs.is) ?? "",
-    ),
+    frameworkGate(scope.framework ?? text(attrs.currentFramework), {
+      is: text(attrs.is),
+      not: text(attrs.not),
+    }),
   );
   out = filterBlocks(out, "WhenFrameworkHas", (attrs) =>
     frameworkHas(

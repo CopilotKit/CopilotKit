@@ -74,7 +74,7 @@
   });
   ```
 
-  `process.loadEnvFile()` reads `.env` from the folder you start the server in. Without the key, the first message fails with `API key must be provided`. ADK keeps each conversation as a session. `InMemorySessionService` forgets them when the server stops. `userId` scopes those sessions to one user. `cors: true` lets the app's dev server, on another port, call the runtime.
+  `process.loadEnvFile()` reads `.env` from the folder you start the server in, and the server stops at once if that file is missing. Without the key in it, the first message fails with `API key must be provided`. ADK keeps each conversation as a session. `InMemorySessionService` forgets them when the server stops. `userId` scopes those sessions to one user. `cors: true` lets the app's dev server, on another port, call the runtime.
 
-  In the next step, "the agent" is this same process: when `server.ts` is running, your agent is running.
+  There is no separate agent to start. When **Run the runtime and app** below starts `server.ts`, it starts your agent too.
 </Step>

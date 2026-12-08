@@ -122,23 +122,35 @@ export function hasAgentBackend(framework: string | null | undefined) {
 /**
  * `<WhenFramework is="langgraph-python,langgraph-fastapi">` renders its
  * children only when the URL's framework (else `currentFramework`) is one of
- * the comma-separated slugs. The frontend quickstarts pick each framework's
- * backend steps with it (`src/content/snippets/agent-backends`).
+ * the comma-separated slugs; `not="google-adk-js"` renders them only when it
+ * is none of them. The frontend quickstarts pick each framework's backend
+ * steps with it (`src/content/snippets/agent-backends`).
  */
 export function WhenFramework({
   scope,
   is,
+  not,
   currentFramework,
   children,
 }: {
   scope: DocsScope;
-  is: string;
+  is?: string;
+  not?: string;
   currentFramework?: string | null;
   children?: ReactNode;
 }) {
-  return frameworkIs(scope.framework ?? currentFramework, is) ? (
+  return frameworkGate(scope.framework ?? currentFramework, { is, not }) ? (
     <>{children}</>
   ) : null;
+}
+
+/** Whether `framework` is in `is` (when set) and not in `not` (when set). */
+export function frameworkGate(
+  framework: string | null | undefined,
+  { is, not }: { is?: string; not?: string },
+): boolean {
+  if (is !== undefined && !frameworkIs(framework, is)) return false;
+  return not === undefined || !frameworkIs(framework, not);
 }
 
 /** Whether `framework` is one of `<WhenFramework is>`'s comma-separated slugs. */
