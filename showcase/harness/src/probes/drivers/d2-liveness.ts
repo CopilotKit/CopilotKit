@@ -21,10 +21,13 @@ import type { ProbeContext, ProbeResult } from "../../types/index.js";
  *      driver, so the primary tick participates in the standard
  *      status-writer / alert-engine pipeline with no special-casing.
  *   2. `agent:<slug>` — side-emission via `ctx.writer.write()`. L2
- *      coverage: POSTs an empty JSON body to `${backendUrl}/api/copilotkit/`.
- *      If that endpoint returns 404, probes GET `/api/copilotkit/info` for
- *      multi-route runtimes. A JSON info response can establish reachability
- *      even when the runtime requires authentication.
+ *      coverage: POSTs to `${backendUrl}/api/copilotkit/` with an empty
+ *      JSON body and asserts the response is non-404. Matches the
+ *      contract of `checkAgentEndpoint` in the e2e helpers — any
+ *      non-404 response from the CopilotKit runtime proves it's mounted,
+ *      a 404 means the route isn't wired (Next.js 404 page, wrong agent
+ *      type, etc.). Green on non-404 2xx-5xx responses, red on 404 or
+ *      transport failure.
  *
  * The previous incarnation of this driver also issued a third HTTP probe
  * to `/smoke` and emitted a `smoke:<slug>` primary result, but that probe
@@ -505,12 +508,16 @@ async function probeOne(opts: {
  *   - 2xx / 3xx / non-404 4xx / 5xx  → GREEN: runtime is mounted and
  *     responding. The CopilotKit Hono router answers its own errors on
  *     malformed payloads, so even a 400 proves the runtime is there.
- *   - 404 and no JSON /info response → RED: neither route established
- *     reachability.
+ *   - 404                            → RED: the route isn't wired (the
+ *     host returned a generic not-found page, wrong agent type, etc.).
  *   - transport failure / timeout    → RED with the raw reason.
  *
- * Multi-route runtimes expose GET /info and can legitimately return 404
- * at the base POST. Try /info only after a 404, within the same timeout.
+ * This matches the acceptance contract of `checkAgentEndpoint` in
+ * `showcase/tests/e2e/helpers.ts`: any non-404 response is proof-of-life.
+ * We don't GET /info first like the helper does — the helper runs in
+ * Playwright where it can afford two round-trips; the probe budget per
+ * tick is tight (N services × sequential endpoints) so we keep the agent
+ * check to a single POST.
  */
 async function probeAgent(opts: {
   fetchImpl: typeof fetch;
@@ -525,8 +532,7 @@ async function probeAgent(opts: {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = now().getTime();
   try {
-    let endpoint = url;
-    let res = await fetchImpl(endpoint, {
+    const res = await fetchImpl(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
@@ -535,32 +541,15 @@ async function probeAgent(opts: {
       // variant of `/api/copilotkit/` → `/api/copilotkit`. Without
       // following, the probe classifies the raw 308 as proof-of-life,
       // which quietly masks regressions where the redirect target is a
-      // 404. Judge the terminal response before checking the REST route.
+      // 404 (route actually unmounted). Following means we judge the
+      // FINAL response: a runtime-rejected `{}` payload (400) stays
+      // green, but an unmounted route (final 404) correctly flips red.
       redirect: "follow",
     });
-    if (res.status === 404) {
-      const infoUrl = new URL(url);
-      infoUrl.pathname = `${infoUrl.pathname.replace(/\/$/, "")}/info`;
-      const info = await fetchImpl(infoUrl.toString(), {
-        method: "GET",
-        signal: controller.signal,
-      });
-      const contentType = info.headers.get("content-type")?.split(";")[0];
-      const runtimeAnswered =
-        contentType === "application/json" &&
-        (info.ok || info.status === 401 || info.status === 403);
-      if (runtimeAnswered) {
-        await res.body?.cancel();
-        res = info;
-        endpoint = infoUrl.toString();
-      } else {
-        await info.body?.cancel();
-      }
-    }
     const latencyMs = now().getTime() - started;
     const signal: LivenessDriverSignal = {
       slug,
-      url: endpoint,
+      url,
       status: res.status,
       latencyMs,
     };
