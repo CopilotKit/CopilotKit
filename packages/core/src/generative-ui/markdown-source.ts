@@ -1,7 +1,6 @@
 import type { ChildRef } from "@copilotkit/shared";
 import type { Message } from "@ag-ui/client";
 import {
-  A2UI_FENCE_LANGUAGE,
   extractFenceOperations,
   flattenInformationalCards,
   getMarkdownOperationSurfaceId,
@@ -24,18 +23,13 @@ import {
 import type {
   A2UIOperation,
   GenerativeUIFunctionManifest,
-  GenerativeUIManifest,
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
   ValidateOperationOptions,
 } from "@copilotkit/shared";
-import { A2UI_FORMAT_ID, catalogIdsOf } from "@copilotkit/shared/generative-ui";
-import type {
-  GenerativeUI,
-  GenerativeUIFormat,
-} from "@copilotkit/shared/generative-ui";
+import { catalogIdsOf } from "@copilotkit/shared/generative-ui";
+import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
 import { toJsonSchema } from "@copilotkit/shared/generative-ui";
-import { builtInFunctionManifests } from "./manifest";
 import type { GenerativeUISurfaceManager } from "./surface-manager";
 import { hasOwnKey, isRecord } from "@copilotkit/shared/generative-ui";
 
@@ -63,25 +57,6 @@ export interface BuildMarkdownSurfacesOptions {
    * operations changed. Left out, everything is built again.
    */
   cache?: MarkdownBuildCache;
-  /**
-   * The format that the model writes its fences in. Left out, or
-   * `a2ui()`, the fences are ```a2ui fences of A2UI 1.0 operations. With
-   * another format, only the fences of `format.fence` make surfaces, and
-   * the format translates each one into A2UI 1.0 operations. A format with
-   * no `fence` makes no surfaces.
-   *
-   * @experimental
-   * @example
-   * ```ts
-   * buildMarkdownSurfaces(messages, {
-   *   ui,
-   *   functions: {},
-   *   running: false,
-   *   format: jsonRender(),
-   * });
-   * ```
-   */
-  format?: GenerativeUIFormat;
 }
 
 /**
@@ -116,7 +91,6 @@ class BuildMemo<V> {
 /** The surfaces that one draft gives, and the operations it was built from. */
 interface BuiltDraft {
   operations: A2UIMarkdownOperation[];
-  rejected: GenerativeUIRejectedOperation[];
   target: string;
   streaming: boolean;
   parts: SurfacePart[];
@@ -129,8 +103,6 @@ export class MarkdownBuildCache {
   readonly fences = new BuildMemo<{
     operations: A2UIMarkdownOperation[];
     functionCalls: A2UIMarkdownOperation[];
-    /** The items that the format translator did not translate. */
-    rejected: GenerativeUIRejectedOperation[];
   }>();
   readonly drafts = new BuildMemo<BuiltDraft>();
   /** The copies of an operation for other surface ids, by operation. */
@@ -156,11 +128,6 @@ interface SurfaceDraft {
   surfaceId: string;
   target: string;
   operations: A2UIMarkdownOperation[];
-  /**
-   * The items of its fences that the format translator rejected, with
-   * their position in the outputs of the fence. Empty for ```a2ui fences.
-   */
-  rejected: GenerativeUIRejectedOperation[];
   /** The fence that created the surface is still streaming. */
   streaming: boolean;
 }
@@ -214,79 +181,6 @@ function fenceOperations(text: string, isStreaming: boolean) {
     partial !== undefined &&
     (isRecord(partial.updateComponents) || isRecord(partial.createSurface));
   return canRenderPartial ? [...complete, partial] : complete;
-}
-
-const TRUNCATED_FENCE_REASON = "the fence ended inside an unfinished item";
-
-/**
- * The operations of a fence of a translated format. A new translator reads
- * the whole body. While the fence streams, `end()` is not called, so the
- * translator holds back an unfinished last item. A final fence calls
- * `end()`, so an unfinished last item is translated or rejected.
- *
- * A rejected item keeps its position in the outputs of the fence as its
- * index.
- */
-function translateFence(
-  format: GenerativeUIFormat,
-  text: string,
-  context: {
-    manifest: GenerativeUIManifest;
-    fallbackSurfaceId: string;
-    isStreaming: boolean;
-  },
-) {
-  const { manifest, fallbackSurfaceId, isStreaming } = context;
-  const translator = format.createTranslator({
-    transport: "markdown",
-    manifest,
-    fallbackSurfaceId,
-  });
-  const outputs = [...translator.push(text).outputs];
-  let truncated = false;
-  if (!isStreaming) {
-    const end = translator.end();
-    outputs.push(...end.outputs);
-    truncated = end.truncated;
-  }
-  const operations: A2UIMarkdownOperation[] = [];
-  const rejected: GenerativeUIRejectedOperation[] = [];
-  outputs.forEach((output, index) => {
-    if ("operation" in output) operations.push(output.operation);
-    else rejected.push({ index, reason: output.rejected });
-  });
-  if (truncated) {
-    rejected.push({ index: outputs.length, reason: TRUNCATED_FENCE_REASON });
-  }
-  return { operations, rejected };
-}
-
-/**
- * The manifest that a format translator reads: the catalog, the built-in
- * functions and the declared functions, like the manifest of a run. The
- * markdown source does not know the mounted targets and the surfaces of the
- * run, so both are empty.
- */
-function translatorManifest(options: BuildMarkdownSurfacesOptions) {
-  const { ui, functions } = options;
-  const manifest: GenerativeUIManifest = {
-    catalogId: ui.id,
-    catalogIds: catalogIdsOf(ui),
-    components: ui.manifestComponents,
-    // A declared function replaces the built-in function of the same name.
-    functions: { ...builtInFunctionManifests(), ...functions },
-    targets: [],
-    surfaces: {},
-  };
-  return manifest;
-}
-
-/**
- * A cache key for `text` read in the format `formatId`, so that a build
- * with another format does not reuse the result.
- */
-function formatKey(formatId: string, text: string) {
-  return `${formatId}\n${text}`;
 }
 
 /**
@@ -522,9 +416,7 @@ function checkOperation(
 /**
  * The content of one surface. Each operation is validated against the
  * manifest. A valid operation goes in `operations`. A rejected one goes in
- * `rejected`, with its position and the reason. The first part of a draft
- * (the one with the surface id of the draft) also lists the items that the
- * format translator rejected, first.
+ * `rejected`, with its position and the reason.
  */
 function surfaceContent(
   surfaceId: string,
@@ -540,8 +432,7 @@ function surfaceContent(
     components: ui.manifestComponents,
   };
   const valid: A2UIOperation[] = [];
-  const rejected: GenerativeUIRejectedOperation[] =
-    surfaceId === draft.surfaceId ? [...draft.rejected] : [];
+  const rejected: GenerativeUIRejectedOperation[] = [];
   operations.forEach((op, index) => {
     const result = checkOperation(op, { manifest, knownSurfaces, functions });
     if (!result.ok) {
@@ -592,14 +483,6 @@ function surfaceContent(
  * - A `callRendererFunction` line is not part of a surface. It goes to
  *   `functionCalls`. A streaming line gives nothing, so a function never
  *   runs with a part of its args.
- * - With a `format` that is not A2UI 1.0, the fences of `format.fence` are
- *   read instead. The format translates each fence into A2UI 1.0
- *   operations, with `<messageId>-<fenceIndex>` as the surface id for a
- *   fence that names none. The steps above then run on those operations.
- *   The items that the translator rejects are listed in `rejected` of the
- *   fence surface, with their position in the outputs of the fence. A fence
- *   with only rejected items still makes a surface, so the reasons reach
- *   the model.
  *
  * The function is pure. Call it again on each stream update. The manager
  * applies only the new operations, so unchanged surfaces do not render
@@ -628,17 +511,7 @@ export function buildMarkdownSurfaces(
   messages: readonly Message[],
   options: BuildMarkdownSurfacesOptions,
 ) {
-  const { ui, cache, format } = options;
-  // The native A2UI 1.0 fences need no translator.
-  const translated =
-    format === undefined || format.id === A2UI_FORMAT_ID ? undefined : format;
-  const formatId = format?.id ?? A2UI_FORMAT_ID;
-  const fenceLanguage = translated ? translated.fence : A2UI_FENCE_LANGUAGE;
-  const splitContent = (content: string) =>
-    fenceLanguage === undefined
-      ? []
-      : splitA2UIMarkdown(content, fenceLanguage);
-  let manifest: GenerativeUIManifest | undefined;
+  const { ui, cache } = options;
   const drafts = new Map<string, SurfaceDraft>();
   // The same copy for the same operation and surface, so an unchanged draft
   // holds the same objects as in the last build.
@@ -689,65 +562,29 @@ export function buildMarkdownSurfaces(
     const isLastMessage = message === lastMessage;
     const content = message.content;
     const segments = cache
-      ? cache.segments.get(formatKey(formatId, content), () =>
-          splitContent(content),
-        )
-      : splitContent(content);
+      ? cache.segments.get(content, () => splitA2UIMarkdown(content))
+      : splitA2UIMarkdown(content);
     for (const segment of segments) {
       if (segment.type !== "a2ui") continue;
       const isStreaming = !segment.closed && isLastMessage && options.running;
-      const fallbackSurfaceId = `${message.id}-${segment.index}`;
       const parseFence = () => {
-        const parsed = translated
-          ? translateFence(translated, segment.text, {
-              manifest: (manifest ??= translatorManifest(options)),
-              fallbackSurfaceId,
-              isStreaming,
-            })
-          : {
-              operations: fenceOperations(segment.text, isStreaming),
-              rejected: [],
-            };
+        const parsed = fenceOperations(segment.text, isStreaming);
         // The function calls do not depend on the surface id.
-        const prepared = prepareSurfaceOperations({
-          operations: parsed.operations,
+        const { functionCalls } = prepareSurfaceOperations({
+          operations: parsed,
           fallbackSurfaceId: "",
           catalogId: ui.id,
         });
-        return { ...parsed, functionCalls: prepared.functionCalls };
+        return { operations: parsed, functionCalls };
       };
-      // A translated fence names its surface from the fallback id, so the
-      // id is part of the key.
-      const fenceText = translated
-        ? `${fallbackSurfaceId}\n${segment.text}`
-        : segment.text;
       const fence = cache
-        ? cache.fences.get(
-            formatKey(formatId, `${isStreaming}:${fenceText}`),
-            parseFence,
-          )
+        ? cache.fences.get(`${isStreaming}:${segment.text}`, parseFence)
         : parseFence();
       const { operations } = fence;
       const key = fenceKey(message.id, segment.index);
       const fenceSurfaceId =
         operations.map(getMarkdownOperationSurfaceId).find(isString) ??
-        fallbackSurfaceId;
-      /** The draft of `surfaceId`. The first fence that writes it creates it. */
-      const draftOf = (surfaceId: string) => {
-        let draft = drafts.get(surfaceId);
-        if (!draft) {
-          draft = {
-            surfaceId,
-            target: segment.target ?? GENERATIVE_UI_CHAT_TARGET,
-            operations: [],
-            rejected: [],
-            streaming: isStreaming,
-          };
-          drafts.set(surfaceId, draft);
-          created.set(key, [...(created.get(key) ?? []), surfaceId]);
-        }
-        return draft;
-      };
+        `${message.id}-${segment.index}`;
       for (const operation of fence.functionCalls) {
         functionCalls.push({
           messageId: message.id,
@@ -767,17 +604,20 @@ export function buildMarkdownSurfaces(
           message.id,
           segment.target,
         );
-        draftOf(surfaceId).operations.push(
+        let draft = drafts.get(surfaceId);
+        if (!draft) {
+          draft = {
+            surfaceId,
+            target: segment.target ?? GENERATIVE_UI_CHAT_TARGET,
+            operations: [],
+            streaming: isStreaming,
+          };
+          drafts.set(surfaceId, draft);
+          created.set(key, [...(created.get(key) ?? []), surfaceId]);
+        }
+        draft.operations.push(
           surfaceId === requested ? op : readdressOnce(op, surfaceId),
         );
-      }
-      if (fence.rejected.length > 0) {
-        const surfaceId = scopedSurfaceId(
-          fenceSurfaceId,
-          message.id,
-          segment.target,
-        );
-        draftOf(surfaceId).rejected.push(...fence.rejected);
       }
     }
   }
@@ -824,8 +664,7 @@ export function buildMarkdownSurfaces(
           (last) =>
             last.target === draft.target &&
             last.streaming === draft.streaming &&
-            sameItems(last.operations, draft.operations) &&
-            sameItems(last.rejected, draft.rejected),
+            sameItems(last.operations, draft.operations),
         )
       : buildDraft(draft);
     partsBySurface.set(draft.surfaceId, built.parts);
@@ -940,26 +779,14 @@ export class MarkdownSurfaceSource {
    * @param agentId - The agent that owns the thread.
    * @param messages - All messages of the thread.
    * @param options - `running`: the last message can still grow.
-   *   `format` (experimental): the format of the fences, see
-   *   `BuildMarkdownSurfacesOptions.format`. Left out, ```a2ui fences.
    * @returns The function calls of the fences, in order. The source does
    *   not run them.
-   *
-   * @example
-   * ```ts
-   * const calls = getMarkdownSurfaceSource(runtime).sync(
-   *   threadId,
-   *   agentId,
-   *   agent.messages,
-   *   { running: agent.isRunning, format: jsonRender() },
-   * );
-   * ```
    */
   sync(
     threadId: string,
     agentId: string | undefined,
     messages: readonly Message[],
-    options: { running: boolean; format?: GenerativeUIFormat },
+    options: { running: boolean },
   ) {
     let cache = this.caches.get(threadId);
     if (!cache) {
@@ -971,7 +798,6 @@ export class MarkdownSurfaceSource {
       functions: this.functions,
       running: options.running,
       cache,
-      format: options.format,
     });
     this.fences.set(threadId, result.fences);
     // The parts of a split surface share one data model, so an input in one

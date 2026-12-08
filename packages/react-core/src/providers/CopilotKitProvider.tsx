@@ -70,6 +70,7 @@ import { useStandardUIFallback } from "../generative-ui/use-standard-ui-fallback
 import type { GenerativeUIConfig } from "../generative-ui/runtime-context";
 import {
   createGenerativeUIActivityRenderer,
+  createStandardUIActivityRenderer,
   createGenerativeUIFunctionCallActivityRenderer,
   GenerativeUIToolCallRenderer,
 } from "../generative-ui/chat";
@@ -411,6 +412,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
             render: OpenGenerativeUIActivityRenderer,
           },
           generativeUIActive && createGenerativeUIActivityRenderer(),
+          generativeUIActive && createStandardUIActivityRenderer(),
           generativeUIActive &&
             createGenerativeUIFunctionCallActivityRenderer(),
         ],

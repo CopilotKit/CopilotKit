@@ -1,20 +1,14 @@
 import { isRecord } from "./is-record";
-
-/** The array key that `render_ui` args use when no other key is given. */
-const DEFAULT_ARRAY_KEY = "operations";
-
 export interface ExtractedRenderUIArgs {
   target?: string;
   /**
-   * Complete elements of the scanned array (`operations` by default), in
-   * order. A balanced element that is not a valid JSON object is returned
-   * as `null`.
+   * Complete elements of the `operations` array, in order. A balanced element
+   * that is not a valid JSON object is returned as `null`.
    */
   operations: Array<Record<string, unknown> | null>;
   /**
-   * Set when an element of the scanned array was opened but its closing
-   * brace never arrived: the text ends mid-element (still streaming, or
-   * truncated).
+   * Set when an `operations[]` element was opened but its closing brace never
+   * arrived: the text ends mid-operation (still streaming, or truncated).
    */
   incompleteOperation?: boolean;
 }
@@ -31,15 +25,9 @@ export function extractRenderUIArgs(text: string) {
  * The parser of {@link extractRenderUIArgs}, with its state kept between
  * calls. Each call scans only the text after the text it scanned before, so
  * a streamed argument string is scanned once in total.
- *
- * It reads the elements of the top-level array named `arrayKey`.
  */
 class RenderUIArgsScanner {
-  constructor(private readonly arrayKey = DEFAULT_ARRAY_KEY) {}
-
   private readonly result: ExtractedRenderUIArgs = { operations: [] };
-  /** Every complete top-level string value, by key. */
-  private readonly strings = new Map<string, string>();
   private readonly stack: Array<"{" | "["> = [];
   private inString = false;
   private escaped = false;
@@ -82,11 +70,9 @@ class RenderUIArgsScanner {
           if (stack.length === 1) {
             const literal = text.slice(stringStart, i + 1);
             if (expectingValue) {
-              if (currentKey !== null) {
+              if (currentKey === "target") {
                 try {
-                  const value: string = JSON.parse(literal);
-                  this.strings.set(currentKey, value);
-                  if (currentKey === "target") result.target = value;
+                  result.target = JSON.parse(literal);
                 } catch {
                   // Unreachable for a closed literal; keep scanning.
                 }
@@ -129,7 +115,7 @@ class RenderUIArgsScanner {
           if (
             stack.length === 1 &&
             expectingValue &&
-            currentKey === this.arrayKey
+            currentKey === "operations"
           ) {
             inOperations = true;
           }
@@ -172,11 +158,6 @@ class RenderUIArgsScanner {
     else delete result.incompleteOperation;
     return result;
   }
-
-  /** The top-level string value of `key`, once its closing quote was scanned. */
-  readString(key: string) {
-    return this.strings.get(key);
-  }
 }
 
 function parseObject(raw: string) {
@@ -188,32 +169,12 @@ function parseObject(raw: string) {
   }
 }
 
-/**
- * Feeds streamed argument deltas and reports the array elements not yet
- * seen. By default it reads the `operations` array of `render_ui` args.
- *
- * @example
- * ```ts
- * // Read a `patches` array, not `operations`.
- * const stream = new RenderUIArgsStream({ arrayKey: "patches" });
- * const { target, newOperations } = stream.push(delta);
- * // `newOperations` holds the new `patches` elements.
- * ```
- */
+/** Feeds streamed argument deltas and reports operations not yet seen. */
 export class RenderUIArgsStream {
   private buffer = "";
   private emitted = 0;
   private incomplete = false;
-  private readonly scanner: RenderUIArgsScanner;
-
-  /**
-   * @param options.arrayKey - The top-level array to read. Default:
-   *   `"operations"`. The elements come back in `newOperations` for every
-   *   key.
-   */
-  constructor(options: { arrayKey?: string } = {}) {
-    this.scanner = new RenderUIArgsScanner(options.arrayKey);
-  }
+  private readonly scanner = new RenderUIArgsScanner();
 
   push(delta: string) {
     this.buffer += delta;
@@ -226,21 +187,13 @@ export class RenderUIArgsStream {
     return { target, newOperations };
   }
 
-  /**
-   * The top-level string field `key` of the args, for example
-   * `"surfaceId"`. `undefined` until the whole string has arrived.
-   */
-  stringField(key: string) {
-    return this.scanner.readString(key);
-  }
-
   /** Every argument delta received so far, concatenated. */
   get text() {
     return this.buffer;
   }
 
   /**
-   * True when the text received so far ends inside an element of the array.
+   * True when the text received so far ends inside an `operations[]` element.
    * Once the tool call has ended, that element was truncated.
    */
   get hasIncompleteOperation() {

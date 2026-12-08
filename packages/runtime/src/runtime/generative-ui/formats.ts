@@ -1,5 +1,10 @@
-import { a2ui, hasOwnKey } from "@copilotkit/shared/generative-ui";
-import type { GenerativeUIFormat } from "@copilotkit/shared/generative-ui";
+import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
+import type { StandardUIV1 } from "@standard_ui/ag-ui";
+import type { GenerativeUIManifest } from "@copilotkit/shared";
+import {
+  exportA2UICatalogFromManifest,
+  hasOwnKey,
+} from "@copilotkit/shared/generative-ui";
 import type { CopilotKitRuntimeOptions } from "../core/runtime";
 
 /** The id of the {@link a2uiV09} format. */
@@ -21,13 +26,51 @@ export interface A2UIV09Format {
 }
 
 /**
- * A format that the runtime option `generativeUI.format` accepts: a
- * generative UI format (`a2ui()`, `jsonRender()`, or your own), or
- * {@link a2uiV09} for an agent that speaks A2UI v0.9.
+ * @experimental Makes the Standard UI adapter of one run from the catalog
+ * that the client sent. Use it when the adapter needs the components of the
+ * app, as the A2UI adapter does.
  *
- * @experimental
+ * @param manifest - The catalog, functions and targets of the client.
  */
-export type GenerativeUIRuntimeFormat = GenerativeUIFormat | A2UIV09Format;
+export type GenerativeUIAdapterFactory = (
+  manifest: GenerativeUIManifest,
+) => StandardUIV1;
+
+/**
+ * @experimental A format that the runtime option `generativeUI.format`
+ * accepts:
+ *
+ * - A Standard UI adapter (`StandardUIV1`), for example `createOpenUI(...)`
+ *   of `@standard_ui/openui`.
+ * - A {@link GenerativeUIAdapterFactory}, which makes the adapter of each run
+ *   from the client's catalog, for example {@link a2uiFromCatalog}.
+ * - {@link a2uiV09}, for an agent that speaks A2UI v0.9.
+ */
+export type GenerativeUIRuntimeFormat =
+  | StandardUIV1
+  | GenerativeUIAdapterFactory
+  | A2UIV09Format;
+
+/**
+ * @experimental The default format: an A2UI 1.0 adapter over the catalog
+ * that the client sent. The agent writes A2UI 1.0 messages. The client gets
+ * Standard UI documents.
+ *
+ * @example
+ * ```ts
+ * new CopilotKitRuntime({
+ *   agents: { default: agent },
+ *   generativeUI: { format: a2uiFromCatalog() },
+ * });
+ * ```
+ */
+export function a2uiFromCatalog() {
+  const factory: GenerativeUIAdapterFactory = (manifest) =>
+    createA2uiAdapter({
+      catalogs: [toA2uiCatalog(exportA2UICatalogFromManifest(manifest))],
+    });
+  return factory;
+}
 
 /**
  * @experimental The format of an agent that speaks A2UI v0.9. Only the
@@ -64,18 +107,21 @@ export function a2uiV09() {
 export function isA2UIV09Format(
   format: GenerativeUIRuntimeFormat,
 ): format is A2UIV09Format {
-  return "kind" in format && format.kind === "a2ui-v09-bridge";
+  return (
+    typeof format === "object" &&
+    "kind" in format &&
+    format.kind === "a2ui-v09-bridge"
+  );
 }
 
 /** True for one format. False for a record of agent id to format. */
 function isSingleFormat(
   value: GenerativeUIRuntimeFormat | Record<string, GenerativeUIRuntimeFormat>,
 ): value is GenerativeUIRuntimeFormat {
-  const hasId = "id" in value && typeof value.id === "string";
-  const hasTranslator =
-    "createTranslator" in value && typeof value.createTranslator === "function";
+  if (typeof value === "function") return true;
+  const isAdapter = "~standard-ui" in value;
   const isV09Bridge = "kind" in value && value.kind === "a2ui-v09-bridge";
-  return hasId && (hasTranslator || isV09Bridge);
+  return isAdapter || isV09Bridge;
 }
 
 /**
@@ -85,7 +131,7 @@ function isSingleFormat(
  * 1. `format`: one format for all agents, or the agent's entry in a record of
  *    agent id to format.
  * 2. The deprecated `a2uiVersion`: `"0.9"` gives {@link a2uiV09}.
- * 3. `a2ui()`.
+ * 3. {@link a2uiFromCatalog}.
  *
  * @param generativeUI - The runtime's `generativeUI` option.
  * @param agentId - The id of the agent.
@@ -105,5 +151,5 @@ export function resolveGenerativeUIFormat(
     typeof versionOption === "object" && versionOption !== null
       ? versionOption[agentId]
       : versionOption;
-  return version === "0.9" ? a2uiV09() : a2ui();
+  return version === "0.9" ? a2uiV09() : a2uiFromCatalog();
 }

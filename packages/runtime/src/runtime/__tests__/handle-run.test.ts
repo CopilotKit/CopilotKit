@@ -6,7 +6,7 @@ import { A2UIMiddleware } from "@ag-ui/a2ui-middleware";
 import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
 import {
   A2UIV09BridgeMiddleware,
-  GenerativeUIMiddleware,
+  CopilotKitStandardUIMiddleware,
 } from "../generative-ui";
 import { handleRunAgent } from "../handlers/handle-run";
 import { CopilotKitRuntime } from "../core/runtime";
@@ -401,7 +401,7 @@ describe("handleRunAgent", () => {
     expect(injectA2UIToolOf(useSpy)).toBe(true);
   });
 
-  it("gives a 1.0 agent the bridge, a passive A2UIMiddleware and render_ui", async () => {
+  it("gives a 1.0 agent the bridge, a passive A2UIMiddleware and the Standard UI middleware", async () => {
     const { agent, useSpy } = createMockAgentWithUse();
 
     await handleRunAgent({
@@ -413,7 +413,7 @@ describe("handleRunAgent", () => {
     expect(appliedMiddlewares(useSpy)).toEqual([
       A2UIV09BridgeMiddleware,
       A2UIMiddleware,
-      GenerativeUIMiddleware,
+      CopilotKitStandardUIMiddleware,
     ]);
     expect(injectA2UIToolOf(useSpy)).toBeUndefined();
   });

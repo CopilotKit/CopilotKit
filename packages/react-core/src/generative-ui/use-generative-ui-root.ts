@@ -20,11 +20,8 @@ import {
   describeGenerativeUIRun,
 } from "@copilotkit/core/generative-ui";
 import { createGenerativeUIDispatcher } from "@copilotkit/core/generative-ui";
-import { a2ui, GenerativeUIError } from "@copilotkit/shared/generative-ui";
-import type {
-  GenerativeUIErrorInfo,
-  GenerativeUIFormat,
-} from "@copilotkit/shared/generative-ui";
+import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
+import type { GenerativeUIErrorInfo } from "@copilotkit/shared/generative-ui";
 import { parseGenerativeUISurfaceContent } from "./activity";
 import { catalogIdsOf } from "./catalog";
 import { buildGenerativeUIEnvelope } from "@copilotkit/core/generative-ui";
@@ -32,35 +29,33 @@ import type {
   GenerativeUIConfig,
   GenerativeUIRuntime,
 } from "./runtime-context";
-import { useGenerativeUIMarkdownContext } from "./markdown/context";
-import { getMarkdownSurfaceSource } from "@copilotkit/core/generative-ui";
 import {
   activityFunctionCalls,
   createFunctionCallRunner,
-  markdownFunctionCalls,
 } from "@copilotkit/core/generative-ui";
-import type { ReadonlyMessages } from "@copilotkit/core/generative-ui";
-import { GenerativeUISurfaceManager } from "@copilotkit/core/generative-ui";
+import type {
+  ReadonlyMessages,
+  StandardUISession,
+} from "@copilotkit/core/generative-ui";
+import {
+  createStandardUISession,
+  GenerativeUISurfaceManager,
+} from "@copilotkit/core/generative-ui";
 import { watchGenerativeUISurfaces } from "@copilotkit/core/generative-ui";
 
 const isDevelopment = () => process.env.NODE_ENV !== "production";
 
-/** The format of the markdown fences when the config names none. */
-const DEFAULT_MARKDOWN_FORMAT = a2ui();
-
 /**
- * The format of the markdown fences: the `format` of the markdown config,
- * or `a2ui()`. It keeps its identity while its `id` stays the same, so an
- * inline `format: jsonRender()` does not make a new runtime, or register
- * the guide again, on each render.
+ * The envelope options of a run. The client sends no context entries: the
+ * runtime gives the model the markdown guide and the components.
  */
-function useMarkdownFormat(config: GenerativeUIConfig | undefined) {
-  const requested =
-    config?.transport === "markdown" ? config.format : undefined;
-  const next: GenerativeUIFormat = requested ?? DEFAULT_MARKDOWN_FORMAT;
-  const ref = useRef(next);
-  if (ref.current.id !== next.id) ref.current = next;
-  return ref.current;
+function runEnvelopeOptions(config: GenerativeUIConfig) {
+  return envelopeOptionsFor({ ...config, sendContext: false });
+}
+
+/** True when the config gives the generative UI to `agent`. */
+function isGenerativeUIAgent(config: GenerativeUIConfig, agent: AbstractAgent) {
+  return !config.agentIds || config.agentIds.includes(agent.agentId ?? "");
 }
 
 /**
@@ -117,9 +112,6 @@ export function useGenerativeUIRoot(
   const ui = config?.ui;
   const transport = config?.transport ?? "tool";
   const theme = useShallowStableRef(config?.theme);
-  const format = useMarkdownFormat(config);
-  const formatRef = useRef(format);
-  formatRef.current = format;
 
   // The parts that live as long as `ui`. The surfaces are in the manager, so
   // a new theme or transport does not remount them.
@@ -144,6 +136,11 @@ export function useGenerativeUIRoot(
         );
       }
     };
+    // The Standard UI session of the root. The root effect makes it and
+    // disposes it, so it is undefined while the root is not mounted.
+    const standardUI: { session: StandardUISession | undefined } = {
+      session: undefined,
+    };
     const manager = new GenerativeUISurfaceManager(ui, {
       onOperationRejected: ({ surfaceId, index, reason }) =>
         reportError({
@@ -151,6 +148,9 @@ export function useGenerativeUIRoot(
           surfaceId,
           error: new Error(`operation ${index} rejected: ${reason}`),
         }),
+      // A user edit of a Standard UI surface goes to its client, so the
+      // next run sends it in `forwardedProps["standard-ui"]`.
+      onUserWrite: (write) => standardUI.session?.onUserWrite(write),
     });
     const dispatcher = createGenerativeUIDispatcher({
       getDeclared: () => ui.functions,
@@ -222,7 +222,7 @@ export function useGenerativeUIRoot(
       const envelope = buildGenerativeUIEnvelope(
         { ui, manager, dispatcher },
         agent.threadId,
-        { ...envelopeOptionsFor(latest), action },
+        { ...runEnvelopeOptions(latest), action },
       );
       const id = copilotkit.addScopedProperties({
         properties: { [COPILOTKIT_FORWARDED_PROPS_KEY]: { ui: envelope } },
@@ -279,16 +279,29 @@ export function useGenerativeUIRoot(
       forwardingAgents.add(agent);
       try {
         // A visible user message: the user and the model both see the event.
-        const surface = agent.threadId
-          ? manager.getSurface(agent.threadId, event.surfaceId)
+        const { threadId } = agent;
+        const surface = threadId
+          ? manager.getSurface(threadId, event.surfaceId)
           : undefined;
         const resolveLabel = surface
           ? surfaceLabelResolver(surface)
           : undefined;
+        const userMessage = buildActionMessageText(event, resolveLabel);
+        // The session of a Standard UI surface, else undefined.
+        const owner =
+          threadId && standardUI.session?.owns(threadId, event.surfaceId)
+            ? standardUI.session
+            : undefined;
+        if (owner) {
+          // The Standard UI client adds the user message and sends the
+          // action in `forwardedProps["standard-ui"]`.
+          await owner.sendAction(agent, event, userMessage);
+          return { ok: true, result: undefined };
+        }
         agent.addMessage({
           id: randomUUID(),
           role: "user",
-          content: buildActionMessageText(event, resolveLabel),
+          content: userMessage,
         });
         // Set now, not at the run start: while another agent runs, this
         // run starts with no run-start notification.
@@ -313,6 +326,7 @@ export function useGenerativeUIRoot(
       functionCalls,
       refreshActions,
       dropAllActions,
+      standardUI,
     };
   }, [ui, copilotkit]);
 
@@ -328,7 +342,6 @@ export function useGenerativeUIRoot(
       forwardEvent,
       reportError,
       transport,
-      format,
       theme,
       get config() {
         // `core` exists only while the provider has a config. After the
@@ -339,18 +352,24 @@ export function useGenerativeUIRoot(
         return configRef.current?.errorBoundary?.fallback;
       },
     };
-  }, [core, transport, format, theme]);
+  }, [core, transport, theme]);
 
   useEffect(() => {
     if (!core) return;
     const watched = new WeakSet<AbstractAgent>();
     const agentSubscriptions: Array<{ unsubscribe(): void }> = [];
     let envelopeId: string | undefined;
+    const session = createStandardUISession({
+      copilotkit,
+      manager: core.manager,
+      ui: core.ui,
+    });
+    core.standardUI.session = session;
     // The inspector reads the catalog, the surfaces, and the runs from it.
     const debug = createGenerativeUIDebugSource(core, () => {
       const latest = configRef.current ?? { ui: core.ui };
       return {
-        options: envelopeOptionsFor(latest),
+        options: runEnvelopeOptions(latest),
         agentIds: latest.agentIds,
       };
     });
@@ -370,7 +389,7 @@ export function useGenerativeUIRoot(
       const run = describeGenerativeUIRun(
         core,
         agent.threadId,
-        envelopeOptionsFor(latest),
+        runEnvelopeOptions(latest),
       );
       envelopeId = copilotkit.addScopedProperties({
         properties: {
@@ -379,9 +398,7 @@ export function useGenerativeUIRoot(
         agentIds: latest.agentIds,
       });
       core.refreshActions();
-      const isForAgent =
-        !latest.agentIds || latest.agentIds.includes(agent.agentId ?? "");
-      if (isForAgent) {
+      if (isGenerativeUIAgent(latest, agent)) {
         debug.recordRun({
           ...run,
           agentId: agent.agentId,
@@ -391,44 +408,46 @@ export function useGenerativeUIRoot(
       }
     };
     /**
-     * The tool transport reads the surface activity messages. The markdown
-     * transport reads the fences of the assistant messages (```a2ui, or the
-     * fence of the configured format), and builds the surfaces of the
-     * thread from them again on each change.
-     * Both give their function calls to the one runner.
+     * Reads the `generative-ui` surface activity messages (the A2UI v0.9
+     * bridge of the runtime) and gives their function calls to the runner.
+     * The `standard-ui` activities reach the manager through the session.
+     * In the markdown transport, the runtime also makes the surfaces of the
+     * fences, as `standard-ui` activities.
      */
     const readMessages = (
       agent: AbstractAgent,
       messages: ReadonlyMessages,
       running: boolean,
     ) => {
-      const requests = activityFunctionCalls(messages);
       const { threadId } = agent;
-      if (configRef.current?.transport !== "markdown") {
-        ingestMessages(core.manager, agent, messages);
-      } else if (threadId) {
+      const isMarkdown = configRef.current?.transport === "markdown";
+      if (isMarkdown && threadId) {
         // A thread switch can happen with no run start. The named targets
         // must show the surfaces of the thread that the messages belong to.
         core.manager.setActiveThread(threadId);
-        const calls = getMarkdownSurfaceSource(core).sync(
-          threadId,
-          agent.agentId,
-          messages,
-          { running, format: formatRef.current },
-        );
-        requests.push(...markdownFunctionCalls(calls));
       }
-      core.functionCalls.run(agent, requests, messages, running);
+      ingestMessages(core.manager, agent, messages);
+      core.functionCalls.run(
+        agent,
+        activityFunctionCalls(messages),
+        messages,
+        running,
+      );
     };
     const subscription = copilotkit.subscribe({
       // Core awaits this before it reads the properties for the run, so the
       // envelope set here goes with this run. Tool-call follow-up runs do not
       // fire it. The scoped entry stays until the next run start replaces it,
       // so the follow-up runs send the same envelope.
+      // Core fires it for a connect too, so the agent of a reloaded thread
+      // is attached before its history arrives, and its surfaces restore.
       onAgentRunStarted: ({ agent }) => {
         core.manager.setActiveThread(agent.threadId);
         const latest = configRef.current;
         if (latest) setEnvelope(agent, latest);
+        // Attach before the run streams: the session reads the
+        // `standard-ui` activities of the agent from now on.
+        if (latest && isGenerativeUIAgent(latest, agent)) session.attach(agent);
         if (!watched.has(agent)) {
           watched.add(agent);
           agentSubscriptions.push(
@@ -453,6 +472,10 @@ export function useGenerativeUIRoot(
       // Stop advertising a generative UI that is no longer mounted.
       core.dropAllActions();
       removeEnvelope();
+      session.dispose();
+      if (core.standardUI.session === session) {
+        core.standardUI.session = undefined;
+      }
       if (copilotkit.ɵgenerativeUIDebugSource === debug.source) {
         copilotkit.ɵsetGenerativeUIDebugSource(undefined);
       }
@@ -464,12 +487,6 @@ export function useGenerativeUIRoot(
     if (!core) return;
     return watchGenerativeUISurfaces(core);
   }, [core]);
-
-  useGenerativeUIMarkdownContext(copilotkit, core, {
-    enabled: config?.transport === "markdown" && config.sendContext !== false,
-    agentIds: config?.agentIds,
-    format,
-  });
 
   return runtime;
 }

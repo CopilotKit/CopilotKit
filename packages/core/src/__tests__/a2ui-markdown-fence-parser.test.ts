@@ -183,39 +183,3 @@ describe("splitA2UIMarkdown fence target", () => {
     expect(splitA2UIMarkdown(md)).toEqual([{ type: "markdown", text: md }]);
   });
 });
-
-describe("splitA2UIMarkdown fence language", () => {
-  const mixed =
-    'Intro\n```a2ui\n{"a":1}\n```\nmid\n```json-render target=recs\n{"op":"add"}\n```\nend';
-
-  it("splits only the fences of the given language", () => {
-    expect(splitA2UIMarkdown(mixed, "json-render")).toEqual([
-      { type: "markdown", text: 'Intro\n```a2ui\n{"a":1}\n```\nmid\n' },
-      {
-        type: "a2ui",
-        index: 0,
-        text: '{"op":"add"}\n',
-        closed: true,
-        target: "recs",
-      },
-      { type: "markdown", text: "\nend" },
-    ]);
-  });
-
-  it("keeps fences of another UI language as prose by default", () => {
-    expect(splitA2UIMarkdown(mixed)).toEqual([
-      { type: "markdown", text: "Intro\n" },
-      { type: "a2ui", index: 0, text: '{"a":1}\n', closed: true },
-      {
-        type: "markdown",
-        text: '\nmid\n```json-render target=recs\n{"op":"add"}\n```\nend',
-      },
-    ]);
-  });
-
-  it("keeps an open fence of the given language streaming", () => {
-    expect(
-      splitA2UIMarkdown('```json-render\n{"op":"ad', "json-render"),
-    ).toEqual([{ type: "a2ui", index: 0, text: '{"op":"ad', closed: false }]);
-  });
-});

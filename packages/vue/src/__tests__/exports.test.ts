@@ -66,20 +66,14 @@ describe("package exports", () => {
 describe("generative UI entry exports", () => {
   it("exports the React /generative-ui runtime names from /generative-ui", () => {
     expect(Object.keys(GenerativeUIEntry).sort()).toEqual([
-      "A2UI_FORMAT_ID",
       "DefaultGenerativeUIChatCard",
       "GenerativeUIError",
       "GenerativeUISurface",
-      "JSON_RENDER_FORMAT_ID",
       "MarkdownSurfaces",
-      "OPENUI_LANG_FORMAT_ID",
-      "a2ui",
       "child",
       "childList",
       "createGenerativeUI",
       "exportA2UICatalog",
-      "jsonRender",
-      "openuiLang",
       "standardUI",
       "useGenerativeUIAccessibility",
       "useGenerativeUIFunction",

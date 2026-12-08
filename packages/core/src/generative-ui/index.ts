@@ -27,3 +27,25 @@ export * from "./accessibility";
 export * from "./targets";
 export * from "./activity-content";
 export { watchGenerativeUISurfaces } from "./watch";
+export {
+  createA2UIRenderBridge,
+  createCopilotKitStandardUIBinding,
+  createStandardUISession,
+  ɵisMessageFenceSurfaceId,
+  ɵsplitMessageFences,
+} from "./standard-ui";
+export type {
+  A2UIRenderBridgeOptions,
+  CopilotKitStandardUIBindingOptions,
+  StandardUIRenderBridge,
+  StandardUIRenderScope,
+  StandardUISession,
+  StandardUISessionOptions,
+  ɵMessageFencePart,
+} from "./standard-ui";
+export {
+  STANDARD_UI_ACTIVITY_TYPE,
+  StandardUIActivityContentSchema,
+  ɵstandardUIActivityRenderer,
+} from "../chat/standard-ui-activity";
+export type { StandardUIActivityContent } from "../chat/standard-ui-activity";

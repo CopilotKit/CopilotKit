@@ -117,47 +117,60 @@ export type A2UIVersion = "0.9" | "1.0";
 /**
  * Options of {@link CopilotRuntimeMiddlewares.generativeUI}.
  *
- * `format` sets the format that each agent writes its UI in: A2UI 1.0
- * (`a2ui()`, the default), json-render (`jsonRender()`), your own format, or
- * A2UI v0.9 (`a2uiV09()`). The runtime turns every format into A2UI 1.0
- * surfaces for the client. For a v0.9 agent, the runtime gives it the v0.9
- * tool and catalog, and converts the clicks on its surfaces back to v0.9.
+ * `format` sets the language that each agent writes its UI in. The client
+ * always gets Standard UI core documents, whatever the language. The
+ * default is A2UI 1.0 over the catalog that the client sends
+ * (`a2uiFromCatalog()`). For a v0.9 agent (`a2uiV09()`), the runtime gives
+ * it the v0.9 tool and catalog, and converts the clicks on its surfaces
+ * back to v0.9.
  *
  * @example
  * ```ts
+ * import { createOpenUI } from "@standard_ui/openui";
+ *
  * new CopilotKitRuntime({
  *   agents: { legacy: legacyAgent, current: currentAgent },
- *   generativeUI: { format: { legacy: a2uiV09(), current: jsonRender() } },
+ *   generativeUI: {
+ *     format: { legacy: a2uiV09(), current: createOpenUI({ library }) },
+ *   },
  * });
  * ```
  */
 export interface GenerativeUIOptions extends BaseCopilotRuntimeMiddlewareOptions {
   /**
-   * @experimental The format that the agents write their UI in. Default:
-   * `a2ui()`, A2UI 1.0.
+   * @experimental The language that the agents write their UI in. Default:
+   * `a2uiFromCatalog()`, A2UI 1.0 over the catalog that the client sends.
    *
-   * - One format: all agents use it.
-   * - A record of agent id to format: one format for each agent. An agent
-   *   that is not in the record uses `a2uiVersion`, or `a2ui()` when
-   *   `a2uiVersion` is not set.
+   * A format is one of these:
    *
-   * A format with a tool (`a2ui()`, `jsonRender()`) gives the agent that
-   * tool (`render_ui`) and the guide of the format. `a2uiV09()` gives the
-   * agent `render_a2ui` and the v0.9 catalog instead. `format` wins over
+   * - A Standard UI adapter (`StandardUIV1`), for example `createOpenUI(...)`
+   *   of `@standard_ui/openui`.
+   * - A factory `(manifest) => StandardUIV1`, which makes the adapter of
+   *   each run from the client's catalog.
+   * - `a2uiV09()`, for an agent that speaks A2UI v0.9.
+   *
+   * Give one format for all agents, or a record of agent id to format. An
+   * agent that is not in the record uses `a2uiVersion`, or
+   * `a2uiFromCatalog()` when `a2uiVersion` is not set. `format` wins over
    * `a2uiVersion`.
+   *
+   * On a tool-transport run, the agent gets the `render_ui` tool and the
+   * guide of the adapter. On a markdown-transport run, it writes the UI in
+   * a code fence. `a2uiV09()` gives the agent `render_a2ui` and the v0.9
+   * catalog instead.
    *
    * @example
    * ```ts
-   * // json-render for all agents
+   * // OpenUI Lang for all agents
    * new CopilotKitRuntime({
    *   agents: { default: agent },
-   *   generativeUI: { format: jsonRender() },
+   *   generativeUI: { format: createOpenUI({ library }) },
    * });
    *
    * // one format for each agent
    * new CopilotKitRuntime({
    *   agents: { legacy: legacyAgent, current: currentAgent },
-   *   generativeUI: { format: { legacy: a2uiV09(), current: jsonRender() } },
+   *   generativeUI: { format: { legacy: a2uiV09(), current: a2uiFromCatalog() } },
    * });
    * ```
    */
@@ -227,19 +240,22 @@ interface CopilotRuntimeMiddlewares {
   /** Auto-apply OpenGenerativeUIMiddleware to agents at run time. */
   openGenerativeUI?: OpenGenerativeUIConfig;
   /**
-   * CopilotKit generative UI surfaces. The client gets A2UI 1.0 surfaces,
-   * whatever format the agent writes.
+   * CopilotKit generative UI surfaces. The client always gets Standard UI
+   * core documents, as `standard-ui` activities, whatever language the
+   * agent writes.
    *
-   * - Omitted: applied to a run when the React provider sends a
-   *   tool-transport envelope (`forwardedProps.copilotkit.ui`).
+   * - Omitted: applied to a run when the client sends a generative UI
+   *   envelope (`forwardedProps.copilotkit.ui`).
    * - `true`: applied to every run.
    * - An object: applied to every run of `agents` (all agents when
    *   omitted). See {@link GenerativeUIOptions}, which also sets the format
    *   of each agent with `format`.
    * - `false`: never applied.
    *
-   * A run with a markdown-transport envelope never gets it: the model writes
-   * the UI in code fences, and the client renders them.
+   * A tool-transport run gives the agent the `render_ui` tool. On a
+   * markdown-transport run, the model writes the UI in code fences, and the
+   * runtime turns each fence into a surface. On every run, a backend tool
+   * result `{ "standard-ui": [messages] }` shows its messages.
    */
   generativeUI?: boolean | GenerativeUIOptions;
   /**

@@ -1,69 +1,16 @@
-import { TestBed } from "@angular/core/testing";
 import { describe, expect, it, vi } from "vitest";
-import { EventType } from "@ag-ui/client";
-import type { TextMessageChunkEvent } from "@ag-ui/client";
-import type { CopilotKit } from "@copilotkit/angular";
 import type {
   A2UIComponentNode,
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
-import { jsonRender } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUIDynamicBoolean } from "@copilotkit/shared/generative-ui";
 import { createGenerativeUI } from "../catalog";
-import { CopilotGenerativeUIMarkdownSurfaces } from "../markdown-surfaces";
-import { CapturingAgent, setup } from "./generative-ui.helpers";
+import { setup } from "./generative-ui.helpers";
 import { renderSurface, testComponents, updateDataModel } from "./render";
 
-/** The description of the context entry with the json-render guide. */
-const JSON_RENDER_GUIDE_DESCRIPTION =
-  "Generative UI markdown guide: how to write UI surfaces inside ```json-render code fences in a normal markdown reply.";
-
-// The formats of generative UI in Angular: a json-render fence renders the
-// catalog components, `visible` shows and hides a component as the data
-// changes, and `watch` runs its action when the data changes.
-
-function textChunk(messageId: string, delta: string) {
-  const event: TextMessageChunkEvent = {
-    type: EventType.TEXT_MESSAGE_CHUNK,
-    messageId,
-    delta,
-  };
-  return event;
-}
-
-/** A json-render fence with one patch per line. */
-function jsonRenderFence(patches: object[]) {
-  const body = patches.map((patch) => JSON.stringify(patch)).join("\n");
-  return `\`\`\`json-render\n${body}\n\`\`\`\n`;
-}
-
-/** Runs `agent` once, with `emit` between the run start and its end. */
-async function run(
-  core: CopilotKit["core"],
-  agent: CapturingAgent,
-  emit: () => void = () => {},
-) {
-  const index = CapturingAgent.inputs.length;
-  const pending = core.runAgent({ agent });
-  await vi.waitFor(() =>
-    expect(CapturingAgent.inputs.length).toBeGreaterThan(index),
-  );
-  agent.start();
-  emit();
-  agent.finish();
-  await pending;
-  return CapturingAgent.inputs[index]!;
-}
-
-/** Renders the assistant message `messageId` of the markdown transport. */
-function renderMessage(messageId: string, content: string) {
-  const fixture = TestBed.createComponent(CopilotGenerativeUIMarkdownSurfaces);
-  fixture.componentRef.setInput("content", content);
-  fixture.componentRef.setInput("messageId", messageId);
-  fixture.detectChanges();
-  fixture.detectChanges();
-  return fixture.nativeElement as HTMLElement;
-}
+// The CopilotKit extensions of a component in Angular: `visible` shows and
+// hides a component as the data changes, and `watch` runs its action when
+// the data changes.
 
 /** A Label with `visible` in its CopilotKit extensions. */
 function labelWithVisible(
@@ -124,51 +71,6 @@ function watchedSurface(surfaceId: string): GenerativeUISurfaceContent {
     ],
   };
 }
-
-describe("markdown transport with the json-render format", () => {
-  it("renders the catalog components of a json-render fence", async () => {
-    const { core, agent } = setup({
-      transport: "markdown",
-      format: jsonRender(),
-    });
-    const content = `Here it is:\n\n${jsonRenderFence([
-      { op: "add", path: "/root", value: "main" },
-      {
-        op: "add",
-        path: "/elements/main",
-        value: { type: "Button", props: { label: "Buy now" } },
-      },
-    ])}`;
-
-    await run(core, agent, () => agent.emit(textChunk("m1", content)));
-    const element = renderMessage("m1", content);
-
-    const surfaces = element.querySelectorAll(
-      "[data-generative-ui-chat-surface]",
-    );
-    expect(surfaces).toHaveLength(1);
-    expect(surfaces[0]!.querySelector("button")?.textContent?.trim()).toBe(
-      "Buy now",
-    );
-    expect(element.textContent).toContain("Here it is:");
-    expect(element.textContent).not.toContain('"op"');
-  });
-
-  it("sends the prompt of the format as the only context entry", async () => {
-    const { core, agent } = setup({
-      transport: "markdown",
-      format: jsonRender(),
-    });
-
-    const input = await run(core, agent);
-
-    expect(input.context).toHaveLength(1);
-    expect(input.context[0]!.description).toBe(JSON_RENDER_GUIDE_DESCRIPTION);
-    expect(input.context[0]!.value).toContain(
-      "Write each UI as a json-render spec.",
-    );
-  });
-});
 
 describe("the visible extension", () => {
   const ui = createGenerativeUI({ id: "shop", components: testComponents });

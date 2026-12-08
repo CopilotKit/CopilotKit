@@ -64,6 +64,20 @@ export interface GenerativeUISurfaceManagerOptions {
     index: number;
     reason: string;
   }) => void;
+  /**
+   * Called after a user value is written (see `setOwnedValue`), once for
+   * each surface that got the write. `path` is the absolute JSON pointer that
+   * the data model uses, for example "/form/email", or "/" for the root.
+   * `value` is a copy of the written value, so the callee can keep it.
+   * `null` means that the key was removed. An error that the callee throws
+   * does not reach the manager: it is logged with `console.error`.
+   */
+  onUserWrite?: (info: {
+    threadId: string;
+    surfaceId: string;
+    path: string;
+    value: unknown;
+  }) => void;
 }
 
 /** Where an operation is in the content of its surface. */
@@ -668,6 +682,27 @@ export class GenerativeUISurfaceManager {
     const json = agentJson(owned, normalized);
     for (const target of targets) {
       this.writeOwnedValue(target, normalized, { value: owned, json });
+    }
+    this.reportUserWrite(targets, normalized, owned);
+  }
+
+  /** Calls `onUserWrite` for each written surface. Never throws. */
+  private reportUserWrite(keys: string[], path: string, value: unknown) {
+    const onUserWrite = this.options.onUserWrite;
+    if (!onUserWrite) return;
+    for (const key of keys) {
+      const surface = this.surfaces.get(key);
+      if (!surface) continue;
+      try {
+        onUserWrite({
+          threadId: surface.threadId,
+          surfaceId: surface.surfaceId,
+          path,
+          value: cloneValue(value),
+        });
+      } catch (error) {
+        console.error("[generativeUI] onUserWrite threw:", error);
+      }
     }
   }
 

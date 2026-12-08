@@ -3,29 +3,19 @@ export * from "./core/runtime";
 // Export the generative UI middlewares, surface writer and formats
 export {
   A2UIV09BridgeMiddleware,
-  GenerativeUIMiddleware,
+  CopilotKitStandardUIMiddleware,
+  StandardUIThreads,
   createSurfaceWriter,
-  a2ui,
-  A2UI_FORMAT_ID,
+  a2uiFromCatalog,
   a2uiV09,
   A2UI_V09_FORMAT_ID,
-  jsonRender,
-  JSON_RENDER_FORMAT_ID,
-  openuiLang,
-  OPENUI_LANG_FORMAT_ID,
 } from "./generative-ui";
 export type {
   A2UIV09Format,
-  GenerativeUIFormat,
-  GenerativeUIFormatContext,
-  GenerativeUIFormatOutput,
-  GenerativeUIFormatTranslator,
-  GenerativeUIFormatTransport,
+  CopilotKitStandardUIMiddlewareOptions,
+  GenerativeUIAdapterFactory,
   GenerativeUIRuntimeFormat,
   GenerativeUISurfaceWriter,
-  JsonRenderElement,
-  JsonRenderPatch,
-  JsonRenderSpec,
 } from "./generative-ui";
 
 // Export the A2UI / Open Generative UI middleware and the recorded-event

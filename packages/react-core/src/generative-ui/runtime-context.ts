@@ -6,7 +6,6 @@ import type { GenerativeUI } from "./catalog";
 import type { GenerativeUIDispatcher } from "@copilotkit/core/generative-ui";
 import type {
   GenerativeUIErrorInfo,
-  GenerativeUIFormat,
   GenerativeUIInvokeResult,
 } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUISurfaceManager } from "@copilotkit/core/generative-ui";
@@ -88,23 +87,19 @@ export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
   // `transport` is left out.
   sendContext?: never;
   includeCatalog?: never;
-  /**
-   * Markdown only. With the tool transport, the runtime picks the format.
-   */
-  format?: never;
 }
 
 /**
- * The markdown transport: the model writes the UI in fenced code blocks in
- * its reply (```a2ui fences by default). The client reads and validates
- * them.
+ * The markdown transport: the model writes the UI in code fences in its
+ * reply (```a2ui for A2UI). The runtime gives the model the guide, reads
+ * the fences, and sends each one as a surface.
  */
 export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
   transport: "markdown";
   /**
-   * Send the component schema and the fence guideline as context entries.
-   * Set `false` when the backend builds its own prompt from the envelope.
-   * Default `true`.
+   * @deprecated It does nothing. The runtime gives the model the markdown
+   * guide and the components on each run, so the client sends no context
+   * entries.
    */
   sendContext?: boolean;
   /**
@@ -112,27 +107,6 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
    * Default `true`.
    */
   includeCatalog?: boolean;
-  /**
-   * Experimental. The format that the model writes its fences in. The
-   * format gives the guide that the model reads and the fence language,
-   * and translates each fence into A2UI 1.0 operations. The same catalog
-   * renders every format. Default `a2ui()`: ```a2ui fences of A2UI 1.0
-   * operations.
-   *
-   * A format is known by its `id`: a new object with the same `id` does
-   * not register the guide again.
-   *
-   * @experimental
-   * @example
-   * ```tsx
-   * import { jsonRender } from "@copilotkit/react-core/generative-ui";
-   *
-   * <CopilotKitProvider
-   *   generativeUI={{ ui, transport: "markdown", format: jsonRender() }}
-   * />
-   * ```
-   */
-  format?: GenerativeUIFormat;
 }
 
 /**
@@ -142,8 +116,7 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
  * @example
  * ```tsx
  * <CopilotKitProvider generativeUI={{ ui }} />
- * <CopilotKitProvider generativeUI={{ ui, transport: "markdown", sendContext: false }} />
- * <CopilotKitProvider generativeUI={{ ui, transport: "markdown", format: jsonRender() }} />
+ * <CopilotKitProvider generativeUI={{ ui, transport: "markdown" }} />
  * ```
  */
 export type GenerativeUIConfig =
@@ -157,12 +130,6 @@ export interface GenerativeUIRuntime {
   ui: GenerativeUI;
   /** How the model sends operations. "tool" when the config leaves it out. */
   transport: "tool" | "markdown";
-  /**
-   * Experimental. The format of the markdown fences: the `format` of the
-   * markdown config, or `a2ui()`. Left out (a runtime built by hand), the
-   * fences are ```a2ui fences.
-   */
-  format?: GenerativeUIFormat;
   /** The latest `generativeUI` config of the provider. */
   readonly config: GenerativeUIConfig;
   /**

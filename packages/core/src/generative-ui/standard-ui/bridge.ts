@@ -1,0 +1,264 @@
+// The render side of Standard UI in CopilotKit: the surface events of the
+// Standard UI client become the surfaces that the generative UI surface
+// manager holds. The default bridge converts each surface to A2UI 1.0
+// operations, the format the manager and the renderers already read.
+import { GENERATIVE_UI_CHAT_TARGET } from "@copilotkit/shared";
+import type {
+  A2UIComponentNode,
+  A2UIOperation,
+  GenerativeUIRejectedOperation,
+  GenerativeUISurfaceStatus,
+} from "@copilotkit/shared";
+import { exportA2UICatalog } from "@copilotkit/shared/generative-ui";
+import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
+import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
+import type { A2uiMessage, CoreToA2ui } from "@standard_ui/a2ui";
+import type {
+  ClientEvent,
+  SurfaceEvent,
+  SurfaceState,
+  SurfaceStatus,
+} from "@standard_ui/client";
+import { surfaceKey } from "../surface-manager";
+import type { GenerativeUISurfaceManager } from "../surface-manager";
+
+/** Where a client event belongs: the thread and the agent of its client. */
+export interface StandardUIRenderScope {
+  threadId: string;
+  agentId: string | undefined;
+}
+
+/**
+ * Takes the events of a Standard UI client and shows their surfaces. The
+ * default is {@link createA2UIRenderBridge}. An app can give its own bridge
+ * to `createStandardUISession` to draw the surfaces another way.
+ */
+export interface StandardUIRenderBridge {
+  /** Takes one event of the Standard UI client. */
+  receive(event: ClientEvent, scope: StandardUIRenderScope): void;
+  /** Frees what the bridge holds. */
+  dispose(): void;
+}
+
+/** What {@link createA2UIRenderBridge} needs. */
+export interface A2UIRenderBridgeOptions {
+  /** The manager that holds the surfaces. */
+  manager: GenerativeUISurfaceManager;
+  /** The generative UI of the app. Its A2UI catalog reads the documents. */
+  ui: GenerativeUI;
+}
+
+/** The state of one surface in the bridge. */
+interface BridgedSurface {
+  /** Keeps the A2UI mirror of the surface, so updates convert to small operations. */
+  converter: CoreToA2ui;
+  /** The cumulative A2UI operations that the manager gets. */
+  operations: A2UIOperation[];
+}
+
+/** The manager status of a Standard UI status. */
+function managerStatus(status: SurfaceStatus): GenerativeUISurfaceStatus {
+  switch (status) {
+    case "streaming":
+      return "streaming";
+    case "ready":
+    case "closed":
+      return "ready";
+    case "error":
+    case "cancelled":
+      return "error";
+  }
+}
+
+/**
+ * The CopilotKit operations of an A2UI surface message: none for a message
+ * that is not about a surface.
+ *
+ * The components of a `createSurface` or an `updateComponents` go in one
+ * `updateComponents` each, in their order, so a parent still comes before
+ * the children it names. The manager rejects a whole operation when one of
+ * its components is wrong (for example, a type that the catalog does not
+ * have). One component per operation means that it drops only that
+ * component, and draws the others.
+ */
+function toOperations(message: A2uiMessage): A2UIOperation[] {
+  if ("createSurface" in message) {
+    const create = message.createSurface;
+    const surface: A2UIOperation = {
+      version: message.version,
+      createSurface: {
+        surfaceId: create.surfaceId,
+        ...(create.catalogId === undefined
+          ? {}
+          : { catalogId: create.catalogId }),
+        ...(create.dataModel === undefined
+          ? {}
+          : { dataModel: create.dataModel }),
+        ...(create.sendDataModel === undefined
+          ? {}
+          : { sendDataModel: create.sendDataModel }),
+      },
+    };
+    const components = create.components ?? [];
+    return [
+      surface,
+      ...componentOperations(message.version, create.surfaceId, components),
+    ];
+  }
+  if ("updateComponents" in message) {
+    const update = message.updateComponents;
+    return componentOperations(
+      message.version,
+      update.surfaceId,
+      update.components,
+    );
+  }
+  if ("updateDataModel" in message) return [message];
+  if ("deleteSurface" in message) return [message];
+  return [];
+}
+
+/** One `updateComponents` operation for each component, in order. */
+function componentOperations(
+  version: A2uiMessage["version"],
+  surfaceId: string,
+  components: readonly A2UIComponentNode[],
+) {
+  return components.map(
+    (component): A2UIOperation => ({
+      version,
+      updateComponents: { surfaceId, components: [component] },
+    }),
+  );
+}
+
+/** The id of the first catalog of a surface, else the id of the app catalog. */
+function catalogIdOf(state: SurfaceState, ui: GenerativeUI) {
+  const [first] = [state.catalog ?? []].flat();
+  return first?.id ?? ui.id;
+}
+
+/**
+ * The producer issues of a surface with severity `error`, as rejections. A
+ * Standard UI issue does not point at one A2UI operation, so `index` is the
+ * position of the issue among these error issues: 0 for the first one.
+ */
+function rejectionsOf(state: SurfaceState): GenerativeUIRejectedOperation[] {
+  const errors = state.issues.filter((issue) => issue.severity === "error");
+  return errors.map((issue, index) => ({
+    index,
+    reason: `${issue.code}: ${issue.message}`,
+  }));
+}
+
+/** True for the event of a user write: it has no message and changes only the data. */
+function isUserWrite(event: SurfaceEvent) {
+  const onlyData = event.changed.length === 1 && event.changed[0] === "data";
+  return event.message === undefined && onlyData;
+}
+
+/**
+ * True when the event needs a new operation list built from the state: a
+ * new surface, a revert, a change of `needsSnapshot`, or a change with no
+ * message (for example a restore).
+ */
+function needsRebuild(event: SurfaceEvent) {
+  if (event.type === "created") return true;
+  if (event.reverted === true) return true;
+  if (event.changed.includes("needsSnapshot")) return true;
+  return event.message === undefined;
+}
+
+/**
+ * Creates the default render bridge. It converts each Standard UI surface
+ * to A2UI 1.0 operations with the A2UI adapter of `@standard_ui/a2ui`, over
+ * the A2UI catalog of `ui`, and gives them to `manager.ingest`.
+ *
+ * - A new surface, a revert, a change of `needsSnapshot`, or a change with
+ *   no message starts a new operation list, built from the surface state:
+ *   a `createSurface` with no components, then one `updateComponents` for
+ *   each component. The manager then builds the surface again. A component
+ *   that the manager rejects is dropped alone: the others still draw.
+ * - `surface.update`, `surface.data` and `surface.delete` add their
+ *   converted operations to the list. A2UI cannot hold some core features.
+ *   The converter drops them.
+ * - A user write (no message, only the data changed) is skipped: the
+ *   manager wrote the value itself.
+ * - Status: `streaming`, `ready` and `error` stay. `cancelled` becomes
+ *   `error`, and `closed` becomes `ready`.
+ * - The producer issues with severity `error` become `rejected` (see
+ *   `rejectionsOf` for the index).
+ *
+ * @param options - The surface manager and the generative UI of the app.
+ *
+ * @example
+ * ```ts
+ * const bridge = createA2UIRenderBridge({ manager, ui });
+ * client.subscribe((event) => bridge.receive(event, { threadId, agentId }));
+ * ```
+ */
+export function createA2UIRenderBridge({
+  manager,
+  ui,
+}: A2UIRenderBridgeOptions): StandardUIRenderBridge {
+  const adapter = createA2uiAdapter({
+    catalogs: [toA2uiCatalog(exportA2UICatalog(ui))],
+  });
+  const surfaces = new Map<string, BridgedSurface>();
+
+  /** A new converter and operation list for the surface, from its state. */
+  const rebuild = (key: string, state: SurfaceState) => {
+    const converter = adapter.fromCoreConverter({ onUnsupported: "drop" });
+    const create = converter.convert({
+      type: "surface.create",
+      surfaceId: state.surfaceId,
+      ...(state.catalog === undefined ? {} : { catalog: state.catalog }),
+      ...(state.document === undefined ? {} : { document: state.document }),
+      ...(state.options === undefined ? {} : { options: state.options }),
+      data: state.data,
+    });
+    const bridged: BridgedSurface = {
+      converter,
+      operations: create.messages.flatMap(toOperations),
+    };
+    surfaces.set(key, bridged);
+    return bridged;
+  };
+
+  const receive = (event: ClientEvent, scope: StandardUIRenderScope) => {
+    if (event.type === "issue") return;
+    if (isUserWrite(event)) return;
+    const state = event.surface;
+    const key = surfaceKey(scope.threadId, event.surfaceId);
+    const known = surfaces.get(key);
+    const isRebuilt = known === undefined || needsRebuild(event);
+    const bridged = isRebuilt ? rebuild(key, state) : known;
+    const isRemoved = event.type === "removed";
+    if (isRebuilt && isRemoved) {
+      // A revert removed a surface that never reached `ready`.
+      const removal = bridged.converter.convert({
+        type: "surface.delete",
+        surfaceId: state.surfaceId,
+      });
+      bridged.operations.push(...removal.messages.flatMap(toOperations));
+    }
+    if (!isRebuilt && event.message !== undefined) {
+      const converted = bridged.converter.convert(event.message);
+      bridged.operations.push(...converted.messages.flatMap(toOperations));
+    }
+    manager.ingest(scope.threadId, scope.agentId, {
+      surfaceId: state.surfaceId,
+      target: state.target ?? GENERATIVE_UI_CHAT_TARGET,
+      catalogId: catalogIdOf(state, ui),
+      // A new array each time: the manager keeps the list it got.
+      operations: [...bridged.operations],
+      status: managerStatus(state.status),
+      rejected: rejectionsOf(state),
+    });
+  };
+
+  return {
+    receive,
+    dispose: () => surfaces.clear(),
+  };
+}

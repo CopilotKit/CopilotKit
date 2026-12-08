@@ -7,7 +7,6 @@ import type {
 } from "@copilotkit/core/generative-ui";
 import type {
   GenerativeUIErrorInfo,
-  GenerativeUIFormat,
   GenerativeUIInvokeResult,
   GenerativeUITheme,
 } from "@copilotkit/shared/generative-ui";
@@ -64,45 +63,22 @@ export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
   /** Leave it out, or set "tool". */
   transport?: "tool";
   // Markdown-only options. `never` makes them a type error here, also when
-  // `transport` is left out. The runtime picks the format of the tool
-  // transport.
+  // `transport` is left out.
   sendContext?: never;
   includeCatalog?: never;
-  format?: never;
 }
 
 /**
  * The markdown transport: the model writes the UI in code fences in its
- * reply (```a2ui fences by default). The client reads and validates them.
+ * reply (```a2ui for A2UI). The runtime gives the model the guide, reads
+ * the fences, and sends each one as a surface.
  */
 export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
   transport: "markdown";
   /**
-   * Experimental. The format that the model writes its fences in. The
-   * format gives the guide that the model reads, the fence language, and
-   * the translator that turns each fence into surfaces. The same catalog
-   * renders every format.
-   *
-   * Default `a2ui()`: ```a2ui fences with A2UI 1.0 operations.
-   *
-   * @example
-   * ```vue
-   * <script setup lang="ts">
-   * import { jsonRender } from "@copilotkit/vue/generative-ui";
-   *
-   * const format = jsonRender();
-   * </script>
-   *
-   * <template>
-   *   <CopilotKitProvider :generativeUI="{ ui, transport: 'markdown', format }" />
-   * </template>
-   * ```
-   */
-  format?: GenerativeUIFormat;
-  /**
-   * Send the component schema and the fence guideline as context entries.
-   * Set `false` when the backend builds its own prompt from the envelope.
-   * Default `true`.
+   * @deprecated It does nothing. The runtime gives the model the markdown
+   * guide and the components on each run, so the client sends no context
+   * entries.
    */
   sendContext?: boolean;
   /**
@@ -119,8 +95,7 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
  * @example
  * ```vue
  * <CopilotKitProvider :generativeUI="{ ui }" />
- * <CopilotKitProvider :generativeUI="{ ui, transport: 'markdown', sendContext: false }" />
- * <CopilotKitProvider :generativeUI="{ ui, transport: 'markdown', format: jsonRender() }" />
+ * <CopilotKitProvider :generativeUI="{ ui, transport: 'markdown' }" />
  * ```
  */
 export type GenerativeUIConfig =

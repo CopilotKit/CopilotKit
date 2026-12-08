@@ -2,26 +2,19 @@ import type { CopilotKitCore } from "@copilotkit/core";
 import {
   buildGenerativeUIMarkdownGuidelines,
   generativeUIGuideFeatures,
+  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
   GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
   defaultGenerativeUIPromptSpec,
   renderGenerativeUISchema,
 } from "@copilotkit/shared";
-import {
-  buildGenerativeUIManifest,
-  markdownGuideDescriptionOf,
-} from "@copilotkit/core/generative-ui";
+import { buildGenerativeUIManifest } from "@copilotkit/core/generative-ui";
 import type { GenerativeUIEngine } from "@copilotkit/core/generative-ui";
-import { A2UI_FORMAT_ID } from "@copilotkit/shared/generative-ui";
-import type { GenerativeUIFormat } from "@copilotkit/shared/generative-ui";
 
 /**
- * Registers the context entries of the markdown transport: the fence
- * guideline and the compact component schema. Both go only to `agentIds`.
- * With a format that is not A2UI 1.0, the guideline is the prompt of the
- * format, which has the components in its own terms, so the compact schema
- * is not sent.
+ * Registers the two context entries of the markdown transport: the compact
+ * component schema and the fence guideline. Both go only to `agentIds`.
  *
- * The entries are built again at each run start and when a
+ * The schema is built again at each run start and when a
  * `<copilot-generative-ui-surface>` registers, unregisters, or changes its
  * description or its components, so its targets, functions, and surfaces
  * stay current. The surfaces are those of the running thread.
@@ -31,33 +24,29 @@ import type { GenerativeUIFormat } from "@copilotkit/shared/generative-ui";
 export function registerGenerativeUIMarkdownContext(
   core: CopilotKitCore,
   runtime: Pick<GenerativeUIEngine, "ui" | "manager" | "dispatcher">,
-  options: { agentIds: string[] | undefined; format: GenerativeUIFormat },
+  agentIds: string[] | undefined,
 ): () => void {
-  const { agentIds, format } = options;
-  const isA2UI = format.id === A2UI_FORMAT_ID;
   const scope = agentIds ? { agentIds } : {};
-  // The A2UI guideline has only the rule groups that the manifest uses, and
-  // the prompt of another format has the components. The mounted functions
-  // can change, so the guideline is built again with the schema.
+  // The guideline has only the rule groups that the manifest uses, and the
+  // mounted functions can change, so it is built again with the schema.
   let guidelineId: string | undefined;
   let guidelineValue: string | undefined;
   let schemaId: string | undefined;
   let schemaValue: string | undefined;
   const refreshSchema = (threadId: string | undefined) => {
     const manifest = buildGenerativeUIManifest(runtime, threadId);
-    const guideline = isA2UI
-      ? buildGenerativeUIMarkdownGuidelines(generativeUIGuideFeatures(manifest))
-      : format.prompt(manifest, "markdown");
+    const guideline = buildGenerativeUIMarkdownGuidelines(
+      generativeUIGuideFeatures(manifest),
+    );
     if (guideline !== guidelineValue) {
       if (guidelineId !== undefined) core.removeContext(guidelineId);
       guidelineValue = guideline;
       guidelineId = core.addContext({
-        description: markdownGuideDescriptionOf(format),
+        description: GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
         value: guideline,
         ...scope,
       });
     }
-    if (!isA2UI) return;
     const value = renderGenerativeUISchema(
       manifest,
       defaultGenerativeUIPromptSpec().schema.markdown,

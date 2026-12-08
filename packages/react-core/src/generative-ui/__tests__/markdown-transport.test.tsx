@@ -8,12 +8,7 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { RunAgentInput } from "@ag-ui/client";
-import {
-  buildGenerativeUIMarkdownGuidelines,
-  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
-  GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-} from "@copilotkit/shared";
+import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import type * as SharedModule from "@copilotkit/shared";
 import { CopilotKitProvider } from "../../providers/CopilotKitProvider";
 import { CopilotChatConfigurationProvider } from "../../providers/CopilotChatConfigurationProvider";
@@ -30,6 +25,11 @@ import { createGenerativeUI } from "../catalog";
 import { GenerativeUISurface } from "../GenerativeUISurface";
 import { useGenerativeUIFunction } from "../hooks";
 import type { GenerativeUIMarkdownConfig } from "../runtime-context";
+import {
+  buttonDocument,
+  standardUIDocument,
+  standardUISnapshot,
+} from "./standard-ui-fixtures";
 
 // The shared test setup gives every randomUUID call the same id. Core keeps
 // context entries by id, so the two entries would replace each other.
@@ -150,17 +150,32 @@ async function send(text: string) {
   await waitFor(() => expect(screen.getByText(text)).toBeTruthy());
 }
 
-/** Sends `prompt`, then streams `chunks` as one assistant message. */
+/**
+ * Sends `prompt`, then streams `chunks` as one assistant message, then
+ * `surfaces`: the `standard-ui` activities that the runtime makes for the
+ * fences of the message.
+ */
 async function reply(
   agent: CapturingAgent,
   prompt: string,
   messageId: string,
   chunks: string[],
+  surfaces: BaseEvent[] = [],
 ) {
   await send(prompt);
   agent.emit(runStartedEvent({ threadId: T, runId: messageId }));
   for (const chunk of chunks) agent.emit(textChunkEvent(messageId, chunk));
+  for (const surface of surfaces) agent.emit(surface);
   agent.emit(runFinishedEvent({ threadId: T, runId: messageId }));
+}
+
+/** The runtime's activity for a fence surface whose root is a Button with `label`. */
+function buttonSurface(surfaceId: string, label: string, target?: string) {
+  return standardUISnapshot({
+    surfaceId,
+    document: buttonDocument(label),
+    target,
+  });
 }
 
 /** Runs `agent` once to the end. Returns the input of that run. */
@@ -178,15 +193,21 @@ const chatSurfaces = () =>
   document.querySelectorAll<HTMLElement>("[data-generative-ui-chat-surface]");
 
 describe("markdown transport", () => {
-  it("renders a fence as a surface in the message and the prose around it as markdown", async () => {
+  it("renders the runtime's surface of a fence in the message and the prose around it as markdown", async () => {
     const { agent } = setup();
 
-    await reply(agent, "show", "m1", [
-      `Here is **the offer**:\n${fence([create("s1"), buttonRoot("s1", "Buy")])}`,
-    ]);
+    await reply(
+      agent,
+      "show",
+      "m1",
+      [
+        `Here is **the offer**:\n${fence([create("s1"), buttonRoot("s1", "Buy")])}`,
+      ],
+      [buttonSurface("m1", "Buy")],
+    );
 
     await waitFor(() => expect(chatSurfaces()).toHaveLength(1));
-    expect(chatSurfaces()[0]!.dataset.generativeUiChatSurface).toBe("s1");
+    expect(chatSurfaces()[0]!.dataset.generativeUiChatSurface).toBe("m1");
     expect(within(chatSurfaces()[0]!).getByRole("button").textContent).toBe(
       "Buy",
     );
@@ -210,22 +231,15 @@ describe("markdown transport", () => {
     expect(chatSurfaces()).toHaveLength(0);
   });
 
-  it("shows nothing for a half-streamed fence until its root operation is complete", async () => {
+  it("shows nothing for a fence until the runtime sends its surface", async () => {
     const { agent } = setup();
-    const createLine = JSON.stringify(create("s1"));
-    const rootLine = JSON.stringify(buttonRoot("s1", "Buy"));
     await send("show");
     agent.emit(runStartedEvent({ threadId: T, runId: "r1" }));
 
-    agent.emit(
-      textChunkEvent(
-        "m1",
-        `Hi\n\`\`\`a2ui\n${createLine}\n${rootLine.slice(0, 60)}`,
-      ),
-    );
+    agent.emit(textChunkEvent("m1", `Hi\n${fence([create("s1")])}`));
     expect(chatSurfaces()).toHaveLength(0);
 
-    agent.emit(textChunkEvent("m1", `${rootLine.slice(60)}\n\`\`\`\n`));
+    agent.emit(buttonSurface("m1", "Buy"));
     agent.emit(runFinishedEvent({ threadId: T, runId: "r1" }));
     await waitFor(() => expect(chatSurfaces()).toHaveLength(1));
     expect(within(chatSurfaces()[0]!).getByRole("button").textContent).toBe(
@@ -233,45 +247,76 @@ describe("markdown transport", () => {
     );
   });
 
-  it("renders an inline createSurface while it streams, with its prose as chat markdown", async () => {
+  it("renders the second fence of a message from the surface <messageId>-1", async () => {
     const { agent } = setup();
-    const line = JSON.stringify({
-      version: "1.0",
-      createSurface: {
-        surfaceId: "s1",
-        components: [
-          { id: "root", component: "Column", children: ["intro", "buy"] },
-          { id: "intro", component: "Text", text: "Pick one plan." },
-          { id: "buy", component: "Button", label: "Buy" },
-        ],
-      },
-    });
-    await send("show");
-    agent.emit(runStartedEvent({ threadId: T, runId: "r1" }));
 
-    // The line stops in the middle of its closing brackets.
-    agent.emit(textChunkEvent("m1", `Hi\n\`\`\`a2ui\n${line.slice(0, -3)}`));
-
-    await waitFor(() => expect(chatSurfaces()).toHaveLength(1));
-    expect(within(chatSurfaces()[0]!).getByRole("button").textContent).toBe(
-      "Buy",
+    await reply(
+      agent,
+      "show",
+      "m1",
+      [
+        `${fence([create("a"), buttonRoot("a", "First")])}Between.\n${fence([create("b"), buttonRoot("b", "Second")])}`,
+      ],
+      [buttonSurface("m1", "First"), buttonSurface("m1-1", "Second")],
     );
-    const prose = await findProse("Pick one plan.");
-    expect(chatSurfaces()[0]!.contains(prose)).toBe(false);
-    expect(screen.queryByTestId("surface-text")).toBeNull();
-    agent.emit(runFinishedEvent({ threadId: T, runId: "r1" }));
+
+    await waitFor(() => expect(chatSurfaces()).toHaveLength(2));
+    const labels = [...chatSurfaces()].map((surface) => [
+      surface.dataset.generativeUiChatSurface,
+      within(surface).getByRole("button").textContent,
+    ]);
+    expect(labels).toEqual([
+      ["m1", "First"],
+      ["m1-1", "Second"],
+    ]);
   });
 
-  it("renders a later reply that reuses a surfaceId as its own surface, under that reply", async () => {
+  it("counts a ui language fence and finds a fence by its surface attribute", async () => {
     const { agent } = setup();
-    await reply(agent, "show", "m1", [
-      fence([create("s1"), buttonRoot("s1", "Buy")]),
-    ]);
+    const openui = [
+      '```ui language="text/vnd.openui-lang;version=1.0"',
+      'root = Button("x")',
+      "```",
+      "",
+    ].join("\n");
+    const named = fence(
+      [create("c"), buttonRoot("c", "Cart")],
+      ' surface="cart"',
+    );
+
+    await reply(
+      agent,
+      "show",
+      "m1",
+      [`${openui}Between.\n${named}`],
+      [buttonSurface("m1", "First"), buttonSurface("cart", "Cart")],
+    );
+
+    await waitFor(() => expect(chatSurfaces()).toHaveLength(2));
+    const ids = [...chatSurfaces()].map(
+      (surface) => surface.dataset.generativeUiChatSurface,
+    );
+    expect(ids).toEqual(["m1", "cart"]);
+  });
+
+  it("renders the fence of a later reply as its own surface, under that reply", async () => {
+    const { agent } = setup();
+    await reply(
+      agent,
+      "show",
+      "m1",
+      [fence([create("s1"), buttonRoot("s1", "Buy")])],
+      [buttonSurface("m1", "Buy")],
+    );
     await waitFor(() => expect(chatSurfaces()).toHaveLength(1));
 
-    await reply(agent, "another", "m2", [
-      `Another one.\n${fence([buttonRoot("s1", "Buy now")])}`,
-    ]);
+    await reply(
+      agent,
+      "another",
+      "m2",
+      [`Another one.\n${fence([buttonRoot("s1", "Buy now")])}`],
+      [buttonSurface("m2", "Buy now")],
+    );
 
     await waitFor(() => expect(chatSurfaces()).toHaveLength(2));
     expect(within(chatSurfaces()[0]!).getByRole("button").textContent).toBe(
@@ -285,15 +330,16 @@ describe("markdown transport", () => {
     expect(await findProse("Another one.")).toBeTruthy();
   });
 
-  it("renders a target=<id> fence inside <GenerativeUISurface id> and not in the chat", async () => {
+  it("renders a fence surface of another target inside <GenerativeUISurface id> and not in the chat", async () => {
     const { agent } = setup();
 
-    await reply(agent, "recommend", "m1", [
-      fence(
-        [create("recs"), buttonRoot("recs", "Try this")],
-        " target=recommendations",
-      ),
-    ]);
+    await reply(
+      agent,
+      "recommend",
+      "m1",
+      [fence([create("recs"), buttonRoot("recs", "Try this")])],
+      [buttonSurface("m1", "Try this", "recommendations")],
+    );
 
     const inline = screen.getByTestId("inline");
     await waitFor(() =>
@@ -302,79 +348,49 @@ describe("markdown transport", () => {
     expect(chatSurfaces()).toHaveLength(0);
   });
 
-  it("sends the schema and the guideline as context only to the agents in agentIds", async () => {
+  it("sends the envelope only to the agents in agentIds, and no context entries", async () => {
     const { copilotkit, agent, other } = setup({ agentIds: ["default"] });
 
     const listed = await runOnce(copilotkit, agent);
     const unlisted = await runOnce(copilotkit, other);
 
-    expect(listed.context.map((entry) => entry.description)).toEqual([
-      GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
-      GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-    ]);
-    // The UI has a multiple slot and the mounted addToCart, but no events.
-    expect(listed.context[0]!.value).toBe(
-      buildGenerativeUIMarkdownGuidelines({
-        components: ["Button", "Column", "Text"],
-        functions: true,
-        events: false,
-        templates: true,
-        checks: false,
-      }),
-    );
-    // The schema in the lines notation that ships: one line per component
-    // and prop.
-    const schema = listed.context[1]!.value;
-    expect(schema).toContain("Catalog shop.");
-    expect(schema).toContain(`recommendations (inline): ${TARGET_DESCRIPTION}`);
-    expect(schema).toContain("addToCart{ sku: string }");
-    expect(schema).toContain("\nButton\n label*: string");
-    expect(schema).toContain("\nText\n text*: string");
-    expect(schema).toMatch(/\nColumn/);
-    expect(schema).toContain("Surfaces: none");
+    // The runtime gives the model the markdown guide and the components.
+    expect(listed.context).toEqual([]);
+    expect(
+      listed.forwardedProps.copilotkit.ui.metadata.extensions,
+    ).toMatchObject({ copilotkit_transport: "markdown" });
     expect(unlisted.context).toEqual([]);
+    expect(unlisted.forwardedProps?.copilotkit).toBeUndefined();
   });
 
-  it("sends the dropped operations of a surface in the schema of the next run", async () => {
+  it("sends the dropped component of a surface in the envelope of the next run", async () => {
     const { copilotkit, agent } = setup();
-    const missing = {
-      version: "1.0",
-      updateComponents: {
-        surfaceId: "s1",
-        components: [{ id: "extra", component: "Missing" }],
-      },
-    };
-    await reply(agent, "show", "m1", [
-      fence([create("s1"), buttonRoot("s1", "Buy"), missing]),
-    ]);
+    const document = standardUIDocument({
+      root: { type: "Column", children: ["buy", "extra"] },
+      buy: { type: "Button", props: { label: "Buy" } },
+      extra: { type: "Missing" },
+    });
+    await reply(
+      agent,
+      "show",
+      "m1",
+      [fence([create("s1"), buttonRoot("s1", "Buy")])],
+      [standardUISnapshot({ surfaceId: "m1", document })],
+    );
     await waitFor(() => expect(chatSurfaces()).toHaveLength(1));
 
     const input = await runOnce(copilotkit, agent);
 
-    const schema = input.context.find(
-      (entry) =>
-        entry.description === GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-    );
-    const value = schema?.value ?? "";
-    // The surfaces are the last line of the schema, as JSON.
-    const surfaces = value.slice(
-      value.indexOf("Surfaces: ") + "Surfaces: ".length,
-    );
-    expect(JSON.parse(surfaces)).toEqual({
-      s1: {
+    const extensions = input.forwardedProps.copilotkit.ui.metadata.extensions;
+    // Each component comes in its own operation after the createSurface, so
+    // only the unknown component is dropped.
+    expect(extensions.copilotkit_surfaces).toEqual({
+      m1: {
         target: "chat",
         rejected: [
-          'operation 2: component "extra": unknown component "Missing"',
+          'operation 3: component "extra": unknown component "Missing"',
         ],
       },
     });
-  });
-
-  it("sends no context entries when sendContext is false", async () => {
-    const { copilotkit, agent } = setup({ sendContext: false });
-
-    const input = await runOnce(copilotkit, agent);
-
-    expect(input.context).toEqual([]);
   });
 });

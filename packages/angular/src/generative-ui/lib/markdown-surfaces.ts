@@ -113,8 +113,7 @@ function surfacePart(
 
 /**
  * Experimental. Renders an assistant message of the markdown transport.
- * Prose renders as markdown. In place of each UI fence (```a2ui, or the
- * fence of the `format` of the config):
+ * Prose renders as markdown. In place of each ```a2ui fence:
  *
  * - the fence that created a chat surface renders that surface (and the
  *   prose lifted out of it) in the chat wrapper;
@@ -155,11 +154,9 @@ export class CopilotGenerativeUIMarkdownSurfaces {
 
   readonly #runtime = inject(GENERATIVE_UI_RUNTIME);
   readonly #chat = inject(COPILOT_CHAT_CONFIGURATION, { optional: true });
-  readonly #config = inject(GENERATIVE_UI_CONFIG, { optional: true });
-  /** The fence language of the format. Default ```a2ui. */
-  readonly #fence = this.#config?.format?.fence ?? "a2ui";
   protected readonly cardType: Type<unknown> =
-    this.#config?.chatCard ?? CopilotGenerativeUIMarkdownChatSurface;
+    inject(GENERATIVE_UI_CONFIG, { optional: true })?.chatCard ??
+    CopilotGenerativeUIMarkdownChatSurface;
 
   protected readonly parts = computed<Part[]>(() => {
     const runtime = this.#runtime;
@@ -170,7 +167,7 @@ export class CopilotGenerativeUIMarkdownSurfaces {
     if (messageId === undefined) {
       return [{ kind: "markdown", key: "md", text: this.content() }];
     }
-    const segments = splitA2UIMarkdown(this.content(), this.#fence);
+    const segments = splitA2UIMarkdown(this.content());
     const threadId =
       this.#chat?.threadId() ?? runtime.manager.getActiveThread();
     const source = getMarkdownSurfaceSource(runtime);

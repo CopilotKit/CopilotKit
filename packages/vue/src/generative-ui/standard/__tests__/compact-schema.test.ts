@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildCompactGenerativeUISchema,
   defaultGenerativeUIPromptSpec,
   GENERATIVE_UI_AGENT_FUNCTION_CALLS,
   GENERATIVE_UI_FUNCTIONS,
@@ -14,12 +15,11 @@ import {
 } from "@copilotkit/core/generative-ui";
 import { exportA2UICatalog } from "@copilotkit/shared/generative-ui";
 import type { AnyGenerativeUI } from "@copilotkit/shared/generative-ui";
-import { buildCompactGenerativeUISchema } from "../../markdown/context";
 import { standardUI } from "../index";
 
 // The `describe("buildCompactGenerativeUISchema with standardUI")` block of
 // React's `__tests__/markdown-context.test.ts`, with the Vue standardUI. The
-// rest of that file is ported in `__tests__/markdown-context.test.ts`.
+// rest of that file is ported in `__tests__/compact-schema.test.ts`.
 
 function standardManifest() {
   // The engine's `ui` type takes function and class components only.
