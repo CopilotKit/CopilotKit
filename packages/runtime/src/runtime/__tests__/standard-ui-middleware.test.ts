@@ -341,6 +341,18 @@ describe("CopilotKitStandardUIMiddleware", () => {
     );
   });
 
+  it("gives the render tool only the top level of the adapter schema", async () => {
+    const { input } = await run(format, []);
+
+    const tool = input.tools.find((t) => t.name === "render_ui");
+    expect(tool?.parameters).toEqual({
+      type: "object",
+      description: expect.any(String),
+      properties: { messages: { type: "array", items: {} } },
+      required: ["messages"],
+    });
+  });
+
   it("gives a text language a string arg named ui", async () => {
     const openui = libraries.find((l) => l.name === "OpenUI")!.format;
     const { input } = await run(openui, []);

@@ -140,6 +140,59 @@ function mayStartWithTarget(text: string) {
     : head.startsWith(TARGET_OPENER);
 }
 
+/**
+ * The top level of the adapter's output schema: the property names, their
+ * types and descriptions, and the required list. Nested definitions are
+ * removed.
+ *
+ * The full schema of a large catalog is too large for a model tool (more
+ * than 200 KB for the standard catalog). The adapter instructions describe
+ * the full shape, and the producer validates every call with the adapter.
+ *
+ * @example
+ * ```ts
+ * topLevelSchema({
+ *   type: "object",
+ *   properties: { messages: { type: "array", items: { $ref: "#/definitions/message" } } },
+ *   required: ["messages"],
+ *   definitions: { message: { ... } },
+ * });
+ * // { type: "object", properties: { messages: { type: "array", items: {} } }, required: ["messages"] }
+ * ```
+ */
+function topLevelSchema(parameters: unknown): Record<string, unknown> {
+  const schema = isRecord(parameters) ? parameters : {};
+  const properties = isRecord(schema.properties) ? schema.properties : {};
+  return {
+    type: "object",
+    ...(typeof schema.description === "string"
+      ? { description: schema.description }
+      : {}),
+    properties: Object.fromEntries(
+      Object.entries(properties).map(([name, property]) => [
+        name,
+        topLevelProperty(property),
+      ]),
+    ),
+    ...(Array.isArray(schema.required) ? { required: schema.required } : {}),
+  };
+}
+
+/** One property of {@link topLevelSchema}: its type and description only. */
+function topLevelProperty(property: unknown) {
+  if (!isRecord(property)) return {};
+  const items = isRecord(property.items) ? property.items : {};
+  return {
+    ...(typeof property.type === "string" ? { type: property.type } : {}),
+    ...(typeof property.description === "string"
+      ? { description: property.description }
+      : {}),
+    ...(property.type === "array"
+      ? { items: typeof items.type === "string" ? { type: items.type } : {} }
+      : {}),
+  };
+}
+
 /** The `render_ui` parameters with a `target` enum as the first property. */
 function withTargetParameter(
   parameters: unknown,
@@ -247,11 +300,15 @@ function planRun(
   // A JSON language takes the whole args as the document. A text language
   // takes the text of one string arg.
   const field = props.outputSchema === undefined ? "ui" : undefined;
-  const definition = renderToolDefinition({
+  const fullDefinition = renderToolDefinition({
     adapter,
     name: GENERATIVE_UI_RENDER_TOOL,
     field,
   });
+  const definition = {
+    ...fullDefinition,
+    parameters: topLevelSchema(fullDefinition.parameters),
+  };
   const hasOtherTargets = manifest.targets.some(
     (target) => target.id !== GENERATIVE_UI_CHAT_TARGET,
   );
