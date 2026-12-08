@@ -1,7 +1,7 @@
 ---
 title: Evaluate Intelligence locally
 nav_title: Local evaluation
-description: "Run CopilotKit Intelligence in Docker on your own machine with the CopilotKit CLI. Connect a new or existing app, sign in to the local dashboard, configure Automatic Learning, and manage the local stack."
+description: "Run CopilotKit Intelligence in Docker on your own machine with the CopilotKit CLI. Connect a new or existing app, sign in to the local dashboard, and manage the local stack."
 icon: "lucide/Monitor"
 doc_type: how-to
 ---
@@ -21,9 +21,9 @@ The CLI creates one local stack for each app folder. Each stack has its own data
 | Included | Not included |
 | --- | --- |
 | Intelligence’s AG-UI streams (saved threads) | User Memory |
-| Automatic Learning | Product Analytics |
-| Channels (Slack and Microsoft Teams) | A model or model credentials |
-| The Intelligence dashboard and local sign-in | |
+| Channels (Slack and Microsoft Teams) | Automatic Learning, which current plans do not include |
+| The Intelligence dashboard and local sign-in | Product Analytics |
+| | A model or model credentials |
 
 After installation, the stack runs without internet access while its license is valid. These tasks still need the internet:
 
@@ -38,7 +38,7 @@ After installation, the stack runs without internet access while its license is 
 - **Docker resources:** at least 4 CPUs, 12 GiB RAM, and 40 GiB free storage for each stack. The CLI checks what Docker has left after your other containers, and stops if it is not enough.
 - **Node.js:** version 22 or newer is recommended for local sign-in. The CLI declares a minimum version of 20.9.0.
 - **A CopilotKit account:** the CLI uses it to get your evaluation license. The Developer plan qualifies.
-- **Model access (optional):** an OpenAI or Anthropic API key, or an OpenAI-compatible endpoint, for Automatic Learning.
+- **Model access (optional):** an OpenAI or Anthropic API key, or an OpenAI-compatible endpoint, for Automatic Learning. Current plans do not include Automatic Learning.
 
 You install Docker yourself. The CLI never installs or updates Docker. It downloads its own copies of the tools it needs to manage the stack.
 
@@ -161,6 +161,10 @@ If you open the dashboard yourself and select **Sign In**, approve the request f
 `local credentials` prints the dashboard URL and both sign-in commands. It prints no password.
 
 ## Configure Automatic Learning
+
+<Callout type="warn" title="Not offered on current plans">
+  Automatic Learning is not offered on current CopilotKit Intelligence plans, cloud-hosted or self-hosted. The local evaluation license does not include it.
+</Callout>
 
 The stack does not include a model. You supply model access for each stack, and every app that shares the stack uses it.
 

@@ -216,7 +216,7 @@ If you are building the Thread picker and conversation surface yourself, see
 
 ## Enable or repair Intelligence
 
-Intelligence provides real Threads and Automatic Learning. When it is not connected, open
+Intelligence provides real Threads. When it is not connected, open
 **Home** and choose **Copy setup prompt**. Give that prompt to your coding agent,
 then return to Inspector to follow setup through the first eligible Thread. The
 [Intelligence quickstart](/intelligence/quickstart) explains the project,
@@ -236,8 +236,13 @@ method, and verify the capability response.
 
 ## Review what Automatic Learning found
 
-Open **Automatic Learning** to trace completed Threads into evidence-backed Insights and
-reviewed Skills. A configured pane shows:
+Automatic Learning is not offered on current CopilotKit Intelligence plans,
+cloud-hosted or self-hosted. The **Automatic Learning** pane shows that Automatic
+Learning is not offered. Skills you already published keep reaching your agent
+through [Skill delivery](/intelligence/learned-skills).
+
+On a project with Automatic Learning, open **Automatic Learning** to trace
+completed Threads into evidence-backed Insights and reviewed Skills. The pane shows:
 
 - new Threads ready for analysis;
 - published Skills and their `SKILL.md` content;
@@ -249,9 +254,9 @@ in the results header to open the Intelligence app in a new tab. The analysis
 and Skill-review links open the selected Learning Space in Intelligence.
 Inspector lets you inspect the evidence, but does not approve or publish a candidate.
 
-If Automatic Learning is not configured, choose **Copy setup prompt**. If the Runtime
-cannot select one Learning Space for the active agent, Inspector sends you
-to the web app to choose it. See [Automatic Learning](/learning) for the complete workflow.
+If the Runtime cannot select one Learning Space for the active agent,
+Inspector sends you to the web app to choose it. See
+[Automatic Learning](/learning) for the complete workflow.
 
 ## Control when Inspector appears
 
