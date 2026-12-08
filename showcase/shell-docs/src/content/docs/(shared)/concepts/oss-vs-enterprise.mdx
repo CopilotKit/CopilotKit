@@ -1,11 +1,11 @@
 ---
 title: Open source vs Intelligence
-description: Compare CopilotKit's open-source SDKs and runtime with Intelligence services for AG-UI Streams, User Memories, Automatic Learning, Product Analytics, and Channels.
+description: Compare CopilotKit's open-source SDKs and runtime with Intelligence services for AG-UI Streams, User Memories, Product Analytics, and Channels.
 icon: "lucide/Cloud"
 doc_type: explanation
 ---
 
-CopilotKit's **open-source SDKs and TypeScript runtime** connect your frontend to your agent without requiring a CopilotKit service. **[CopilotKit Intelligence](/intelligence/overview)** adds AG-UI Streams, User Memories, Automatic Learning, Product Analytics, and Channels to that application. Choose the services your application needs while keeping your frontend and agent framework.
+CopilotKit's **open-source SDKs and TypeScript runtime** connect your frontend to your agent without requiring a CopilotKit service. **[CopilotKit Intelligence](/intelligence/overview)** adds AG-UI Streams, User Memories, Product Analytics, and Channels to that application. Choose the services your application needs while keeping your frontend and agent framework.
 
 The TypeScript runtime is the default, most fully featured implementation and the only runtime that works without Intelligence. Python, Go, Ruby, and C#/.NET runtimes require cloud-hosted or self-hosted Intelligence. Their source is also open source; the distinction is the service they require. See [Runtime languages](/backend/copilot-runtime#runtime-languages) to choose a server implementation.
 
@@ -13,7 +13,7 @@ The TypeScript runtime is the default, most fully featured implementation and th
 
 - **The open-source packages are enough for** building a working agentic application with framework-native APIs, prebuilt chat, frontend tools, gen-UI, and any AG-UI integration. The license is MIT. The packages run anywhere.
 - **Your own persistence remains an option.** LangGraph checkpointers, ADK session services, and application-owned storage can retain history without Intelligence. You own the storage and UI integration.
-- **CopilotKit Intelligence adds** conversation replay and continuity across devices, memory beyond one conversation, reviewed skills from real usage, usage data, and channel connections.
+- **CopilotKit Intelligence adds** conversation replay and continuity across devices, memory beyond one conversation, usage data, and channel connections.
 - **CopilotKit Intelligence runs two ways**: cloud-hosted, or self-hosted on Kubernetes or AWS ECS. Both deployments use the same app APIs.
 
 |                                                                         | Open source only             | Needs CopilotKit Intelligence |
@@ -23,9 +23,9 @@ The TypeScript runtime is the default, most fully featured implementation and th
 | Framework-native or application-owned persistence                       | You operate and integrate it |                               |
 | Local Inspector for live events, tools, state, and connection debugging | Yes                          |                               |
 | AG-UI Streams with saved UI, resumable runs, and realtime sync           |                              | Yes                           |
-| User Memories and Automatic Learning                                    |                              | Yes                           |
+| User Memories                                                           |                              | Yes                           |
 | Product Analytics and cloud-hosted channel connections                  |                              | Yes                           |
-| Inspector's saved AG-UI Streams and Automatic Learning panes            |                              | Yes                           |
+| Inspector's saved AG-UI Streams pane                                    |                              | Yes                           |
 | Intelligence project administration and API keys                        |                              | Yes                           |
 
 ## What's in the open-source core
@@ -62,14 +62,14 @@ A **backend service** beside your runtime, with capabilities you can add as need
 
 - **[AG-UI Streams](/AG-UI-Streams)**: save conversations, UI, and inputs; reopen them across devices and reconnect to active runs.
 - **[User Memories](/intelligence/memories)**: retain facts beyond a single conversation, with user and project scopes.
-- **[Automatic Learning](/learning)**: turn real usage into skills you review and publish; use [Skill delivery](/intelligence/learned-skills) to make published skills available to your agent.
+- **[Automatic Learning](/learning)**: not offered on current CopilotKit Intelligence plans, cloud-hosted or self-hosted. Skills you already published keep reaching your agent through [Skill delivery](/intelligence/learned-skills).
 - **[Product Analytics](/intelligence/analytics)**: understand how people use your agent and its tools.
 - **[Channels](/intelligence/channels)**: connect your existing agent to Slack or Microsoft Teams through cloud-hosted Intelligence. Both are generally available. The open-source Channels SDK also lets you operate your own channel runner.
 - **Project administration**: manage organizations, projects, API keys, and plans in the cloud-hosted web app.
 
 ### Inspector with and without Intelligence
 
-[Inspector](/inspector) is available by default in development builds of React, Vue, and Angular browser apps. Use its local panes to debug your connection, live AG-UI events, tools, and state without Intelligence. Its AG-UI Streams pane (labeled **Rich Threads**) and its **Automatic Learning** pane require the corresponding Intelligence services to show saved conversations and learning data.
+[Inspector](/inspector) is available by default in development builds of React, Vue, and Angular browser apps. Use its local panes to debug your connection, live AG-UI events, tools, and state without Intelligence. Its AG-UI Streams pane (labeled **Rich Threads**) requires Intelligence to show saved conversations. Its **Automatic Learning** pane shows that Automatic Learning is not offered.
 
 ### Cloud-Hosted vs Self-Hosted
 
