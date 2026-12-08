@@ -110,7 +110,7 @@ export function frameworkOverviewMarkdown(
   const out = [
     `## ${str(props.header) || `Bring your ${name} agents into any app`}`,
     str(props.subheader) ||
-      `CopilotKit is an open-source framework that connects your app to ${name} agents. Give your agents chat, generative UI, human-in-the-loop, AG-UI Streams, Automatic Learning and more.`,
+      `CopilotKit is an open-source framework that connects your app to ${name} agents. Give your agents chat, generative UI, human-in-the-loop, AG-UI Streams, and more.`,
     `[Quickstart](${quickstart})`,
   ];
 
