@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 import type { GenerativeUIPromptSpec } from "@copilotkit/shared";
-import { caseContext, loadCases, selectCases } from "./cases";
+import { caseContext, checkCasesFit, loadCases, selectCases } from "./cases";
 import type { EvalCase, Split } from "./cases";
 import type { EvalConfig, ModelEntry, ResolvedPlan, Transport } from "./config";
 import {
@@ -11,11 +11,14 @@ import {
   tokenBound,
   worstSampleCost,
 } from "./cost";
+import { isStandard, loadCatalog } from "./catalog";
+import type { EvalCatalog } from "./catalog";
 import { catalogFor, renderedPrompts, runSample } from "./harness";
 import { JUDGE_PASS, judgeSample } from "./judge";
 import { isCodexModel, setCodexConcurrency } from "./codex";
 import { referenceOutput } from "./reference";
-import { createLanguageModel, requireKey } from "./models";
+import { isComposeModel } from "./compose";
+import { createLanguageModel, isEndpointModel, requireKey } from "./models";
 import type { CallMeta } from "./models";
 import { RenderChecker } from "./render-check";
 import { RESULTS_DIR, appendSample, newRunId, writeRun } from "./results";
@@ -51,8 +54,12 @@ export interface RunOptions {
   kind?: RunRecord["kind"];
   /** The results root; tests use a temporary one. */
   root?: string;
-  /** Cases instead of the case files (the optimizer's batches). */
+  /** Cases instead of the case files (the optimizer's batches, a --cases-file). */
   cases?: Array<{ case: EvalCase; split: Split }>;
+  /** The file `cases` came from, for the record. */
+  casesFile?: string;
+  /** The catalog the client offers. Defaults to the standard catalog. */
+  catalog?: EvalCatalog;
   onProgress?: (done: number, total: number, sample: SampleRecord) => void;
 }
 
@@ -127,12 +134,53 @@ async function pool<T>(
   await Promise.all(workers);
 }
 
+/** Why a Compose server does not run a case with no UI expected. */
+export const COMPOSE_NO_UI =
+  "no UI expected: Compose always builds UI, so it does not run this case";
+
+/**
+ * The samples of a run: each case × model × transport × sample, in the
+ * order of the cases. A Compose server has no transports: it runs once
+ * per case and sample, as markdown, and skips the cases that expect no UI
+ * (deciding to show UI is the agent's job, not Compose's).
+ */
+export function planTasks(
+  cases: Array<{ case: EvalCase; split: Split }>,
+  plan: Pick<ResolvedPlan, "models" | "transports" | "samples">,
+) {
+  const composes = plan.models.filter((m) => isComposeModel(m.model));
+  if (composes.length > 0 && !plan.transports.includes("markdown")) {
+    throw new Error(
+      `${composes[0].model} is a Compose server: it runs as markdown, so the transports must include markdown`,
+    );
+  }
+  const tasks: Task[] = [];
+  const skipped: NonNullable<RunRecord["skipped"]> = [];
+  for (const { case: c, split } of interleaveSplits(cases)) {
+    for (const entry of plan.models) {
+      const compose = isComposeModel(entry.model);
+      if (compose && !c.expect.ui) {
+        skipped.push({ case: c.id, model: entry.id, reason: COMPOSE_NO_UI });
+        continue;
+      }
+      for (const transport of plan.transports) {
+        if (compose && transport !== "markdown") continue;
+        for (let sample = 0; sample < plan.samples; sample++) {
+          tasks.push({ case: c, split, entry, transport, sample });
+        }
+      }
+    }
+  }
+  return { tasks, skipped };
+}
+
 /** The prompt hashes and sizes of a spec, by transport. */
 export function promptFingerprint(
   spec: GenerativeUIPromptSpec | undefined,
   transports: Transport[],
+  catalog?: EvalCatalog,
 ) {
-  const prompts = renderedPrompts(spec);
+  const prompts = renderedPrompts(spec, catalog?.ui);
   const hashes: RunRecord["promptHashes"] = {};
   const sizes: RunRecord["promptSizes"] = {};
   /** Token upper bounds of each guide (its UTF-8 bytes), for the budget. */
@@ -167,9 +215,15 @@ export function providerStop(
 
 /** The estimated cost of a whole run. */
 export function estimateRun(
-  options: Pick<RunOptions, "config" | "plan" | "spec"> & { caseCount: number },
+  options: Pick<RunOptions, "config" | "plan" | "spec" | "catalog"> & {
+    caseCount: number;
+  },
 ) {
-  const { sizes } = promptFingerprint(options.spec, options.plan.transports);
+  const { sizes } = promptFingerprint(
+    options.spec,
+    options.plan.transports,
+    options.catalog,
+  );
   let total = 0;
   for (const entry of options.plan.models) {
     for (const t of options.plan.transports) {
@@ -198,15 +252,28 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
   const root = options.root ?? RESULTS_DIR;
   requireKey([...plan.models.map((m) => m.model), plan.judge]);
   const cases = casesOf(options);
+  const catalog = options.catalog ?? loadCatalog();
+  checkCasesFit(
+    cases.map((c) => c.case),
+    { id: catalog.id, standard: isStandard(catalog) },
+  );
   const spec = options.spec;
-  const { hashes, sizes, bounds } = promptFingerprint(spec, plan.transports);
-  const unknownDescriptions = spec ? catalogFor(spec).unknownDescriptions : [];
+  const { hashes, sizes, bounds } = promptFingerprint(
+    spec,
+    plan.transports,
+    catalog,
+  );
+  const unknownDescriptions = spec
+    ? catalogFor(spec, catalog.ui).unknownDescriptions
+    : [];
   const estimatedCostUsd = estimateRun({
     config,
     plan,
     spec,
+    catalog,
     caseCount: cases.length,
   });
+  const { tasks, skipped } = planTasks(cases, plan);
   const run: RunRecord = {
     id: newRunId(),
     kind: options.kind ?? "run",
@@ -217,6 +284,12 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
     ...(options.specFile ? { spec: options.specFile } : {}),
     ...(options.repair ? { repair: true } : {}),
     ...(unknownDescriptions.length > 0 ? { unknownDescriptions } : {}),
+    ...(isStandard(catalog) ? {} : { catalog: catalog.id }),
+    ...(catalog.source.kind === "manifest"
+      ? { catalogFile: catalog.source.file }
+      : {}),
+    ...(options.casesFile ? { casesFile: options.casesFile } : {}),
+    ...(skipped.length > 0 ? { skipped } : {}),
     preset: plan.preset,
     models: plan.models.map(({ id, model, provider, params }) => ({
       id,
@@ -238,19 +311,8 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
   };
   writeRun(run, root);
 
-  const tasks: Task[] = [];
-  for (const { case: c, split } of interleaveSplits(cases)) {
-    for (const entry of plan.models) {
-      for (const transport of plan.transports) {
-        for (let sample = 0; sample < plan.samples; sample++) {
-          tasks.push({ case: c, split, entry, transport, sample });
-        }
-      }
-    }
-  }
-
   const judgeModel = createLanguageModel({ model: plan.judge });
-  const checker = new RenderChecker();
+  const checker = new RenderChecker(catalog.source);
   let reserved = 0;
   // Counted apart from `reserved`: money sums leave float remainders.
   let inFlight = 0;
@@ -305,6 +367,7 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
           config,
           plan,
           spec,
+          catalog,
           repair: options.repair,
           judgeModel,
           checker,
@@ -344,6 +407,7 @@ async function runTask(
     config: EvalConfig;
     plan: ResolvedPlan;
     spec?: GenerativeUIPromptSpec;
+    catalog: EvalCatalog;
     repair?: boolean;
     judgeModel: ReturnType<typeof createLanguageModel>;
     checker: RenderChecker;
@@ -353,7 +417,10 @@ async function runTask(
   stop?: ReturnType<typeof providerStop>;
 }> {
   const meta: CallMeta = {};
-  const model = createLanguageModel(task.entry, (m) => Object.assign(meta, m));
+  // An agent endpoint or a Compose server runs its own model.
+  const model = isEndpointModel(task.entry.model)
+    ? undefined
+    : createLanguageModel(task.entry, (m) => Object.assign(meta, m));
   const out = await runSample({
     case: task.case,
     transport: task.transport,
@@ -361,6 +428,7 @@ async function runTask(
     model,
     spec: ctx.spec,
     repair: ctx.repair,
+    catalog: ctx.catalog,
   });
   let checks: Awaited<ReturnType<RenderChecker["check"]>> = [];
   try {
@@ -374,7 +442,8 @@ async function runTask(
     task.case,
     out,
     checks,
-    await referenceOutput(task.case),
+    // The reference answers are written for the standard catalog.
+    isStandard(ctx.catalog) ? await referenceOutput(task.case) : undefined,
   );
   const judgeScore = verdict.judgement.score;
   const qualityScore = verdict.quality.score;

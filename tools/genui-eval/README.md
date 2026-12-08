@@ -58,6 +58,11 @@ A run stops, and scores nothing for it, when the provider of the model or of the
 
 Each tier is reported on its own, with a 95% Wilson interval. Every case runs `samples` times per model and transport, because models are not deterministic.
 
+A case can also check props and figures, in the fidelity tier:
+
+- `"props": [{ "component": "KpiCard", "path": "format", "equals": "currency" }]` passes when some rendered `KpiCard` has that value at that dot path. `oneOf` takes several values (`null` for "not set"), and `exists` asks only that the value is set or not. A failure reads `prop check: KpiCard.format = "currency" (got "number")`.
+- `"figuresFromData": true` fails every figure the reply drew that is not a number of the case's context data: KPI values and comparisons, targets, Drivers' start and end, Breakdown amounts, and every number in the rows of a chart or table. A figure the model added up, worked out or made up reads `invented figure: KpiCard.previous 24000000`. A fraction written as a percent (0.112 as 11.2) counts as the same figure.
+
 Expected props such as `EntityCard.image` are checked on final reachable instances, with bindings resolved in their template scope. An earlier or unreachable component cannot supply a missing prop. Run records include generation parameters. Baseline reports skip aliases whose model, pinned provider, or parameters changed; legacy records without parameters are flagged and their differences are not marked clear.
 
 Before trusting the judge, grade about 20 samples by hand:
@@ -74,17 +79,72 @@ Aim for at least 80% agreement before relying on the judge's tiers.
 
 ```
 run        [--preset full] [--models a,b] [--cases all|tag:<t>] [--samples n]
+           [--agent url] [--catalog standard|bi|file.json] [--cases-file file.jsonl]
            [--transports markdown,tool] [--split both|train|heldout]
            [--budget usd] [--spec file.json] [--estimate]
 report     <run|latest> [--base <run>]
 failures   <run|latest> [--model id] [--tier ...] [--case id] [--limit n]
-prompt     [--transport markdown|tool] [--spec file.json] [--export-spec]
+prompt     [--transport markdown|tool] [--spec file.json] [--export-spec] [--catalog bi|file.json]
 optimize   disabled for now (see below)
 label      <run|latest> [--n 20]
 calibrate  <labels.jsonl>
 ```
 
 Every command takes `--json` (for agents) and `--config <file>`, and refuses a flag it does not read. Keep `-s` in `pnpm -s --filter genui-eval eval`: without it pnpm prints the script line on stdout, so `--json` output and `prompt --export-spec > spec.json` are no longer valid JSON.
+
+## Any agent and any catalog
+
+By default a run tests the built-in agent with the standard catalog. A run can test your own agent with your own catalog instead.
+
+```sh
+pnpm -s --filter genui-eval eval run --preset smoke \
+  --agent http://localhost:8000/agent \
+  --catalog fixtures/catalogs/demo.json \
+  --cases-file fixtures/catalogs/demo.cases.jsonl
+pnpm -s --filter genui-eval eval report latest
+pnpm -s --filter genui-eval eval failures latest --limit 1
+```
+
+- `--agent` is the agent endpoint. It replaces the models of the preset, and the report names it `agent`.
+  - A bare URL or `agui:<url>` is any AG-UI agent. The harness sends it `RunAgentInput` (the client's envelope, the catalog and the case context) and runs `GenerativeUIMiddleware` in front of it, as a CopilotKit runtime would.
+  - `runtime:<url>` is the agent run route of a CopilotKit runtime (`.../agent/<id>/run`). The runtime runs the middleware itself.
+  - Headers for the endpoint, like an authorization header, go in the `headers` of a model entry in the config: `{ id: "mine", model: "agui:https://...", headers: { authorization: "Bearer ..." } }`, then `--models mine`.
+- `--catalog bi` is the business-intelligence catalog, `biUI`: the standard components plus `KpiCard`, `TrendChart`, `Ranking`, `Drivers`, `GoalProgress`, `Breakdown`, `DataTable`, `DataView`, `FilterBar` and `SourceNote`. The render check renders its real components, so their props are type-checked. Its cases are `fixtures/catalogs/bi.cases.jsonl`: 21 questions about sales, finance, churn, marketing and HR, each with the query results an analytics agent would have, prop checks and `figuresFromData`.
+
+  ```sh
+  pnpm -s --filter genui-eval eval run --preset smoke --catalog bi \
+    --cases-file fixtures/catalogs/bi.cases.jsonl --cases all --transports markdown
+  ```
+
+- Any other `--catalog` is a catalog manifest JSON file: what `buildCatalogManifest(ui)` returns, or `{ manifest }` as Compose's `toComposeCatalog(ui)` returns it. The client sends that catalog, and the render check renders it with a stand-in for each component, which shows the component's children.
+- `--cases-file` is a JSONL file of cases for that catalog, in the format of `cases/train.jsonl`, without `"catalog": "standard"`. A run with another catalog refuses standard cases, because their expected components are standard ones.
+
+`fixtures/catalogs/` has a small example: the catalog of the Compose demo (`demo.json`) and 4 cases for it (`demo.cases.jsonl`).
+
+What is different from a run of the built-in agent:
+
+- The endpoint runs and pays for its own model. The eval does not see its prompt or its token counts, so the model cost is 0 and the budget covers only the judge. The judge still needs `OPENROUTER_API_KEY`.
+- The quality tier has no reference answer, because the reference answers are written for the standard catalog.
+- Props of a manifest catalog are not type-checked when the surface renders. The checks against the manifest still run: unknown components and props, required props, child references, events and slots.
+- `--spec` changes the prompt only where the harness builds it: the markdown guide, and the tool guide of an `agui:` endpoint. A `runtime:` endpoint builds its own tool guide.
+
+### Through Compose
+
+`compose:<url>` sends the same cases to the `compose` tool of a Compose MCP server instead of an agent. The report names it `compose`.
+
+```sh
+COMPOSE_API_KEY=cmp_... pnpm -s --filter genui-eval eval run --preset smoke \
+  --agent compose:https://compose.example.com/mcp \
+  --catalog fixtures/catalogs/demo.json \
+  --cases-file fixtures/catalogs/demo.cases.jsonl
+```
+
+- Each case becomes one `compose` call. The request of the case is the intent. The case context is the data: one entry as its value, several as an object by description. The catalog goes inline as `{ manifest }`. Earlier turns of a case are not sent.
+- The operations that Compose returns go through the client's markdown path, so they are parsed, validated and rendered like an agent's. Compose gives no prose.
+- When both Compose attempts fail, the tool error is the run error of the sample, with the reason of each attempt. `eval failures` shows it.
+- Compose has no transports. It runs once per case and sample, as markdown, so the transports of the run must include markdown.
+- Compose always builds UI, so it skips the cases with `"ui": false`. The run and the report list the skipped cases.
+- A server that takes invited projects only needs the project's key. Set `COMPOSE_API_KEY`, or put an `authorization` header in a model entry of the config. A refused key (401) stops the run, as a provider that is out of credit does.
 
 ## Improving the prompt
 
@@ -102,6 +162,7 @@ A candidate is accepted only if no model gets worse at validity on the held-out 
 - `eval.config.ts`: models, presets, judge, reflection model, prices, budget.
 - `cases/train.jsonl`: training cases. `cases/heldout.jsonl`: the held-out exam, never used to change the prompt. A case can carry `context`: what the app or its tools would hand the agent (places, a forecast, the product's plans), sent as agent context entries and shown to the judge. Facts the model cannot know from the request belong there, and a case expects a component like `Image` only when its context provides what it needs. An expected entry can require a prop (`EntityCard.image`) or allow alternatives (`Image|EntityCard.image`: a photo either way).
 - `fixtures/offline/`: replies of the offline fake model.
+- `fixtures/catalogs/`: example inputs for `--catalog` and `--cases-file`.
 - `fixtures/reference/`: one great answer per case (`<id>.markdown.txt`, and the same operations as a tool call in `<id>.tool.txt`). The judge gets it as the bar for quality. `eval run --config reference.config.ts --preset reference` checks that every reference passes the code tiers.
 - `results/` (git-ignored): `run.json` and `samples.jsonl` per run. Query them with DuckDB if the CLI does not answer a question:
 

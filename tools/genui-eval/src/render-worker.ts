@@ -6,9 +6,10 @@
  */
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 import { childIdsAtRefs } from "@copilotkit/shared";
 import type { ChildRef, GenerativeUISurfaceContent } from "@copilotkit/shared";
+import type { CatalogSource } from "./catalog";
 import type { RenderRequest, RenderResult, SurfaceCheck } from "./render-check";
 
 const reactCoreRequire = createRequire(
@@ -20,6 +21,7 @@ const reactCoreRequire = createRequire(
 /** The parts of React, react-dom and jsdom the worker uses (loaded through react-core). */
 interface ReactLike {
   createElement(type: unknown, props: unknown, ...children: unknown[]): unknown;
+  isValidElement(value: unknown): boolean;
   act(fn: () => unknown): Promise<void>;
 }
 interface RootLike {
@@ -283,26 +285,57 @@ const { createRoot } = reactCoreRequire(
   "react-dom/client",
 ) as ReactDomClientLike;
 const act = React.act;
-const [engine, { GenerativeUIRuntimeContext }, { SurfaceView }, resolveModule] =
-  await Promise.all([
-    import("./engine"),
-    import("../../../packages/react-core/src/v2/generative-ui/runtime-context"),
-    import("../../../packages/react-core/src/v2/generative-ui/SurfaceView"),
-    import("../../../packages/core/src/generative-ui/resolve"),
-  ]).catch((error: unknown) => {
-    parentPort?.postMessage({
-      fatal: String((error as Error)?.stack ?? error),
-    });
-    throw error;
+const [
+  engine,
+  { GenerativeUIRuntimeContext },
+  { SurfaceView },
+  resolveModule,
+  catalogModule,
+] = await Promise.all([
+  import("./engine"),
+  import("../../../packages/react-core/src/v2/generative-ui/runtime-context"),
+  import("../../../packages/react-core/src/v2/generative-ui/SurfaceView"),
+  import("../../../packages/core/src/generative-ui/resolve"),
+  import("./catalog"),
+]).catch((error: unknown) => {
+  parentPort?.postMessage({
+    fatal: String((error as Error)?.stack ?? error),
   });
+  throw error;
+});
 resolveDynamic = resolveModule.tryResolveDynamicValue;
 
 const THREAD = "eval";
 
+/**
+ * A component of a catalog the worker has no code for: a box that names
+ * the component and renders the child components it gets, so every
+ * component the root reaches renders.
+ */
+function placeholderFor(name: string) {
+  return (props: Record<string, unknown>) => {
+    const children = Object.values(props)
+      .flatMap((value) => (Array.isArray(value) ? value : [value]))
+      .filter((value) => React.isValidElement(value));
+    return React.createElement(
+      "div",
+      { "data-component": name },
+      name,
+      ...children,
+    );
+  };
+}
+
+/** The catalog of the run, from the RenderChecker that started this worker. */
+const ui = catalogModule.uiOf(
+  (workerData as { catalog?: CatalogSource } | undefined)?.catalog ??
+    catalogModule.STANDARD_SOURCE,
+  placeholderFor,
+);
+
 async function check(
   surfaces: GenerativeUISurfaceContent[],
 ): Promise<SurfaceCheck[]> {
-  const ui = engine.standardUI;
   const manager = new engine.GenerativeUISurfaceManager(ui);
   const reported: Array<{ componentId: string; message: string }> = [];
   const runtime = {

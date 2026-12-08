@@ -1,4 +1,5 @@
 import type { EvalCase } from "./cases";
+import { failedPropChecks, inventedFigures } from "./expect";
 import type { SampleOutput } from "./harness";
 import type { SurfaceCheck } from "./render-check";
 
@@ -14,7 +15,11 @@ export interface CodeScores {
   validity: TierResult;
   /** Validity after the client or experimental repair has recovered the reply. */
   recoveredValidity: TierResult;
-  /** It uses the catalog correctly: no rejected operation, no invalid props, the expected components. */
+  /**
+   * It uses the catalog correctly: no rejected operation, no invalid props,
+   * the expected components and props, and (when the case asks) no figure
+   * that is not in the data.
+   */
   fidelity: TierResult;
   /** The code part of judgement: UI when the case wants UI, no prose-only surface. */
   judgement: TierResult;
@@ -82,12 +87,24 @@ export function scoreCode(
   }
   const used = new Set(checks.flatMap((check) => check.components));
   // With no UI at all, judgement already fails; fidelity grades the UI there is.
+  const instances = checks
+    .filter((check) => !check.deleted)
+    .flatMap((check) => check.renderedComponents ?? []);
   if (c.expect.ui && out.surfaces.length > 0) {
-    const instances = checks.flatMap((check) => check.renderedComponents ?? []);
     for (const entry of c.expect.components ?? []) {
       if (!meetsExpected(entry, used, instances))
         fidelity.push(`expected component not used: ${entry}`);
     }
+    fidelity.push(...failedPropChecks(c.expect.props ?? [], instances));
+  }
+  // Whatever the case wants, a figure the reply drew must come from the data.
+  if (c.expect.figuresFromData) {
+    fidelity.push(
+      ...inventedFigures(
+        (c.context ?? []).map((entry) => entry.value),
+        instances,
+      ),
+    );
   }
 
   const judgement: string[] = [];

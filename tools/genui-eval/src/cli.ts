@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { loadCases, selectCases } from "./cases";
+import { checkCasesFit, loadCases, loadCasesFile, selectCases } from "./cases";
+import type { EvalCase } from "./cases";
+import { catalogSource, isStandard, loadCatalog } from "./catalog";
 import type { EvalConfig, Preset, Transport } from "./config";
 import { resolvePlan, TRANSPORTS } from "./config";
 import { renderedPrompts } from "./harness";
@@ -12,7 +14,8 @@ import { buildReport, failures, formatReport } from "./report";
 import { TIERS, readRun } from "./results";
 import { defaultGenerativeUIPromptSpec } from "@copilotkit/shared";
 import type { Tier } from "./results";
-import { estimateRun, runEval } from "./run";
+import { isComposeModel } from "./compose";
+import { estimateRun, planTasks, runEval } from "./run";
 import { loadSpec } from "./spec";
 
 const TOOL_ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -20,6 +23,7 @@ const TOOL_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const USAGE = `genui-eval: measure and improve the A2UI output of the generative UI prompts
 
   run        [--preset full] [--models a,b] [--judge model] [--effort low|medium|high|xhigh|max]
+             [--agent url] [--catalog standard|bi|file.json] [--cases-file file.jsonl]
              [--codex-concurrency n] [--repair] [--cases all|tag:<t>] [--samples n]
              [--transports markdown,tool] [--split both|train|heldout]
              [--budget usd] [--spec file.json] [--estimate]
@@ -27,6 +31,7 @@ const USAGE = `genui-eval: measure and improve the A2UI output of the generative
   failures   <run|latest> [--model id] [--tier validity|fidelity|judgement|quality]
              [--case id] [--limit n]
   prompt     [--transport markdown|tool] [--spec file.json] [--export-spec]
+             [--catalog standard|bi|file.json]
   optimize   disabled for now: the prompt is improved by hand (see AGENTS.md)
   label      <run|latest> [--n 20]       write samples to grade by hand
   calibrate  <labels.jsonl>              agreement of the judge with the hand labels
@@ -35,13 +40,26 @@ Every command takes --json and --config <file> (default eval.config.ts).
 --models takes config ids or model strings: "codex:gpt-5.6-luna" runs through the
 local Codex CLI (signed in with ChatGPT, captured in results/codex/); --codex-concurrency
 sets how many codex calls run at once (default: codexConcurrency in the config, 1).
-OpenRouter models need OPENROUTER_API_KEY; codex models and --preset offline need none.`;
+OpenRouter models need OPENROUTER_API_KEY; codex models and --preset offline need none.
+
+--agent runs the cases against an agent endpoint instead of the built-in agent:
+"<url>" or "agui:<url>" for any AG-UI agent, "runtime:<url>" for the agent run
+route of a CopilotKit runtime (.../agent/<id>/run), "compose:<url>" for the
+compose tool of a Compose MCP server (key: COMPOSE_API_KEY). It replaces the preset's
+models; it needs no model key, but the judge does. --catalog offers another catalog
+instead of the standard one: "bi" for the business-intelligence catalog (biUI, rendered
+with its real components), or a catalog manifest (JSON, e.g. buildCatalogManifest(ui) or
+Compose's toComposeCatalog(ui)); --cases-file gives the cases for it (JSONL, the format
+of cases/train.jsonl without "catalog"; fixtures/catalogs/bi.cases.jsonl for "bi").`;
 
 const options = {
   json: { type: "boolean" },
   config: { type: "string" },
   preset: { type: "string" },
   models: { type: "string" },
+  agent: { type: "string" },
+  catalog: { type: "string" },
+  "cases-file": { type: "string" },
   judge: { type: "string" },
   effort: { type: "string" },
   "codex-concurrency": { type: "string" },
@@ -74,6 +92,9 @@ const COMMAND_FLAGS: Record<string, readonly Flag[]> = {
   run: [
     "preset",
     "models",
+    "agent",
+    "catalog",
+    "cases-file",
     "judge",
     "effort",
     "codex-concurrency",
@@ -88,7 +109,7 @@ const COMMAND_FLAGS: Record<string, readonly Flag[]> = {
   ],
   report: ["base"],
   failures: ["model", "tier", "case", "limit"],
-  prompt: ["transport", "spec", "export-spec"],
+  prompt: ["transport", "spec", "export-spec", "catalog"],
   // optimize is left out: it is disabled and refuses any call.
   label: ["n"],
   calibrate: [],
@@ -143,6 +164,34 @@ export const num = (value: string | undefined, name: string) => {
   return n;
 };
 
+/** The model string of an --agent value: a bare URL is an AG-UI agent. */
+export function agentModel(value: string) {
+  if (/^(agui|runtime|compose):/.test(value)) return value;
+  if (/^https?:\/\//.test(value)) return `agui:${value}`;
+  throw new Error(
+    `--agent must be an http(s) URL, "agui:<url>", "runtime:<url>" or "compose:<url>", got "${value}"`,
+  );
+}
+
+/**
+ * The cases of a run: those of --cases-file (all in one split, "train"),
+ * or the tool's own cases of the chosen splits.
+ */
+function runCases(
+  values: Values,
+  selector: Preset["cases"],
+  splits: Array<"train" | "heldout">,
+): Array<{ case: EvalCase; split: "train" | "heldout" }> {
+  if (values["cases-file"]) {
+    return selectCases(loadCasesFile(values["cases-file"]), selector).map(
+      (c) => ({ case: c, split: "train" as const }),
+    );
+  }
+  return splits.flatMap((split) =>
+    selectCases(loadCases(split), selector).map((c) => ({ case: c, split })),
+  );
+}
+
 function planOf(config: EvalConfig, values: Values) {
   const transports = list(values.transports) as Transport[] | undefined;
   for (const t of transports ?? []) {
@@ -155,14 +204,27 @@ function planOf(config: EvalConfig, values: Values) {
       `--effort must be one of ${efforts.join(", ")}, got "${effort}"`,
     );
   }
-  return resolvePlan(config, values.preset ?? "full", {
-    models: list(values.models),
+  if (values.agent && values.models) {
+    throw new Error(
+      "--agent replaces the models: pass --agent or --models, not both",
+    );
+  }
+  const plan = resolvePlan(config, values.preset ?? "full", {
+    models: values.agent ? [agentModel(values.agent)] : list(values.models),
     judge: values.judge,
     reasoningEffort: effort,
     cases: values.cases as Preset["cases"] | undefined,
     samples: num(values.samples, "samples"),
     transports,
   });
+  // The report and --model name the endpoint "agent" (or "compose"); the URL
+  // stays its model name.
+  if (values.agent)
+    plan.models = plan.models.map((m) => ({
+      ...m,
+      id: isComposeModel(m.model) ? "compose" : "agent",
+    }));
+  return plan;
 }
 
 function print(values: Values, json: unknown, text: string) {
@@ -180,16 +242,28 @@ async function commandRun(config: EvalConfig, values: Values) {
   const budgetUsd = num(values.budget, "budget") ?? config.budgetUsd;
   const splits: Array<"train" | "heldout"> =
     split === "both" ? ["train", "heldout"] : [split];
-  const caseCount = splits.reduce(
-    (n, s) => n + selectCases(loadCases(s), plan.cases).length,
-    0,
+  if (values["cases-file"] && values.split) {
+    throw new Error(
+      "--split picks the tool's own cases; a --cases-file has no splits",
+    );
+  }
+  const cases = runCases(values, plan.cases, splits);
+  if (cases.length === 0) throw new Error("no cases match");
+  const caseCount = cases.length;
+  const catalog = loadCatalog(catalogSource(values.catalog));
+  checkCasesFit(
+    cases.map((c) => c.case),
+    { id: catalog.id, standard: isStandard(catalog) },
   );
-  const estimate = estimateRun({ config, plan, spec, caseCount });
-  const samples =
-    caseCount * plan.models.length * plan.transports.length * plan.samples;
+  const estimate = estimateRun({ config, plan, spec, catalog, caseCount });
+  const { tasks, skipped } = planTasks(cases, plan);
+  const samples = tasks.length;
   process.stderr.write(
-    `${samples} samples (${caseCount} cases × ${plan.models.length} models × ${plan.transports.length} transports × ${plan.samples}), estimated $${estimate.toFixed(2)}, budget $${budgetUsd.toFixed(2)}\n`,
+    `${samples} samples (${caseCount} cases × ${plan.models.length} models × ${plan.transports.length} transports × ${plan.samples}${skipped.length ? `, ${skipped.length} skipped` : ""}), estimated $${estimate.toFixed(2)}, budget $${budgetUsd.toFixed(2)}\n`,
   );
+  for (const s of skipped) {
+    process.stderr.write(`  skip ${s.case} for ${s.model}: ${s.reason}\n`);
+  }
   if (values.estimate)
     return print(
       values,
@@ -199,10 +273,15 @@ async function commandRun(config: EvalConfig, values: Values) {
   const run = await runEval({
     config,
     plan,
-    split,
+    split: values["cases-file"] ? "train" : split,
     budgetUsd,
     spec,
     specFile: values.spec,
+    catalog,
+    cases,
+    ...(values["cases-file"]
+      ? { casesFile: resolve(values["cases-file"]) }
+      : {}),
     repair: values.repair,
     onProgress: values.json
       ? undefined
@@ -236,13 +315,20 @@ function commandReport(values: Values, positionals: string[]) {
   print(values, report, formatReport(report));
 }
 
+/** The request of each case of a run, by case id: from its cases file, or the training cases. */
+function caseMessages(run: { casesFile?: string }) {
+  const cases =
+    run.casesFile && existsSync(resolve(run.casesFile))
+      ? loadCasesFile(run.casesFile)
+      : loadCases("train");
+  return Object.fromEntries(cases.map((c) => [c.id, c.message]));
+}
+
 function commandFailures(values: Values, positionals: string[]) {
-  const { samples } = readRun(positionals[0] ?? "latest");
+  const { run, samples } = readRun(positionals[0] ?? "latest");
   if (values.tier && !TIERS.includes(values.tier as Tier))
     throw new Error(`Unknown tier "${values.tier}"`);
-  const messages = Object.fromEntries(
-    loadCases("train").map((c) => [c.id, c.message]),
-  );
+  const messages = caseMessages(run);
   const rows = failures(samples, {
     model: values.model,
     tier: values.tier as Tier | undefined,
@@ -275,7 +361,10 @@ function commandPrompt(values: Values) {
     );
     return;
   }
-  const prompts = renderedPrompts(spec);
+  const prompts = renderedPrompts(
+    spec,
+    loadCatalog(catalogSource(values.catalog)).ui,
+  );
   const transport = values.transport as Transport | undefined;
   if (transport && !TRANSPORTS.includes(transport))
     throw new Error(`Unknown transport "${transport}"`);
@@ -305,9 +394,7 @@ function commandLabel(values: Values, positionals: string[]) {
     );
   const step = Math.max(1, Math.floor(graded.length / n));
   const picked = graded.filter((_, i) => i % step === 0).slice(0, n);
-  const messages = Object.fromEntries(
-    loadCases("train").map((c) => [c.id, c.message]),
-  );
+  const messages = caseMessages(run);
   const rows: LabelRow[] = picked.map((s) => ({
     key: `${s.case}|${s.model}|${s.transport}|${s.sample}`,
     case: s.case,

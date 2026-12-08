@@ -70,7 +70,9 @@ export function makeFormatter(
       return new Intl.NumberFormat("en-US", {
         style: numberStyle(format),
         currency: format === "currency" ? (currency ?? "USD") : undefined,
-        maximumFractionDigits: format === "percent" ? 1 : 0,
+        // Compact keeps one decimal, so $1.5M never reads "$2M".
+        minimumFractionDigits: 0,
+        maximumFractionDigits: format === "percent" || isCompact ? 1 : 0,
         notation: isCompact ? "compact" : undefined,
       });
     } catch {

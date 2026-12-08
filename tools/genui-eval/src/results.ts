@@ -87,6 +87,14 @@ export interface RunRecord {
   repair?: boolean;
   /** Description overrides that name no component or prop. */
   unknownDescriptions?: string[];
+  /** The catalog id, when the run did not use the standard catalog. */
+  catalog?: string;
+  /** The catalog manifest file of a run with another catalog. */
+  catalogFile?: string;
+  /** The cases file, when the run did not use the tool's own cases. */
+  casesFile?: string;
+  /** Cases a model did not run, and why (a Compose server skips the cases that expect no UI). */
+  skipped?: Array<{ case: string; model: string; reason: string }>;
   preset: string;
   models: Array<Pick<ModelEntry, "id" | "model" | "provider" | "params">>;
   /** Absent in legacy runs, whose validity includes client recovery. */

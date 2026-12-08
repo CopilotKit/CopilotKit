@@ -1,5 +1,7 @@
 import { Worker } from "node:worker_threads";
 import type { GenerativeUISurfaceContent } from "@copilotkit/shared";
+import { STANDARD_SOURCE } from "./catalog";
+import type { CatalogSource } from "./catalog";
 
 /** What rendering one surface showed. */
 export interface SurfaceCheck {
@@ -52,9 +54,11 @@ export class RenderChecker {
   private next = 0;
   private pending = new Map<number, (result: RenderResult) => void>();
 
-  constructor() {
+  /** @param catalog - The catalog to render with. Defaults to the standard one. */
+  constructor(catalog: CatalogSource = STANDARD_SOURCE) {
     this.worker = new Worker(
       new URL("./render-worker-boot.mjs", import.meta.url),
+      { workerData: { catalog } },
     );
     this.ready = new Promise((resolve, reject) => {
       this.worker.once("error", reject);

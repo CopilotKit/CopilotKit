@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BaseEvent, Message, RunAgentInput } from "@ag-ui/client";
-import { AbstractAgent, EventType } from "@ag-ui/client";
+import { AbstractAgent, EventType, HttpAgent } from "@ag-ui/client";
 import { splitA2UIMarkdown, extractFenceOperations } from "@copilotkit/core";
 import { BuiltInAgent, GenerativeUIMiddleware } from "@copilotkit/runtime/v2";
 import {
@@ -42,7 +42,16 @@ import {
 } from "./engine";
 import type { GenerativeUI } from "./engine";
 import { MAX_OUTPUT_TOKENS, tokenBound } from "./cost";
-import { isFakeModel } from "./models";
+import { agentUrl, isAgentModel, isFakeModel } from "./models";
+import { loadCatalog } from "./catalog";
+import {
+  callCompose,
+  composeArgs,
+  composeHeaders,
+  composeReply,
+  isComposeModel,
+} from "./compose";
+import type { EvalCatalog } from "./catalog";
 
 /** What one model reply produced. */
 export interface SampleOutput {
@@ -74,7 +83,11 @@ export interface SampleOutput {
   systemPrompt: string;
 }
 
-/** The parts of the catalog that one run uses, with the description overrides. */
+/**
+ * The parts of the catalog that one run uses, with the description
+ * overrides. The overrides name standard components; on another catalog
+ * the ones it does not have are reported in `unknownDescriptions`.
+ */
 export function catalogFor(
   spec: GenerativeUIPromptSpec,
   ui: GenerativeUI = standardUI,
@@ -322,19 +335,22 @@ function buildInput(
   };
 }
 
+/** What a run sent back: the reply, the tool calls and the surfaces. */
+interface Collected {
+  text: string;
+  toolArgs: string[];
+  surfaces: Map<string, GenerativeUISurfaceContent>;
+  /** What the runtime told the model about each render_ui call. */
+  toolResults: Array<{
+    rejected: GenerativeUIRejectedOperation[];
+    reason?: string;
+  }>;
+  error?: string;
+}
+
 /** Collects the events of a run into the reply, the tool calls and the surfaces. */
 function collect(events: Observable<BaseEvent>) {
-  return new Promise<{
-    text: string;
-    toolArgs: string[];
-    surfaces: Map<string, GenerativeUISurfaceContent>;
-    /** What the runtime told the model about each render_ui call. */
-    toolResults: Array<{
-      rejected: GenerativeUIRejectedOperation[];
-      reason?: string;
-    }>;
-    error?: string;
-  }>((resolve) => {
+  return new Promise<Collected>((resolve) => {
     let text = "";
     const args = new Map<string, string>();
     const surfaces = new Map<string, GenerativeUISurfaceContent>();
@@ -416,22 +432,97 @@ function collect(events: Observable<BaseEvent>) {
 }
 
 /**
+ * The events of one run. A model runs in the built-in agent behind the
+ * runtime's GenerativeUIMiddleware, as a CopilotKit runtime runs it.
+ *
+ * An agent endpoint gets the same input over HTTP:
+ *
+ * - `agui:<url>`: any AG-UI agent. The middleware runs here, as the
+ *   runtime in front of the agent would run it.
+ * - `runtime:<url>`: the agent run route of a CopilotKit runtime, which
+ *   runs the middleware itself.
+ *
+ * An endpoint does not show its prompt or its token counts, so `record`
+ * stays empty for it.
+ */
+function runAgent(
+  input: Parameters<typeof runSample>[0],
+  runInput: RunAgentInput,
+  record: Parameters<typeof recordingModel>[1],
+): Observable<BaseEvent> {
+  const { entry } = input;
+  if (isAgentModel(entry.model)) {
+    const endpoint = new HttpAgent({
+      url: agentUrl(entry.model),
+      headers: entry.headers ?? {},
+    });
+    if (entry.model.startsWith("runtime:")) return endpoint.run(runInput);
+    return new GenerativeUIMiddleware().run(
+      runInput,
+      new SpecAgent(endpoint, input.spec),
+    );
+  }
+  if (!input.model) {
+    throw new Error(`runSample: "${entry.model}" needs a model`);
+  }
+  const agent = new BuiltInAgent({
+    model: recordingModel(input.model, record),
+    maxSteps: 1,
+    temperature: entry.params?.temperature,
+    maxOutputTokens: entry.params?.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+  });
+  return new GenerativeUIMiddleware().run(
+    runInput,
+    new SpecAgent(agent, input.spec),
+  );
+}
+
+/**
+ * One case through the `compose` tool of a Compose MCP server. Compose
+ * gives operations and no prose; they come back as one a2ui fence, for the
+ * client's markdown path.
+ */
+async function runCompose(
+  input: Parameters<typeof runSample>[0],
+  manifest: ReturnType<typeof catalogFor>["manifest"],
+): Promise<Collected> {
+  const { entry } = input;
+  const result = await callCompose(
+    agentUrl(entry.model),
+    composeArgs(input.case, manifest),
+    composeHeaders(entry.headers),
+  );
+  return {
+    text: "operations" in result ? composeReply(result.operations) : "",
+    toolArgs: [],
+    surfaces: new Map(),
+    toolResults: [],
+    ...("error" in result ? { error: result.error } : {}),
+  };
+}
+
+/**
  * Runs one case on one model and transport, through the code that ships:
  * the client's envelope and context entries, the runtime's
- * GenerativeUIMiddleware (tool transport), and the built-in agent. The
- * surfaces come out as the client receives them.
+ * GenerativeUIMiddleware (tool transport), and the built-in agent or an
+ * agent endpoint (see `runAgent`). The surfaces come out as the client
+ * receives them. A Compose server (`compose:<url>`) gets the case as its
+ * `compose` arguments instead (see `runCompose`).
  */
 export async function runSample(input: {
   case: EvalCase;
   transport: Transport;
-  entry: Pick<ModelEntry, "model" | "params">;
-  model: LanguageModel;
+  entry: Pick<ModelEntry, "model" | "params" | "headers">;
+  /** The model of the built-in agent. Not used by an agent endpoint. */
+  model?: LanguageModel;
   spec?: GenerativeUIPromptSpec;
   /** Repair broken fence lines with jsonrepair before the client parses them. */
   repair?: boolean;
+  /** The catalog the client offers. Defaults to the standard catalog. */
+  catalog?: EvalCatalog;
 }): Promise<SampleOutput> {
   const spec = input.spec ?? defaultGenerativeUIPromptSpec();
-  const catalog = catalogFor(spec);
+  const catalog = catalogFor(spec, (input.catalog ?? loadCatalog()).ui);
   // Only a fake needs to know the case, to pick its scripted reply.
   const marker = isFakeModel(input.entry.model)
     ? ` [case:${input.case.id}] [transport:${input.transport}]`
@@ -441,12 +532,6 @@ export async function runSample(input: {
     input: 0,
     output: 0,
   };
-  const agent = new BuiltInAgent({
-    model: recordingModel(input.model, record),
-    maxSteps: 1,
-    temperature: input.entry.params?.temperature,
-    maxOutputTokens: input.entry.params?.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
-  });
   const runInput = buildInput(
     input.case,
     input.transport,
@@ -454,11 +539,14 @@ export async function runSample(input: {
     catalog,
     marker,
   );
-  const events = new GenerativeUIMiddleware().run(
-    runInput,
-    new SpecAgent(agent, input.spec),
-  );
-  const collected = await collect(events);
+  if (isComposeModel(input.entry.model) && input.transport !== "markdown") {
+    throw new Error(
+      `runSample: "${input.entry.model}" is a Compose server: it has no transports, run it as markdown`,
+    );
+  }
+  const collected = isComposeModel(input.entry.model)
+    ? await runCompose(input, catalog.manifest)
+    : await collect(runAgent(input, runInput, record));
   const repairedLines: string[] = [];
   if (input.repair && input.transport === "markdown") {
     const result = repairFences(collected.text);
@@ -559,8 +647,9 @@ export async function runSample(input: {
  */
 export function renderedPrompts(
   spec: GenerativeUIPromptSpec = defaultGenerativeUIPromptSpec(),
+  ui: GenerativeUI = standardUI,
 ) {
-  const { manifest } = catalogFor(spec);
+  const { manifest } = catalogFor(spec, ui);
   const guideline = buildGenerativeUIMarkdownGuidelines(
     generativeUIGuideFeatures(manifest),
     spec,

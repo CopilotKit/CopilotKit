@@ -70,6 +70,9 @@ export interface Report {
     | "promptSizes"
     | "stopped"
     | "spec"
+    | "catalog"
+    | "casesFile"
+    | "skipped"
     | "judge"
     | "validityMode"
   >;
@@ -201,6 +204,9 @@ export function buildReport(
       promptSizes: run.promptSizes,
       ...(run.stopped ? { stopped: run.stopped } : {}),
       ...(run.spec ? { spec: run.spec } : {}),
+      ...(run.catalog ? { catalog: run.catalog } : {}),
+      ...(run.casesFile ? { casesFile: run.casesFile } : {}),
+      ...(run.skipped?.length ? { skipped: run.skipped } : {}),
       judge: run.judge,
       ...(run.validityMode ? { validityMode: run.validityMode } : {}),
     },
@@ -340,13 +346,27 @@ const pct = (r: Rate) =>
     ? "   –      "
     : `${(r.rate * 100).toFixed(0).padStart(3)}% ±${(((r.high - r.low) / 2) * 100).toFixed(0).padStart(2)}`;
 
+/** How many items have each key, in the order the keys first appear. */
+function countBy<T>(items: T[], key: (item: T) => string) {
+  const counts = new Map<string, number>();
+  for (const item of items)
+    counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  return counts;
+}
+
 /** The report as text for a terminal. */
 export function formatReport(report: Report): string {
   const lines: string[] = [];
   const r = report.run;
   lines.push(
-    `run ${r.id}  preset ${r.preset}  git ${r.gitSha.slice(0, 10)}${r.dirtyHash ? ` (+changes ${r.dirtyHash})` : ""}${r.spec ? `  spec ${r.spec}` : ""}${r.stopped ? `  STOPPED: ${r.stopped}` : ""}`,
+    `run ${r.id}  preset ${r.preset}  git ${r.gitSha.slice(0, 10)}${r.dirtyHash ? ` (+changes ${r.dirtyHash})` : ""}${r.spec ? `  spec ${r.spec}` : ""}${r.catalog ? `  catalog ${r.catalog}` : ""}${r.casesFile ? `  cases ${r.casesFile}` : ""}${r.stopped ? `  STOPPED: ${r.stopped}` : ""}`,
   );
+  for (const [reason, n] of countBy(
+    r.skipped ?? [],
+    (s) => `${s.model}: ${s.reason}`,
+  )) {
+    lines.push(`skipped ${n} case(s) for ${reason}`);
+  }
   lines.push(
     `prompt tokens  ${Object.entries(r.promptSizes)
       .map(([t, n]) => `${t} ${n}`)
