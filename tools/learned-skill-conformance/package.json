@@ -12,6 +12,6 @@
     "@mastra/core": "1.66.0"
   },
   "devDependencies": {
-    "fflate": "0.8.2"
+    "fflate": "^0.8.4"
   }
 }
