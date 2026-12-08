@@ -30,6 +30,11 @@ for a candidate that needs different model replies. The module must export
 the default model. The public fixture remains the default. Keep private model
 modules outside this repository.
 
+A candidate without a Learning run API exports `learningRun = false` and may
+omit `expectedCitationIds`. Its Learning check creates the Container, binds the
+Thread, waits for the harvest and reads empty output. It does not ask for a
+Learning run, and the model check does not compare an Insight snapshot.
+
 To exercise the failure path, use a new output directory and an incorrect expected reply:
 
 ```sh

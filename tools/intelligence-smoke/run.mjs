@@ -178,11 +178,13 @@ try {
   evidence.checks.thread = "passed";
   evidence.checks.learning = "passed";
   evidence.models = model.evidence();
-  assert.equal(
-    evidence.models.snapshotId,
-    evidence.proof.learning.snapshotId,
-    "Saved Insight cites a different snapshot from the model transcript",
-  );
+  // Without a Learning run there is no saved Insight, so no snapshot to match.
+  if (modelModule.learningRun)
+    assert.equal(
+      evidence.models.snapshotId,
+      evidence.proof.learning.snapshotId,
+      "Saved Insight cites a different snapshot from the model transcript",
+    );
   evidence.checks.models = "passed";
 } catch (error) {
   failure = error;

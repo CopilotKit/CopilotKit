@@ -26,10 +26,18 @@ export async function loadModelModule(path) {
       throw new Error(`Smoke model scenario needs ${name}.`);
     }
   }
-  for (const name of ["startModel", "expectedCitationIds"]) {
+  // A candidate without a Learning run API sets learningRun to false. Its
+  // Learning check then stops after the thread binding and harvest.
+  const learningRun = model.learningRun ?? true;
+  if (typeof learningRun !== "boolean") {
+    throw new Error("Smoke model module learningRun must be a boolean.");
+  }
+  for (const name of learningRun
+    ? ["startModel", "expectedCitationIds"]
+    : ["startModel"]) {
     if (typeof model[name] !== "function") {
       throw new Error(`Smoke model module needs ${name}.`);
     }
   }
-  return { ...model, path };
+  return { ...model, learningRun, path };
 }

@@ -8,7 +8,7 @@ import { loadModelModule } from "./model-module.mjs";
 /** Exercise the built SDK in a separate process so its long-lived sockets are scoped. */
 async function exercise() {
   const input = JSON.parse(await readFile(process.argv[2], "utf8"));
-  const { scenario, expectedCitationIds } = await loadModelModule(
+  const { scenario, expectedCitationIds, learningRun } = await loadModelModule(
     input.modelModulePath,
   );
   const require = createRequire(join(input.consumer, "package.json"));
@@ -100,6 +100,7 @@ async function exercise() {
     messageIds: thread.messageIds,
     containerId: "local-proof-smoke",
     expectedCitationIds,
+    startRun: learningRun,
   });
   await writeFile(
     input.result,

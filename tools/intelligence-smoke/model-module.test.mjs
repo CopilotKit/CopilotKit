@@ -44,3 +44,40 @@ test("a relative path and an incomplete module fail before the cluster starts", 
     await rm(directory, { recursive: true, force: true });
   }
 });
+test("a module without a Learning run needs no citation rule", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "smoke-model-module-"));
+  try {
+    const path = join(directory, "model.mjs");
+    await writeFile(
+      path,
+      'export const scenario = { threadId: "thread", runId: "run", userMessageId: "user", prompt: "Prompt", reply: "Local reply" };\n' +
+        "export const startModel = () => ({});\n" +
+        "export const learningRun = false;\n",
+    );
+    const model = await loadModelModule(path);
+    assert.equal(model.learningRun, false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the default model and a module that omits learningRun ask for a Learning run", async () => {
+  assert.equal((await loadModelModule()).learningRun, true);
+});
+
+test("a module with a Learning run still needs its citation rule, and learningRun must be a boolean", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "smoke-model-module-"));
+  try {
+    const scenario =
+      'export const scenario = { threadId: "thread", runId: "run", userMessageId: "user", prompt: "Prompt", reply: "Local reply" };\n' +
+      "export const startModel = () => ({});\n";
+    const path = join(directory, "model.mjs");
+    await writeFile(path, scenario);
+    await assert.rejects(loadModelModule(path), /expectedCitationIds/);
+    const invalid = join(directory, "invalid.mjs");
+    await writeFile(invalid, scenario + 'export const learningRun = "no";\n');
+    await assert.rejects(loadModelModule(invalid), /learningRun/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

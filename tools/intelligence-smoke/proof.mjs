@@ -132,7 +132,11 @@ export async function verifyThread({
   }
 }
 
-/** Submit Learning through its public API, then independently read durable output twice. */
+/**
+ * Submit Learning through its public API, then independently read durable output twice.
+ * With startRun false, stop after the thread binding, its harvest and an empty
+ * output read, for a candidate that has no Learning run API.
+ */
 export async function verifyLearning({
   request,
   projectId,
@@ -141,13 +145,15 @@ export async function verifyLearning({
   messageIds,
   containerId,
   expectedCitationIds = defaultExpectedCitationIds,
+  startRun = true,
   timeoutMs = 900_000,
   now,
   sleep,
 }) {
   requireProof(
     /^[1-9]\d*$/.test(String(projectId)) &&
-      [threadId, containerId, sourceRunId].every(nonempty),
+      [threadId, containerId, sourceRunId].every(nonempty) &&
+      typeof startRun === "boolean",
     "Invalid Learning proof scope.",
   );
   requireProof(
@@ -230,6 +236,14 @@ export async function verifyLearning({
     (await readInsights()).length === 0,
     "Proof requires a new Learning Container.",
   );
+  if (!startRun)
+    return {
+      threadId,
+      containerId,
+      sourceRunId,
+      harvestedRuns: binding.progress.harvestedRuns,
+      run: "not_requested",
+    };
   const accepted = await request("POST", `${container}/runs`, {});
   let run = accepted?.run;
   const acceptedId = run?.id;

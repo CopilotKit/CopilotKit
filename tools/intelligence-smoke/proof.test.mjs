@@ -226,6 +226,47 @@ test("Learning binds real thread and reads stable persisted output twice", async
     { selection: { mode: "explicit", threadIds: [threadId] } },
   );
 });
+test("Learning without a run proves binding and harvest and never asks for a run", async () => {
+  const { input, calls } = learning();
+  const result = await proof.verifyLearning({
+    ...input,
+    startRun: false,
+    expectedCitationIds: undefined,
+  });
+  assert.deepEqual(result, {
+    threadId,
+    containerId,
+    sourceRunId,
+    harvestedRuns: 1,
+    run: "not_requested",
+  });
+  assert.equal(
+    calls.some((c) => c.path.endsWith("/runs")),
+    false,
+  );
+  assert.equal(calls.filter((c) => c.path.endsWith("/insights")).length, 1);
+});
+for (const [name, change, error] of [
+  [
+    "harvest timeout",
+    { progress: { harvestedRuns: 0, pendingRuns: 1 } },
+    /timed out/,
+  ],
+  ["skipped harvest", { progress: { skippedRuns: 1 } }, /harvest/],
+  ["existing output", { existing: [{}] }, /new Learning Container/],
+])
+  test(`Learning without a run rejects ${name}`, async () => {
+    await assert.rejects(
+      proof.verifyLearning({ ...learning(change).input, startRun: false }),
+      error,
+    );
+  });
+test("Learning rejects a non-boolean run choice", async () => {
+  await assert.rejects(
+    proof.verifyLearning({ ...learning().input, startRun: "no" }),
+    /Invalid Learning proof scope/,
+  );
+});
 test("Learning uses the selected model's citation rule", async () => {
   const { input } = learning();
   let checked = false;
