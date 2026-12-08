@@ -281,6 +281,24 @@ export interface ɵAgentResolveInput {
 }
 
 /**
+ * Whether the runtime handshake is over, so the agent list is final. True
+ * when `/info` answered, and when no runtime url is set (there is no runtime
+ * to wait for). False while the first connection has not started, while it is
+ * connecting, and after it failed.
+ *
+ * @example
+ * if (ɵisRuntimeReady(core)) render(Object.keys(core.agents));
+ *
+ * @internal Framework adapters use this function. Applications must not depend on it.
+ */
+export function ɵisRuntimeReady(core: CopilotKitCore): boolean {
+  return (
+    core.runtimeUrl === undefined ||
+    core.ɵruntimeInfo.status === CopilotKitCoreRuntimeConnectionStatus.Connected
+  );
+}
+
+/**
  * Resolve the agent a hook binds to, for one `CopilotKitCore`.
  *
  * - A registered agent wins and `isReady` is `true`.
@@ -347,10 +365,7 @@ export class ɵAgentResolver {
     }
 
     const isRuntimeConfigured = this.#core.runtimeUrl !== undefined;
-    const status = this.#core.ɵruntimeInfo.status;
-    const isWaitingForRuntime =
-      isRuntimeConfigured &&
-      status !== CopilotKitCoreRuntimeConnectionStatus.Connected;
+    const isWaitingForRuntime = !ɵisRuntimeReady(this.#core);
     // Disconnected / Connecting: `/info` has not landed. Error: the failure was
     // already emitted through `onError`; throwing here would crash the UI tree.
     if (isWaitingForRuntime) {

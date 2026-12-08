@@ -249,6 +249,7 @@ export {
   ɵisOpenGenerativeUIActive,
   ɵisOwnFeedbackThumb,
   ɵisRetryableMemoryStatus,
+  ɵisRuntimeReady,
   ɵisScrolledToBottom,
   ɵisTurnWorkOpen,
   ɵisTurnWorking,

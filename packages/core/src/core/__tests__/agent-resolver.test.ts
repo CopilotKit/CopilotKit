@@ -3,11 +3,12 @@ import type { BaseEvent, Message, RunAgentInput } from "@ag-ui/client";
 import { Observable } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
 import { ProxiedCopilotRuntimeAgent } from "../../agent";
-import { CopilotKitCore } from "../core";
+import { CopilotKitCore, CopilotKitCoreRuntimeConnectionStatus } from "../core";
 import {
   ɵAgentResolver,
   ɵagentUpdateHandlers,
   ɵgetAgentResolver,
+  ɵisRuntimeReady,
   ɵresolveAgentId,
   ɵresolveAgentThreadId,
   ɵsnapshotAgentState,
@@ -384,5 +385,26 @@ describe("ɵsubscribeToAgentUpdates", () => {
     await Promise.resolve();
 
     expect(onUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("ɵisRuntimeReady", () => {
+  it("is ready when no runtime url is set: there is nothing to wait for", () => {
+    expect(ɵisRuntimeReady(createLocalCore())).toBe(true);
+  });
+
+  it.each([
+    [CopilotKitCoreRuntimeConnectionStatus.Disconnected, false],
+    [CopilotKitCoreRuntimeConnectionStatus.Connecting, false],
+    [CopilotKitCoreRuntimeConnectionStatus.Error, false],
+    [CopilotKitCoreRuntimeConnectionStatus.Connected, true],
+  ])("with a runtime url and status %s, ready is %s", (status, ready) => {
+    const core = createWaitingCore();
+    vi.spyOn(core, "ɵruntimeInfo", "get").mockReturnValue({
+      ...core.ɵruntimeInfo,
+      status,
+    });
+
+    expect(ɵisRuntimeReady(core)).toBe(ready);
   });
 });

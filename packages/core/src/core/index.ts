@@ -13,6 +13,7 @@ export * from "./webmcp";
 export {
   ɵAgentResolver,
   ɵgetAgentResolver,
+  ɵisRuntimeReady,
   ɵvalidateAgentBinding,
   ɵresolveAgentId,
   ɵresolveAgentThreadId,
