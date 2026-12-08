@@ -59,6 +59,7 @@ overrides:
   '@tanstack/router-plugin>zod': ^4.6.7
   '@ag-ui/client>zod': 3.25.76
   '@ag-ui/core>zod': 3.25.76
+  '@a2ui/web_core@0.8.0>zod': 3.25.76
   cookie: '>=0.7.0'
   diff@>=4.0.0 <4.0.4: '>=4.0.4'
   diff@>=5.0.0 <5.2.2: '>=5.2.2'
@@ -17140,7 +17141,7 @@ packages:
     resolution: {integrity: sha512-ESHe2nVa454xILK3YHLF0NCbtk6CMib3VdxAcGuyis1P6amD5WtTxkPXrQc6s6NtGzqz/Nf9aNA22wJJA8rK7g==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
-      vite: '>=6.4.2'
+      vite: 7.3.8
       vue: ^3.5.46
 
   '@vitest/coverage-v8@3.2.4':
@@ -29805,8 +29806,8 @@ snapshots:
 
   '@a2ui/web_core@0.8.0':
     dependencies:
-      zod: 4.6.7
-      zod-to-json-schema: 3.25.2(zod@4.6.7)
+      zod: 3.25.76
+      zod-to-json-schema: 3.25.2(zod@3.25.76)
 
   '@adobe/css-tools@4.4.4': {}
 
