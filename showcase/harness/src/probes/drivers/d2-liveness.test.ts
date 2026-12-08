@@ -507,6 +507,39 @@ describe("livenessDriver", () => {
     expect((agent.signal as SmokeDriverSignal).status).toBe(400);
   });
 
+  it.each([
+    ["protected runtime", 401, "application/json", "green"],
+    ["HTML catch-all", 200, "text/html", "red"],
+  ] as const)(
+    "checks REST /info after a base POST 404 (%s)",
+    async (_label, infoStatus, contentType, expected) => {
+      const fetchImpl = vi.fn<typeof fetch>(async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        if (path === "/api/copilotkit/info" && init?.method === "GET") {
+          return new Response("{}", {
+            status: infoStatus,
+            headers: { "content-type": contentType },
+          });
+        }
+        return responseFor(String(url), { agentStatus: 404 });
+      });
+      vi.stubGlobal("fetch", fetchImpl);
+      const { writer, writes } = mkWriter();
+      await livenessDriver.run(mkCtx(writer), {
+        key: "smoke:mastra",
+        url: "https://x.example/smoke",
+      });
+      const row = writes.find((entry) => entry.key === "agent:mastra");
+      expect(row?.state).toBe(expected);
+      if (expected === "green") {
+        expect(row?.signal).toMatchObject({
+          url: "https://x.example/api/copilotkit/info",
+          status: infoStatus,
+        });
+      }
+    },
+  );
+
   it("/agent 404 → agent red with 'route not mounted' errorDesc", async () => {
     vi.stubGlobal(
       "fetch",
