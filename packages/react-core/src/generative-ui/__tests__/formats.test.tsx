@@ -23,7 +23,7 @@ import {
 import { createGenerativeUI } from "../catalog";
 import type { GenerativeUIComponentProps } from "../catalog";
 import { useGenerativeUIFunction } from "../hooks";
-import { jsonRender } from "../index";
+import { jsonRender, openuiLang, standardUI } from "../index";
 import type { GenerativeUIMarkdownConfig } from "../runtime-context";
 
 /** The description of the context entry with the json-render guide. */
@@ -338,5 +338,40 @@ describe("the watch extension", () => {
 
     await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
     expect(handler.mock.calls[0]![0]).toEqual({ country: "FR" });
+  });
+});
+
+describe("markdown transport with the OpenUI Lang format", () => {
+  // The example program of the Formats docs page, with the standard catalog.
+  const program = [
+    "root = Card([title, email, buttons])",
+    '$email = ""',
+    'title = Title("Join the beta")',
+    'email = TextField("Email", $email)',
+    'buttons = Row([Button("Clear", @Reset($email)), Button("Join", @ToAssistant("Join the beta", {email: $email}))])',
+  ].join("\n");
+
+  it("renders the docs example, and @Reset clears the bound input", async () => {
+    const { agent } = setup({ ui: standardUI, format: openuiLang() });
+
+    await reply(
+      agent,
+      "show",
+      `Sign up here:\n\`\`\`openui\n${program}\n\`\`\``,
+    );
+
+    await waitFor(() => expect(chatSurfaces()).toHaveLength(1));
+    const surface = chatSurfaces()[0]!;
+    expect(within(surface).getByText("Join the beta")).toBeTruthy();
+    const email = within(surface).getByRole("textbox", { name: "Email" });
+    fireEvent.change(email, { target: { value: "ada@example.com" } });
+    await waitFor(() =>
+      expect((email as HTMLInputElement).value).toBe("ada@example.com"),
+    );
+
+    fireEvent.click(within(surface).getByRole("button", { name: "Clear" }));
+
+    await waitFor(() => expect((email as HTMLInputElement).value).toBe(""));
+    expect(screen.queryByText(/@Reset/)).toBeNull();
   });
 });

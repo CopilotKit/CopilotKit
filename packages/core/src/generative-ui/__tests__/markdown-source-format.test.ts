@@ -5,6 +5,7 @@ import {
   a2ui,
   createGenerativeUI,
   jsonRender,
+  openuiLang,
 } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUIFormat } from "@copilotkit/shared/generative-ui";
 import { buildMarkdownSurfaces, MarkdownBuildCache } from "../markdown-source";
@@ -172,6 +173,64 @@ describe("buildMarkdownSurfaces with a json-render format", () => {
     expect(buildWith(jsonRender()).surfaces.map((s) => s.surfaceId)).toEqual([
       "m1-0",
     ]);
+  });
+});
+
+/** The OpenUI Lang statements that give `buyOperations`, one on each line. */
+const buyStatements = 'root = Column([buy])\nbuy = Button("Buy")\n';
+
+describe("buildMarkdownSurfaces with the OpenUI Lang format", () => {
+  it("builds a surface from a closed openui fence between prose", () => {
+    const content = `Here you go:\n\n${fence("openui", buyStatements)}\nAnything else?`;
+    const result = build(content, { format: openuiLang() });
+
+    expect(result.surfaces).toEqual([
+      {
+        surfaceId: "m1-0",
+        target: "chat",
+        catalogId: "app",
+        operations: buyOperations,
+        status: "ready",
+        rejected: [],
+      },
+    ]);
+  });
+
+  it("reads only the complete lines of a streaming fence", () => {
+    const body = 'root = Column([buy])\nbuy = Button("Bu';
+    const result = build(`Intro\n${fence("openui", body, false)}`, {
+      format: openuiLang(),
+      running: true,
+    });
+
+    expect(result.surfaces).toHaveLength(1);
+    expect(result.surfaces[0]?.operations).toEqual(buyOperations.slice(0, 2));
+    expect(result.surfaces[0]?.status).toBe("streaming");
+    expect(result.surfaces[0]?.rejected).toEqual([]);
+  });
+
+  it("puts a statement it cannot translate in the rejected list", () => {
+    const body = `${buyStatements}x = Query("t", {}, {})\n`;
+    const result = build(fence("openui", body), { format: openuiLang() });
+
+    expect(result.surfaces[0]?.operations).toEqual(buyOperations);
+    expect(result.surfaces[0]?.rejected).toEqual([
+      {
+        index: 3,
+        reason:
+          'statement "x": Query and Mutation are not supported; write the data as a literal statement, like items = [...]',
+      },
+    ]);
+  });
+
+  it.each([
+    ["json-render", lines(buyPatches)],
+    ["a2ui", lines(buyOperations)],
+  ])("ignores %s fences", (language, body) => {
+    const result = build(fence(language, body), { format: openuiLang() });
+
+    expect(result.surfaces).toEqual([]);
+    expect(result.fences.size).toBe(0);
   });
 });
 

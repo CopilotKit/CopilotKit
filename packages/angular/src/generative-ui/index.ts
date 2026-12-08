@@ -57,9 +57,11 @@ export {
   A2UI_FORMAT_ID,
   GenerativeUIError,
   JSON_RENDER_FORMAT_ID,
+  OPENUI_LANG_FORMAT_ID,
   a2ui,
   exportA2UICatalog,
   jsonRender,
+  openuiLang,
 } from "@copilotkit/shared/generative-ui";
 export type {
   ExportA2UICatalogOptions,

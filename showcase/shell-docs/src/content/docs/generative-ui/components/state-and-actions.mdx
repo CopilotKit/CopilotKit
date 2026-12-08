@@ -541,6 +541,31 @@ The result of such an event says whether the click was sent, not whether the age
 
 The run that the click starts also carries the structured A2UI 1.0 action message, in `forwardedProps.copilotkit.ui.metadata.extensions.copilotkit_action`: `{ "version": "1.0", "action": { "name": "choose", "surfaceId": "plans", "sourceComponentId": "team-button", "timestamp": "2026-10-20T10:00:00.000Z", "userMessage": "Show me the Team plan", "context": { "plan": "team" } } }`. An agent that wants the structured event reads it from there instead of parsing the message; `envelopeToManifest` from `@copilotkit/shared` gives it back as `action`.
 
+## Set a value on a click
+
+A "Compact view" button must switch the layout. A "Clear" button must empty a field. Neither click needs your code or the agent. Bind the event to the built-in `setData` function:
+
+```json
+{
+  "id": "compact-button",
+  "component": "Button",
+  "label": "Compact view",
+  "onClick": {
+    "functionCall": { "@call": "setData", "args": { "path": "/view", "value": "compact" } }
+  }
+}
+```
+
+When the user clicks, `setData` writes `"compact"` at `/view` in the data model of the surface. Every prop that is bound to `/view` updates.
+
+How `setData` works:
+
+- It runs only as the `functionCall` of an event, like `openUrl`.
+- A relative path in a template item writes under that item. In the item at `/todos/2`, `"path": "done"` writes `/todos/2/done`.
+- It runs in the browser (on React Native, in the app). It sends nothing to the agent.
+- It works with every format. In OpenUI Lang, `@Set` and `@Reset` use it.
+- If your catalog declares a function named `setData`, your function runs in its place.
+
 ## Compute values in the browser
 
 A prop can be a function value as well as a literal or a binding, at any depth: `{ "@call": "formatCurrency", "args": { "value": { "@path": "/total" }, "currency": "EUR" } }`. It recomputes when the data it reads changes, with no round trip to the agent. The functions of the A2UI 1.0 basic catalog are built in:

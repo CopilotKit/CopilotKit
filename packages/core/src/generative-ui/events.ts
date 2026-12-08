@@ -3,7 +3,7 @@ import type {
   GenerativeUIUserEvent,
 } from "@copilotkit/shared";
 import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
-import { resolveDynamicValue } from "./resolve";
+import { resolveDynamicValue, resolvePath } from "./resolve";
 import type { ResolveContext } from "./resolve";
 import type { GenerativeUIInvokeResult } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUIInvocationOrigin } from "./dispatcher";
@@ -106,28 +106,74 @@ async function runEvent(
     const result = validateSchema(parameters, args ?? {});
     const parsed = result instanceof Promise ? await result : result;
     if (!parsed.success) {
-      const error = new GenerativeUIError(
-        "invalid_event_args",
-        `${name}: ${formatIssues(parsed.issues, "args")}`,
+      return failEvent(
+        runtime,
+        origin,
+        new GenerativeUIError(
+          "invalid_event_args",
+          `${name}: ${formatIssues(parsed.issues, "args")}`,
+        ),
       );
-      reportErrorSafely(runtime, { kind: "event", ...origin, error });
-      return { ok: false, error };
     }
     return await send(parsed.data ?? {}, origin);
   } catch (cause) {
-    const error = new GenerativeUIError(
-      "event_forward_failed",
-      `${name}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    return failEvent(
+      runtime,
+      origin,
+      new GenerativeUIError(
+        "event_forward_failed",
+        `${name}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      ),
     );
-    reportErrorSafely(runtime, { kind: "event", ...origin, error });
-    return { ok: false, error };
   }
+}
+
+/** Reports a failed event run and gives its result. Never throws. */
+function failEvent(
+  runtime: GenerativeUIEngine,
+  origin: GenerativeUIInvocationOrigin,
+  error: GenerativeUIError,
+) {
+  reportErrorSafely(runtime, { kind: "event", ...origin, error });
+  return { ok: false, error } as const;
+}
+
+/** The basic function that writes a value into the surface data model. */
+const SET_DATA = "setData";
+
+/**
+ * Runs the basic function `setData` of an event: writes `args.value` at
+ * `args.path` in the data model of the surface. A relative path resolves
+ * against the template item, as a data binding does. It runs here and not
+ * in the dispatcher, because a basic function has no access to the surface.
+ */
+function runSetData(
+  runtime: GenerativeUIEngine,
+  surface: ManagedSurface,
+  basePath: string | undefined,
+  args: Record<string, unknown>,
+  origin: GenerativeUIInvocationOrigin,
+) {
+  const { path, value } = args;
+  if (typeof path !== "string") {
+    return failEvent(
+      runtime,
+      origin,
+      new GenerativeUIError(
+        "invalid_arguments",
+        `Invalid arguments for "${SET_DATA}": path must be a string`,
+      ),
+    );
+  }
+  surface.model.dataModel.set(resolvePath(path, basePath), value);
+  return { ok: true, result: undefined } as const;
 }
 
 /**
  * Runs one call of an event that the model bound: validates the component's
  * args, merges them with the args from the binding (binding literals win),
- * then calls a declared function or forwards an agent event. Never throws.
+ * then calls a function or forwards an agent event. The basic `setData`
+ * runs here, on the surface. Never throws.
  */
 export function invokeBoundEvent(
   params: EventCall & {
@@ -141,14 +187,21 @@ export function invokeBoundEvent(
     // ponytail: the args are spread into the call. Args that are not an object are lost, as before.
     const componentArgs = args as Record<string, unknown>;
     if ("functionCall" in binding) {
-      return runtime.dispatcher.invoke(
-        binding.functionCall["@call"],
-        {
-          ...componentArgs,
-          ...resolveValues(surface, basePath, binding.functionCall.args),
-        },
-        origin,
-      );
+      const functionName = binding.functionCall["@call"];
+      const callArgs = {
+        ...componentArgs,
+        ...resolveValues(surface, basePath, binding.functionCall.args),
+      };
+      // A declared function wins over the basic one of the same name, as in
+      // the dispatcher.
+      const isBasicSetData =
+        functionName === SET_DATA && !runtime.ui.functions.has(SET_DATA);
+      if (isBasicSetData) {
+        return Promise.resolve(
+          runSetData(runtime, surface, basePath, callArgs, origin),
+        );
+      }
+      return runtime.dispatcher.invoke(functionName, callArgs, origin);
     }
     const { event } = binding;
     const forwarded: GenerativeUIUserEvent = {

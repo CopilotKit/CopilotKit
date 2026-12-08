@@ -18,6 +18,8 @@ export {
   A2UI_FORMAT_ID,
   jsonRender,
   JSON_RENDER_FORMAT_ID,
+  openuiLang,
+  OPENUI_LANG_FORMAT_ID,
 } from "./formats";
 export type {
   JsonRenderElement,

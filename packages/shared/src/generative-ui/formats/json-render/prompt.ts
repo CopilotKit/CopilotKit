@@ -23,25 +23,52 @@ const MAX_USER_VALUES_LENGTH = 500;
 /** The type that `compactType` writes for a list of child ids. */
 const CHILD_LIST_TYPE = "componentId[] | { componentId: string; path: string }";
 
-/** How the model sends a surface, for each transport. */
-const SEND_RULES: Record<GenerativeUIFormatTransport, string> = {
-  tool: `### How to send UI
+/**
+ * The tool part of a guide: how to call `render_ui`. Shared by the formats.
+ *
+ * @param payload - The last key of the args with its value, for example
+ *   `"patches":[<patch>, ...]`.
+ * @param rules - The rules of the format, one line each.
+ */
+export function toolSendRules(payload: string, rules: readonly string[]) {
+  return `### How to send UI
 Call \`${GENERATIVE_UI_RENDER_TOOL}\` with:
-{"target":"<target id>","surfaceId":"<surface id>","patches":[<patch>, ...]}
+{"target":"<target id>","surfaceId":"<surface id>",${payload}}
 - target: a target id from the list below.
 - surfaceId: a new id makes a new surface. The id of an existing surface changes that surface.
-- patches: the JSON patches (RFC 6902) that build the spec. They apply in order.
-- To change a surface, use its surfaceId and its target. Send only the patches that change it.
-- Replace whole elements with "add" or "replace" at /elements/<id>. A path inside an element, such as /elements/<id>/props/title, works only for an element that you add in the same call.
-- When you replace the root element of an existing surface, send "/root" again in the same call.
-- For a different view, make a new surface with a new surfaceId. Never use a surfaceId again after the surface is deleted.`,
-  markdown: `### How to send UI
-Write the UI in a \`\`\`${FENCE_LANGUAGE} code fence, between normal markdown prose.
+${rules.map((rule) => `- ${rule}`).join("\n")}`;
+}
+
+/**
+ * The markdown part of a guide: how to write a code fence. Shared by the
+ * formats.
+ *
+ * @param language - The language of the fence.
+ * @param bodyRule - What to write in the fence.
+ */
+export function markdownSendRules(language: string, bodyRule: string) {
+  return `### How to send UI
+Write the UI in a \`\`\`${language} code fence, between normal markdown prose.
 - One fence is one surface. It shows in the chat, at the place of the fence.
-- To show it in a target, put target=<id> after the language: \`\`\`${FENCE_LANGUAGE} target=sidebar
-- In the fence, write one patch per line (JSONL) and nothing else. Keep each patch whole on its line.
+- To show it in a target, put target=<id> after the language: \`\`\`${language} target=sidebar
+- ${bodyRule}
 - Write explanations as prose outside the fences. Never wrap the whole reply in a fence.
-- A fence cannot change after you write it. To change the UI, write a new fence with the whole surface.`,
+- A fence cannot change after you write it. To change the UI, write a new fence with the whole surface.`;
+}
+
+/** How the model sends a surface, for each transport. */
+const SEND_RULES: Record<GenerativeUIFormatTransport, string> = {
+  tool: toolSendRules('"patches":[<patch>, ...]', [
+    "patches: the JSON patches (RFC 6902) that build the spec. They apply in order.",
+    "To change a surface, use its surfaceId and its target. Send only the patches that change it.",
+    'Replace whole elements with "add" or "replace" at /elements/<id>. A path inside an element, such as /elements/<id>/props/title, works only for an element that you add in the same call.',
+    'When you replace the root element of an existing surface, send "/root" again in the same call.',
+    "For a different view, make a new surface with a new surfaceId. Never use a surfaceId again after the surface is deleted.",
+  ]),
+  markdown: markdownSendRules(
+    FENCE_LANGUAGE,
+    "In the fence, write one patch per line (JSONL) and nothing else. Keep each patch whole on its line.",
+  ),
 };
 
 const SPEC_RULES = `### The spec
@@ -114,12 +141,20 @@ const ELEMENT_RULES: GenerativeUIPromptItem[] = [
  * json-render expressions that translate to them.
  */
 function inJsonRenderTerms(text: string) {
-  return text
+  const rewritten = text
     .replace(/(\bBind\b[^.]*?)"@path"/g, '$1"$bindState"')
     .replace(/"@path"/g, '"$state"')
-    .replace(/"@call"/g, '"$computed"')
-    .replace(/\bA2UI /g, "")
-    .replace(/\s*\n\s*/g, " ");
+    .replace(/"@call"/g, '"$computed"');
+  return catalogText(rewritten);
+}
+
+/**
+ * Catalog text for any format: without the word "A2UI", on one line.
+ *
+ * @param text - A description from the catalog.
+ */
+export function catalogText(text: string) {
+  return text.replace(/\bA2UI /g, "").replace(/\s*\n\s*/g, " ");
 }
 
 /** A compact prop type, with element ids in place of component ids. */
@@ -185,8 +220,16 @@ function componentLines(
   return lines;
 }
 
-/** The targets, one line each. */
-function targetLines(manifest: GenerativeUIManifest) {
+/**
+ * The targets, one line each. Shared by the formats.
+ *
+ * @param manifest - The manifest of the run.
+ * @param terms - Rewrites a target description into the terms of the format.
+ */
+export function targetLines(
+  manifest: GenerativeUIManifest,
+  terms: (text: string) => string,
+) {
   return manifest.targets.map((target) => {
     const place =
       target.kind === "chat" ? "in the chat transcript" : "an area of the app";
@@ -194,7 +237,7 @@ function targetLines(manifest: GenerativeUIManifest) {
       ? `; only ${target.components.join(", ") || "no components"}`
       : "";
     const description = target.description
-      ? `: ${inJsonRenderTerms(target.description)}`
+      ? `: ${terms(target.description)}`
       : "";
     return `- "${target.id}" (${place}${limit})${description}`;
   });
@@ -218,8 +261,13 @@ function functionLines(manifest: GenerativeUIManifest) {
   });
 }
 
-/** The surfaces of the thread, with what the user entered and what was dropped. */
-function surfaceLines(manifest: GenerativeUIManifest) {
+/**
+ * The surfaces of the thread, with what the user entered and what was
+ * dropped. Shared by the formats.
+ *
+ * @param manifest - The manifest of the run.
+ */
+export function surfaceLines(manifest: GenerativeUIManifest) {
   return Object.entries(manifest.surfaces).flatMap(([id, surface]) => {
     const state =
       surface.status === "deleted"
@@ -238,6 +286,19 @@ function surfaceLines(manifest: GenerativeUIManifest) {
     }
     return lines;
   });
+}
+
+/**
+ * True when a surface of the thread has user values or rejected items, so
+ * the guide must explain them.
+ *
+ * @param manifest - The manifest of the run.
+ */
+export function hasSurfaceNotes(manifest: GenerativeUIManifest) {
+  return Object.values(manifest.surfaces).some(
+    (surface) =>
+      surface.dataModel !== undefined || (surface.rejected?.length ?? 0) > 0,
+  );
 }
 
 /**
@@ -282,11 +343,7 @@ export function buildJsonRenderPrompt(
     ([name, component]) => componentLines(name, component),
   );
   const surfaces = surfaceLines(manifest);
-  const hasSurfaceNotes = Object.values(manifest.surfaces).some(
-    (surface) =>
-      surface.dataModel !== undefined || (surface.rejected?.length ?? 0) > 0,
-  );
-  const surfaceNotes = hasSurfaceNotes
+  const surfaceNotes = hasSurfaceNotes(manifest)
     ? "User values are what the user entered, by state path. Read them. Your writes to those paths are ignored. Rejected patches were dropped: send them again, fixed.\n"
     : "";
 
@@ -300,7 +357,7 @@ ${GENERATIVE_UI_WHEN_TO_SHOW}`,
     `### Values\nA prop takes a literal value or an expression:\n${valueRules.map((rule) => `- ${rule}`).join("\n")}`,
     CONDITION_RULES,
     `### Element keys\nPut these keys on the element, next to "type" and "props":\n${elementRules.map((rule) => `- ${rule}`).join("\n")}`,
-    `### Targets\n${targetLines(manifest).join("\n") || "- none"}`,
+    `### Targets\n${targetLines(manifest, inJsonRenderTerms).join("\n") || "- none"}`,
     `### Components\nA prop with ? is optional.\n${componentList.join("\n") || "- none"}`,
     ...(features.functions
       ? [`### Functions\n${functionLines(manifest).join("\n")}`]

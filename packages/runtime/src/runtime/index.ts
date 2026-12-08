@@ -11,6 +11,8 @@ export {
   A2UI_V09_FORMAT_ID,
   jsonRender,
   JSON_RENDER_FORMAT_ID,
+  openuiLang,
+  OPENUI_LANG_FORMAT_ID,
 } from "./generative-ui";
 export type {
   A2UIV09Format,

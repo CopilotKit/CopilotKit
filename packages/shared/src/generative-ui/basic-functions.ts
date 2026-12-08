@@ -178,11 +178,13 @@ export const A2UI_BASIC_FUNCTIONS: Readonly<
 });
 
 /**
- * The value functions that CopilotKit adds to the basic catalog, because
- * A2UI 1.0 has no arithmetic: `calc` evaluates an expression over named
- * args, and `series` builds a computed list. A catalog may declare its own
- * functions in A2UI, so these are regular catalog functions to the model;
- * a renderer without them rejects the call instead of misrendering.
+ * The functions that CopilotKit adds to the basic catalog. A2UI 1.0 has no
+ * arithmetic, so `calc` evaluates an expression over named args, and
+ * `series` builds a computed list. `setData` writes a value into the data
+ * model of the surface; it runs only from a user gesture, like `openUrl`.
+ * A catalog may declare its own functions in A2UI, so these are regular
+ * catalog functions to the model; a renderer without them rejects the call
+ * instead of misrendering.
  */
 export const COPILOTKIT_FUNCTIONS: Readonly<
   Record<string, A2UIBasicFunctionInfo>
@@ -205,6 +207,14 @@ export const COPILOTKIT_FUNCTIONS: Readonly<
     parameters:
       "{ count: number; item: unknown; variable?: string; start?: number; [name: string]: unknown }",
     returnType: "array",
+    extension: true,
+  },
+  setData: {
+    description:
+      'Sets the value at a path of the surface data model when the user clicks. The path is a JSON pointer. Only from an event. Example: {"functionCall":{"@call":"setData","args":{"path":"/view","value":"compact"}}}',
+    parameters: "{ path: string; value: unknown }",
+    returnType: "void",
+    requiresUserActivation: true,
     extension: true,
   },
 });

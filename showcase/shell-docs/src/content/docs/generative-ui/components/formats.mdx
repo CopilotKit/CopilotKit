@@ -1,12 +1,12 @@
 ---
 title: "Formats"
 icon: "lucide/Braces"
-description: "Choose the language that the model writes its UI in: A2UI 1.0, json-render, or A2UI v0.9. The same catalog renders every format."
+description: "Choose the language that the model writes its UI in: A2UI 1.0, json-render, OpenUI Lang, or A2UI v0.9. The same catalog renders every format."
 ---
 
 ## What is this?
 
-Your team already knows json-render. Or your model writes json-render specs better than A2UI operations. You want the model to write that language, and you still want your own catalog to render the result.
+Your team already knows json-render or OpenUI Lang. Or your model writes one of them better than A2UI operations. Or you want shorter UI replies, so the UI shows sooner. You want the model to write that language, and you still want your own catalog to render the result.
 
 A **format** is the language that the model writes its UI in. You pick the format, and CopilotKit translates it. Your catalog, your components, your targets, and your functions stay the same for every format.
 
@@ -21,10 +21,13 @@ A **format** is the language that the model writes its UI in. You pick the forma
 | -------------- | --------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `a2ui()`       | [A2UI 1.0](https://a2ui.org) operations       | tool, markdown                     | You start a new app. This is the default.                                                                               |
 | `jsonRender()` | json-render specs, as JSON patches (RFC 6902) | tool, markdown                     | Your team or your model knows json-render.                                                                              |
+| `openuiLang()` | [OpenUI Lang](https://www.openui.com/docs/openui-lang) programs, one statement per line | tool, markdown | You want short UI replies, or your team or your model knows OpenUI Lang. |
 | `a2uiV09()`    | A2UI v0.9                                     | tool, set on the runtime only      | You have an agent that writes A2UI v0.9. See [Keep a v0.9 agent](/generative-ui/components/from-a2ui#keep-a-v09-agent). |
 | Your own       | Your own language                             | the ones that your format supports | No built-in format fits. See [Write a custom format](/generative-ui/components/custom-format).                          |
 
-`jsonRender()` is part of CopilotKit. You do not install a json-render package.
+An OpenUI Lang statement has no JSON keys and no quotes around names. So a program is shorter than the same UI in a JSON format, and its stream ends sooner.
+
+`jsonRender()` and `openuiLang()` are part of CopilotKit. You do not install a json-render package or an OpenUI package.
 
 The [transport](/generative-ui/components/transports) decides where you set the format:
 
@@ -60,6 +63,8 @@ export const POST = handler;
 
 The agent gets the `render_ui` tool and the guide of the format. The provider in your app does not change.
 
+For OpenUI Lang, import `openuiLang` from `@copilotkit/runtime` and set `generativeUI: { format: openuiLang() }`.
+
 To give each agent its own format, pass a record of agent id to format:
 
 {/* kiira: ignore, imports the reader's own agents, which kiira cannot see */}
@@ -79,10 +84,11 @@ An agent that is not in the record uses `a2ui()`.
 On the client, `format` is for the markdown transport only. With the tool transport, a `format` on the provider is a type error, because the runtime picks the format.
 
 <Callout type="info" title="Other runtimes">
-  The json-render tool transport needs the TypeScript runtime. The Python, Go,
-  Ruby and .NET runtimes support A2UI 1.0 and A2UI v0.9 on the tool transport.
-  To use json-render with those runtimes, use the markdown transport. The
-  browser translates the fences, so it works with any runtime.
+  The json-render and OpenUI Lang tool transport needs the TypeScript runtime.
+  The Python, Go, Ruby and .NET runtimes support A2UI 1.0 and A2UI v0.9 on the
+  tool transport. To use json-render or OpenUI Lang with those runtimes, use the
+  markdown transport. The browser translates the fences, so it works with any
+  runtime.
 </Callout>
 
 ## Markdown transport: set the format on the client
@@ -148,7 +154,11 @@ Add `format` next to `transport: "markdown"`:
 
 The provider sends the json-render guide as context. The model then writes its UI in `json-render` code blocks. See [Markdown mode](/generative-ui/components/markdown-mode) for how the blocks stream and render.
 
+For OpenUI Lang, import `openuiLang` from the same entry point and pass `format: openuiLang()`. The model then writes its UI in `openui` code blocks.
+
 ## What the model writes
+
+### json-render
 
 With `jsonRender()`, the model builds a spec of elements with JSON patches. In markdown, each line of a `json-render` block is one patch:
 
@@ -181,6 +191,42 @@ With the tool transport, the model puts the same patches in the `patches` array 
 
 The surface renders each element as soon as its patch arrives.
 
+### OpenUI Lang
+
+With `openuiLang()`, the model writes a program. In markdown, the program goes in an `openui` block. This one uses the standard catalog:
+
+````markdown
+Enter your email to join the beta:
+
+```openui
+root = Card([title, email, buttons])
+$email = ""
+title = Title("Join the beta")
+email = TextField("Email", $email)
+buttons = Row([Button("Clear", @Reset($email)), Button("Join", @ToAssistant("Join the beta", {email: $email}))])
+```
+````
+
+How to read it:
+
+- Each line is one statement: `name = Expression`. The model writes `root` first. `root` is the component that the surface shows.
+- A name is the id of the component. A parent lists its children by name. A child can be defined on a later line.
+- The args go in the order of the catalog: `Button` takes `label`, then `onClick`. To skip an optional arg, the model gives the args after it by name, last: `Card([title], footer=buttons)`.
+- `$email = ""` declares a variable with its default. `TextField("Email", $email)` writes what the user types to `$email`.
+- The surface renders each statement as soon as its line is complete.
+
+With the tool transport, the model puts the same lines in the `program` string of `render_ui`, separated by `\n`. To change the surface later, it sends only the statements that change:
+
+```json
+{
+  "target": "chat",
+  "surfaceId": "beta",
+  "program": "title = Title(\"The beta is full. Join the waitlist\")"
+}
+```
+
+The surface keeps its other statements and replaces `title`. `root = null` deletes the surface.
+
 ## Move your json-render specs
 
 Most of json-render works as you know it. The component names come from your CopilotKit catalog, not from a json-render catalog.
@@ -196,6 +242,43 @@ Most of json-render works as you know it. The component names come from your Cop
 | `visible`, `watch`                              | Supported. See the next section.                                                                                                                    |
 
 A patch can use the ops `add`, `replace` and `remove`. The runtime (or, in markdown, the browser) rejects other ops and tells the model why.
+
+## Move your OpenUI Lang prompts
+
+CopilotKit reads a subset of OpenUI Lang. The component names come from your CopilotKit catalog, not from an OpenUI library. Each component takes its args in its `parameterOrder`. See [Positional parameter order](/generative-ui/components/catalogs#positional-parameter-order). After those, an arg can also go by name.
+
+Statements and values:
+
+| OpenUI Lang | In CopilotKit |
+| --- | --- |
+| `root = Card(...)`, `title = Title("Hi")` | Supported. The name is the id of the component. Write the same name again to replace the component. |
+| An inline call, such as `Row([Button("Ok")])` | Supported. CopilotKit gives the inline component an id. |
+| `$name = "default"`, `$name` in an arg | Supported. An input writes what the user enters to the variable. |
+| `plan = {price: 29}`, `plan` or `plan.price` in an arg | Supported. The statement declares data, and the arg reads it. |
+| Strings, numbers, `true`, `false`, `null`, `[lists]`, `{key: value}` | Supported. Object keys can have quotes or not. |
+| Named args, such as `TextField("Name", $name, placeholder="Your name")` | Supported after the other args. The name must be a prop, slot or event of the component. |
+
+Actions, in an event arg:
+
+| OpenUI Lang | In CopilotKit |
+| --- | --- |
+| `@ToAssistant("message", {key: value})` | Sends the message and the values to the agent as a user message. |
+| `@OpenUrl("https://...")` | Opens the URL in a new tab. |
+| `@Set($name, value)`, `@Reset($name)` | Set the variable, or set it back to its default, in the browser with [`setData`](/generative-ui/components/state-and-actions#set-a-value-on-a-click). The agent is not told. For `@Reset`, write `$name = <value>` on an earlier line. |
+| `@addToCart("p-1", 2)` | Runs the catalog function `addToCart` in the browser. The args follow the order of its parameters. You can also give them by name, `@addToCart(productId="p-1", quantity=2)`, or pass one object. |
+| `@Name({key: value})` with any other name | Sends the event `Name` and the values to the agent as a user message. |
+
+`Action([...])` works with one action in it.
+
+CopilotKit drops a statement that uses one of these, and tells the model why:
+
+- `Query` and `Mutation`. Write the data as a statement: `items = [...]`.
+- `@Run` and the built-in functions, such as `@Filter`, `@Sort`, `@Count`, `@Sum` and `@Each`.
+- Ternaries (`a ? b : c`) and `+`.
+- More than one action in one event.
+- A component that is not in your catalog.
+- A named arg that the component does not have, such as `Card(variant="outline")` when `Card` has no `variant` prop.
+- A named arg in a built-in action, such as `@Set($name, value="")`.
 
 ## Hide and react: `visible` and `watch`
 
@@ -235,7 +318,8 @@ Other A2UI renderers ignore `metadata`, so these keys do not break them.
 ## Limits
 
 - **React Native**: the client always uses the tool transport. Set the format on the runtime.
-- **json-render on the tool transport**: only the TypeScript runtime supports it. The markdown transport works with every runtime.
+- **json-render and OpenUI Lang on the tool transport**: only the TypeScript runtime supports them. The markdown transport works with every runtime.
+- **OpenUI Lang in markdown**: each `openui` block makes a new surface. To change a surface with only the changed statements, use the tool transport.
 - **`$computed`**: only function values. A function that you declare in the catalog runs from an action (`on`), not from `$computed`.
 
-Your model now writes json-render, and your own catalog renders it.
+Your model now writes json-render or OpenUI Lang, and your own catalog renders it.

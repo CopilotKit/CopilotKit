@@ -11,7 +11,7 @@ import type { Observable } from "rxjs";
 import { describe, expect, it } from "vitest";
 import { GENERATIVE_UI_CONTEXT_DESCRIPTION } from "@copilotkit/shared";
 import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
-import { jsonRender } from "@copilotkit/shared/generative-ui";
+import { jsonRender, openuiLang } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUIFormat } from "@copilotkit/shared/generative-ui";
 import { GenerativeUIMiddleware } from "../generative-ui";
 
@@ -91,17 +91,8 @@ const MOVE_REJECTION = {
     'patch "/elements/other": op "move" is not supported; use "add", "replace" or "remove"',
 };
 
-/** The script of one render_ui call, with its args sent in 9-character deltas. */
-function renderCall(args: unknown): BaseEvent[] {
-  const text = JSON.stringify(args);
-  const deltas: BaseEvent[] = [];
-  for (let i = 0; i < text.length; i += 9) {
-    deltas.push({
-      type: EventType.TOOL_CALL_ARGS,
-      toolCallId: "call-1",
-      delta: text.slice(i, i + 9),
-    });
-  }
+/** The script of one render_ui call whose args text is sent as `deltas`. */
+function renderCallFromDeltas(deltas: string[]): BaseEvent[] {
   return [
     {
       type: EventType.TOOL_CALL_START,
@@ -109,9 +100,27 @@ function renderCall(args: unknown): BaseEvent[] {
       toolCallName: "render_ui",
       parentMessageId: "msg-1",
     },
-    ...deltas,
+    ...deltas.map((delta) => ({
+      type: EventType.TOOL_CALL_ARGS,
+      toolCallId: "call-1",
+      delta,
+    })),
     { type: EventType.TOOL_CALL_END, toolCallId: "call-1" },
   ];
+}
+
+/** Cuts `text` into pieces at each position of `cuts`, in order. */
+function splitAt(text: string, cuts: number[]) {
+  const starts = [0, ...cuts];
+  return starts.map((start, i) => text.slice(start, cuts[i]));
+}
+
+/** The script of one render_ui call, with its args sent in 9-character deltas. */
+function renderCall(args: unknown) {
+  const text = JSON.stringify(args);
+  const cuts: number[] = [];
+  for (let i = 9; i < text.length; i += 9) cuts.push(i);
+  return renderCallFromDeltas(splitAt(text, cuts));
 }
 
 async function run(format: GenerativeUIFormat, script: BaseEvent[]) {
@@ -143,6 +152,15 @@ const activity = (events: BaseEvent[]) =>
       e.type === EventType.ACTIVITY_SNAPSHOT ||
       e.type === EventType.ACTIVITY_DELTA,
   );
+
+/** The activity events of a run, as `{ snapshot }` or `{ delta }`. */
+function surfaceEvents(output: BaseEvent[]) {
+  return activity(output).map((e) =>
+    e.type === EventType.ACTIVITY_SNAPSHOT
+      ? { snapshot: e.content }
+      : { delta: e.patch },
+  );
+}
 
 function toolResultOf(output: BaseEvent[]) {
   const result = output.find(
@@ -176,12 +194,7 @@ describe("GenerativeUIMiddleware with the json-render format", () => {
   it("streams the translated A2UI operations to the surface", async () => {
     const { output } = await run(jsonRender(), renderCall(renderArgs));
 
-    const events = activity(output).map((e) =>
-      e.type === EventType.ACTIVITY_SNAPSHOT
-        ? { snapshot: e.content }
-        : { delta: e.patch },
-    );
-    expect(events).toEqual([
+    expect(surfaceEvents(output)).toEqual([
       {
         snapshot: {
           surfaceId: "s1",
@@ -246,6 +259,112 @@ describe("GenerativeUIMiddleware with the json-render format", () => {
       applied: 3,
       calls: 0,
       rejected: [MOVE_REJECTION],
+    });
+  });
+});
+
+/** An OpenUI Lang program: a card with a text, and a Query that is not supported. */
+const openuiProgram = [
+  'root = Card("Hi", [note])',
+  'note = Text("Hello")',
+  'x = Query("t", {}, {})',
+].join("\n");
+
+const QUERY_REJECTION = {
+  index: 3,
+  reason:
+    'statement "x": Query and Mutation are not supported; write the data as a literal statement, like items = [...]',
+};
+
+/**
+ * The OpenUI Lang render_ui call. The args are cut inside the program
+ * string, and between the backslash and the "n" of an escaped newline.
+ */
+function openuiRenderCall() {
+  const text = JSON.stringify({
+    target: "chat",
+    surfaceId: "s1",
+    program: openuiProgram,
+  });
+  // The JSON text writes each newline of the program as the escape `\n`.
+  const newline = text.indexOf("\\n");
+  return renderCallFromDeltas(
+    splitAt(text, [text.indexOf("Card") + 2, newline + 1, newline + 6]),
+  );
+}
+
+/** The `updateComponents` delta of one node on the surface `s1`. */
+function componentsDelta(component: Record<string, unknown>) {
+  return {
+    delta: [
+      {
+        op: "add",
+        path: "/operations/-",
+        value: {
+          version: "1.0",
+          updateComponents: { surfaceId: "s1", components: [component] },
+        },
+      },
+    ],
+  };
+}
+
+describe("GenerativeUIMiddleware with the OpenUI Lang format", () => {
+  it("gives the agent the OpenUI Lang tool and guide", async () => {
+    const { input } = await run(openuiLang(), []);
+
+    const tool = input.tools.find((t) => t.name === "render_ui");
+    expect(tool?.parameters.required).toEqual([
+      "target",
+      "surfaceId",
+      "program",
+    ]);
+    expect(tool?.parameters.properties.program.type).toBe("string");
+    const guide = input.context.find(
+      (c) => c.description === GENERATIVE_UI_CONTEXT_DESCRIPTION,
+    );
+    expect(guide?.value).toContain("OpenUI Lang");
+    expect(guide?.value).not.toContain("json-render");
+  });
+
+  it("streams each complete statement as A2UI operations to the surface", async () => {
+    const { output } = await run(openuiLang(), openuiRenderCall());
+
+    expect(surfaceEvents(output)).toEqual([
+      {
+        snapshot: {
+          surfaceId: "s1",
+          target: "chat",
+          catalogId: "shop",
+          operations: [
+            {
+              version: "1.0",
+              createSurface: { surfaceId: "s1", catalogId: "shop" },
+            },
+          ],
+          status: "streaming",
+          rejected: [],
+        },
+      },
+      componentsDelta({
+        id: "root",
+        component: "Card",
+        title: "Hi",
+        children: ["note"],
+      }),
+      componentsDelta({ id: "note", component: "Text", text: "Hello" }),
+      { delta: [{ op: "replace", path: "/status", value: "ready" }] },
+    ]);
+  });
+
+  it("reports a statement it cannot translate in the tool result", async () => {
+    const { output } = await run(openuiLang(), openuiRenderCall());
+
+    expect(toolResultOf(output)).toEqual({
+      status: "rendered",
+      applied: 3,
+      calls: 0,
+      rejected: [QUERY_REJECTION],
     });
   });
 });
