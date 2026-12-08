@@ -1,0 +1,54 @@
+<Steps>
+  <Step>
+    ### Build the prompt from the config entry
+
+    `useAgentContext` sends the config as a context entry, and
+    `@ag-ui/adk-js` stores the run's context in ADK session state under
+    `AG_UI_CONTEXT_KEY`. An instruction provider runs before every model
+    call: it finds the entry by its `description`, parses the JSON `value`,
+    and turns it into the system prompt for that turn.
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+    import { AG_UI_CONTEXT_KEY } from "@ag-ui/adk-js";
+    import { Agent, type ReadonlyContext } from "@google/adk";
+
+    type ContextEntry = { description: string; value: string };
+    type AgentConfig = { tone: string; expertise: string; responseLength: string };
+
+    function readConfig(context: ReadonlyContext): AgentConfig | undefined {
+      const entries = context.state.get<ContextEntry[]>(AG_UI_CONTEXT_KEY) ?? [];
+      // The latest entry wins when the UI registered more than one.
+      const entry = entries
+        .filter((e) => e.description === "Agent response preferences")
+        .pop();
+      if (!entry) return undefined;
+      try {
+        return JSON.parse(entry.value) as AgentConfig;
+      } catch {
+        return undefined;
+      }
+    }
+
+    function instruction(context: ReadonlyContext) {
+      const config = readConfig(context);
+      if (!config) return "You are a helpful assistant.";
+      return `You are a helpful assistant.
+    Tone: ${config.tone}.
+    Assume the user's expertise is ${config.expertise}.
+    Keep every answer ${config.responseLength}.`;
+    }
+
+    const agent = new Agent({
+      name: "assistant",
+      model: "gemini-3.8-flash",
+      instruction,
+    });
+    ```
+
+    Register `agent` with `ADKJSAgent`, as in the
+    [quickstart](/google-adk-js/quickstart). A plain string `instruction`
+    never sees the config: the adapter stores it and does not add it to the
+    prompt.
+
+  </Step>
+</Steps>
