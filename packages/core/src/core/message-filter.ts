@@ -74,6 +74,10 @@ function resultCallIdOf(message: Message): string | undefined {
  * filter kept. Providers reject an assistant turn with a parallel tool call
  * left unanswered, so a half-answered set is as invalid as a missing one.
  *
+ * What counts as a call is the message the filter kept, not the stored original
+ * it was copied from. A filter that strips a call from its copy keeps its
+ * result out too: the repair must not resurrect output the filter removed.
+ *
  * A call with no result anywhere in `full` is left alone. That is an open call
  * (a pending frontend tool, an unanswered interrupt), not a broken pair. A
  * result whose call is nowhere in `full` is left alone too: it was already
@@ -168,14 +172,14 @@ export function ɵrepairToolCallPairs(
     if (expandedMessages.has(original)) return;
     expandedMessages.add(original);
     const resultsByCallId = issuerIdToResultsByCallId.get(original);
-    for (const callId of toolCallIdsOf(original)) {
+    for (const callId of toolCallIdsOf(message)) {
       for (const result of resultsByCallId?.get(callId) ?? []) emit(result);
     }
   };
 
   for (const message of kept) {
     const original = resolveOriginal(message);
-    const resultCallId = resultCallIdOf(original);
+    const resultCallId = resultCallIdOf(message);
     if (resultCallId === undefined) {
       emitWithResults(message);
       continue;
@@ -183,8 +187,10 @@ export function ɵrepairToolCallPairs(
 
     const issuer = resultIdToIssuer.get(original);
     if (issuer) {
-      // Emits the issuer first, then this result along with its siblings.
-      emitWithResults(issuer);
+      // Emits the issuer first, then this result along with its siblings. The
+      // kept copy decides which calls survive: a call the filter stripped has
+      // no results to restore.
+      emitWithResults(keptByOriginal.get(issuer) ?? issuer);
       continue;
     }
     emit(message);
