@@ -137,7 +137,12 @@ const demoContent = JSON.parse(
 const setupConcepts = JSON.parse(
   readFileSync(join(out, "setup-content.json"), "utf8"),
 ).concepts;
-const DOCS_ONLY_FRAMEWORKS = ["a2a", "agent-spec", "deepagents"];
+const DOCS_ONLY_FRAMEWORKS = [
+  "a2a",
+  "agent-spec",
+  "deepagents",
+  "google-adk-js",
+];
 const variantFrameworks = [
   ...registry.integrations.filter(
     (i) => i.docs_mode !== "hidden" && i.slug !== "built-in-agent",

@@ -63,8 +63,13 @@ const getDocsFolder = (slug: string) => DOCS_FOLDER_OVERRIDES[slug] ?? slug;
 // they never appear in `registry.integrations`) but DO have docs under
 // `/<slug>/...`. The probe iterates `registry.integrations` for normal
 // frameworks; without this fallback list it would silently skip
-// every URL under these three slugs, including their framework root.
-const DOCS_ONLY_FRAMEWORKS = ["a2a", "agent-spec", "deepagents"] as const;
+// every URL under these slugs, including their framework root.
+const DOCS_ONLY_FRAMEWORKS = [
+  "a2a",
+  "agent-spec",
+  "deepagents",
+  "google-adk-js",
+] as const;
 
 interface Integration {
   slug: string;

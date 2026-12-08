@@ -1,0 +1,321 @@
+---
+title: Quickstart
+description: Turn your ADK JS agents into an agent-native application in 10 minutes.
+icon: "lucide/Play"
+hideTOC: true
+---
+
+import OpenInspectorStep from "@/snippets/shared/inspector/open-inspector-step.mdx";
+
+
+## Start with your coding agent
+
+Use this prompt to connect your ADK JS agent to CopilotKit and verify a working conversation. Your coding agent will follow this guide in your project, or you can work through the manual steps below.
+
+<PageAgentPrompt />
+
+## Prerequisites
+
+Before you begin, you'll need the following:
+
+- A Google Gemini API key
+- Node.js 20.19 or later (`@ag-ui/adk-js` requires it)
+- Your favorite package manager
+
+## Getting started
+
+ADK JS is the TypeScript edition of Google's Agent Development Kit
+([`@google/adk`](https://www.npmjs.com/package/@google/adk)). The
+`@ag-ui/adk-js` adapter runs your ADK agent inside the CopilotKit runtime, so
+your Next.js app is the only server you start. Using ADK in Python? See the
+[ADK quickstart](/adk/quickstart).
+
+<Steps>
+    <Step>
+        ### Set up CopilotKit Intelligence
+
+        <SignupLink surface="docs_adk_js_quickstart_step1">Sign in to cloud-hosted Intelligence</SignupLink>. Cloud-hosted setup uses a server-side project API key and does not issue `COPILOTKIT_LICENSE_TOKEN`. You will connect the app after you create it below.
+    </Step>
+    <Step>
+        ### Create your frontend
+
+        CopilotKit works with any React-based frontend. We'll use Next.js for this example.
+
+        ```bash
+        npx create-next-app@latest my-copilot-app
+        cd my-copilot-app
+        ```
+    </Step>
+    <Step>
+        ### Install CopilotKit and ADK
+
+        ```npm
+        npm install @copilotkit/react-core @copilotkit/runtime @ag-ui/adk-js @google/adk
+        ```
+
+        <Callout type="info" title="What is AG-UI?">
+          AG-UI is an open protocol for frontend-agent communication. The `@ag-ui/adk-js` package turns an ADK JS agent into an AG-UI agent that CopilotKit can run.
+        </Callout>
+    </Step>
+    <Step>
+        ### Keep ADK out of the Next.js bundle
+
+        `@google/adk` depends on Node-only packages with native add-ons, which
+        Next.js can't bundle. Add it to `serverExternalPackages` in
+        `next.config.ts` so Next.js loads it from `node_modules`, and keep the
+        options already there:
+
+        ```ts title="next.config.ts"
+        import type { NextConfig } from "next";
+
+        const nextConfig: NextConfig = {
+          // ...your existing options
+          // [!code highlight:2]
+          // ADK uses Node-only packages that Next.js can't bundle.
+          serverExternalPackages: ["@google/adk"],
+        };
+
+        export default nextConfig;
+        ```
+    </Step>
+    <Step>
+        ### Configure your environment
+
+        Add your Google API key to `.env.local`:
+
+        ```plaintext title=".env.local"
+        GOOGLE_API_KEY=your_google_api_key
+        ```
+
+        <Callout type="info" title="What about other models?">
+          This example uses Gemini 3.8 Flash, but you can modify it to use any language model supported by ADK.
+        </Callout>
+    </Step>
+    <Step>
+        ### Setup Copilot Runtime
+
+        Create an API route that defines your ADK agent and registers it with CopilotKit:
+
+        ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+        import {
+          CopilotKitIntelligence,
+          CopilotRuntime,
+          createCopilotRuntimeHandler,
+        } from "@copilotkit/runtime/v2";
+        import { ADKJSAgent } from "@ag-ui/adk-js";
+        import { Agent, InMemorySessionService } from "@google/adk";
+
+        const agent = new Agent({
+          name: "assistant",
+          model: "gemini-3.8-flash",
+          instruction: "Be helpful and fun!",
+        });
+
+        const runtime = new CopilotRuntime({
+          agents: {
+            my_agent: new ADKJSAgent({
+              appName: "demo_app",
+              agent,
+              sessionService: new InMemorySessionService(),
+              // ADK keeps sessions per user. Resolve the id from your own auth.
+              userId: "demo_user",
+            }),
+          },
+          // [!code highlight:9]
+          intelligence: new CopilotKitIntelligence({
+            apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+          }),
+          // Demo only: the browser sends no x-user-id header, so all visitors share
+          // one "anonymous" history. Before you deploy, return the verified session user.
+          identifyUser: (request) => ({
+            id: request.headers.get("x-user-id") ?? "anonymous",
+            name: request.headers.get("x-user-name") ?? "Anonymous",
+          }),
+        });
+
+        const handler = createCopilotRuntimeHandler({
+          runtime,
+          basePath: "/api/copilotkit",
+        });
+
+        export const GET = handler;
+        export const POST = handler;
+        export const PATCH = handler;
+        export const DELETE = handler;
+        ```
+
+        ADK stores each conversation as a session under the CopilotKit thread
+        id. `InMemorySessionService` forgets them when the server restarts;
+        use a durable ADK session service, such as `DatabaseSessionService`,
+        to keep them.
+
+        <Callout type="warn" title="A local, single-user sample">
+          `identifyUser` trusts the `x-user-id` header, and the app in this
+          guide never sends one, so every visitor shares the `anonymous`
+          thread history. Before you deploy, resolve the user from a verified
+          session or token, and reject requests without one on every runtime
+          route. See
+          [Connect your runtime](/intelligence/quickstart#connect-your-runtime)
+          and [Thread authorization](/auth#thread-authorization).
+        </Callout>
+
+        From this frontend app directory, connect the runtime to an Intelligence project:
+
+        ```bash title="Terminal"
+        npx copilotkit@latest project select
+        ```
+
+        The command writes the server-side project API key to `.env`. The runtime reads it here:
+
+        ```plaintext title=".env"
+        CPK_INTELLIGENCE_API_KEY=cpk-...
+        ```
+
+        <Callout type="info" title="Running without the Intelligence Platform?">
+          Drop the `intelligence` and `identifyUser` options and the runtime falls back
+          to SSE mode with an in-memory runner. Chat and the Inspector still work, but
+          Rich Threads stay locked and the key is never read. See
+          [Connect your runtime to Intelligence](/intelligence/quickstart) for the
+          full constructor and how to confirm the key is in use.
+        </Callout>
+    </Step>
+    <Step>
+        ### Configure CopilotKit Provider
+
+        Wrap your application with the CopilotKit provider:
+
+        ```tsx title="app/providers.tsx"
+        "use client";
+
+        import { CopilotKit } from "@copilotkit/react-core/v2";
+
+        export function Providers({ children }: { children: React.ReactNode }) {
+          return (
+            <CopilotKit runtimeUrl="/api/copilotkit" agent="my_agent" useSingleEndpoint={false}>
+              {children}
+            </CopilotKit>
+          );
+        }
+        ```
+
+        Render `Providers` in `app/layout.tsx`:
+
+        ```tsx title="app/layout.tsx"
+        import { Providers } from "./providers"; // [!code highlight]
+        import "@copilotkit/react-core/v2/styles.css";
+        import './globals.css';
+
+        // ...
+
+        export default function RootLayout({ children }: {children: React.ReactNode}) {
+          return (
+            <html lang="en">
+              <body>
+                {/* [!code highlight:3] */}
+                <Providers>
+                  {children}
+                </Providers>
+              </body>
+            </html>
+          );
+        }
+        ```
+
+        Not using Next.js? See [React SPA](/react-spa), [Vue](/vue), [Angular](/angular), or [React Native](/react-native).
+    </Step>
+    <Step>
+      ### Add the chat interface
+
+      Add the CopilotSidebar component to your page:
+
+      ```tsx title="app/page.tsx"
+      "use client"; // [!code highlight]
+
+      import { CopilotSidebar } from "@copilotkit/react-core/v2"; // [!code highlight:1]
+
+      export default function Page() {
+        return (
+          <main>
+            <h1>Your App</h1>
+            {/* [!code highlight:1] */}
+            <CopilotSidebar />
+          </main>
+        );
+      }
+      ```
+    </Step>
+    <Step>
+        ### Start your app
+
+        The agent runs inside the Next.js server, so there is no separate agent process to start:
+
+        <Tabs groupId="package-manager" items={['npm', 'pnpm', 'yarn', 'bun']}>
+            <Tab value="npm">
+                ```bash
+                npm run dev
+                ```
+            </Tab>
+            <Tab value="pnpm">
+                ```bash
+                pnpm dev
+                ```
+            </Tab>
+            <Tab value="yarn">
+                ```bash
+                yarn dev
+                ```
+            </Tab>
+            <Tab value="bun">
+                ```bash
+                bun dev
+                ```
+            </Tab>
+        </Tabs>
+    </Step>
+    <Step>
+        ### Start chatting
+
+        Your AI agent is now ready to use. Navigate to `localhost:3000` and try asking it some questions:
+
+        ```
+        Can you tell me a joke?
+        ```
+
+        ```
+        Can you help me understand AI?
+        ```
+
+        ```
+        What do you think about React?
+        ```
+
+        <Accordions className="mb-4">
+            <Accordion title="Troubleshooting">
+                - If the dev server fails with `non-ecmascript placeable asset` or an error about an `ssh2` `.node` file, check that `next.config.ts` lists `@google/adk` in `serverExternalPackages`
+                - Check that your Google API key is set in `.env.local`. ADK also reads `GOOGLE_GENAI_API_KEY` and `GEMINI_API_KEY`
+                - Check that `agent="my_agent"` in `providers.tsx` matches the key under `agents` in the runtime route
+            </Accordion>
+        </Accordions>
+
+    </Step>
+    <Step>
+        <OpenInspectorStep components={props.components} />
+    </Step>
+</Steps>
+
+## Next steps
+
+ADK JS runs your agent in TypeScript, with its tools and sessions. CopilotKit puts that agent in your app, where your users can see the run, step in and steer it.
+
+Add a capability:
+
+- [Generative UI](/google-adk-js/generative-ui/tool-rendering): show the agent's tool calls and session state as components that update while it runs.
+- [Human-in-the-loop](/google-adk-js/human-in-the-loop): `requestInputTool` and `requireConfirmation` pause the run until the user answers, then resume it with the answer.
+- [Shared state](/google-adk-js/shared-state): keep ADK session state and your app's state in sync, in both directions.
+- [Frontend tools](/google-adk-js/frontend-tools): let the agent call tools that update your app directly.
+- [And more](/google-adk-js/build-with-agents): chat surfaces, headless UI and multi-agent flows work with ADK JS too. Give your AI coding agent current CopilotKit knowledge, so it can help you build them.
+
+Go further:
+
+- Using ADK in Python? See the [ADK quickstart](/adk/quickstart).
+- Using Vue, Angular, or React Native? Pick it in the sidebar's **Frontend** menu. Its quickstart connects this agent.
