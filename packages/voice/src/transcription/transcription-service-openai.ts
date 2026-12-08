@@ -10,7 +10,15 @@ import OpenAI from "openai";
 export interface TranscriptionServiceOpenAIConfig {
   /** OpenAI client instance. */
   openai: OpenAI;
-  /** Whisper model to use. Defaults to "whisper-1". */
+  /**
+   * Transcription model to use. Defaults to "gpt-transcribe", the model
+   * OpenAI recommends for file transcription.
+   *
+   * "whisper-1" and the "gpt-4o-transcribe" family are deprecated and stop
+   * being served on 2027-02-26. Only pass one of those explicitly if you
+   * depend on something they alone provide, such as word-level timestamps or
+   * SRT/VTT output.
+   */
   model?: string;
   /**
    * Language of the audio in ISO-639-1 format (e.g., "en", "de", "fr").
@@ -39,7 +47,7 @@ export class TranscriptionServiceOpenAI extends TranscriptionService {
   constructor(config: TranscriptionServiceOpenAIConfig) {
     super();
     this.openai = config.openai ?? new OpenAI();
-    this.model = config.model ?? "whisper-1";
+    this.model = config.model ?? "gpt-transcribe";
     this.language = config.language;
     this.prompt = config.prompt;
     this.temperature = config.temperature;
