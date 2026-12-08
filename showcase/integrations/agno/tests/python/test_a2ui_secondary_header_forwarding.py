@@ -15,13 +15,9 @@ client was constructed with ``x-aimock-context`` present.
 """
 
 import asyncio
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from agents import _header_forwarding as hf  # noqa: E402
-from agents import a2ui_dynamic_agent as a2ui  # noqa: E402
+from agents import _header_forwarding as hf
+from agents import a2ui_dynamic_agent as a2ui
 
 
 class _FakeMessage:
