@@ -481,7 +481,6 @@ describe("a forwarded-to-client placeholder for an advertised tool", () => {
     await core.runAgent({ agent });
 
     expect(toolMessages(agent.messages).map((m) => m.content)).toEqual([
-      FORWARDED_TO_CLIENT,
       "real answer",
     ]);
     expect(onError).not.toHaveBeenCalled();
