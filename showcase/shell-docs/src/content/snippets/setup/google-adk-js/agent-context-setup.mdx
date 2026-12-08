@@ -58,13 +58,53 @@
 
   </Step>
   <Step>
+    ### Publish a value from your page
+
+    ADK JS has no live demo on this page yet. To try the provider, publish
+    one value with `useAgentContext`. A made-up name works best, because the
+    model can't guess it:
+
+    ```tsx title="app/page.tsx"
+    "use client";
+
+    import { useState } from "react";
+    import { CopilotSidebar, useAgentContext } from "@copilotkit/react-core/v2";
+
+    export default function Page() {
+      const [userName, setUserName] = useState("Zephyrine Quill");
+
+      // Sent to the agent with every run while this page is open.
+      useAgentContext({ description: "The signed-in user's name", value: userName });
+
+      return (
+        <main>
+          <label>
+            Your name{" "}
+            <input value={userName} onChange={(e) => setUserName(e.target.value)} />
+          </label>
+          <CopilotSidebar />
+        </main>
+      );
+    }
+    ```
+
+  </Step>
+  <Step>
     ### Check that the agent really reads it
 
-    This is the one integration that fails quietly, so check the answer
-    against your own records. The reliable check is a control: send the same
-    request once with the context and once with an empty context. Two answers
-    that describe the same record mean the context changed nothing, and the
-    agent is answering from its own invention.
+    This is the one integration that fails quietly, so test it with that
+    name. Ask "What is my name?" in a new conversation: the agent should
+    answer Zephyrine Quill. Then reload the page to start another
+    conversation, clear the name, and ask again: the agent should say it
+    doesn't know.
+
+    Ask each question in a fresh conversation. In the same thread, the second
+    answer can repeat the name from the first even after you clear it,
+    because the first answer is still in the history.
+
+    If the first answer doesn't name Zephyrine Quill, the context isn't
+    reaching the prompt. Check that the agent's `instruction` is the
+    provider function, not a string.
 
   </Step>
 </Steps>

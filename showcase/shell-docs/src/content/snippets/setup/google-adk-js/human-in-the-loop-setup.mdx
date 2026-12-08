@@ -11,13 +11,25 @@ the code.
     ### Let the model ask the user (`useHumanInTheLoop`)
 
     Register the tool in the browser. CopilotKit renders it when the model
-    calls it, and `respond` sends the user's answer back as the tool result:
+    calls it, and `respond` sends the user's answer back as the tool result.
+    Once the call completes, `result` holds that answer, so the card can say
+    whether the user picked a time or cancelled:
 
     ```tsx title="app/page.tsx"
     "use client";
 
     import { z } from "zod";
     import { useHumanInTheLoop } from "@copilotkit/react-core/v2";
+
+    // `result` is what `respond` sent, as a JSON string. If the run stopped
+    // before the user answered, it can be an error message instead.
+    function chosenLabel(result: string): string | undefined {
+      try {
+        return JSON.parse(result).chosen_label;
+      } catch {
+        return undefined;
+      }
+    }
 
     export function BookCallTool() {
       useHumanInTheLoop({
@@ -26,16 +38,19 @@ the code.
         parameters: z.object({
           topic: z.string().describe("What the call is about"),
         }),
-        render: ({ args, status, respond }) =>
-          status === "complete" ? (
-            <p>Call booked.</p>
-          ) : (
+        render: ({ args, status, result, respond }) => {
+          if (status === "complete") {
+            const label = chosenLabel(result);
+            return <p>{label ? `Call booked for ${label}.` : "No call booked."}</p>;
+          }
+          return (
             <div>
               <p>Pick a time for {args.topic ?? "the call"}:</p>
               <button onClick={() => respond?.({ chosen_label: "Tue 3 PM" })}>Tue 3 PM</button>
               <button onClick={() => respond?.({ cancelled: true })}>None of these work</button>
             </div>
-          ),
+          );
+        },
       });
       return null;
     }

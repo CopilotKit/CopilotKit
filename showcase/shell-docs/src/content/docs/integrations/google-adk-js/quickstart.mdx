@@ -19,7 +19,7 @@ Use this prompt to connect your ADK JS agent to CopilotKit and verify a working 
 Before you begin, you'll need the following:
 
 - A Google Gemini API key
-- Node.js 20+
+- Node.js 20.19 or later (`@ag-ui/adk-js` requires it)
 - Your favorite package manager
 
 ## Getting started
@@ -121,11 +121,12 @@ your Next.js app is the only server you start. Using ADK in Python? See the
               userId: "demo_user",
             }),
           },
-          // [!code highlight:8]
+          // [!code highlight:9]
           intelligence: new CopilotKitIntelligence({
             apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
           }),
-          // Threads are per-user. Without this, every visitor shares one history.
+          // Demo only: the browser sends no x-user-id header, so all visitors share
+          // one "anonymous" history. Before you deploy, return the verified session user.
           identifyUser: (request) => ({
             id: request.headers.get("x-user-id") ?? "anonymous",
             name: request.headers.get("x-user-name") ?? "Anonymous",
@@ -139,12 +140,24 @@ your Next.js app is the only server you start. Using ADK in Python? See the
 
         export const GET = handler;
         export const POST = handler;
+        export const PATCH = handler;
+        export const DELETE = handler;
         ```
 
         ADK stores each conversation as a session under the CopilotKit thread
         id. `InMemorySessionService` forgets them when the server restarts;
         use a durable ADK session service, such as `DatabaseSessionService`,
         to keep them.
+
+        <Callout type="warn" title="A local, single-user sample">
+          `identifyUser` trusts the `x-user-id` header, and the app in this
+          guide never sends one, so every visitor shares the `anonymous`
+          thread history. Before you deploy, resolve the user from a verified
+          session or token, and reject requests without one on every runtime
+          route. See
+          [Connect your runtime](/intelligence/quickstart#connect-your-runtime)
+          and [Thread authorization](/auth#thread-authorization).
+        </Callout>
 
         From this frontend app directory, connect the runtime to an Intelligence project:
 
