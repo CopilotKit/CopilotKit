@@ -552,7 +552,7 @@ wheels = [
 
 [[package]]
 name = "copilotkit-intelligence-adk"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "copilotkit-intelligence-runtime" },
@@ -583,7 +583,7 @@ dev = [
 
 [[package]]
 name = "copilotkit-intelligence-runtime"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../runtime-python" }
 dependencies = [
     { name = "httpx" },
