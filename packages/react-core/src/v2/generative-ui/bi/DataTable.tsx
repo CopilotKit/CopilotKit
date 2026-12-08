@@ -104,16 +104,17 @@ function compare(a: number | string, b: number | string) {
 
 /**
  * A CSV field, quoted when it holds a comma, a quote or a line break. Text
- * that a spreadsheet would run as a formula (=, +, -, @, a tab or a carriage
- * return first) gets a leading apostrophe, since the rows come from a query
- * and the headers from the model. Numbers, and text that is only a number
- * such as "-12.5", stay numbers.
+ * that a spreadsheet would run as a formula (=, +, -, @, their full-width
+ * forms, or a tab, carriage return or line feed first) gets a leading
+ * apostrophe, since the rows come from a query and the headers from the
+ * model. Numbers, and text that is only a number such as "-12.5", stay
+ * numbers.
  */
 function escapeCsv(value: unknown) {
   let text = value === undefined || value === null ? "" : String(value);
   if (
     typeof value !== "number" &&
-    /^[=+\-@\t\r]/.test(text) &&
+    /^[=+\-@\t\r\n＝＋－＠]/.test(text) &&
     !/^[+-]?\d+(\.\d+)?$/.test(text)
   ) {
     text = `'${text}`;

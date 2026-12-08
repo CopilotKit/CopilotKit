@@ -745,6 +745,53 @@ describe("review fixes", () => {
     expect(select.value).toBe("ent");
   });
 
+  it("FilterBar takes back a pick whose send fails after a later pick was refused", async () => {
+    const segments = {
+      ...regions,
+      options: [...regions.options, { label: "SMB", value: "smb" }],
+    };
+    const v = render([
+      {
+        id: "root",
+        component: "FilterBar",
+        filters: [segments],
+        onChange: { event: { name: "filter" } },
+      },
+    ]);
+    const select = (await v.findByLabelText("Region")) as HTMLSelectElement;
+    let failFirst = () => {};
+    v.forwardEvent
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            failFirst = () =>
+              resolve({
+                ok: false,
+                error: new GenerativeUIError("event_forward_failed", "x"),
+              });
+          }),
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        error: new GenerativeUIError("agent_busy", "busy"),
+      });
+    // Pick A is sent and still running.
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "ent" } });
+    });
+    expect(select.value).toBe("ent");
+    // Pick B is refused: the bar shows A again.
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "smb" } });
+    });
+    expect(select.value).toBe("ent");
+    // A fails later: the bar shows the model's value.
+    await act(async () => {
+      failFirst();
+    });
+    expect(select.value).toBe("all");
+  });
+
   it("FilterBar shows the model's filters when it sends them again, even unchanged", async () => {
     const component = {
       id: "root",
@@ -822,6 +869,14 @@ describe("review fixes", () => {
     expect(toCsv([], [{ key: "x", label: "-cmd", format: "text" }])).toBe(
       "'-cmd",
     );
+    // A line feed first, and the full-width forms some spreadsheets read as
+    // formulas.
+    expect(
+      toCsv(
+        [{ name: "\n=1+1" }, { name: "＝1+1" }, { name: "＠SUM(A1)" }],
+        [{ key: "name", label: "＋x", format: "text" }],
+      ),
+    ).toBe("'＋x\n\"'\n=1+1\"\n'＝1+1\n'＠SUM(A1)");
   });
 
   it("DataTable sorts mixed numbers and text in one order, totals only its own sums, and pages at least one row", async () => {

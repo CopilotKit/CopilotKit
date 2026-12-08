@@ -16,6 +16,14 @@ import type { EventProp } from "./parts";
 
 type Filter = Partial<z.output<typeof filterSchema>>;
 
+/** A pick of the person: which filter, the value, and whether its send failed. */
+interface Pick {
+  key: number;
+  id: string;
+  value: string;
+  failed: boolean;
+}
+
 export type FilterBarProps = Partial<z.output<typeof filterBarSchema>> & {
   onChange?: EventProp<z.input<typeof filterChangeArgs>>;
 };
@@ -50,22 +58,27 @@ function valuesOf(filters: readonly Filter[]): Record<string, string> {
  * sends the bound event with every filter's value; the model fetches again
  * and redraws. Until it does, the pick shows as made, and the filters the
  * model sends back win over it, so the bar always agrees with the answer.
- * A pick the runtime did not send (the agent was busy) is taken back.
+ * A pick whose send fails (the agent was busy, or the run failed later) is
+ * taken back, in whatever order the sends settle: each filter shows its
+ * latest pick that has not failed.
  * Without a bound event a pick could change nothing, so the bar only shows.
  */
 export function FilterBar({ filters: given, onChange }: FilterBarProps) {
   const filters = uniqueFilters(Array.isArray(given) ? given : []);
   const fromModel = valuesOf(filters);
-  const [picked, setPicked] = useState<Record<string, string>>({});
-  // The latest pick; a failed send takes its pick back only while it is.
-  const latest = useRef(0);
+  // The person's picks since the model last sent the filters, oldest first.
+  const [picks, setPicks] = useState<Pick[]>([]);
+  const next = useRef(0);
   // The filters the model sends replace the person's picks, also when the
   // values are the same: the answer under the bar is the model's. The
   // renderer keeps the prop's identity until the model sends it again.
   useEffect(() => {
-    latest.current += 1;
-    setPicked({});
+    setPicks([]);
   }, [given]);
+  const picked: Record<string, string> = {};
+  for (const pick of picks) {
+    if (!pick.failed) picked[pick.id] = pick.value;
+  }
   const current = { ...fromModel, ...picked };
   return (
     <fieldset
@@ -114,18 +127,20 @@ export function FilterBar({ filters: given, onChange }: FilterBarProps) {
                 const value = event.target.value;
                 const option = options.find((entry) => entry?.value === value);
                 const filtersNow = { ...current, [id]: value };
-                const before = picked;
-                const request = ++latest.current;
-                setPicked((was) => ({ ...was, [id]: value }));
+                const key = ++next.current;
+                setPicks((was) => [...was, { key, id, value, failed: false }]);
                 void onChange({
                   filter: id,
                   value,
                   label: option?.label ?? value,
                   filters: filtersNow,
                 }).then((result) => {
-                  if (result?.ok === false && latest.current === request) {
-                    setPicked(before);
-                  }
+                  if (result?.ok !== false) return;
+                  setPicks((was) =>
+                    was.map((pick) =>
+                      pick.key === key ? { ...pick, failed: true } : pick,
+                    ),
+                  );
                 });
               }}
               style={{
