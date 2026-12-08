@@ -2,14 +2,14 @@
 // Standard UI client become the surfaces that the generative UI surface
 // manager holds. The default bridge converts each surface to A2UI 1.0
 // operations, the format the manager and the renderers already read.
-import { GENERATIVE_UI_CHAT_TARGET } from "@copilotkit/shared";
+import { A2UI_VERSION, GENERATIVE_UI_CHAT_TARGET } from "@copilotkit/shared";
 import type {
   A2UIComponentNode,
   A2UIOperation,
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceStatus,
 } from "@copilotkit/shared";
-import { exportA2UICatalog } from "@copilotkit/shared/generative-ui";
+import { exportA2UICatalog, isRecord } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
 import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
 import type { A2uiMessage, CoreToA2ui } from "@standard_ui/a2ui";
@@ -54,6 +54,45 @@ interface BridgedSurface {
   converter: CoreToA2ui;
   /** The cumulative A2UI operations that the manager gets. */
   operations: A2UIOperation[];
+  /** The document data that the operations already hold. */
+  documentData: Record<string, unknown>;
+}
+
+/** The starting values of a surface: the `data` of its document. */
+function documentDataOf(state: SurfaceState): Record<string, unknown> {
+  const data = state.document?.data;
+  return isRecord(data) ? data : {};
+}
+
+/** One JSON Pointer token, escaped. */
+function pointerToken(key: string) {
+  return key.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+/**
+ * One `updateDataModel` for each top-level key of the document data that
+ * changed. A key that did not change is left alone, so a value that the
+ * user set stays.
+ *
+ * The A2UI converter writes data only for patches under `/data/...`. When
+ * an update adds the whole document, or replaces `/data`, the starting
+ * values do not reach the manager without these operations.
+ */
+function documentDataOperations(
+  surfaceId: string,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): A2UIOperation[] {
+  return Object.keys(after)
+    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+    .map((key) => ({
+      version: A2UI_VERSION,
+      updateDataModel: {
+        surfaceId,
+        path: `/${pointerToken(key)}`,
+        value: after[key],
+      },
+    }));
 }
 
 /** The manager status of a Standard UI status. */
@@ -220,6 +259,7 @@ export function createA2UIRenderBridge({
     const bridged: BridgedSurface = {
       converter,
       operations: create.messages.flatMap(toOperations),
+      documentData: documentDataOf(state),
     };
     surfaces.set(key, bridged);
     return bridged;
@@ -245,6 +285,15 @@ export function createA2UIRenderBridge({
     if (!isRebuilt && event.message !== undefined) {
       const converted = bridged.converter.convert(event.message);
       bridged.operations.push(...converted.messages.flatMap(toOperations));
+      const documentData = documentDataOf(state);
+      bridged.operations.push(
+        ...documentDataOperations(
+          state.surfaceId,
+          bridged.documentData,
+          documentData,
+        ),
+      );
+      bridged.documentData = documentData;
     }
     manager.ingest(scope.threadId, scope.agentId, {
       surfaceId: state.surfaceId,

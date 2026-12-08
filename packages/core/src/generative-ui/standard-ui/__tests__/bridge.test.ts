@@ -111,6 +111,47 @@ describe("createA2UIRenderBridge", () => {
     expect(surface()?.model.dataModel.get("/name")).toBe("Ada");
   });
 
+  it("writes the document data that a later update adds into the data model", () => {
+    const { receive, surface } = setup();
+    // The producer creates the surface before the args arrive, then adds the
+    // whole document with its starting values in one update.
+    receive({ type: "surface.create", catalog: { id: "app" } });
+
+    receive({
+      type: "surface.update",
+      patch: [
+        {
+          op: "add",
+          path: "",
+          value: { ...titleDocument("Hello"), data: { accepted: false } },
+        },
+      ],
+    });
+
+    expect(textOf(surface(), "title")).toBe("Hello");
+    expect(surface()?.model.dataModel.get("/accepted")).toBe(false);
+  });
+
+  it("keeps the values that the user set when the document data changes", () => {
+    const { receive, surface } = setup();
+    receive({
+      type: "surface.create",
+      catalog: { id: "app" },
+      document: { ...titleDocument("Hello"), data: { name: "", city: "" } },
+    });
+    receive({ type: "surface.data", set: { path: "/name", value: "Ada" } });
+
+    receive({
+      type: "surface.update",
+      patch: [
+        { op: "replace", path: "/data", value: { name: "", city: "Oslo" } },
+      ],
+    });
+
+    expect(surface()?.model.dataModel.get("/name")).toBe("Ada");
+    expect(surface()?.model.dataModel.get("/city")).toBe("Oslo");
+  });
+
   it("removes the surface on surface.delete", () => {
     const { receive, surface } = setup();
     receive(create("Hello"));
