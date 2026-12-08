@@ -152,6 +152,65 @@ describe("createA2UIRenderBridge", () => {
     expect(surface()?.model.dataModel.get("/city")).toBe("Oslo");
   });
 
+  it("drops a rejection at ready when a later update fixed the component", () => {
+    const { receive, surface } = setup();
+    receive(create("Hello"));
+    // While the args stream, a component can be invalid for a moment, for
+    // example when it points at a component that is not written yet.
+    receive({
+      type: "surface.update",
+      patch: [
+        { op: "replace", path: "/components/title/props/text", value: 5 },
+      ],
+    });
+    expect(surface()?.clientRejected).toHaveLength(1);
+    receive(setTitle("Fixed"));
+
+    receive({ type: "surface.status", status: "ready" });
+
+    expect(surface()?.clientRejected).toEqual([]);
+    expect(surface()?.status).toBe("ready");
+    expect(textOf(surface(), "title")).toBe("Fixed");
+  });
+
+  it("keeps a rejection at ready when the component is still invalid", () => {
+    const { receive, surface } = setup();
+    receive(create("Hello"));
+    receive({
+      type: "surface.update",
+      patch: [
+        { op: "replace", path: "/components/title/props/text", value: 5 },
+      ],
+    });
+
+    receive({ type: "surface.status", status: "ready" });
+
+    expect(surface()?.clientRejected).toHaveLength(1);
+    expect(surface()?.clientRejected[0]?.reason).toContain("title");
+  });
+
+  it("keeps the values that the user set when it rebuilds at ready", () => {
+    const { receive, surface } = setup();
+    receive({
+      type: "surface.create",
+      catalog: { id: "app" },
+      document: { ...titleDocument("Hello"), data: { name: "" } },
+    });
+    receive({
+      type: "surface.update",
+      patch: [
+        { op: "replace", path: "/components/title/props/text", value: 5 },
+      ],
+    });
+    receive({ type: "surface.data", set: { path: "/name", value: "Ada" } });
+    receive(setTitle("Fixed"));
+
+    receive({ type: "surface.status", status: "ready" });
+
+    expect(surface()?.clientRejected).toEqual([]);
+    expect(surface()?.model.dataModel.get("/name")).toBe("Ada");
+  });
+
   it("removes the surface on surface.delete", () => {
     const { receive, surface } = setup();
     receive(create("Hello"));

@@ -221,6 +221,9 @@ function needsRebuild(event: SurfaceEvent) {
  * - `surface.update`, `surface.data` and `surface.delete` add their
  *   converted operations to the list. A2UI cannot hold some core features.
  *   The converter drops them.
+ * - When a surface turns `ready` and the manager rejected some of its
+ *   operations, the surface is built again from its final state. So a
+ *   component that a later update fixed is no longer reported.
  * - A user write (no message, only the data changed) is skipped: the
  *   manager wrote the value itself.
  * - Status: `streaming`, `ready` and `error` stay. `cancelled` becomes
@@ -265,13 +268,33 @@ export function createA2UIRenderBridge({
     return bridged;
   };
 
+  /**
+   * True when the surface turns `ready` and the manager rejected some of its
+   * operations. While the args stream, a component can be invalid for a
+   * moment, for example when it points at a component that is not written
+   * yet. A rebuild from the final state keeps only the rejections that are
+   * still true.
+   */
+  const isReadyWithRejections = (
+    event: SurfaceEvent,
+    scope: StandardUIRenderScope,
+  ) => {
+    if (!event.changed.includes("status")) return false;
+    if (event.surface.status !== "ready") return false;
+    const current = manager.getSurface(scope.threadId, event.surfaceId);
+    return (current?.clientRejected.length ?? 0) > 0;
+  };
+
   const receive = (event: ClientEvent, scope: StandardUIRenderScope) => {
     if (event.type === "issue") return;
     if (isUserWrite(event)) return;
     const state = event.surface;
     const key = surfaceKey(scope.threadId, event.surfaceId);
     const known = surfaces.get(key);
-    const isRebuilt = known === undefined || needsRebuild(event);
+    const isRebuilt =
+      known === undefined ||
+      needsRebuild(event) ||
+      isReadyWithRejections(event, scope);
     const bridged = isRebuilt ? rebuild(key, state) : known;
     const isRemoved = event.type === "removed";
     if (isRebuilt && isRemoved) {
