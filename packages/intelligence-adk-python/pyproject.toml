@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "copilotkit-intelligence-adk"
-version = "0.1.0"
+version = "0.1.1"
 description = "Automatic learned skill delivery for native ADK agents"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["copilotkit-intelligence-runtime>=0.1.0,<0.2", "google-adk>=1.17,<2"]
+dependencies = ["copilotkit-intelligence-runtime>=0.1.1,<0.2", "google-adk>=1.17,<2"]
 
 [tool.uv.sources]
 copilotkit-intelligence-runtime = { path = "../runtime-python", editable = true }
