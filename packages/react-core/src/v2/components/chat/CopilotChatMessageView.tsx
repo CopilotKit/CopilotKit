@@ -1157,10 +1157,14 @@ export function CopilotChatMessageView({
   // reader scrolls up, the rows overscanned above the viewport are exactly
   // such rows: each one measured re-estimated the rest, and the content
   // jumped.
+  //
+  // `fallback` is the estimate while no row is measured: 100 px for a new
+  // thread, and the last mean after a width change (see observeScrollRect).
   const measuredRef = React.useRef({
     total: 0,
     sizes: new Map<string, number>(),
     estimates: new Map<string, number>(),
+    fallback: 100,
   });
   const rowKeysRef = React.useRef(rowKeys);
   rowKeysRef.current = rowKeys;
@@ -1254,7 +1258,14 @@ export function CopilotChatMessageView({
     measuredThreadRef.current = firstMessageId;
     resizeAnchorRef.current = null;
     heldOffsetRef.current = 0;
-    measuredRef.current = { total: 0, sizes: new Map(), estimates: new Map() };
+    // Estimates are reset by the scroll-to-bottom effect instead, once the
+    // new thread is committed.
+    measuredRef.current = {
+      total: 0,
+      sizes: new Map(),
+      estimates: measuredRef.current.estimates,
+      fallback: 100,
+    };
   }
 
   // A row that left the list (messages folded into a group, a stand-in
@@ -1270,16 +1281,26 @@ export function CopilotChatMessageView({
         measured.total -= height;
       }
     }
-    for (const key of measured.estimates.keys()) {
-      if (!live.has(key)) measured.estimates.delete(key);
-    }
   }
+
+  // Kept estimates are pruned only once a list is committed. Unlike a
+  // measurement, which only nudges the mean, a dropped estimate resizes its
+  // own row; dropping it from a render React then discards would bring the
+  // row back at the current mean and move every row below it. A new thread's
+  // estimates are reset by the scroll-to-bottom effect, since row keys can
+  // repeat between threads.
+  useLayoutEffect(() => {
+    const live = new Set(rowKeys);
+    for (const key of measuredRef.current.estimates.keys()) {
+      if (!live.has(key)) measuredRef.current.estimates.delete(key);
+    }
+  }, [rowKeys]);
 
   // Kept per row key, like the sizes: a regroup moves rows to other indexes.
   const estimateRowSize = React.useCallback((index: number) => {
-    const { total, sizes, estimates } = measuredRef.current;
+    const { total, sizes, estimates, fallback } = measuredRef.current;
     const mean =
-      sizes.size > 0 ? Math.max(1, Math.round(total / sizes.size)) : 100;
+      sizes.size > 0 ? Math.max(1, Math.round(total / sizes.size)) : fallback;
     const key = rowKeysRef.current[index];
     if (key === undefined) return mean;
     let estimate = estimates.get(key);
@@ -1503,10 +1524,20 @@ export function CopilotChatMessageView({
                   resizeAnchorRef.current.ready = true;
                 // Flush pending row updates before invalidating the cached prefix.
                 instance.getTotalSize();
+                // The rows may not be mounted yet when the host was hidden
+                // during the change, which leaves nothing to seed the mean
+                // from. Keep the last mean for that case: falling back to
+                // 100 px would shrink the list to a fraction of its height,
+                // clamp the scroll position to the bottom and engage the pin.
+                const { total, sizes, fallback } = measuredRef.current;
                 measuredRef.current = {
                   total: 0,
                   sizes: new Map(),
                   estimates: new Map(),
+                  fallback:
+                    sizes.size > 0
+                      ? Math.max(1, Math.round(total / sizes.size))
+                      : fallback,
                 };
                 // Seed the new estimate before rebuilding offscreen offsets.
                 instance.elementsCache.forEach((element) => {
@@ -1732,6 +1763,35 @@ export function CopilotChatMessageView({
     // align again when the same message list becomes measurable once more.
     if (lastEndAlignedFirstMessageRef.current === firstMessageId) return;
     lastEndAlignedFirstMessageRef.current = firstMessageId;
+    // The first layout of a thread runs before any of its rows is measured,
+    // so every row was kept at the flat fallback. The rows mounted since have
+    // been measured, so lay the thread out again from their mean, once, while
+    // the view is being moved to the bottom anyway. This also drops whatever
+    // a previous thread left under row keys this one repeats. Done here
+    // rather than when the thread changes during render, so a render React
+    // discards cannot clear the estimates of the thread still on screen.
+    // Same order as the width change in observeScrollRect: take the mounted
+    // rows into the mean, rebuild every offset from it, then hand the mounted
+    // rows' sizes back — measure() forgets them, and a row that does not
+    // resize does not report again. Handing them back first would rebuild
+    // only from the lowest mounted row down.
+    //
+    // A row unmounted in this commit can still be cached: React detaches
+    // its ref before removing it from the document, and the virtualizer only
+    // drops rows that are already disconnected. Measured again, such a row
+    // would be read by its old index against the new list and replace the
+    // live row at that index, which would then stop being observed. Passing
+    // null drops the disconnected rows first.
+    virtualizer.measureElement(null);
+    measuredRef.current.estimates = new Map();
+    virtualizer.elementsCache.forEach((element) => {
+      measureRowElement(element, undefined, virtualizer);
+    });
+    virtualizer.measure();
+    virtualizer.getTotalSize();
+    virtualizer.elementsCache.forEach((element) => {
+      virtualizer.measureElement(element);
+    });
     virtualizer.scrollToIndex(rows.length - 1, {
       align: "end",
     });

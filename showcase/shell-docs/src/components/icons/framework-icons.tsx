@@ -360,6 +360,7 @@ const FRAMEWORK_ICONS: Record<string, React.ComponentType<IconProps>> = {
   strands: StrandsIcon,
   "strands-typescript": StrandsIcon,
   "google-adk": AdkIcon,
+  "google-adk-js": AdkIcon,
   "google-antigravity": AntigravityIcon,
   "ms-agent-python": MicrosoftIcon,
   "ms-agent-dotnet": MicrosoftIcon,
@@ -389,6 +390,7 @@ const BRAND_LOGOS: Record<
   "crewai-conversational-flows": { src: "/logos/frameworks/crewai-crews.png" },
   "pydantic-ai": { src: "/logos/frameworks/pydantic-ai.svg" },
   "google-adk": { src: "/logos/frameworks/google-adk.png" },
+  "google-adk-js": { src: "/logos/frameworks/google-adk.png" },
   llamaindex: { src: "/logos/frameworks/llamaindex.png", tile: true },
   agno: { src: "/logos/frameworks/agno.png", tile: true },
   ag2: {
