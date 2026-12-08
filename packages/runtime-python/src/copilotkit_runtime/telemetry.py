@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ._version import VERSION
 from .models import Json
 
 EventSink = Callable[[Json], Awaitable[None]]
@@ -187,7 +188,7 @@ class Telemetry:
             "event": _PREFIX + event,
             "properties": properties,
             "ts": int(time.time()),
-            "package": {"name": "copilotkit-intelligence-runtime", "version": "0.1.0"},
+            "package": {"name": "copilotkit-intelligence-runtime", "version": VERSION},
             "global_properties": {
                 "sampleRate": self.sample_rate,
                 "sampleRateAdjustmentFactor": 1 - self.sample_rate,
@@ -219,7 +220,7 @@ class Telemetry:
                             self._client = httpx.AsyncClient(follow_redirects=False)
                         headers = {
                             "Content-Type": "application/json",
-                            "User-Agent": "CopilotKit-Runtime/0.1.0 (copilotkit-intelligence-runtime)",
+                            "User-Agent": f"CopilotKit-Runtime/{VERSION} (copilotkit-intelligence-runtime)",
                         }
                         if self.telemetry_id:
                             headers["X-CopilotKit-Telemetry-Id"] = self.telemetry_id

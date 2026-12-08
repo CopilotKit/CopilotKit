@@ -13,6 +13,7 @@ from mcp import ClientSession, types
 from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.message import SessionMessage
 
+from ._version import VERSION
 from .models import Json
 
 
@@ -88,7 +89,7 @@ class MCPAppsMiddleware:
                                         }
                                     ),
                                     clientInfo=types.Implementation(
-                                        name="copilotkit-runtime-python", version="0.1.0"
+                                        name="copilotkit-runtime-python", version=VERSION
                                     ),
                                 )
                             )
