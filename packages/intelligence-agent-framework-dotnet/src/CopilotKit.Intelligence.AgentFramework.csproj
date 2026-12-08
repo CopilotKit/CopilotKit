@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AgentFrameworkVersion Condition="'$(AgentFrameworkVersion)' == ''">[1.0.0,2.0.0)</AgentFrameworkVersion>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework Condition="'$(AgentFrameworkTargetFramework)' == ''">net9.0</TargetFramework>
+    <TargetFramework Condition="'$(AgentFrameworkTargetFramework)' != ''">$(AgentFrameworkTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
