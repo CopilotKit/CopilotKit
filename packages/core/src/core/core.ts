@@ -947,6 +947,35 @@ export class CopilotKitCore {
     this.agentRegistry.connectRuntime();
   }
 
+  /**
+   * Connect to the runtime again: fetch `/info` for the current runtime url
+   * and transport, from any connection status.
+   *
+   * Use it for a "Retry" action after the status became `Error`. In that
+   * state {@link connect} and {@link setRuntimeUrl} with the same url do
+   * nothing. The status moves to `Connecting`, then to `Connected` or `Error`.
+   * A failed attempt keeps the agents and their conversations, and emits
+   * `RUNTIME_INFO_FETCH_FAILED` through `onError`.
+   *
+   * @returns A promise that resolves when the attempt settles. It does not
+   * reject: read {@link runtimeConnectionStatus} for the result. It resolves
+   * at once when no runtime url is set and during server rendering.
+   *
+   * @example
+   * ```ts
+   * await copilotkit.reconnect();
+   * if (
+   *   copilotkit.runtimeConnectionStatus ===
+   *   CopilotKitCoreRuntimeConnectionStatus.Connected
+   * ) {
+   *   // The agents are loaded again.
+   * }
+   * ```
+   */
+  reconnect(): Promise<void> {
+    return this.agentRegistry.reconnectRuntime();
+  }
+
   get runtimeTransport(): CopilotRuntimeTransport {
     return this.agentRegistry.runtimeTransport;
   }
