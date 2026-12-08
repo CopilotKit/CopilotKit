@@ -104,3 +104,17 @@ To register the renderers this function uses, see [`useRenderTool`](/reference/h
 - **Status inference**: Status is determined from the presence of the `toolMessage` prop and whether the tool call id is in the provider's executing set. The render component always receives a consistent shape with `name`, `toolCallId`, `args`, `status`, and `result`.
 - **No renderer for unmatched tools**: If no renderer is registered for the tool name and no wildcard renderer exists, the function returns `null`. In development it logs a warning that names the tool. Call [`useDefaultRenderTool()`](/reference/hooks/useDefaultRenderTool) to show a built-in card for these tool calls.
 - **Used internally by chat components**: The built-in `CopilotChat`, `CopilotPopup`, and `CopilotSidebar` components use this hook to render tool calls. You only need to call it directly when building custom chat UIs.
+
+## Structured tool results
+
+When `status` is `"complete"`, renderer props include the legacy `result` text
+fallback and optional `resultContent` containing the original AG-UI tool-message
+content: a string or an ordered array of text, image, document, audio, and video
+parts. The same contract applies to renderers created with
+`defineToolCallRenderer`. Before completion, `resultContent` is undefined.
+
+Use `result` for text-only displays. Use `resultContent` when your renderer needs
+media sources, MIME types, or filenames. Provider file handles remain opaque;
+rendering their bytes requires a provider-specific resolver. Within saved child histories, the default tool
+renderer displays available media and labels unresolved files. Root tool results
+keep their text rendering; custom renderers can opt into `resultContent`.
