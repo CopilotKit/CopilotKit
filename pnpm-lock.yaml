@@ -3138,8 +3138,8 @@ importers:
         specifier: ^22.15.3
         version: 22.19.11
       fflate:
-        specifier: 0.8.2
-        version: 0.8.2
+        specifier: ^0.8.4
+        version: 0.8.4
       tsdown:
         specifier: ^0.20.3
         version: 0.20.3(@arethetypeswrong/core@0.18.2)(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)(oxc-resolver@11.24.2)(publint@0.3.17)(synckit@0.11.12)(typescript@5.8.2)
@@ -3172,8 +3172,8 @@ importers:
         specifier: ^22.15.3
         version: 22.19.11
       fflate:
-        specifier: 0.8.2
-        version: 0.8.2
+        specifier: ^0.8.4
+        version: 0.8.4
       langchain:
         specifier: 1.5.11
         version: 1.5.11(@langchain/core@1.2.11(@opentelemetry/api@1.9.0)(openai@7.59.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@7.30.3)(ws@8.23.1)(zod@3.25.76))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.59.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@7.30.3)(ws@8.23.1)(zod@3.25.76))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
@@ -4780,8 +4780,8 @@ importers:
         version: 1.5.11(@langchain/core@1.2.11(@opentelemetry/api@1.9.0)(openai@7.59.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@7.30.3)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(@opentelemetry/api@1.9.0)(openai@7.59.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@7.30.3)(ws@8.23.1)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
     devDependencies:
       fflate:
-        specifier: 0.8.2
-        version: 0.8.2
+        specifier: ^0.8.4
+        version: 0.8.4
 
   tools/runtime-conformance:
     dependencies:
@@ -20182,6 +20182,9 @@ packages:
 
   fflate@0.8.2:
     resolution: {integrity: sha512-cPJU47OaAoCbg0pBvzsgpTPhmhqI5eJjh/JIu8tPj5q+T7iLvW/JAYUqmE7KOB4R1ZyEhzBaIQpQpardBF5z8A==}
+
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
 
   figures@3.2.0:
     resolution: {integrity: sha512-yaduQFRKLXYOGgEn6AZau90j3ggSOyiqXU0F9JZfeXYhNa+Jk4X+s45A2zg5jns87GAFa34BBm2kXw4XpNcbdg==}
@@ -50361,6 +50364,8 @@ snapshots:
   fetchdts@0.2.0: {}
 
   fflate@0.8.2: {}
+
+  fflate@0.8.4: {}
 
   figures@3.2.0:
     dependencies:
