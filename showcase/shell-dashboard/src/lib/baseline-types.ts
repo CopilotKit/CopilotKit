@@ -281,9 +281,9 @@ export const FEATURE_CATEGORIES: Record<string, string[]> = {
 /* ------------------------------------------------------------------ */
 
 export const BASELINE_PARTNERS: readonly { name: string; slug: string }[] = [
-  { name: "LangGraph (Python)", slug: "langgraph-python" },
-  { name: "LangGraph (TypeScript)", slug: "langgraph-typescript" },
-  { name: "LangGraph (FastAPI)", slug: "langgraph-fastapi" },
+  { name: "LangChain (Python)", slug: "langgraph-python" },
+  { name: "LangChain (JavaScript)", slug: "langgraph-typescript" },
+  { name: "LangChain (Python, FastAPI)", slug: "langgraph-fastapi" },
   { name: "Google ADK", slug: "google-adk" },
   { name: "MS Agent Framework (Python)", slug: "ms-agent-python" },
   { name: "MS Agent Framework (.NET)", slug: "ms-agent-dotnet" },

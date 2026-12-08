@@ -11,6 +11,7 @@ The packages release in groups called scopes. Each scope has its own version num
 - `monorepo`: the main `@copilotkit/*` packages, released together at one version.
 - `angular`: `@copilotkit/angular`, a 0.x package.
 - `channels`: the channel packages.
+- `svelte`: `@copilotkit/svelte`, a 0.x community package (see `community/README.md`).
 - `learning`, `intelligence-langgraph`, `intelligence-mastra`: other independent packages.
 
 A 0.x scope can break in any minor release, as in standard semver.

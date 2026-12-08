@@ -68,6 +68,7 @@ features:
 a2ui_pattern: schema-loading
 agent_config_pattern: shared-state
 auth_pattern: runtime-onrequest
+interrupt_pattern: native
 demos:
   - id: cli-start
     name: Start with CrewAI Flows
@@ -343,6 +344,7 @@ demos:
     highlight:
       - src/app/demos/voice/page.tsx
       - src/app/demos/voice/sample-audio-button.tsx
+      - src/lib/transcription-service.ts
       - src/app/api/copilotkit-voice/[[...slug]]/route.ts
   - id: multimodal
     name: Multimodal Attachments

@@ -3,6 +3,7 @@ import type {
   ActivityDeltaEvent,
   ActivitySnapshotEvent,
   BaseEvent,
+  Message,
   RunAgentInput,
   ToolCallResultEvent,
 } from "@ag-ui/client";
@@ -29,7 +30,7 @@ class ScriptedAgent extends AbstractAgent {
 
 type Extensions = CopilotKitUIEnvelope["metadata"]["extensions"];
 type InlineCatalog = NonNullable<
-  CopilotKitUIEnvelope["v1.0"]["inlineCatalogs"]
+  CopilotKitUIEnvelope["1.0"]["inlineCatalogs"]
 >[number];
 
 const catalog: InlineCatalog = {
@@ -76,7 +77,7 @@ function uiEnvelope(
   } = {},
 ): CopilotKitUIEnvelope {
   return {
-    "v1.0": {
+    "1.0": {
       supportedCatalogIds: ["shop"],
       inlineCatalogs: [{ ...catalog, ...overrides.catalog }],
     },
@@ -95,19 +96,19 @@ function withSurfaces(surfaces: Extensions["copilotkit_surfaces"]) {
 }
 
 const create = (surfaceId: string) => ({
-  version: "v1.0",
+  version: "1.0",
   createSurface: { surfaceId, catalogId: "shop" },
 });
 const components = (surfaceId: string, ...nodes: unknown[]) => ({
-  version: "v1.0",
+  version: "1.0",
   updateComponents: { surfaceId, components: nodes },
 });
 const deleteSurface = (surfaceId: string) => ({
-  version: "v1.0",
+  version: "1.0",
   deleteSurface: { surfaceId },
 });
 const callFunction = (functionCallId: string, name = "addToCart") => ({
-  version: "v1.0",
+  version: "1.0",
   callRendererFunction: {
     functionCallId,
     callFunction: { "@call": name, args: { productId: "p1" } },
@@ -165,6 +166,27 @@ async function run(
     new GenerativeUIMiddleware().run(input, agent).pipe(toArray()),
   );
   return { output, input: agent.lastInput! };
+}
+
+/**
+ * Runs exactly these events, RUN_STARTED and RUN_FINISHED included, with the
+ * agent holding these messages from earlier runs.
+ */
+async function runEvents(events: BaseEvent[], agentMessages: Message[] = []) {
+  const agent = new ScriptedAgent(events);
+  agent.messages = agentMessages;
+  const input: RunAgentInput = {
+    threadId: "t1",
+    runId: "r1",
+    state: {},
+    messages: agentMessages,
+    tools: [],
+    context: [],
+    forwardedProps: uiProps(),
+  };
+  return firstValueFrom(
+    new GenerativeUIMiddleware().run(input, agent).pipe(toArray()),
+  );
 }
 
 type ActivityEvent = ActivitySnapshotEvent | ActivityDeltaEvent;
@@ -264,7 +286,7 @@ describe("GenerativeUIMiddleware", () => {
       "a component has no props schema",
       {
         ...uiEnvelope(),
-        "v1.0": {
+        "1.0": {
           supportedCatalogIds: ["shop"],
           inlineCatalogs: [{ ...catalog, components: { X: {} } }],
         },
@@ -471,7 +493,7 @@ describe("GenerativeUIMiddleware", () => {
 
     it("rejects a createSurface whose inline components are not in the list", async () => {
       const op = {
-        version: "v1.0",
+        version: "1.0",
         createSurface: {
           surfaceId: "recs",
           components: [{ ...productCard, id: "root" }],
@@ -611,7 +633,7 @@ describe("GenerativeUIMiddleware", () => {
       const { output } = await run(
         renderCall({
           target: "recommendations",
-          operations: [{ version: "v1.0", createSurface }],
+          operations: [{ version: "1.0", createSurface }],
         }),
       );
       const [snapshot] = activity(output);
@@ -625,13 +647,13 @@ describe("GenerativeUIMiddleware", () => {
 
   it("keeps a catalogId of a base catalog that the envelope lists", async () => {
     const envelope = uiEnvelope();
-    envelope["v1.0"].supportedCatalogIds = ["shop", "copilotkit/standard@1"];
+    envelope["1.0"].supportedCatalogIds = ["shop", "copilotkit/standard@1"];
     const { output } = await run(
       renderCall({
         target: "recommendations",
         operations: [
           {
-            version: "v1.0",
+            version: "1.0",
             createSurface: {
               surfaceId: "recs",
               catalogId: "copilotkit/standard@1",
@@ -647,7 +669,7 @@ describe("GenerativeUIMiddleware", () => {
         catalogId: "copilotkit/standard@1",
         operations: [
           {
-            version: "v1.0",
+            version: "1.0",
             createSurface: {
               surfaceId: "recs",
               catalogId: "copilotkit/standard@1",
@@ -665,10 +687,10 @@ describe("GenerativeUIMiddleware", () => {
     expect(guide).not.toContain("catalogId");
   });
 
-  it("teaches A2UI v1.0 in the guide", async () => {
+  it("teaches A2UI 1.0 in the guide", async () => {
     const guide = guideText((await run([])).input);
     expect(guide).not.toContain("v0.9");
-    expect(guide).toContain('"version":"v1.0"');
+    expect(guide).toContain('"version":"1.0"');
     expect(guide).toContain('{"@path":"/data/path"}');
     expect(guide).toContain('{"@call":"@index"}');
     if (GENERATIVE_UI_AGENT_FUNCTION_CALLS) {
@@ -679,7 +701,7 @@ describe("GenerativeUIMiddleware", () => {
 
   it("keeps the inline data model and components of a createSurface in the snapshot", async () => {
     const op = {
-      version: "v1.0",
+      version: "1.0",
       createSurface: {
         surfaceId: "recs",
         dataModel: { title: "Picks" },
@@ -694,7 +716,7 @@ describe("GenerativeUIMiddleware", () => {
       content: {
         operations: [
           {
-            version: "v1.0",
+            version: "1.0",
             createSurface: {
               surfaceId: "recs",
               catalogId: "shop",
@@ -710,14 +732,14 @@ describe("GenerativeUIMiddleware", () => {
     expect(toolResult(output)).toMatchObject({ applied: 1, rejected: [] });
   });
 
-  it("rejects a v0.9 operation with the v1.0 reason", async () => {
+  it("rejects a v0.9 operation with the 1.0 reason", async () => {
     const op = { version: "v0.9", createSurface: { surfaceId: "recs" } };
     const { output } = await run(
       renderCall({ target: "recommendations", operations: [op] }),
     );
     expect(activity(output)).toEqual([]);
     expect(toolResult(output).rejected).toEqual([
-      { index: 0, reason: 'unsupported version "v0.9"; use "v1.0"' },
+      { index: 0, reason: 'unsupported version "v0.9"; use "1.0"' },
     ]);
   });
 
@@ -1144,5 +1166,174 @@ describe("GenerativeUIMiddleware", () => {
     });
     expect(input.messages).toEqual([]);
     expect(guideText(input)).not.toContain("log_generative_ui_event");
+  });
+
+  describe("when the run finishes", () => {
+    const started: BaseEvent = {
+      type: EventType.RUN_STARTED,
+      threadId: "t1",
+      runId: "r1",
+    } as BaseEvent;
+    const finished: BaseEvent = {
+      type: EventType.RUN_FINISHED,
+      threadId: "t1",
+      runId: "r1",
+    } as BaseEvent;
+    const surface = (surfaceId: string) => ({
+      target: "recommendations",
+      operations: [create(surfaceId)],
+    });
+    const result = (toolCallId: string): BaseEvent =>
+      ({
+        type: EventType.TOOL_CALL_RESULT,
+        messageId: `result-${toolCallId}`,
+        toolCallId,
+        content: "done by the agent",
+      }) as BaseEvent;
+    const callMessage = (id: string, ...toolCallIds: string[]): Message => ({
+      id,
+      role: "assistant",
+      toolCalls: toolCallIds.map((toolCallId) => ({
+        id: toolCallId,
+        type: "function",
+        function: { name: "render_ui", arguments: "{}" },
+      })),
+    });
+    const resultMessage = (toolCallId: string): Message => ({
+      id: `result-${toolCallId}`,
+      role: "tool",
+      toolCallId,
+      content: "done by the agent",
+    });
+    /** The tool call ids of the TOOL_CALL_RESULT events, in order. */
+    const resultIds = (output: BaseEvent[]) =>
+      output
+        .filter(
+          (e): e is ToolCallResultEvent =>
+            e.type === EventType.TOOL_CALL_RESULT,
+        )
+        .map((e) => e.toolCallId);
+
+    it("answers every unanswered render_ui call, in order, just before RUN_FINISHED", async () => {
+      const output = await runEvents([
+        started,
+        ...renderCall(surface("recs"), "call-1"),
+        ...renderCall(surface("more"), "call-2"),
+        finished,
+      ]);
+      const types = output.map((e) => e.type);
+      expect(types.slice(-3)).toEqual([
+        EventType.TOOL_CALL_RESULT,
+        EventType.TOOL_CALL_RESULT,
+        EventType.RUN_FINISHED,
+      ]);
+      expect(resultIds(output)).toEqual(["call-1", "call-2"]);
+      expect(toolResults(output)).toEqual([
+        { status: "rendered", applied: 1, calls: 0, rejected: [] },
+        { status: "rendered", applied: 1, calls: 0, rejected: [] },
+      ]);
+    });
+
+    it("does not answer a render_ui call that the stream answered", async () => {
+      const output = await runEvents([
+        started,
+        ...renderCall(surface("recs"), "call-1"),
+        result("call-1"),
+        ...renderCall(surface("more"), "call-2"),
+        finished,
+      ]);
+      // The agent's own result for call-1, then the middleware's for call-2.
+      expect(resultIds(output)).toEqual(["call-1", "call-2"]);
+      expect(output.at(-1)!.type).toBe(EventType.RUN_FINISHED);
+    });
+
+    it("does not answer a render_ui call that the agent's messages already answer", async () => {
+      const output = await runEvents(
+        [started, ...renderCall(surface("recs"), "call-1"), finished],
+        [callMessage("msg-0", "call-1"), resultMessage("call-1")],
+      );
+      expect(resultIds(output)).toEqual([]);
+    });
+
+    it("does not answer a render_ui call that RUN_STARTED's input answers", async () => {
+      const output = await runEvents([
+        {
+          ...started,
+          input: {
+            threadId: "t1",
+            runId: "r1",
+            messages: [callMessage("msg-0", "call-1"), resultMessage("call-1")],
+          },
+        } as BaseEvent,
+        ...renderCall(surface("recs"), "call-1"),
+        finished,
+      ]);
+      expect(resultIds(output)).toEqual([]);
+    });
+
+    it("ignores a RUN_STARTED input result whose message id the conversation already holds", async () => {
+      // AG-UI adds an input message only when its id is new, so this result
+      // never reaches the conversation and call-1 stays unanswered.
+      const output = await runEvents(
+        [
+          {
+            ...started,
+            input: {
+              threadId: "t1",
+              runId: "r1",
+              messages: [
+                callMessage("msg-0", "call-1"),
+                { ...resultMessage("call-1"), id: "taken" },
+              ],
+            },
+          } as BaseEvent,
+          ...renderCall(surface("recs"), "call-1"),
+          finished,
+        ],
+        [{ id: "taken", role: "user", content: "hello" }],
+      );
+      expect(resultIds(output)).toEqual(["call-1"]);
+    });
+
+    it("follows a MESSAGES_SNAPSHOT that replaces the conversation", async () => {
+      const output = await runEvents([
+        started,
+        ...renderCall(surface("recs"), "call-1"),
+        result("call-1"),
+        ...renderCall(surface("more"), "call-2"),
+        // The snapshot drops call-1's result and holds one for call-2.
+        {
+          type: EventType.MESSAGES_SNAPSHOT,
+          messages: [
+            callMessage("msg-1", "call-1", "call-2"),
+            resultMessage("call-2"),
+          ],
+        } as BaseEvent,
+        finished,
+      ]);
+      // The agent's result for call-1, then the middleware's for call-1 only.
+      expect(resultIds(output)).toEqual(["call-1", "call-1"]);
+      expect(output.at(-2)).toMatchObject({
+        type: EventType.TOOL_CALL_RESULT,
+        toolCallId: "call-1",
+      });
+      expect(output.at(-1)!.type).toBe(EventType.RUN_FINISHED);
+    });
+
+    it("answers nothing when RUN_FINISHED is not the last event", async () => {
+      const custom = {
+        type: EventType.CUSTOM,
+        name: "after",
+        value: 1,
+      } as BaseEvent;
+      const output = await runEvents([
+        started,
+        ...renderCall(surface("recs"), "call-1"),
+        finished,
+        custom,
+      ]);
+      expect(resultIds(output)).toEqual([]);
+      expect(output.slice(-2)).toEqual([finished, custom]);
+    });
   });
 });
