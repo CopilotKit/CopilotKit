@@ -70,14 +70,17 @@ from agno.agent import Agent, RemoteAgent
 from agno.models.message import Message
 from agno.os import AgentOS
 from agno.os.interfaces.agui import AGUI
-from agno.os.interfaces.agui.router import run_agent as run_agui_agent
 
-# TODO: migrate to agno 2.6.20+ API once agui.utils replacement is identified
-from agno.os.interfaces.agui.utils import (
-    async_stream_agno_response_as_agui_events,
-    extract_agui_user_input,
-    validate_agui_state,
+# agno 2.6.20 split the AG-UI interface into router/input/stream modules and
+# renamed these helpers. Alias them to the old names so the call sites below
+# are unchanged. These are agno internals, not public API: re-check them on
+# every agno bump (run_agent -> run_entity, utils.* -> input.* / stream.*).
+from agno.os.interfaces.agui.router import run_entity as run_agui_agent
+from agno.os.interfaces.agui.input import (
+    extract_user_input as extract_agui_user_input,
+    validate_state as validate_agui_state,
 )
+from agno.os.interfaces.agui.stream import async_stream_agno_response_as_agui_events
 from agno.utils.log import log_debug
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
@@ -328,7 +331,7 @@ async def _run_agent_with_state_snapshot(
 ) -> AsyncIterator[BaseEvent]:
     """Stream one agent run, emitting STATE_SNAPSHOT before RUN_FINISHED.
 
-    Mirrors `agno.os.interfaces.agui.router.run_agent` but inserts a
+    Mirrors `agno.os.interfaces.agui.router.run_entity` but inserts a
     `StateSnapshotEvent` after the inner Agno stream completes. We also
     suppress the inner stream's `RunFinishedEvent` and emit our own at
     the very end so the snapshot lands inside the run window.

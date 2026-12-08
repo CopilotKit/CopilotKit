@@ -18,16 +18,11 @@ With it → hook forwards ``x-aimock-context`` → 200.
 """
 
 import asyncio
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
 import httpx
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from agents import _header_forwarding as hf  # noqa: E402
+from agents import _header_forwarding as hf
 
 AIMOCK_HEADER = "x-aimock-context"
 
