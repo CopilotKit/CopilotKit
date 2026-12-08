@@ -1,6 +1,6 @@
 ---
 title: "Jev: fast generative UI"
-description: "Use Jev to choose and rank prepared panels, render them through CopilotKit and AG-UI, and optionally improve those choices with Automatic Learning."
+description: "Use Jev to choose and rank prepared panels and render them through CopilotKit and AG-UI. Skills you already published can guide those choices."
 icon: "custom/typesafe"
 showIcon: true
 doc_type: how-to
@@ -427,8 +427,8 @@ Your picker can now take a request, show a useful panel, and act on the answer. 
 
 This optional section is for apps that use CopilotKit Intelligence. What if users keep correcting the same mistake? Perhaps “I need to focus” keeps bringing up the team table. [Automatic Learning](/learning) can turn those corrections into reusable Skills that help the agent make better choices.
 
-<Callout type="info" title="Let your coding agent handle setup">
-You can ask your coding agent to use the [CopilotKit CLI](/cli) to set up Automatic Learning for this app, including passing approved Skills into Jev. Start with the [Automatic Learning setup prompt](/learning#start-with-your-coding-agent). You only need to follow the manual steps below if you prefer to wire it up yourself.
+<Callout type="warn" title="Not offered on current plans">
+Automatic Learning is not offered on current CopilotKit Intelligence plans, cloud-hosted or self-hosted. Skills you already published keep reaching your agent, so the steps below that pass approved Skills into Jev still work. The [setup prompt](/learning#start-with-your-coding-agent) reports that Automatic Learning is not offered right now. It changes nothing in your project.
 </Callout>
 
 To set it up manually, connect [Intelligence](/intelligence/quickstart), persist Threads, and assign a stable Learning container **before each Thread’s first run**. Associate each user’s Threads with their authenticated identity. The picker above works without this extension.
