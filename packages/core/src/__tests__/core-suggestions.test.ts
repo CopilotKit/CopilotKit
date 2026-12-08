@@ -75,6 +75,152 @@ describe("CopilotKitCore - Suggestions Config Management", () => {
       expect(result.isLoading).toBe(false);
     });
 
+    it("removes the suggestions a static config produced, without a reload", async () => {
+      copilotKitCore.addSuggestionsConfig({
+        suggestions: [{ title: "Kept", message: "kept" }],
+        available: "always",
+      });
+      const removed = copilotKitCore.addSuggestionsConfig({
+        suggestions: [
+          { title: "Removed 1", message: "removed 1" },
+          { title: "Removed 2", message: "removed 2" },
+        ],
+        available: "always",
+      });
+      copilotKitCore.reloadSuggestions("test");
+      expect(
+        copilotKitCore.getSuggestions("test").suggestions.map((s) => s.title),
+      ).toEqual(["Kept", "Removed 1", "Removed 2"]);
+      const onSuggestionsChanged = vi.fn();
+      copilotKitCore.subscribe({ onSuggestionsChanged });
+
+      copilotKitCore.removeSuggestionsConfig(removed);
+
+      const keptSuggestions = [
+        { title: "Kept", message: "kept", isLoading: false },
+      ];
+      expect(copilotKitCore.getSuggestions("test")).toEqual({
+        suggestions: keptSuggestions,
+        isLoading: false,
+      });
+      await vi.waitFor(() => {
+        expect(onSuggestionsChanged).toHaveBeenCalledWith({
+          copilotkit: copilotKitCore,
+          agentId: "test",
+          suggestions: keptSuggestions,
+        });
+      });
+      expect(onSuggestionsChanged).toHaveBeenCalledTimes(1);
+
+      // The other config is still registered: a reload shows it again.
+      copilotKitCore.reloadSuggestions("test");
+      expect(copilotKitCore.getSuggestions("test").suggestions).toEqual(
+        keptSuggestions,
+      );
+    });
+
+    it("leaves agents the removed config produced nothing for untouched", async () => {
+      const forA = copilotKitCore.addSuggestionsConfig({
+        suggestions: [{ title: "For A", message: "a" }],
+        available: "always",
+        consumerAgentId: "a",
+      });
+      copilotKitCore.addSuggestionsConfig({
+        suggestions: [{ title: "For B", message: "b" }],
+        available: "always",
+        consumerAgentId: "b",
+      });
+      copilotKitCore.reloadSuggestions("a");
+      copilotKitCore.reloadSuggestions("b");
+      const before = copilotKitCore.getSuggestions("b");
+      const onSuggestionsChanged = vi.fn();
+      copilotKitCore.subscribe({ onSuggestionsChanged });
+
+      copilotKitCore.removeSuggestionsConfig(forA);
+
+      expect(copilotKitCore.getSuggestions("a").suggestions).toEqual([]);
+      // Same object: nothing about agent "b" changed.
+      expect(copilotKitCore.getSuggestions("b")).toBe(before);
+      expect(before.suggestions.map((s) => s.title)).toEqual(["For B"]);
+      await vi.waitFor(() => {
+        expect(onSuggestionsChanged).toHaveBeenCalledTimes(1);
+      });
+      expect(onSuggestionsChanged.mock.calls[0]![0].agentId).toBe("a");
+    });
+
+    it("does not publish suggestions when the removed id produced none", async () => {
+      copilotKitCore.addSuggestionsConfig({
+        suggestions: [{ title: "Kept", message: "kept" }],
+        available: "always",
+      });
+      copilotKitCore.reloadSuggestions("test");
+      const before = copilotKitCore.getSuggestions("test");
+      const onSuggestionsChanged = vi.fn();
+      const onSuggestionsConfigChanged = vi.fn();
+      copilotKitCore.subscribe({
+        onSuggestionsChanged,
+        onSuggestionsConfigChanged,
+      });
+
+      copilotKitCore.removeSuggestionsConfig("not-a-config");
+
+      await vi.waitFor(() => {
+        expect(onSuggestionsConfigChanged).toHaveBeenCalledTimes(1);
+      });
+      expect(onSuggestionsChanged).not.toHaveBeenCalled();
+      expect(copilotKitCore.getSuggestions("test")).toBe(before);
+    });
+
+    it("aborts only the removed config's generation and keeps the others loading", async () => {
+      const providerAgent = new MockAgent({ agentId: "default" });
+      const consumerAgent = new MockAgent({ agentId: "test" });
+      copilotKitCore.addAgent__unsafe_dev_only({
+        id: "default",
+        agent: providerAgent as any,
+      });
+      copilotKitCore.addAgent__unsafe_dev_only({
+        id: "test",
+        agent: consumerAgent as any,
+      });
+      const removed = copilotKitCore.addSuggestionsConfig(
+        createSuggestionsConfig({ instructions: "Removed" }),
+      );
+      const kept = copilotKitCore.addSuggestionsConfig(
+        createSuggestionsConfig({ instructions: "Kept" }),
+      );
+      copilotKitCore.reloadSuggestions("test");
+      const [removedRun, keptRun] = providerAgent.clone.mock.results.map(
+        (result) => result.value as MockAgent,
+      );
+      const onFinishedLoading = vi.fn();
+      copilotKitCore.subscribe({
+        onSuggestionsFinishedLoading: onFinishedLoading,
+      });
+
+      copilotKitCore.removeSuggestionsConfig(removed);
+
+      expect(removedRun!.abortRun).toHaveBeenCalledTimes(1);
+      expect(keptRun!.abortRun).not.toHaveBeenCalled();
+      // The other generation is still in flight.
+      expect(copilotKitCore.getSuggestions("test").isLoading).toBe(true);
+
+      copilotKitCore.removeSuggestionsConfig(kept);
+
+      expect(keptRun!.abortRun).toHaveBeenCalledTimes(1);
+      expect(copilotKitCore.getSuggestions("test")).toEqual({
+        suggestions: [],
+        isLoading: false,
+      });
+      await vi.waitFor(() => {
+        expect(onFinishedLoading).toHaveBeenCalledWith({
+          copilotkit: copilotKitCore,
+          agentId: "test",
+        });
+      });
+      // Neither aborted run sends its request.
+      expect(providerAgent.runAgentCalls).toHaveLength(0);
+    });
+
     it("should notify subscribers when config is removed", async () => {
       const config = createSuggestionsConfig();
       const id = copilotKitCore.addSuggestionsConfig(config);
