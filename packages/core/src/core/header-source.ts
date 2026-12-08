@@ -130,7 +130,7 @@ export class HeaderSourceResolver {
 
     if (this.inFlight?.generation === generation) {
       this.inFlight.reportFailure =
-        this.inFlight.reportFailure && reportFailure;
+        this.inFlight.reportFailure || reportFailure;
       return this.inFlight.promise;
     }
 

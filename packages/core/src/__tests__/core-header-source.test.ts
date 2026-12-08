@@ -292,4 +292,34 @@ describe("CopilotKitCore header source", () => {
     // @ts-expect-error the returned object is shared; copy it before modifying
     result.Authorization = "mutated";
   });
+
+  it.each([true, false])(
+    "preserves reporting for mixed concurrent callers (first reports: %s)",
+    async (firstReports) => {
+      let rejectHeaders!: (reason: Error) => void;
+
+      const builder = vi.fn(
+        () =>
+          new Promise<Record<string, string>>((_, reject) => {
+            rejectHeaders = reject;
+          }),
+      );
+
+      const core = new CopilotKitCore({ headers: builder });
+      const onError = vi.fn();
+      core.subscribe({ onError });
+
+      const first = core.resolveHeaders(firstReports);
+      const second = core.resolveHeaders(!firstReports);
+
+      expect(builder).toHaveBeenCalledTimes(1);
+
+      rejectHeaders(new Error("headers failed"));
+
+      await Promise.allSettled([first, second]);
+
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0]![0].code).toBe("header_resolution_failed");
+    },
+  );
 });
