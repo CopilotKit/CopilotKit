@@ -353,6 +353,9 @@ importers:
       react-dom:
         specifier: 19.2.3
         version: 19.2.3(react@19.2.3)
+      semver:
+        specifier: ^7.8.5
+        version: 7.8.5
       zod:
         specifier: '>=3.22.3'
         version: 3.25.76
