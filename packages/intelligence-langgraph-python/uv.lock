@@ -315,7 +315,7 @@ wheels = [
 
 [[package]]
 name = "copilotkit-intelligence-langgraph"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "copilotkit-intelligence-runtime" },
@@ -348,7 +348,7 @@ dev = [
 
 [[package]]
 name = "copilotkit-intelligence-runtime"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "../runtime-python" }
 dependencies = [
     { name = "httpx" },
@@ -361,7 +361,7 @@ dependencies = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "mcp", specifier = ">=1.12,<2" },
-    { name = "starlette", specifier = ">=0.41,<1" },
+    { name = "starlette", specifier = ">=0.41,<2" },
     { name = "websockets", specifier = ">=14,<16" },
 ]
 
