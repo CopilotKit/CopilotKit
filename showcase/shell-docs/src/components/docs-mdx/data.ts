@@ -171,6 +171,29 @@ const DOCS_ONLY_INTEGRATIONS: Integration[] = [
     features: [],
     demos: [],
   },
+  {
+    name: "ADK JS",
+    slug: "google-adk-js",
+    category: "agent-framework",
+    language: "typescript",
+    description:
+      "Google ADK agents in TypeScript, run inside the CopilotKit runtime by @ag-ui/adk-js.",
+    partner_docs: null,
+    repo: "",
+    copilotkit_version: "",
+    backend_url: "",
+    deployed: true,
+    docs_mode: "generated",
+    sort_order: 16,
+    // `requestInputTool` and `requireConfirmation` end the run with an AG-UI
+    // interrupt, and a resume carries the user's answer back.
+    interrupt_pattern: "native",
+    thread_persistence_pattern: "adk-session",
+    agent_config_pattern: "shared-state",
+    auth_pattern: "runtime-onrequest",
+    features: [],
+    demos: [],
+  },
 ];
 
 export function getIntegrations(): Integration[] {
