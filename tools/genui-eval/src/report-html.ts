@@ -123,8 +123,8 @@ ${rows || `<tr><td colspan="10">This run has no samples.</td></tr>`}
 <h3>What the measures mean</h3>
 <dl class="legend">
 <dt>Valid output</dt><dd>The reply parses, follows A2UI 1.0 and uses only components it sent.</dd>
-<dt>Render result</dt><dd>Every surface rendered in jsdom with a root component and no crash.</dd>
-<dt>Right component</dt><dd>The reply used the expected components and props, had no rejected operation, and showed no figure that is not in the test data.</dd>
+<dt>Render result</dt><dd>Every surface rendered in jsdom with a root component and no crash. A reply with no UI is not graded here.</dd>
+<dt>Right component</dt><dd>The reply used the expected components and props, had no rejected operation, and showed no figure that is not in the test data. A reply with no UI fails it when the case expects UI, and is not graded when the case expects prose.</dd>
 <dt>First and final render</dt><dd>When the stream first held a surface that could render, and when a surface last changed, in ms after the request was sent. You see the median, p95 and p99. n counts the samples that showed UI.</dd>
 <dt>Cost to your agent</dt><dd>What generative UI adds to your agent: its tools, the tokens of their definitions, the context it receives, and the UI it writes. Medians, in tokens estimated as characters / 4. "unknown" means the run could not see it.</dd>
 </dl>
@@ -375,7 +375,7 @@ function casesSection(report: EvidenceReport) {
   const failed = report.cases.filter((c) => !c.passed).length;
   return `<section id="cases" aria-labelledby="cases-heading" tabindex="-1">
 <h2 id="cases-heading">Cases</h2>
-<p>${report.cases.length} cases, ${failed} failed. A case passes when every sample passes valid output, render result and right component. Failed cases start open. Open a case to see the request, what a good answer does, and what each sample did.</p>
+<p>${report.cases.length} cases, ${failed} failed. A case passes when every sample passes valid output and fails neither render result nor right component. Failed cases start open. Open a case to see the request, what a good answer does, and what each sample did.</p>
 <div id="case-tools" class="tools" hidden>
 <label><input type="checkbox" id="failed-only"> Show failed cases only</label>
 <button type="button" id="open-all">Open all cases</button>

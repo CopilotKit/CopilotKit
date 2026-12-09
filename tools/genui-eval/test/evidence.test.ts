@@ -371,6 +371,54 @@ describe("buildEvidenceReport", () => {
       ["cut", false],
     ]);
   });
+
+  describe("a reply with no UI", () => {
+    const noUI = (caseId: string) =>
+      sample({ case: caseId, surfaces: 0, components: [], renders: [] });
+    const cases = [
+      evalCase("wants-ui"),
+      evalCase("wants-prose", { expect: { ui: false } }),
+    ];
+
+    it("fails right component and leaves render ungraded when the case expects UI", () => {
+      const [built] = report([noUI("wants-ui")], cases).cases;
+      expect(built.samples[0].pass).toEqual({
+        validOutput: true,
+        render: null,
+        rightComponent: false,
+      });
+      expect(built.samples[0].reasons.rightComponent).toEqual([
+        "no UI where the case expects UI",
+      ]);
+      expect(built.passed).toBe(false);
+    });
+
+    it("leaves render and right component ungraded when the case expects prose", () => {
+      const [built] = report([noUI("wants-prose")], cases).cases;
+      expect(built.samples[0].pass).toEqual({
+        validOutput: true,
+        render: null,
+        rightComponent: null,
+      });
+      expect(built.passed).toBe(true);
+    });
+
+    it("counts in the setup rates only where it was graded", () => {
+      const [setup] = report(
+        [
+          noUI("wants-ui"),
+          noUI("wants-prose"),
+          sample({ case: "wants-ui", sample: 1 }),
+        ],
+        cases,
+      ).setups;
+      expect(setup.measures.render).toMatchObject({ passes: 1, total: 1 });
+      expect(setup.measures.rightComponent).toMatchObject({
+        passes: 1,
+        total: 2,
+      });
+    });
+  });
 });
 
 describe("resolveCases", () => {

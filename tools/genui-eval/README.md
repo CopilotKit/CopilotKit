@@ -119,8 +119,8 @@ The page loads nothing from the network. It needs no server and no login. You ca
 The summary has one row for each setup. A setup is one model with one transport, for example `claude/markdown`. Each row shows five measures:
 
 1. Valid output: the reply parses, follows A2UI 1.0 and uses only the components that it sent.
-2. Render result: every surface rendered in jsdom from a root component, with no crash.
-3. Right component: the reply used the expected components and props, had no rejected operation, and showed no figure that is not in the test data.
+2. Render result: every surface rendered in jsdom from a root component, with no crash. A reply with no UI is not graded here.
+3. Right component: the reply used the expected components and props, had no rejected operation, and showed no figure that is not in the test data. A reply with no UI fails it when the case expects UI, and is not graded when the case expects prose.
 4. First and final render: the median, p95 and p99 time in ms after the request. First render is when the stream first held a surface with a root component. Final render is when a surface last changed.
 5. Cost to your agent: what generative UI adds to your agent. That is its tools, the tokens of their definitions, the context it receives, and the UI it writes.
 

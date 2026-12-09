@@ -127,7 +127,10 @@ export interface CaseEvidence {
   data: NonNullable<EvalCase["context"]> | null;
   /** What a good answer does (`ui`, components, prop checks, `figuresFromData`). */
   expected: EvalCase["expect"] | null;
-  /** True when every sample passes validOutput, render and rightComponent. */
+  /**
+   * True when every sample passes valid output, and render and right
+   * component do not fail (they are ungraded for a reply with no UI).
+   */
   passed: boolean;
   samples: SampleEvidence[];
 }
@@ -169,6 +172,9 @@ const RENDER_PREFIXES = ["render crash", "surface did not render"];
 
 /** Added to validity only; it is not part of valid output (see `scoreCode`). */
 const REPAIRED_FENCE_LINE = "repaired fence line";
+
+/** Why right component fails for a reply with no UI on a case that wants UI. */
+const NO_UI_EXPECTED_UI = "no UI where the case expects UI";
 
 const setupId = (s: SampleRecord) => `${s.model}/${s.transport}`;
 
@@ -220,9 +226,35 @@ function measuresOf(s: SampleRecord) {
   return { validOutput: derive(validOutput), render: derive(render) };
 }
 
-function setupSummary(rows: readonly SampleRecord[]) {
+/**
+ * The three pass or fail measures of a sample. A reply with no UI has
+ * nothing to render or to check against the catalog, so it does not pass
+ * them by default:
+ *
+ * - render is ungraded;
+ * - right component fails when the case expects UI, and is ungraded when
+ *   it does not (or the case is unknown).
+ */
+function gradedMeasures(s: SampleRecord, known: EvalCase | undefined) {
+  const { validOutput, render } = measuresOf(s);
+  const fidelity = s.tiers.fidelity;
+  if (s.surfaces > 0) return { validOutput, render, rightComponent: fidelity };
+  const expectsUI = known?.expect.ui === true;
+  return {
+    validOutput,
+    render: { pass: null, reasons: ["no UI to render"] },
+    rightComponent: expectsUI
+      ? { pass: false, reasons: [NO_UI_EXPECTED_UI, ...fidelity.reasons] }
+      : { pass: null, reasons: [] },
+  } satisfies Record<string, TierRecord>;
+}
+
+function setupSummary(
+  rows: readonly SampleRecord[],
+  known: ReadonlyMap<string, EvalCase>,
+) {
   const first = rows[0];
-  const measures = rows.map(measuresOf);
+  const measures = rows.map((s) => gradedMeasures(s, known.get(s.case)));
   const timings = rows.flatMap((s) => (s.timing ? [s.timing] : []));
   const costs = rows.flatMap((s) => (s.agentCost ? [s.agentCost] : []));
   const summary: SetupSummary = {
@@ -238,7 +270,7 @@ function setupSummary(rows: readonly SampleRecord[]) {
     measures: {
       validOutput: gradedRate(measures.map((m) => m.validOutput)),
       render: gradedRate(measures.map((m) => m.render)),
-      rightComponent: gradedRate(rows.map((s) => s.tiers.fidelity)),
+      rightComponent: gradedRate(measures.map((m) => m.rightComponent)),
       firstRenderMs: spread(
         timings.flatMap((t) =>
           t.firstRenderMs === null ? [] : [t.firstRenderMs],
@@ -265,9 +297,9 @@ function setupSummary(rows: readonly SampleRecord[]) {
   return summary;
 }
 
-function sampleEvidence(s: SampleRecord) {
-  const { validOutput, render } = measuresOf(s);
-  const { fidelity, judgement, quality } = s.tiers;
+function sampleEvidence(s: SampleRecord, known: EvalCase | undefined) {
+  const { validOutput, render, rightComponent } = gradedMeasures(s, known);
+  const { judgement, quality } = s.tiers;
   const evidence: SampleEvidence = {
     setup: setupId(s),
     sample: s.sample,
@@ -275,12 +307,12 @@ function sampleEvidence(s: SampleRecord) {
     pass: {
       validOutput: validOutput.pass,
       render: render.pass,
-      rightComponent: fidelity.pass,
+      rightComponent: rightComponent.pass,
     },
     reasons: {
       validOutput: validOutput.reasons,
       render: render.reasons,
-      rightComponent: fidelity.reasons,
+      rightComponent: rightComponent.reasons,
       judgement: judgement.reasons,
       quality: quality.reasons,
     },
@@ -302,12 +334,14 @@ function caseEvidence(
   rows: readonly SampleRecord[],
   known: EvalCase | undefined,
 ) {
-  const samples = rows.map(sampleEvidence);
+  const samples = rows.map((s) => sampleEvidence(s, known));
+  // Valid output must pass; render and right component must not fail (they
+  // are ungraded for a reply that rightly shows no UI).
   const passed = samples.every(
     ({ pass }) =>
       pass.validOutput === true &&
-      pass.render === true &&
-      pass.rightComponent === true,
+      pass.render !== false &&
+      pass.rightComponent !== false,
   );
   const evidence: CaseEvidence = known
     ? {
@@ -394,7 +428,7 @@ export function buildEvidenceReport(
       totals: run.totals,
     },
     environment: { renderer: "jsdom", note: ENVIRONMENT_NOTE },
-    setups: [...setups.values()].map(setupSummary),
+    setups: [...setups.values()].map((rows) => setupSummary(rows, known)),
     cases: caseOrder.map((id) =>
       caseEvidence(id, byCase.get(id) ?? [], known.get(id)),
     ),
