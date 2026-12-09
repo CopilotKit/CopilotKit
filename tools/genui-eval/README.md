@@ -13,7 +13,10 @@ No key is needed to try it: the `offline` preset uses scripted fake models.
 ```sh
 pnpm -s --filter genui-eval eval run --preset offline
 pnpm -s --filter genui-eval eval report latest
+pnpm -s --filter genui-eval eval report latest --html
 ```
+
+The last command writes a report page that you can open and send. See [Read a report](#read-a-report).
 
 Real models go through [OpenRouter](https://openrouter.ai). Set the key, check the model ids and prices in `eval.config.ts`, and start with a cost estimate:
 
@@ -82,7 +85,7 @@ run        [--preset full] [--models a,b] [--cases all|tag:<t>] [--samples n]
            [--agent url] [--catalog standard|bi|file.json] [--cases-file file.jsonl]
            [--transports markdown,tool] [--split both|train|heldout]
            [--budget usd] [--spec file.json] [--estimate]
-report     <run|latest> [--base <run>]
+report     <run|latest> [--base <run>] [--html [--out dir]]
 failures   <run|latest> [--model id] [--tier ...] [--case id] [--limit n]
 prompt     [--transport markdown|tool] [--spec file.json] [--export-spec] [--catalog bi|file.json]
 optimize   disabled for now (see below)
@@ -91,6 +94,71 @@ calibrate  <labels.jsonl>
 ```
 
 Every command takes `--json` (for agents) and `--config <file>`, and refuses a flag it does not read. Keep `-s` in `pnpm -s --filter genui-eval eval`: without it pnpm prints the script line on stdout, so `--json` output and `prompt --export-spec > spec.json` are no longer valid JSON.
+
+## Read a report
+
+```sh
+pnpm -s --filter genui-eval eval report latest --html
+```
+
+The command writes two files to the folder of the run, `results/<run>/`, and prints their paths:
+
+- `report.html`: one page with the results of the run and the evidence for each case. Open it in a browser.
+- `report.json`: the same data, for tools. See [report.json](#reportjson).
+
+Some details of the command:
+
+- `--out <dir>` writes the files to another folder. The command makes the folder if it does not exist.
+- With `--html`, the command prints only the two paths. It does not print the text report.
+- `--html` reports one run, so it does not take `--base`.
+
+The page loads nothing from the network. It needs no server and no login. You can send `report.html` as a file, and your teammate opens it in a browser.
+
+### The summary
+
+The summary has one row for each setup. A setup is one model with one transport, for example `claude/markdown`. Each row shows five measures:
+
+1. Valid output: the reply parses, follows A2UI 1.0 and uses only the components that it sent.
+2. Render result: every surface rendered in jsdom from a root component, with no crash.
+3. Right component: the reply used the expected components and props, had no rejected operation, and showed no figure that is not in the test data.
+4. First and final render: the median, p95 and p99 time in ms after the request. First render is when the stream first held a surface with a root component. Final render is when a surface last changed.
+5. Cost to your agent: what generative UI adds to your agent. That is its tools, the tokens of their definitions, the context it receives, and the UI it writes.
+
+Each rate has a 95% interval. If the intervals of two setups overlap, the difference between them can be luck. To make the intervals narrower, run more samples.
+
+### A case
+
+Open a case to see why it passed or failed. A failed case is open when the page loads. Select "Show failed cases only" to hide the cases that passed.
+
+Each case shows:
+
+- Request: the user's message, and the earlier turns if the case has them.
+- Expected: the test data, and what a good answer does (components, prop checks, figures from the data).
+- Actual: for each setup and sample, pass or fail for each measure with the reasons. Then the timing, the cost to your agent, the reply that the user reads, the A2UI surfaces, and the DOM that jsdom rendered.
+
+At its start, a run copies its cases to `cases.jsonl` in the folder of the run. A later change to a cases file does not change the report of that run.
+
+### What a pass does not prove
+
+- A pass in jsdom is not proof of the quality in a real browser. jsdom builds the DOM, but it has no layout, no styles and no paint.
+- The times are stream timing: when the stream held a surface with a root component. They are not the time when a browser painted it.
+- The token counts are estimates: the number of characters divided by 4.
+- A `runtime:` endpoint runs the middleware itself. The report cannot see its tools and context, so they show as unknown.
+
+### report.json
+
+`report.json` holds the data of the page. Its `schema` is `genui-eval/report@1`. Read `schema` before you read the rest.
+
+| Key           | What it holds                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `schema`      | The version of the format: `"genui-eval/report@1"`.                                                                |
+| `generatedAt` | When the report was built, as an ISO time.                                                                         |
+| `run`         | The run: its id, start and end time, git commit, preset, catalog, cases file, judge, skipped cases and totals.     |
+| `environment` | Where the surfaces rendered (`"jsdom"`), with a note on what that means for the results.                           |
+| `setups`      | One entry for each model and transport: the five measures in `measures`, the model tokens and the model cost.      |
+| `cases`       | One entry for each case: the request, the earlier turns, the test data, what it expects, `passed` and each sample. |
+
+A sample in `cases` has `timing`, `agentCost`, `visibleText`, `surfaceContent` and `renders`. A run that did not record them gets `null` for each. Its valid output and render result come from the validity reasons of the sample.
 
 ## Any agent and any catalog
 
@@ -164,7 +232,13 @@ A candidate is accepted only if no model gets worse at validity on the held-out 
 - `fixtures/offline/`: replies of the offline fake model.
 - `fixtures/catalogs/`: example inputs for `--catalog` and `--cases-file`.
 - `fixtures/reference/`: one great answer per case (`<id>.markdown.txt`, and the same operations as a tool call in `<id>.tool.txt`). The judge gets it as the bar for quality. `eval run --config reference.config.ts --preset reference` checks that every reference passes the code tiers.
-- `results/` (git-ignored): `run.json` and `samples.jsonl` per run. Query them with DuckDB if the CLI does not answer a question:
+- `results/` (git-ignored): one folder for each run, with these files:
+  - `run.json`: the plan and the totals of the run.
+  - `samples.jsonl`: one line for each sample.
+  - `cases.jsonl`: a copy of the cases of the run.
+  - `report.json` and `report.html`: the report, after `eval report <run> --html`.
+
+  Query `run.json` and `samples.jsonl` with DuckDB if the CLI does not answer a question:
 
   ```sql
   SELECT model, avg(CASE WHEN tiers.validity.pass THEN 1 ELSE 0 END)

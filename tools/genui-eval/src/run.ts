@@ -14,6 +14,7 @@ import {
   MAX_OUTPUT_TOKENS,
   costOf,
   estimateSampleCost,
+  estimateTokens,
   tokenBound,
   worstSampleCost,
 } from "./cost";
@@ -27,9 +28,16 @@ import { isComposeModel } from "./compose";
 import { createLanguageModel, isEndpointModel, requireKey } from "./models";
 import type { CallMeta } from "./models";
 import { RenderChecker } from "./render-check";
-import { RESULTS_DIR, appendSample, newRunId, writeRun } from "./results";
+import {
+  RESULTS_DIR,
+  appendSample,
+  newRunId,
+  writeCases,
+  writeRun,
+} from "./results";
 import type { RunRecord, SampleRecord } from "./results";
 import { scoreCode } from "./score";
+import type { TierResult } from "./score";
 
 /** One sample to run. */
 interface Task {
@@ -197,7 +205,7 @@ export function promptFingerprint(
   const bounds: Partial<Record<Transport, number>> = {};
   for (const t of transports) {
     hashes[t] = shortHash(prompts[t]);
-    sizes[t] = Math.ceil(prompts[t].length / 4);
+    sizes[t] = estimateTokens(prompts[t]);
     bounds[t] = tokenBound(prompts[t]);
   }
   return { hashes, sizes, bounds };
@@ -336,6 +344,9 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
     totals: { samples: 0, costUsd: 0 },
   };
   writeRun(run, root);
+  // A copy of the cases, so a later edit to a cases file does not change the run's report.
+  const planned = new Map(tasks.map((task) => [task.case.id, task.case]));
+  writeCases(run.id, [...planned.values()], root);
 
   const judgeModel = createLanguageModel({ model: plan.judge });
   const checker = new RenderChecker(catalog.source);
@@ -487,10 +498,14 @@ async function runTask(
     .map(providerStop)
     .find(Boolean);
   // A reply cut at the token cap says how long the model ran, not whether it
-  // writes valid A2UI: validity is ungraded, like a failed judge.
-  const validityReasons = out.cut
-    ? ["cut at the output token cap", ...code.validity.reasons]
-    : code.validity.reasons;
+  // writes valid A2UI: validity and its parts are ungraded, like a failed judge.
+  const graded = (result: TierResult) =>
+    out.cut
+      ? {
+          pass: null,
+          reasons: ["cut at the output token cap", ...result.reasons],
+        }
+      : result;
   const sample: SampleRecord = {
     case: task.case.id,
     request: task.case.message,
@@ -511,10 +526,7 @@ async function runTask(
     transport: task.transport,
     sample: task.sample,
     tiers: {
-      validity: {
-        pass: out.cut ? null : code.validity.pass,
-        reasons: validityReasons,
-      },
+      validity: graded(code.validity),
       fidelity: code.fidelity,
       judgement: {
         // Graded only when the judge graded: a failed judge leaves it
@@ -534,12 +546,7 @@ async function runTask(
         score: qualityScore,
       },
     },
-    recoveredValidity: {
-      pass: out.cut ? null : code.recoveredValidity.pass,
-      reasons: out.cut
-        ? ["cut at the output token cap", ...code.recoveredValidity.reasons]
-        : code.recoveredValidity.reasons,
-    },
+    recoveredValidity: graded(code.recoveredValidity),
     promptTokens: out.promptTokens,
     outputTokens: out.outputTokens,
     costUsd:
@@ -554,6 +561,21 @@ async function runTask(
     components: [...new Set(checks.flatMap((c) => c.components))],
     // Surfaces the user ends up with: a deleted one is not UI.
     surfaces: out.surfaces.length - checks.filter((c) => c.deleted).length,
+    measures: {
+      validOutput: graded(code.validOutput),
+      render: graded(code.render),
+    },
+    timing: out.timing,
+    agentCost: out.agentCost,
+    visibleText: out.visibleText,
+    surfaceContent: out.surfaces,
+    // The system prompt stays out: it is the same for every sample (see promptHashes).
+    renders: checks.map(({ surfaceId, rendered, crash, html }) => ({
+      surfaceId,
+      rendered,
+      crash,
+      html,
+    })),
     output: {
       text: out.text,
       toolCalls: out.toolCalls,

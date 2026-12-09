@@ -4,12 +4,42 @@ import { createFakeModel } from "../src/fake";
 import { runSample } from "../src/harness";
 import type { SampleOutput } from "../src/harness";
 import { RenderChecker } from "../src/render-check";
+import type { SurfaceCheck } from "../src/render-check";
 import { scoreCode } from "../src/score";
 import type { Transport } from "../src/config";
 
 const cases = Object.fromEntries(loadCases("train").map((c) => [c.id, c]));
 const checker = new RenderChecker();
 afterAll(() => checker.close());
+
+/** A reply with no text, no surfaces and no errors. */
+function createOutput(overrides?: Partial<SampleOutput>): SampleOutput {
+  return {
+    text: "",
+    visibleText: "",
+    toolCalls: [],
+    surfaces: [],
+    rejected: [],
+    parseErrors: [],
+    promptTokens: 0,
+    outputTokens: 0,
+    systemPrompt: "",
+    ...overrides,
+  };
+}
+
+/** A surface that rendered a single text, with no problems. */
+function createCheck(overrides?: Partial<SurfaceCheck>): SurfaceCheck {
+  return {
+    surfaceId: "s",
+    rendered: true,
+    errors: [],
+    rejected: [],
+    components: ["Text"],
+    proseOnly: false,
+    ...overrides,
+  };
+}
 
 async function score(id: string, transport: Transport = "markdown") {
   const c = cases[id];
@@ -56,15 +86,7 @@ describe("scoreCode with real rendering", () => {
     async (scenario) => {
       const photo = "https://example.com/photo.png";
       const card = { id: "card", component: "EntityCard", title: "Product" };
-      const out: SampleOutput = {
-        text: "",
-        visibleText: "",
-        toolCalls: [],
-        rejected: [],
-        parseErrors: [],
-        promptTokens: 0,
-        outputTokens: 0,
-        systemPrompt: "",
+      const out = createOutput({
         surfaces: [
           {
             surfaceId: "photos",
@@ -124,7 +146,7 @@ describe("scoreCode with real rendering", () => {
             ],
           },
         ],
-      };
+      });
       const checks = await checker.check(out.surfaces);
       expect(checks[0].errors).toEqual([]);
       expect(checks[0].rendered).toBe(true);
@@ -142,15 +164,7 @@ describe("scoreCode with real rendering", () => {
 
   it("checks expected props on template instances after the first 50", async () => {
     const photo = "https://example.com/photo.png";
-    const out: SampleOutput = {
-      text: "",
-      visibleText: "",
-      toolCalls: [],
-      rejected: [],
-      parseErrors: [],
-      promptTokens: 0,
-      outputTokens: 0,
-      systemPrompt: "",
+    const out = createOutput({
       surfaces: [
         {
           surfaceId: "template-photos",
@@ -186,7 +200,7 @@ describe("scoreCode with real rendering", () => {
           ],
         },
       ],
-    };
+    });
     const checks = await checker.check(out.surfaces);
     expect(checks[0].errors).toEqual([]);
     expect(checks[0].rendered).toBe(true);
@@ -229,6 +243,52 @@ describe("scoreCode with real rendering", () => {
     const { scores } = await score("engine-strokes");
     expect(scores.validity.pass).toBe(false);
     expect(scores.validity.reasons).toContain("invalid fence line");
+  });
+
+  it("fails valid output, not render, for a broken fence line", async () => {
+    const { scores } = await score("engine-strokes");
+    expect(scores.validOutput.reasons).toContain("invalid fence line");
+    expect(scores.render).toEqual({ pass: true, reasons: [] });
+  });
+
+  it("fails render, not valid output, for a crashed surface", () => {
+    const scores = scoreCode(cases["cafes-map"], createOutput(), [
+      createCheck({ rendered: false, crash: "boom" }),
+    ]);
+    expect(scores.render).toEqual({
+      pass: false,
+      reasons: ["render crash: boom"],
+    });
+    expect(scores.validOutput).toEqual({ pass: true, reasons: [] });
+  });
+
+  it("keeps validity as every problem, surface by surface", () => {
+    const out = createOutput({
+      error: "timeout",
+      parseErrors: ["invalid fence line: Unexpected token"],
+    });
+    const scores = scoreCode(cases["cafes-map"], out, [
+      createCheck({ rendered: false, crash: "boom", missing: ["a"] }),
+      createCheck({ surfaceId: "t", rendered: false, missing: ["b"] }),
+    ]);
+    expect(scores.validity.reasons).toEqual([
+      "run error: timeout",
+      "invalid fence line",
+      "render crash: boom",
+      'missing component: "a" is referenced but never sent',
+      "surface did not render (no root)",
+      'missing component: "b" is referenced but never sent',
+    ]);
+    expect(scores.validOutput.reasons).toEqual([
+      "run error: timeout",
+      "invalid fence line",
+      'missing component: "a" is referenced but never sent',
+      'missing component: "b" is referenced but never sent',
+    ]);
+    expect(scores.render.reasons).toEqual([
+      "render crash: boom",
+      "surface did not render (no root)",
+    ]);
   });
 
   it("fails judgement when a UI case gets prose, and passes a prose-only case", async () => {
@@ -534,59 +594,55 @@ describe("scoreCode with real rendering", () => {
     ]);
     expect(check.missing).toEqual(["missing"]);
     expect(check.reachable).toEqual(["root"]);
-    const out = {
-      text: "",
-      visibleText: "",
-      toolCalls: [],
+    const out = createOutput({
       surfaces: [{ surfaceId: "hole", operations: [] } as never],
-      rejected: [],
-      parseErrors: [],
-      promptTokens: 0,
-      outputTokens: 0,
-      systemPrompt: "",
-    };
-    expect(
-      scoreCode(cases["cafes-map"], out, [check]).validity.reasons[0],
-    ).toContain('missing component: "missing"');
+    });
+    const scores = scoreCode(cases["cafes-map"], out, [check]);
+    expect(scores.validity.reasons[0]).toContain(
+      'missing component: "missing"',
+    );
+    expect(scores.validOutput).toEqual({
+      pass: false,
+      reasons: ['missing component: "missing" is referenced but never sent'],
+    });
+    expect(scores.render).toEqual({ pass: true, reasons: [] });
   });
 
   it("counts a photo in an EntityCard for an Image|EntityCard.image expectation", async () => {
-    const withCards = (image?: string): SampleOutput => ({
-      text: "",
-      visibleText: "",
-      toolCalls: [],
-      surfaces: [
-        {
-          surfaceId: "s",
-          target: "chat",
-          status: "ready",
-          catalogId: "copilotkit://standard",
-          rejected: [],
-          operations: [
-            {
-              version: "1.0",
-              createSurface: {
-                surfaceId: "s",
-                components: [
-                  {
-                    id: "root",
-                    component: "Column",
-                    children: ["map", "card"],
-                  },
-                  { id: "map", component: "Map", markers: [] },
-                  { id: "card", component: "EntityCard", title: "Café", image },
-                ],
+    const withCards = (image?: string) =>
+      createOutput({
+        surfaces: [
+          {
+            surfaceId: "s",
+            target: "chat",
+            status: "ready",
+            catalogId: "copilotkit://standard",
+            rejected: [],
+            operations: [
+              {
+                version: "1.0",
+                createSurface: {
+                  surfaceId: "s",
+                  components: [
+                    {
+                      id: "root",
+                      component: "Column",
+                      children: ["map", "card"],
+                    },
+                    { id: "map", component: "Map", markers: [] },
+                    {
+                      id: "card",
+                      component: "EntityCard",
+                      title: "Café",
+                      image,
+                    },
+                  ],
+                },
               },
-            },
-          ],
-        },
-      ],
-      rejected: [],
-      parseErrors: [],
-      promptTokens: 0,
-      outputTokens: 0,
-      systemPrompt: "",
-    });
+            ],
+          },
+        ],
+      });
     const c = {
       ...cases["cafes-map"],
       expect: { ui: true, components: ["Map", "Image|EntityCard.image"] },
@@ -603,26 +659,9 @@ describe("scoreCode with real rendering", () => {
   });
 
   it("flags a surface made only of text", async () => {
-    const out = {
-      text: "",
-      visibleText: "",
-      toolCalls: [],
-      surfaces: [{ surfaceId: "s" } as never],
-      rejected: [],
-      parseErrors: [],
-      promptTokens: 0,
-      outputTokens: 0,
-      systemPrompt: "",
-    };
+    const out = createOutput({ surfaces: [{ surfaceId: "s" } as never] });
     const scores = scoreCode(cases["capital-of-france"], out, [
-      {
-        surfaceId: "s",
-        rendered: true,
-        errors: [],
-        rejected: [],
-        components: ["Column", "Text"],
-        proseOnly: true,
-      },
+      createCheck({ components: ["Column", "Text"], proseOnly: true }),
     ]);
     expect(scores.judgement.reasons).toEqual([
       "UI where prose alone is right",

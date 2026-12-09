@@ -11,7 +11,20 @@ export interface TierResult {
 }
 
 export interface CodeScores {
-  /** It parses, follows A2UI 1.0 and renders. */
+  /**
+   * The reply parses, follows A2UI 1.0 and references only components it
+   * sent. Fails on a run error, a parse error or a missing component.
+   */
+  validOutput: TierResult;
+  /**
+   * Every surface rendered in jsdom with a root and no crash. Fails on a
+   * render crash or a surface with no root.
+   */
+  render: TierResult;
+  /**
+   * It parses, follows A2UI 1.0 and renders: the reasons of `validOutput`
+   * and `render`, per surface, plus a repaired fence line.
+   */
   validity: TierResult;
   /** Validity after the client or experimental repair has recovered the reply. */
   recoveredValidity: TierResult;
@@ -50,6 +63,19 @@ function meetsExpected(
   });
 }
 
+/** Why one surface did not render, and the ids it references but never sent. */
+function surfaceProblems(check: SurfaceCheck) {
+  const render = check.crash
+    ? [`render crash: ${check.crash}`]
+    : check.rendered
+      ? []
+      : ["surface did not render (no root)"];
+  const missing = (check.missing ?? []).map(
+    (id) => `missing component: "${id}" is referenced but never sent`,
+  );
+  return { render, missing };
+}
+
 const tier = (reasons: string[]): TierResult => ({
   pass: reasons.length === 0,
   reasons,
@@ -65,16 +91,21 @@ export function scoreCode(
   out: SampleOutput,
   checks: SurfaceCheck[],
 ): CodeScores {
-  const validity: string[] = [];
-  if (out.error) validity.push(`run error: ${out.error}`);
-  validity.push(...out.parseErrors.map((e) => e.replace(/: .*/, "")));
-  for (const check of checks) {
-    if (check.crash) validity.push(`render crash: ${check.crash}`);
-    else if (!check.rendered) validity.push("surface did not render (no root)");
-    for (const id of check.missing ?? []) {
-      validity.push(`missing component: "${id}" is referenced but never sent`);
-    }
-  }
+  const parsing = [
+    ...(out.error ? [`run error: ${out.error}`] : []),
+    ...out.parseErrors.map((e) => e.replace(/: .*/, "")),
+  ];
+  const surfaces = checks.map(surfaceProblems);
+  const validOutput = [
+    ...parsing,
+    ...surfaces.flatMap((surface) => surface.missing),
+  ];
+  const render = surfaces.flatMap((surface) => surface.render);
+  // Per surface, its render problem comes before its missing components.
+  const validity = [
+    ...parsing,
+    ...surfaces.flatMap((surface) => [...surface.render, ...surface.missing]),
+  ];
 
   const fidelity: string[] = [];
   for (const rejected of out.rejected) {
@@ -117,6 +148,8 @@ export function scoreCode(
     judgement.push("surface with prose only");
 
   return {
+    validOutput: tier(validOutput),
+    render: tier(render),
     validity: tier([
       ...validity,
       ...((out.repairedLines?.length ?? 0) > 0 ? ["repaired fence line"] : []),

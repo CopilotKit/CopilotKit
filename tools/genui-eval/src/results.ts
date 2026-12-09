@@ -7,8 +7,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Split } from "./cases";
+import type { GenerativeUISurfaceContent } from "@copilotkit/shared";
+import type { EvalCase, Split } from "./cases";
 import type { ModelEntry, Transport } from "./config";
+import type { AgentCost, SampleTiming } from "./harness";
+import type { SurfaceCheck } from "./render-check";
 
 /** Where runs are written: results/ next to the tool, or $GENUI_EVAL_RESULTS. */
 export const RESULTS_DIR = process.env.GENUI_EVAL_RESULTS
@@ -63,6 +66,27 @@ export interface SampleRecord {
   components: string[];
   /** Number of surfaces. */
   surfaces: number;
+  /**
+   * The two parts of validity: the reply parses, follows A2UI and sends
+   * every component it references (`validOutput`), and every surface
+   * renders with a root and no crash (`render`). Absent in older runs.
+   */
+  measures?: { validOutput: TierRecord; render: TierRecord };
+  /** When the UI could first and last render (stream timing). Absent in older runs. */
+  timing?: SampleTiming;
+  /** What generative UI cost the developer's agent. Absent in older runs. */
+  agentCost?: AgentCost;
+  /** The reply as the user reads it. Absent in older runs. */
+  visibleText?: string;
+  /** The A2UI surfaces as the client received them. Absent in older runs. */
+  surfaceContent?: GenerativeUISurfaceContent[];
+  /**
+   * How each surface rendered in jsdom, with its DOM (capped) when it
+   * rendered. Absent in older runs.
+   */
+  renders?: Array<
+    Pick<SurfaceCheck, "surfaceId" | "rendered" | "crash" | "html">
+  >;
   /** The reply, for `failures`. */
   output: {
     text: string;
@@ -146,6 +170,29 @@ export function appendSample(
   const dir = runDir(id, root);
   mkdirSync(dir, { recursive: true });
   appendFileSync(`${dir}samples.jsonl`, `${JSON.stringify(sample)}\n`);
+}
+
+/** Writes the cases of a run to cases.jsonl, one case per line. */
+export function writeCases(id: string, cases: EvalCase[], root = RESULTS_DIR) {
+  const dir = runDir(id, root);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    `${dir}cases.jsonl`,
+    cases.map((c) => `${JSON.stringify(c)}\n`).join(""),
+  );
+}
+
+/**
+ * The cases a run copied at its start (cases.jsonl). Undefined for a run
+ * written before runs copied their cases.
+ */
+export function readCases(id: string, root = RESULTS_DIR) {
+  const file = `${runDir(id, root)}cases.jsonl`;
+  if (!existsSync(file)) return undefined;
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as EvalCase);
 }
 
 /** Reads a run and its samples. `id` may be "latest". */

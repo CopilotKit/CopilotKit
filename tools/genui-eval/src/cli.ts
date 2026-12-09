@@ -12,11 +12,14 @@ import {
 } from "./catalog";
 import type { EvalConfig, Preset, Transport } from "./config";
 import { resolvePlan, TRANSPORTS } from "./config";
+import { estimateTokens } from "./cost";
+import { buildEvidenceReport, resolveCases } from "./evidence";
 import { renderedPrompts } from "./harness";
 import { calibrate, readLabels } from "./judge";
 import type { LabelRow } from "./judge";
 import { buildReport, failures, formatReport } from "./report";
-import { TIERS, readRun } from "./results";
+import { renderReportHtml } from "./report-html";
+import { TIERS, readRun, runDir } from "./results";
 import { defaultGenerativeUIPromptSpec } from "@copilotkit/shared";
 import type { Tier } from "./results";
 import { isComposeModel } from "./compose";
@@ -32,7 +35,9 @@ const USAGE = `genui-eval: measure and improve the A2UI output of the generative
              [--codex-concurrency n] [--repair] [--cases all|tag:<t>] [--samples n]
              [--transports markdown,tool] [--split both|train|heldout]
              [--budget usd] [--spec file.json] [--estimate]
-  report     <run|latest> [--base <run>]
+  report     <run|latest> [--base <run>] [--html [--out dir]]
+             --html writes report.json and report.html to --out (default: the
+             run's folder) and prints only their two paths, not the text report
   failures   <run|latest> [--model id] [--tier validity|fidelity|judgement|quality]
              [--case id] [--limit n]
   prompt     [--transport markdown|tool] [--spec file.json] [--export-spec]
@@ -79,6 +84,8 @@ const options = {
   estimate: { type: "boolean" },
   "export-spec": { type: "boolean" },
   base: { type: "string" },
+  html: { type: "boolean" },
+  out: { type: "string" },
   model: { type: "string" },
   tier: { type: "string" },
   case: { type: "string" },
@@ -112,7 +119,7 @@ const COMMAND_FLAGS: Record<string, readonly Flag[]> = {
     "spec",
     "estimate",
   ],
-  report: ["base"],
+  report: ["base", "html", "out"],
   failures: ["model", "tier", "case", "limit"],
   prompt: ["transport", "spec", "export-spec", "catalog"],
   // optimize is left out: it is disabled and refuses any call.
@@ -321,10 +328,33 @@ async function commandRun(config: EvalConfig, values: Values) {
 }
 
 function commandReport(values: Values, positionals: string[]) {
+  if (values.out && !values.html) throw new Error("--out goes with --html");
+  if (values.html && values.base)
+    throw new Error(
+      "--html reports one run: drop --base, or drop --html to compare two runs",
+    );
   const data = readRun(positionals[0] ?? "latest");
+  if (values.html) return writeHtmlReport(values, data);
   const base = values.base ? readRun(values.base) : undefined;
   const report = buildReport(data, base);
   print(values, report, formatReport(report));
+}
+
+/**
+ * Writes report.json and report.html of a run to --out (default: the run's
+ * folder) and prints their absolute paths.
+ */
+function writeHtmlReport(values: Values, data: ReturnType<typeof readRun>) {
+  const report = buildEvidenceReport(data, { cases: resolveCases(data.run) });
+  const dir = resolve(values.out ?? runDir(data.run.id));
+  mkdirSync(dir, { recursive: true });
+  const paths = {
+    json: resolve(dir, "report.json"),
+    html: resolve(dir, "report.html"),
+  };
+  writeFileSync(paths.json, `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(paths.html, renderReportHtml(report));
+  print(values, paths, `${paths.json}\n${paths.html}`);
 }
 
 /**
@@ -401,7 +431,7 @@ function commandPrompt(values: Values) {
     Object.entries(shown)
       .map(
         ([t, text]) =>
-          `===== ${t} (~${Math.ceil(text.length / 4)} tokens) =====\n${text}`,
+          `===== ${t} (~${estimateTokens(text)} tokens) =====\n${text}`,
       )
       .join("\n"),
   );

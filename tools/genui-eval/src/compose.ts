@@ -161,18 +161,45 @@ export function composeHeaders(
 }
 
 /**
+ * The size in characters of the `compose` tool definition as `tools/list`
+ * gives it (name, description, input schema): what holding the tool costs
+ * the agent. Undefined when the server does not list it or `tools/list`
+ * fails, so the call still runs.
+ */
+async function composeToolChars(session: McpSession) {
+  try {
+    const { tools } = await session.request("tools/list", {});
+    const tool = Array.isArray(tools)
+      ? tools.find((t) => t?.name === "compose")
+      : undefined;
+    return tool === undefined ? undefined : JSON.stringify(tool).length;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Calls the `compose` tool of the Compose MCP server at `url`.
  *
  * @returns The operations of the surface, or the error: the tool error
  *   Compose gave (both attempts invalid, unknown catalog) or why the call
- *   failed (no server, 401).
+ *   failed (no server, 401). With them, `ms`: the time of a cold call, from
+ *   the session handshake through `tools/list` to the `tools/call` response,
+ *   as an agent that opens a session pays it (absent when the call failed
+ *   before a response), and `toolChars`: the size of
+ *   the `compose` tool definition the server lists (absent when it does not
+ *   list it).
  */
 export async function callCompose(
   url: string,
   args: ComposeArgs,
   headers: Record<string, string> = {},
-): Promise<{ operations: unknown[] } | { error: string }> {
+): Promise<
+  | { operations: unknown[]; ms: number; toolChars?: number }
+  | { error: string; ms?: number; toolChars?: number }
+> {
   const session = new McpSession(url, headers);
+  const started = performance.now();
   try {
     await session.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
@@ -180,21 +207,24 @@ export async function callCompose(
       clientInfo: { name: "genui-eval", version: "0.0.0" },
     });
     await session.notify("notifications/initialized");
+    const toolChars = await composeToolChars(session);
     const result = await session.request("tools/call", {
       name: "compose",
       arguments: args,
     });
+    const measures = { ms: performance.now() - started, toolChars };
     if (result.isError) {
       return {
         error: `compose tool error: ${contentText(result) || "no text"}`,
+        ...measures,
       };
     }
     const output = (result.structuredContent ??
       JSON.parse(contentText(result))) as { operations?: unknown };
     if (!Array.isArray(output?.operations)) {
-      return { error: "compose: the result has no operations" };
+      return { error: "compose: the result has no operations", ...measures };
     }
-    return { operations: output.operations };
+    return { operations: output.operations, ...measures };
   } catch (error) {
     return { error: (error as Error).message };
   } finally {

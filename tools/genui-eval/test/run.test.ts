@@ -1,9 +1,18 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadCases } from "../src/cases";
+import type { EvalCase } from "../src/cases";
 import { defineEvalConfig, resolvePlan } from "../src/config";
-import { readRun } from "../src/results";
+import {
+  JUDGE_ATTEMPTS,
+  MAX_JUDGE_TOKENS,
+  MAX_OUTPUT_TOKENS,
+  worstSampleCost,
+} from "../src/cost";
+import { readCases, readRun, writeRun } from "../src/results";
+import type { RunRecord } from "../src/results";
 import { interleaveSplits, runEval } from "../src/run";
 
 const root = `${mkdtempSync(join(tmpdir(), "genui-eval-"))}/`;
@@ -223,13 +232,7 @@ describe("interleaveSplits", () => {
 });
 
 describe("worstSampleCost", () => {
-  it("bounds a sample by the capped reply and every judge attempt", async () => {
-    const {
-      worstSampleCost,
-      MAX_OUTPUT_TOKENS,
-      MAX_JUDGE_TOKENS,
-      JUDGE_ATTEMPTS,
-    } = await import("../src/cost");
+  it("bounds a sample by the capped reply and every judge attempt", () => {
     const priced = defineEvalConfig({
       ...config,
       prices: {
@@ -280,7 +283,6 @@ describe("runEval budget with concurrency", () => {
 
   it("counts the conversation of a case in the reservation", async () => {
     const c = priced();
-    const { loadCases } = await import("../src/cases");
     const long = {
       ...loadCases("train")[0],
       history: [{ role: "user" as const, content: "x".repeat(400_000) }],
@@ -299,5 +301,130 @@ describe("runEval budget with concurrency", () => {
     });
     expect(run.stopped).toBe("budget");
     expect(run.totals.samples).toBe(0);
+  });
+});
+
+describe("runEval evidence", () => {
+  const prose: EvalCase = {
+    id: "prose-only",
+    message: "What is a flat white?",
+    catalog: "standard",
+    tags: ["probe"],
+    expect: { ui: false },
+  };
+  let cafesMap: EvalCase;
+  let stored: ReturnType<typeof readRun>;
+
+  // One offline run on both transports, shared by the tests below.
+  beforeAll(async () => {
+    const found = loadCases("train").find((c) => c.id === "cafes-map");
+    if (!found) throw new Error("cafes-map is missing from the train cases");
+    cafesMap = found;
+    const run = await runEval({
+      config,
+      plan: resolvePlan(config, "offline"),
+      split: "train",
+      budgetUsd: 1,
+      root,
+      cases: [cafesMap, prose].map((c) => ({
+        case: c,
+        split: "train" as const,
+      })),
+    });
+    stored = readRun(run.id, root);
+  });
+
+  const sampleOf = (id: string) =>
+    stored.samples.find((s) => s.case === id && s.transport === "markdown");
+
+  it("copies each planned case once into cases.jsonl", () => {
+    // Two transports plan each case twice; the copy holds it once.
+    expect(readCases(stored.run.id, root)).toEqual([cafesMap, prose]);
+  });
+
+  it("stores the measures, timing, agent cost, reply and rendered DOM of a sample", () => {
+    const map = sampleOf("cafes-map");
+    expect(map?.measures).toEqual({
+      validOutput: { pass: true, reasons: [] },
+      render: { pass: true, reasons: [] },
+    });
+    expect(map?.timing).toEqual({
+      firstRenderMs: expect.any(Number),
+      finalRenderMs: expect.any(Number),
+      totalMs: expect.any(Number),
+    });
+    expect(map?.agentCost).toMatchObject({ tools: 0, toolTokens: 0 });
+    expect(map?.agentCost?.outputTokens).toBeGreaterThan(0);
+    expect(map?.visibleText).toContain(
+      "Here are four classic Viennese coffee houses.",
+    );
+    expect(map?.surfaceContent?.map((s) => s.surfaceId)).toEqual(["cafes"]);
+    expect(map?.renders).toEqual([
+      {
+        surfaceId: "cafes",
+        rendered: true,
+        html: expect.stringContaining("Caf%C3%A9_Diglas_Interior.jpg"),
+      },
+    ]);
+  });
+
+  it("stores no surfaces, renders or render times for a prose reply", () => {
+    const reply = sampleOf("prose-only");
+    expect(reply?.surfaceContent).toEqual([]);
+    expect(reply?.renders).toEqual([]);
+    expect(reply?.timing).toMatchObject({
+      firstRenderMs: null,
+      finalRenderMs: null,
+    });
+  });
+
+  it("reads a run written before samples carried evidence", () => {
+    const legacy: RunRecord = {
+      id: "legacy-run",
+      kind: "run",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      gitSha: "abc",
+      promptHashes: {},
+      promptSizes: {},
+      preset: "offline",
+      models: [{ id: "fake", model: "fake:offline" }],
+      transports: ["markdown"],
+      split: "train",
+      samplesPerCase: 1,
+      judge: "fake:judge",
+      budgetUsd: 1,
+      estimatedCostUsd: 0,
+      totals: { samples: 1, costUsd: 0 },
+    };
+    writeRun(legacy, root);
+    const line = {
+      case: "cafes-map",
+      split: "train",
+      tags: ["smoke"],
+      model: "fake",
+      modelName: "fake:offline",
+      transport: "markdown",
+      sample: 0,
+      tiers: {
+        validity: { pass: true, reasons: [] },
+        fidelity: { pass: true, reasons: [] },
+        judgement: { pass: true, reasons: [], score: 0.8 },
+        quality: { pass: true, reasons: [], score: 0.8 },
+      },
+      promptTokens: 10,
+      outputTokens: 5,
+      costUsd: 0,
+      judgeCostUsd: 0,
+      components: ["Map"],
+      surfaces: 1,
+      output: { text: "ok", toolCalls: [], parseErrors: [] },
+    };
+    writeFileSync(
+      `${root}legacy-run/samples.jsonl`,
+      `${JSON.stringify(line)}\n`,
+    );
+    const { samples } = readRun("legacy-run", root);
+    expect(samples).toEqual([line]);
+    expect(readCases("legacy-run", root)).toBeUndefined();
   });
 });

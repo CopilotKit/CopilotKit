@@ -43,7 +43,7 @@ import {
   standardUI,
 } from "./engine";
 import type { GenerativeUI } from "./engine";
-import { MAX_OUTPUT_TOKENS, tokenBound } from "./cost";
+import { MAX_OUTPUT_TOKENS, estimateTokens, tokenBound } from "./cost";
 import { agentUrl, isAgentModel, isFakeModel } from "./models";
 import { appFunctions, loadCatalog } from "./catalog";
 import {
@@ -83,6 +83,59 @@ export interface SampleOutput {
   outputTokens: number;
   /** The system prompt the model saw. */
   systemPrompt: string;
+  /**
+   * When the UI could first and last render. `runSample` always sets it;
+   * an output built by hand may leave it out.
+   */
+  timing?: SampleTiming;
+  /**
+   * What generative UI cost the developer's agent. `runSample` always sets
+   * it; an output built by hand may leave it out.
+   */
+  agentCost?: AgentCost;
+}
+
+/**
+ * When the UI of a sample could render, in ms since the run was
+ * subscribed. This is stream timing, not browser paint: a surface "can
+ * render" once the client holds it with a component of id "root".
+ *
+ * - Tool transport: the surfaces of the ACTIVITY_SNAPSHOT and
+ *   ACTIVITY_DELTA events.
+ * - Markdown transport: the reply text, parsed again by the client's code
+ *   on each text delta that holds a new line (and once at the end).
+ * - Compose: one response, so first = final = the whole cold call (handshake, tool list and `tools/call`).
+ */
+export interface SampleTiming {
+  /** The first moment a surface with a root could render. Null when none could. */
+  firstRenderMs: number | null;
+  /** The last moment such a surface changed. Null when none could render. */
+  finalRenderMs: number | null;
+  /** The whole run, until its last event. */
+  totalMs: number;
+}
+
+/**
+ * What generative UI costs the developer's agent, measured on the input
+ * the agent receives after GenerativeUIMiddleware. Tokens are estimated
+ * (characters / 4, see `estimateTokens`).
+ *
+ * A `runtime:` endpoint runs the middleware remotely, so its tools and
+ * context are unknown (null).
+ */
+export interface AgentCost {
+  /** The tools generative UI adds: render_ui on the tool transport, 0 on markdown, 1 for Compose. */
+  tools: number | null;
+  /** The size of those tool definitions. */
+  toolTokens: number | null;
+  /** The generative UI context the agent receives (guide, schema, catalog), not the case data. */
+  contextTokens: number | null;
+  /**
+   * The UI the agent writes, which also stays in later turns: the a2ui
+   * fence text (markdown), the render_ui arguments (tool), or the intent
+   * and data sent to Compose.
+   */
+  outputTokens: number;
 }
 
 /**
@@ -134,7 +187,7 @@ function recordingModel(
           .map((m) => (typeof m.content === "string" ? m.content : ""))
           .join("\n");
         if (!record.input)
-          record.input = Math.ceil(promptToText(params.prompt).length / 4);
+          record.input = estimateTokens(promptToText(params.prompt));
         return params;
       },
       wrapStream: async ({ doStream }) => {
@@ -158,20 +211,28 @@ function recordingModel(
 /**
  * The agent the middleware calls. With a spec, it swaps the guide that the
  * middleware put in the context for the guide of the spec (same manifest,
- * other wording), then runs the built-in agent.
+ * other wording). It hands the input the inner agent receives to
+ * `onInput`, then runs the inner agent.
  */
 class SpecAgent extends AbstractAgent {
   constructor(
     private readonly inner: AbstractAgent,
     private readonly spec: GenerativeUIPromptSpec | undefined,
+    private readonly onInput: (input: RunAgentInput) => void,
   ) {
     super();
   }
 
   run(input: RunAgentInput): Observable<BaseEvent> {
-    if (!this.spec) return this.inner.run(input);
+    const agentInput = this.withSpecGuide(input);
+    this.onInput(agentInput);
+    return this.inner.run(agentInput);
+  }
+
+  private withSpecGuide(input: RunAgentInput) {
+    if (!this.spec) return input;
     const envelope = readCopilotKitUIEnvelope(input.forwardedProps);
-    if (!envelope) return this.inner.run(input);
+    if (!envelope) return input;
     const prompt = buildGenerativeUIPrompt(
       envelopeToManifest(envelope),
       this.spec,
@@ -181,8 +242,81 @@ class SpecAgent extends AbstractAgent {
         ? { ...entry, value: prompt }
         : entry,
     );
-    return this.inner.run({ ...input, context });
+    return { ...input, context };
   }
+}
+
+/** The key of a context entry, to find the case's own entries in an input. */
+const contextKey = (entry: { description: string; value: string }) =>
+  JSON.stringify([entry.description, entry.value]);
+
+/**
+ * The tools and context that generative UI adds to the input of the agent,
+ * in estimated tokens. The eval's client sends no tools of its own, so
+ * every tool in the input is generative UI's. A context entry is generative
+ * UI's unless it is one of the case's own entries (`caseEntries`, keys of
+ * `caseContext` by `contextKey`): the guide, the schema and the catalog,
+ * whether the middleware added them (tool) or the client did (markdown).
+ */
+function inputCost(input: RunAgentInput, caseEntries: ReadonlySet<string>) {
+  const added = input.context.filter(
+    (entry) => !caseEntries.has(contextKey(entry)),
+  );
+  return {
+    tools: input.tools.length,
+    toolTokens: estimateTokens(
+      input.tools.map((tool) => JSON.stringify(tool)).join(""),
+    ),
+    contextTokens: estimateTokens(
+      added.map((entry) => `${entry.description}:\n${entry.value}\n`).join(""),
+    ),
+  };
+}
+
+/** True when a surface has a component with id "root", so it can render. */
+function hasRoot(content: GenerativeUISurfaceContent) {
+  return content.operations.some((op) => {
+    if ("createSurface" in op) {
+      return (op.createSurface.components ?? []).some((c) => c.id === "root");
+    }
+    if ("updateComponents" in op) {
+      return op.updateComponents.components.some((c) => c.id === "root");
+    }
+    return false;
+  });
+}
+
+/** A reply text as the one assistant message the client parses. */
+function replyMessage(text: string) {
+  const message: Message = { id: "reply", role: "assistant", content: text };
+  return message;
+}
+
+/**
+ * The surfaces with a root that a reply text renders on a mounted target,
+ * parsed by the client's code as the text streams in, as a key that
+ * changes when they change. Null when no such surface renders yet.
+ */
+function markdownRenderKey(
+  text: string,
+  catalog: ReturnType<typeof catalogFor>,
+) {
+  const targets = new Set(catalog.manifest.targets.map((target) => target.id));
+  const { surfaces } = buildMarkdownSurfaces([replyMessage(text)], {
+    ui: catalog.ui,
+    functions: catalog.functions,
+    running: true,
+  });
+  const shown = surfaces.filter((s) => targets.has(s.target) && hasRoot(s));
+  return shown.length === 0 ? null : JSON.stringify(shown);
+}
+
+/** The text of the a2ui fences of a reply, without the prose around them. */
+function fenceText(text: string) {
+  return splitA2UIMarkdown(text)
+    .filter((segment) => segment.type === "a2ui")
+    .map((segment) => segment.text)
+    .join("");
 }
 
 /** Applies the JSON Patch ops the middleware sends in ACTIVITY_DELTA. */
@@ -357,12 +491,51 @@ interface Collected {
     reason?: string;
   }>;
   error?: string;
+  timing: SampleTiming;
 }
 
-/** Collects the events of a run into the reply, the tool calls and the surfaces. */
-export function collect(events: Observable<BaseEvent>) {
+/**
+ * Collects the events of a run into the reply, the tool calls, the
+ * surfaces and the timing (see `SampleTiming`). The clock starts when the
+ * run is subscribed.
+ *
+ * @param events - The events of the run.
+ * @param options - `renderKey`, for the markdown transport: the surfaces
+ *   with a root that a reply text renders, as a key, or null when none
+ *   does (see `markdownRenderKey`). It runs on each text delta that holds a
+ *   new line, and once at the end if the text grew since. Without it, only
+ *   activity events (tool transport) count as renders.
+ */
+export function collect(
+  events: Observable<BaseEvent>,
+  options: { renderKey?: (text: string) => string | null } = {},
+) {
   return new Promise<Collected>((resolve) => {
+    const { renderKey } = options;
     let text = "";
+    let t0 = 0;
+    const since = () => performance.now() - t0;
+    let firstRenderMs: number | null = null;
+    let finalRenderMs: number | null = null;
+    const markRender = (at: number) => {
+      firstRenderMs ??= at;
+      finalRenderMs = at;
+    };
+    /** An activity event changed a surface: a render once any surface has a root. */
+    const surfaceChanged = (content: GenerativeUISurfaceContent) => {
+      if (firstRenderMs !== null || hasRoot(content)) markRender(since());
+    };
+    let lastKey: string | null = null;
+    let probedLength = 0;
+    let lastTextAt = 0;
+    const probeText = (at: number) => {
+      if (!renderKey) return;
+      probedLength = text.length;
+      const key = renderKey(text);
+      if (key === null || key === lastKey) return;
+      lastKey = key;
+      markRender(at);
+    };
     const args = new Map<string, string>();
     const toolNames = new Map<string, string>();
     const surfaces = new Map<string, GenerativeUISurfaceContent>();
@@ -375,12 +548,17 @@ export function collect(events: Observable<BaseEvent>) {
       [...args]
         .filter(([id]) => toolNames.get(id) === GENERATIVE_UI_RENDER_TOOL)
         .map(([, value]) => value);
+    t0 = performance.now();
     events.subscribe({
       next: (event: any) => {
         switch (event.type) {
-          case EventType.TEXT_MESSAGE_CONTENT:
-            text += event.delta ?? "";
+          case EventType.TEXT_MESSAGE_CONTENT: {
+            const delta: string = event.delta ?? "";
+            text += delta;
+            lastTextAt = since();
+            if (delta.includes("\n")) probeText(lastTextAt);
             break;
+          }
           case EventType.TOOL_CALL_START:
             args.set(event.toolCallId, "");
             toolNames.set(event.toolCallId, event.toolCallName);
@@ -393,16 +571,20 @@ export function collect(events: Observable<BaseEvent>) {
             break;
           case EventType.ACTIVITY_SNAPSHOT:
             if (event.activityType === GENERATIVE_UI_ACTIVITY_TYPE) {
-              surfaces.set(event.messageId, structuredClone(event.content));
+              const content = structuredClone(event.content);
+              surfaces.set(event.messageId, content);
+              surfaceChanged(content);
             }
             break;
           case EventType.ACTIVITY_DELTA: {
             const content = surfaces.get(event.messageId);
-            if (content)
+            if (content) {
               applyPatch(
                 content as unknown as Record<string, unknown>,
                 event.patch,
               );
+              surfaceChanged(content);
+            }
             break;
           }
           case EventType.TOOL_CALL_RESULT: {
@@ -432,23 +614,21 @@ export function collect(events: Observable<BaseEvent>) {
             break;
         }
       },
-      error: (e: unknown) =>
-        resolve({
-          text,
-          toolArgs: renderArgs(),
-          surfaces,
-          toolResults,
-          error: String((e as Error)?.message ?? e),
-        }),
-      complete: () =>
-        resolve({
-          text,
-          toolArgs: renderArgs(),
-          surfaces,
-          toolResults,
-          error,
-        }),
+      error: (e: unknown) => finish(String((e as Error)?.message ?? e)),
+      complete: () => finish(error),
     });
+    function finish(runError: string | undefined) {
+      // The last line of a fence may end without a new line.
+      if (text.length !== probedLength) probeText(lastTextAt);
+      resolve({
+        text,
+        toolArgs: renderArgs(),
+        surfaces,
+        toolResults,
+        error: runError,
+        timing: { firstRenderMs, finalRenderMs, totalMs: since() },
+      });
+    }
   });
 }
 
@@ -464,12 +644,14 @@ export function collect(events: Observable<BaseEvent>) {
  *   runs the middleware itself.
  *
  * An endpoint does not show its prompt or its token counts, so `record`
- * stays empty for it.
+ * stays empty for it. `onAgentInput` gets the input the agent receives
+ * after the middleware; a `runtime:` endpoint never calls it.
  */
 function runAgent(
   input: Parameters<typeof runSample>[0],
   runInput: RunAgentInput,
   record: Parameters<typeof recordingModel>[1],
+  onAgentInput: (input: RunAgentInput) => void,
 ): Observable<BaseEvent> {
   const { entry } = input;
   if (isAgentModel(entry.model)) {
@@ -480,7 +662,7 @@ function runAgent(
     if (entry.model.startsWith("runtime:")) return endpoint.run(runInput);
     return new GenerativeUIMiddleware().run(
       runInput,
-      new SpecAgent(endpoint, input.spec),
+      new SpecAgent(endpoint, input.spec, onAgentInput),
     );
   }
   if (!input.model) {
@@ -494,8 +676,44 @@ function runAgent(
   });
   return new GenerativeUIMiddleware().run(
     runInput,
-    new SpecAgent(agent, input.spec),
+    new SpecAgent(agent, input.spec, onAgentInput),
   );
+}
+
+/**
+ * One case through an agent (see `runAgent`): what it sent back, with the
+ * timing and the cost to the agent. The tools and context are measured on
+ * the input the agent receives; the output is the UI it wrote, as it wrote
+ * it (before any repair).
+ */
+async function runAgentSample(
+  input: Parameters<typeof runSample>[0],
+  runInput: RunAgentInput,
+  record: Parameters<typeof recordingModel>[1],
+  catalog: ReturnType<typeof catalogFor>,
+) {
+  const caseEntries = new Set(caseContext(input.case).map(contextKey));
+  let measured: Omit<AgentCost, "outputTokens"> = {
+    tools: null,
+    toolTokens: null,
+    contextTokens: null,
+  };
+  const events = runAgent(input, runInput, record, (agentInput) => {
+    measured = inputCost(agentInput, caseEntries);
+  });
+  const isMarkdown = input.transport === "markdown";
+  const collected = await collect(
+    events,
+    isMarkdown ? { renderKey: (text) => markdownRenderKey(text, catalog) } : {},
+  );
+  const ui = isMarkdown
+    ? fenceText(collected.text)
+    : collected.toolArgs.join("");
+  const agentCost: AgentCost = {
+    ...measured,
+    outputTokens: estimateTokens(ui),
+  };
+  return { ...collected, agentCost };
 }
 
 /**
@@ -505,21 +723,40 @@ function runAgent(
  */
 async function runCompose(
   input: Parameters<typeof runSample>[0],
-  manifest: ReturnType<typeof catalogFor>["manifest"],
-): Promise<Collected> {
+  catalog: ReturnType<typeof catalogFor>,
+) {
   const { entry } = input;
+  const args = composeArgs(input.case, catalog.manifest);
   const result = await callCompose(
     agentUrl(entry.model),
-    composeArgs(input.case, manifest),
+    args,
     composeHeaders(entry.headers),
   );
-  return {
-    text: "operations" in result ? composeReply(result.operations) : "",
+  const text = "operations" in result ? composeReply(result.operations) : "";
+  const ms = result.ms ?? 0;
+  // One response: the UI renders, whole, when it arrives.
+  const renderMs = markdownRenderKey(text, catalog) === null ? null : ms;
+  const agentCost: AgentCost = {
+    tools: 1,
+    // The same estimate as `estimateTokens`, from the definition's length.
+    toolTokens:
+      result.toolChars === undefined ? null : Math.ceil(result.toolChars / 4),
+    contextTokens: 0,
+    // The intent and data the agent sends. The catalog is not counted: in
+    // production it is a reference, not text the agent writes.
+    outputTokens: estimateTokens(
+      JSON.stringify({ intent: args.intent, data: args.data }),
+    ),
+  };
+  const collected: Collected = {
+    text,
     toolArgs: [],
     surfaces: new Map(),
     toolResults: [],
     ...("error" in result ? { error: result.error } : {}),
+    timing: { firstRenderMs: renderMs, finalRenderMs: renderMs, totalMs: ms },
   };
+  return { ...collected, agentCost };
 }
 
 /**
@@ -567,8 +804,8 @@ export async function runSample(input: {
     );
   }
   const collected = isComposeModel(input.entry.model)
-    ? await runCompose(input, catalog.manifest)
-    : await collect(runAgent(input, runInput, record));
+    ? await runCompose(input, catalog)
+    : await runAgentSample(input, runInput, record, catalog);
   const repairedLines: string[] = [];
   if (input.repair && input.transport === "markdown") {
     const result = repairFences(collected.text);
@@ -597,12 +834,7 @@ export async function runSample(input: {
     // The client repairs a line off by one closer; count it apart, so
     // validity as the model wrote it stays readable.
     repairedLines.push(...fence.repaired);
-    const message = {
-      id: "reply",
-      role: "assistant",
-      content: collected.text,
-    } as Message;
-    const result = buildMarkdownSurfaces([message], {
+    const result = buildMarkdownSurfaces([replyMessage(collected.text)], {
       ui: catalog.ui,
       functions: catalog.functions,
       running: false,
@@ -659,6 +891,8 @@ export async function runSample(input: {
     outputTokens:
       record.output || tokenBound(collected.text + collected.toolArgs.join("")),
     systemPrompt: record.system,
+    timing: collected.timing,
+    agentCost: collected.agentCost,
   };
 }
 

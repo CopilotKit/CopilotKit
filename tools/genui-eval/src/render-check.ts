@@ -8,6 +8,13 @@ export interface SurfaceCheck {
   surfaceId: string;
   /** The surface has a root and rendered without crashing. */
   rendered: boolean;
+  /**
+   * The HTML the surface rendered in jsdom (the container's innerHTML).
+   * jsdom has no layout and no stylesheet, so this is markup only. Capped
+   * in length; a cut ends with `<!-- truncated -->`. Absent when the
+   * surface did not render.
+   */
+  html?: string;
   /** Components that showed the error fallback (invalid props and the like). */
   errors: Array<{ componentId: string; message: string }>;
   /** Operations the client rejected when it ingested them. */

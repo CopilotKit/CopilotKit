@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadCasesFile } from "../src/cases";
 import { catalogSource, loadCatalog } from "../src/catalog";
 import { agentModel } from "../src/cli";
-import { composeArgs, composeHeaders } from "../src/compose";
+import { callCompose, composeArgs, composeHeaders } from "../src/compose";
+import type { ComposeArgs } from "../src/compose";
 import { defineEvalConfig, resolvePlan } from "../src/config";
 import { runSample } from "../src/harness";
 import { failures } from "../src/report";
@@ -20,6 +21,10 @@ const fixture = (name: string) =>
   fileURLToPath(new URL(`../fixtures/catalogs/${name}`, import.meta.url));
 const CASES_FILE = fixture("demo.cases.jsonl");
 const catalog = loadCatalog(catalogSource(fixture("demo.json")));
+const manifest =
+  catalog.source.kind === "manifest"
+    ? catalog.source.manifest
+    : (undefined as never);
 const cases = Object.fromEntries(
   loadCasesFile(CASES_FILE).map((c) => [c.id, c]),
 );
@@ -72,14 +77,24 @@ const ANSWERS: Record<string, unknown[] | string> = {
     'compose failed: attempt 1: operation 0: unknown component "Card"',
 };
 
+/** The `compose` tool the server lists. Its JSON is 78 characters long. */
+const COMPOSE_TOOL = {
+  name: "compose",
+  description: "Renders UI.",
+  inputSchema: { type: "object" },
+};
+
 /**
  * A Compose MCP server over Streamable HTTP, enough for the eval's client:
- * a session, the initialized notification, and `compose` answered over SSE.
- * It takes only `Authorization: Bearer cmp_test`.
+ * a session, the initialized notification, `tools/list` (except under
+ * `/no-list/`, which answers it with "method not found"), and `compose`
+ * answered over SSE. It takes only `Authorization: Bearer cmp_test`.
  */
 let server: Server;
 let url: string;
-const calls: Array<{ arguments: any; headers: IncomingHttpHeaders }> = [];
+let origin: string;
+const calls: Array<{ arguments: ComposeArgs; headers: IncomingHttpHeaders }> =
+  [];
 
 beforeAll(async () => {
   server = createServer(async (req, res) => {
@@ -117,6 +132,22 @@ beforeAll(async () => {
         );
       return;
     }
+    if (message.method === "tools/list") {
+      const listed = req.url?.startsWith("/no-list/")
+        ? { error: { code: -32601, message: "Method not found" } }
+        : {
+            result: {
+              tools: [
+                { name: "other", inputSchema: { type: "object" } },
+                COMPOSE_TOOL,
+              ],
+            },
+          };
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...listed }));
+      return;
+    }
     calls.push({ arguments: message.params.arguments, headers: req.headers });
     const answer = ANSWERS[message.params.arguments.intent];
     const result =
@@ -140,7 +171,8 @@ beforeAll(async () => {
       );
   });
   await new Promise<void>((resolve) => server.listen(0, resolve));
-  url = `http://localhost:${(server.address() as AddressInfo).port}/mcp`;
+  origin = `http://localhost:${(server.address() as AddressInfo).port}`;
+  url = `${origin}/mcp`;
 });
 afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
@@ -166,12 +198,7 @@ const config = defineEvalConfig({
 
 describe("compose arguments", () => {
   it("sends the request as the intent, the context as the data and the catalog inline", () => {
-    const args = composeArgs(
-      cases["demo-revenue-kpi"],
-      catalog.source.kind === "manifest"
-        ? catalog.source.manifest
-        : (undefined as never),
-    );
+    const args = composeArgs(cases["demo-revenue-kpi"], manifest);
     expect(args.intent).toBe("How did revenue do in November?");
     expect(args.data).toMatchObject({ revenue: 42000 });
     expect(args.catalog.manifest.catalogId).toBe("demo/cards@1");
@@ -189,6 +216,34 @@ describe("compose arguments", () => {
       Authorization: "Bearer x",
     });
     expect(composeHeaders(undefined, {})).toEqual({});
+  });
+});
+
+describe("callCompose", () => {
+  const call = (caseId: string, at = url) =>
+    callCompose(at, composeArgs(cases[caseId], manifest), {
+      authorization: `Bearer ${KEY}`,
+    });
+
+  it("times the tool call and sizes the listed compose tool", async () => {
+    const result = await call("demo-revenue-kpi");
+    expect(result).toHaveProperty("operations");
+    expect(result.ms).toBeGreaterThanOrEqual(0);
+    expect(result.toolChars).toBe(78);
+  });
+
+  it("keeps the timing and tool size on a compose tool error", async () => {
+    const result = await call("demo-quarter-kpis");
+    expect(result).toHaveProperty("error");
+    expect(result.ms).toBeGreaterThanOrEqual(0);
+    expect(result.toolChars).toBe(78);
+  });
+
+  it("still calls compose when the server does not support tools/list", async () => {
+    const result = await call("demo-revenue-kpi", `${origin}/no-list/mcp`);
+    expect(result).toHaveProperty("operations");
+    expect(result.ms).toBeGreaterThanOrEqual(0);
+    expect(result.toolChars).toBeUndefined();
   });
 });
 

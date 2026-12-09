@@ -307,6 +307,16 @@ resolveDynamic = resolveModule.tryResolveDynamicValue;
 
 const THREAD = "eval";
 
+/** Most characters of rendered HTML kept per surface. */
+const HTML_CAP = 200_000;
+const TRUNCATED_MARKER = "<!-- truncated -->";
+
+/** `html` cut to `HTML_CAP` characters, with a marker when it was cut. */
+function capHtml(html: string) {
+  if (html.length <= HTML_CAP) return html;
+  return html.slice(0, HTML_CAP) + TRUNCATED_MARKER;
+}
+
 /**
  * A component of a catalog the worker has no code for: a box that names
  * the component and renders the child components it gets, so every
@@ -443,9 +453,12 @@ async function check(
       if (!errors.some((e) => e.componentId === r.componentId)) errors.push(r);
     }
     const hasRoot = surface.model.componentsModel.get("root") !== undefined;
+    const html = container.innerHTML;
+    const rendered = hasRoot && html.length > 0 && !crash;
     results.push({
       surfaceId: content.surfaceId,
-      rendered: hasRoot && container.innerHTML.length > 0 && !crash,
+      rendered,
+      html: rendered ? capHtml(html) : undefined,
       errors,
       rejected,
       components,
