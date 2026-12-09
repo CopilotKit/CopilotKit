@@ -1039,6 +1039,44 @@ describe("segmentSurfaceProse", () => {
     expect(whole?.kind === "surface" && whole.components).toBe(components);
   });
 
+  it("keeps a text with a visible extension in the surface", () => {
+    const components = [
+      { id: "root", component: "Column", children: ["t", "s"] },
+      {
+        id: "t",
+        component: "Text",
+        text: "Only for pro users",
+        metadata: {
+          extensions: { copilotkit: { visible: { "@path": "/isPro" } } },
+        },
+      },
+      slider("s"),
+    ];
+    const [whole] = segmentSurfaceProse(components);
+    expect(whole?.kind === "surface" && whole.components).toBe(components);
+  });
+
+  it("does not lift text out of a container with a watch extension", () => {
+    const components = [
+      {
+        id: "root",
+        component: "Column",
+        children: ["t", "s"],
+        metadata: {
+          extensions: {
+            copilotkit: {
+              watch: { "/country": { event: { name: "loadCities" } } },
+            },
+          },
+        },
+      },
+      { id: "t", component: "Text", text: "Pick a country" },
+      slider("s"),
+    ];
+    const [whole] = segmentSurfaceProse(components);
+    expect(whole?.kind === "surface" && whole.components).toBe(components);
+  });
+
   it("treats a prose root as the whole surface", () => {
     expect(
       segmentSurfaceProse([{ id: "root", component: "Text", text: "Hello" }]),

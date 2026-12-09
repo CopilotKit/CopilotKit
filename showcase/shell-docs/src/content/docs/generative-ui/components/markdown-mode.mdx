@@ -81,12 +81,35 @@ Set the markdown transport on the provider:
   </Tab>
 </Tabs>
 
-On every run, the provider then sends the agent two context entries:
+On every run, the runtime adds a guide to the agent's context. The guide tells the agent how to write the code blocks for your catalog. See [Build your own prompt](#build-your-own-prompt) for what it holds.
 
-- A compact schema of the components: their names, props, events, and slots.
-- A guide on how to write the code blocks. It has only the rules that your catalog needs, and it leaves out the advice that names a standard component your catalog does not have.
+The runtime adds no `render_ui` tool to these runs. It reads the code blocks of the reply and turns each one into a surface. The chat draws the surface in place of the block.
 
-The runtime adds no `render_ui` tool to these runs. The built-in agent puts the context entries into its system prompt. For a LangGraph Python agent, add `CopilotKitMiddleware`. Any other agent needs one thing: put the run's context entries into its system prompt.
+The built-in agent puts the context entries into its system prompt. For a LangGraph Python agent, add `CopilotKitMiddleware`. Any other agent needs one thing: put the run's context entries into its system prompt.
+
+## Write blocks of another library
+
+By default, the agent writes `a2ui` blocks. If your agent knows OpenUI Lang, json-render or Hashbrown, set its library on the runtime. See [Agent UI libraries](/generative-ui/components/formats). Your provider does not change.
+
+The guide then tells the agent to write a `ui` block. The `language` attribute names the library with its media type:
+
+````markdown
+Here is the lamp:
+
+```ui language="text/vnd.openui-lang;version=1.0"
+root = ProductCard("Desk lamp", 59, "/lamp.png")
+```
+````
+
+The media type of each library:
+
+| Library     | `language`                                        |
+| ----------- | ------------------------------------------------- |
+| OpenUI Lang | `text/vnd.openui-lang;version=1.0`                |
+| json-render | `application/vnd.json-render+json;version=0.23`   |
+| Hashbrown   | `application/vnd.hashbrown.ui+json;version=0.9`   |
+
+For A2UI, the block is `a2ui`.
 
 ## How it streams
 
@@ -99,61 +122,21 @@ The UI paints while the reply is still streaming:
 
 ## Where the UI renders
 
-- **In the reply.** A code block renders where it is in the text.
-- **In the same surface again.** A later block in the same reply with the same `surfaceId` updates that surface instead of adding a second one.
-- **On the page.** A block with a target, ```` ```a2ui target=featured ````, renders in `<GenerativeUISurface id="featured">`, or `<copilot-generative-ui-surface id="featured">` in Angular. A later reply can update it. See [Surfaces](/generative-ui/components/surfaces).
-
-If the agent leaves out `createSurface`, CopilotKit adds one.
-
-## Text inside a block
-
-The agent sometimes puts a title or a paragraph inside a block. That text is lifted out and renders as chat markdown, so only real UI ends up in a surface. The surface splits around the text into parts. The parts share their values, so a slider in one part still updates a value in another.
+Each code block renders where it is in the text, as a new surface in the chat. A later block makes another surface. It does not change an earlier one.
 
 ## Build your own prompt
 
-Some backends build the prompt themselves. Turn the context entries off, and read the same data from the run instead:
+On a markdown run, the runtime adds one context entry to the run: the guide. The guide has these parts:
 
-<Tabs groupId="frontend_framework" items={["React", "Angular", "Vue"]} persist>
-  <Tab value="React">
-    ```tsx
-    "use client";
-    import { CopilotKitProvider } from "@copilotkit/react-core";
-    import { standardUI } from "@copilotkit/react-core/generative-ui";
+- The instructions of the library that the agent writes.
+- The instructions of your catalog.
+- One line that names the code block to write.
 
-    export function Providers({ children }: { children: React.ReactNode }) {
-      return (
-        <CopilotKitProvider runtimeUrl="/api/copilotkit" generativeUI={{ ui: standardUI, transport: "markdown", sendContext: false }}>
-          {children}
-        </CopilotKitProvider>
-      );
-    }
-    ```
-  </Tab>
-  <Tab value="Angular">
-    ```ts
-    import type { ApplicationConfig } from "@angular/core";
-    import { provideCopilotKit } from "@copilotkit/angular";
-    import { provideGenerativeUI, standardUI } from "@copilotkit/angular/generative-ui";
+The runtime adds the guide when the run carries a catalog with at least one component. If the client sent a guide, the runtime guide replaces it.
 
-    export const appConfig: ApplicationConfig = {
-      providers: [
-        provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
-        provideGenerativeUI({ ui: standardUI, transport: "markdown", sendContext: false }),
-      ],
-    };
-    ```
-  </Tab>
-  <Tab value="Vue">
-    ```vue
-    <CopilotKitProvider
-      runtime-url="/api/copilotkit"
-      :generativeUI="{ ui: standardUI, transport: 'markdown', sendContext: false }"
-    >
-    ```
-  </Tab>
-</Tabs>
+Some backends build the prompt themselves. Put the context entries of the run into your system prompt. The guide is one of them.
 
-Every run carries it at `forwardedProps.copilotkit.ui`, in the A2UI v1.0 renderer capabilities shape:
+To read the catalog itself, use `forwardedProps.copilotkit.ui`. Every run carries it in the A2UI v1.0 renderer capabilities shape:
 
 ```json
 {
@@ -171,11 +154,8 @@ Every run carries it at `forwardedProps.copilotkit.ui`, in the A2UI v1.0 rendere
   },
   "metadata": {
     "extensions": {
-      "copilotkit_format": 3,
       "copilotkit_transport": "markdown",
-      "copilotkit_targets": [{ "id": "chat", "kind": "chat" }],
-      "copilotkit_surfaces": {},
-      "copilotkit_contextSent": false
+      "copilotkit_targets": [{ "id": "chat", "kind": "chat" }]
     }
   }
 }
@@ -184,21 +164,17 @@ Every run carries it at `forwardedProps.copilotkit.ui`, in the A2UI v1.0 rendere
 ```python
 ui = input.forwarded_props["copilotkit"]["ui"]
 catalog = ui["1.0"]["inlineCatalogs"][0]
-system = f"{MY_PROMPT}\n\n{catalog['instructions']}\n\nComponents:\n{json.dumps(catalog['components'])}"
+components = json.dumps(catalog["components"])
 ```
 
 What the parts hold:
 
 - `components`: the JSON Schema of each component, with its events and slots.
-- `instructions`: the guide text.
+- `instructions`: the instructions of your catalog.
+- `copilotkit_transport`: `"markdown"` for this transport.
 - `copilotkit_targets`: the targets on screen.
-- `copilotkit_surfaces`: the surfaces of the thread, with the values the user typed and the operations the browser rejected. A surface that was deleted has `"status": "deleted"`, and its id cannot be used again. A surface whose `createSurface` the browser rejected has `"status": "failed"`.
-- `copilotkit_contextSent`: `true` when the context entries were also sent, so a backend never adds the schema twice.
 
-Two more options for these backends:
-
-- `includeCatalog: false` leaves `components` out, for a backend that already has them.
-- `agentIds: ["chat"]` sends the context and this data to those agents only.
+To give the catalog and the guide to some agents only, set `agentIds: ["chat"]` on the provider. The other agents get no guide.
 
 ## Limits
 

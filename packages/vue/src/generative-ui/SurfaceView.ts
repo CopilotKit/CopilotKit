@@ -26,11 +26,13 @@ import {
   isAsyncIssue,
   isRecord,
   issueKey,
+  readComponentExtensions,
   validateSchemaSync,
   withoutRejectedNulls,
 } from "@copilotkit/shared/generative-ui";
 import type {
   AnyGenerativeUI,
+  GenerativeUIComponentExtensions,
   GenerativeUIInvokeResult,
 } from "@copilotkit/shared/generative-ui";
 import {
@@ -68,6 +70,8 @@ import type {
 import { useThemeStyleSheet } from "./standard-styles";
 
 const NO_ANCESTORS: readonly string[] = [];
+/** The name of the `visible` extension in a props problem. */
+const VISIBLE_LABEL = "metadata.extensions.copilotkit.visible";
 const ROOT_STYLE = { display: "contents" };
 
 const hasOwn = (value: object, key: string) =>
@@ -148,12 +152,15 @@ type ModelData =
       values: Record<string, unknown>;
       /** The resolved `accessibility` of the component envelope. */
       accessibility: GenerativeUIAccessibility | undefined;
+      /** False when the `visible` extension resolved to `false`. */
+      visible: boolean;
     }
   | { ok: false; problem: string };
 
 function sameModelData(a: ModelData, b: ModelData) {
   if (a.ok && b.ok) {
     return (
+      a.visible === b.visible &&
       shallowEqual(a.values, b.values) &&
       shallowEqual({ ...a.accessibility }, { ...b.accessibility })
     );
@@ -168,7 +175,10 @@ function sameModelData(a: ModelData, b: ModelData) {
  * that the component set shows the local value from `overrides`. Bound
  * props, events and slots are left out, and so are the keys of the A2UI
  * component envelope; `accessibility` is resolved the same way and given on
- * its own.
+ * its own. So is the `visible` extension (`metadata.extensions.copilotkit`).
+ * A `visible` that cannot be computed is a props problem, the same as a prop
+ * that cannot be computed: the node shows the fallback and the error is
+ * reported.
  *
  * A prop is resolved again only when its raw value or a data model value it
  * read has changed. `invalidate()` drops the cache: the data model changes
@@ -197,14 +207,15 @@ class ModelPropsResolver {
   resolve(
     definition: ResolvedGenerativeUIComponent,
     properties: Record<string, unknown>,
+    extensions: GenerativeUIComponentExtensions | undefined,
     basePath: string | undefined,
     overrides: Record<string, unknown>,
     dataModel: DataModel,
   ): ModelData {
-    // The units to resolve: each model prop, and each field of the envelope's
-    // `accessibility` on its own, so a label that cannot be computed does not
-    // take the other fields with it.
-    const units: Array<{ key: string; raw: unknown; field?: string }> = [];
+    // The units to resolve: each model prop, each field of the envelope's
+    // `accessibility` on its own (so a label that cannot be computed does not
+    // take the other fields with it), and the `visible` extension.
+    const units: ResolveUnit[] = [];
     for (const key of Object.keys(properties)) {
       const isNotModelProp =
         Boolean(definition.events?.[key]) ||
@@ -212,20 +223,34 @@ class ModelPropsResolver {
         hasOwn(definition.selectors, key) ||
         A2UI_COMPONENT_ENVELOPE_KEYS.has(key);
       if (isNotModelProp) continue;
-      units.push({ key, raw: properties[key] });
+      units.push({ kind: "prop", key, raw: properties[key] });
     }
     const a11y = properties.accessibility;
     if (isRecord(a11y)) {
       for (const [field, raw] of Object.entries(a11y)) {
-        units.push({ key: `accessibility/${field}`, raw, field });
+        units.push({
+          kind: "accessibility",
+          key: `accessibility/${field}`,
+          raw,
+          field,
+        });
       }
+    }
+    if (extensions?.visible !== undefined) {
+      units.push({
+        kind: "visible",
+        key: VISIBLE_LABEL,
+        raw: extensions.visible,
+      });
     }
     const values: Record<string, unknown> = {};
     const a11yValues: Record<string, unknown> = {};
     const paths = new Set<string>();
     let problem: string | undefined;
+    let visible = true;
     const next = new Map<string, ResolvedProp>();
-    for (const { key, raw, field } of units) {
+    for (const unit of units) {
+      const { key, raw } = unit;
       const cached = this.#cache.get(key);
       const isFresh =
         cached !== undefined &&
@@ -255,24 +280,48 @@ class ModelPropsResolver {
       };
       const entry = isFresh && cached ? cached : resolve();
       next.set(key, entry);
-      if (field !== undefined) {
-        // The envelope is not a prop: a label that cannot be computed names
-        // nothing, and the component is not at fault for it. Its reads stay
-        // subscribed, so the data that fixes it brings the label.
-        if (entry.outcome.ok) a11yValues[field] = entry.outcome.value;
-      } else if (entry.outcome.ok) values[key] = entry.outcome.value;
-      else problem ??= `${key}: ${entry.outcome.message}`;
       for (const path of entry.reads.keys()) paths.add(path);
+      const { outcome } = entry;
+      switch (unit.kind) {
+        case "accessibility":
+          // The envelope is not a prop: a label that cannot be computed names
+          // nothing, and the component is not at fault for it. Its reads stay
+          // subscribed, so the data that fixes it brings the label.
+          if (outcome.ok) a11yValues[unit.field] = outcome.value;
+          break;
+        case "visible":
+          // Only `false` hides. A bound path with no value yet shows the
+          // component, as a left-out `visible` does.
+          if (outcome.ok) visible = outcome.value !== false;
+          else problem ??= `${key}: ${outcome.message}`;
+          break;
+        case "prop":
+          if (outcome.ok) values[key] = outcome.value;
+          else problem ??= `${key}: ${outcome.message}`;
+          break;
+      }
     }
     this.#cache = next;
     this.pathKey = [...paths].sort().join("\n");
     for (const [key, value] of Object.entries(overrides)) {
       if (!isPathBinding(properties[key])) values[key] = value;
     }
-    if (problem !== undefined) return { ok: false, problem };
-    return { ok: true, values, accessibility: readAccessibility(a11yValues) };
+    // A hidden component does not render, so its props cannot be wrong.
+    if (problem !== undefined && visible) return { ok: false, problem };
+    return {
+      ok: true,
+      values,
+      accessibility: readAccessibility(a11yValues),
+      visible,
+    };
   }
 }
+
+/** One value that `ModelPropsResolver` resolves. */
+type ResolveUnit =
+  | { kind: "prop"; key: string; raw: unknown }
+  | { kind: "accessibility"; key: string; raw: unknown; field: string }
+  | { kind: "visible"; key: string; raw: unknown };
 
 type Checked =
   | { ok: true; values: Record<string, unknown> }
@@ -565,6 +614,7 @@ const NodeView = defineComponent({
           componentId,
         });
       }
+      const extensions = readComponentExtensions(wire);
       return h(
         NodeBoundary,
         {
@@ -580,6 +630,7 @@ const NodeView = defineComponent({
               componentId,
               definition,
               properties: wire,
+              extensions,
               basePath,
               ancestors,
             }),
@@ -605,6 +656,11 @@ const ResolvedNode = defineComponent({
     properties: {
       type: Object as PropType<Record<string, unknown>>,
       required: true,
+    },
+    /** The CopilotKit extensions of the node, if it has any. */
+    extensions: {
+      type: Object as PropType<GenerativeUIComponentExtensions>,
+      default: undefined,
     },
   },
   setup(props) {
@@ -660,6 +716,7 @@ const ResolvedNode = defineComponent({
         const data = resolver.resolve(
           props.definition,
           props.properties,
+          props.extensions,
           props.basePath,
           overrides.value,
           dataModel.value,
@@ -689,6 +746,11 @@ const ResolvedNode = defineComponent({
       },
       { immediate: true },
     );
+    // `visible` resolved to `false`: the node renders nothing.
+    const isHidden = computed(() => {
+      const { data } = resolution.value;
+      return data.ok && !data.visible;
+    });
     const modelCheck = computed(() => {
       const { data } = resolution.value;
       return data.ok ? checkModelProps(props.definition, data.values) : data;
@@ -725,7 +787,9 @@ const ResolvedNode = defineComponent({
       (a, b) => shallowEqual({ ...a }, { ...b }),
     );
     const problem = computed(() =>
-      dataProps.value.ok ? undefined : dataProps.value.problem,
+      isHidden.value || dataProps.value.ok
+        ? undefined
+        : dataProps.value.problem,
     );
     watch(
       problem,
@@ -888,6 +952,7 @@ const ResolvedNode = defineComponent({
     provide(GenerativeUINodeKey, nodeContext);
 
     return () => {
+      if (isHidden.value) return null;
       const data = dataProps.value;
       if (!data.ok) {
         return h(DefaultNodeFallback, {
@@ -939,6 +1004,12 @@ const ResolvedNode = defineComponent({
  * (`update:<key>`), and its `slots` as Vue named slots with one VNode per
  * child. A component that throws, or whose props are invalid, shows a
  * fallback in its place, and the rest of the surface keeps working.
+ *
+ * A component with the `visible` extension
+ * (`metadata.extensions.copilotkit.visible`) renders nothing while the value
+ * is `false`. A `{"@path"}` or `{"@call"}` value follows the data model. A
+ * `visible` that cannot be computed shows the fallback, as an invalid prop
+ * does.
  *
  * The root element has `display: contents`, so it stays out of the layout,
  * and the `--a2ui-*` variables of the theme still reach every component.

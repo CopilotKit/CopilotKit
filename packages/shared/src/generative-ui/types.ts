@@ -48,6 +48,7 @@ import type {
   A2UIFunctionPermissions,
   A2UIFunctionReturnType,
 } from "./basic-functions";
+import { hasOwnKey, isRecord } from "./is-record";
 
 // Named `GenerativeUIJSONSchema` because the package root already exports a
 // `JSONSchema` (utils/json-schema.ts); the bare name would collide.
@@ -135,6 +136,102 @@ export type GenerativeUIActionBinding =
       };
     }
   | { functionCall: A2UIFunctionCall };
+
+/**
+ * The key of the CopilotKit extensions in the `metadata.extensions` of a
+ * component node. Other A2UI renderers ignore `metadata`, and no prop name
+ * of a catalog can collide with it.
+ *
+ * @experimental
+ *
+ * @example
+ * ```ts
+ * const node = {
+ *   id: "c1",
+ *   component: "Text",
+ *   text: "Hi",
+ *   metadata: { extensions: { [GENERATIVE_UI_EXTENSION_KEY]: { visible: false } } },
+ * };
+ * ```
+ */
+export const GENERATIVE_UI_EXTENSION_KEY = "copilotkit";
+
+/**
+ * A boolean that can come from the data model or from a value function:
+ * `true`, `{ "@path": "/show" }`, or `{ "@call": "calc", "args": { ... } }`.
+ *
+ * @experimental
+ *
+ * @example
+ * ```ts
+ * const visible: GenerativeUIDynamicBoolean = {
+ *   "@call": "calc",
+ *   args: { expression: "seats > 0", seats: { "@path": "/seats" } },
+ * };
+ * ```
+ */
+export type GenerativeUIDynamicBoolean =
+  | boolean
+  | { "@path": string }
+  | A2UIFunctionCall;
+
+/**
+ * The CopilotKit extensions of one component node, at
+ * `metadata.extensions.copilotkit`.
+ *
+ * @experimental
+ *
+ * @example
+ * ```ts
+ * const extensions: GenerativeUIComponentExtensions = {
+ *   visible: { "@path": "/hasCountry" },
+ *   watch: { "/country": { event: { name: "countryChanged" } } },
+ * };
+ * ```
+ */
+export interface GenerativeUIComponentExtensions {
+  /** `false` hides the component. Left out, the component shows. */
+  visible?: GenerativeUIDynamicBoolean;
+  /**
+   * Actions by JSON pointer path. When the value at a path changes (not on
+   * the first render), the engine runs the action of that path.
+   */
+  watch?: Record<string, GenerativeUIActionBinding>;
+}
+
+/**
+ * Reads the CopilotKit extensions of a component node, at
+ * `metadata.extensions.copilotkit`. Gives `undefined` when they are missing
+ * or are not an object. It never throws.
+ *
+ * The node must come from a validated operation: `validateOperation` checks
+ * the content of the extensions, and this function does not.
+ *
+ * @param node - A component node of a committed operation.
+ *
+ * @experimental
+ *
+ * @example
+ * ```ts
+ * readComponentExtensions({
+ *   id: "c1",
+ *   component: "Text",
+ *   metadata: { extensions: { copilotkit: { visible: false } } },
+ * }); // { visible: false }
+ * readComponentExtensions({ id: "c1", component: "Text" }); // undefined
+ * ```
+ */
+export function readComponentExtensions(node: { readonly metadata?: unknown }) {
+  const { metadata } = node;
+  if (!isRecord(metadata) || !isRecord(metadata.extensions)) return undefined;
+  const { extensions } = metadata;
+  if (!hasOwnKey(extensions, GENERATIVE_UI_EXTENSION_KEY)) return undefined;
+  const value = extensions[GENERATIVE_UI_EXTENSION_KEY];
+  // validateOperation checked the shape before the operation was committed.
+  return isRecord(value)
+    ? (value as GenerativeUIComponentExtensions)
+    : undefined;
+}
 
 export type GenerativeUISurfaceStatus = "streaming" | "ready" | "error";
 

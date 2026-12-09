@@ -1,0 +1,781 @@
+{
+  "input": {
+    "threadId": "t1",
+    "runId": "r1",
+    "state": {},
+    "messages": [],
+    "tools": [],
+    "context": [],
+    "forwardedProps": {
+      "copilotkit": {
+        "ui": {
+          "1.0": {
+            "supportedCatalogIds": ["wire"],
+            "inlineCatalogs": [
+              {
+                "catalogId": "wire",
+                "protocolVersion": "1.0",
+                "components": {
+                  "Card": {
+                    "props": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": false
+                    },
+                    "slots": {
+                      "child": "single"
+                    }
+                  },
+                  "Column": {
+                    "props": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": false
+                    },
+                    "slots": {
+                      "children": "multiple"
+                    }
+                  },
+                  "Text": {
+                    "props": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["text"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "Button": {
+                    "props": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["label"],
+                      "additionalProperties": false
+                    },
+                    "events": {
+                      "onClick": {
+                        "parameters": {
+                          "type": "object",
+                          "properties": {}
+                        }
+                      }
+                    }
+                  },
+                  "TextField": {
+                    "props": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "default": "",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["label"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "functions": {}
+              }
+            ]
+          },
+          "metadata": {
+            "extensions": {
+              "copilotkit_format": 3,
+              "copilotkit_transport": "tool",
+              "copilotkit_targets": [
+                {
+                  "id": "chat",
+                  "kind": "chat"
+                }
+              ],
+              "copilotkit_surfaces": {},
+              "copilotkit_contextSent": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "events": [
+    {
+      "type": "RUN_STARTED",
+      "threadId": "t1",
+      "runId": "r1"
+    },
+    {
+      "type": "TOOL_CALL_START",
+      "toolCallId": "call-1",
+      "toolCallName": "render_ui",
+      "parentMessageId": "msg-1"
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "{\"ui\":\""
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "root = "
+    },
+    {
+      "type": "ACTIVITY_SNAPSHOT",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "content": {
+        "standardUI": "0.1",
+        "surfaceId": "call-1",
+        "catalog": {
+          "id": "wire"
+        },
+        "target": "chat",
+        "options": {
+          "syncData": "always"
+        },
+        "status": "streaming",
+        "rev": 0,
+        "data": {},
+        "issues": [],
+        "results": {},
+        "attribution": {
+          "toolCallId": "call-1"
+        }
+      }
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "Card(co"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/document",
+          "value": {}
+        },
+        {
+          "op": "add",
+          "path": "/document/root",
+          "value": "root"
+        },
+        {
+          "op": "add",
+          "path": "/document/components",
+          "value": {
+            "root": {
+              "type": "Card",
+              "slots": {
+                "child": ["co"]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "l)\\ncol"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/root",
+          "value": {
+            "type": "Card",
+            "slots": {
+              "child": ["col"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": " = Colu"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/root",
+          "value": {
+            "type": "Card",
+            "props": {
+              "child": null
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/document/meta",
+          "value": {
+            "dev.standard-ui/openui": {
+              "values": {
+                "col": {
+                  "sites": [["components", "root", "props", "child"]]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "mn([tit"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/root",
+          "value": {
+            "type": "Card",
+            "slots": {
+              "child": ["col"]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["tit"]
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/document/meta"
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "le, fie"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["title", "fie"]
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "ld, sub"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["title", "field", "sub"]
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "mit])\\n"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["title", "field", "submit"]
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "title ="
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": " Text(\\"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/document/components/title",
+          "value": {
+            "type": "Text"
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "\"Sign u"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/title",
+          "value": {
+            "type": "Text",
+            "props": {
+              "text": "Sign u"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "p\\\")\\nf"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/title",
+          "value": {
+            "type": "Text",
+            "props": {
+              "text": "Sign up"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "ield = "
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "TextFie"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["title", "submit"],
+            "meta": {
+              "dev.standard-ui/openui": {
+                "shapes": {
+                  "children": {
+                    "list": [
+                      {
+                        "id": "title"
+                      },
+                      {
+                        "null": true
+                      },
+                      {
+                        "id": "submit"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/document/meta",
+          "value": {
+            "dev.standard-ui/openui": {
+              "values": {
+                "field": {
+                  "sites": [],
+                  "value": null
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "ld(\\\"Na"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["title", "field", "submit"]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/document/components/field",
+          "value": {
+            "type": "TextField",
+            "props": {
+              "label": "Na"
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/document/meta"
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "me\\\", $"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/field",
+          "value": {
+            "type": "TextField",
+            "props": {
+              "label": "Name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "name)\\n"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/field",
+          "value": {
+            "type": "TextField",
+            "props": {
+              "label": "Name",
+              "value": {
+                "$bind": "/name",
+                "twoWay": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "submit "
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "= Butto"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["title", "field"],
+            "meta": {
+              "dev.standard-ui/openui": {
+                "shapes": {
+                  "children": {
+                    "list": [
+                      {
+                        "id": "title"
+                      },
+                      {
+                        "id": "field"
+                      },
+                      {
+                        "null": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/document/meta",
+          "value": {
+            "dev.standard-ui/openui": {
+              "values": {
+                "submit": {
+                  "sites": [],
+                  "value": null
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "n(\\\"Sub"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/col",
+          "value": {
+            "type": "Column",
+            "children": ["title", "field", "submit"]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/document/components/submit",
+          "value": {
+            "type": "Button",
+            "props": {
+              "label": "Sub"
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/document/meta"
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "mit\\\", "
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/submit",
+          "value": {
+            "type": "Button",
+            "props": {
+              "label": "Submit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "@submit"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/submit",
+          "value": {
+            "type": "Button",
+            "props": {
+              "label": "Submit"
+            },
+            "slots": {
+              "onClick": ["submit"]
+            },
+            "meta": {
+              "dev.standard-ui/openui": {
+                "shapes": {
+                  "onClick": {
+                    "id": "submit"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "())\\n$n"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/document/components/submit",
+          "value": {
+            "type": "Button",
+            "props": {
+              "label": "Submit"
+            },
+            "handlers": {
+              "onClick": [
+                {
+                  "do": "emit",
+                  "name": "submit",
+                  "params": {}
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "ame = \\"
+    },
+    {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "\"\\\"\"}"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/document/data",
+          "value": {
+            "name": ""
+          }
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_END",
+      "toolCallId": "call-1"
+    },
+    {
+      "type": "ACTIVITY_DELTA",
+      "messageId": "standard-ui:call-1",
+      "activityType": "standard-ui",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/status",
+          "value": "ready"
+        }
+      ]
+    },
+    {
+      "type": "TOOL_CALL_RESULT",
+      "messageId": "uuid-1",
+      "toolCallId": "call-1",
+      "role": "tool",
+      "content": "{\"status\":\"rendered\",\"applied\":20,\"issues\":[]}"
+    },
+    {
+      "type": "RUN_FINISHED",
+      "threadId": "t1",
+      "runId": "r1"
+    }
+  ]
+}

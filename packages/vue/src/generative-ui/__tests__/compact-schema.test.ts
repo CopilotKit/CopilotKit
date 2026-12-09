@@ -1,26 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { effectScope, ref } from "vue";
-import { z } from "zod";
-import {
-  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
-  GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-} from "@copilotkit/shared";
+import { buildCompactGenerativeUISchema } from "@copilotkit/shared";
 import type {
   GenerativeUIJSONSchema,
   GenerativeUIManifest,
 } from "@copilotkit/shared";
-import {
-  createGenerativeUIDispatcher,
-  GenerativeUISurfaceManager,
-} from "@copilotkit/core/generative-ui";
-import type { AnyGenerativeUI } from "@copilotkit/shared/generative-ui";
-import { CopilotKitCoreVue } from "../../lib/vue-core";
-import { createGenerativeUI } from "../catalog";
-import {
-  buildCompactGenerativeUISchema,
-  useGenerativeUIMarkdownContext,
-} from "../markdown/context";
-import { CapturingAgent, runOnce } from "./helpers/capturing-agent";
 
 function createManifest(
   overrides?: Partial<GenerativeUIManifest>,
@@ -177,106 +160,5 @@ describe("buildCompactGenerativeUISchema", () => {
     ["a schema with no type", {}, "unknown"],
   ])("writes %s as a short type", (_name, schema, expected) => {
     expect(compactPropOf(schema)).toBe(expected);
-  });
-});
-
-describe("useGenerativeUIMarkdownContext (Vue-specific semantics)", () => {
-  const ui = createGenerativeUI({
-    id: "shop",
-    components: {
-      Button: { component: () => null, props: z.object({ label: z.string() }) },
-    },
-  });
-
-  function setup(options: { agentIds?: string[] } = {}) {
-    CapturingAgent.inputs = [];
-    const agent = new CapturingAgent();
-    const other = new CapturingAgent();
-    const copilotkit = new CopilotKitCoreVue({
-      agents__unsafe_dev_only: { default: agent, other },
-    });
-    // The engine's `ui` type takes function and class components only.
-    const engineUI: AnyGenerativeUI = ui;
-    const manager = new GenerativeUISurfaceManager(engineUI);
-    const dispatcher = createGenerativeUIDispatcher({
-      getDeclared: () => ui.functions,
-    });
-    const enabled = ref(true);
-    const scope = effectScope();
-    scope.run(() =>
-      useGenerativeUIMarkdownContext(
-        copilotkit,
-        { ui: engineUI, manager, dispatcher },
-        { enabled, agentIds: () => options.agentIds },
-      ),
-    );
-    /** The context entries that core holds now, by description. */
-    const entries = () =>
-      Object.values(copilotkit.context).map(({ description }) => description);
-    /** The value of the schema entry. */
-    const schema = () =>
-      Object.values(copilotkit.context).find(
-        ({ description }) =>
-          description === GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-      )?.value;
-    return {
-      agent,
-      other,
-      copilotkit,
-      manager,
-      enabled,
-      scope,
-      entries,
-      schema,
-    };
-  }
-
-  it("sends the guideline and the schema only to the agents in agentIds", async () => {
-    const { copilotkit, agent, other } = setup({ agentIds: ["default"] });
-
-    const listed = await runOnce(copilotkit, agent);
-    const unlisted = await runOnce(copilotkit, other);
-
-    expect(listed.context.map(({ description }) => description)).toEqual([
-      GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
-      GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-    ]);
-    expect(unlisted.context).toEqual([]);
-  });
-
-  it("removes the entries when enabled turns false, and adds them when it turns true", async () => {
-    const { enabled, entries } = setup();
-
-    enabled.value = false;
-    await Promise.resolve();
-    expect(entries()).toEqual([]);
-
-    enabled.value = true;
-    await Promise.resolve();
-    expect(entries()).toEqual([
-      GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
-      GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-    ]);
-  });
-
-  it("builds the schema again when a target mounts", () => {
-    const { manager, schema } = setup();
-    expect(schema()).not.toContain("recommendations");
-
-    manager.registerTarget("recommendations", {
-      description: "Next to the product list.",
-    });
-
-    expect(schema()).toContain(
-      "recommendations (inline): Next to the product list.",
-    );
-  });
-
-  it("removes the entries when the effect scope is disposed", () => {
-    const { scope, entries } = setup();
-
-    scope.stop();
-
-    expect(entries()).toEqual([]);
   });
 });

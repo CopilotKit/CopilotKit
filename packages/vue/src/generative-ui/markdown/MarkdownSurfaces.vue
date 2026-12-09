@@ -16,14 +16,13 @@ export interface MarkdownSurfacesProps {
 <script setup lang="ts">
 /**
  * Experimental. Renders an assistant message of the markdown transport.
- * Prose renders as markdown, like the chat text. In place of each ```a2ui
- * fence:
+ * Prose renders as markdown, like the chat text. The runtime makes one
+ * surface for each UI fence of the message (```a2ui, or
+ * ```ui language="..."). In place of each fence:
  *
- * - the fence that created a chat surface renders that surface (and the
- *   prose lifted out of it) in the chat wrapper;
- * - every other fence renders nothing: a fence that updates the surface of
- *   an earlier fence, or a fence for a named target, which
- *   `<GenerativeUISurface id>` renders.
+ * - a surface for the chat renders in the chat wrapper;
+ * - a surface for a named target renders nothing here:
+ *   `<GenerativeUISurface id>` renders it.
  *
  * Use it inside `<CopilotKitProvider :generativeUI="{ ui, transport: 'markdown' }">`.
  * `CopilotChatAssistantMessage` uses it there on its own.
@@ -34,12 +33,13 @@ export interface MarkdownSurfacesProps {
  * ```
  */
 import { computed } from "vue";
-import { splitA2UIMarkdown } from "@copilotkit/core";
-import { getMarkdownSurfaceSource } from "@copilotkit/core/generative-ui";
+import { ɵsplitMessageFences } from "@copilotkit/core/generative-ui";
 import type { ManagedSurface } from "@copilotkit/core/generative-ui";
-import { GENERATIVE_UI_ROOT_ID } from "@copilotkit/shared";
+import {
+  GENERATIVE_UI_CHAT_TARGET,
+  GENERATIVE_UI_ROOT_ID,
+} from "@copilotkit/shared";
 import type { GenerativeUIRejectedOperation } from "@copilotkit/shared";
-import type { AnyGenerativeUI } from "@copilotkit/shared/generative-ui";
 import { useCopilotChatConfiguration } from "../../providers/useCopilotChatConfiguration";
 import { GenerativeUIChatSurfaceOutlet } from "../chat";
 import { useManagerVersion } from "../hooks";
@@ -66,11 +66,14 @@ type Part =
 const runtime = useRequiredGenerativeUIRuntime();
 const chat = useCopilotChatConfiguration();
 const version = useManagerVersion(runtime);
-const segments = computed(() => splitA2UIMarkdown(props.content));
+const fences = computed(() =>
+  ɵsplitMessageFences(props.content, props.messageId),
+);
 
 /**
- * One chat surface of a fence, or nothing until the surface has its root
- * component, so a half-streamed fence shows no empty card.
+ * The chat surface of a fence, or nothing: until the runtime made the
+ * surface and it has its root component (so a half-streamed fence shows no
+ * empty card), or when the surface is for a named target.
  */
 function surfacePart(
   current: GenerativeUIRuntime,
@@ -83,6 +86,7 @@ function surfacePart(
     current.manager.getFailedSurface(threadId, surfaceId);
   const root = surface?.model.componentsModel.get(GENERATIVE_UI_ROOT_ID);
   if (!surface || (!root && !surface.failed)) return undefined;
+  if (surface.target !== GENERATIVE_UI_CHAT_TARGET) return undefined;
   const part: Part = {
     kind: "surface",
     key: surfaceId,
@@ -97,35 +101,15 @@ const parts = computed(() => {
   void version.value;
   const current = runtime.value;
   const threadId = chat.value?.threadId ?? current.manager.getActiveThread();
-  // The engine's `ui` type takes function and class components only.
-  const ui: AnyGenerativeUI = current.ui;
-  const source = getMarkdownSurfaceSource({ manager: current.manager, ui });
   const result: Part[] = [];
-  segments.value.forEach((segment, index) => {
-    if (segment.type === "markdown") {
-      result.push({ kind: "markdown", key: `md-${index}`, text: segment.text });
+  fences.value.forEach((fence, index) => {
+    if (fence.kind === "markdown") {
+      result.push({ kind: "markdown", key: `md-${index}`, text: fence.text });
       return;
     }
-    const blocks = threadId
-      ? source.getFenceBlocks(threadId, props.messageId, segment.index)
-      : undefined;
-    if (!threadId || !blocks) return;
-    // Keys follow the surfaces, so a surface keeps its element when prose
-    // splits off around it during streaming.
-    let surfaceCount = 0;
-    for (const block of blocks) {
-      if (block.kind === "markdown") {
-        result.push({
-          kind: "markdown",
-          key: `md-${index}-${surfaceCount}`,
-          text: block.markdown,
-        });
-        continue;
-      }
-      surfaceCount++;
-      const part = surfacePart(current, threadId, block.surfaceId);
-      if (part) result.push(part);
-    }
+    if (!threadId) return;
+    const part = surfacePart(current, threadId, fence.surfaceId);
+    if (part) result.push(part);
   });
   return result;
 });

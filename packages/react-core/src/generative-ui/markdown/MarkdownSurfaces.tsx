@@ -1,7 +1,10 @@
 import React, { useContext, useInsertionEffect, useMemo } from "react";
 import type { ComponentType } from "react";
-import { splitA2UIMarkdown } from "@copilotkit/core";
-import { GENERATIVE_UI_ROOT_ID } from "@copilotkit/shared";
+import { ɵsplitMessageFences } from "@copilotkit/core/generative-ui";
+import {
+  GENERATIVE_UI_CHAT_TARGET,
+  GENERATIVE_UI_ROOT_ID,
+} from "@copilotkit/shared";
 import { useCopilotChatConfiguration } from "../../providers/CopilotChatConfigurationProvider";
 import { GenerativeUIChatSlotContext } from "../chat";
 import type { GenerativeUIChatSurfaceProps } from "../chat";
@@ -11,8 +14,6 @@ import type { GenerativeUIRuntime } from "../runtime-context";
 import { SurfaceView } from "../SurfaceView";
 import type { DefaultMarkdownRendererProps } from "../../providers/MarkdownRendererContext";
 import { ProviderMarkdown } from "./ProviderMarkdown";
-import { getMarkdownSurfaceSource } from "@copilotkit/core/generative-ui";
-import type { MarkdownFenceBlock } from "@copilotkit/core/generative-ui";
 
 /** Config for the built-in markdown renderer, plus `className`. */
 type MarkdownProps = DefaultMarkdownRendererProps;
@@ -92,7 +93,9 @@ export type MarkdownSurfacesProps = MarkdownProps & {
 
 /**
  * One chat surface in the chat wrapper. Nothing renders until the surface
- * has its root component, so a half-streamed fence shows no empty card.
+ * has its root component, so a half-streamed fence shows no empty card. A
+ * surface of another target renders nothing here: `GenerativeUISurface`
+ * renders it.
  */
 function ChatSurface({
   runtime,
@@ -111,6 +114,7 @@ function ChatSurface({
     runtime.manager.getFailedSurface(threadId, surfaceId);
   const root = surface?.model.componentsModel.get(GENERATIVE_UI_ROOT_ID);
   if (!surface || (!root && !surface.failed)) return null;
+  if (surface.target !== GENERATIVE_UI_CHAT_TARGET) return null;
   const rejected = [...surface.serverRejected, ...surface.clientRejected];
   const error = rejected.length
     ? new Error(`${rejected.length} UI update(s) could not be shown`, {
@@ -129,62 +133,15 @@ function ChatSurface({
   );
 }
 
-/** The blocks of one fence: lifted prose and chat surfaces, in order. */
-function FenceBlocks({
-  blocks,
-  runtime,
-  threadId,
-  isStreaming,
-  markdownProps,
-}: {
-  blocks: MarkdownFenceBlock[];
-  runtime: GenerativeUIRuntime;
-  threadId: string;
-  isStreaming: boolean;
-  markdownProps: MarkdownProps;
-}) {
-  const Wrapper =
-    useContext(GenerativeUIChatSlotContext) ?? DefaultMarkdownChatSurface;
-  let surfaceCount = 0;
-  return (
-    <>
-      {blocks.map((block, index) => {
-        // Keys follow the surfaces, so a surface keeps its element when
-        // prose splits off around it during streaming.
-        if (block.kind === "markdown") {
-          return (
-            <ProviderMarkdown
-              key={`md-${surfaceCount}`}
-              {...markdownProps}
-              content={block.markdown}
-              isStreaming={isStreaming && index === blocks.length - 1}
-            />
-          );
-        }
-        surfaceCount++;
-        return (
-          <ChatSurface
-            key={block.surfaceId}
-            runtime={runtime}
-            threadId={threadId}
-            surfaceId={block.surfaceId}
-            Wrapper={Wrapper}
-          />
-        );
-      })}
-    </>
-  );
-}
-
 /**
  * Experimental. Renders an assistant message of the markdown transport.
- * Prose renders as markdown. In place of each ```a2ui fence:
- *
- * - the fence that created a chat surface renders that surface (and the
- *   prose lifted out of it) in the chat wrapper;
- * - every other fence renders nothing: a fence that updates the surface of
- *   an earlier fence, or a fence for a named target, which
- *   `<GenerativeUISurface id>` renders.
+ * Prose renders as markdown. In place of each UI fence (```a2ui, or
+ * ```ui language="..."), it renders the surface that the runtime made for
+ * that fence, in the chat wrapper. The runtime gives a fence its
+ * `surface="<id>"` attribute as the surface id, or else the message id for
+ * the first UI fence of a message and `<messageId>-1`, `<messageId>-2`, and
+ * so on for the next ones. A fence renders nothing until its surface has a
+ * root component.
  *
  * Use it inside `<CopilotKitProvider generativeUI={{ ui, transport: "markdown" }}>`.
  * `CopilotChatAssistantMessage` uses it there on its own.
@@ -203,36 +160,36 @@ export function MarkdownSurfaces({
   const runtime = useRequiredGenerativeUIRuntime();
   const chatThreadId = useCopilotChatConfiguration()?.threadId;
   useManagerVersion(runtime);
-  const segments = useMemo(() => splitA2UIMarkdown(content), [content]);
+  const Wrapper =
+    useContext(GenerativeUIChatSlotContext) ?? DefaultMarkdownChatSurface;
+  const parts = useMemo(
+    () => ɵsplitMessageFences(content, messageId),
+    [content, messageId],
+  );
   const threadId = chatThreadId ?? runtime.manager.getActiveThread();
-  const source = getMarkdownSurfaceSource(runtime);
 
   return (
     <>
-      {segments.map((segment, index) => {
-        const isLast = index === segments.length - 1;
-        if (segment.type === "markdown") {
+      {parts.map((part, index) => {
+        const isLast = index === parts.length - 1;
+        if (part.kind === "markdown") {
           return (
             <ProviderMarkdown
               key={`md-${index}`}
               {...markdownProps}
-              content={segment.text}
+              content={part.text}
               isStreaming={isStreaming && isLast}
             />
           );
         }
-        const blocks = threadId
-          ? source.getFenceBlocks(threadId, messageId, segment.index)
-          : undefined;
-        if (!threadId || !blocks) return null;
+        if (!threadId) return null;
         return (
-          <FenceBlocks
-            key={`a2ui-${segment.index}`}
-            blocks={blocks}
+          <ChatSurface
+            key={part.surfaceId}
             runtime={runtime}
             threadId={threadId}
-            isStreaming={isStreaming && isLast}
-            markdownProps={markdownProps}
+            surfaceId={part.surfaceId}
+            Wrapper={Wrapper}
           />
         );
       })}

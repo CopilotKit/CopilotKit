@@ -6,6 +6,7 @@
 export * from "./types";
 export * from "./validate-operation";
 export * from "./render-ui-args";
+export { normalizeJsonPointer, parseJsonPointer } from "./json-pointer";
 export * from "./basic-functions";
 export * from "./child-refs";
 export * from "./prompt";

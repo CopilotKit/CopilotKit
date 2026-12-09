@@ -7,8 +7,10 @@ import { MCPAppsMiddleware } from "@ag-ui/mcp-apps-middleware";
 import { MCPMiddleware } from "@ag-ui/mcp-middleware";
 import {
   A2UIV09BridgeMiddleware,
-  GenerativeUIMiddleware,
-  resolveA2UIVersion,
+  CopilotKitStandardUIMiddleware,
+  StandardUIThreads,
+  isA2UIV09Format,
+  resolveGenerativeUIFormat,
 } from "../../generative-ui";
 import type { CopilotKitRuntimeLike } from "../../core/runtime";
 import { isIntelligenceRuntime, resolveAgents } from "../../core/runtime";
@@ -41,6 +43,24 @@ export interface RunAgentParameters {
 
 export interface ConnectRequestBody extends RunAgentInput {
   lastSeenEventId?: string | null;
+}
+
+/**
+ * The Standard UI surfaces of each runtime. The agent of a request is a
+ * clone, so the store lives with the runtime: a later run, and a later
+ * request, on the same thread see the same surfaces.
+ */
+const standardUIThreadsByRuntime = new WeakMap<
+  CopilotKitRuntimeLike,
+  StandardUIThreads
+>();
+
+function standardUIThreadsOf(runtime: CopilotKitRuntimeLike) {
+  const existing = standardUIThreadsByRuntime.get(runtime);
+  if (existing) return existing;
+  const threads = new StandardUIThreads();
+  standardUIThreadsByRuntime.set(runtime, threads);
+  return threads;
 }
 
 /**
@@ -98,30 +118,36 @@ export function configureAgentForRequest(params: {
   const { runtime, request, agentId, isMcpProxyRequest } = params;
   const agent = params.agent as MiddlewareCapableAgent;
 
-  // Generative UI is on for a run with a "tool" envelope, and for every run
-  // when the runtime turns it on. A "markdown" envelope means the model writes
-  // ```a2ui fences, so the run gets no render tool, even when the runtime
-  // turns generative UI on. `false` and the `agents` filter always win.
+  // Generative UI is on for a run with an envelope, and for every run when
+  // the runtime turns it on. `false` and the `agents` filter always win.
+  // The v0.9 middlewares are only for runs without a "markdown" envelope:
+  // there the model writes fences, which the Standard UI middleware reads.
   const generativeUI = runtime.generativeUI;
   const generativeUIOptions =
     typeof generativeUI === "object" ? generativeUI : undefined;
   const transport = params.providerGenerativeUITransport;
-  const isGenerativeUIRun =
+  const isGenerativeUIAgent =
     generativeUI !== false &&
-    (transport === "tool" || (transport !== "markdown" && !!generativeUI)) &&
     (!generativeUIOptions?.agents ||
       generativeUIOptions.agents.includes(agentId)) &&
     typeof agent.use === "function";
-  const a2uiVersion = resolveA2UIVersion(generativeUI, agentId);
+  const isGenerativeUIRun =
+    isGenerativeUIAgent && (transport !== undefined || !!generativeUI);
+  const isA2UIBridgeRun = isGenerativeUIRun && transport !== "markdown";
+  const format = resolveGenerativeUIFormat(generativeUI, agentId);
+  const isV09Agent = isA2UIV09Format(format);
 
-  if (isGenerativeUIRun) {
+  if (isA2UIBridgeRun) {
     // The bridge comes first, so it is the outermost middleware: it changes
     // the input before `A2UIMiddleware` reads it, and converts the v0.9
     // surfaces that `A2UIMiddleware` emits.
-    agent.use(new A2UIV09BridgeMiddleware({ agentVersion: a2uiVersion }));
-    if (a2uiVersion === "0.9") {
+    agent.use(
+      new A2UIV09BridgeMiddleware({ agentVersion: isV09Agent ? "0.9" : "1.0" }),
+    );
+    if (isV09Agent) {
       const {
         agents: _agents,
+        format: _format,
         a2uiVersion: _a2uiVersion,
         injectA2UITool,
         ...a2uiOptions
@@ -171,9 +197,16 @@ export function configureAgentForRequest(params: {
     }
   }
 
-  // A v0.9 agent gets `render_a2ui` (above) instead of `render_ui`.
-  if (isGenerativeUIRun && a2uiVersion === "1.0") {
-    agent.use(new GenerativeUIMiddleware());
+  // A v0.9 agent gets `render_a2ui` (above). Every other agent gets the
+  // Standard UI middleware: `render_ui` or fences, and backend tool results.
+  if (isGenerativeUIRun && !isA2UIV09Format(format)) {
+    agent.use(
+      new CopilotKitStandardUIMiddleware({
+        format,
+        agentId,
+        threads: standardUIThreadsOf(runtime),
+      }),
+    );
   }
 
   // Forward eligible inbound headers onto the outgoing agent call under the
