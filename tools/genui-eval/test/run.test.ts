@@ -173,12 +173,17 @@ describe("runEval with a failing judge", () => {
       budgetUsd: 1,
       root,
     });
-    // The held-out sample still records whether its case expects UI.
-    const heldOut = readRun(run.id, root).samples.filter(
-      (s) => s.case === prose.id,
+    const { samples } = readRun(run.id, root);
+    const map = samples.find(
+      (s) => s.case === "cafes-map" && s.transport === "markdown",
     );
-    expect(heldOut.length).toBeGreaterThan(0);
-    expect(heldOut.every((s) => s.expectsUI === false)).toBe(true);
+    expect(map?.tiers.judgement).toMatchObject({ pass: null, score: null });
+    // A code-check fail is ungraded too, so the outage does not bias judgement down.
+    const prose = samples.find(
+      (s) => s.case === "team-plan-estimator" && s.transport === "markdown",
+    );
+    expect(prose?.tiers.judgement.pass).toBeNull();
+    expect(samples.every((s) => s.tiers.judgement.pass === null)).toBe(true);
   });
 });
 
@@ -350,10 +355,12 @@ describe("runEval evidence", () => {
       ],
     });
     expect(readCases(run.id, root)).toEqual([cafesMap]);
-    const { samples } = readRun(run.id, root);
-    expect(
-      samples.filter((s) => s.case === prose.id).map((s) => s.expectsUI),
-    ).toEqual(samples.filter((s) => s.case === prose.id).map(() => false));
+    // The held-out sample still records whether its case expects UI.
+    const heldOut = readRun(run.id, root).samples.filter(
+      (s) => s.case === prose.id,
+    );
+    expect(heldOut.length).toBeGreaterThan(0);
+    expect(heldOut.every((s) => s.expectsUI === false)).toBe(true);
   });
 
   it("stores the measures, timing, agent cost, reply and rendered DOM of a sample", () => {
