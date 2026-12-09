@@ -134,6 +134,7 @@ export type BuiltInAgentModel =
   | "google/gemini-3.5-flash"
   | "google/gemini-3.5-flash-lite"
   // MiniMax models
+  | "minimax/MiniMax-M4"
   | "minimax/MiniMax-M3.1-Flash"
   | "minimax/MiniMax-M3"
   // Allow any LanguageModel instance

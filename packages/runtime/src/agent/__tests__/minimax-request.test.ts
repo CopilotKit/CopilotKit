@@ -95,6 +95,7 @@ describe("MiniMax Chat Completions requests", () => {
     ],
   ])("%s endpoint", (_label, baseURL, expectedBaseURL) => {
     it.each([
+      "MiniMax-M4",
       "MiniMax-M3.1-Flash",
       "MiniMax-M3",
       "MiniMax-M2.7",
