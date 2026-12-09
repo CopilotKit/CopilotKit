@@ -75,22 +75,22 @@ const ALL_FRAMEWORKS: Framework[] = [
   },
   {
     id: "langgraph-python",
-    name: "LangGraph (Python)",
-    short: "LangGraph",
+    name: "LangChain (Python)",
+    short: "LangChain",
     language: "Python",
     summary:
-      "LangChain's low-level orchestration framework for stateful agents, in Python.",
+      "LangChain's agent framework, built on the LangGraph runtime, in Python.",
     demos: 38,
     caps: ALL,
     popular: true,
   },
   {
     id: "langgraph-typescript",
-    name: "LangGraph (TypeScript)",
-    short: "LangGraph TS",
+    name: "LangChain (JavaScript)",
+    short: "LangChain JS",
     language: "TypeScript",
     summary:
-      "LangChain's low-level orchestration framework for stateful agents, in TypeScript.",
+      "LangChain's agent framework, built on the LangGraph runtime, in TypeScript.",
     demos: 38,
     caps: ALL,
     popular: true,
@@ -125,6 +125,22 @@ const ALL_FRAMEWORKS: Framework[] = [
       "Google's open-source framework to build, debug, and deploy AI agents.",
     demos: 38,
     caps: WITH_INTERRUPTS,
+  },
+  {
+    id: "google-adk-js",
+    name: "ADK JS",
+    short: "ADK JS",
+    language: "TypeScript",
+    summary:
+      "Google's open-source framework to build, debug, and deploy AI agents, in TypeScript.",
+    demos: 0,
+    caps: [
+      "Generative UI",
+      "Human in the loop",
+      "Interrupts",
+      "Shared state",
+      "Subagents",
+    ],
   },
   {
     id: "llamaindex",
@@ -205,10 +221,10 @@ const ALL_FRAMEWORKS: Framework[] = [
   },
   {
     id: "langgraph-fastapi",
-    name: "LangGraph (FastAPI)",
-    short: "LangGraph API",
+    name: "LangChain (Python, FastAPI)",
+    short: "LangChain API",
     language: "Python",
-    summary: "LangGraph agents served from your own FastAPI app.",
+    summary: "LangChain agents served from your own FastAPI app.",
     demos: 40,
     caps: ALL,
   },
@@ -330,12 +346,11 @@ export const FRAMEWORK_FAMILIES: {
   variants: { id: string; label: string; lang: VariantLang }[];
 }[] = [
   {
-    name: "LangGraph",
-    summary:
-      "LangChain's low-level orchestration framework for stateful agents.",
+    name: "LangChain",
+    summary: "LangChain's agent framework, built on the LangGraph runtime.",
     variants: [
       { id: "langgraph-python", label: "Python", lang: "python" },
-      { id: "langgraph-typescript", label: "TypeScript", lang: "typescript" },
+      { id: "langgraph-typescript", label: "JavaScript", lang: "typescript" },
       { id: "langgraph-fastapi", label: "FastAPI", lang: "fastapi" },
     ],
   },
@@ -359,6 +374,15 @@ export const FRAMEWORK_FAMILIES: {
     variants: [
       { id: "strands", label: "Python", lang: "python" },
       { id: "strands-typescript", label: "TypeScript", lang: "typescript" },
+    ],
+  },
+  {
+    name: "Agent Development Kit (ADK)",
+    summary:
+      "Google's open-source framework to build, debug, and deploy AI agents.",
+    variants: [
+      { id: "google-adk", label: "Python", lang: "python" },
+      { id: "google-adk-js", label: "TypeScript", lang: "typescript" },
     ],
   },
   {

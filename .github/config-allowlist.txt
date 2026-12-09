@@ -17,6 +17,7 @@ examples/integrations/antigravity/next.config.ts
 examples/integrations/claude-sdk-python/next.config.ts
 examples/integrations/claude-sdk-typescript/next.config.ts
 examples/integrations/claude-managed-agents/next.config.mjs
+examples/integrations/cloudflare-agents/next.config.ts
 examples/integrations/crewai-crews/next.config.ts
 examples/integrations/crewai-flows/next.config.ts
 examples/integrations/langgraph-fastapi/next.config.ts
@@ -147,3 +148,4 @@ showcase/shell-docs/next.config.mjs
 showcase/shell-dojo/next.config.ts
 showcase/shell/next.config.ts
 showcase/vue/vite.config.ts
+community/svelte/examples/demo/vite.config.ts

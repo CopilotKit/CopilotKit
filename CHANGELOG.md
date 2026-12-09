@@ -16,6 +16,45 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.92.0 - 2026-12-08
+
+This release includes an important security fix for credentialed CORS handling, along with several reliability and layout fixes across the runtime and React packages. Upgrading is recommended.
+
+### Breaking Changes
+
+#### Credentialed CORS now requires an explicit origin (#8493)
+
+Previously, configuring `cors: { credentials: true }` without a `cors.origin` caused the runtime to reflect each request's own origin back with `Access-Control-Allow-Credentials: true`. This has been corrected: that configuration now sends **no** CORS headers (for both preflight and actual responses) and logs a one-time warning.
+
+**Migration:** If you use credentialed CORS, set `cors.origin` to the intended origin (string, array, or function). This was already the documented requirement. An explicit `origin: "*"` is unchanged. An empty or `null` origin counts as unset, so a line such as `origin: process.env.CORS_ORIGIN || ""` with the variable unset also sends no CORS headers now.
+
+### Fixes
+
+#### Runtime
+
+- Report every declared AG-UI adapter framework as itself (#8633).
+- Continue id-less `TEXT_MESSAGE_CHUNK` and `TOOL_CALL_CHUNK` events in `afterRequestMiddleware` messages, so middleware now sees the full text and tool-call arguments instead of truncated content — most visible with OpenAI-style agents that send a tool-call id only on the first delta (#7981).
+- Support loading channels in Worker runtimes (e.g. Cloudflare/Workerd): package metadata is now resolved lazily with a safe fallback, channel intelligence loads via a statically-resolvable dynamic import, and Workerd's message-only module-not-found errors now surface the usual install guidance (#8560).
+- Reduce memory use during a run: `BuiltInAgent` no longer retains every step's request body for the whole run (#8618), and `GenerativeUIMiddleware` no longer copies the conversation on every event (#8617).
+
+#### React
+
+- Keep unmeasured rows stable in long, virtualized v2 chat threads so sending a message no longer jumps the view up the history before returning to the bottom. This also covers width changes while pinned, discarded renders, and switching between threads (#8407).
+- Stop the tool-hook dependency comparison (`useFrontendTool`, `useRenderTool`, and related hooks) from overflowing the stack when comparing cyclic dependencies of different lengths (#8514).
+- Open the attachment drop zone only for drags that carry files. Text and link drags are now left to the browser, so dragging a selection over the chat no longer opens the "Drop files here" overlay or swallows the drop (#8473, also in `@copilotkit/vue`).
+
+#### Core
+
+- `completePartialMarkdown` no longer appends a stray closer to text that is already complete. Intraword underscores (`snake_case`), `*`/`_` next to whitespace (`2 * 3`), and matching brackets (`arr[0]`, `[ ]` task items) are no longer treated as open delimiters, while genuinely unfinished emphasis, brackets, code, and links are still completed (#8400).
+
+#### A2UI Renderer
+
+- Keep full-width basic catalog components inside their container. Components with both `width: 100%` and side margins (Image, Video, AudioPlayer, Card, Tabs, Divider, TextField, ChoicePicker, Slider, and DateTimeInput) no longer overflow their container or run into a Card's padding (#8567, also in `@copilotkit/vue`).
+
+### Other
+
+This release also includes a security fix delivered via dependency upgrades.
+
 ## 1.91.0 - 2026-12-01
 
 This release adds opt-in WebMCP exposure for frontend tools, brings pagination to thread message reads, and fixes reconnection and metadata-preservation bugs.

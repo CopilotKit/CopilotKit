@@ -34,7 +34,8 @@ export function AgentCoreCommandTabs({
 }) {
   const only = agentCoreFramework(framework ?? scope.framework);
   const tabs = [
-    { label: "LangGraph", id: "langgraph", command: lgCommand },
+    // The agent is built with LangChain's `create_agent`; the id stays `langgraph`.
+    { label: "LangChain", id: "langgraph", command: lgCommand },
     { label: "Strands", id: "strands", command: stCommand },
   ].filter((t) => !only || t.id === only);
 

@@ -5,6 +5,7 @@ import claudeSdkPython from "./claude-sdk-python";
 import claudeSdkTypescript from "./claude-sdk-typescript";
 import cloudflareAgents from "./cloudflare-agents";
 import googleAdk from "./google-adk";
+import googleAdkJs from "./google-adk-js";
 import googleAntigravity from "./google-antigravity";
 import langgraphPython from "./langgraph-python";
 import openaiAgentsPython from "./openai-agents-python";
@@ -32,6 +33,7 @@ export const frameworkOverviews: Record<string, FrameworkOverviewData> = {
   // Authored discovery sections live in content/framework-overviews; keep
   // these slot overrides here rather than editing extracted data records.
   "google-adk": { ...googleAdk, hasAfterFeaturesMdx: true },
+  "google-adk-js": googleAdkJs,
   "google-antigravity": googleAntigravity,
   "langgraph-python": {
     ...langgraphPython,
