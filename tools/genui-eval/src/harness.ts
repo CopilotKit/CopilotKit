@@ -1,15 +1,26 @@
 import { randomUUID } from "node:crypto";
 import type { BaseEvent, Message, RunAgentInput } from "@ag-ui/client";
 import { AbstractAgent, EventType } from "@ag-ui/client";
-import { splitA2UIMarkdown, extractFenceOperations } from "@copilotkit/core";
-import { GenerativeUIMiddleware } from "@copilotkit/runtime";
+import {
+  CopilotKitCore,
+  splitA2UIMarkdown,
+  extractFenceOperations,
+} from "@copilotkit/core";
+import {
+  GenerativeUISurfaceManager as ClientSurfaceManager,
+  createStandardUISession,
+} from "@copilotkit/core/generative-ui";
+import {
+  CopilotKitStandardUIMiddleware,
+  StandardUIThreads,
+  a2uiFromCatalog,
+} from "@copilotkit/runtime";
 import {
   BuiltInAgent,
   convertInputToTanStackAI,
 } from "@copilotkit/runtime/agent";
 import { convertMessagesToVercelAISDKMessages } from "@copilotkit/runtime/agent/ai-sdk";
 import {
-  GENERATIVE_UI_ACTIVITY_TYPE,
   GENERATIVE_UI_CONTEXT_DESCRIPTION,
   GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
   GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
@@ -32,6 +43,7 @@ import { jsonSchema, streamText, tool, wrapLanguageModel } from "ai";
 import type { LanguageModel } from "ai";
 import type { LanguageModelV3, LanguageModelV3Prompt } from "@ai-sdk/provider";
 import type { Observable } from "rxjs";
+import { tap } from "rxjs";
 import { caseContext } from "./cases";
 import { repairFences } from "./repair";
 import type { EvalCase } from "./cases";
@@ -248,30 +260,7 @@ function runTools(tools: RunAgentInput["tools"]) {
   return { ...client, ...STATE_TOOLS };
 }
 
-/** Applies the JSON Patch ops the middleware sends in ACTIVITY_DELTA. */
-export function applyPatch(
-  target: Record<string, unknown>,
-  ops: Array<{ op: string; path: string; value?: unknown }>,
-) {
-  for (const { op, path, value } of ops) {
-    const keys = path
-      .split("/")
-      .slice(1)
-      .map((k) => k.replace(/~1/g, "/").replace(/~0/g, "~"));
-    const last = keys.pop();
-    if (last === undefined) continue;
-    let node: any = target;
-    for (const key of keys) node = node[key];
-    if (Array.isArray(node) && last === "-") node.push(value);
-    else if (op === "remove") {
-      if (Array.isArray(node)) node.splice(Number(last), 1);
-      else delete node[last];
-    } else node[Array.isArray(node) ? Number(last) : last] = value;
-  }
-  return target;
-}
-
-/** Rejections without repeats (a surface's list and the tool result can name the same one). */
+/** Rejections without repeats (a surface can name the same one twice). */
 function dedupeRejections(rejected: GenerativeUIRejectedOperation[]) {
   const seen = new Set<string>();
   return rejected.filter((r) => {
@@ -402,104 +391,161 @@ function buildInput(
   };
 }
 
-/** Collects the events of a run into the reply, the tool calls and the surfaces. */
-function collect(events: Observable<BaseEvent>) {
-  return new Promise<{
-    text: string;
-    toolArgs: string[];
-    surfaces: Map<string, GenerativeUISurfaceContent>;
-    /** What the runtime told the model about each render_ui call. */
-    toolResults: Array<{
-      rejected: GenerativeUIRejectedOperation[];
-      reason?: string;
-    }>;
-    error?: string;
-  }>((resolve) => {
-    let text = "";
-    const args = new Map<string, string>();
-    const surfaces = new Map<string, GenerativeUISurfaceContent>();
-    const toolResults: Array<{
-      rejected: GenerativeUIRejectedOperation[];
-      reason?: string;
-    }> = [];
-    let error: string | undefined;
-    events.subscribe({
-      next: (event: any) => {
-        switch (event.type) {
-          case EventType.TEXT_MESSAGE_CONTENT:
-            text += event.delta ?? "";
-            break;
-          case EventType.TOOL_CALL_START:
-            args.set(event.toolCallId, "");
-            break;
-          case EventType.TOOL_CALL_ARGS:
-            args.set(
-              event.toolCallId,
-              (args.get(event.toolCallId) ?? "") + (event.delta ?? ""),
-            );
-            break;
-          case EventType.ACTIVITY_SNAPSHOT:
-            if (event.activityType === GENERATIVE_UI_ACTIVITY_TYPE) {
-              surfaces.set(event.messageId, structuredClone(event.content));
-            }
-            break;
-          case EventType.ACTIVITY_DELTA: {
-            const content = surfaces.get(event.messageId);
-            if (content)
-              applyPatch(
-                content as unknown as Record<string, unknown>,
-                event.patch,
-              );
-            break;
-          }
-          case EventType.TOOL_CALL_RESULT: {
-            try {
-              const result = JSON.parse(event.content) as {
-                status?: string;
-                rejected?: GenerativeUIRejectedOperation[];
-                reason?: string;
-              };
-              toolResults.push({
-                rejected: result.rejected ?? [],
-                ...(result.status === "error" && result.reason
-                  ? { reason: result.reason }
-                  : {}),
-              });
-            } catch {
-              // Not a generative UI result.
-            }
-            break;
-          }
-          case EventType.RUN_ERROR:
-            error = event.message ?? "run error";
-            break;
+/** The agent id of the eval runs. */
+const EVAL_AGENT_ID = "default";
+
+/** What the runtime told the model about one render_ui call. */
+interface RenderToolResult {
+  /** Why the call did not render, when it did not. */
+  reason?: string;
+}
+
+/** The text of one issue of a render_ui result. */
+function issueText(issue: unknown) {
+  if (typeof issue === "object" && issue !== null && "message" in issue) {
+    return String(issue.message);
+  }
+  return JSON.stringify(issue);
+}
+
+/** Collects the events of a run into the reply, the tool calls and the tool results. */
+function eventCollector() {
+  const result = {
+    text: "",
+    args: new Map<string, string>(),
+    toolResults: [] as RenderToolResult[],
+    error: undefined as string | undefined,
+  };
+  const onEvent = (event: any) => {
+    switch (event.type) {
+      case EventType.TEXT_MESSAGE_CONTENT:
+        result.text += event.delta ?? "";
+        break;
+      case EventType.TOOL_CALL_START:
+        result.args.set(event.toolCallId, "");
+        break;
+      case EventType.TOOL_CALL_ARGS:
+        result.args.set(
+          event.toolCallId,
+          (result.args.get(event.toolCallId) ?? "") + (event.delta ?? ""),
+        );
+        break;
+      case EventType.TOOL_CALL_RESULT: {
+        if (!result.args.has(event.toolCallId)) break;
+        try {
+          const content = JSON.parse(event.content) as {
+            status?: string;
+            issues?: unknown[];
+          };
+          if (content.status === undefined) break;
+          const issues = (content.issues ?? []).map(issueText);
+          result.toolResults.push(
+            content.status === "rendered"
+              ? {}
+              : { reason: [content.status, ...issues].join(": ") },
+          );
+        } catch {
+          // Not a generative UI result.
         }
+        break;
+      }
+      case EventType.RUN_ERROR:
+        result.error = event.message ?? "run error";
+        break;
+    }
+  };
+  return { result, onEvent };
+}
+
+/**
+ * The surface manager of the client. It keeps the last content that the
+ * Standard UI session gives it for each surface: the surfaces as the client
+ * draws them. The session is the one that `@copilotkit/core` ships, so the
+ * manager is too.
+ */
+class RecordingSurfaceManager extends ClientSurfaceManager {
+  readonly contents = new Map<string, GenerativeUISurfaceContent>();
+
+  override ingest(
+    threadId: string,
+    agentId: string | undefined,
+    content: GenerativeUISurfaceContent,
+  ) {
+    this.contents.set(content.surfaceId, structuredClone(content));
+    super.ingest(threadId, agentId, content);
+  }
+}
+
+/**
+ * The agent of the client. Each run sends the eval input, with the run
+ * properties of the client, through the runtime's Standard UI middleware to
+ * `inner`, and gives each event to `onEvent`.
+ */
+class ClientAgent extends AbstractAgent {
+  constructor(
+    private readonly input: RunAgentInput,
+    private readonly middleware: CopilotKitStandardUIMiddleware,
+    private readonly inner: AbstractAgent,
+    private readonly onEvent: (event: BaseEvent) => void,
+  ) {
+    super({ agentId: EVAL_AGENT_ID, threadId: input.threadId });
+  }
+
+  run(clientInput: RunAgentInput): Observable<BaseEvent> {
+    const input = {
+      ...this.input,
+      forwardedProps: {
+        ...clientInput.forwardedProps,
+        ...this.input.forwardedProps,
       },
-      error: (e: unknown) =>
-        resolve({
-          text,
-          toolArgs: [...args.values()],
-          surfaces,
-          toolResults,
-          error: String((e as Error)?.message ?? e),
-        }),
-      complete: () =>
-        resolve({
-          text,
-          toolArgs: [...args.values()],
-          surfaces,
-          toolResults,
-          error,
-        }),
-    });
+    };
+    return this.middleware.run(input, this.inner).pipe(tap(this.onEvent));
+  }
+}
+
+/**
+ * Runs `input` the way the app does: a client core with a Standard UI
+ * session runs the agent, the runtime's Standard UI middleware wraps
+ * `inner`, and the session gives the surfaces to the surface manager.
+ */
+async function runOnClient(
+  input: RunAgentInput,
+  inner: AbstractAgent,
+  ui: GenerativeUI,
+) {
+  const { result, onEvent } = eventCollector();
+  const middleware = new CopilotKitStandardUIMiddleware({
+    format: a2uiFromCatalog(),
+    agentId: EVAL_AGENT_ID,
+    threads: new StandardUIThreads(),
   });
+  const agent = new ClientAgent(input, middleware, inner, onEvent);
+  const copilotkit = new CopilotKitCore({});
+  copilotkit.addAgent__unsafe_dev_only({ id: EVAL_AGENT_ID, agent });
+  const manager = new RecordingSurfaceManager(ui);
+  const session = createStandardUISession({ copilotkit, manager, ui });
+  session.attach(agent);
+  try {
+    await copilotkit.runAgent({ agent });
+  } catch (error) {
+    result.error ??= String((error as Error)?.message ?? error);
+  } finally {
+    session.dispose();
+  }
+  return {
+    text: result.text,
+    toolArgs: [...result.args.values()],
+    surfaces: manager.contents,
+    toolResults: result.toolResults,
+    error: result.error,
+  };
 }
 
 /**
  * Runs one case on one model and transport, through the code that ships:
- * the client's envelope and context entries, the runtime's
- * GenerativeUIMiddleware (tool transport), and the built-in agent. The
- * surfaces come out as the client receives them.
+ * the client's envelope and context entries, the runtime's Standard UI
+ * middleware, and the built-in agent, run by a client core with a
+ * Standard UI session. The surfaces come out as the client draws them.
  */
 export async function runSample(input: {
   case: EvalCase;
@@ -553,11 +599,11 @@ export async function runSample(input: {
     catalog,
     marker,
   );
-  const events = new GenerativeUIMiddleware().run(
+  const collected = await runOnClient(
     runInput,
     new SpecAgent(agent, input.spec),
+    catalog.ui,
   );
-  const collected = await collect(events);
   const repairedLines: string[] = [];
   if (input.repair && input.transport === "markdown") {
     const result = repairFences(collected.text);
@@ -635,7 +681,6 @@ export async function runSample(input: {
     surfaces,
     rejected: dedupeRejections([
       ...targetRejections,
-      ...collected.toolResults.flatMap((r) => r.rejected),
       ...surfaces.flatMap((s) => s.rejected ?? []),
     ]),
     parseErrors,

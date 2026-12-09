@@ -116,7 +116,9 @@ describe("fake models", () => {
     });
     const calls = await result.toolCalls;
     expect(calls[0]?.toolName).toBe("render_ui");
-    expect(calls[0]?.input).toMatchObject({ target: "chat" });
+    expect(calls[0]?.input).toMatchObject({
+      messages: [{ version: "1.0", createSurface: { surfaceId: "s" } }],
+    });
   });
 
   it("give fixed judge scores and a deterministic reflection", async () => {
