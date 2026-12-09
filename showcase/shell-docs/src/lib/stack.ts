@@ -11,6 +11,7 @@ export type FrontendId =
   | "react"
   | "vue"
   | "react-native"
+  | "flutter"
   | "angular"
   | "slack"
   | "teams";
@@ -47,6 +48,12 @@ export const FRONTENDS: readonly Frontend[] = [
     name: "React Native",
     group: "Mobile",
     summary: "Mobile bindings for React Native and Expo apps.",
+  },
+  {
+    id: "flutter",
+    name: "Flutter",
+    summary: "Widgets and blocs for Flutter apps.",
+    group: "Mobile",
   },
   {
     id: "slack",

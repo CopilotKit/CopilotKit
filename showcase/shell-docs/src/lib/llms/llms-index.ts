@@ -298,6 +298,12 @@ const CURATED_LLM_PAGES: readonly CuratedPage[] = [
       "Start a mobile CopilotKit application with the required Metro and polyfill setup.",
   },
   {
+    url: "flutter",
+    title: "Flutter Frontend",
+    description:
+      "Connect a Flutter app to Copilot Runtime with the copilotkit_flutter package.",
+  },
+  {
     url: "frontends/react-spa",
     title: "React SPA Frontend",
     description:

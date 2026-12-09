@@ -184,6 +184,8 @@ const REFERENCE_FOR: Record<FrontendId, string> = {
   vue: "/reference/vue",
   angular: "/reference/angular",
   "react-native": "/reference/react-native",
+  // The Dart API docs are on pub.dev, pinned to the version the guide installs.
+  flutter: "https://pub.dev/documentation/copilotkit_flutter/0.1.0/",
   slack: "/reference/channels",
   teams: "/reference/channels",
 };

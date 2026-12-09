@@ -30,18 +30,24 @@ export function getFrontendCanonicalSlug(
     : slugPath;
 }
 
-const FRONTEND_REFERENCE_SLUGS = {
+/**
+ * Each frontend's reference docs: a path on this site, or an absolute URL
+ * when the reference lives elsewhere.
+ */
+const FRONTEND_REFERENCE_HREFS = {
   // A React SPA uses the root React reference unchanged.
-  "react-spa": "reference",
-  vue: "reference/vue",
-  "react-native": "reference/react-native",
-  angular: "reference/angular",
-  slack: "reference/channels",
-  teams: "reference/channels",
+  "react-spa": "/reference",
+  vue: "/reference/vue",
+  "react-native": "/reference/react-native",
+  angular: "/reference/angular",
+  // The Dart API docs are on pub.dev, pinned to the version the guide installs.
+  flutter: "https://pub.dev/documentation/copilotkit_flutter/0.1.0/",
+  slack: "/reference/channels",
+  teams: "/reference/channels",
 } satisfies Record<FrontendPageId, string>;
 
-export function getFrontendReferenceSlug(id: FrontendPageId): string {
-  return FRONTEND_REFERENCE_SLUGS[id];
+export function getFrontendReferenceHref(id: FrontendPageId): string {
+  return FRONTEND_REFERENCE_HREFS[id];
 }
 
 function getChannelGuidePages(
@@ -158,11 +164,16 @@ export function buildAppFrontendNavTree(id: FrontendPageId): NavNode[] {
       id,
       buildFrameworkNav(getDocsFolder(ROOT_FRAMEWORK)),
     ),
-    {
-      type: "page",
-      title: "Reference docs",
-      slug: getFrontendReferenceSlug(id),
-      href: `/${getFrontendReferenceSlug(id)}`,
-    },
+    referenceRow(getFrontendReferenceHref(id)),
   ];
+}
+
+/** An off-site reference has no page here, so its row has no slug. */
+function referenceRow(href: string): NavNode {
+  return {
+    type: "page",
+    title: "Reference docs",
+    slug: href.startsWith("/") ? href.slice(1) : "",
+    href,
+  };
 }

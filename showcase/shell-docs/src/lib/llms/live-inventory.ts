@@ -68,7 +68,13 @@ export function sitemapEntries(): SitemapEntry[] {
   ];
 }
 
-const APP_FRONTENDS: FrontendId[] = ["react", "vue", "angular", "react-native"];
+const APP_FRONTENDS: FrontendId[] = [
+  "react",
+  "vue",
+  "angular",
+  "react-native",
+  "flutter",
+];
 const ALL_FRONTENDS: FrontendId[] = [...APP_FRONTENDS, "slack", "teams"];
 
 /** Each reference SDK's readers. */
