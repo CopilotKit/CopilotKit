@@ -45,6 +45,7 @@ export interface Integration {
   a2ui_pattern?: "schema-loading" | "schema-inline" | "llm-driven" | null;
   a2ui_agent_form?: "langgraph-state-graph" | null;
   interrupt_pattern?: "native" | "promise-based" | null;
+  interrupt_resume?: "approval-value" | null;
   thread_persistence_pattern?: "langgraph" | "adk-session" | null;
   agent_config_pattern?: "shared-state" | "runtime-properties" | null;
   auth_pattern?:
