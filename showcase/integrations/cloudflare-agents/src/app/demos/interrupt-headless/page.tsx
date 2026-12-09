@@ -20,6 +20,7 @@ import {
 } from "@copilotkit/react-core/v2";
 import { generateFallbackSlots } from "../_shared/interrupt-fallback-slots";
 import type { TimeSlot } from "../_shared/interrupt-fallback-slots";
+import { approveSlot, cancelBooking } from "../_shared/interrupt-approval";
 
 type InterruptPayload = {
   topic?: string;
@@ -83,13 +84,12 @@ function Layout() {
         <TimeSlotPopup
           payload={payload}
           onPick={(slot) => {
-            resumeAfterPaint({
-              chosen_time: slot.iso,
-              chosen_label: slot.label,
-            });
+            resumeAfterPaint(
+              approveSlot({ chosen_time: slot.iso, chosen_label: slot.label }),
+            );
           }}
           onCancel={() => {
-            resumeAfterPaint({ cancelled: true });
+            resumeAfterPaint(cancelBooking());
           }}
         />
       );
