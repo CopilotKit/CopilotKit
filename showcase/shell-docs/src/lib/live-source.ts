@@ -3,6 +3,7 @@ import type { LoaderPlugin } from "fumadocs-core/source";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { metaSchema, pageSchema } from "fumadocs-core/source/schema";
 import { z } from "zod";
+import { SURFACES } from "./frontends";
 
 // The docs pages in src/content. MDX options are global, in
 // `source.config.ts`.
@@ -65,6 +66,7 @@ const livePageSchema = pageSchema
     hideHeader: z.boolean().optional(),
     hidePageActions: z.boolean().optional(),
     agentPrompt: z.string().optional(),
+    surfaces: z.array(z.enum(SURFACES)).nonempty().optional(),
   })
   .loose();
 
