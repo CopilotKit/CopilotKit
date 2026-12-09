@@ -21,11 +21,35 @@
     {
       "match": { "toolCallId": "call_query_data_dashboard_001" },
       "response": {
-        "content": "Here's your sales dashboard with total revenue, new customers, and conversion rate, plus a revenue-by-category pie chart and a monthly-sales bar chart."
+        "toolCalls": [
+          {
+            "name": "render_ui",
+            "arguments": "{\"messages\":[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"sales-dashboard\",\"catalogId\":\"copilotkit/app-dashboard@1\",\"components\":[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"metrics\",\"charts\"]},{\"id\":\"metrics\",\"component\":\"Row\",\"children\":[\"revenue-card\",\"customers-card\",\"conversion-card\"]},{\"id\":\"revenue-card\",\"component\":\"DashboardCard\",\"title\":\"Total Revenue\",\"child\":\"revenue\"},{\"id\":\"revenue\",\"component\":\"Metric\",\"label\":\"Total Revenue\",\"value\":\"$6.6M\",\"trend\":\"up\",\"trendValue\":\"+20%\"},{\"id\":\"customers-card\",\"component\":\"DashboardCard\",\"title\":\"New Customers\",\"child\":\"customers\"},{\"id\":\"customers\",\"component\":\"Metric\",\"label\":\"New Customers\",\"value\":\"1,240\",\"trend\":\"up\"},{\"id\":\"conversion-card\",\"component\":\"DashboardCard\",\"title\":\"Conversion Rate\",\"child\":\"conversion\"},{\"id\":\"conversion\",\"component\":\"Metric\",\"label\":\"Conversion Rate\",\"value\":\"3.8%\",\"trend\":\"neutral\"},{\"id\":\"charts\",\"component\":\"Row\",\"children\":[\"revenue-chart-card\",\"sales-chart-card\"]},{\"id\":\"revenue-chart-card\",\"component\":\"DashboardCard\",\"title\":\"Revenue by Category\",\"child\":\"revenue-chart\"},{\"id\":\"revenue-chart\",\"component\":\"PieChart\",\"data\":[{\"label\":\"Enterprise\",\"value\":3800000},{\"label\":\"SMB\",\"value\":1800000},{\"label\":\"Services\",\"value\":1000000}]},{\"id\":\"sales-chart-card\",\"component\":\"DashboardCard\",\"title\":\"Monthly Sales\",\"child\":\"sales-chart\"},{\"id\":\"sales-chart\",\"component\":\"BarChart\",\"data\":[{\"label\":\"Jan\",\"value\":480000},{\"label\":\"Feb\",\"value\":520000},{\"label\":\"Mar\",\"value\":610000},{\"label\":\"Apr\",\"value\":590000}]}]}}]}",
+            "id": "call_render_ui_dashboard_001"
+          }
+        ]
       }
     },
     {
       "match": { "toolCallId": "call_search_flights_001" },
+      "response": {
+        "toolCalls": [
+          {
+            "name": "render_ui",
+            "arguments": "{\"messages\":[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"flight-results\",\"catalogId\":\"copilotkit/app-dashboard@1\",\"components\":[{\"id\":\"root\",\"component\":\"Row\",\"children\":[\"flight-1\",\"flight-2\"]},{\"id\":\"flight-1\",\"component\":\"FlightCard\",\"airline\":\"United Airlines\",\"airlineLogo\":\"https://www.gstatic.com/flights/airline_logos/70px/UA.png\",\"flightNumber\":\"UA 1234\",\"origin\":\"SFO\",\"destination\":\"JFK\",\"date\":\"Tue, Mar 10\",\"departureTime\":\"08:00\",\"arrivalTime\":\"16:35\",\"duration\":\"5h 35m\",\"status\":\"On time\",\"price\":\"$349\"},{\"id\":\"flight-2\",\"component\":\"FlightCard\",\"airline\":\"Delta\",\"airlineLogo\":\"https://www.gstatic.com/flights/airline_logos/70px/DL.png\",\"flightNumber\":\"DL 5678\",\"origin\":\"SFO\",\"destination\":\"JFK\",\"date\":\"Tue, Mar 10\",\"departureTime\":\"11:15\",\"arrivalTime\":\"19:50\",\"duration\":\"5h 35m\",\"status\":\"On time\",\"price\":\"$389\"}]}}]}",
+            "id": "call_render_ui_flights_001"
+          }
+        ]
+      }
+    },
+    {
+      "match": { "toolCallId": "call_render_ui_dashboard_001" },
+      "response": {
+        "content": "Here's your sales dashboard with total revenue, new customers, and conversion rate, plus a revenue-by-category pie chart and a monthly-sales bar chart."
+      }
+    },
+    {
+      "match": { "toolCallId": "call_render_ui_flights_001" },
       "response": {
         "content": "Here are two flights from San Francisco to New York."
       }
