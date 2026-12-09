@@ -6,7 +6,9 @@
     {
       "description": "The compatibility monitor pins Python 3.11.13, which setup-python does not build for Ubuntu 26.04.",
       "matchManagers": ["github-runners"],
-      "matchFileNames": [".github/workflows/intelligence-compatibility-monitor.yml"],
+      "matchFileNames": [
+        ".github/workflows/intelligence-compatibility-monitor.yml"
+      ],
       "enabled": false
     }
   ]
