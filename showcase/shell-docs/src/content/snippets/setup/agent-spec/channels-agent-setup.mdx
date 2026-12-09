@@ -14,10 +14,11 @@ Point the Channels process at the agent:
 AGENT_URL=http://localhost:8000/
 ```
 
-Install the HTTP adapter in the Channels process:
+Install the HTTP adapter in the Channels process. Use the `@ag-ui/client`
+version that `@copilotkit/runtime` 1.88.0 uses, so only one copy is installed:
 
 ```bash title="Terminal"
-npm install @ag-ui/client@0.0.59
+npm install --save-exact @copilotkit/runtime@1.88.0 @ag-ui/client@1.0.2
 ```
 
 Create a new HTTP adapter for every channel thread:
