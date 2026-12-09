@@ -30,6 +30,10 @@ function resolveInput(
   return input;
 }
 
+function carriesFiles(dataTransfer: DataTransfer | null): boolean {
+  return Array.from(dataTransfer?.types ?? []).includes("Files");
+}
+
 export interface CreateAttachmentsReturn {
   attachments: Attachment[];
   enabled: boolean;
@@ -205,18 +209,21 @@ export function createAttachments(
 
   function handleDragOver(event: DragEvent) {
     if (!enabled) return;
+    if (!carriesFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
     dragOver = true;
   }
 
   function handleDragLeave(event: DragEvent) {
+    if (!carriesFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
     dragOver = false;
   }
 
   async function handleDrop(event: DragEvent) {
+    if (!carriesFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
     dragOver = false;
