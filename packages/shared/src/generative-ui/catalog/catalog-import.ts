@@ -18,7 +18,9 @@ import {
   COMMON,
   DATA_BINDING_REF,
   FUNCTION_CALL_REF,
+  isSameJson,
   mapSchema,
+  NO_EVENT_PARAMS,
   pointerSegment,
 } from "./a2ui-common";
 import { argsSchemaFromSignature } from "./catalog-export";
@@ -235,9 +237,11 @@ function eventParameters(
 ): GenerativeUIJSONSchema {
   const events = isRecord(extension.events) ? extension.events : {};
   const event = hasOwnKey(events, key) ? events[key] : undefined;
-  if (isRecord(event) && isRecord(event.params)) return event.params;
+  if (isRecord(event) && isRecord(event.params)) {
+    return mapSchema(event.params, fromDraft2020);
+  }
   // An event with no stated params takes none.
-  return { type: "object", properties: {} };
+  return { ...NO_EVENT_PARAMS };
 }
 
 /**
@@ -288,10 +292,16 @@ function importFunction(name: string, entry: unknown) {
   const builtIn = hasOwnKey(GENERATIVE_UI_FUNCTIONS, name)
     ? GENERATIVE_UI_FUNCTIONS[name]
     : undefined;
-  const isBuiltInArgs =
+  // An app function can take the name and the args of a built-in, with
+  // other caller rules. It is the built-in only when those match too.
+  const isBuiltIn =
     builtIn !== undefined &&
-    isSameJson(args, argsSchemaFromSignature(builtIn.parameters));
-  if (isBuiltInArgs) return builtInManifest(builtIn);
+    isSameJson(args, argsSchemaFromSignature(builtIn.parameters)) &&
+    entry.returnType === builtIn.returnType &&
+    entry.allowedCallers === builtIn.allowedCallers &&
+    (entry.requiresUserActivation === true) ===
+      (builtIn.requiresUserActivation === true);
+  if (isBuiltIn) return builtInManifest(builtIn);
   const { returnType, allowedCallers } = entry;
   return {
     ...descriptionOf(entry),
@@ -348,14 +358,7 @@ function descriptionOf(schema: unknown) {
  */
 function toLocalSchema(schema: GenerativeUIJSONSchema, base: string) {
   return mapSchema(schema, (node) => {
-    const { prefixItems, items, ...rest } = node;
-    const local = Array.isArray(prefixItems)
-      ? {
-          ...rest,
-          items: prefixItems,
-          ...(items === undefined ? {} : { additionalItems: items }),
-        }
-      : node;
+    const local = fromDraft2020(node);
     const ref = local.$ref;
     if (ref === base) return { ...local, $ref: "#" };
     if (typeof ref === "string" && ref.startsWith(`${base}/`)) {
@@ -363,6 +366,20 @@ function toLocalSchema(schema: GenerativeUIJSONSchema, base: string) {
     }
     return local;
   });
+}
+
+/**
+ * A tuple node as the manifest states it: `items: [...]` with
+ * `additionalItems` (draft-07), not `prefixItems` with `items` (2020-12).
+ */
+function fromDraft2020(node: GenerativeUIJSONSchema): GenerativeUIJSONSchema {
+  const { prefixItems, items, ...rest } = node;
+  if (!Array.isArray(prefixItems)) return node;
+  return {
+    ...rest,
+    items: prefixItems,
+    ...(items === undefined ? {} : { additionalItems: items }),
+  };
 }
 
 /**
@@ -462,24 +479,4 @@ function withStaticChildren(
     }
   }
   return result;
-}
-
-/** True when two JSON values are equal, whatever the order of the keys. */
-function isSameJson(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, index) => isSameJson(item, b[index]))
-    );
-  }
-  if (isRecord(a) && isRecord(b)) {
-    const keys = Object.keys(a);
-    return (
-      keys.length === Object.keys(b).length &&
-      keys.every((key) => hasOwnKey(b, key) && isSameJson(a[key], b[key]))
-    );
-  }
-  return a === b;
 }

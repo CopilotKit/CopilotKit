@@ -22,8 +22,10 @@ import {
   DATA_BINDING_REF,
   DYNAMIC_REFS,
   FUNCTION_CALL_REF,
+  isSameJson,
   mapSchema,
   CHECKABLE_REF,
+  NO_EVENT_PARAMS,
   pointerSegment,
 } from "./a2ui-common";
 
@@ -242,7 +244,7 @@ function componentEntry(name: string, manifest: GenerativeUIComponentManifest) {
   }
   const events = Object.fromEntries(
     Object.entries(manifest.events ?? {})
-      .filter(([, event]) => hasParams(event.parameters))
+      .filter(([, event]) => !isSameJson(event.parameters, NO_EVENT_PARAMS))
       .map(([key, event]) => [key, { params: toDraft2020(event.parameters) }]),
   );
   if (Object.keys(events).length > 0) extension.events = events;
@@ -260,13 +262,6 @@ function isCheckable(manifest: GenerativeUIComponentManifest): boolean {
     isRecord(properties) &&
     hasOwnKey(properties, "value") &&
     hasOwnKey(properties, "checks")
-  );
-}
-
-/** True when an event params schema names at least one param. */
-function hasParams(schema: GenerativeUIJSONSchema): boolean {
-  return (
-    isRecord(schema.properties) && Object.keys(schema.properties).length > 0
   );
 }
 

@@ -1,8 +1,9 @@
 import type { GenerativeUIJSONSchema } from "../base";
-import { isRecord } from "../is-record";
+import { hasOwnKey, isRecord } from "../is-record";
 
 // The A2UI common types that a catalog refers to, and a walker for JSON
-// Schema. The catalog export and the catalog import use them.
+// Schema, and a JSON compare. The catalog export and the catalog import
+// use them.
 
 export const COMMON = "common_types.json#/$defs/";
 export const DATA_BINDING_REF = `${COMMON}DataBinding`;
@@ -71,4 +72,33 @@ export function mapSchema(
 /** A name as a JSON Pointer segment in a URI fragment: `acme/Card` is `acme~1Card`. */
 export function pointerSegment(name: string) {
   return encodeURIComponent(name.replace(/~/g, "~0").replace(/\//g, "~1"));
+}
+
+/**
+ * The params of an event that takes none. The export writes no event params
+ * for it, and the import gives it to an event with no stated params.
+ */
+export const NO_EVENT_PARAMS: GenerativeUIJSONSchema = {
+  type: "object",
+  properties: {},
+};
+
+/** True when two JSON values are equal, whatever the order of the keys. */
+export function isSameJson(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => isSameJson(item, b[index]))
+    );
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => hasOwnKey(b, key) && isSameJson(a[key], b[key]))
+    );
+  }
+  return a === b;
 }

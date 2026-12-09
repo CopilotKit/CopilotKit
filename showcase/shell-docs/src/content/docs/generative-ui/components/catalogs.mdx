@@ -618,13 +618,14 @@ import { exportA2UICatalogFromManifest } from "@copilotkit/shared/generative-ui"
 export function catalogOfRun(forwardedProps: unknown) {
   const envelope = readCopilotKitUIEnvelope(forwardedProps);
   if (!envelope) return undefined;
-  return exportA2UICatalogFromManifest(envelopeToManifest(envelope), {
-    title: "Acme app",
-  });
+  const manifest = envelopeToManifest(envelope);
+  // The client can leave the component schemas out of the envelope.
+  if (!manifest.hasComponents) return undefined;
+  return exportA2UICatalogFromManifest(manifest, { title: "Acme app" });
 }
 ```
 
-Pass the `forwardedProps` of the run input.
+Pass the `forwardedProps` of the run input. When the client leaves the component schemas out of the envelope, `hasComponents` is `false` and there is no catalog to write.
 
 Each component in the export is an entry with:
 
@@ -669,7 +670,14 @@ Each component prop goes to one place in the manifest:
 - `parameterOrder` comes from `metadata.extensions.standard_ui.order`. With no such list, it comes from the property order.
 - A function with a built-in name and the built-in args becomes the built-in function.
 
-If the catalog or one of its entries is not valid, `importA2UICatalog` throws a `GenerativeUIError` with the code `"invalid_arguments"`. The message names the entry, for example `component "Card"`.
+`importA2UICatalog` checks the shape of the catalog. It throws a `GenerativeUIError` with the code `"invalid_arguments"` in these cases:
+
+- The catalog is not an object, or it has no string `catalogId`.
+- `components` is not an object, or `functions` is there and is not an object.
+- A component entry is not an object, or has no `component` const with its name.
+- A function entry is not an object, or has no `@call` const with its name.
+
+The message names the entry, for example `component "Card"`. The import does not check the schemas themselves. It drops a `returnType` or an `allowedCallers` value that A2UI 1.0 does not name.
 
 The manifest now holds every component and function of the A2UI catalog. To get an A2UI catalog back, pass the manifest to `exportA2UICatalogFromManifest`.
 

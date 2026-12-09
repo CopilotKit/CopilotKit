@@ -338,6 +338,74 @@ describe("importA2UICatalog(exportA2UICatalogFromManifest(manifest))", () => {
     expect(roundTrip(manifest)).toStrictEqual(manifest);
   });
 
+  it("gives back event params that have no direct properties", () => {
+    const manifest = manifestOf({
+      components: {
+        Form: {
+          props: { type: "object", properties: {} },
+          events: {
+            onSubmit: {
+              parameters: {
+                type: "object",
+                additionalProperties: { type: "string" },
+              },
+            },
+            onReset: {
+              parameters: {
+                allOf: [
+                  { type: "object", properties: { at: { type: "number" } } },
+                ],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(roundTrip(manifest)).toStrictEqual(manifest);
+  });
+
+  it("gives back a tuple in the params of an event", () => {
+    const manifest = manifestOf({
+      components: {
+        Map: {
+          props: { type: "object", properties: {} },
+          events: {
+            onMove: {
+              parameters: {
+                type: "object",
+                properties: {
+                  point: {
+                    type: "array",
+                    items: [{ type: "number" }, { type: "number" }],
+                    additionalItems: false,
+                  },
+                },
+                required: ["point"],
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(roundTrip(manifest)).toStrictEqual(manifest);
+  });
+
+  it("keeps an app function with a built-in name and args but other callers", () => {
+    const openUrl = {
+      ...builtInManifest(GENERATIVE_UI_FUNCTIONS.openUrl),
+      returnType: "string" as const,
+    };
+    const manifest = manifestOf({ functions: { openUrl } });
+    const { functions } = roundTrip(manifest);
+    expect(functions.openUrl).toMatchObject({ returnType: "string" });
+    expect(functions.openUrl?.parameters).toStrictEqual({
+      type: "object",
+      properties: { url: { type: "string" } },
+      required: ["url"],
+      additionalProperties: false,
+    });
+  });
+
   // An A2UI catalog states a `child()` prop and a single slot the same way,
   // as a `ComponentId` ref, so the import gives back a slot.
   it("gives back a top-level child() prop as a single slot", () => {

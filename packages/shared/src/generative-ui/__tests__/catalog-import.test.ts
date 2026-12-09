@@ -353,7 +353,11 @@ describe("importA2UICatalog", () => {
             required: ["url"],
             additionalProperties: false,
           },
-          { returnType: "void", requiresUserActivation: true },
+          {
+            returnType: "void",
+            allowedCallers: "rendererOnly",
+            requiresUserActivation: true,
+          },
         ),
       },
     });
