@@ -57,6 +57,14 @@ async function loadSharedScripts() {
   return { REGISTRY_TO_D5, D5_REGISTRY, scriptImportErrors };
 }
 
+/**
+ * Demos the shared D6 suite probes. Informational demos (a `command:` such as
+ * cli-start) have no page to probe, matching validate-parity's `!d.command`.
+ */
+function probedDemos(manifest: Manifest) {
+  return manifest.demos.filter((demo) => !demo.command);
+}
+
 function sharedCoverage(
   manifest: Manifest,
   root: string,
@@ -71,7 +79,7 @@ function sharedCoverage(
   const slug = manifest.slug;
   if (!manifest.demos.length)
     return [`${slug}: shared-d6 requires declared demos`];
-  for (const demo of manifest.demos) {
+  for (const demo of probedDemos(manifest)) {
     const types = Object.hasOwn(REGISTRY_TO_D5, demo.id)
       ? REGISTRY_TO_D5[demo.id]
       : undefined;
@@ -204,7 +212,7 @@ export async function validateE2eCoverage({
         errors.push(...sharedErrors);
         if (!sharedErrors.length)
           messages.push(
-            `ok: ${slug} has structural shared-d6 coverage for ${parsed.manifest.demos.length} demo(s)`,
+            `ok: ${slug} has structural shared-d6 coverage for ${probedDemos(parsed.manifest).length} demo(s)`,
           );
         continue;
       }
