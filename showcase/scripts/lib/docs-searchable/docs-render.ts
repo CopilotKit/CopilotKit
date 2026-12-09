@@ -1385,6 +1385,7 @@ export interface DocFrontmatter {
    * the page renders blurred behind the matching password gate.
    */
   earlyAccess?: string;
+  surfaces?: string[];
 }
 
 function slugSegments(slugPath: string): string[] | null {
@@ -1538,6 +1539,9 @@ export function loadDoc(
       : undefined;
   const earlyAccess =
     typeof data.earlyAccess === "string" ? data.earlyAccess : undefined;
+  const surfaces = Array.isArray(data.surfaces)
+    ? data.surfaces.filter((s): s is string => typeof s === "string")
+    : undefined;
 
   return {
     source,
@@ -1554,6 +1558,7 @@ export function loadDoc(
       hidePageActions,
       agentPrompt,
       earlyAccess,
+      surfaces,
     },
   };
 }

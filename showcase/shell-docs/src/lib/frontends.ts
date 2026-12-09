@@ -123,6 +123,20 @@ export const FRONTEND_GROUPS: readonly Frontend["group"][] = [
   "Channels",
 ];
 
+export const SURFACES = ["web", "mobile", "channel"] as const;
+
+export type Surface = (typeof SURFACES)[number];
+
+const GROUP_SURFACES: Record<Frontend["group"], Surface> = {
+  Web: "web",
+  Mobile: "mobile",
+  Channels: "channel",
+};
+
+export function surfaceOf(id: FrontendId): Surface {
+  return GROUP_SURFACES[FRONTENDS.find((f) => f.id === id)!.group];
+}
+
 /** The badge beside an early-access frontend's name. */
 export const EARLY_ACCESS_LABEL = "Early access";
 
