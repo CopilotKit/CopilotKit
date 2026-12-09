@@ -319,7 +319,7 @@ const LLAMAINDEX_RUNTIME_AGENT_CONTRACT = {
 
 const AGNO_RUNTIME_AGENT_CONTRACT = {
   registration: "default",
-  constructorName: "HttpAgent",
+  constructorName: "AgnoAgent",
   options: [
     {
       property: "url",
@@ -343,7 +343,7 @@ const STRANDS_RUNTIME_AGENT_CONTRACT = {
 
 const CLOUDFLARE_AGENTS_RUNTIME_AGENT_CONTRACT = {
   registration: "default",
-  constructorName: "HttpAgent",
+  constructorName: "CloudflareAgentsHttpAgent",
   options: [
     {
       property: "url",
@@ -406,7 +406,10 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_RUNTIME_AGENT_CONTRACT,
+      constructorName: "CrewAIAgent",
+    },
   },
   {
     directory: "mastra",
@@ -424,7 +427,10 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+      constructorName: "PydanticAIAgent",
+    },
   },
   {
     directory: "openai-agents-python",
@@ -433,7 +439,10 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+      constructorName: "OpenAIAgentsHttpAgent",
+    },
   },
   {
     directory: "cloudflare-agents",
@@ -469,7 +478,10 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+      constructorName: "ADKAgent",
+    },
   },
   {
     directory: "strands-python",
