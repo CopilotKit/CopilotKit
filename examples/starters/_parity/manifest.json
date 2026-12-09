@@ -213,8 +213,7 @@
         "scripts/**",
         "docker-route-override.ts",
         "tsconfig.json",
-        "next.config.ts",
-        "src/app/declarative-generative-ui/definitions.ts"
+        "next.config.ts"
       ],
       "packageJsonOverrides": {
         "scripts.dev:agent": "./scripts/run-agent.sh || scripts\\run-agent.bat",

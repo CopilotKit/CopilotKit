@@ -10,15 +10,15 @@
  *
  * The AI SDK does the model work. `run.streamTextOptions()` hands `streamText`
  * the conversation's messages, the page's context and shared state, and the
- * tools the page registers (the charts, the meeting picker, the theme toggle),
- * followed by the server tools below.
+ * tools the page registers (the charts, the meeting picker, the theme toggle,
+ * and the runtime's `render_ui`), followed by the server tools below.
  */
 import { Agent } from "agents";
 import { withAGUI } from "@ag-ui/cloudflare-agents";
 import type { AGUIRun } from "@ag-ui/cloudflare-agents";
 import { stepCountIs, streamText, tool } from "ai";
 import { z } from "zod";
-import { generateA2ui, searchFlights } from "./a2ui";
+import { searchFlights } from "./flights";
 import { createAgentModel } from "./model";
 import type { ModelEnv } from "./model";
 import financialData from "./db.json";
@@ -46,13 +46,14 @@ const SYSTEM_PROMPT = `You are a polished, professional demo assistant. Keep res
 
 Tool guidance:
 
-- Flights: call search_flights to show flight cards with a pre-built schema.
-- Dashboards & rich UI: call generate_a2ui to create dashboard UIs with metrics,
-  charts, tables, and cards. It handles rendering automatically.
+- Flights: call search_flights, then show the flights with render_ui as a Row
+  of FlightCard components.
+- Dashboards & rich UI: call render_ui to build dashboards with metrics, charts,
+  tables, and cards from the generative UI catalog.
 - Charts: call query_data first, then render with the chart component.
 - Todos: enable app mode first, then manage todos.
-- A2UI actions: when you see a log_a2ui_event result (e.g. "view_details"),
-  respond with a brief confirmation. The UI already updated on the frontend.`;
+- Generative UI actions: a click on a button you rendered (e.g. selecting a
+  flight) arrives as a user message. Respond with a brief confirmation.`;
 
 const todoInput = z.object({
   id: z.string().optional(),
@@ -66,8 +67,7 @@ export class Assistant extends withAGUI(Agent<Env, StarterState>) {
   initialState: StarterState = { todos: [] };
 
   onAGUIRun(run: AGUIRun<StarterState>) {
-    const agentModel = () => createAgentModel(this.env);
-    const { model, providerOptions } = agentModel();
+    const { model, providerOptions } = createAgentModel(this.env);
 
     return streamText({
       model,
@@ -100,7 +100,6 @@ export class Assistant extends withAGUI(Agent<Env, StarterState>) {
             execute: async () => financialData,
           }),
           search_flights: searchFlights,
-          generate_a2ui: generateA2ui(agentModel, run.context),
         },
       }),
       providerOptions,

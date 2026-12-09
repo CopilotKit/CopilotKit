@@ -14,7 +14,7 @@ It includes:
 - shared todo state that the user and agent can edit, kept in the thread's
   Durable Object;
 - charts that use backend data;
-- flight cards and dynamic dashboards that use A2UI;
+- flight cards and dashboards that the agent draws with `render_ui`;
 - a human-in-the-loop meeting picker;
 - light and dark themes; and
 - optional CopilotKit Intelligence threads and Channels.
@@ -130,7 +130,7 @@ than exporting them in your shell. The Durable Objects' local storage lives in
 │   └── src/
 │       ├── index.ts        # Routes each AG-UI thread to its Durable Object
 │       ├── agent.ts        # The agent: prompt, tools, shared state
-│       ├── a2ui.ts         # Flight cards and dynamic A2UI dashboards
+│       ├── flights.ts      # Flight data tool (rendered with render_ui)
 │       └── model.ts        # The model, from COPILOTKIT_AGENT_MODEL
 ├── src/
 │   ├── app/                # Next.js pages and CopilotKit API route

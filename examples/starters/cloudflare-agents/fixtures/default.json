@@ -19,21 +19,9 @@
       }
     },
     {
-      "match": { "toolCallId": "call_generate_a2ui_sales_001" },
-      "response": {
-        "content": "Here's your sales dashboard with revenue, customer, conversion, and sales metrics."
-      }
-    },
-    {
       "match": { "toolCallId": "call_query_data_dashboard_001" },
       "response": {
-        "toolCalls": [
-          {
-            "name": "generate_a2ui",
-            "arguments": "{\"user_intent\":\"Create a sales dashboard with total revenue, new customers, conversion rate, revenue by category, and monthly sales.\"}",
-            "id": "call_generate_a2ui_sales_001"
-          }
-        ]
+        "content": "Here's your sales dashboard with total revenue, new customers, and conversion rate, plus a revenue-by-category pie chart and a monthly-sales bar chart."
       }
     },
     {
@@ -54,21 +42,6 @@
             "name": "search_flights",
             "arguments": "{\"flights\":[{\"id\":\"1\",\"airline\":\"United Airlines\",\"airlineLogo\":\"https://www.gstatic.com/flights/airline_logos/70px/UA.png\",\"flightNumber\":\"UA 1234\",\"origin\":\"SFO\",\"destination\":\"JFK\",\"date\":\"Tue, Mar 10\",\"departureTime\":\"08:00\",\"arrivalTime\":\"16:35\",\"duration\":\"5h 35m\",\"status\":\"On time\",\"statusIcon\":\"https://placehold.co/16x16/22c55e/22c55e.png\",\"price\":\"$349\"},{\"id\":\"2\",\"airline\":\"Delta\",\"airlineLogo\":\"https://www.gstatic.com/flights/airline_logos/70px/DL.png\",\"flightNumber\":\"DL 5678\",\"origin\":\"SFO\",\"destination\":\"JFK\",\"date\":\"Tue, Mar 10\",\"departureTime\":\"11:15\",\"arrivalTime\":\"19:50\",\"duration\":\"5h 35m\",\"status\":\"On time\",\"statusIcon\":\"https://placehold.co/16x16/22c55e/22c55e.png\",\"price\":\"$389\"}]}",
             "id": "call_search_flights_001"
-          }
-        ]
-      }
-    },
-    {
-      "match": {
-        "userMessage": "Create a sales dashboard with total revenue",
-        "toolName": "render_a2ui"
-      },
-      "response": {
-        "toolCalls": [
-          {
-            "name": "render_a2ui",
-            "arguments": "{\"surfaceId\":\"sales-dashboard\",\"components\":[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"metrics\",\"charts\"],\"gap\":16},{\"id\":\"metrics\",\"component\":\"Row\",\"children\":[\"revenue-card\",\"customers-card\",\"conversion-card\"],\"gap\":16},{\"id\":\"revenue-card\",\"component\":\"DashboardCard\",\"title\":\"Total Revenue\",\"child\":\"revenue\"},{\"id\":\"revenue\",\"component\":\"Metric\",\"label\":\"Total Revenue\",\"value\":\"$6.6M\",\"trend\":\"up\",\"trendValue\":\"+20%\"},{\"id\":\"customers-card\",\"component\":\"DashboardCard\",\"title\":\"New Customers\",\"child\":\"customers\"},{\"id\":\"customers\",\"component\":\"Metric\",\"label\":\"New Customers\",\"value\":\"1,240\",\"trend\":\"up\"},{\"id\":\"conversion-card\",\"component\":\"DashboardCard\",\"title\":\"Conversion Rate\",\"child\":\"conversion\"},{\"id\":\"conversion\",\"component\":\"Metric\",\"label\":\"Conversion Rate\",\"value\":\"3.8%\",\"trend\":\"neutral\"},{\"id\":\"charts\",\"component\":\"Row\",\"children\":[\"revenue-chart-card\",\"sales-chart-card\"],\"gap\":16},{\"id\":\"revenue-chart-card\",\"component\":\"DashboardCard\",\"title\":\"Revenue by Category\",\"child\":\"revenue-chart\"},{\"id\":\"revenue-chart\",\"component\":\"PieChart\",\"data\":[{\"label\":\"Enterprise\",\"value\":3800000},{\"label\":\"SMB\",\"value\":1800000},{\"label\":\"Services\",\"value\":1000000}]},{\"id\":\"sales-chart-card\",\"component\":\"DashboardCard\",\"title\":\"Monthly Sales\",\"child\":\"sales-chart\"},{\"id\":\"sales-chart\",\"component\":\"BarChart\",\"data\":[{\"label\":\"Jan\",\"value\":900000},{\"label\":\"Feb\",\"value\":1100000},{\"label\":\"Mar\",\"value\":1300000}]}]}",
-            "id": "call_render_a2ui_sales_001"
           }
         ]
       }
