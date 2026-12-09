@@ -77,6 +77,7 @@ a2ui_pattern: schema-loading
 # schedule_meeting pauses through AI SDK `toolApproval`, which the adapter
 # turns into an AG-UI interrupt the page answers through `useInterrupt`.
 interrupt_pattern: native
+interrupt_resume: approval-value
 # The config page publishes tone/expertise/length through useAgentContext;
 # the adapter adds the run's context to the agent's instructions.
 agent_config_pattern: shared-state

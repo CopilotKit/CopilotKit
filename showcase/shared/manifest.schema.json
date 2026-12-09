@@ -213,6 +213,12 @@
       "enum": ["native", "promise-based", null],
       "description": "Implementation pattern used by this integration for `gen-ui-interrupt` / `interrupt-headless`. Set only when at least one is wired. `native` = framework has a real interrupt primitive (e.g. LangGraph `interrupt()` + `useInterrupt`); `promise-based` = the demo uses `useFrontendTool` with a Promise-based handler. Consumed by docs `<WhenFrameworkHas>`."
     },
+    "interrupt_resume": {
+      "type": ["string", "null"],
+      "enum": ["approval-value", null],
+      "description": "How a `native` integration's interrupt answer is shaped, set only when it is not the bare value `resolve(...)` sends elsewhere. `approval-value` = the interrupt is a tool approval that reads `{ approved, value }` (Cloudflare Agents), so a picked value resumes as `{ approved: true, value }`. Consumed by docs `<WhenFrameworkHas>`.",
+      "default": null
+    },
     "thread_persistence_pattern": {
       "type": ["string", "null"],
       "enum": ["langgraph", "adk-session", null],

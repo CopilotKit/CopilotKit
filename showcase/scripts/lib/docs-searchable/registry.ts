@@ -95,6 +95,14 @@ export interface Integration {
    */
   interrupt_pattern?: "native" | "promise-based" | null;
   /**
+   * Shape of a `native` integration's interrupt answer, set only when it is
+   * not the bare value `resolve(...)` sends elsewhere.
+   *
+   * - `approval-value`: the interrupt is a tool approval that reads
+   *   `{ approved, value }` (Cloudflare Agents).
+   */
+  interrupt_resume?: "approval-value" | null;
+  /**
    * Framework-specific pattern for aligning CopilotKit Intelligence threads
    * with an external framework's own persistence/session
    * identifiers.
