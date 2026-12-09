@@ -19,7 +19,7 @@ the code.
     "use client";
 
     import { z } from "zod";
-    import { useHumanInTheLoop } from "@copilotkit/react-core/v2";
+    import { useHumanInTheLoop } from "@copilotkit/react-core";
 
     // `result` is what `respond` sent, as a JSON string. If the run stopped
     // before the user answered, it can be an error message instead.
@@ -94,7 +94,7 @@ the code.
     ```tsx title="app/page.tsx"
     "use client";
 
-    import { useInterrupt } from "@copilotkit/react-core/v2";
+    import { useInterrupt } from "@copilotkit/react-core";
 
     const SLOTS = [
       { iso: "2026-12-08T15:00:00Z", label: "Tue 3 PM" },
@@ -165,7 +165,7 @@ the code.
     ```tsx title="app/page.tsx"
     "use client";
 
-    import { useInterrupt } from "@copilotkit/react-core/v2";
+    import { useInterrupt } from "@copilotkit/react-core";
 
     export function ToolApproval() {
       useInterrupt({

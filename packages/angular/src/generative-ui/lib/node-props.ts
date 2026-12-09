@@ -1,4 +1,3 @@
-import type { DataModel } from "@a2ui/web_core/v0_9";
 import {
   A2UI_COMPONENT_ENVELOPE_KEYS,
   isPathBinding,
@@ -15,7 +14,11 @@ import {
   readAccessibility,
   tryResolveDynamicValue,
 } from "@copilotkit/core/generative-ui";
-import type { GenerativeUIAccessibility } from "@copilotkit/core/generative-ui";
+import type {
+  DataModel,
+  GenerativeUIAccessibility,
+} from "@copilotkit/core/generative-ui";
+import type { GenerativeUIDynamicBoolean } from "@copilotkit/shared/generative-ui";
 import type { ResolvedGenerativeUIComponent } from "./catalog";
 
 // The data props of a node: resolve the model-set props from the data model,
@@ -34,8 +37,8 @@ function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>) {
 
 /**
  * A value that a prop resolved to, with a new identity when it is a list or
- * an object. web_core changes lists and objects in place, so a value read
- * straight from the data model keeps its identity across a change. A signal
+ * an object. The data model changes lists and objects in place, so a value
+ * read straight from it keeps its identity across a change. A signal
  * input compares by identity and would not see the change; the copy makes
  * it visible. A prop is resolved again only when something changed, so the
  * copy happens only then.
@@ -64,12 +67,18 @@ export type ModelData =
       values: Record<string, unknown>;
       /** The resolved `accessibility` of the component envelope. */
       accessibility: GenerativeUIAccessibility | undefined;
+      /**
+       * False when the `visible` extension resolved to `false`: the node
+       * renders nothing. Any other value, or no `visible`, shows the node.
+       */
+      visible: boolean;
     }
   | { ok: false; problem: string };
 
 export function sameModelData(a: ModelData, b: ModelData) {
   if (a.ok && b.ok) {
     return (
+      a.visible === b.visible &&
       shallowEqual(a.values, b.values) &&
       shallowEqual(
         (a.accessibility ?? {}) as Record<string, unknown>,
@@ -89,10 +98,16 @@ export function sameModelData(a: ModelData, b: ModelData) {
  * component envelope; `accessibility` is resolved the same way and given on
  * its own.
  *
+ * The `visible` extension (`metadata.extensions.copilotkit.visible`) is
+ * resolved the same way, as one more unit. A `visible` that cannot be
+ * computed (a function that fails, a call to a missing function) is a
+ * problem like a broken prop: the node shows the fallback until the data
+ * fixes it.
+ *
  * A prop is resolved again only when its raw value or a data model value it
- * read has changed. `invalidate()` drops the cache: web_core changes lists
- * and objects in place, so a changed item inside one keeps the identity of
- * the list.
+ * read has changed. `invalidate()` drops the cache: the data model changes
+ * lists and objects in place, so a changed item inside one keeps the
+ * identity of the list.
  */
 export class ModelPropsResolver {
   #cache = new Map<string, ResolvedProp>();
@@ -116,14 +131,26 @@ export class ModelPropsResolver {
   resolve(
     definition: ResolvedGenerativeUIComponent,
     properties: Record<string, unknown>,
-    basePath: string | undefined,
-    overrides: Record<string, unknown>,
-    dataModel: DataModel,
+    context: {
+      /** The template item path, or `undefined` outside of a template. */
+      basePath: string | undefined;
+      /** The local values of literal writable props. */
+      overrides: Record<string, unknown>;
+      dataModel: DataModel;
+      /** The raw `visible` extension of the node, if it has one. */
+      visible: GenerativeUIDynamicBoolean | undefined;
+    },
   ): ModelData {
-    // The units to resolve: each model prop, and each field of the envelope's
+    const { basePath, overrides, dataModel, visible } = context;
+    // The units to resolve: each model prop, each field of the envelope's
     // `accessibility` on its own, so a label that cannot be computed does not
-    // take the other fields with it.
-    const units: Array<{ key: string; raw: unknown; field?: string }> = [];
+    // take the other fields with it, and the `visible` extension.
+    const units: Array<{
+      key: string;
+      raw: unknown;
+      field?: string;
+      isVisible?: boolean;
+    }> = [];
     for (const key of Object.keys(properties)) {
       if (
         definition.events?.[key] ||
@@ -141,12 +168,17 @@ export class ModelPropsResolver {
         units.push({ key: `accessibility/${field}`, raw, field });
       }
     }
+    // The key has a "/", so no prop key can take its cache entry.
+    if (visible !== undefined) {
+      units.push({ key: "metadata/visible", raw: visible, isVisible: true });
+    }
     const values: Record<string, unknown> = {};
     const a11yValues: Record<string, unknown> = {};
+    let isShown = true;
     const paths = new Set<string>();
     let problem: string | undefined;
     const next = new Map<string, ResolvedProp>();
-    for (const { key, raw, field } of units) {
+    for (const { key, raw, field, isVisible } of units) {
       const cached = this.#cache.get(key);
       const isFresh =
         cached !== undefined &&
@@ -180,8 +212,11 @@ export class ModelPropsResolver {
         // The envelope is not a prop: a label that cannot be computed names
         // nothing, and the component is not at fault for it.
         if (entry.outcome.ok) a11yValues[field] = entry.outcome.value;
-      } else if (entry.outcome.ok) values[key] = entry.outcome.value;
-      else problem ??= `${key}: ${entry.outcome.message}`;
+      } else if (!entry.outcome.ok) {
+        const name = isVisible ? "visible" : key;
+        problem ??= `${name}: ${entry.outcome.message}`;
+      } else if (isVisible) isShown = entry.outcome.value !== false;
+      else values[key] = entry.outcome.value;
       for (const path of entry.reads.keys()) paths.add(path);
     }
     this.#cache = next;
@@ -190,7 +225,12 @@ export class ModelPropsResolver {
       if (!isPathBinding(properties[key])) values[key] = value;
     }
     if (problem !== undefined) return { ok: false, problem };
-    return { ok: true, values, accessibility: readAccessibility(a11yValues) };
+    return {
+      ok: true,
+      values,
+      accessibility: readAccessibility(a11yValues),
+      visible: isShown,
+    };
   }
 }
 

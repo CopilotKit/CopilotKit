@@ -33,8 +33,8 @@ synchronous activity registration.
 - A mode the app did not list in `appCapabilities.availableDisplayModes` at
   `ui/initialize` is refused the same way. `options.hostContext.availableDisplayModes`
   narrows what the host offers (`inline` always stays); React exposes it as
-  `<CopilotKit mcpApps>`, Vue as `<CopilotKitProvider :mcp-apps>`, Angular as
-  `provideMCPApps()`.
+  `<CopilotKitProvider mcpApps>`, Vue as `<CopilotKitProvider :mcp-apps>`,
+  Angular as `provideMCPApps()`.
 - `fullscreen` is only granted on a user action in the widget itself.
   Transient activation (`navigator.userActivation.isActive`) belongs to the
   whole page, so a key press in the chat composer would count as much as a
@@ -89,10 +89,13 @@ pressed inside the sandboxed widget never leaves its iframe. Once the user has
 clicked into the widget, the button (or the widget's own
 `requestDisplayMode("inline")`) is the way out.
 
-A size the widget reports while fullscreen describes the fullscreen layout: the
-adapters keep only sizes reported inline, so leaving fullscreen restores the
-inline height. While fullscreen, `ɵwatchViewportResize` re-advertises the
-viewport only when it actually changed, at most once per animation frame.
+The shared host shell (`ɵMcpAppHost`) follows the granted mode for every
+frontend: its state carries `displayMode`, and `setDisplayMode("inline")` is
+the host-initiated exit. A size the widget reports while fullscreen describes
+the fullscreen layout: the host keeps only sizes reported inline, so leaving
+fullscreen restores the inline height. While fullscreen, the host holds the
+page scroll lock and `ɵwatchViewportResize` re-advertises the viewport only
+when it actually changed, at most once per animation frame.
 
 ## Model context (`ui/update-model-context`)
 
@@ -159,11 +162,10 @@ This package also ships a UMD build of the bridge-free `/activity` entry:
 `@copilotkit/mcp-apps-renderer/activity` to register the built-in MCP Apps
 activity). **Script-tag consumers of react-core's UMD must therefore load
 `activity.umd.js` before `@copilotkit/react-core`'s UMD bundle**, alongside the
-other UMD globals it depends on (React, `CopilotKitCore`,
-`CopilotKitA2UIRenderer`, …):
+other UMD globals it depends on (React, `CopilotKitCore`, …):
 
 ```html
-<!-- ...React, @copilotkit/core, @copilotkit/a2ui-renderer, etc. first... -->
+<!-- ...React, @copilotkit/core, etc. first... -->
 <script src="https://unpkg.com/@copilotkit/mcp-apps-renderer/dist/activity.umd.js"></script>
 <script src="https://unpkg.com/@copilotkit/react-core/dist/index.umd.js"></script>
 ```

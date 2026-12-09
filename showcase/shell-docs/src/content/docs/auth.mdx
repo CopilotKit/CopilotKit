@@ -26,35 +26,51 @@ The runtime hooks on this page use the TypeScript API. Python, Go, Ruby, and C#/
 
 ## Frontend
 
-Pass your token via the `headers` prop on `<CopilotKit>`. CopilotKit forwards every request with that header attached.
+Pass your token via the `headers` prop on `<CopilotKitProvider>`. CopilotKit forwards every request with that header attached.
 
-```tsx title="frontend/src/app/page.tsx"
-import { CopilotKit } from "@copilotkit/react-core/v2";
+```tsx title="frontend/src/app/providers.tsx"
+import type { ReactNode } from "react";
+import { CopilotKitProvider } from "@copilotkit/react-core";
 
-<CopilotKit
-  runtimeUrl="/api/copilotkit"
-  headers={{
-    Authorization: `Bearer ${userToken}`,
-  }}
->
-  <YourApp />
-</CopilotKit>
+export function Providers({
+  userToken,
+  children,
+}: {
+  userToken: string;
+  children: ReactNode;
+}) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      headers={{
+        Authorization: `Bearer ${userToken}`,
+      }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}
 ```
 
 ## Backend
 
-Wire authentication into the V2 runtime via the `onRequest` hook. The hook runs before any agent code and receives the raw `Request`. Read the `Authorization` header there and verify the token. If the token is not valid, throw a `401` response:
+Wire authentication into the runtime via the `onRequest` hook. The hook runs before any agent code and receives the raw `Request`. Read the `Authorization` header there and verify the token. If the token is not valid, throw a `401` response:
 
 ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
 import type { NextRequest } from "next/server";
 import {
-  CopilotRuntime,
-  createCopilotRuntimeHandler,
-} from "@copilotkit/runtime/v2";
+  CopilotKitRuntime,
+  createCopilotKitRuntimeHandler,
+} from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+import { verifyJwt } from "./auth"; // Your token verifier.
 
-const runtime = new CopilotRuntime({ agents: { default: myAgent } });
+const runtime = new CopilotKitRuntime({
+  agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
+});
 
-const handler = createCopilotRuntimeHandler({
+const handler = createCopilotKitRuntimeHandler({
   runtime,
   basePath: "/api/copilotkit",
   hooks: {
@@ -79,9 +95,9 @@ export const PATCH = (req: NextRequest) => handler(req);
 export const DELETE = (req: NextRequest) => handler(req);
 ```
 
-To check the gate, remove `headers` from `<CopilotKit>` and reload the page. The requests to `/api/copilotkit` return `401`. Put the header back and send a message. The agent replies.
+To check the gate, remove `headers` from `<CopilotKitProvider>` and reload the page. The requests to `/api/copilotkit` return `401`. Put the header back and send a message. The agent replies.
 
-Coming from v1? See [Migrate to v2](/migrate/v2).
+Coming from v1? See [Migrate from v1 to 2.0](/migrate/v2).
 
 </WhenFrameworkHas>
 
@@ -91,17 +107,28 @@ Coming from v1? See [Migrate to v2](/migrate/v2).
 
 Pass your token via the `headers` prop. CopilotKit attaches it to every runtime request, and the runtime forwards the `Authorization` header on to your agent. The agent can be a LangGraph deployment or a self-hosted AG-UI endpoint.
 
-```tsx title="frontend/src/app/page.tsx"
-import { CopilotKit } from "@copilotkit/react-core/v2";
+```tsx title="frontend/src/app/providers.tsx"
+import type { ReactNode } from "react";
+import { CopilotKitProvider } from "@copilotkit/react-core";
 
-<CopilotKit
-  runtimeUrl="/api/copilotkit"
-  headers={{
-    Authorization: `Bearer ${userToken}`,
-  }}
->
-  <YourApp />
-</CopilotKit>
+export function Providers({
+  userToken,
+  children,
+}: {
+  userToken: string;
+  children: ReactNode;
+}) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      headers={{
+        Authorization: `Bearer ${userToken}`,
+      }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}
 ```
 
 <Callout type="warning" title="`properties` is not an auth channel">
@@ -224,19 +251,30 @@ When nodes don't need the identity (you just want unauthenticated traffic reject
 
 ## Frontend
 
-Pass your token via the `headers` prop. CopilotKit forwards it to AG2's `/chat` endpoint as a request header.
+Pass your token via the `headers` prop. CopilotKit attaches it to every runtime request, and the runtime forwards the `Authorization` header to AG2's `/chat` endpoint.
 
-```tsx title="frontend/src/app/page.tsx"
-import { CopilotKit } from "@copilotkit/react-core/v2";
+```tsx title="frontend/src/app/providers.tsx"
+import type { ReactNode } from "react";
+import { CopilotKitProvider } from "@copilotkit/react-core";
 
-<CopilotKit
-  runtimeUrl="/api/copilotkit"
-  headers={{
-    Authorization: `Bearer ${userToken}`,
-  }}
->
-  <YourApp />
-</CopilotKit>
+export function Providers({
+  userToken,
+  children,
+}: {
+  userToken: string;
+  children: ReactNode;
+}) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      headers={{
+        Authorization: `Bearer ${userToken}`,
+      }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}
 ```
 
 ## Backend
@@ -339,19 +377,30 @@ If you expose the capabilities `GET` route (`stream.capabilities()`, see [AG-UI]
 
 ## Frontend
 
-Microsoft Agent Framework's AG-UI host expects authentication on a request header rather than the runtime properties channel. Pass the token via `<CopilotKit headers={...}>`:
+Microsoft Agent Framework's AG-UI host expects authentication on a request header rather than the runtime properties channel. Pass the token via `<CopilotKitProvider headers={...}>`:
 
-```tsx title="frontend/src/app/page.tsx"
-import { CopilotKit } from "@copilotkit/react-core/v2";
+```tsx title="frontend/src/app/providers.tsx"
+import type { ReactNode } from "react";
+import { CopilotKitProvider } from "@copilotkit/react-core";
 
-<CopilotKit
-  runtimeUrl="/api/copilotkit"
-  headers={{
-    Authorization: `Bearer ${userToken}`,
-  }}
->
-  <YourApp />
-</CopilotKit>
+export function Providers({
+  userToken,
+  children,
+}: {
+  userToken: string;
+  children: ReactNode;
+}) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      headers={{
+        Authorization: `Bearer ${userToken}`,
+      }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}
 ```
 
 ## Backend
@@ -496,17 +545,30 @@ If several users share one deployment, each user must reach only their own threa
 
 | Runtime | Who scopes threads to a user |
 | --- | --- |
-| `CopilotRuntime` with `intelligence` | The runtime, via [`identifyUser`](#copilotkit-intelligence-scopes-thread-routes). |
-| `CopilotRuntime` from `@copilotkit/runtime/v2` without `intelligence`, with `identifyUser` | The runtime, with `InMemoryAgentRunner` or new `SqliteAgentRunner` threads. Legacy SQLite histories remain reachable by id; see below. |
+| `CopilotKitRuntime` with `intelligence` | The runtime, via [`identifyUser`](#copilotkit-intelligence-scopes-thread-routes). |
+| `CopilotKitRuntime` without `intelligence`, with `identifyUser` | The runtime, with `InMemoryAgentRunner` or new `SqliteAgentRunner` threads. Legacy SQLite histories remain reachable by id; see below. |
 | Anything else: no `identifyUser`, a custom runner, or a custom store | You do. See [Scope threads yourself](#scope-threads-yourself). |
 
 ### CopilotKit Intelligence scopes thread routes
 
-The Intelligence runtime requires an `identifyUser` callback. Construction throws without one (or without at least one Channel). It runs on the server, once per request, and the id it returns is the scope the runtime hands to the platform. (`intelligence` below is a `CopilotKitIntelligence` instance; [Connect your runtime to Intelligence](/intelligence/quickstart) covers building it.)
+The Intelligence runtime requires an `identifyUser` callback. Construction throws without one (or without at least one Channel). It runs on the server, once per request, and the id it returns is the scope the runtime hands to the platform. ([Connect your runtime to Intelligence](/intelligence/quickstart) covers the `CopilotKitIntelligence` client below.)
 
 ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
-const runtime = new CopilotRuntime({
-  agents: { default: agent },
+import {
+  CopilotKitIntelligence,
+  CopilotKitRuntime,
+  createCopilotKitRuntimeHandler,
+} from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+import { verifyAppSession } from "./auth"; // Your server-side auth.
+
+const intelligence = new CopilotKitIntelligence({
+  apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+});
+
+const runtime = new CopilotKitRuntime({
+  agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
   intelligence,
   identifyUser: async (request) => {
     const session = await verifyAppSession(request); // Your server-side auth.
@@ -549,7 +611,7 @@ For everything in the Yes rows there is no ownership table to build. What you ow
   thread scope.
 </Callout>
 
-See [Scope AG-UI Streams to the signed-in user](/threads-lifecycle#scope-rich-threads-to-the-signed-in-user) for the full runtime contract.
+See [Scope CopilotKit threads to the signed-in user](/threads-lifecycle#scope-copilotkit-threads-to-the-signed-in-user) for the full runtime contract.
 
 ### Scope threads yourself
 
@@ -558,12 +620,10 @@ created without identity then works as a capability: whoever holds its id can
 read and continue that thread.
 
 The default `InMemoryAgentRunner` and `SqliteAgentRunner` enforce ownership when
-you set `identifyUser` on the `CopilotRuntime` from `@copilotkit/runtime/v2`:
-new threads belong to the identity of their first run, and another user's
-thread reads like an unknown one. An auth hook alone does not do this, because
-it tells the runtime nothing about who the caller is. The compatibility
-`CopilotRuntime` from `@copilotkit/runtime` forwards `identifyUser` only with
-Intelligence, so its local threads stay reachable by id.
+you set `identifyUser` on `CopilotKitRuntime`: new threads belong to the
+identity of their first run, and another user's thread reads like an unknown
+one. An auth hook alone does not do this, because it tells the runtime nothing
+about who the caller is.
 
 SQLite histories stored before owners were recorded (schema 1) stay unowned and reachable by id, even after an identified run.
 Apply your own authorization gate or migration policy to those histories.
@@ -599,8 +659,20 @@ Write a row when a conversation is first created. See [minting a thread with you
 
 `onRequest` runs before routing, so it can't see which thread is being addressed. `onBeforeHandler` runs after, and receives a `route` that names the operation and (for thread-scoped routes) the `threadId`:
 
-```ts
-const handler = createCopilotRuntimeHandler({
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+import {
+  CopilotKitRuntime,
+  createCopilotKitRuntimeHandler,
+} from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+import { userOwnsThread, verifyRequest } from "./auth"; // Your auth and ownership checks.
+
+const runtime = new CopilotKitRuntime({
+  agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
+});
+
+const handler = createCopilotKitRuntimeHandler({
   runtime,
   basePath: "/api/copilotkit",
   hooks: {
@@ -632,6 +704,11 @@ const handler = createCopilotRuntimeHandler({
     },
   },
 });
+
+export const GET = handler;
+export const POST = handler;
+export const PATCH = handler;
+export const DELETE = handler;
 ```
 
 The routes that carry a `threadId` on `route` are `agent/stop`, `threads/update`, `threads/archive`, `threads/messages`, `threads/events`, and `threads/state`.
@@ -653,7 +730,7 @@ Filter server-side. Hiding rows in the UI leaves the underlying route open.
 decision `onBeforeHandler` can make is whether to allow the call. With the
 in-memory runner, the route returns `403` without `identifyUser` unless
 `threads: { access: "open" }` is set. That option clears anonymous threads.
-With `identifyUser` on the `/v2` runtime, it clears only the caller's threads.
+With `identifyUser`, it clears only the caller's threads.
 
 <Callout type="info">
   With no platform thread store, the ownership table above *is* your thread list.
@@ -664,7 +741,7 @@ With `identifyUser` on the `/v2` runtime, it clears only the caller's threads.
 - **Always validate** the token on the backend. Never trust the frontend's claim.
 - **Scope every read and write** to the resolved user. Auth context only matters if you actually use it to filter data.
 - **Authenticate in `onRequest`.** It is the only hook that runs on every route. `identifyUser` names a caller; it does not gate one, and some routes never invoke it.
-- **Bind threads to a user.** On CopilotKit Intelligence that means a correct `identifyUser`. Off it, set `identifyUser` on a `/v2` runtime with a runner that enforces owners, or add an ownership check on every thread route rather than only at login. See [Thread authorization](#thread-authorization).
+- **Bind threads to a user.** On CopilotKit Intelligence that means a correct `identifyUser`. Off it, set `identifyUser` on `CopilotKitRuntime` with a runner that enforces owners, or add an ownership check on every thread route rather than only at login. See [Thread authorization](#thread-authorization).
 - **Use HTTPS in production.** The Bearer token is sensitive.
 
 ### Later

@@ -31,11 +31,17 @@ ARG BRANCH=unknown
 ENV NEXT_PUBLIC_COMMIT_SHA=${COMMIT_SHA}
 ENV NEXT_PUBLIC_BRANCH=${BRANCH}
 
+# The docs' release line (src/lib/docs-channel.ts). `vnext` builds the docs of
+# the next major release: a banner on every page, and no search indexing. The
+# build inlines it. Railway passes a service variable to a Dockerfile build
+# only as a build arg. Unset, the image is docs.copilotkit.ai.
+ARG DOCS_CHANNEL=
+ENV DOCS_CHANNEL=${DOCS_CHANNEL}
+
 # The path this version is served under on docs.copilotkit.ai
 # (src/lib/docs-versions.mjs): unset for the stable docs at the root, `/v2`
-# for the 2.x docs, which the stable docs forward to this service. Railway
-# passes a service variable to a Dockerfile build only as a build arg. The
-# build inlines it.
+# for the 2.x docs, which the stable docs forward to this service. The build
+# inlines it.
 ARG DOCS_BASE_PATH=
 ENV DOCS_BASE_PATH=${DOCS_BASE_PATH}
 
@@ -65,7 +71,9 @@ CMD ["node", "server.js"]
 # Fail the build if any base or install path regresses the accepted Node runtime.
 RUN test "$(node --version)" = "v22.23.4"
 
-# The smoke test below fetches every path under the build's base path.
+# The smoke test below checks robots.txt against the build's release line.
+ARG DOCS_CHANNEL=
+# ...and fetches every path under the build's base path.
 ARG DOCS_BASE_PATH=
 
 # Start the server from the final filesystem and fetch pages that render on
@@ -83,6 +91,9 @@ const server = spawn(process.execPath, ['server.js'], {
   stdio: 'inherit', env: { ...process.env, HOSTNAME: '127.0.0.1' },
 });
 
+// The next major release's docs must keep crawlers out, and the live docs
+// must point them at the sitemap (src/app/robots.ts).
+const vnext = process.env.DOCS_CHANNEL?.trim().toLowerCase() === 'vnext';
 // As next.config.mjs normalizes it: "" or "/v2".
 const rawBasePath = (process.env.DOCS_BASE_PATH ?? '').trim().replace(/\/+$/, '');
 const basePath = rawBasePath && !rawBasePath.startsWith('/') ? `/${rawBasePath}` : rawBasePath;
@@ -115,6 +126,7 @@ try {
     ['/generative-ui/components/standard-catalog/button', '<title>Button</title>'],
     // What verify-deploy's docs driver checks on every environment.
     ['/api/telemetry/config', '"posthogKey"'],
+    ['/robots.txt', vnext ? 'Disallow: /\n' : 'Sitemap: '],
   ]) {
     // The base path's root is `/v2`, not `/v2/`.
     const url = basePath ? `${basePath}${path === '/' ? '' : path}` : path;

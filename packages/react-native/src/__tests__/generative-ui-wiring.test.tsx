@@ -15,7 +15,7 @@ import type {
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
-import { useCopilotKit } from "@copilotkit/react-core/v2/context";
+import { useCopilotKit } from "@copilotkit/react-core/context";
 import { TestCopilotKit } from "../__mocks__/test-copilotkit";
 
 vi.mock("react-native", async () =>
@@ -207,13 +207,14 @@ describe("the provider's ingest of agent.messages", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = mount(() => null);
     await h.run();
-    expect(() =>
-      act(() => {
-        h.agent().setMessages([
-          { ...ready("x"), content: null },
-        ] as unknown as AbstractAgent["messages"]);
-      }),
-    ).not.toThrow();
+    // The agent calls its subscribers one after another and waits for each.
+    // The Standard UI client subscribed at the run start, before the
+    // provider, so the provider ingests the messages a microtask later.
+    await act(async () => {
+      h.agent().setMessages([
+        { ...ready("x"), content: null },
+      ] as unknown as AbstractAgent["messages"]);
+    });
     // The agent logs a throwing subscriber with console.error.
     expect(error).not.toHaveBeenCalled();
     expect(warningsWith(warn, "malformed")).toHaveLength(1);

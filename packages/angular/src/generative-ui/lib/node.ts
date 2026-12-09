@@ -39,6 +39,7 @@ import {
   wrapperAria,
 } from "@copilotkit/core/generative-ui";
 import type { ManagedSurface } from "@copilotkit/core/generative-ui";
+import { readComponentExtensions } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUIInvokeResult } from "@copilotkit/shared/generative-ui";
 import type { ResolvedGenerativeUIComponent } from "./catalog";
 import { childrenHandle } from "./children";
@@ -169,7 +170,9 @@ const hasOwn = (value: object, key: string) =>
  *
  * The component is created once and recreated only when its type changes.
  * Its inputs are bound with getters, so they update in place. A component
- * that cannot render, or whose props are invalid, shows the fallback.
+ * that cannot render, or whose props are invalid, shows the fallback. A
+ * component whose `visible` extension is false renders nothing; its data
+ * paths stay watched, so it shows again when the data changes.
  */
 export class GenerativeUINodeRenderer {
   readonly #resolver = new ModelPropsResolver();
@@ -197,7 +200,7 @@ export class GenerativeUINodeRenderer {
   /** The wire props of the node; a new object is a new agent revision. */
   readonly properties = computed(() => {
     this.runtime.version();
-    return this.component()?.properties as Record<string, unknown> | undefined;
+    return this.component()?.properties;
   });
 
   readonly definition = computed(() => {
@@ -213,16 +216,20 @@ export class GenerativeUINodeRenderer {
   }>(
     () => {
       this.#dataVersion();
+      const component = this.component();
       const definition = this.definition();
       const properties = this.properties();
-      if (!definition || !properties) return { data: undefined, pathKey: "" };
-      const data = this.#resolver.resolve(
-        definition,
-        properties,
-        this.node.basePath,
-        this.#overrides(),
-        this.node.surface.model.dataModel,
-      );
+      if (!component || !definition || !properties) {
+        return { data: undefined, pathKey: "" };
+      }
+      const { basePath, surface } = this.node;
+      const extensions = readComponentExtensions(properties);
+      const data = this.#resolver.resolve(definition, properties, {
+        basePath,
+        overrides: this.#overrides(),
+        dataModel: surface.model.dataModel,
+        visible: extensions?.visible,
+      });
       return { data, pathKey: this.#resolver.pathKey };
     },
     {
@@ -376,6 +383,12 @@ export class GenerativeUINodeRenderer {
           message: `unknown component "${component.type}"`,
         };
       }
+      // A node whose `visible` is false renders nothing, also while its
+      // props are not valid. A `visible` that cannot be computed is a
+      // problem of the model props, so the node shows the fallback.
+      const model = this.#resolution().data;
+      const isHidden = model?.ok === true && !model.visible;
+      if (isHidden) return { kind: "empty" };
       const data = this.dataProps();
       if (data && !data.ok) {
         return {

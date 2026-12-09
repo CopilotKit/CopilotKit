@@ -81,6 +81,17 @@ interface TeamsMessageRef extends MessageRef {
  * `sink.onInteraction` to resolve the waiter. This path needs no Microsoft
  * credentials in the local M365 Agents Playground.
  */
+/** Whether an opaque reply target carries a Teams conversation reference. */
+function hasTeamsReference(target: ReplyTarget): target is TeamsReplyTarget {
+  return (
+    typeof target === "object" &&
+    target !== null &&
+    "reference" in target &&
+    typeof target.reference === "object" &&
+    target.reference !== null
+  );
+}
+
 export class TeamsAdapter implements PlatformAdapter {
   readonly platform = "teams";
   readonly capabilities: SurfaceCapabilities;
@@ -509,7 +520,8 @@ export class TeamsAdapter implements PlatformAdapter {
     user: ProviderActor | string,
     ir: ChannelNode[],
   ): Promise<EphemeralResult | null> {
-    const t = target as TeamsReplyTarget;
+    if (!hasTeamsReference(target)) return null;
+    const t = target;
     if (t.reference.conversation?.conversationType !== "personal") return null;
     const userId = typeof user === "string" ? user : user.id;
     const participantId = t.reference.user?.id;
@@ -834,7 +846,7 @@ export function teams(opts: TeamsAdapterOptions = {}): TeamsAdapter {
 
 /** Best-effort MIME from a filename extension; defaults to PNG (the common case). */
 function mimeFromFilename(filename: string): string {
-  const ext = filename.split(".").pop()?.toLowerCase();
+  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
   switch (ext) {
     case "png":
       return "image/png";

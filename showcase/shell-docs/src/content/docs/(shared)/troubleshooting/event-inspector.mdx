@@ -31,7 +31,14 @@ To debug on the client instead, use the in-app [Inspector](/inspector).
   A plain `node server.js` sets no `NODE_ENV`, so a self-hosted runtime does not expose the feed by accident, and `debug` alone keeps the route closed there. You can keep debug logging without publishing conversations. To open the route on such a host, set `NODE_ENV=development` for a local runtime, or opt in by name. The runtime logs a warning once per process when the option opens the route outside `development` and `test`:
 
   ```ts
-  const runtime = new CopilotRuntime({ agents, exposeDebugEvents: true });
+  import { CopilotKitRuntime } from "@copilotkit/runtime";
+  import { BuiltInAgent } from "@copilotkit/runtime/agent";
+  import { openaiText } from "@tanstack/ai-openai";
+
+  const runtime = new CopilotKitRuntime({
+    agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
+    exposeDebugEvents: true,
+  });
   ```
 
   Treat that as you would any other way of reading conversation content, and do not enable it on a runtime the public can reach.

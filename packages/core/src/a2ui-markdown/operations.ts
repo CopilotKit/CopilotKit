@@ -1,5 +1,9 @@
 import { jsonrepair } from "jsonrepair";
-import { A2UI_VERSION, GENERATIVE_UI_ROOT_ID } from "@copilotkit/shared";
+import {
+  A2UI_VERSION,
+  GENERATIVE_UI_ROOT_ID,
+  readComponentExtensions,
+} from "@copilotkit/shared";
 
 /**
  * An A2UI v1.0 message as the model wrote it in an a2ui fence: an object that
@@ -1228,12 +1232,21 @@ function listToMarkdown(c: Record<string, unknown>) {
   return lines.map((line) => `- ${line}`).join("\n");
 }
 
+/**
+ * True when a component must stay a component: markdown has no place for
+ * an accessibility envelope (label, live region, hidden state), or for the
+ * CopilotKit `visible` and `watch` extensions.
+ */
+function keepsComponent(c: Record<string, unknown>) {
+  return (
+    c.accessibility !== undefined || readComponentExtensions(c) !== undefined
+  );
+}
+
 /** The prose item a component converts to, or null when it is not prose. */
 function toProseItem(c: Record<string, unknown> | undefined) {
   if (!c) return null;
-  // A component with an accessibility envelope stays a component: markdown
-  // has no place for its label, its live region or its hidden state.
-  if (c.accessibility !== undefined) return null;
+  if (keepsComponent(c)) return null;
   if (c.component === "Divider") return { kind: "divider" as const };
   if (c.component === "Spacer") return { kind: "spacer" as const };
   if (c.component === "List") {
@@ -1288,9 +1301,9 @@ function isVerticalStack(
   c: Record<string, unknown>,
   interactiveCards: Set<string>,
 ) {
-  // A container with an accessibility envelope keeps its children: lifted
-  // text would lose its hidden state or its live region.
-  if (c.accessibility !== undefined) return false;
+  // A container with an accessibility envelope or a `visible` / `watch`
+  // extension keeps its children: lifted text would lose them.
+  if (keepsComponent(c)) return false;
   if (c.component === "Column") return true;
   if (c.component === "Box") {
     return c.direction == null || c.direction === "col";

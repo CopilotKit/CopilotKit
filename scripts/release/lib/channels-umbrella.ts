@@ -40,8 +40,9 @@ export const FAMILY = [
  * `@copilotkit/*` is wildcarded: it's an org-owned scope on the same publish
  * pipeline, so no outsider can inject a package and enumerating each one drifts
  * every time an internal dependency is added. `@ag-ui/*` is a separate upstream
- * org, so its packages are enumerated rather than blanket-trusted — keep this
- * list in sync with the `@ag-ui` entries in the repo-root `.npmrc`.
+ * org, so its packages are enumerated rather than blanket-trusted. The
+ * `@standard_ui` packages are enumerated in the same way. Keep this list in
+ * sync with the exemptions in the repo-root `.npmrc`.
  */
 export const RELEASE_AGE_EXCLUDE = [
   "@copilotkit/*",
@@ -55,6 +56,13 @@ export const RELEASE_AGE_EXCLUDE = [
   "@ag-ui/a2ui-toolkit",
   "@ag-ui/mcp-middleware",
   "@ag-ui/mcp-apps-middleware",
+  "@standard_ui/core",
+  "@standard_ui/client",
+  "@standard_ui/ag-ui",
+  "@standard_ui/a2ui",
+  "@standard_ui/openui",
+  "@standard_ui/hashbrown",
+  "@standard_ui/json-render",
 ] as const;
 
 export function createConsumerWorkspaceYaml(): string {

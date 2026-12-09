@@ -10,6 +10,13 @@ export * from "./function-calls";
 export * from "./calc";
 export * from "./resolve";
 export * from "./surface-manager";
+export type {
+  ComponentModel,
+  DataModel,
+  DataSubscription,
+  SurfaceComponentsModel,
+  SurfaceModel,
+} from "./surface-model";
 export * from "./dispatcher";
 export * from "./events";
 export * from "./manifest";
@@ -19,3 +26,26 @@ export * from "./debug-source";
 export * from "./accessibility";
 export * from "./targets";
 export * from "./activity-content";
+export { watchGenerativeUISurfaces } from "./watch";
+export {
+  createA2UIRenderBridge,
+  createCopilotKitStandardUIBinding,
+  createStandardUISession,
+  ɵisMessageFenceSurfaceId,
+  ɵsplitMessageFences,
+} from "./standard-ui";
+export type {
+  A2UIRenderBridgeOptions,
+  CopilotKitStandardUIBindingOptions,
+  StandardUIRenderBridge,
+  StandardUIRenderScope,
+  StandardUISession,
+  StandardUISessionOptions,
+  ɵMessageFencePart,
+} from "./standard-ui";
+export {
+  STANDARD_UI_ACTIVITY_TYPE,
+  StandardUIActivityContentSchema,
+  ɵstandardUIActivityRenderer,
+} from "../chat/standard-ui-activity";
+export type { StandardUIActivityContent } from "../chat/standard-ui-activity";

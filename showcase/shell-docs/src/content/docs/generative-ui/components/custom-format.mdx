@@ -1,0 +1,120 @@
+---
+title: "Write your own adapter"
+icon: "lucide/Puzzle"
+description: "Teach the agent your own UI language with a Standard UI adapter, and draw what it writes with your CopilotKit catalog."
+---
+
+## What is this?
+
+Your agent writes a UI language that has no Standard UI adapter. It can be an in-house language, or a short language that your model writes well. You want the chat to draw it with your own catalog.
+
+Write a Standard UI adapter. An adapter does two jobs:
+
+- **Teach.** `instructions` returns the guide that the agent reads.
+- **Convert.** `toCore` turns what the agent writes into a Standard UI core document. The runtime sends the document to the chat, and your catalog draws it.
+
+For the adapters that exist, see [Agent UI libraries](/generative-ui/components/formats).
+
+<Callout type="warn" title="Preview">
+  The Standard UI packages are in preview and are not on npm yet. The `format`
+  option is experimental and needs the TypeScript runtime.
+</Callout>
+
+## The interface
+
+An adapter is an object with a `"~standard-ui"` property. These are the members that the runtime uses:
+
+| Member         | Required | What it does                                                                     |
+| -------------- | -------- | -------------------------------------------------------------------------------- |
+| `vendor`       | Yes      | The name of the language.                                                        |
+| `language`     | Yes      | The media type of the language, for example `text/vnd.acme.text-lines;version=1`. The agent writes it in the `language` attribute of a markdown fence. |
+| `validate`     | Yes      | Checks a whole document in your language. Returns `{ value }` or `{ issues }`.   |
+| `toCore`       | Yes      | Converts a document to the core document.                                        |
+| `instructions` | No       | The guide that the agent reads.                                                  |
+
+Later, when you need them:
+
+- `parser`: streams the UI while the agent writes it. Without a parser, a surface shows when the agent has written all of it.
+- `outputSchema`: a JSON Schema for a JSON language. With it, the `render_ui` arguments are the document itself. Without it, `render_ui` takes your text in one string argument, `ui`.
+
+The full interface is the [Standard UI library interface](https://standard-ui.dev/spec/0.1/library-interface).
+
+## Write the adapter
+
+<Steps>
+<Step>
+### Convert your language
+
+This language has one line of text for each line of a card. `toCore` puts each line in a `Text` component inside a `Card`. Both are components of the [standard catalog](/generative-ui/components/standard-catalog):
+
+{/* kiira: ignore, imports @standard_ui/ag-ui, which is in preview and not on npm yet */}
+
+```ts ignore title="app/api/copilotkit/text-lines.ts"
+import type { StandardUIV1 } from "@standard_ui/ag-ui";
+
+type Lines = string[];
+
+export const textLines: StandardUIV1<Lines> = {
+  "~standard-ui": {
+    version: 1,
+    vendor: "text-lines",
+    language: "text/vnd.acme.text-lines;version=1",
+    catalog: () => ({}),
+    validate(value) {
+      if (typeof value !== "string") {
+        return { issues: [{ message: "Write the UI as text." }] };
+      }
+      const lines = value.split("\n").filter((line) => line.trim() !== "");
+      return { value: lines };
+    },
+    toCore(lines) {
+      const ids = lines.map((_, index) => `line-${index}`);
+      const components: Record<string, unknown> = {
+        root: { type: "Card", children: ids },
+      };
+      lines.forEach((text, index) => {
+        components[ids[index]] = { type: "Text", props: { text } };
+      });
+      return { value: { root: "root", components } };
+    },
+    instructions: () =>
+      "To show a card, write one line of plain text for each line of the card.",
+  },
+};
+```
+
+The `type` of each component must be a component name in your client catalog.
+
+</Step>
+<Step>
+### Set the adapter on the runtime
+
+Pass the adapter in `generativeUI.format`, for all agents or for one agent:
+
+{/* kiira: ignore, imports the reader's own adapter file */}
+
+```ts ignore title="app/api/copilotkit/[[...slug]]/route.ts"
+import { CopilotKitRuntime } from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+import { textLines } from "../text-lines";
+
+const runtime = new CopilotKitRuntime({
+  agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
+  generativeUI: { format: textLines },
+});
+```
+
+</Step>
+</Steps>
+
+What the agent gets:
+
+- **Tool transport**: `render_ui`, with your text in its `ui` argument, and your instructions.
+- **Markdown transport**: your instructions, and a guide to write the UI in a ```` ```ui language="text/vnd.acme.text-lines;version=1" ```` fence.
+
+## Use the catalog of the client
+
+Sometimes your adapter needs the components that the client sends, for example to list them in `instructions`. Pass a function in place of the adapter. The runtime calls it on each run, with the catalog of the client, and uses the adapter that it returns. `a2uiFromCatalog()` from `@copilotkit/runtime` works this way.
+
+Ask the agent to say hello. It writes two lines of text, and the chat draws them as a card.

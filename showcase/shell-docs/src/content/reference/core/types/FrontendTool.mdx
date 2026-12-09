@@ -15,25 +15,25 @@ import type { FrontendTool } from "@copilotkit/core";
 
 ## Definition
 
-```ts
-type FrontendTool<T extends Record<string, unknown> = Record<string, unknown>> = {
-  name: string;
-  description?: string;
-  parameters?: StandardSchemaV1<any, T>;
-  handler?: (args: T, context: FrontendToolHandlerContext) => Promise<unknown>;
-  followUp?: boolean;
-  reconnectBehavior?: "passive" | "resume-pending";
-  agentId?: string;
-  available?: boolean;
-  webmcp?: boolean | WebMCPToolConfig;
-};
+`FrontendTool<T>` takes the argument type `T` (default `Record<string, unknown>`). This tool sets every public field, and its handler names every field of the `FrontendToolHandlerContext` it receives:
 
-type FrontendToolHandlerContext = {
-  toolCall: ToolCall;
-  agent?: AbstractAgent;
-  signal?: AbortSignal;
-  isReplay?: boolean;
-};
+```ts
+import type { FrontendTool } from "@copilotkit/core";
+import { z } from "zod";
+
+const lookupOrder = {
+  name: "lookupOrder",
+  description: "Look up an order by its id",
+  parameters: z.object({ orderId: z.string() }),
+  handler: async ({ orderId }, { toolCall, agent, signal, isReplay }) => {
+    return `Order ${orderId} is on its way`;
+  },
+  followUp: true,
+  reconnectBehavior: "passive",
+  agentId: "default",
+  available: true,
+  webmcp: { annotations: { readOnlyHint: true } },
+} satisfies FrontendTool<{ orderId: string }>;
 ```
 
 ## Properties
@@ -59,8 +59,8 @@ type FrontendToolHandlerContext = {
     The AG-UI tool call that triggered this handler.
   </PropertyReference>
 
-  <PropertyReference name="context.agent" type="AbstractAgent">
-    The agent that called the tool. Absent when the tool is called through WebMCP.
+  <PropertyReference name="context.agent" type="AbstractAgent | undefined">
+    The agent instance that issued the tool call. Absent when a browser agent calls the tool through WebMCP.
   </PropertyReference>
 
   <PropertyReference name="context.signal" type="AbortSignal">
@@ -89,7 +89,7 @@ type FrontendToolHandlerContext = {
 </PropertyReference>
 
 <PropertyReference name="webmcp" type="boolean | WebMCPToolConfig">
-  Controls whether browser agents can call the tool through WebMCP (`document.modelContext`). `true` exposes it. `{ annotations }` exposes it with annotations, for example `readOnlyHint`. Both need a `description`: without one, the tool is skipped and a warning is logged. `false` keeps it private. When you leave it out, the tool follows the core's `defaultWebMCPTools` setting. That setting is off by default. When it is on, it exposes tools that have a `handler` and a `description` and are not human-in-the-loop tools. When a browser agent calls the tool, the handler context has no `agent`.
+  Controls whether browser agents can call the tool through WebMCP (`document.modelContext`). `true` exposes it. `{ annotations }` exposes it with annotations, for example `readOnlyHint`. Both need a `description`: without one, the tool is skipped and a warning is logged. `false` keeps it private. When you leave it out, the tool follows the core's `defaultWebMCPTools` setting. That setting is off by default. When it is on, it exposes tools that have a `handler` and a `description` and are not human-in-the-loop tools. When a browser agent calls the tool, the handler context has no `agent`. It does nothing where WebMCP is not available.
 </PropertyReference>
 
 ## Usage

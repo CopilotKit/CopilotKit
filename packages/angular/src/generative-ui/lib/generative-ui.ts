@@ -35,6 +35,7 @@ import {
   getMarkdownSurfaceSource,
   markdownFunctionCalls,
   surfaceLabelResolver,
+  watchGenerativeUISurfaces,
 } from "@copilotkit/core/generative-ui";
 import type {
   FunctionCallRunner,
@@ -252,10 +253,10 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
   #stop: (() => void) | undefined;
 
   /**
-   * Starts the root: it follows the surfaces, sends the envelope with each
-   * run, reads the messages of each agent and hides the `render_ui` tool
-   * call in the chat. `provideGenerativeUI` calls it once at startup;
-   * calling it again does nothing.
+   * Starts the root: it follows the surfaces, runs their `watch` actions,
+   * sends the envelope with each run, reads the messages of each agent and
+   * hides the `render_ui` tool call in the chat. `provideGenerativeUI`
+   * calls it once at startup; calling it again does nothing.
    */
   start(): void {
     if (this.#started) return;
@@ -265,6 +266,8 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
     const unsubscribeManager = manager.subscribe(() =>
       this.#version.update((n) => n + 1),
     );
+    // The `watch` actions of the components, for both transports.
+    const stopWatching = watchGenerativeUISurfaces(this);
     // The surface activity owns the chat UX; the raw tool call shows nothing.
     this.#copilotkit.addRenderToolCall({
       name: GENERATIVE_UI_RENDER_TOOL,
@@ -393,6 +396,7 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
       removeMarkdownContext?.();
       subscription.unsubscribe();
       for (const s of agentSubscriptions) s.unsubscribe();
+      stopWatching();
       unsubscribeManager();
       // Stop advertising a generative UI that is no longer mounted.
       this.#dropAllActions();

@@ -810,9 +810,7 @@ def test_wrap_model_call_renders_namespaced_copilotkit_runtime_context():
     middleware = CopilotKitMiddleware()
     request = _make_request(state={"messages": [HumanMessage("hi")], "copilotkit": {}})
     request.runtime.context = {
-        "copilotkit": {
-            "context": [{"description": "viewer role", "value": "admin"}]
-        },
+        "copilotkit": {"context": [{"description": "viewer role", "value": "admin"}]},
         "thread_id": "t-1",
     }
 

@@ -2,7 +2,7 @@
  * The `defaultWebMCPTools` config. The registration rules themselves are
  * tested in `packages/core/src/core/__tests__/run-handler-webmcp.test.ts`;
  * this asserts that the setting reaches the core. Mirrors
- * `react-core/src/v2/providers/__tests__/CopilotKitProvider.defaultWebMCPTools.test.tsx`.
+ * `react-core/src/providers/__tests__/CopilotKitProvider.defaultWebMCPTools.test.tsx`.
  */
 import { EnvironmentInjector } from "@angular/core";
 import { TestBed } from "@angular/core/testing";

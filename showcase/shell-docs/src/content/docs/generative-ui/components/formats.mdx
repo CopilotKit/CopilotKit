@@ -1,0 +1,260 @@
+---
+title: "Agent UI libraries"
+icon: "lucide/Braces"
+description: "Let each agent write UI in the library it knows: A2UI by default, or OpenUI, json-render or Hashbrown. Your catalog draws the same components for every library."
+---
+
+## What is this?
+
+Your agent writes UI in one library, and your app draws it with your own components. Some agents write A2UI. Other agents already know OpenUI Lang, json-render or Hashbrown, and you do not want to teach them a new language.
+
+You set the library of each agent on the runtime. The runtime converts what the agent writes, so the chat draws the components of your catalog, whatever the library.
+
+<Callout type="warn" title="Preview">
+  The `@standard_ui/*` packages are in preview and are not on npm yet. The
+  `format` option is experimental. Its name and its values can change in a
+  minor release.
+</Callout>
+
+## Use A2UI: nothing to do
+
+A2UI 1.0 is the default. With no `format`, the agent writes A2UI 1.0 over the catalog that your client sends. Your provider and your runtime stay as they are:
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+import {
+  CopilotKitRuntime,
+  createCopilotKitRuntimeHandler,
+} from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+
+const runtime = new CopilotKitRuntime({
+  agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
+});
+
+const handler = createCopilotKitRuntimeHandler({
+  runtime,
+  basePath: "/api/copilotkit",
+});
+
+export const GET = handler;
+export const POST = handler;
+```
+
+This is the same as `generativeUI: { format: a2uiFromCatalog() }`. You do not need to write it.
+
+## Use another library for one agent
+
+Each library has a Standard UI adapter. You give the adapter to the runtime:
+
+| Library     | Install                                | `format` value                                          |
+| ----------- | -------------------------------------- | ------------------------------------------------------- |
+| A2UI 1.0    | (built in)                             | `a2uiFromCatalog()` (the default)                       |
+| OpenUI Lang | `npm install @standard_ui/openui`      | `createOpenUI({ library })`                             |
+| json-render | `npm install @standard_ui/json-render` | `jsonRender`, or `createJsonRenderAdapter({ catalog })` |
+| Hashbrown   | `npm install @standard_ui/hashbrown`   | `createHashbrownAdapter({ components })`                |
+
+This example gives the `shop` agent OpenUI Lang. The other agents keep A2UI.
+
+<Steps>
+<Step>
+### Install the adapter
+
+```bash
+npm install @standard_ui/openui
+```
+
+</Step>
+<Step>
+### Describe your components to the adapter
+
+The adapter teaches the model which components it can write. Use the names and the props of the components in your client catalog. This one describes `ProductCard` from the [shop catalog](/generative-ui/components/catalogs):
+
+{/* kiira: ignore, imports @standard_ui/openui, which is in preview and not on npm yet */}
+
+```ts ignore title="app/api/copilotkit/openui.ts"
+import { createOpenUI } from "@standard_ui/openui";
+
+export const shopOpenUI = createOpenUI({
+  library: {
+    root: "ProductCard",
+    schema: {
+      properties: { ProductCard: { $ref: "#/$defs/ProductCard" } },
+      $defs: {
+        ProductCard: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            price: { type: "number" },
+            imageUrl: { type: "string" },
+          },
+          required: ["name", "price", "imageUrl"],
+        },
+      },
+    },
+  },
+});
+```
+
+If you already have an OpenUI library from `createLibrary`, pass `library.toSpec()`.
+
+</Step>
+<Step>
+### Set the adapter for the agent
+
+Pass a record of agent id to format:
+
+{/* kiira: ignore, imports the reader's own agents and the preview @standard_ui/openui package */}
+
+```ts ignore title="app/api/copilotkit/[[...slug]]/route.ts"
+import { CopilotKitRuntime } from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+import { shopOpenUI } from "../openui";
+
+const runtime = new CopilotKitRuntime({
+  agents: {
+    shop: new BuiltInAgent({ model: openaiText("gpt-6-luna") }),
+    support: new BuiltInAgent({ model: openaiText("gpt-6-luna") }),
+  },
+  generativeUI: { format: { shop: shopOpenUI } },
+});
+```
+
+An agent that is not in the record uses A2UI 1.0. To set one library for every agent, pass the adapter itself: `generativeUI: { format: shopOpenUI }`.
+
+</Step>
+</Steps>
+
+Ask the `shop` agent to show a product. It calls `render_ui` with an OpenUI Lang program, and the chat draws your `ProductCard`. The arguments of a component follow the order of its `properties` in the spec:
+
+```json
+{ "ui": "root = ProductCard(\"Desk lamp\", 59, \"/lamp.png\")" }
+```
+
+The provider in your app does not change.
+
+### What the agent gets
+
+- **Tool transport**: the `render_ui` tool, with the schema and the instructions of the adapter. Each call shows a new surface. When your app has targets other than the chat, the tool also takes a `target` argument. See [Surfaces](/generative-ui/components/surfaces).
+- **Markdown transport**: no tool. The guide tells the agent to write its UI in a ```` ```ui ```` code fence, with the media type of the library in its `language` attribute, for example ```` ```ui language="text/vnd.openui-lang;version=1.0" ````. For A2UI, the fence is ```` ```a2ui ````. See [Markdown mode](/generative-ui/components/markdown-mode#write-blocks-of-another-library).
+
+### json-render
+
+The `jsonRender` adapter reads any json-render spec. Pass it as it is. Do not call it:
+
+{/* kiira: ignore, imports the reader's own agents and the preview @standard_ui/json-render package */}
+
+```ts ignore
+import { jsonRender } from "@standard_ui/json-render";
+
+const runtime = new CopilotKitRuntime({
+  agents: { dashboard: dashboardAgent },
+  generativeUI: { format: { dashboard: jsonRender } },
+});
+```
+
+If you have a json-render catalog from `defineCatalog`, use `createJsonRenderAdapter({ catalog })` to also check the component types. The `type` of each element must be a component name in your client catalog.
+
+### Hashbrown
+
+Create the adapter from the components that the model can write. Give each prop a JSON Schema:
+
+{/* kiira: ignore, imports the preview @standard_ui/hashbrown package */}
+
+```ts ignore
+import { createHashbrownAdapter } from "@standard_ui/hashbrown";
+
+export const shopHashbrown = createHashbrownAdapter({
+  components: [
+    {
+      name: "ProductCard",
+      description: "One product.",
+      props: {
+        name: { type: "string" },
+        price: { type: "number" },
+        imageUrl: { type: "string" },
+      },
+    },
+  ],
+});
+```
+
+If your server already uses Hashbrown, pass `responseSchema: createUiJsonSchema({ components })` from `@hashbrownai/core` in place of `components`.
+
+### A v0.9 agent
+
+An agent that writes A2UI v0.9 uses `a2uiV09()` from `@copilotkit/runtime`. See [Keep a v0.9 agent](/generative-ui/components/from-a2ui#keep-a-v09-agent).
+
+### No adapter for your library
+
+Write your own adapter. See [Write your own adapter](/generative-ui/components/custom-format).
+
+## Return UI from a backend tool
+
+Your backend tool already has the data. You want its result to show a card, and you do not want the model to call `render_ui` with the same data again.
+
+Return an object with a `standard-ui` key. Its value is a list of Standard UI messages:
+
+```json
+{
+  "standard-ui": [
+    {
+      "type": "surface.create",
+      "surfaceId": "lamp-card",
+      "document": {
+        "root": "card",
+        "components": {
+          "card": {
+            "type": "ProductCard",
+            "props": { "name": "Desk lamp", "price": 59, "imageUrl": "/lamp.png" }
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+Rules for the message:
+
+- `surfaceId`: an id that no open surface of the thread has.
+- `document.root`: the id of the component that the surface shows.
+- `type` of each component: a component name in your client catalog.
+
+For example, a LangGraph tool in Python returns the object as JSON text:
+
+```python
+import json
+import uuid
+from langchain_core.tools import tool
+
+@tool
+def show_product(name: str, price: float, image_url: str) -> str:
+    """Show one product card to the user."""
+    card = {
+        "type": "surface.create",
+        "surfaceId": f"product-{uuid.uuid4()}",
+        "document": {
+            "root": "card",
+            "components": {
+                "card": {
+                    "type": "ProductCard",
+                    "props": {"name": name, "price": price, "imageUrl": image_url},
+                },
+            },
+        },
+    }
+    return json.dumps({"standard-ui": [card]})
+```
+
+The runtime reads the tool result on every run, for every library and both transports. The agent needs no `render_ui` tool for this.
+
+## Limits
+
+- **One surface per call.** Each `render_ui` call and each code fence shows a new surface. The agent cannot change a surface that it showed before.
+- **No target in a fence.** A code fence always shows its surface in the chat.
+- **TypeScript runtime.** `format` is an option of the TypeScript runtime.
+- **Frameworks.** This page covers React and Vue apps.
+
+Ask your agent for a product now. It writes OpenUI Lang, json-render or Hashbrown, and the chat draws your own `ProductCard`.

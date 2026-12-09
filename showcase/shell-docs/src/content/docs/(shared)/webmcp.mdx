@@ -9,7 +9,7 @@ Browser agents that visit your site have to guess which buttons to click. [WebMC
 
 If you have a [frontend tool](/frontend-tools), add one line:
 
-```tsx
+```tsx ignore
 useFrontendTool({
   name: "searchOrders",
   description: "Search the signed-in user's orders by status",
@@ -47,8 +47,9 @@ Add the line to a tool inside your `CopilotKitProvider`.
 ```tsx title="OrderSearch.tsx"
 "use client";
 
-import { useFrontendTool } from "@copilotkit/react-core/v2";
+import { useFrontendTool } from "@copilotkit/react-core";
 import { z } from "zod";
+import { searchOrders } from "./orders"; // Your order API.
 
 export function OrderSearch() {
   useFrontendTool({
@@ -77,7 +78,8 @@ Add the line to a tool inside your `CopilotKitProvider`.
 ```vue title="OrderSearch.vue"
 <script setup lang="ts">
 import { z } from "zod";
-import { useFrontendTool } from "@copilotkit/vue/v2";
+import { searchOrders } from "./orders"; // Your order API.
+import { useFrontendTool } from "@copilotkit/vue";
 
 useFrontendTool({
   name: "searchOrders",
@@ -104,6 +106,7 @@ Add the line to a tool that you register in an injection context.
 import { Component } from "@angular/core";
 import { registerFrontendTool } from "@copilotkit/angular";
 import { z } from "zod";
+import { searchOrders } from "./orders"; // Your order API.
 
 @Component({
   selector: "app-order-search",
@@ -162,9 +165,16 @@ To skip the line on each tool, set `defaultWebMCPTools` once.
 <FrontendOnly frontend="react">
 
 ```tsx title="layout.tsx"
-<CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools>
-  {children}
-</CopilotKitProvider>
+import type { ReactNode } from "react";
+import { CopilotKitProvider } from "@copilotkit/react-core";
+
+export function Providers({ children }: { children: ReactNode }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools>
+      {children}
+    </CopilotKitProvider>
+  );
+}
 ```
 
 </FrontendOnly>
@@ -199,7 +209,7 @@ export const appConfig: ApplicationConfig = {
 
 To keep one tool for your agent only, add `webmcp: false` to it:
 
-```tsx
+```tsx ignore
 useFrontendTool({
   name: "deleteOrder",
   description: "Delete one of the signed-in user's orders",
@@ -218,6 +228,7 @@ WebMCP does not need a CopilotKit agent or a Runtime. A browser agent calls your
 ```ts title="webmcp.ts"
 import { CopilotKitCore } from "@copilotkit/core";
 import { z } from "zod";
+import { searchOrders } from "./orders"; // Your order API.
 
 export const copilotkit = new CopilotKitCore({
   tools: [
@@ -274,7 +285,7 @@ Chrome's [tool security guide](https://developer.chrome.com/docs/ai/webmcp/secur
 
 Annotations tell a browser agent how to treat a tool. Pass them in place of `true`:
 
-```tsx
+```tsx ignore
 webmcp: {
   annotations: { readOnlyHint: true },
 },

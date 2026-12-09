@@ -79,7 +79,7 @@ const STARTERS: Starter[] = [
     expectedChatUiText: "Total Revenue",
     extraChatChecks: [
       {
-        // The fixed-schema A2UI surface: a Row of cards templated over a data list.
+        // A render_ui surface: a Row of two FlightCard components.
         name: "flight cards",
         message: "Find two flights from SFO to JFK on the flight search.",
         expectedUiTexts: ["UA 1234", "DL 5678"],

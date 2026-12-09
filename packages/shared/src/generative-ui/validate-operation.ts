@@ -12,6 +12,7 @@ import {
   A2UI_VERSION,
   GENERATIVE_UI_AGENT_FUNCTION_CALLS,
   GENERATIVE_UI_AGENT_FUNCTION_CALLS_OFF_REASON,
+  GENERATIVE_UI_EXTENSION_KEY,
 } from "./types";
 import type {
   GenerativeUIActionBinding,
@@ -371,10 +372,8 @@ function nodeProblem(
       continue;
     }
     if (key === "metadata") {
-      const isMetadata =
-        isRecord(value) &&
-        (value.extensions === undefined || isRecord(value.extensions));
-      if (!isMetadata) return 'metadata must be { "extensions": { ... } }';
+      const reason = metadataProblem(value, options);
+      if (reason) return reason;
       continue;
     }
     if (key === "accessibility") {
@@ -413,6 +412,100 @@ function nodeProblem(
   return undefined;
 }
 
+/** A value that the renderer resolves: a data binding or a function call. */
+function isDynamicValue(value: unknown) {
+  return isPathBinding(value) || isCallBinding(value);
+}
+
+const EXTENSIONS_LABEL = `metadata.extensions.${GENERATIVE_UI_EXTENSION_KEY}`;
+
+/**
+ * Checks the `metadata` of a component envelope. Only the CopilotKit
+ * extensions at `metadata.extensions.copilotkit` are checked. Other content
+ * of `metadata` is for other renderers.
+ */
+function metadataProblem(value: unknown, options: ValidateOperationOptions) {
+  const isMetadata =
+    isRecord(value) &&
+    (value.extensions === undefined || isRecord(value.extensions));
+  if (!isMetadata) return 'metadata must be { "extensions": { ... } }';
+  const { extensions } = value;
+  if (
+    !isRecord(extensions) ||
+    !hasOwn(extensions, GENERATIVE_UI_EXTENSION_KEY)
+  ) {
+    return undefined;
+  }
+  const reason = componentExtensionsProblem(
+    extensions[GENERATIVE_UI_EXTENSION_KEY],
+    options,
+  );
+  return reason ? `${EXTENSIONS_LABEL}${reason}` : undefined;
+}
+
+/**
+ * Checks the CopilotKit extensions of one component: `visible` and `watch`.
+ * The reason starts with the key it names (`.visible: ...`), or with `: `
+ * when the extensions as a whole are wrong.
+ */
+function componentExtensionsProblem(
+  value: unknown,
+  options: ValidateOperationOptions,
+) {
+  if (!isRecord(value)) {
+    return ': must be { "visible": ..., "watch": { "/path": { ... } } }';
+  }
+  for (const [key, field] of Object.entries(value)) {
+    if (key === "visible") {
+      const reason = dynamicBooleanProblem(field);
+      if (reason) return `.visible: ${reason}`;
+      continue;
+    }
+    if (key === "watch") {
+      const reason = watchProblem(field, options);
+      if (reason) return `.watch${reason}`;
+      continue;
+    }
+    return `: unknown key "${key}"; use "visible" or "watch"`;
+  }
+  return undefined;
+}
+
+/** Checks a boolean, a `{"@path"}` binding, or a value function call. */
+function dynamicBooleanProblem(value: unknown) {
+  if (typeof value === "boolean") return undefined;
+  if (isV09PathBinding(value)) return V09_PATH_REASON;
+  if (!isDynamicValue(value)) {
+    return 'must be true, false, {"@path": "/x"} or a function value';
+  }
+  const call = findForbiddenCall(value, { allowValueFunctions: true });
+  return call === undefined
+    ? undefined
+    : `${call}; a dynamic boolean can call only ${VALUE_FUNCTION_LIST}`;
+}
+
+/**
+ * Checks `{ "/path": <action> }`. Each key is an absolute JSON pointer, and
+ * each value is an action binding, checked like the value of an event prop.
+ * The reason starts with the key it names (`["/x"]: ...`), or with `: `.
+ */
+function watchProblem(value: unknown, options: ValidateOperationOptions) {
+  if (!isRecord(value)) {
+    return ': must be { "/path": { "event": ... } or { "functionCall": ... } }';
+  }
+  for (const [path, action] of Object.entries(value)) {
+    const label = `[${JSON.stringify(path)}]`;
+    if (!path.startsWith("/")) {
+      return `${label}: the key must be an absolute JSON pointer, like "/${path}"`;
+    }
+    const pathReason = path === "/" ? undefined : pathProblem(path, "the key");
+    if (pathReason) return `${label}: ${pathReason}`;
+    const actionReason = actionBindingProblem(action, options);
+    if (actionReason) return `${label}: ${actionReason}`;
+  }
+  return undefined;
+}
+
 const ACCESSIBILITY_KEYS = ["label", "description", "live", "hidden"];
 const LIVE_VALUES = ["off", "polite", "assertive"];
 
@@ -425,12 +518,10 @@ function accessibilityProblem(value: unknown) {
   if (!isRecord(value)) {
     return 'must be { "label": "...", "description": "...", "live": "polite", "hidden": false }';
   }
-  const isDynamic = (field: unknown) =>
-    isPathBinding(field) || isCallBinding(field);
   for (const [key, field] of Object.entries(value)) {
     if (!ACCESSIBILITY_KEYS.includes(key)) return `unknown key "${key}"`;
     if (isV09PathBinding(field)) return `${key}: ${V09_PATH_REASON}`;
-    if (isDynamic(field)) {
+    if (isDynamicValue(field)) {
       const call = findForbiddenCall(field, { allowValueFunctions: true });
       if (call !== undefined) return `${key}: ${call}`;
       continue;
@@ -703,11 +794,11 @@ function childRefProblem(
     // A bound or computed value, at the reference or above it, is known
     // only at render.
     if (isDynamic(value)) return undefined;
-    if (steps.length === 0) {
+    const [head, ...rest] = steps;
+    if (head === undefined) {
       const reason = slotProblem(value, ref.kind, ownId);
       return reason ? `${label}: ${reason}` : undefined;
     }
-    const [head, ...rest] = steps;
     if (head === "*") {
       if (!Array.isArray(value)) return undefined;
       for (const item of value) {

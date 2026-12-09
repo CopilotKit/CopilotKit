@@ -2,7 +2,7 @@ import type { LanguageModelV3 } from "@ai-sdk/provider";
 import { describe, expect, it } from "vitest";
 import { loadCases } from "../src/cases";
 import { createFakeModel } from "../src/fake";
-import { applyPatch, fenceParseErrors, runSample } from "../src/harness";
+import { fenceParseErrors, runSample } from "../src/harness";
 
 const cases = Object.fromEntries(loadCases("train").map((c) => [c.id, c]));
 const entry = { model: "fake:offline" };
@@ -37,7 +37,9 @@ describe("runSample", () => {
     expect(out.toolCalls).toHaveLength(1);
     expect(out.surfaces).toHaveLength(1);
     expect(out.rejected).toEqual([]);
-    expect(out.surfaces[0].operations).toHaveLength(2);
+    expect(out.surfaces[0].status).toBe("ready");
+    const ops = JSON.stringify(out.surfaces[0].operations);
+    expect(ops).toContain('"component":"Map"');
     expect(out.systemPrompt).toContain("Generative UI guide");
   });
 
@@ -136,13 +138,15 @@ describe("runSample with a broken tool call", () => {
         new URL("./fixtures/", import.meta.url).pathname,
       ),
     });
-    expect(out.surfaces).toEqual([]);
+    // The runtime makes the surface when the call starts, so the client
+    // shows it in its error state.
+    expect(out.surfaces.map((s) => s.status)).toEqual(["error"]);
     expect(out.parseErrors.length + (out.error ? 1 : 0)).toBeGreaterThan(0);
   });
 });
 
 describe("runSample with a rejected operation", () => {
-  it("keeps the rejections the runtime only reports in its tool result", async () => {
+  it("reports the component that the runtime rejects", async () => {
     const out = await runSample({
       case: cases["laptop-compare"],
       transport: "tool",
@@ -153,7 +157,9 @@ describe("runSample with a rejected operation", () => {
       ),
     });
     expect(out.surfaces).toHaveLength(1);
-    expect(out.rejected.map((r) => r.reason).join(" ")).toContain("ghost");
+    expect(out.rejected.map((r) => r.reason).join(" ")).toContain(
+      "GhostWidget",
+    );
   });
 });
 
@@ -202,18 +208,6 @@ describe("runSample, what the user sees", () => {
     expect(out.rejected.map((r) => r.reason).join(" ")).toContain(
       "callRendererFunction",
     );
-  });
-});
-
-describe("applyPatch", () => {
-  it("adds to a list, replaces a field, and removes a key", () => {
-    const target = { operations: [1], status: "streaming", extra: true };
-    applyPatch(target, [
-      { op: "add", path: "/operations/-", value: 2 },
-      { op: "replace", path: "/status", value: "complete" },
-      { op: "remove", path: "/extra" },
-    ]);
-    expect(target).toEqual({ operations: [1, 2], status: "complete" });
   });
 });
 

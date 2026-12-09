@@ -858,7 +858,9 @@ export function createChannel<
       conversationKey,
       run.then(
         () => undefined,
-        () => undefined,
+        () => {
+          // The caller gets this rejection from `run`; the tail only orders turns.
+        },
       ),
     );
     return run;
@@ -1561,7 +1563,10 @@ export function createChannel<
         ) {
           // This click took the picker's gate, so the answer is already final
           // in every process; the retirement only tidies up.
-          void retireWaiter(evt.conversationKey, picker).catch(() => {});
+          void retireWaiter(evt.conversationKey, picker).catch(() => {
+            // The answer is already final; a failed retirement only leaves a
+            // picker that expires at its deadline.
+          });
           picker.resolve(answer.value);
         } else if (waiter && !picker) {
           console.debug(
@@ -2044,7 +2049,9 @@ export function createChannel<
           );
           const registerResults = await Promise.allSettled(
             startedAdapterIndexes.map((index) =>
-              adapters[index]!.registerCommands?.(commandSpecs),
+              Promise.resolve(
+                adapters[index]!.registerCommands?.(commandSpecs),
+              ),
             ),
           );
           registerResults.forEach((r, resultIndex) => {

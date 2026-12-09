@@ -3,6 +3,7 @@ import type { AbstractAgent } from "@ag-ui/client";
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   PLATFORM_ID,
   afterRenderEffect,
@@ -10,35 +11,34 @@ import {
   inject,
   input,
   signal,
-  untracked,
   viewChild,
 } from "@angular/core";
 import { CopilotKit } from "@copilotkit/angular";
-import type { McpAppSession } from "@copilotkit/mcp-apps-renderer";
 import {
+  ɵMcpAppHost,
   ɵdialogRoleForMode,
-  ɵlockBodyScroll,
   ɵshowDialogForMode,
-  ɵwatchViewportResize,
 } from "@copilotkit/mcp-apps-renderer/activity";
-import type { McpAppsDisplayMode } from "@copilotkit/mcp-apps-renderer/activity";
 import { type MCPAppsSnapshotContent } from "./mcp-apps-content";
 import { MCP_APPS_CONFIG } from "./mcp-apps-config";
 
 /**
- * Angular owns the DOM and reactive state; the shared session owns MCP.
+ * Angular draws the state; the shared `ɵMcpAppHost` owns the iframe, its size,
+ * its display mode and the MCP session (scoped to the widget, Angular's
+ * contract).
  *
- * The widget surface is a native `<dialog>`: inline opens it in normal flow,
- * fullscreen opens it in the browser top layer, which fills the viewport
- * whatever containing block an ancestor establishes. The iframe stays inside
- * the dialog across transitions, so switching modes never reloads the widget.
+ * The widget surface is a native `<dialog>`: inline it stays closed and
+ * renders in normal flow, fullscreen opens it in the browser top layer, which
+ * fills the viewport whatever containing block an ancestor establishes. The
+ * iframe stays inside the dialog across transitions, so switching modes never
+ * reloads the widget.
  */
 @Component({
   selector: "copilot-mcp-apps-widget",
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <dialog
-      #surface
+      #appContainer
       class="copilot-mcp-apps-container"
       [class.copilot-mcp-apps-container--fullscreen]="fullscreen()"
       [attr.role]="dialogRole()"
@@ -60,22 +60,16 @@ import { MCP_APPS_CONFIG } from "./mcp-apps-config";
           ×
         </button>
       }
-      @if (loading()) {
+      @if (isBrowser && state().loading) {
         <p class="copilot-mcp-apps-status" role="status" aria-live="polite">
           Loading MCP App…
         </p>
       }
-      @if (error() || contentError()) {
+      @if (state().error || state().contentError) {
         <p class="copilot-mcp-apps-error" role="alert">
-          {{ error() || contentError() }}
+          {{ state().error || state().contentError }}
         </p>
       }
-      <iframe
-        #appFrame
-        class="copilot-mcp-apps-frame"
-        data-testid="mcp-app-iframe"
-        title="Interactive MCP application"
-      ></iframe>
     </dialog>
   `,
   styles: `
@@ -129,19 +123,6 @@ import { MCP_APPS_CONFIG } from "./mcp-apps-config";
       cursor: pointer;
     }
 
-    .copilot-mcp-apps-frame {
-      display: block;
-      width: 100%;
-      min-height: 100px;
-      border: 0;
-      background: transparent;
-    }
-
-    .copilot-mcp-apps-container--fullscreen .copilot-mcp-apps-frame {
-      height: 100%;
-      min-height: 0;
-    }
-
     .copilot-mcp-apps-status,
     .copilot-mcp-apps-error {
       margin: 0;
@@ -158,191 +139,63 @@ import { MCP_APPS_CONFIG } from "./mcp-apps-config";
   `,
 })
 export class CopilotMCPAppsWidget {
-  private readonly config = inject(MCP_APPS_CONFIG);
-  private readonly copilotKit = inject(CopilotKit);
-  private readonly platformId = inject(PLATFORM_ID);
-  private session: McpAppSession | undefined;
-  /** The height the widget last reported, restored when leaving fullscreen. */
-  private reportedHeight: string | undefined;
-
   readonly data = input.required<MCPAppsSnapshotContent>();
   readonly agent = input<AbstractAgent | undefined>();
   /** Omitted for direct widget use with external, prop-driven content. */
   readonly messageId = input<string>();
 
-  private readonly identity = computed(
-    () => {
-      const { resourceUri, serverHash, serverId } = this.data();
-      return { resourceUri, serverHash, serverId };
+  protected readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
+  private readonly app = new ɵMcpAppHost({
+    host: inject(CopilotKit).core,
+    sessionOptions: inject(MCP_APPS_CONFIG),
+    scopeToWidget: true,
+    iframeAttributes: {
+      "data-testid": "mcp-app-iframe",
+      title: "Interactive MCP application",
     },
-    {
-      equal: (a, b) =>
-        a.resourceUri === b.resourceUri &&
-        a.serverHash === b.serverHash &&
-        a.serverId === b.serverId,
-    },
-  );
-
-  private readonly appFrame =
-    viewChild.required<ElementRef<HTMLIFrameElement>>("appFrame");
-  private readonly surface =
-    viewChild.required<ElementRef<HTMLDialogElement>>("surface");
-  private readonly exitButton =
-    viewChild<ElementRef<HTMLButtonElement>>("exitButton");
-  protected readonly loading = signal(true);
-  protected readonly error = signal("");
-  protected readonly contentError = signal("");
+    importRenderer: () => import("@copilotkit/mcp-apps-renderer"),
+  });
+  protected readonly state = signal(this.app.getState());
   // The display mode the session granted. The session owns the negotiation
-  // (grant/refuse + host-context notification); this component only renders
-  // the surface for the mode, fed by the onDisplayModeChange hook below.
-  protected readonly displayMode = signal<McpAppsDisplayMode>("inline");
+  // (grant/refuse + host-context notification) and the host sizes the iframe;
+  // this component only renders the surface for the mode.
   protected readonly fullscreen = computed(
-    () => this.displayMode() === "fullscreen",
+    () => this.state().displayMode === "fullscreen",
   );
   protected readonly dialogRole = computed(() =>
-    ɵdialogRoleForMode(this.displayMode()),
+    ɵdialogRoleForMode(this.state().displayMode),
   );
+  private readonly appContainer =
+    viewChild.required<ElementRef<HTMLDialogElement>>("appContainer");
+  private readonly exitButton =
+    viewChild<ElementRef<HTMLButtonElement>>("exitButton");
 
   constructor() {
-    afterRenderEffect((onCleanup) => {
-      this.identity();
-      const agent = this.agent();
-      const messageId = this.messageId();
-      const frame = this.appFrame().nativeElement;
-      let active = true;
-      let session: McpAppSession | undefined;
-      this.loading.set(true);
-      this.error.set("");
-      this.contentError.set("");
-      this.displayMode.set("inline");
-      this.reportedHeight = undefined;
-      frame.style.removeProperty("height");
-      frame.removeAttribute("src");
-      frame.removeAttribute("srcdoc");
-      frame.removeAttribute("data-mcp-app-initialized");
-      onCleanup(() => {
-        active = false;
-        session?.teardown();
-        if (this.session === session) this.session = undefined;
-        frame.removeAttribute("srcdoc");
-        frame.removeAttribute("src");
-        frame.removeAttribute("data-mcp-app-initialized");
-      });
-      if (!isPlatformBrowser(this.platformId)) {
-        this.loading.set(false);
-        return;
-      }
-      if (!agent) {
-        this.loading.set(false);
-        this.error.set("No agent is available to load this MCP App.");
-        return;
-      }
-      const fail = (error: Error) => {
-        if (!active) return;
-        this.loading.set(false);
-        this.error.set(error.message);
-        session?.teardown();
-        frame.removeAttribute("srcdoc");
-        frame.removeAttribute("data-mcp-app-initialized");
-      };
-      // Cleanup is registered before importing, so an obsolete bind never starts.
-      void import("@copilotkit/mcp-apps-renderer")
-        .catch((importErr: unknown) => {
-          // Name the packages and the fix: the raw module-resolution error
-          // ("Failed to fetch dynamically imported module...") tells a user
-          // nothing about what to install. Same message as React and Vue.
-          throw new Error(
-            "MCP Apps require '@copilotkit/mcp-apps-renderer' and its " +
-              "'@modelcontextprotocol/ext-apps' dependency. Reinstall your " +
-              "dependencies if this package is missing.",
-            { cause: importErr },
-          );
-        })
-        .then((mcp) => {
-          if (!active) return;
-          session = mcp.bindMcpApp({
-            iframe: frame,
-            getContent: () => untracked(this.data),
-            getAgent: () => agent,
-            messageId,
-            host: this.copilotKit.core,
-            options: this.config,
-            cancelFollowUpsOnTeardown: true,
-            requireExactResourceUri: true,
-            cancelRunningWaitOnTeardown: true,
-            hooks: {
-              onSandboxReady: () => {
-                if (active) this.loading.set(false);
-              },
-              onInitialized: () => {
-                if (!active) return;
-                this.loading.set(false);
-                frame.setAttribute("data-mcp-app-initialized", "true");
-              },
-              onSizeChanged: ({ height }) => {
-                if (
-                  active &&
-                  typeof height === "number" &&
-                  Number.isFinite(height) &&
-                  height > 0
-                ) {
-                  // A size reported while fullscreen describes the fullscreen
-                  // layout: the frame fills the surface there, and the inline
-                  // height restored on exit is the last one reported inline.
-                  if (!untracked(this.fullscreen)) {
-                    this.reportedHeight = `${Math.ceil(Math.min(height, 5000))}px`;
-                    frame.style.height = this.reportedHeight;
-                  }
-                }
-              },
-              onDisplayModeChange: (mode) => {
-                if (active) this.displayMode.set(mode);
-              },
-              onError: fail,
-              onContentError: (err) => {
-                if (active) this.contentError.set(err?.message ?? "");
-              },
-              onFollowUpError: fail,
-            },
-          });
-          this.session = session;
-          session.syncContent(untracked(this.data));
-        })
-        .catch(fail);
+    const unsubscribe = this.app.subscribe(() =>
+      this.state.set(this.app.getState()),
+    );
+    inject(DestroyRef).onDestroy(() => {
+      unsubscribe();
+      this.app.destroy();
     });
-    // Content updates feed the existing session and never reload its iframe.
+    // Runs in the browser only, so nothing is created during SSR. Content
+    // updates feed the existing session and never reload its iframe.
     afterRenderEffect(() => {
-      const data = this.data();
-      untracked(() => this.session?.syncContent(data));
+      this.app.setAgent(this.agent());
+      this.app.setMessageId(this.messageId());
+      this.app.setContent(this.data());
+      this.app.setContainer(this.appContainer().nativeElement);
     });
-    // Open the <dialog> surface for the granted mode. While fullscreen, the
-    // page scroll is locked behind the widget (shared with the other widgets
-    // on the page) and the advertised surface follows viewport resizes; focus
-    // and Escape come from the modal dialog itself.
-    afterRenderEffect((onCleanup) => {
-      const mode = this.displayMode();
-      if (!isPlatformBrowser(this.platformId)) return;
-      const dialog = this.surface().nativeElement;
-      const frame = this.appFrame().nativeElement;
-      ɵshowDialogForMode(dialog, mode);
-      if (mode !== "fullscreen") {
-        if (this.reportedHeight) frame.style.height = this.reportedHeight;
-        else frame.style.removeProperty("height");
-        return;
-      }
-      frame.style.height = "100%";
+    // Open the <dialog> surface for the granted mode. The host locks the page
+    // scroll and follows viewport resizes while fullscreen; focus and Escape
+    // come from the modal dialog itself.
+    afterRenderEffect(() => {
+      const mode = this.state().displayMode;
+      ɵshowDialogForMode(this.appContainer().nativeElement, mode);
       // Escape reaches the modal dialog only while focus is on the host side;
       // inside the sandboxed widget the key never leaves the iframe. Landing
       // focus on the exit button makes Escape work from the moment of entry.
-      this.exitButton()?.nativeElement.focus();
-      const stopWatchingViewport = ɵwatchViewportResize((dimensions) =>
-        this.session?.setDisplayMode("fullscreen", dimensions),
-      );
-      const releaseScrollLock = ɵlockBodyScroll();
-      onCleanup(() => {
-        stopWatchingViewport();
-        releaseScrollLock();
-      });
+      if (mode === "fullscreen") this.exitButton()?.nativeElement.focus();
     });
   }
 
@@ -352,7 +205,7 @@ export class CopilotMCPAppsWidget {
    * notified, exactly like a widget-initiated change.
    */
   protected exitFullscreen(): void {
-    this.session?.setDisplayMode("inline");
+    this.app.setDisplayMode("inline");
   }
 
   /** Escape on the modal dialog fires `cancel`; keep the dialog open and exit through the host. */

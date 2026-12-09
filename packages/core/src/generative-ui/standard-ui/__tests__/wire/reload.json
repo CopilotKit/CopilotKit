@@ -1,0 +1,236 @@
+{
+  "input": {
+    "threadId": "t1",
+    "runId": "r2",
+    "state": {},
+    "messages": [],
+    "tools": [],
+    "context": [],
+    "forwardedProps": {
+      "copilotkit": {
+        "ui": {
+          "1.0": {
+            "supportedCatalogIds": ["wire"],
+            "inlineCatalogs": [
+              {
+                "catalogId": "wire",
+                "protocolVersion": "1.0",
+                "components": {
+                  "Card": {
+                    "props": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": false
+                    },
+                    "slots": {
+                      "child": "single"
+                    }
+                  },
+                  "Column": {
+                    "props": {
+                      "type": "object",
+                      "properties": {},
+                      "additionalProperties": false
+                    },
+                    "slots": {
+                      "children": "multiple"
+                    }
+                  },
+                  "Text": {
+                    "props": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["text"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "Button": {
+                    "props": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["label"],
+                      "additionalProperties": false
+                    },
+                    "events": {
+                      "onClick": {
+                        "parameters": {
+                          "type": "object",
+                          "properties": {}
+                        }
+                      }
+                    }
+                  },
+                  "TextField": {
+                    "props": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "default": "",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["label"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "functions": {}
+              }
+            ]
+          },
+          "metadata": {
+            "extensions": {
+              "copilotkit_format": 3,
+              "copilotkit_transport": "tool",
+              "copilotkit_targets": [
+                {
+                  "id": "chat",
+                  "kind": "chat"
+                }
+              ],
+              "copilotkit_surfaces": {},
+              "copilotkit_contextSent": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "events": [
+    {
+      "type": "RUN_STARTED",
+      "threadId": "t1",
+      "runId": "r2"
+    },
+    {
+      "type": "MESSAGES_SNAPSHOT",
+      "messages": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "Show a sign-up form"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "toolCalls": [
+            {
+              "id": "call-1",
+              "type": "function",
+              "function": {
+                "name": "render_ui",
+                "arguments": "{\"messages\":[{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"form\",\"catalogId\":\"wire\",\"dataModel\":{\"name\":\"\"},\"components\":[{\"id\":\"root\",\"component\":\"Card\",\"child\":\"col\"},{\"id\":\"col\",\"component\":\"Column\",\"children\":[\"title\",\"field\",\"submit\"]},{\"id\":\"title\",\"component\":\"Text\",\"text\":\"Sign up\"},{\"id\":\"field\",\"component\":\"TextField\",\"label\":\"Name\",\"value\":{\"@path\":\"/name\"}},{\"id\":\"submit\",\"component\":\"Button\",\"label\":\"Submit\",\"onClick\":{\"event\":{\"name\":\"submit\"}}}]}}]}"
+              }
+            }
+          ]
+        },
+        {
+          "id": "standard-ui:call-1",
+          "role": "activity",
+          "activityType": "standard-ui",
+          "content": {
+            "standardUI": "0.1",
+            "surfaceId": "call-1",
+            "catalog": {
+              "id": "wire"
+            },
+            "target": "chat",
+            "options": {
+              "syncData": "always"
+            },
+            "status": "ready",
+            "rev": 0,
+            "data": {},
+            "issues": [],
+            "results": {},
+            "attribution": {
+              "toolCallId": "call-1"
+            },
+            "document": {
+              "root": "root",
+              "components": {
+                "root": {
+                  "type": "Card",
+                  "slots": {
+                    "child": ["col"]
+                  }
+                },
+                "col": {
+                  "type": "Column",
+                  "children": ["title", "field", "submit"]
+                },
+                "title": {
+                  "type": "Text",
+                  "props": {
+                    "text": "Sign up"
+                  }
+                },
+                "field": {
+                  "type": "TextField",
+                  "props": {
+                    "label": "Name",
+                    "value": {
+                      "$bind": "/name"
+                    }
+                  }
+                },
+                "submit": {
+                  "type": "Button",
+                  "props": {
+                    "label": "Submit"
+                  },
+                  "handlers": {
+                    "onClick": [
+                      {
+                        "do": "emit",
+                        "name": "submit",
+                        "delivery": "message"
+                      }
+                    ]
+                  }
+                }
+              },
+              "truthiness": "strict",
+              "data": {
+                "name": ""
+              },
+              "meta": {
+                "dev.standard-ui/a2ui": {
+                  "surfaceId": "form",
+                  "catalogId": "wire"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "tool-1",
+          "role": "tool",
+          "toolCallId": "call-1",
+          "content": "{}"
+        },
+        {
+          "id": "a2",
+          "role": "assistant",
+          "content": "Here is the form."
+        }
+      ]
+    },
+    {
+      "type": "RUN_FINISHED",
+      "threadId": "t1",
+      "runId": "r2"
+    }
+  ]
+}

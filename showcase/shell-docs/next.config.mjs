@@ -34,8 +34,11 @@ const config = {
   // use withBasePath (src/lib/base-path.ts).
   ...(basePath ? { basePath } : {}),
 
-  // The build's base path, inlined for src/lib/base-path.ts.
+  // The docs' release line (src/lib/docs-channel.ts), read from the build's
+  // environment and inlined, so a running server can't change it. The build's
+  // base path, inlined for src/lib/base-path.ts.
   env: {
+    DOCS_CHANNEL: process.env.DOCS_CHANNEL ?? "",
     DOCS_BASE_PATH: basePath,
   },
 

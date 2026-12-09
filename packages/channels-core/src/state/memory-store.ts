@@ -130,8 +130,9 @@ export class MemoryStore implements StateStore {
       this.dedupMap.set(key, { value: 1, expiresAt: Date.now() + ttlMs });
       return false;
     },
-    forget: async (key: string): Promise<void> => {
+    forget: (key: string): Promise<void> => {
       this.dedupMap.delete(key);
+      return Promise.resolve();
     },
   };
 

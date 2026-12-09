@@ -57,6 +57,7 @@ export function RecipeCard({
   const cookingTimeIndex = String(
     cookingTimeValues.find((t) => t.label === recipe.cooking_time)?.value ?? 3,
   );
+  const selectedPreferences = new Set(recipe.special_preferences);
 
   return (
     <form data-testid="recipe-card">
@@ -124,7 +125,7 @@ export function RecipeCard({
             <h2 className="text-base font-semibold">Dietary Preferences</h2>
             <div className="flex flex-wrap gap-2">
               {Object.values(SpecialPreferences).map((option) => {
-                const selected = recipe.special_preferences.includes(option);
+                const selected = selectedPreferences.has(option);
                 return (
                   <button
                     key={option}
@@ -178,6 +179,7 @@ export function RecipeCard({
             <div data-testid="ingredients-container" className="space-y-2">
               {recipe.ingredients.map((ingredient, index) => (
                 <div
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- items are edited in place and never reordered, and the text can repeat, so the position is the identity
                   key={index}
                   data-testid="ingredient-card"
                   className="flex items-center gap-3 rounded-lg border border-border/50 bg-muted/30 p-3"
@@ -242,6 +244,7 @@ export function RecipeCard({
             </div>
             <div data-testid="instructions-container" className="space-y-3">
               {recipe.instructions.map((instruction, index) => (
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- items are edited in place and never reordered, and the text can repeat, so the position is the identity
                 <div key={index} className="flex items-start gap-3">
                   <div className="mt-1 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">
                     {index + 1}

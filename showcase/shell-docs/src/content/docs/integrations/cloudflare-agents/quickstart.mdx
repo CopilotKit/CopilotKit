@@ -91,7 +91,7 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
 
     CopilotKit talks to agents over AG-UI. Make your agent class AG-UI-capable with the adapter's `withAGUI`, and return `streamText` from its `onAGUIRun` handler. `run.streamTextOptions()` supplies everything the client sent: the instructions with the application's context and the shared state, the conversation, the frontend's tools and the signal that stops the model when the user stops the run. The adapter streams the result back as AG-UI events, so you don't write the event loop yourself.
 
-    ```ts title="src/index.ts"
+    ```ts ignore title="src/index.ts"
     import { Agent, routeAgentRequest } from "agents";
     import {
       toThreadRequest,
@@ -165,12 +165,12 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
     ```ts title="app/api/copilotkit/route.ts"
     import { HttpAgent } from "@ag-ui/client";
     import {
-      CopilotRuntime,
-      createCopilotRuntimeHandler,
-    } from "@copilotkit/runtime/v2";
+      CopilotKitRuntime,
+      createCopilotKitRuntimeHandler,
+    } from "@copilotkit/runtime";
     import type { NextRequest } from "next/server";
 
-    const runtime = new CopilotRuntime({
+    const runtime = new CopilotKitRuntime({
       agents: {
         assistant: new HttpAgent({
           url: process.env.AGENT_URL ?? "http://localhost:8000/agents/assistant",
@@ -178,7 +178,7 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
       },
     });
 
-    const handler = createCopilotRuntimeHandler({
+    const handler = createCopilotKitRuntimeHandler({
       runtime,
       basePath: "/api/copilotkit",
       mode: "single-route",
@@ -201,17 +201,16 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
     Wrap your app with `CopilotKit` and target the agent name you registered in the runtime route.
 
     ```tsx title="app/layout.tsx"
-    import { CopilotKit } from "@copilotkit/react-core/v2";
-    import "@copilotkit/react-core/v2/styles.css";
+    import { CopilotKitProvider } from "@copilotkit/react-core";
     import "./globals.css";
 
     export default function RootLayout({ children }: { children: React.ReactNode }) {
       return (
         <html lang="en">
           <body>
-            <CopilotKit runtimeUrl="/api/copilotkit" agent="assistant">
+            <CopilotKitProvider runtimeUrl="/api/copilotkit" agentId="assistant">
               {children}
-            </CopilotKit>
+            </CopilotKitProvider>
           </body>
         </html>
       );
@@ -231,7 +230,7 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
     ```tsx title="app/page.tsx"
     "use client";
 
-    import { CopilotSidebar } from "@copilotkit/react-core/v2";
+    import { CopilotSidebar } from "@copilotkit/react-core";
 
     export default function Page() {
       return (

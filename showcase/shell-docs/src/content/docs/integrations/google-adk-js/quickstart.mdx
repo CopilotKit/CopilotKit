@@ -99,9 +99,9 @@ your Next.js app is the only server you start. Using ADK in Python? See the
         ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
         import {
           CopilotKitIntelligence,
-          CopilotRuntime,
-          createCopilotRuntimeHandler,
-        } from "@copilotkit/runtime/v2";
+          CopilotKitRuntime,
+          createCopilotKitRuntimeHandler,
+        } from "@copilotkit/runtime";
         import { ADKJSAgent } from "@ag-ui/adk-js";
         import { Agent, InMemorySessionService } from "@google/adk";
 
@@ -111,7 +111,7 @@ your Next.js app is the only server you start. Using ADK in Python? See the
           instruction: "Be helpful and fun!",
         });
 
-        const runtime = new CopilotRuntime({
+        const runtime = new CopilotKitRuntime({
           agents: {
             my_agent: new ADKJSAgent({
               appName: "demo_app",
@@ -133,7 +133,7 @@ your Next.js app is the only server you start. Using ADK in Python? See the
           }),
         });
 
-        const handler = createCopilotRuntimeHandler({
+        const handler = createCopilotKitRuntimeHandler({
           runtime,
           basePath: "/api/copilotkit",
         });
@@ -187,13 +187,13 @@ your Next.js app is the only server you start. Using ADK in Python? See the
         ```tsx title="app/providers.tsx"
         "use client";
 
-        import { CopilotKit } from "@copilotkit/react-core/v2";
+        import { CopilotKitProvider } from "@copilotkit/react-core";
 
         export function Providers({ children }: { children: React.ReactNode }) {
           return (
-            <CopilotKit runtimeUrl="/api/copilotkit" agent="my_agent" useSingleEndpoint={false}>
+            <CopilotKitProvider runtimeUrl="/api/copilotkit" agentId="my_agent" useSingleEndpoint={false}>
               {children}
-            </CopilotKit>
+            </CopilotKitProvider>
           );
         }
         ```
@@ -202,7 +202,6 @@ your Next.js app is the only server you start. Using ADK in Python? See the
 
         ```tsx title="app/layout.tsx"
         import { Providers } from "./providers"; // [!code highlight]
-        import "@copilotkit/react-core/v2/styles.css";
         import './globals.css';
 
         // ...
@@ -231,7 +230,7 @@ your Next.js app is the only server you start. Using ADK in Python? See the
       ```tsx title="app/page.tsx"
       "use client"; // [!code highlight]
 
-      import { CopilotSidebar } from "@copilotkit/react-core/v2"; // [!code highlight:1]
+      import { CopilotSidebar } from "@copilotkit/react-core"; // [!code highlight:1]
 
       export default function Page() {
         return (

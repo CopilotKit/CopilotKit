@@ -7,8 +7,8 @@ agent's tool list.
 ```ts title="server.ts"
 import { createServer } from "node:http";
 import { ADKJSAgent } from "@ag-ui/adk-js";
-import { CopilotRuntime } from "@copilotkit/runtime/v2";
-import { createCopilotNodeListener } from "@copilotkit/runtime/v2/node";
+import { CopilotKitRuntime } from "@copilotkit/runtime";
+import { createCopilotKitNodeListener } from "@copilotkit/runtime/node";
 import { Agent, InMemorySessionService } from "@google/adk";
 
 const agent = new Agent({
@@ -17,7 +17,7 @@ const agent = new Agent({
   instruction: "Help the user and call the available frontend tools when appropriate.",
 });
 
-const runtime = new CopilotRuntime({
+const runtime = new CopilotKitRuntime({
   agents: {
     default: new ADKJSAgent({
       appName: "my_app",
@@ -32,7 +32,7 @@ const runtime = new CopilotRuntime({
 const port = Number(process.env['PORT'] ?? 8200);
 
 createServer(
-  createCopilotNodeListener({
+  createCopilotKitNodeListener({
     runtime,
     basePath: "/api/copilotkit",
     cors: true,

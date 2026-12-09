@@ -622,6 +622,39 @@ describe("GenerativeUISurfaceManager", () => {
     });
   });
 
+  it("tells the runtime which surfaces it converted from A2UI v0.9", () => {
+    const manager = new GenerativeUISurfaceManager(ui);
+    manager.ingest(
+      "t1",
+      "default",
+      content([create], { a2uiSourceVersion: "0.9" }),
+    );
+    manager.ingest(
+      "t1",
+      "default",
+      content(
+        [
+          {
+            version: "1.0",
+            createSurface: { surfaceId: "native", catalogId: "shop" },
+          },
+        ],
+        { surfaceId: "native" },
+      ),
+    );
+    expect(manager.describeSurfaces("t1")).toEqual({
+      recs: { target: "recommendations", a2uiSourceVersion: "0.9" },
+      native: { target: "recommendations" },
+    });
+    // A later content of the converted surface keeps the tag.
+    manager.ingest(
+      "t1",
+      "default",
+      content([create, grid([])], { a2uiSourceVersion: "0.9" }),
+    );
+    expect(manager.describeSurfaces("t1").recs?.a2uiSourceVersion).toBe("0.9");
+  });
+
   it("hides deleted surfaces", () => {
     const { manager } = managerWith([create, remove]);
     expect(manager.getSurface("t1", "recs")).toBeUndefined();
@@ -1002,5 +1035,50 @@ describe("GenerativeUISurfaceManager review regressions", () => {
       }),
     );
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("onUserWrite", () => {
+  const key = surfaceKey("t1", "recs");
+
+  /** A manager with the "recs" surface that reports user writes to `onUserWrite`. */
+  function managerWithHook(onUserWrite: () => void) {
+    const manager = new GenerativeUISurfaceManager(ui, { onUserWrite });
+    manager.ingest("t1", "default", content([create]));
+    return manager;
+  }
+
+  it("reports a user write with its surface, its normalized path and a copy of the value", () => {
+    const onUserWrite = vi.fn();
+    const manager = managerWithHook(onUserWrite);
+    const value = { email: "me@x.io" };
+
+    manager.setOwnedValue(key, "/form/", value);
+    value.email = "changed";
+
+    expect(onUserWrite.mock.calls).toEqual([
+      [
+        {
+          threadId: "t1",
+          surfaceId: "recs",
+          path: "/form",
+          value: { email: "me@x.io" },
+        },
+      ],
+    ]);
+  });
+
+  it("keeps the write when the hook throws", () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const manager = managerWithHook(() => {
+      throw new Error("boom");
+    });
+
+    manager.setOwnedValue(key, "/name", "me");
+
+    expect(manager.getSurface("t1", "recs")!.model.dataModel.get("/name")).toBe(
+      "me",
+    );
+    logged.mockRestore();
   });
 });

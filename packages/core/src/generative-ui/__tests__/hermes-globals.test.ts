@@ -43,6 +43,9 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>[]> = {
   or: [{ values: [false, true] }],
   not: [{ value: false }],
   openUrl: [{ url: "https://example.com/docs" }, { url: "/relative" }],
+  // No sample: setData has no value. It runs only from an event (events.ts),
+  // and its entry in BASIC_FUNCTIONS always refuses.
+  setData: [],
   formatString: [{ value: "Hello ${'name'}" }],
   calc: [{ expression: "seats * 29", seats: 10 }],
   series: [{ count: 2, item: "${i}" }],

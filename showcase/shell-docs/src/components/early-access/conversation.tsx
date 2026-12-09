@@ -159,6 +159,7 @@ export type ChannelLook = Pick<
   | "tail"
 >;
 
+// react-doctor-disable-next-line react-doctor/only-export-components -- the channel look sits next to the preview that draws it; the feature pictures read it too
 export function channelLook(channel: EarlyAccessChannelId): ChannelLook {
   return THEMES[channel];
 }
@@ -337,6 +338,7 @@ export function ConversationPreview({
           ) : null}
           {messages.map((message, index) => (
             <Message
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a fixed transcript that never reorders; the same line can repeat, so the position is its identity
               key={index}
               message={message}
               theme={theme}
@@ -442,6 +444,7 @@ export function RcsCard({
   );
 }
 
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- one message draws each channel's bubble shape; the branches are the channels' own looks
 function Message({
   message,
   theme,
