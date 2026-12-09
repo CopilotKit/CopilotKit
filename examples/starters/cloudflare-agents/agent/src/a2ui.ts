@@ -113,12 +113,10 @@ const renderA2uiArgs = z
     surfaceId: z.string().min(1),
     components: z
       .array(
-        z
-          .object({
-            id: z.string().min(1),
-            component: z.enum(DYNAMIC_A2UI_COMPONENT_NAMES),
-          })
-          .passthrough(),
+        z.looseObject({
+          id: z.string().min(1),
+          component: z.enum(DYNAMIC_A2UI_COMPONENT_NAMES),
+        }),
       )
       .min(1),
     data: z.record(z.string(), z.unknown()).optional(),

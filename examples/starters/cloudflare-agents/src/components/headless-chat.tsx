@@ -1,4 +1,4 @@
-import { useAgent } from "@copilotkit/react-core/v2";
+import { useAgent } from "@copilotkit/react-core";
 import { useCallback, useState } from "react";
 
 export const HeadlessChat = () => {
@@ -30,6 +30,7 @@ export const HeadlessChat = () => {
         type="text"
         value={message}
         onChange={(e) => setMessage(e.target.value)}
+        aria-label="Message"
       />
       <button onClick={() => sendMessage(message)}>Send</button>
     </div>

@@ -124,7 +124,7 @@ export const demonstrationCatalogDefinitions = {
     description: "A data table with columns and rows.",
     props: z.object({
       columns: z.array(z.object({ key: z.string(), label: z.string() })),
-      rows: z.array(z.record(z.any())),
+      rows: z.array(z.record(z.string(), z.any())),
     }),
   },
 
@@ -144,7 +144,7 @@ export const demonstrationCatalogDefinitions = {
           z.object({
             event: z.object({
               name: z.string(),
-              context: z.record(z.any()).optional(),
+              context: z.record(z.string(), z.any()).optional(),
             }),
           }),
           z.null(),
@@ -174,7 +174,7 @@ export const demonstrationCatalogDefinitions = {
           z.object({
             event: z.object({
               name: z.string(),
-              context: z.record(z.any()).optional(),
+              context: z.record(z.string(), z.any()).optional(),
             }),
           }),
           z.null(),
