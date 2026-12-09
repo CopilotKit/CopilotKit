@@ -800,8 +800,12 @@ describe("useGenerativeUIRoot", () => {
         expect(error).not.toHaveBeenCalled();
         expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeDefined();
         expect(malformedWarnings(warn)).toHaveLength(1);
-        // The same messages again: no new warning for the same issue.
-        expect(() => act(() => agent.setMessages([...messages]))).not.toThrow();
+        // The same messages again: no new warning for the same issue. The
+        // agent calls its subscribers one after the other, each after the one
+        // before it resolves, so wait for all of them.
+        await act(async () => {
+          agent.setMessages([...messages]);
+        });
         expect(error).not.toHaveBeenCalled();
         expect(malformedWarnings(warn)).toHaveLength(1);
       },

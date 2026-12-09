@@ -190,8 +190,9 @@ describe("the provider's ingest of agent.messages", () => {
       expect(h.manager().getSurface(h.agent().threadId!, "s2")).toBeDefined();
       expect(warningsWith(warn, "malformed")).toHaveLength(1);
       // A later change of the messages ingests them again: no new warning
-      // for the same issue.
-      act(() => {
+      // for the same issue. The agent calls its subscribers one after the
+      // other, each after the one before it resolves, so wait for all of them.
+      await act(async () => {
         h.agent().setMessages([
           bad,
           good,
@@ -207,13 +208,14 @@ describe("the provider's ingest of agent.messages", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const h = mount(() => null);
     await h.run();
-    expect(() =>
-      act(() => {
-        h.agent().setMessages([
-          { ...ready("x"), content: null },
-        ] as unknown as AbstractAgent["messages"]);
-      }),
-    ).not.toThrow();
+    // The agent calls its subscribers one after the other, each after the one
+    // before it resolves. The Standard UI session subscribes at the run start
+    // before the provider does, so wait for every subscriber to finish.
+    await act(async () => {
+      h.agent().setMessages([
+        { ...ready("x"), content: null },
+      ] as unknown as AbstractAgent["messages"]);
+    });
     // The agent logs a throwing subscriber with console.error.
     expect(error).not.toHaveBeenCalled();
     expect(warningsWith(warn, "malformed")).toHaveLength(1);
