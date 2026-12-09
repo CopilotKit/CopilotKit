@@ -133,7 +133,8 @@ const WALKTHROUGHS: ExplorerFeature[] = [
   {
     id: "learning",
     title: "Automatic Learning",
-    description: "Turn past interactions into improvements you can review.",
+    description:
+      "Not offered on current plans. Skills you already published keep reaching your agent.",
     src: "https://www.loom.com/embed/2978fbfe42324e509057ac5fd46b7a70",
   },
 ];
@@ -277,7 +278,7 @@ export function FrameworkOverview({
         <p className="max-w-[38rem] text-lg leading-relaxed text-muted-foreground">
           CopilotKit is an open-source framework that connects your app to{" "}
           {frameworkName} agents. Give your agents chat, generative UI,
-          human-in-the-loop, AG-UI Streams, Automatic Learning and more.
+          human-in-the-loop, AG-UI Streams, and more.
         </p>
         <TrackedLink
           href={quickstartHref}

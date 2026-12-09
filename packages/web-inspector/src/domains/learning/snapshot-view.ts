@@ -4,6 +4,11 @@ import type {
   InspectorLearningSnapshotV1,
 } from "@copilotkit/shared";
 
+import {
+  LEARNING_NOT_OFFERED_STATUS,
+  LEARNING_PUBLISHED_SKILLS_NOTE,
+  LEARNING_SETUP_PROMPT_RESULT,
+} from "./inspector-learning.js";
 import { deriveLearningViewState } from "./snapshot-state.js";
 import {
   evidenceCountLabel,
@@ -21,6 +26,7 @@ export class CpkLearningView extends LitElement {
     loading: { type: Boolean },
     refreshing: { type: Boolean },
     error: { attribute: false },
+    notOffered: { type: Boolean },
     snapshot: { attribute: false },
     setupActive: { type: Boolean },
     copyState: { attribute: false },
@@ -32,6 +38,8 @@ export class CpkLearningView extends LitElement {
   loading = false;
   refreshing = false;
   error: string | null = null;
+  /** The Runtime answered 404: Learning is not on the plan, so no Retry. */
+  notOffered = false;
   snapshot: InspectorLearningSnapshotV1 | null = null;
   setupActive = false;
   copyState: "idle" | "copied" | "error" = "idle";
@@ -148,7 +156,7 @@ export class CpkLearningView extends LitElement {
       ? "Learning setup needs attention"
       : mode === "setup"
         ? waitingForLearningSetup
-          ? "Waiting for Automatic Learning setup"
+          ? LEARNING_NOT_OFFERED_STATUS
           : "Waiting for the first Thread"
         : ready
           ? "Threads ready to analyze"
@@ -163,7 +171,7 @@ export class CpkLearningView extends LitElement {
       aria-labelledby="learning-setup-title"
     >
       <div class="setup-top">
-        <h2 id="learning-setup-title">Set up Automatic Learning</h2>
+        <h2 id="learning-setup-title">Automatic Learning setup</h2>
         <span class="progress-count">${completedSteps} of 3 steps</span>
       </div>
       <div class="progress-track" aria-hidden="true">
@@ -214,14 +222,14 @@ export class CpkLearningView extends LitElement {
           <h3>
             ${
               waitingForLearningSetup
-                ? "Set up Automatic Learning"
+                ? "Run the setup prompt"
                 : "Create your first Thread"
             }
           </h3>
           <p>
             ${
               waitingForLearningSetup
-                ? "Run the copied prompt in your coding agent. This page will continue when Automatic Learning is ready."
+                ? LEARNING_SETUP_PROMPT_RESULT
                 : "Open Checkout Assistant and complete a conversation."
             }
           </p>
@@ -229,7 +237,7 @@ export class CpkLearningView extends LitElement {
         <li class="step ${ready || running ? "current" : ""}">
           <div class="step-header"><span class="step-number">3</span></div>
           <h3>Analyze Threads</h3>
-          <p>We'll find patterns and turn them into insights and skills</p>
+          <p>When Automatic Learning runs, it finds patterns and turns them into Insights and Skills.</p>
         </li>
       </ol>
       <div class="setup-support">
@@ -240,8 +248,7 @@ export class CpkLearningView extends LitElement {
               ? html`<div class="error-alert" role="alert">
                 <p>
                   Inspector did not find the Learning Space or app
-                  instrumentation. Open the setup prompt, run it in your coding
-                  agent, then try again.
+                  instrumentation. ${LEARNING_SETUP_PROMPT_RESULT}
                 </p>
                 <button
                   class="prompt-link"
@@ -286,7 +293,7 @@ export class CpkLearningView extends LitElement {
                         : running
                           ? "Analysis running"
                           : waitingForLearningSetup
-                            ? "Waiting for Automatic Learning setup"
+                            ? "Not offered on current plans"
                             : "Waiting for first Thread"
                     }
                   </dd>
@@ -543,6 +550,11 @@ export class CpkLearningView extends LitElement {
 
   private renderRetryStrip() {
     if (!this.error) return nothing;
+    if (this.notOffered) {
+      return html`<div class="retry-strip" role="status">
+        <span>${LEARNING_NOT_OFFERED_STATUS} ${LEARNING_PUBLISHED_SKILLS_NOTE}</span>
+      </div>`;
+    }
     return html`<div class="retry-strip" role="status">
       <span>${this.error}</span>
       <button
@@ -626,6 +638,11 @@ export class CpkLearningView extends LitElement {
           <span></span><span></span><span></span>
         </div>
       `;
+    } else if (state === "error" && this.notOffered) {
+      content = this.renderCompactState({
+        title: LEARNING_NOT_OFFERED_STATUS,
+        copy: LEARNING_PUBLISHED_SKILLS_NOTE,
+      });
     } else if (state === "error") {
       content = this.renderCompactState({
         title: "Automatic Learning data is unavailable",
@@ -722,8 +739,8 @@ export class CpkLearningView extends LitElement {
             >
               <header>
                 <div>
-                  <h2 id="learning-prompt-title">Set up Rich Threads</h2>
-                  <p>Paste this prompt into your coding agent.</p>
+                  <h2 id="learning-prompt-title">Automatic Learning setup prompt</h2>
+                  <p>Paste this prompt into your coding agent. ${LEARNING_SETUP_PROMPT_RESULT}</p>
                 </div>
                 <button
                   class="dialog-close"

@@ -1,8 +1,8 @@
 # CopilotKit Examples
 
-This directory contains 66 examples, grouped by what you want to do with them:
+This directory contains 67 examples, grouped by what you want to do with them:
 
-- **[Starters](#starters-26)** — pick your agent framework and start building.
+- **[Starters](#starters-27)** — pick your agent framework and start building.
 - **[Demos](#demos-35)** — full applications that show CopilotKit in a real-world scenario.
 - **[Templates](#templates-5)** — pick a surface or use case (Slack, Teams, Flutter, a shop, a custom chat UI) and start from there.
 - **[Dev](#dev)** — small apps the CopilotKit team uses to develop and test the packages in this repo.
@@ -19,7 +19,7 @@ Starters, demos, and the `shadcn` and `claude-managed-agents-flutter` templates 
 
 ---
 
-## Starters (26)
+## Starters (27)
 
 Framework starters demonstrating CopilotKit with each supported agent framework. Starter parity tooling lives in [`starters/_parity/`](./starters/_parity/).
 
@@ -38,6 +38,7 @@ Framework starters demonstrating CopilotKit with each supported agent framework.
 | [ms-agent-framework-dotnet](./starters/ms-agent-framework-dotnet/) | CopilotKit with Microsoft Agent Framework (.NET/C#, AG-UI protocol)                  |
 | [strands-python](./starters/strands-python/)                       | Starter template with a Strands investment analyst agent                             |
 | [strands-typescript](./starters/strands-typescript/)               | Starter template using AWS Strands (TypeScript), AG-UI, and CopilotKit               |
+| [cloudflare-agents](./starters/cloudflare-agents/)                 | Starter template using Cloudflare Agents (Workers + Durable Objects) and CopilotKit  |
 | [mcp-apps](./starters/mcp-apps/)                                   | Integration of MCP Apps with CopilotKit using Three.js                               |
 | [adk](./starters/adk/)                                             | Starter template using Google ADK with an investment analyst agent                   |
 | [adk-angular](./starters/adk-angular/)                             | Angular starter with a Node runtime and Python Google ADK agent                      |

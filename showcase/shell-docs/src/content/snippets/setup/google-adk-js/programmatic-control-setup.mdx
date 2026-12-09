@@ -1,0 +1,52 @@
+Programmatic control (`copilotkit.runAgent`, `agent.subscribe`,
+`agent.addMessage`) drives the same `ADKJSAgent` your chat uses, so the
+backend needs nothing extra. Register each agent under the id your
+components pass to `useAgent`.
+
+For the headless interrupt pattern, the agent must pause on its own. ADK's
+`requestInputTool` does that: the run stops with an `input_required`
+interrupt until the UI resolves it. This route registers such an agent as
+`interrupt-headless`:
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+import {
+  CopilotKitRuntime,
+  createCopilotKitRuntimeHandler,
+} from "@copilotkit/runtime";
+import { ADKJSAgent } from "@ag-ui/adk-js";
+import { Agent, InMemorySessionService, requestInputTool } from "@google/adk";
+
+const scheduler = new Agent({
+  name: "scheduler",
+  model: "gemini-3.8-flash",
+  instruction: `You schedule meetings.
+When the user asks to book a meeting without an exact time, call
+adk_request_input once. Its message must name the meeting topic and ask the
+user to pick a time. After the user answers, confirm the chosen_label. If the
+answer says cancelled, say the meeting was not booked.`,
+  tools: [requestInputTool],
+});
+
+const runtime = new CopilotKitRuntime({
+  agents: {
+    "interrupt-headless": new ADKJSAgent({
+      appName: "scheduler_app",
+      agent: scheduler,
+      sessionService: new InMemorySessionService(),
+      userId: "demo_user",
+    }),
+  },
+});
+
+const handler = createCopilotKitRuntimeHandler({
+  runtime,
+  basePath: "/api/copilotkit",
+});
+
+export const GET = handler;
+export const POST = handler;
+```
+
+The interrupt's `message` is the question the model wrote. The payload you
+pass to `resolve()` reaches ADK as the tool's response, and the adapter also
+adds it to the conversation so the model reads the answer.

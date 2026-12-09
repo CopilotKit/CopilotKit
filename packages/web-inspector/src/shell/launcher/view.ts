@@ -3,6 +3,7 @@ import type { TemplateResult } from "lit";
 import { styleMap } from "lit/directives/style-map.js";
 
 import inspectorLogoKiteUrl from "../../assets/inspector-logo-kite.svg";
+import { LEARNING_NOT_OFFERED_STATUS } from "../../domains/learning/inspector-learning.js";
 import { isLearningStatusPending } from "../../shared/learning/status.js";
 import type { LearningStatus } from "../../shared/learning/status.js";
 import type { InspectorColorScheme } from "../contracts.js";
@@ -211,6 +212,17 @@ function renderHudRow(
   }>,
 ): TemplateResult | typeof nothing {
   if (args.connected) return nothing;
+  if (args.id === "learning" && options.learningStatus === "not_offered") {
+    // A 404 does not change on retry, so this row has no Retry button.
+    return html`<li class="cpk-launcher-hud__row" data-cpk-hud-row="learning">
+      <span
+        class="cpk-launcher-hud__label"
+        role="status"
+        title=${LEARNING_NOT_OFFERED_STATUS}
+        >Learning not offered on current plans</span
+      >
+    </li>`;
+  }
   if (
     args.id === "learning" &&
     isLearningStatusPending(options.learningStatus)

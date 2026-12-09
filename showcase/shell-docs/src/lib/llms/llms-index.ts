@@ -95,7 +95,7 @@ const CURATED_LLM_PAGES: readonly CuratedPage[] = [
     url: "intelligence/overview",
     title: "CopilotKit Intelligence",
     description:
-      "Evaluate AG-UI Streams, User Memories, Automatic Learning, Product Analytics, and Channels for your existing agent and frontend.",
+      "Evaluate AG-UI Streams, User Memories, Product Analytics, and Channels for your existing agent and frontend.",
   },
   {
     url: "slack",
@@ -324,7 +324,7 @@ export function renderLlmsIndex(baseUrl: string): string {
     "",
     "> AG-UI streams, formerly known as Rich Threads, are Intelligence’s delivery layer. Keep framework threads and existing SDK identifiers such as useThreads and threadId.",
     "",
-    "> This curated index covers chat, generative UI, human-in-the-loop workflows, AG-UI Streams, User Memories, Automatic Learning, Product Analytics, and Channels for Slack and Microsoft Teams.",
+    "> This curated index covers chat, generative UI, human-in-the-loop workflows, AG-UI Streams, User Memories, Product Analytics, and Channels for Slack and Microsoft Teams.",
     "",
     `> For exhaustive retrieval—including reference, migration, contributor, and additional framework and channel guides—use [llms-full.txt](${baseUrl}/llms-full.txt).`,
     "",

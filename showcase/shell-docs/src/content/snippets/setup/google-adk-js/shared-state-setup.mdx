@@ -1,0 +1,90 @@
+<Steps>
+  <Step>
+    ### Write state from a tool
+
+    The agent's shared state is its ADK session state. A tool writes to it
+    with `context.state.set(...)`, and `@ag-ui/adk-js` streams each write to
+    the UI as a state update:
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts" group=shared-state-setup
+    import { Agent, FunctionTool } from "@google/adk";
+    import { z } from "zod";
+
+    const setNotes = new FunctionTool({
+      name: "set_notes",
+      description: "Replace the notes shown in the app with the full updated list.",
+      parameters: z.object({ notes: z.array(z.string()) }),
+      execute: ({ notes }, context) => {
+        context?.state.set("notes", notes);
+        return { status: "success" };
+      },
+    });
+    ```
+
+  </Step>
+  <Step>
+    ### Read the UI's state in the instruction
+
+    State the UI writes arrives in the same session state. An ADK
+    instruction can insert a state value with `{key}`; `{key?}` leaves it
+    empty when the key isn't set yet:
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts" group=shared-state-setup
+    const agent = new Agent({
+      name: "assistant",
+      model: "gemini-3.8-flash",
+      instruction: `You are a helpful assistant.
+    The user's preferences: {preferences?}
+    Follow them in every answer.
+    The current notes: {notes?}
+    When the user asks you to remember something, call set_notes with the full
+    updated list of notes.`,
+      tools: [setNotes],
+    });
+    ```
+
+    Register `agent` with `ADKJSAgent`, as in the
+    [quickstart](/google-adk-js/quickstart).
+
+  </Step>
+  <Step>
+    ### Read and write the state in your UI
+
+    ADK JS has no live demo on these pages yet, so the demo code below does
+    not show for it. This component shows the agent's notes and writes the
+    user's preferences:
+
+    ```tsx title="app/notes-panel.tsx"
+    "use client";
+
+    import { useAgent } from "@copilotkit/react-core";
+
+    export function NotesPanel() {
+      const { agent } = useAgent();
+      const notes = (agent.state?.notes as string[] | undefined) ?? [];
+
+      return (
+        <div>
+          <button
+            onClick={() =>
+              agent.setState({ ...agent.state, preferences: { tone: "playful" } })
+            }
+          >
+            Make it playful
+          </button>
+          <ul>
+            {notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+    ```
+
+    Spread `agent.state` when you write. The adapter treats the state the UI
+    sends as the full state, so a key you leave out is removed from the ADK
+    session.
+
+  </Step>
+</Steps>

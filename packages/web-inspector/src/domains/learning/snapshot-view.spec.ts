@@ -696,10 +696,19 @@ describe("Learning setup progress", () => {
     const view = await renderProgress(snapshot(), true);
     expect(view.shadowRoot!.textContent).toContain("1 of 3 steps");
     expect(view.shadowRoot!.textContent).toContain(
-      "Waiting for Automatic Learning setup",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(view.shadowRoot!.textContent).toContain("Copy the setup prompt");
-    expect(view.shadowRoot!.textContent).toContain("Set up Automatic Learning");
+    expect(view.shadowRoot!.textContent).toContain("Run the setup prompt");
+    expect(view.shadowRoot!.textContent).toContain(
+      "The setup prompt reports that Automatic Learning is not offered right now. Nothing in your project changes.",
+    );
+    // The prompt never sets Learning up, so the page must not promise to
+    // continue on its own.
+    expect(view.shadowRoot!.textContent).not.toContain("will continue");
+    expect(view.shadowRoot!.textContent).not.toContain(
+      "Waiting for Automatic Learning setup",
+    );
     expect(view.shadowRoot!.textContent).toContain(
       "Nice work. You’ve completed the first step.",
     );
@@ -725,6 +734,69 @@ describe("Learning setup progress", () => {
       view.shadowRoot!.querySelector<HTMLButtonElement>("button[disabled]")
         ?.textContent,
     ).toContain("Analyze Threads");
+    view.remove();
+  });
+
+  it("shows the plan status without Retry when the Runtime answers 404", async () => {
+    const view = document.createElement("cpk-learning-view") as CpkLearningView;
+    view.supported = true;
+    view.error =
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.";
+    view.notOffered = true;
+    document.body.append(view);
+    await view.updateComplete;
+    const text = view.shadowRoot!.textContent ?? "";
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
+    expect(text).toContain(
+      "Skills you already published keep reaching your agent.",
+    );
+    expect(text).not.toContain("Automatic Learning data is unavailable");
+    expect(
+      [...view.shadowRoot!.querySelectorAll("button")].map((button) =>
+        button.textContent?.trim(),
+      ),
+    ).not.toContain("Retry");
+    view.remove();
+  });
+
+  it("keeps Retry for a transient Learning failure", async () => {
+    const view = document.createElement("cpk-learning-view") as CpkLearningView;
+    view.supported = true;
+    view.error = "Learning status unavailable";
+    document.body.append(view);
+    await view.updateComplete;
+    expect(view.shadowRoot!.textContent).toContain(
+      "Automatic Learning data is unavailable",
+    );
+    const retry = vi.fn();
+    view.addEventListener("learning-retry", retry);
+    [...view.shadowRoot!.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "Retry")
+      ?.click();
+    expect(retry).toHaveBeenCalledOnce();
+    view.remove();
+  });
+
+  it("drops Retry from the refresh strip when Learning is not offered", async () => {
+    const view = await renderProgress(
+      snapshot({
+        configuration: {
+          state: "configured",
+          container: { id: "container-1", name: "Production" },
+        },
+      }),
+    );
+    view.error =
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.";
+    view.notOffered = true;
+    await view.updateComplete;
+    const strip = view.shadowRoot!.querySelector(".retry-strip");
+    expect(strip?.textContent).toContain(
+      "Skills you already published keep reaching your agent.",
+    );
+    expect(strip?.querySelector("button")).toBeNull();
     view.remove();
   });
 

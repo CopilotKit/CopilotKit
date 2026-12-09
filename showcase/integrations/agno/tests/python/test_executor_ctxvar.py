@@ -17,12 +17,8 @@ This test exercises that exact mechanism directly:
 """
 
 import asyncio
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
-from agents import _header_forwarding as hf  # noqa: E402
+from agents import _header_forwarding as hf
 
 
 async def _run_sync_tool_in_executor():

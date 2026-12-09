@@ -628,7 +628,7 @@
       "packages/runtime/src/runtime/core/hooks.ts": 9,
       "packages/runtime/src/runtime/core/learning.ts": 10,
       "packages/runtime/src/runtime/core/logger.ts": 3,
-      "packages/runtime/src/runtime/core/middleware-sse-parser.ts": 12,
+      "packages/runtime/src/runtime/core/middleware-sse-parser.ts": 17,
       "packages/runtime/src/runtime/core/middleware.ts": 3,
       "packages/runtime/src/runtime/core/package-info.ts": 1,
       "packages/runtime/src/runtime/core/runtime-error-reporter.ts": 4,

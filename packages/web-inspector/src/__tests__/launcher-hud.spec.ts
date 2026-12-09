@@ -498,7 +498,7 @@ test("disabled feature rows open their landing pages, where setup prompts can be
       ),
     );
     expect(learningPreview.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(root(inspector).querySelector(".inspector-window")).not.toBeNull();
@@ -635,7 +635,23 @@ test.each(["not_configured", "selection_required"] as const)(
   },
 );
 
-test.each([503, 404])(
+test("launcher shows the Learning plan status without Retry after HTTP 404", async () => {
+  const { inspector, openHud } = await setup({
+    intelligence: true,
+    learningSnapshot: configuredLearning,
+    learningStatus: 404,
+  });
+  await openHud();
+  await settle(inspector);
+  const row = requireElement(
+    root(inspector).querySelector('[data-cpk-hud-row="learning"]'),
+  );
+  expect(row.textContent).toContain("Learning not offered on current plans");
+  expect(row.textContent).not.toContain("Learning status unavailable");
+  expect(row.querySelector("button")).toBeNull();
+});
+
+test.each([503])(
   "launcher shows unavailable Learning after HTTP %s and retries",
   async (initialStatus) => {
     let status = initialStatus;
@@ -839,4 +855,25 @@ test("Home keeps unavailable Learning out of features available to add and retri
         ?.textContent,
     ).toContain("Learning configured");
   });
+});
+
+test("Home shows the Learning plan status without Retry after HTTP 404", async () => {
+  const { inspector, pressLauncher } = await setup({
+    intelligence: true,
+    learningSnapshot: configuredLearning,
+    learningStatus: 404,
+  });
+  await pressLauncher();
+  await vi.waitFor(() => {
+    expect(
+      root(inspector).querySelector('[data-inspector-service="memory"]')
+        ?.textContent,
+    ).toContain("Learning not offered");
+  });
+  const learning = requireElement(
+    root(inspector).querySelector('[data-inspector-service="memory"]'),
+  );
+  expect(
+    learning.querySelector('button[aria-label="Retry Learning status"]'),
+  ).toBeNull();
 });

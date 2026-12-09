@@ -26,6 +26,7 @@ from copilotkit_intelligence import (
 )
 from copilotkit_intelligence.inspector import parse_inspector_metadata
 
+from ._version import VERSION
 from .a2ui import A2UIMiddleware
 from .a2ui_upgrade import prepare_v09_agent_input, upgrade_v09_activities
 from .agents import Agent
@@ -389,7 +390,7 @@ class IntelligenceRuntime:
             license_status = "unknown" if entitlement["error"]["retryable"] else "none"
         return JSONResponse(
             {
-                "version": "0.1.0",
+                "version": VERSION,
                 "mode": "intelligence",
                 "agents": {
                     name: {

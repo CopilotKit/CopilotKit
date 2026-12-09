@@ -49,6 +49,24 @@ const folded = (id: string) =>
   document.querySelector(`[data-message-id="${id}"]`)!.closest("[inert]") !==
   null;
 
+/** How the `"turn"` display treats a message's text: reply or narration. */
+const workText = (id: string) =>
+  document.querySelector(`[data-message-id="${id}"] [data-work-text]`)!;
+
+const lookup: AssistantMessage = {
+  ...callMessage("a"),
+  content: "Let me look that up.",
+};
+
+/** The reply answers, looks once more, then ends on a card of its own. */
+const answerThenCard: Message[] = [
+  lookup,
+  result("a"),
+  { ...callMessage("b"), content: "Mount Kilimanjaro is 5,895 m." },
+  result("b"),
+  callMessage("w", "weather"),
+];
+
 const weather = defineToolCallRenderer({
   name: "weather",
   args: z.object({}),
@@ -404,6 +422,30 @@ describe("CopilotChatMessageView toolCallDisplay", () => {
         .querySelector(`[data-message-id="${answer.id}"] [data-work-text]`)!
         .getAttribute("data-work-text"),
     ).toBe("reply");
+  });
+
+  it("keeps the answer before a rendered card visible in turn", () => {
+    renderView([question, ...answerThenCard], { toolCallDisplay: "turn" });
+    expect(workText("m-b").getAttribute("data-work-text")).toBe("reply");
+    expect(workText("m-b").closest("[inert]")).toBeNull();
+    expect(workText("m-a").getAttribute("data-work-text")).toBe("narration");
+    expect(workText("m-a").closest("[inert]")).not.toBeNull();
+    expect(screen.getByTestId("weather-card").closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("copilot-work-summary").textContent).toContain(
+      "Used 2 tools",
+    );
+  });
+
+  it("shows no work summary for a reply whose only call is a rendered card", () => {
+    renderView([question, callMessage("w", "weather"), result("w")], {
+      toolCallDisplay: "turn",
+    });
+    expect(screen.getByTestId("weather-card").closest("[inert]")).toBeNull();
+    // Nothing folded, so the summary stays collapsed instead of offering a
+    // "Used 1 tool" toggle that opens nothing.
+    expect(
+      screen.getByTestId("copilot-work-summary").closest("[inert]"),
+    ).not.toBeNull();
   });
 });
 

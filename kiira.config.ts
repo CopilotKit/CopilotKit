@@ -96,6 +96,11 @@ export default defineConfig({
     "mcp-use": "^2.12.0",
     "@anthropic-ai/sdk": "^1.0.0",
     "@openbox-ai/openbox-sdk": "^0.1.1",
+    // The Google ADK (TypeScript) and Cloudflare Agents integration guides.
+    "@google/adk": "^2.5.0",
+    "@ag-ui/adk-js": "^0.0.1",
+    agents: "^0.35.0",
+    "@ag-ui/cloudflare-agents": "^0.2.0",
   },
   plugins: [
     {

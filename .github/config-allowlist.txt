@@ -10,6 +10,7 @@ examples/starters/antigravity/next.config.ts
 examples/starters/claude-sdk-python/next.config.ts
 examples/starters/claude-sdk-typescript/next.config.ts
 examples/starters/claude-managed-agents/next.config.mjs
+examples/starters/cloudflare-agents/next.config.ts
 examples/starters/crewai-crews/next.config.ts
 examples/starters/crewai-flows/next.config.ts
 examples/starters/langgraph-fastapi/next.config.ts
