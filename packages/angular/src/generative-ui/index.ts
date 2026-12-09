@@ -56,6 +56,7 @@ export { GenerativeUIStyles } from "./lib/styles";
 export {
   GenerativeUIError,
   exportA2UICatalog,
+  importA2UICatalog,
 } from "@copilotkit/shared/generative-ui";
 export type {
   ExportA2UICatalogOptions,
@@ -67,6 +68,7 @@ export type {
   GenerativeUIThemeValues,
   GenerativeUIThemeVariable,
   GenerativeUIThemeVariables,
+  ImportedA2UICatalog,
 } from "@copilotkit/shared/generative-ui";
 export type {
   GenerativeUIAccessibility,

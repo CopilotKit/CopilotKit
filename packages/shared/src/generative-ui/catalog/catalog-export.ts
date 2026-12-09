@@ -7,26 +7,27 @@ import {
 } from "../base";
 import type {
   A2UIAllowedCallers,
+  A2UIBasicFunctionInfo,
   A2UIFunctionPermissions,
   GenerativeUIComponentManifest,
+  GenerativeUIFunctionManifest,
   GenerativeUIJSONSchema,
   GenerativeUIManifest,
 } from "../base";
 import type { GenerativeUI } from "./catalog";
 import { toJsonSchema } from "./json-schema";
 import { hasOwnKey, isRecord } from "../is-record";
-
-const COMMON = "common_types.json#/$defs/";
-const DATA_BINDING_REF = `${COMMON}DataBinding`;
-const FUNCTION_CALL_REF = `${COMMON}FunctionCall`;
-const ACTION_REF = `${COMMON}Action`;
-const DYNAMIC_REFS: Record<string, string> = {
-  string: `${COMMON}DynamicString`,
-  number: `${COMMON}DynamicNumber`,
-  boolean: `${COMMON}DynamicBoolean`,
-  "string[]": `${COMMON}DynamicStringList`,
-  unknown: `${COMMON}DynamicValue`,
-};
+import {
+  ACTION_REF,
+  DATA_BINDING_REF,
+  DYNAMIC_REFS,
+  FUNCTION_CALL_REF,
+  isSameJson,
+  mapSchema,
+  CHECKABLE_REF,
+  NO_EVENT_PARAMS,
+  pointerSegment,
+} from "./a2ui-common";
 
 /** What `exportA2UICatalog` adds at the top of the catalog. */
 export interface ExportA2UICatalogOptions {
@@ -53,6 +54,11 @@ export interface ExportA2UICatalogOptions {
  * - Every function states `returnType` and `allowedCallers`: the built-ins
  *   are `rendererOnly`, and so is a declared function without
  *   `allowedCallers`, as in A2UI 1.0.
+ * - A component with `parameterOrder` also writes its prop order to
+ *   `metadata.extensions.standard_ui.order`, for tools that do not keep
+ *   the JSON property order. An event with params writes their schema to
+ *   `metadata.extensions.standard_ui.events.<event>.params`, because an
+ *   `Action` ref does not carry it.
  *
  * @param ui - The generative UI to describe.
  * @param options - The title, description and instructions of the catalog.
@@ -67,22 +73,18 @@ export function exportA2UICatalog(
   ui: GenerativeUI,
   options: ExportA2UICatalogOptions = {},
 ) {
-  const declared = [...ui.functions].map(
-    ([name, fn]) =>
-      [
-        name,
-        fn,
-        fn.returnType ?? "any",
-        dynamicArgs(toJsonSchema(fn.parameters)),
-      ] as const,
-  );
-  return buildA2UICatalog(ui.id, ui.manifestComponents, declared, options);
+  return writeA2UICatalog(manifestDataOf(ui), options);
 }
 
 /**
  * The A2UI 1.0 catalog definition of a manifest: the catalog that a client
  * sends to the runtime. It is the catalog of {@link exportA2UICatalog} for
  * the same components and functions, made from their JSON Schema.
+ *
+ * A built-in function whose `parameters` is its short signature
+ * (`{ type: "object", description: "<signature>" }`), as the client sends
+ * it, gets typed args. Every other function is an app function, also when
+ * it has the name of a built-in.
  *
  * @param manifest - The catalog id, the components and the functions of
  *   the manifest.
@@ -101,68 +103,43 @@ export function exportA2UICatalogFromManifest(
   >,
   options: ExportA2UICatalogOptions = {},
 ) {
-  const declared = Object.entries(manifest.functions).map(
-    ([name, fn]) =>
-      [name, fn, fn.returnType ?? "any", dynamicArgs(fn.parameters)] as const,
-  );
-  return buildA2UICatalog(
-    manifest.catalogId,
-    manifest.components,
-    declared,
-    options,
-  );
+  return writeA2UICatalog(manifest, options);
 }
 
-/** The catalog of {@link exportA2UICatalog}, from its parts. */
-function buildA2UICatalog(
-  catalogId: string,
-  componentManifests: Readonly<Record<string, GenerativeUIComponentManifest>>,
-  declared: ReadonlyArray<
-    readonly [
-      name: string,
-      permissions: A2UIFunctionPermissions & { description?: string },
-      returnType: string,
-      args: GenerativeUIJSONSchema,
-    ]
-  >,
+/** The catalog of {@link exportA2UICatalog}, from the catalog part of a manifest. */
+function writeA2UICatalog(
+  data: Pick<GenerativeUIManifest, "catalogId" | "components" | "functions">,
   options: ExportA2UICatalogOptions,
 ) {
   const components = Object.fromEntries(
-    Object.entries(componentManifests).map(([name, manifest]) => [
+    Object.entries(data.components).map(([name, manifest]) => [
       name,
-      toDraft2020(
-        rebaseRefs(
-          componentDefinition(name, manifest),
-          `#/components/${pointerSegment(name)}`,
-        ),
-      ),
+      componentEntry(name, manifest),
     ]),
   );
-  const names = new Set(declared.map(([name]) => name));
   const functions: Record<string, GenerativeUIJSONSchema> = {};
-  for (const [name, info] of Object.entries(GENERATIVE_UI_FUNCTIONS)) {
-    // A declared function of the same name is the app's.
-    if (names.has(name)) continue;
-    functions[name] = functionEntry(name, info, {
-      description: info.description,
-      returnType: info.returnType,
-      args: argsSchemaFromSignature(info.parameters),
-    });
-  }
-  for (const [name, fn, returnType, args] of declared) {
+  const functionManifests = Object.entries(data.functions);
+  for (const [name, fn] of functionManifests) {
+    const signature = builtInSignature(name, fn);
     functions[name] = functionEntry(name, fn, {
       description: fn.description,
-      returnType,
-      args: toDraft2020(
-        rebaseRefs(args, `#/functions/${pointerSegment(name)}/properties/args`),
-      ),
+      returnType: fn.returnType ?? "any",
+      args:
+        signature === null
+          ? toDraft2020(
+              rebaseRefs(
+                dynamicArgs(fn.parameters),
+                `#/functions/${pointerSegment(name)}/properties/args`,
+              ),
+            )
+          : argsSchemaFromSignature(signature),
     });
   }
   const { title, description, instructions } = options;
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     protocolVersion: "1.0",
-    catalogId,
+    catalogId: data.catalogId,
     ...(title === undefined ? {} : { title }),
     ...(description === undefined ? {} : { description }),
     ...(instructions === undefined ? {} : { instructions }),
@@ -179,6 +156,116 @@ function buildA2UICatalog(
 }
 
 /**
+ * The catalog part of the manifest of a generative UI, as a client sends
+ * it: the components the model sees, the built-in functions (minus the
+ * names that the app declares), then the declared functions. A declared
+ * function with the name of a built-in replaces the built-in.
+ */
+function manifestDataOf(ui: GenerativeUI) {
+  const functions: Record<string, GenerativeUIFunctionManifest> = {};
+  const builtIns = Object.entries(GENERATIVE_UI_FUNCTIONS);
+  for (const [name, info] of builtIns) {
+    if (ui.functions.has(name)) continue;
+    functions[name] = builtInManifest(info);
+  }
+  for (const [name, fn] of ui.functions) {
+    functions[name] = {
+      description: fn.description,
+      parameters: toJsonSchema(fn.parameters),
+      returnType: fn.returnType,
+      allowedCallers: fn.allowedCallers,
+      requiresUserActivation: fn.requiresUserActivation,
+    };
+  }
+  return {
+    catalogId: ui.id,
+    components: ui.manifestComponents,
+    functions,
+  };
+}
+
+/**
+ * A built-in function as a manifest entry: its args are the short
+ * signature in `parameters.description`, not a full JSON Schema. The
+ * client writes the same entry.
+ */
+function builtInManifest(info: A2UIBasicFunctionInfo) {
+  return {
+    description: info.description,
+    parameters: { type: "object", description: info.parameters },
+    returnType: info.returnType,
+    allowedCallers: info.allowedCallers,
+    ...(info.requiresUserActivation ? { requiresUserActivation: true } : {}),
+  };
+}
+
+/**
+ * The short signature of a built-in function, when the manifest entry
+ * states its args as that signature and nothing else. Else `null`: the
+ * entry is an app function with a JSON Schema for its args.
+ */
+function builtInSignature(name: string, fn: GenerativeUIFunctionManifest) {
+  if (!hasOwnKey(GENERATIVE_UI_FUNCTIONS, name)) return null;
+  const signature = GENERATIVE_UI_FUNCTIONS[name]!.parameters;
+  const { type, description, ...rest } = fn.parameters;
+  const isSignatureOnly =
+    type === "object" &&
+    description === signature &&
+    Object.keys(rest).length === 0;
+  return isSignatureOnly ? signature : null;
+}
+
+/**
+ * One `components` entry. The `standard_ui` extension of the entry states
+ * what an A2UI `Action` ref cannot, and what a JSON tool can lose:
+ *
+ * - `order`: the prop order (without `component`), when the component has
+ *   `parameterOrder`.
+ * - `events`: the params schema of each event that has params.
+ */
+function componentEntry(name: string, manifest: GenerativeUIComponentManifest) {
+  const definition = toDraft2020(
+    rebaseRefs(
+      componentDefinition(name, manifest),
+      `#/components/${pointerSegment(name)}`,
+    ),
+  );
+  // A2UI 1.0 makes a component with `value` and `checks` a Checkable input.
+  // A renderer reads the `allOf` to bind its `value` both ways.
+  const entry = isCheckable(manifest)
+    ? { ...definition, allOf: [{ $ref: CHECKABLE_REF }] }
+    : definition;
+  const extension: Record<string, unknown> = {};
+  if (manifest.parameterOrder !== undefined) {
+    const properties = isRecord(entry.properties) ? entry.properties : {};
+    extension.order = Object.keys(properties).filter(
+      (key) => key !== "component",
+    );
+  }
+  const events = Object.fromEntries(
+    Object.entries(manifest.events ?? {})
+      .filter(([, event]) => !isSameJson(event.parameters, NO_EVENT_PARAMS))
+      .map(([key, event]) => [key, { params: toDraft2020(event.parameters) }]),
+  );
+  if (Object.keys(events).length > 0) extension.events = events;
+  if (Object.keys(extension).length === 0) return entry;
+  return {
+    ...entry,
+    metadata: { extensions: { standard_ui: extension } },
+  };
+}
+
+/** True when the props of a component have both `value` and `checks`. */
+function isCheckable(manifest: GenerativeUIComponentManifest): boolean {
+  const { properties } = manifest.props;
+  return (
+    isRecord(properties) &&
+    hasOwnKey(properties, "value") &&
+    hasOwnKey(properties, "checks")
+  );
+}
+
+/**
  * `oneOf` over the entries of a section. JSON Schema wants at least one
  * variant, so an empty section (a UI with no components) matches nothing.
  */
@@ -190,14 +277,6 @@ function oneOfRefs(section: string, names: string[]) {
     })),
   };
 }
-
-/** A name as a JSON Pointer segment in a URI fragment: `acme/Card` is `acme~1Card`. */
-function pointerSegment(name: string) {
-  return encodeURIComponent(name.replace(/~/g, "~0").replace(/\//g, "~1"));
-}
-
-/** Keywords whose value is data, not a schema. */
-const LITERAL_KEYWORDS = new Set(["default", "const", "enum", "examples"]);
 
 /**
  * A schema in the draft 2020-12 dialect that the catalog declares. The
@@ -289,49 +368,6 @@ function rebaseRefs(
     }
     return node;
   });
-}
-
-/** Keywords whose value is a map from a name to a schema. */
-const SCHEMA_MAP_KEYWORDS = new Set([
-  "properties",
-  "patternProperties",
-  "$defs",
-  "definitions",
-  "dependentSchemas",
-]);
-
-/**
- * Walks a JSON Schema and rebuilds each schema node with `transform`, the
- * children first. The names in `properties` and the definition maps are
- * names, not keywords: a prop called `default` is a schema, while the
- * `default` of a schema is data and stays as it is.
- */
-function mapSchema(
-  schema: GenerativeUIJSONSchema,
-  transform: (node: Record<string, unknown>) => Record<string, unknown>,
-): GenerativeUIJSONSchema {
-  const visitValue = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(visitValue);
-    return isRecord(value) ? visitNode(value) : value;
-  };
-  const visitNode = (
-    node: Record<string, unknown>,
-  ): Record<string, unknown> => {
-    const result: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(node)) {
-      if (LITERAL_KEYWORDS.has(key)) result[key] = value;
-      else if (SCHEMA_MAP_KEYWORDS.has(key) && isRecord(value)) {
-        result[key] = Object.fromEntries(
-          Object.entries(value).map(([name, entry]) => [
-            name,
-            isRecord(entry) ? visitNode(entry) : entry,
-          ]),
-        );
-      } else result[key] = visitValue(value);
-    }
-    return transform(result);
-  };
-  return visitNode(schema) as GenerativeUIJSONSchema;
 }
 
 const isString = (value: unknown): value is string => typeof value === "string";

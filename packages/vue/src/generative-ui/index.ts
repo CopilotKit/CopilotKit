@@ -20,8 +20,14 @@ export type {
   GenerativeUIStateOf,
 } from "./catalog";
 export { child, childList } from "./refs";
-export { exportA2UICatalog } from "@copilotkit/shared/generative-ui";
-export type { ExportA2UICatalogOptions } from "@copilotkit/shared/generative-ui";
+export {
+  exportA2UICatalog,
+  importA2UICatalog,
+} from "@copilotkit/shared/generative-ui";
+export type {
+  ExportA2UICatalogOptions,
+  ImportedA2UICatalog,
+} from "@copilotkit/shared/generative-ui";
 export { useGenerativeUIAccessibility } from "./accessibility";
 export type {
   GenerativeUIAccessibility,

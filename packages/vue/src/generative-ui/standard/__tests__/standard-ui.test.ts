@@ -132,9 +132,14 @@ describe("catalog parameter order", () => {
         id: standardUI.id,
         components: { [name]: withoutOrder },
       });
-      expect(exported.components[name], name).toEqual(
-        exportA2UICatalog(original).components[name],
-      );
+      const { metadata, ...entry } = exported.components[name]!;
+      expect(metadata, name).toMatchObject({
+        extensions: { standard_ui: { order: manifest.parameterOrder } },
+      });
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the rest is the entry without its metadata.
+      const { metadata: _metadata, ...originalEntry } =
+        exportA2UICatalog(original).components[name]!;
+      expect(entry, name).toEqual(originalEntry);
     }
   });
 });

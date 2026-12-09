@@ -74,6 +74,7 @@ describe("generative UI entry exports", () => {
       "childList",
       "createGenerativeUI",
       "exportA2UICatalog",
+      "importA2UICatalog",
       "standardUI",
       "useGenerativeUIAccessibility",
       "useGenerativeUIFunction",
