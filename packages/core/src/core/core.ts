@@ -1070,6 +1070,31 @@ export class CopilotKitCore {
     return this.agentRegistry.runtimeConnectionStatus;
   }
 
+  /**
+   * Whether the runtime is ready to use. It does not name an agent.
+   *
+   * `true` once the runtime answered `/info`, and always `true` when no
+   * runtime URL is set, because then there is no runtime to wait for. `false`
+   * before the first connection, while connecting, and after an error.
+   *
+   * An agent can still be missing from a ready runtime: check
+   * {@link getAgent} for that.
+   *
+   * @example
+   * ```ts
+   * if (copilotkit.isRuntimeReady && copilotkit.getAgent("default")) {
+   *   // Safe to bind to the agent.
+   * }
+   * ```
+   */
+  get isRuntimeReady(): boolean {
+    return (
+      this.runtimeUrl === undefined ||
+      this.runtimeConnectionStatus ===
+        CopilotKitCoreRuntimeConnectionStatus.Connected
+    );
+  }
+
   /** @internal The verbatim single-endpoint URL, including any trailing slash. */
   get ɵruntimeEndpointUrl(): string | undefined {
     return this.agentRegistry.runtimeEndpointUrl;

@@ -49,6 +49,7 @@ export {
   useLicenseContext,
   CopilotKitContext,
   type CopilotKitContextValue,
+  type UseCopilotKitResult,
 } from "@copilotkit/react-core/context";
 
 // Re-export hooks that work without web deps
