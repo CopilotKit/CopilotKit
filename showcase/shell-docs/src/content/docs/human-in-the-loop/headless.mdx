@@ -204,6 +204,12 @@ Instead of publishing the element into `<CopilotChat>`, the hook returns the
 interrupt element directly so you can place it anywhere in your tree. This
 panel starts the run itself and shows the slot buttons while the agent waits:
 
+<WhenFrameworkHas flag="interrupt_resume" equals="approval-value">
+
+Here the interrupt is a tool approval, so a picked slot resumes as an
+approval that carries the slot, `{ approved: true, value: slot }`. A bare
+slot would be refused with `INVALID_RESUME`.
+
 ```tsx
 const SLOTS = [
   { iso: "2026-11-03T15:00:00Z", label: "Tue 3 PM" },
@@ -220,6 +226,55 @@ function HeadlessInterruptPanel() {
   };
 
   const interruptElement = useInterrupt({
+    agentId: "interrupt-headless",
+    renderInChat: false,
+    render: ({ interrupt, resolve, cancel }) => (
+      <div>
+        <p>Pick a slot for {interrupt?.message ?? "a call"}:</p>
+        {SLOTS.map((s) => (
+          <button
+            key={s.iso}
+            onClick={() =>
+              resolve({ approved: true, value: { chosen_time: s.iso, chosen_label: s.label } })
+            }
+          >
+            {s.label}
+          </button>
+        ))}
+        <button onClick={() => cancel()}>Cancel</button>
+      </div>
+    ),
+  });
+
+  if (interruptElement) {
+    return interruptElement;
+  }
+
+  return <button onClick={() => kickOff("Book a call with sales.")}>Book call</button>;
+}
+```
+
+</WhenFrameworkHas>
+
+<WhenFrameworkHas flag="interrupt_resume" absent>
+
+```tsx
+const SLOTS = [
+  { iso: "2026-11-03T15:00:00Z", label: "Tue 3 PM" },
+  { iso: "2026-11-04T10:00:00Z", label: "Wed 10 AM" },
+];
+
+function HeadlessInterruptPanel() {
+  const { copilotkit } = useCopilotKit();
+  const { agent } = useAgent({ agentId: "interrupt-headless" });
+
+  const kickOff = (prompt: string) => {
+    agent.addMessage({ id: crypto.randomUUID(), role: "user", content: prompt });
+    void copilotkit.runAgent({ agent });
+  };
+
+  const interruptElement = useInterrupt({
+    agentId: "interrupt-headless",
     renderInChat: false,
     render: ({ interrupt, resolve, cancel }) => (
       <div>
@@ -241,6 +296,8 @@ function HeadlessInterruptPanel() {
   return <button onClick={() => kickOff("Book a call with sales.")}>Book call</button>;
 }
 ```
+
+</WhenFrameworkHas>
 
 `interrupt` carries the primary AG-UI `Interrupt` object
 (`{ id, reason, message?, responseSchema?, expiresAt?, ... }`).
@@ -286,6 +343,8 @@ A few things the hand-rolled variant is careful about:
 - `onRunFailed` drops the staged event so a transport hiccup doesn't
   leave the UI stuck showing a picker for a run that never paused.
 
+<WhenFrameworkHas flag="interrupt_resume" absent>
+
 The same panel, built on the `useHeadlessInterrupt` hook from the snippet:
 
 ```tsx
@@ -317,5 +376,7 @@ function HeadlessInterruptPanelRaw() {
   return <button onClick={() => kickOff("Book a call with sales.")}>Book call</button>;
 }
 ```
+
+</WhenFrameworkHas>
 
 </WhenFrameworkHas>
