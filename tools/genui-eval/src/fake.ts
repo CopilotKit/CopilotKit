@@ -109,7 +109,7 @@ function toolParts(args: string, prompt: string): LanguageModelV3StreamPart[] {
 
 /**
  * A scripted reply for the prompt. A tool fixture is a JSON line
- * `{"target":...,"operations":[...]}` and becomes a render_ui call; any
+ * `{"messages":[...]}` (the render_ui arguments) and becomes a render_ui call; any
  * other fixture is the text of the reply. With no fixture, the reply is
  * `FAKE_PROSE_REPLY`.
  */
@@ -117,7 +117,7 @@ export function scriptedParts(script: string, prompt: string, dir?: string) {
   const fixture = readFixture(script, prompt, dir);
   if (fixture !== undefined && prompt.includes("[transport:tool]")) {
     const trimmed = fixture.trim();
-    if (trimmed.startsWith("{") && trimmed.includes('"operations"')) {
+    if (trimmed.startsWith("{") && trimmed.includes('"messages"')) {
       return toolParts(trimmed, prompt);
     }
   }
