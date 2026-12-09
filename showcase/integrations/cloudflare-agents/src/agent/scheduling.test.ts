@@ -42,4 +42,19 @@ describe("meetingChoice", () => {
       expect(meetingChoice.safeParse(answer).success).toBe(false);
     }
   });
+
+  it("accepts an ISO date-time from toISOString or with an offset", () => {
+    for (const chosen_time of [
+      new Date("2026-11-12T10:00:00Z").toISOString(),
+      "2026-11-12T10:00:00+01:00",
+    ]) {
+      expect(meetingChoice.safeParse({ chosen_time }).success).toBe(true);
+    }
+  });
+
+  it("refuses a picked time that is not an ISO date-time", () => {
+    for (const chosen_time of ["", "tomorrow", "10:00", "2026-11-12"]) {
+      expect(meetingChoice.safeParse({ chosen_time }).success).toBe(false);
+    }
+  });
 });
