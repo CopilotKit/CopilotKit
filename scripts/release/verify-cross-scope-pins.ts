@@ -27,12 +27,16 @@ import type { ReleaseScope } from "./lib/config.js";
 import {
   checkSupersededPublishedPins,
   findExactCrossScopePins,
+  registryDependents,
 } from "./lib/cross-scope-pins.js";
 import type {
   PublishedManifest,
   ScopedManifest,
 } from "./lib/cross-scope-pins.js";
-import { getCurrentVersion } from "./lib/versions.js";
+import {
+  getCommunityPackagesForScopes,
+  getCurrentVersion,
+} from "./lib/versions.js";
 
 /** Reads the manifest of every package under `packages/`. */
 function readWorkspaceManifests(): readonly ScopedManifest[] {
@@ -232,16 +236,17 @@ function main(): void {
   // be left behind.
   const releasing = new Set(scopes);
 
-  // Read the registry for every package of every scope left out, rather than
-  // for the dependents the workspace graph still names. A cross-scope
-  // dependency deleted from the tree before its own scope republished is gone
-  // from that graph while the published manifest still carries it, and that
-  // published range is what an installing consumer resolves.
-  const candidates: string[] = [];
-  for (const [scope, scopeConfig] of Object.entries(config.scopes)) {
-    if (releasing.has(scope as ReleaseScope)) continue;
-    candidates.push(...scopeConfig.packages);
-  }
+  const candidates = registryDependents({
+    community: new Set(
+      getCommunityPackagesForScopes(
+        (Object.keys(config.scopes) as ReleaseScope[]).filter(
+          (scope) => !releasing.has(scope),
+        ),
+      ).map((pkg) => pkg.name),
+    ),
+    config,
+    releasing,
+  });
 
   const publishedDependencies: Record<string, PublishedManifest> = {};
   for (const name of candidates) {

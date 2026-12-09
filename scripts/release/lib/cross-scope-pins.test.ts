@@ -4,6 +4,7 @@ import {
   crossScopeEdges,
   findExactCrossScopePins,
   findSupersededPublishedPins,
+  registryDependents,
 } from "./cross-scope-pins.js";
 import type { PublishedManifest, ScopedManifest } from "./cross-scope-pins.js";
 import type { ReleaseConfig } from "./config.js";
@@ -771,5 +772,37 @@ describe("a dependency scope released ahead of its dependents", () => {
   it("still refuses when the registry versions are unknown", () => {
     const { publishedVersions: _omitted, ...withoutVersions } = CHANNELS_FIRST;
     expect(findSupersededPublishedPins(withoutVersions)).toHaveLength(1);
+  });
+});
+
+describe("registryDependents", () => {
+  it("reads every package of every scope left out of the release", () => {
+    expect(
+      registryDependents({
+        community: new Set(),
+        config: CONFIG,
+        releasing: new Set(["monorepo"]),
+      }),
+    ).toEqual([
+      "@copilotkit/angular",
+      "@copilotkit/channels-core",
+      "@copilotkit/channels",
+    ]);
+  });
+
+  /**
+   * `@copilotkit/svelte` lives under `community/` and pins the monorepo
+   * exactly, by design (pnpm-workspace.yaml). No monorepo version but the
+   * pinned one can satisfy that pin, so checking it blocked every monorepo
+   * release once svelte 0.1.1 was on npm (1.92.0).
+   */
+  it("leaves out community packages, which pin published versions exactly", () => {
+    expect(
+      registryDependents({
+        community: new Set(["@copilotkit/angular"]),
+        config: CONFIG,
+        releasing: new Set(["monorepo"]),
+      }),
+    ).toEqual(["@copilotkit/channels-core", "@copilotkit/channels"]);
   });
 });
