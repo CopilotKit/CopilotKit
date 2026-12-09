@@ -4,16 +4,15 @@ import { firstValueFrom, from, toArray } from "rxjs";
 import type { Observable } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
-import { GenerativeUIMiddleware } from "../generative-ui";
 import { OpenGenerativeUIMiddleware } from "../event-transforms/open-generative-ui-middleware";
 
 /**
- * The runtime puts both generative UI middlewares on every agent it runs, so
- * every event of every turn passes through them. A long turn streams
+ * The runtime puts OpenGenerativeUIMiddleware on every agent it runs, so
+ * every event of every turn passes through it. A long turn streams
  * thousands of events over a conversation that grows with every tool result.
  * AG-UI's `runNextWithState` copies that whole conversation for each event,
  * so a middleware that takes it copies the turn's history hundreds of times a
- * step: about 2 GB for the turn below. These tests hold the copying to a
+ * step: about 2 GB for the turn below. This test holds the copying to a
  * small multiple of what the turn read.
  */
 
@@ -171,21 +170,7 @@ async function runLongTurn(middleware: Middleware) {
   return { output, events, charsRead, agentInput: agent.lastInput! };
 }
 
-describe("the generative UI middlewares on a long turn", () => {
-  it("GenerativeUIMiddleware copies a small multiple of what the turn read", async () => {
-    const { output, events, charsRead, agentInput } = await runLongTurn(
-      new GenerativeUIMiddleware(),
-    );
-    // The middleware handled the run: it gave the agent the render_ui tool.
-    expect(agentInput.tools.map((t) => t.name)).toEqual(["render_ui"]);
-    // Every event passes through, in order: no render_ui call to answer.
-    expect(output).toEqual(events);
-    expect(
-      copiedChars,
-      `${copies} copies of ${copiedChars} characters for ${charsRead} read`,
-    ).toBeLessThan(8 * charsRead);
-  }, 60_000);
-
+describe("the open generative UI middleware on a long turn", () => {
   it("OpenGenerativeUIMiddleware copies a small multiple of what the turn read", async () => {
     const { output, events, charsRead } = await runLongTurn(
       new OpenGenerativeUIMiddleware(),
