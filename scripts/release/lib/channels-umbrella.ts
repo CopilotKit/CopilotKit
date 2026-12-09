@@ -55,6 +55,13 @@ export const RELEASE_AGE_EXCLUDE = [
   "@ag-ui/a2ui-toolkit",
   "@ag-ui/mcp-middleware",
   "@ag-ui/mcp-apps-middleware",
+  "@standard_ui/core",
+  "@standard_ui/client",
+  "@standard_ui/ag-ui",
+  "@standard_ui/a2ui",
+  "@standard_ui/openui",
+  "@standard_ui/hashbrown",
+  "@standard_ui/json-render",
 ] as const;
 
 export function createConsumerWorkspaceYaml(): string {
