@@ -218,6 +218,27 @@ describe("shared D6 inventory", () => {
     integration("omnara", true, demos as string[]);
     expect(await errors()).toMatch(diagnostic as RegExp);
   });
+  it("skips informational command demos such as cli-start", async () => {
+    write(
+      "integrations/omnara/manifest.yaml",
+      yaml.stringify({
+        slug: "omnara",
+        test_coverage: "shared-d6",
+        demos: [
+          {
+            id: "cli-start",
+            command: "npx copilotkit@latest init --framework omnara",
+          },
+          ...demoIds.map((id) => ({ id })),
+        ],
+      }),
+    );
+    const result = await check();
+    expect(result.errors).toEqual([]);
+    expect(result.messages).toContain(
+      "ok: omnara has structural shared-d6 coverage for 3 demo(s)",
+    );
+  });
   it("requires actual mapped registrations", async () => {
     D5_REGISTRY.delete("frontend-tools");
     expect(await errors()).toMatch(/frontend-tools.*registered/);
