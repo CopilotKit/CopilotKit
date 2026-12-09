@@ -197,12 +197,12 @@ describe("catalog parameter order", () => {
         id: standardUI.id,
         components: { [name]: withoutOrder },
       });
-      const { metadata, ...entry } = exported.components[name];
+      const { metadata, ...entry } = exported.components[name]!;
       expect(metadata, name).toMatchObject({
         extensions: { standard_ui: { order: manifest.parameterOrder } },
       });
       const { metadata: _metadata, ...originalEntry } =
-        exportA2UICatalog(original).components[name];
+        exportA2UICatalog(original).components[name]!;
       expect(entry, name).toEqual(originalEntry);
     }
   });
