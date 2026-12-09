@@ -160,7 +160,10 @@ export interface EvidenceReport {
   environment: { renderer: "jsdom"; note: string };
   /** One per model and transport, in the order they first appear in the samples. */
   setups: SetupSummary[];
-  /** One per case, in the order of the run's cases (else of first appearance). */
+  /**
+   * One per training case, in the order of the run's cases (else of first
+   * appearance). Held-out samples count in `setups` only.
+   */
   cases: CaseEvidence[];
 }
 
@@ -169,9 +172,6 @@ const ENVIRONMENT_NOTE =
 
 /** Validity reasons that belong to the render measure (see `scoreCode`). */
 const RENDER_PREFIXES = ["render crash", "surface did not render"];
-
-/** Added to validity only; it is not part of valid output (see `scoreCode`). */
-const REPAIRED_FENCE_LINE = "repaired fence line";
 
 /** Why right component fails for a reply with no UI on a case that wants UI. */
 const NO_UI_EXPECTED_UI = "no UI where the case expects UI";
@@ -216,9 +216,7 @@ function measuresOf(s: SampleRecord) {
   const isRender = (reason: string) =>
     RENDER_PREFIXES.some((prefix) => reason.startsWith(prefix));
   const render = reasons.filter(isRender);
-  const validOutput = reasons.filter(
-    (reason) => !isRender(reason) && reason !== REPAIRED_FENCE_LINE,
-  );
+  const validOutput = reasons.filter((reason) => !isRender(reason));
   const derive = (own: string[]): TierRecord => ({
     pass: pass === null ? null : own.length === 0,
     reasons: own,
@@ -232,8 +230,9 @@ function measuresOf(s: SampleRecord) {
  * them by default:
  *
  * - render is ungraded;
- * - right component fails when the case expects UI, and is ungraded when
- *   it does not (or the case is unknown).
+ * - right component fails when the case expects UI. When it does not (or
+ *   the case is unknown) it keeps a fidelity failure, such as a surface
+ *   rejected for a target that is not mounted, and is otherwise ungraded.
  */
 function gradedMeasures(s: SampleRecord, known: EvalCase | undefined) {
   const { validOutput, render } = measuresOf(s);
@@ -245,7 +244,9 @@ function gradedMeasures(s: SampleRecord, known: EvalCase | undefined) {
     render: { pass: null, reasons: ["no UI to render"] },
     rightComponent: expectsUI
       ? { pass: false, reasons: [NO_UI_EXPECTED_UI, ...fidelity.reasons] }
-      : { pass: null, reasons: [] },
+      : fidelity.pass === false
+        ? fidelity
+        : { pass: null, reasons: [] },
   } satisfies Record<string, TierRecord>;
 }
 
@@ -403,7 +404,12 @@ export function buildEvidenceReport(
 ) {
   const { run, samples } = data;
   const known = new Map((options.cases ?? []).map((c) => [c.id, c]));
-  const byCase = groupBy(samples, (s) => s.case);
+  // Held-out samples count in the setup totals only: their details would
+  // show the exam to whoever tunes the prompt (see AGENTS.md).
+  const byCase = groupBy(
+    samples.filter((s) => s.split === "train"),
+    (s) => s.case,
+  );
   const caseOrder = [
     ...(options.cases ?? []).map((c) => c.id).filter((id) => byCase.has(id)),
     ...[...byCase.keys()].filter((id) => !known.has(id)),

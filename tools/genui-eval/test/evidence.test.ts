@@ -258,6 +258,7 @@ describe("buildEvidenceReport", () => {
     expect(evidence.reasons.render).toEqual(["render crash: boom"]);
     expect(evidence.reasons.validOutput).toEqual([
       'missing component: "x" is referenced but never sent',
+      "repaired fence line",
     ]);
     expect(evidence).toMatchObject({
       timing: null,
@@ -372,6 +373,19 @@ describe("buildEvidenceReport", () => {
     ]);
   });
 
+  it("keeps held-out samples out of the case details but in the setup totals", () => {
+    const built = report([
+      sample({ case: "seen" }),
+      sample({ case: "exam", split: "heldout", request: "held-out request" }),
+    ]);
+    expect(built.cases.map((c) => c.id)).toEqual(["seen"]);
+    expect(JSON.stringify(built.cases)).not.toContain("held-out request");
+    expect(built.setups[0]).toMatchObject({
+      samples: 2,
+      splits: { train: 1, heldout: 1 },
+    });
+  });
+
   describe("a reply with no UI", () => {
     const noUI = (caseId: string) =>
       sample({ case: caseId, surfaces: 0, components: [], renders: [] });
@@ -401,6 +415,24 @@ describe("buildEvidenceReport", () => {
         rightComponent: null,
       });
       expect(built.passed).toBe(true);
+    });
+
+    it("keeps a fidelity failure, such as a rejected surface, on a case that expects prose", () => {
+      const rejected = sample({
+        case: "wants-prose",
+        surfaces: 0,
+        renders: [],
+        tiers: {
+          ...sample().tiers,
+          fidelity: failed('surface "s" targets "side", which is not mounted'),
+        },
+      });
+      const [built] = report([rejected], cases).cases;
+      expect(built.samples[0].pass.rightComponent).toBe(false);
+      expect(built.samples[0].reasons.rightComponent).toEqual([
+        'surface "s" targets "side", which is not mounted',
+      ]);
+      expect(built.passed).toBe(false);
     });
 
     it("counts in the setup rates only where it was graded", () => {

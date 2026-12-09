@@ -342,6 +342,21 @@ describe("runEval evidence", () => {
     expect(readCases(stored.run.id, root)).toEqual([cafesMap, prose]);
   });
 
+  it("leaves held-out cases out of cases.jsonl", async () => {
+    const run = await runEval({
+      config,
+      plan: resolvePlan(config, "offline"),
+      split: "both",
+      budgetUsd: 1,
+      root,
+      cases: [
+        { case: cafesMap, split: "train" as const },
+        { case: prose, split: "heldout" as const },
+      ],
+    });
+    expect(readCases(run.id, root)).toEqual([cafesMap]);
+  });
+
   it("stores the measures, timing, agent cost, reply and rendered DOM of a sample", () => {
     const map = sampleOf("cafes-map");
     expect(map?.measures).toEqual({

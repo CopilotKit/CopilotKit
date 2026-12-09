@@ -12,8 +12,9 @@ export interface TierResult {
 
 export interface CodeScores {
   /**
-   * The reply parses, follows A2UI 1.0 and references only components it
-   * sent. Fails on a run error, a parse error or a missing component.
+   * The reply parses as written, follows A2UI 1.0 and references only
+   * components it sent. Fails on a run error, a parse error, a fence line
+   * the client had to repair, or a missing component.
    */
   validOutput: TierResult;
   /**
@@ -23,7 +24,7 @@ export interface CodeScores {
   render: TierResult;
   /**
    * It parses, follows A2UI 1.0 and renders: the reasons of `validOutput`
-   * and `render`, per surface, plus a repaired fence line.
+   * and `render`, per surface, then a repaired fence line.
    */
   validity: TierResult;
   /** Validity after the client or experimental repair has recovered the reply. */
@@ -147,13 +148,13 @@ export function scoreCode(
   if (checks.some((check) => check.proseOnly))
     judgement.push("surface with prose only");
 
+  // A line the client had to repair did not parse as the model wrote it.
+  const repaired =
+    (out.repairedLines?.length ?? 0) > 0 ? ["repaired fence line"] : [];
   return {
-    validOutput: tier(validOutput),
+    validOutput: tier([...validOutput, ...repaired]),
     render: tier(render),
-    validity: tier([
-      ...validity,
-      ...((out.repairedLines?.length ?? 0) > 0 ? ["repaired fence line"] : []),
-    ]),
+    validity: tier([...validity, ...repaired]),
     recoveredValidity: tier(validity),
     fidelity: tier(fidelity),
     judgement: tier(judgement),

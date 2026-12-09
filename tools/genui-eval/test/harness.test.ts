@@ -14,7 +14,8 @@ import {
 import { BuiltInAgent } from "@copilotkit/runtime/v2";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { from } from "rxjs";
+import { concat, from, map, of, timer } from "rxjs";
+import type { Observable } from "rxjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadCases } from "../src/cases";
 import type { EvalCase } from "../src/cases";
@@ -503,6 +504,36 @@ describe("collect", () => {
       from([structuredClone(snapshot), addRoot] as BaseEvent[]),
     );
     expect(withRoot.timing.firstRenderMs).not.toBeNull();
+  });
+
+  it("does not move the final render for a later surface that has no root", async () => {
+    const surface = (id: string, components: object[]) => ({
+      type: EventType.ACTIVITY_SNAPSHOT,
+      messageId: id,
+      activityType: GENERATIVE_UI_ACTIVITY_TYPE,
+      content: {
+        surfaceId: id,
+        target: "chat",
+        catalogId: "c",
+        status: "streaming",
+        rejected: [],
+        operations: [
+          { version: "1.0", createSurface: { surfaceId: id, components } },
+        ],
+      },
+    });
+    const rooted = surface("a", [
+      { id: "root", component: "Text", text: "Hi" },
+    ]);
+    const rootless = surface("b", []);
+    const collected = await collect(
+      concat(
+        of(rooted),
+        timer(30).pipe(map(() => rootless)),
+      ) as Observable<BaseEvent>,
+    );
+    expect(collected.timing.firstRenderMs).not.toBeNull();
+    expect(collected.timing.finalRenderMs).toBe(collected.timing.firstRenderMs);
   });
 
   it("checks the reply text once more at the end when its last delta has no new line", async () => {

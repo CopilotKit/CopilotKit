@@ -72,6 +72,10 @@ describe("scoreCode with real rendering", () => {
     const scores = scoreCode(c, out, checks);
     expect(scores.validity.pass).toBe(false);
     expect(scores.validity.reasons).toContain("repaired fence line");
+    expect(scores.validOutput).toEqual({
+      pass: false,
+      reasons: ["repaired fence line"],
+    });
     expect(scores.recoveredValidity).toEqual({ pass: true, reasons: [] });
   });
 

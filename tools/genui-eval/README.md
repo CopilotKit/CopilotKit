@@ -118,7 +118,7 @@ The page loads nothing from the network. It needs no server and no login. You ca
 
 The summary has one row for each setup. A setup is one model with one transport, for example `claude/markdown`. Each row shows five measures:
 
-1. Valid output: the reply parses, follows A2UI 1.0 and uses only the components that it sent.
+1. Valid output: the reply parses as the model wrote it, follows A2UI 1.0 and uses only the components that it sent. A line the client had to repair fails it.
 2. Render result: every surface rendered in jsdom from a root component, with no crash. A reply with no UI is not graded here.
 3. Right component: the reply used the expected components and props, had no rejected operation, and showed no figure that is not in the test data. A reply with no UI fails it when the case expects UI, and is not graded when the case expects prose.
 4. First and final render: the median, p95 and p99 time in ms after the request. First render is when the stream first held a surface with a root component. Final render is when a surface last changed.
@@ -136,7 +136,9 @@ Each case shows:
 - Expected: the test data, and what a good answer does (components, prop checks, figures from the data).
 - Actual: for each setup and sample, pass or fail for each measure with the reasons. Then the timing, the cost to your agent, the reply that the user reads, the A2UI surfaces, and the DOM that jsdom rendered.
 
-At its start, a run copies its cases to `cases.jsonl` in the folder of the run. A later change to a cases file does not change the report of that run.
+At its start, a run copies its training cases to `cases.jsonl` in the folder of the run. A later change to a cases file does not change the report of that run.
+
+The cases list shows training cases only. Held-out samples count in the summary, but their requests and replies stay out of the report, so they stay a fair test.
 
 ### What a pass does not prove
 

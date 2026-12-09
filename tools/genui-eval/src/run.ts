@@ -344,8 +344,14 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
     totals: { samples: 0, costUsd: 0 },
   };
   writeRun(run, root);
-  // A copy of the cases, so a later edit to a cases file does not change the run's report.
-  const planned = new Map(tasks.map((task) => [task.case.id, task.case]));
+  // A copy of the training cases, so a later edit to a cases file does not
+  // change the run's report. Held-out cases stay out: the report shows no
+  // held-out details (see AGENTS.md).
+  const planned = new Map(
+    tasks
+      .filter((task) => task.split === "train")
+      .map((task) => [task.case.id, task.case]),
+  );
   writeCases(run.id, [...planned.values()], root);
 
   const judgeModel = createLanguageModel({ model: plan.judge });

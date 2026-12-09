@@ -521,9 +521,9 @@ export function collect(
       firstRenderMs ??= at;
       finalRenderMs = at;
     };
-    /** An activity event changed a surface: a render once any surface has a root. */
+    /** An activity event changed a surface: a render when that surface has a root. */
     const surfaceChanged = (content: GenerativeUISurfaceContent) => {
-      if (firstRenderMs !== null || hasRoot(content)) markRender(since());
+      if (hasRoot(content)) markRender(since());
     };
     let lastKey: string | null = null;
     let probedLength = 0;
