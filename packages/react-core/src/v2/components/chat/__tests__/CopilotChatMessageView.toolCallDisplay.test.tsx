@@ -50,6 +50,24 @@ const folded = (id: string) =>
   document.querySelector(`[data-message-id="${id}"]`)!.closest("[inert]") !==
   null;
 
+/** How the `"turn"` display treats a message's text: reply or narration. */
+const workText = (id: string) =>
+  document.querySelector(`[data-message-id="${id}"] [data-work-text]`)!;
+
+const lookup: AssistantMessage = {
+  ...callMessage("a"),
+  content: "Let me look that up.",
+};
+
+/** The reply answers, looks once more, then ends on a card of its own. */
+const answerThenCard: Message[] = [
+  lookup,
+  result("a"),
+  { ...callMessage("b"), content: "Mount Kilimanjaro is 5,895 m." },
+  result("b"),
+  callMessage("w", "weather"),
+];
+
 const weather = defineToolCallRenderer({
   name: "weather",
   args: z.object({}),
@@ -170,6 +188,57 @@ describe("getTurnWork", () => {
     const turn = getTurnWork(messages, layouts).get("u1")!;
     expect([...turn.workMessageIds]).toEqual(["m-a"]);
     expect(turn.reasoningIds).toEqual([]);
+  });
+
+  it("keeps the answer written before a rendered card as the reply", () => {
+    const messages = [question, ...answerThenCard];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    const turn = getTurnWork(messages, layouts).get("u1")!;
+    expect(turn.replyTextMessageId).toBe("m-b");
+    expect(turn.workMessageIds.has("m-a")).toBe(true);
+    // The card stays in place, so the summary counts only what it folds.
+    expect(turn.calls.map((entry) => entry.toolCall.id)).toEqual(["a", "b"]);
+  });
+
+  it("keeps thinking that follows a rendered card inside the work", () => {
+    const messages = [
+      question,
+      callMessage("a"),
+      result("a"),
+      callMessage("w", "weather"),
+      result("w"),
+      think("r9", "That answers it."),
+      say("t4", "Done."),
+    ];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    const turn = getTurnWork(messages, layouts).get("u1")!;
+    expect(turn.workMessageIds.has("r9")).toBe(true);
+    expect(turn.calls.map((entry) => entry.toolCall.id)).toEqual(["a"]);
+  });
+
+  it("leaves a rendered card with its own text out of the work", () => {
+    const ask: AssistantMessage = {
+      ...callMessage("w", "weather"),
+      content: "Which city?",
+    };
+    const messages = [question, lookup, result("a"), ask];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    const turn = getTurnWork(messages, layouts).get("u1")!;
+    // The card's text is the reply, so the text before it was narration.
+    expect([...turn.workMessageIds]).toEqual(["m-a"]);
+    expect(turn.replyTextMessageId).toBeUndefined();
+  });
+
+  it("gives a reply whose only call is a rendered card no work", () => {
+    const messages = [
+      question,
+      callMessage("w", "weather"),
+      result("w"),
+      { id: "u2", role: "user", content: "Paris." } satisfies Message,
+      say("t", "Sunny."),
+    ];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    expect(getTurnWork(messages, layouts).has("u1")).toBe(false);
   });
 });
 
@@ -500,6 +569,30 @@ describe("CopilotChatMessageView toolCallDisplay", () => {
         .querySelector(`[data-message-id="${answer.id}"] [data-work-text]`)!
         .getAttribute("data-work-text"),
     ).toBe("reply");
+  });
+
+  it("keeps the answer before a rendered card visible in turn", () => {
+    renderView([question, ...answerThenCard], { toolCallDisplay: "turn" });
+    expect(workText("m-b").getAttribute("data-work-text")).toBe("reply");
+    expect(workText("m-b").closest("[inert]")).toBeNull();
+    expect(workText("m-a").getAttribute("data-work-text")).toBe("narration");
+    expect(workText("m-a").closest("[inert]")).not.toBeNull();
+    expect(screen.getByTestId("weather-card").closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("copilot-work-summary").textContent).toContain(
+      "Used 2 tools",
+    );
+  });
+
+  it("shows no work summary for a reply whose only call is a rendered card", () => {
+    renderView([question, callMessage("w", "weather"), result("w")], {
+      toolCallDisplay: "turn",
+    });
+    expect(screen.getByTestId("weather-card").closest("[inert]")).toBeNull();
+    // Nothing folded, so the summary stays collapsed instead of offering a
+    // "Used 1 tool" toggle that opens nothing.
+    expect(
+      screen.getByTestId("copilot-work-summary").closest("[inert]"),
+    ).not.toBeNull();
   });
 });
 
