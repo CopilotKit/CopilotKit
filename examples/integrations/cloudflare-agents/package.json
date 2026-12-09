@@ -17,10 +17,11 @@
   },
   "dependencies": {
     "@ag-ui/client": "1.0.5",
-    "@copilotkit/a2ui-renderer": "1.90.2",
+    "@ag-ui/cloudflare-agents": "0.2.1",
+    "@copilotkit/a2ui-renderer": "1.92.0",
     "@copilotkit/channels": "0.13.0",
-    "@copilotkit/react-core": "1.90.2",
-    "@copilotkit/runtime": "1.90.2",
+    "@copilotkit/react-core": "1.92.0",
+    "@copilotkit/runtime": "1.92.0",
     "@radix-ui/react-checkbox": "^1.3.3",
     "@radix-ui/react-label": "^2.1.8",
     "@radix-ui/react-separator": "^1.1.8",
@@ -53,7 +54,8 @@
     "@ag-ui/client": "1.0.5",
     "@ag-ui/core": "1.0.5",
     "@ag-ui/encoder": "1.0.5",
-    "@ag-ui/proto": "1.0.5"
+    "@ag-ui/proto": "1.0.5",
+    "rxjs": "7.8.1"
   },
   "pnpm": {
     "overrides": {

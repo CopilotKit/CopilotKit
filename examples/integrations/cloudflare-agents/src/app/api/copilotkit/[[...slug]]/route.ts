@@ -8,8 +8,8 @@ import { createDefaultAgent } from "@/agent";
 import { handle } from "hono/vercel";
 
 // Cloudflare Agents: the agent is a Cloudflare Worker (agent/) that speaks
-// AG-UI directly over HTTP, so we connect to it with HttpAgent from
-// @ag-ui/client. Everything else — runtime config, v2 endpoint wiring, MCP
+// AG-UI directly over HTTP, so we connect to it with CloudflareAgentsHttpAgent
+// from @ag-ui/cloudflare-agents (see src/agent.ts). Everything else — runtime config, v2 endpoint wiring, MCP
 // apps, openGenerativeUI, a2ui — mirrors the canonical demo.
 const defaultAgent = createDefaultAgent();
 

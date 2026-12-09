@@ -664,6 +664,56 @@ def test_wrap_model_call_appends_app_context_to_existing_system_message():
     )
 
 
+_BLOCK_SYSTEM = [
+    {"type": "text", "text": "You are a helpful assistant."},
+    {
+        "type": "text",
+        "text": "\n\nCached rules.",
+        "cache_control": {"type": "ephemeral"},
+    },
+]
+
+
+def test_app_context_is_a_block_of_its_own_on_a_block_list_system_message():
+    """A block-list system message keeps its blocks (and their cache_control);
+    the note is a text block after them, not the repr of the list."""
+    middleware = CopilotKitMiddleware()
+    request = _make_request(
+        state={
+            "messages": [],
+            "copilotkit": {
+                "context": [{"description": "viewer role", "value": "admin"}]
+            },
+        },
+        system_message=SystemMessage(content=list(_BLOCK_SYSTEM)),
+    )
+
+    seen, _ = _run_wrap(middleware, request)
+
+    blocks = seen.system_message.content
+    assert blocks[:2] == _BLOCK_SYSTEM
+    assert len(blocks) == 3
+    assert blocks[2]["type"] == "text"
+    assert blocks[2]["text"].startswith("\n\nApp Context:\n")
+    assert "admin" in blocks[2]["text"]
+    assert all("[{" not in block["text"] for block in blocks)
+
+
+def test_state_note_is_a_block_of_its_own_on_a_block_list_system_message():
+    middleware = CopilotKitMiddleware(expose_state=True)
+    request = _make_request(
+        state={"messages": [], "liked": ["a"]},
+        system_message=SystemMessage(content=list(_BLOCK_SYSTEM)),
+    )
+
+    seen, _ = _run_wrap(middleware, request)
+
+    blocks = seen.system_message.content
+    assert blocks[:2] == _BLOCK_SYSTEM
+    assert len(blocks) == 3
+    assert blocks[2]["text"].startswith("\n\nCurrent agent state:\n")
+
+
 def test_before_agent_does_not_inject_app_context_into_message_state():
     middleware = CopilotKitMiddleware()
     state = {
