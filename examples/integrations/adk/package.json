@@ -15,6 +15,7 @@
     "typecheck:channel": "tsc -p tsconfig.channel.json --noEmit"
   },
   "dependencies": {
+    "@ag-ui/adk": "0.0.4",
     "@ag-ui/client": "1.0.5",
     "@copilotkit/channels": "0.13.0",
     "@copilotkit/react-core": "1.92.0",

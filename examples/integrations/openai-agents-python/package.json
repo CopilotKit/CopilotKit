@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@ag-ui/client": "1.0.5",
+    "@ag-ui/openai-agents": "0.0.2",
     "@copilotkit/channels": "0.13.0",
     "@copilotkit/react-core": "1.92.0",
     "@copilotkit/runtime": "1.92.0",

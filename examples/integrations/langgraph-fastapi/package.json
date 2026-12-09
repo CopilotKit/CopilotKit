@@ -13,6 +13,7 @@
     "postinstall": "npm run install:agent"
   },
   "dependencies": {
+    "@ag-ui/langgraph": "0.0.48",
     "@copilotkit/a2ui-renderer": "1.92.0",
     "@copilotkit/react-core": "1.92.0",
     "@copilotkit/runtime": "1.92.0",
