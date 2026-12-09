@@ -571,6 +571,7 @@ async function runTask(
       validOutput: graded(code.validOutput),
       render: graded(code.render),
     },
+    expectsUI: task.case.expect.ui,
     timing: out.timing,
     agentCost: out.agentCost,
     visibleText: out.visibleText,

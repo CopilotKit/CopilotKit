@@ -238,7 +238,7 @@ function gradedMeasures(s: SampleRecord, known: EvalCase | undefined) {
   const { validOutput, render } = measuresOf(s);
   const fidelity = s.tiers.fidelity;
   if (s.surfaces > 0) return { validOutput, render, rightComponent: fidelity };
-  const expectsUI = known?.expect.ui === true;
+  const expectsUI = (s.expectsUI ?? known?.expect.ui) === true;
   return {
     validOutput,
     render: { pass: null, reasons: ["no UI to render"] },

@@ -435,6 +435,19 @@ describe("buildEvidenceReport", () => {
       expect(built.passed).toBe(false);
     });
 
+    it("fails right component for a held-out reply with no UI from what the sample records", () => {
+      const heldOut = sample({
+        ...noUI("exam"),
+        split: "heldout",
+        expectsUI: true,
+      });
+      const [setup] = report([sample({ case: "seen" }), heldOut]).setups;
+      expect(setup.measures.rightComponent).toMatchObject({
+        passes: 1,
+        total: 2,
+      });
+    });
+
     it("counts in the setup rates only where it was graded", () => {
       const [setup] = report(
         [

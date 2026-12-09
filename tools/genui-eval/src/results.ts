@@ -72,6 +72,12 @@ export interface SampleRecord {
    * renders with a root and no crash (`render`). Absent in older runs.
    */
   measures?: { validOutput: TierRecord; render: TierRecord };
+  /**
+   * The case expects UI. Kept on the sample so the report can grade a
+   * held-out reply with no UI without reading the held-out case. Absent in
+   * older runs.
+   */
+  expectsUI?: boolean;
   /** When the UI could first and last render (stream timing). Absent in older runs. */
   timing?: SampleTiming;
   /** What generative UI cost the developer's agent. Absent in older runs. */
