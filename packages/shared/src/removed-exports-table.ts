@@ -491,6 +491,10 @@ export const REMOVED_EXPORTS: Record<string, Record<string, RemovedExport>> = {
       use: "Use CopilotKitRuntimeFetchHandler from @copilotkit/runtime. It takes the Request directly.",
       docs: REMOVED_RUNTIME_APIS,
     },
+    GenerativeUIMiddleware: {
+      use: "The runtime adds its generative UI middleware to each agent of a generative UI run. Remove the agent.use(new GenerativeUIMiddleware()) call.",
+      docs: REMOVED_RUNTIME_APIS,
+    },
     // GraphQL
     buildSchema: NO_GRAPHQL,
     CopilotRequestContextProperties: GRAPHQL_CONTEXT,

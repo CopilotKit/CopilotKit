@@ -393,6 +393,15 @@ export const generateMcpToolInstructions = /*#__PURE__*/ removedApi({
   docs: "/migrate/runtime-2.0#4-replace-mcpservers-with-mcp",
 });
 
+/** @deprecated "GenerativeUIMiddleware" was removed in CopilotKit 2.0. The runtime adds its generative UI middleware to each agent of a generative UI run. Remove the agent.use(new GenerativeUIMiddleware()) call. Run `npx copilotkit@latest migrate` to update your code. See https://docs.copilotkit.ai/migrate/removed-apis-2.0#runtime */
+export const GenerativeUIMiddleware = /*#__PURE__*/ removedApi({
+  name: "GenerativeUIMiddleware",
+  use: "The runtime adds its generative UI middleware to each agent of a generative UI run. Remove the agent.use(new GenerativeUIMiddleware()) call.",
+  docs: "/migrate/removed-apis-2.0#runtime",
+});
+/** @deprecated "GenerativeUIMiddleware" was removed in CopilotKit 2.0. The runtime adds its generative UI middleware to each agent of a generative UI run. Remove the agent.use(new GenerativeUIMiddleware()) call. Run `npx copilotkit@latest migrate` to update your code. See https://docs.copilotkit.ai/migrate/removed-apis-2.0#runtime */
+export type GenerativeUIMiddleware = typeof GenerativeUIMiddleware;
+
 /** @deprecated "getCommonConfig" was removed in CopilotKit 2.0. CopilotKit 2.0 has no service adapters. Run the model in a BuiltInAgent from @copilotkit/runtime/agent with a TanStack AI adapter, for example new BuiltInAgent({ model: openaiText("gpt-5") }), and pass it in agents on CopilotKitRuntime. Run `npx copilotkit@latest migrate` to update your code. See https://docs.copilotkit.ai/migrate/v2#update-the-runtime */
 export const getCommonConfig = /*#__PURE__*/ removedApi({
   name: "getCommonConfig",

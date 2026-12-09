@@ -155,6 +155,7 @@ It warns one time in development for `observability_c`, `onError`, and `onStopGe
 | `BasicAgentConfiguration` | `BuiltInAgentClassicConfig` from `@copilotkit/runtime/agent` |
 | `createNodeFetchHandler` from `@copilotkit/runtime/node` | `createCopilotKitNodeHandler` |
 | `CopilotKitRequestHandler` | `CopilotKitRuntimeFetchHandler` |
+| `GenerativeUIMiddleware` | Nothing. The runtime adds its generative UI middleware to each agent of a generative UI run. |
 
 `createCopilotKitNodeHandler` takes the same arguments as `createNodeFetchHandler`. For the `BuiltInAgent` options, see [Runtime HTTP handlers in 2.0](/migrate/runtime-2.0).
 
