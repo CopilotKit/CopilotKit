@@ -180,11 +180,13 @@ export function createCopilotKitStandardUIBinding({
     }
     if (added.length > 0) agent.addMessages(added);
 
-    let started = false;
+    // An object, so that TypeScript does not narrow the flag that the
+    // subscriber sets to `false`.
+    const runState = { started: false };
     let failure: unknown;
     const watch = agent.subscribe({
       onRunStartedEvent: () => {
-        started = true;
+        runState.started = true;
       },
     });
     try {
@@ -198,7 +200,7 @@ export function createCopilotKitStandardUIBinding({
     } finally {
       watch.unsubscribe();
     }
-    if (started) return;
+    if (runState.started) return;
     // The producer did not get the envelope: take the new messages back.
     const ids = new Set(added.map((message) => message.id));
     agent.setMessages(agent.messages.filter((message) => !ids.has(message.id)));

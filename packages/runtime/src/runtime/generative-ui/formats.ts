@@ -1,3 +1,4 @@
+// oxlint-disable typescript/no-unnecessary-condition, typescript/no-unnecessary-boolean-literal-compare -- the runtime package compiles without strictNullChecks, so these rules read every value as defined and cannot judge the checks
 import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
 import type { StandardUIV1 } from "@standard_ui/ag-ui";
 import type { GenerativeUIManifest } from "@copilotkit/shared";

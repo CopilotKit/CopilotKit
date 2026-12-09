@@ -130,7 +130,6 @@
     "@remix-run/node-fetch-server": "^0.13.0",
     "@standard_ui/a2ui": "0.4.0",
     "@standard_ui/ag-ui": "0.4.0",
-    "@standard_ui/core": "0.4.0",
     "@tanstack/ai": "^1.2.0",
     "fflate": "^0.8.4",
     "phoenix": "^1.8.4",

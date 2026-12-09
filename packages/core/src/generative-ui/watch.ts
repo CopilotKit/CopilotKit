@@ -30,7 +30,10 @@ interface PathWatcher {
  */
 function fingerprintOf(value: unknown) {
   try {
-    return JSON.stringify(value) ?? "undefined";
+    // JSON.stringify returns undefined for undefined and for a function,
+    // though its type says string.
+    const text = JSON.stringify(value) as string | undefined;
+    return text ?? "undefined";
   } catch {
     return null;
   }

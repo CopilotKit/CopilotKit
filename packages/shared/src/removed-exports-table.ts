@@ -56,6 +56,8 @@ const CORS = "/migrate/runtime-2.0#cors-and-lifecycle";
 const DEBUG_LOGS = "/migrate/runtime-2.0#debug-logs";
 const BUILT_IN_AGENT = "/migrate/runtime-2.0#built-in-agent";
 const MCP = "/migrate/runtime-2.0#4-replace-mcpservers-with-mcp";
+const GENERATIVE_UI_LIBRARY =
+  "/generative-ui/components/formats#use-another-library-for-one-agent";
 const RESOLVE_MODEL =
   "/migrate/runtime-2.0#if-you-used-resolvemodel-or-classifymodelspec";
 
@@ -414,6 +416,10 @@ export const REMOVED_EXPORTS: Record<string, Record<string, RemovedExport>> = {
     CopilotRuntimeLogger: {
       use: "Use CopilotKitRuntimeLogger from @copilotkit/runtime.",
       docs: RENAMED_RUNTIME_EXPORTS,
+    },
+    GenerativeUIMiddleware: {
+      use: "The runtime adds generative UI to each agent. To set the UI library of an agent, use the generativeUI option of CopilotKitRuntime. To add the middleware to an agent by hand, use CopilotKitStandardUIMiddleware from @copilotkit/runtime.",
+      docs: GENERATIVE_UI_LIBRARY,
     },
     // Service adapters
     AnthropicAdapter: SERVICE_ADAPTER,
