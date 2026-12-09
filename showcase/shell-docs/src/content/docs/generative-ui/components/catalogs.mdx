@@ -552,7 +552,7 @@ A name can come from one catalog only. Two components named `Card` throw an erro
 
 ## Export the catalog for other A2UI tools
 
-This section and the next are for catalog authors who use the catalog with other A2UI tools or with A2UI Express. To add components to your app, skip to [What the agent sees](#what-the-agent-sees).
+This section and the next are for catalog authors and tool builders who use a catalog with other A2UI tools or with A2UI Express. To add components to your app, skip to [What the agent sees](#what-the-agent-sees).
 
 `exportA2UICatalog(ui)` writes your UI as an A2UI 1.0 catalog definition (the `catalog_definition.json` shape), for a validator, another renderer or a prompt builder:
 
@@ -609,14 +609,69 @@ This section and the next are for catalog authors who use the catalog with other
   </Tab>
 </Tabs>
 
+A server does not have your UI. It has the manifest that the client sends with each run. `exportA2UICatalogFromManifest` takes that manifest data (`catalogId`, `components` and `functions`) and writes the same catalog:
+
+```ts title="server/catalog.ts"
+import { envelopeToManifest, readCopilotKitUIEnvelope } from "@copilotkit/shared";
+import { exportA2UICatalogFromManifest } from "@copilotkit/shared/generative-ui";
+
+export function catalogOfRun(forwardedProps: unknown) {
+  const envelope = readCopilotKitUIEnvelope(forwardedProps);
+  if (!envelope) return undefined;
+  return exportA2UICatalogFromManifest(envelopeToManifest(envelope), {
+    title: "Acme app",
+  });
+}
+```
+
+Pass the `forwardedProps` of the run input.
+
 Each component in the export is an entry with:
 
 - `component` as a `const`.
 - The props that the model sets. A prop takes its literal schema, a `DataBinding`, or a `FunctionCall`, because the renderer resolves dynamic values in any prop.
-- Its events as `Action` references.
+- Its events as `Action` references. An event with params also states their schema in `metadata.extensions.standard_ui.events`, because an `Action` reference does not carry it.
+- An `allOf` with the `Checkable` reference when it has both a `value` prop and a `checks` prop, as A2UI 1.0 defines a checkable input.
 - Its slots as `ComponentId` or `ChildList` references.
 
 Every function states `returnType` and `allowedCallers`, built-in or declared. The export also lists `calc` and `series`. A tool that does not have these two functions can see that it cannot run them.
+
+### Read an A2UI catalog
+
+Your server or tool has an A2UI catalog from another tool, for example a `catalog.json` file. CopilotKit needs a manifest. `importA2UICatalog(catalog)` reads the A2UI 1.0 catalog definition and returns the catalog part of a manifest:
+
+```ts title="server/manifest.ts"
+import fs from "node:fs";
+import {
+  importA2UICatalog,
+  type GenerativeUIManifest,
+} from "@copilotkit/shared/generative-ui";
+
+const catalog = JSON.parse(fs.readFileSync("acme-catalog.json", "utf8"));
+const { catalogId, components, functions } = importA2UICatalog(catalog);
+
+export const manifest: GenerativeUIManifest = {
+  catalogId,
+  components,
+  functions,
+  targets: [{ id: "chat", kind: "chat" }],
+  surfaces: {},
+};
+```
+
+The catalog has no `targets` and no `surfaces`, so you add them. `targets` lists the places where the model can render. `surfaces` holds the surfaces that the client already has.
+
+Each component prop goes to one place in the manifest:
+
+- A `ComponentId` or `Child` reference becomes a `single` slot. A `ChildList` reference becomes a `multiple` slot.
+- An `Action` reference becomes an event. Its params come from `metadata.extensions.standard_ui.events`. With no such entry, the event takes no params.
+- Every other prop goes in `props`, with its plain schema. The import removes the `DataBinding` and `FunctionCall` options and gives each `Dynamic*` type as its plain type, for example `{ "type": "string" }` for `DynamicString`.
+- `parameterOrder` comes from `metadata.extensions.standard_ui.order`. With no such list, it comes from the property order.
+- A function with a built-in name and the built-in args becomes the built-in function.
+
+If the catalog or one of its entries is not valid, `importA2UICatalog` throws a `GenerativeUIError` with the code `"invalid_arguments"`. The message names the entry, for example `component "Card"`.
+
+The manifest now holds every component and function of the A2UI catalog. To get an A2UI catalog back, pass the manifest to `exportA2UICatalogFromManifest`.
 
 ### Who may call a function
 
@@ -674,7 +729,7 @@ const ui = createGenerativeUI({
 });
 ```
 
-`exportA2UICatalog(ui)` emits `Panel.properties` in the order `component`, `title`, `children`, `color`. Express ignores the structural `component` discriminator, so the first positional argument is the title. The export does not contain a `parameterOrder` key. It writes the properties in that order.
+`exportA2UICatalog(ui)` emits `Panel.properties` in the order `component`, `title`, `children`, `color`. Express ignores the structural `component` discriminator, so the first positional argument is the title. The entry also gets `metadata.extensions.standard_ui.order`, with the same order: `["title", "children", "color"]`. Standard UI reads this list, so the order stays correct when a JSON tool changes the order of the keys.
 
 The rules for `parameterOrder`:
 

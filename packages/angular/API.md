@@ -420,6 +420,7 @@ engine from `@copilotkit/core/generative-ui`.
 - `GenerativeUIToolConfig`
 - `GenerativeUIValidationError`
 - `GenerativeUIVisibleHandler`
+- `ImportedA2UICatalog`
 - `LightboxImage`
 - `child`
 - `childList`
@@ -431,6 +432,7 @@ engine from `@copilotkit/core/generative-ui`.
 - `dataComponents`
 - `exportA2UICatalog`
 - `feedbackComponents`
+- `importA2UICatalog`
 - `injectGenerativeUIAccessibility`
 - `inputComponents`
 - `layoutComponents`

@@ -38,6 +38,7 @@ export {
   childList,
   exportA2UICatalog,
   GenerativeUIError,
+  importA2UICatalog,
   useGenerativeUIAccessibility,
   useGenerativeUIFunction,
   useGenerativeUIRuntime,
@@ -69,6 +70,7 @@ export type {
   GenerativeUISlotKind,
   GenerativeUIStateOf,
   GenerativeUISurfaceRootProps,
+  ImportedA2UICatalog,
 } from "@copilotkit/react-core/generative-ui/native";
 export type { GenerativeUIRejectedOperation } from "@copilotkit/shared";
 

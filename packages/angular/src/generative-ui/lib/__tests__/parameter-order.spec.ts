@@ -81,9 +81,16 @@ describe("catalog parameter order", () => {
       "color",
     ]);
     const before = exportA2UICatalog(unordered).components.Button;
-    const after = JSON.parse(JSON.stringify(exportA2UICatalog(ordered)))
-      .components.Button;
+    const { metadata, ...after } = JSON.parse(
+      JSON.stringify(exportA2UICatalog(ordered)),
+    ).components.Button;
     expect(after).toEqual(before);
+    expect(before?.metadata).toBeUndefined();
+    expect(metadata).toEqual({
+      extensions: {
+        standard_ui: { order: ["label", "onClick", "children", "color"] },
+      },
+    });
     expect(Object.keys(after.properties)).toEqual([
       "component",
       "label",
@@ -193,9 +200,13 @@ describe("catalog parameter order", () => {
         id: standardUI.id,
         components: { [name]: withoutOrder },
       });
-      expect(exported.components[name], name).toEqual(
-        exportA2UICatalog(original).components[name],
-      );
+      const { metadata, ...entry } = exported.components[name]!;
+      expect(metadata, name).toMatchObject({
+        extensions: { standard_ui: { order: manifest.parameterOrder } },
+      });
+      const { metadata: _metadata, ...originalEntry } =
+        exportA2UICatalog(original).components[name]!;
+      expect(entry, name).toEqual(originalEntry);
     }
   });
 });
