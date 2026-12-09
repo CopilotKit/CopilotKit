@@ -865,7 +865,6 @@
       "packages/runtime/src/runtime/runner/intelligence.ts": 4,
       "packages/sdk-js/src/langgraph/middleware.ts": 1,
       "packages/shared/src/finalize-events.ts": 7,
-      "packages/shared/src/generative-ui/catalog/catalog-export.ts": 1,
       "packages/shared/src/generative-ui/catalog/json-schema.ts": 1,
       "packages/shared/src/generative-ui/clone-value.ts": 3,
       "packages/shared/src/generative-ui/standard/chart-config.ts": 2,
