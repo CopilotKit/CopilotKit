@@ -55,6 +55,17 @@
         "parallel": false
       }
     },
+    "validate-docs-ag-ui-pins": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "commands": [
+          "node --test scripts/__tests__/validate-docs-ag-ui-pins.test.mjs",
+          "node scripts/validate-docs-ag-ui-pins.mjs"
+        ],
+        "parallel": false
+      }
+    },
     "validate-examples-catalog": {
       "executor": "nx:run-commands",
       "cache": false,
