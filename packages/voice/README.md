@@ -37,7 +37,7 @@ new TranscriptionServiceOpenAI({
 });
 ```
 
-`whisper-1` and the `gpt-4o-transcribe` family are deprecated and stop being served on 2027-02-26. Pass one of them explicitly only if you depend on something they alone provide, such as word-level timestamps or SRT/VTT output.
+`whisper-1` and the `gpt-4o-transcribe` family are deprecated and stop being served on 2027-02-26. Pass one of them explicitly only if you depend on something they alone provide. This service returns plain text only: it cannot request word-level timestamps or SRT/VTT, so call the OpenAI client directly if you need either.
 
 ## Custom providers
 

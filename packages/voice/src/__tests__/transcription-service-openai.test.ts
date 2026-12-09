@@ -6,6 +6,7 @@ import { TranscriptionServiceOpenAI } from "../transcription/transcription-servi
 interface TranscriptionRequest {
   model?: string;
   language?: string;
+  languages?: string[];
   prompt?: string;
   temperature?: number;
 }
@@ -58,11 +59,37 @@ describe("TranscriptionServiceOpenAI", () => {
     expect(requests[0]?.model).toBe("whisper-1");
   });
 
-  it("forwards language, prompt and temperature when they are set", async () => {
+  it("sends the language hint as `languages` to gpt-transcribe, never both fields", async () => {
     const requests: TranscriptionRequest[] = [];
     const service = new TranscriptionServiceOpenAI({
       openai: clientRecording(requests),
       language: "en",
+    });
+
+    await service.transcribeFile(audioFile);
+
+    expect(requests[0]?.languages).toEqual(["en"]);
+    expect(requests[0]).not.toHaveProperty("language");
+  });
+
+  it("keeps the singular `language` field for a model that reads it", async () => {
+    const requests: TranscriptionRequest[] = [];
+    const service = new TranscriptionServiceOpenAI({
+      openai: clientRecording(requests),
+      model: "whisper-1",
+      language: "de",
+    });
+
+    await service.transcribeFile(audioFile);
+
+    expect(requests[0]?.language).toBe("de");
+    expect(requests[0]).not.toHaveProperty("languages");
+  });
+
+  it("forwards prompt and temperature when they are set", async () => {
+    const requests: TranscriptionRequest[] = [];
+    const service = new TranscriptionServiceOpenAI({
+      openai: clientRecording(requests),
       prompt: "domain terms",
       temperature: 0,
     });
@@ -70,7 +97,6 @@ describe("TranscriptionServiceOpenAI", () => {
     await service.transcribeFile(audioFile);
 
     expect(requests[0]).toMatchObject({
-      language: "en",
       prompt: "domain terms",
       temperature: 0,
     });

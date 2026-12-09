@@ -15,9 +15,9 @@ export interface TranscriptionServiceOpenAIConfig {
    * OpenAI recommends for file transcription.
    *
    * "whisper-1" and the "gpt-4o-transcribe" family are deprecated and stop
-   * being served on 2027-02-26. Only pass one of those explicitly if you
-   * depend on something they alone provide, such as word-level timestamps or
-   * SRT/VTT output.
+   * being served on 2027-02-26. Pass one of them explicitly only if you depend
+   * on something they alone provide. This service returns plain text only: for
+   * word-level timestamps or SRT/VTT, call the OpenAI client directly.
    */
   model?: string;
   /**
@@ -37,6 +37,15 @@ export interface TranscriptionServiceOpenAIConfig {
   temperature?: number;
 }
 
+type TranscriptionRequestParams = Parameters<
+  OpenAI["audio"]["transcriptions"]["create"]
+>[0];
+
+/** "gpt-transcribe" reads the language hint from `languages`, not `language`. */
+function readsLanguagesField(model: string): boolean {
+  return model.startsWith("gpt-transcribe");
+}
+
 export class TranscriptionServiceOpenAI extends TranscriptionService {
   private openai: OpenAI;
   private model: string;
@@ -54,10 +63,19 @@ export class TranscriptionServiceOpenAI extends TranscriptionService {
   }
 
   async transcribeFile(options: TranscribeFileOptions): Promise<string> {
+    // OpenAI's speech-to-text guide: for `gpt-transcribe`, `languages` replaces the
+    // singular `language` field, and a request must not send both. Every other model
+    // takes `language` only. The assertion lets the hint travel on either shape while
+    // the installed `openai` types still describe the older field.
+    const languageHint = this.language
+      ? readsLanguagesField(this.model)
+        ? { languages: [this.language] }
+        : { language: this.language }
+      : undefined;
     const response = await this.openai.audio.transcriptions.create({
       file: options.audioFile,
       model: this.model,
-      ...(this.language && { language: this.language }),
+      ...(languageHint as Partial<TranscriptionRequestParams> | undefined),
       ...(this.prompt && { prompt: this.prompt }),
       ...(this.temperature !== undefined && { temperature: this.temperature }),
     });
