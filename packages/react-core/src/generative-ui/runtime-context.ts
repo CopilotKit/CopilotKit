@@ -90,15 +90,16 @@ export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
 }
 
 /**
- * The markdown transport: the model writes the operations in ```a2ui fences
- * in its reply. The client reads and validates them.
+ * The markdown transport: the model writes the UI in code fences in its
+ * reply (```a2ui for A2UI). The runtime gives the model the guide, reads
+ * the fences, and sends each one as a surface.
  */
 export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
   transport: "markdown";
   /**
-   * Send the component schema and the fence guideline as context entries.
-   * Set `false` when the backend builds its own prompt from the envelope.
-   * Default `true`.
+   * @deprecated It does nothing. The runtime gives the model the markdown
+   * guide and the components on each run, so the client sends no context
+   * entries.
    */
   sendContext?: boolean;
   /**
@@ -115,7 +116,7 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
  * @example
  * ```tsx
  * <CopilotKitProvider generativeUI={{ ui }} />
- * <CopilotKitProvider generativeUI={{ ui, transport: "markdown", sendContext: false }} />
+ * <CopilotKitProvider generativeUI={{ ui, transport: "markdown" }} />
  * ```
  */
 export type GenerativeUIConfig =

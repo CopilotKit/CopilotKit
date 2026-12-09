@@ -575,6 +575,13 @@ export const BASIC_FUNCTIONS: Record<string, BasicFunction> = {
     openUrlSafely(url);
     return undefined;
   },
+  // setData writes into the data model of a surface, and this table has no
+  // surface. `invokeBoundEvent` (events.ts) runs it from an event.
+  setData: () => {
+    throw new ExpressionError(
+      "setData runs only from an event; bind it as the functionCall of an event",
+    );
+  },
 };
 
 /** True when the basic function `name` must run from a user gesture. */

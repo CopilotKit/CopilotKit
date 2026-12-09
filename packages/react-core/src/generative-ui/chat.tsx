@@ -11,6 +11,13 @@ import type {
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
+import type { ActivityMessageRenderProps } from "@copilotkit/core";
+import {
+  ɵisMessageFenceSurfaceId,
+  ɵstandardUIActivityRenderer,
+} from "@copilotkit/core/generative-ui";
+import type { StandardUIActivityContent } from "@copilotkit/core/generative-ui";
+import { isRecord } from "@copilotkit/shared/generative-ui";
 // From ../context, not the provider module: the provider imports this file.
 import { useCopilotKit } from "../context";
 import { useCopilotChatConfiguration } from "../providers/CopilotChatConfigurationProvider";
@@ -19,7 +26,9 @@ import type { ReactActivityMessageRenderer } from "../types/react-activity-messa
 import {
   GenerativeUISurfaceContentSchema,
   useGenerativeUIActivitySurface,
+  useGenerativeUIRejected,
 } from "./activity";
+import { useManagerVersion } from "./hooks";
 import { useGenerativeUIRuntime } from "./runtime-context";
 import { SurfaceView } from "./SurfaceView";
 
@@ -102,6 +111,66 @@ export function createGenerativeUIActivityRenderer(): ReactActivityMessageRender
     render:
       GenerativeUIChatActivity as ReactActivityMessageRenderer<GenerativeUISurfaceContent>["render"],
   };
+}
+
+/** True when the surface of `content` came from a render tool call. */
+function hasToolCall(content: StandardUIActivityContent) {
+  const { attribution } = content;
+  return isRecord(attribution) && typeof attribution.toolCallId === "string";
+}
+
+/**
+ * Draws the chat surface of a `standard-ui` activity. The session of the
+ * root puts the surface into the manager; this component only reads it.
+ * It draws nothing for a surface of another target (`GenerativeUISurface`
+ * draws it), and, in the markdown transport, for the surface of a UI fence:
+ * the markdown renderer draws that one inside its message.
+ */
+function StandardUIChatActivity({
+  content,
+  agent,
+}: ActivityMessageRenderProps<StandardUIActivityContent>) {
+  const runtime = useGenerativeUIRuntime();
+  const threadId = useCopilotChatConfiguration()?.threadId ?? agent?.threadId;
+  const Wrapper =
+    useContext(GenerativeUIChatSlotContext) ?? DefaultGenerativeUIChatCard;
+  useManagerVersion(runtime);
+  // A surface whose createSurface was rejected shows only the error.
+  const surface =
+    runtime && threadId
+      ? (runtime.manager.getSurface(threadId, content.surfaceId) ??
+        runtime.manager.getFailedSurface(threadId, content.surfaceId))
+      : undefined;
+  const { rejected, error } = useGenerativeUIRejected(
+    surface?.serverRejected,
+    surface?.clientRejected,
+  );
+  if (!runtime || !surface) return null;
+  if (surface.target !== GENERATIVE_UI_CHAT_TARGET) return null;
+  const isMarkdownFence =
+    runtime.transport === "markdown" &&
+    !hasToolCall(content) &&
+    ɵisMessageFenceSurfaceId(content.surfaceId, agent?.messages ?? []);
+  if (isMarkdownFence) return null;
+  return (
+    <Wrapper
+      surfaceId={content.surfaceId}
+      isStreaming={surface.status === "streaming"}
+      error={error}
+      rejected={rejected}
+    >
+      {surface.failed ? null : <SurfaceView surface={surface} />}
+    </Wrapper>
+  );
+}
+
+/**
+ * The chat renderer of `standard-ui` activities: one per surface that the
+ * runtime makes. It draws the surface from the surface manager in the same
+ * chat wrapper as a `generative-ui` surface.
+ */
+export function createStandardUIActivityRenderer(): ReactActivityMessageRenderer<StandardUIActivityContent> {
+  return { ...ɵstandardUIActivityRenderer, render: StandardUIChatActivity };
 }
 
 /**

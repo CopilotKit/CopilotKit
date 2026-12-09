@@ -57,6 +57,7 @@ import {
 import {
   createGenerativeUIActivityRenderer,
   createGenerativeUIFunctionCallActivityRenderer,
+  createStandardUIActivityRenderer,
   registerGenerativeUIToolCallRenderer,
 } from "../generative-ui/chat";
 import type { GenerativeUI } from "../generative-ui/catalog";
@@ -380,6 +381,7 @@ const allRenderActivityMessages = computed(() =>
           OpenGenerativeUIActivityRenderer as unknown as VueActivityMessageRenderer<unknown>["render"],
       },
       generativeUIActive.value && createGenerativeUIActivityRenderer(),
+      generativeUIActive.value && createStandardUIActivityRenderer(),
       generativeUIActive.value &&
         createGenerativeUIFunctionCallActivityRenderer(),
     ],

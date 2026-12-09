@@ -11,8 +11,6 @@ import {
 import type { PropType } from "vue";
 import { z } from "zod";
 import {
-  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
-  GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
   buildGenerativeUIMarkdownGuidelines,
   buildGenerativeUIPrompt,
   envelopeToManifest,
@@ -367,14 +365,15 @@ describe("useGenerativeUIRoot", () => {
       });
     });
 
-    it("sends the markdown envelope with the guideline, and with the components by default", async () => {
+    it("sends the markdown envelope with the guideline, the components by default, and no context", async () => {
       const { copilotkit, agent } = setup({ ui, transport: "markdown" });
 
       const input = await runOnce(copilotkit, agent);
 
       expect(envelopeOf(input)?.metadata.extensions).toMatchObject({
         copilotkit_transport: "markdown",
-        copilotkit_contextSent: true,
+        // The runtime gives the model the guide, so the client sends none.
+        copilotkit_contextSent: false,
       });
       expect(catalogOf(input)?.instructions).toBe(SMALL_GUIDELINE);
       expect(Object.keys(catalogOf(input)?.components ?? {})).toEqual([
@@ -383,12 +382,11 @@ describe("useGenerativeUIRoot", () => {
       ]);
     });
 
-    it("leaves out the components and marks the context as not sent when the markdown options turn them off", async () => {
+    it("leaves out the components when includeCatalog is false", async () => {
       const { copilotkit, agent } = setup({
         ui,
         transport: "markdown",
         includeCatalog: false,
-        sendContext: false,
       });
 
       const input = await runOnce(copilotkit, agent);
@@ -562,27 +560,17 @@ describe("useGenerativeUIRoot", () => {
       ]);
     });
 
-    it("shows the context entries that a markdown run sends", async () => {
+    it("shows the envelope instructions as the prompt of a markdown run", async () => {
       const { copilotkit, agent } = setup({ ui, transport: "markdown" });
 
       const input = await runOnce(copilotkit, agent);
 
-      const contextValue = (description: string) =>
-        input.context.find((entry) => entry.description === description)?.value;
       const lastRun =
         copilotkit.ɵgenerativeUIDebugSource!.getSnapshot().lastRun;
+      expect(input.context).toEqual([]);
       expect(
         lastRun?.prompt.map(({ source, text }) => ({ source, text })),
-      ).toEqual([
-        {
-          source: "context",
-          text: contextValue(GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION),
-        },
-        {
-          source: "context",
-          text: contextValue(GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION),
-        },
-      ]);
+      ).toEqual([{ source: "backend", text: SMALL_GUIDELINE }]);
     });
   });
 

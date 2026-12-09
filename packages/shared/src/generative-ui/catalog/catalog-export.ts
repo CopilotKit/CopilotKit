@@ -10,6 +10,7 @@ import type {
   A2UIFunctionPermissions,
   GenerativeUIComponentManifest,
   GenerativeUIJSONSchema,
+  GenerativeUIManifest,
 } from "../base";
 import type { GenerativeUI } from "./catalog";
 import { toJsonSchema } from "./json-schema";
@@ -66,8 +67,68 @@ export function exportA2UICatalog(
   ui: GenerativeUI,
   options: ExportA2UICatalogOptions = {},
 ) {
+  const declared = [...ui.functions].map(
+    ([name, fn]) =>
+      [
+        name,
+        fn,
+        fn.returnType ?? "any",
+        dynamicArgs(toJsonSchema(fn.parameters)),
+      ] as const,
+  );
+  return buildA2UICatalog(ui.id, ui.manifestComponents, declared, options);
+}
+
+/**
+ * The A2UI 1.0 catalog definition of a manifest: the catalog that a client
+ * sends to the runtime. It is the catalog of {@link exportA2UICatalog} for
+ * the same components and functions, made from their JSON Schema.
+ *
+ * @param manifest - The catalog id, the components and the functions of
+ *   the manifest.
+ * @param options - The title, description and instructions of the catalog.
+ *
+ * @example
+ * ```ts
+ * const catalog = exportA2UICatalogFromManifest(manifest);
+ * const adapter = createA2uiAdapter({ catalogs: [toA2uiCatalog(catalog)] });
+ * ```
+ */
+export function exportA2UICatalogFromManifest(
+  manifest: Pick<
+    GenerativeUIManifest,
+    "catalogId" | "components" | "functions"
+  >,
+  options: ExportA2UICatalogOptions = {},
+) {
+  const declared = Object.entries(manifest.functions).map(
+    ([name, fn]) =>
+      [name, fn, fn.returnType ?? "any", dynamicArgs(fn.parameters)] as const,
+  );
+  return buildA2UICatalog(
+    manifest.catalogId,
+    manifest.components,
+    declared,
+    options,
+  );
+}
+
+/** The catalog of {@link exportA2UICatalog}, from its parts. */
+function buildA2UICatalog(
+  catalogId: string,
+  componentManifests: Readonly<Record<string, GenerativeUIComponentManifest>>,
+  declared: ReadonlyArray<
+    readonly [
+      name: string,
+      permissions: A2UIFunctionPermissions & { description?: string },
+      returnType: string,
+      args: GenerativeUIJSONSchema,
+    ]
+  >,
+  options: ExportA2UICatalogOptions,
+) {
   const components = Object.fromEntries(
-    Object.entries(ui.manifestComponents).map(([name, manifest]) => [
+    Object.entries(componentManifests).map(([name, manifest]) => [
       name,
       toDraft2020(
         rebaseRefs(
@@ -77,25 +138,23 @@ export function exportA2UICatalog(
       ),
     ]),
   );
+  const names = new Set(declared.map(([name]) => name));
   const functions: Record<string, GenerativeUIJSONSchema> = {};
   for (const [name, info] of Object.entries(GENERATIVE_UI_FUNCTIONS)) {
     // A declared function of the same name is the app's.
-    if (ui.functions.has(name)) continue;
+    if (names.has(name)) continue;
     functions[name] = functionEntry(name, info, {
       description: info.description,
       returnType: info.returnType,
       args: argsSchemaFromSignature(info.parameters),
     });
   }
-  for (const [name, fn] of ui.functions) {
+  for (const [name, fn, returnType, args] of declared) {
     functions[name] = functionEntry(name, fn, {
       description: fn.description,
-      returnType: fn.returnType ?? "any",
+      returnType,
       args: toDraft2020(
-        rebaseRefs(
-          dynamicArgs(toJsonSchema(fn.parameters)),
-          `#/functions/${pointerSegment(name)}/properties/args`,
-        ),
+        rebaseRefs(args, `#/functions/${pointerSegment(name)}/properties/args`),
       ),
     });
   }
@@ -103,7 +162,7 @@ export function exportA2UICatalog(
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     protocolVersion: "1.0",
-    catalogId: ui.id,
+    catalogId,
     ...(title === undefined ? {} : { title }),
     ...(description === undefined ? {} : { description }),
     ...(instructions === undefined ? {} : { instructions }),

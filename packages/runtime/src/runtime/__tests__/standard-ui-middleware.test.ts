@@ -1,0 +1,538 @@
+import { EventType } from "@ag-ui/client";
+import type {
+  ActivitySnapshotEvent,
+  BaseEvent,
+  Message,
+  MessagesSnapshotEvent,
+  RunAgentInput,
+} from "@ag-ui/client";
+import { firstValueFrom, toArray } from "rxjs";
+import { describe, expect, it } from "vitest";
+import { createHashbrownAdapter } from "@standard_ui/hashbrown";
+import { jsonRender } from "@standard_ui/json-render";
+import { createOpenUI } from "@standard_ui/openui";
+import type { StandardUIV1 } from "@standard_ui/ag-ui";
+import { GENERATIVE_UI_CONTEXT_DESCRIPTION } from "@copilotkit/shared";
+import {
+  CopilotKitStandardUIMiddleware,
+  StandardUIThreads,
+  a2uiFromCatalog,
+} from "../generative-ui";
+import type { GenerativeUIAdapterFactory } from "../generative-ui";
+import {
+  ScriptedAgent,
+  chunk,
+  renderCall,
+  uiProps,
+} from "./helpers/standard-ui-agent";
+
+type Format = StandardUIV1 | GenerativeUIAdapterFactory;
+
+const markdownProps = () =>
+  uiProps({ extensions: { copilotkit_transport: "markdown" } });
+const sidebarProps = () =>
+  uiProps({
+    extensions: {
+      copilotkit_targets: [
+        { id: "chat", kind: "chat" },
+        { id: "sidebar", kind: "inline", description: "The right panel" },
+      ],
+    },
+  });
+
+/** One adapter, with a document in its language that shows one ProductCard. */
+interface Library {
+  name: string;
+  format: Format;
+  /** The info string of the fence opener that the guide names. */
+  fence: string;
+  /** The `render_ui` args, without a target. */
+  args: string;
+  /** The text inside the fence. */
+  fenced: string;
+}
+
+const a2uiMessages = [
+  {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "s1",
+      catalogId: "shop",
+      components: [{ id: "root", component: "ProductCard", name: "Lamp" }],
+    },
+  },
+];
+
+const hashbrownDocument = {
+  ui: [{ ProductCard: { props: { name: "Lamp" } } }],
+};
+
+const jsonRenderSpec = {
+  root: "card",
+  elements: {
+    card: { type: "ProductCard", props: { name: "Lamp" }, children: [] },
+  },
+};
+
+const openuiProgram = 'root = ProductCard("Lamp")';
+
+const libraries: Library[] = [
+  {
+    name: "A2UI (default)",
+    format: a2uiFromCatalog(),
+    fence: "a2ui",
+    args: JSON.stringify({ messages: a2uiMessages }),
+    fenced: JSON.stringify({ messages: a2uiMessages }),
+  },
+  {
+    name: "OpenUI",
+    format: createOpenUI({
+      library: {
+        root: "ProductCard",
+        schema: {
+          properties: { ProductCard: { $ref: "#/$defs/ProductCard" } },
+          $defs: {
+            ProductCard: {
+              type: "object",
+              properties: { name: { type: "string" } },
+              required: ["name"],
+            },
+          },
+        },
+      },
+    }),
+    fence: 'ui language="text/vnd.openui-lang;version=1.0"',
+    args: JSON.stringify({ ui: openuiProgram }),
+    fenced: openuiProgram,
+  },
+  {
+    name: "Hashbrown",
+    format: createHashbrownAdapter({
+      components: [
+        {
+          name: "ProductCard",
+          description: "A product",
+          props: { name: { type: "string" } },
+        },
+      ],
+    }),
+    fence: 'ui language="application/vnd.hashbrown.ui+json;version=0.9"',
+    args: JSON.stringify(hashbrownDocument),
+    fenced: JSON.stringify(hashbrownDocument),
+  },
+  {
+    name: "json-render",
+    format: jsonRender,
+    fence: 'ui language="application/vnd.json-render+json;version=0.23"',
+    args: JSON.stringify(jsonRenderSpec),
+    fenced: JSON.stringify(jsonRenderSpec),
+  },
+];
+
+function fencedText(fence: string, body: string): BaseEvent[] {
+  const text = `Here it is:\n\`\`\`${fence}\n${body}\n\`\`\`\nDone.`;
+  return [
+    {
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "msg-1",
+      role: "assistant",
+    },
+    ...chunk(text, 5).map((delta) => ({
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "msg-1",
+      delta,
+    })),
+    { type: EventType.TEXT_MESSAGE_END, messageId: "msg-1" },
+  ];
+}
+
+/** A backend tool result that shows one core document. */
+function backendResult(): BaseEvent {
+  const message = {
+    type: "surface.create",
+    surfaceId: "backend-1",
+    document: {
+      root: "card",
+      components: {
+        card: { type: "ProductCard", props: { name: "Lamp" } },
+      },
+    },
+  };
+  return {
+    type: EventType.TOOL_CALL_RESULT,
+    messageId: "result-1",
+    toolCallId: "lookup-1",
+    content: JSON.stringify({ "standard-ui": [message] }),
+  };
+}
+
+async function run(
+  format: Format,
+  script: BaseEvent[],
+  options: {
+    forwardedProps?: Record<string, unknown>;
+    tools?: RunAgentInput["tools"];
+    threads?: StandardUIThreads;
+  } = {},
+) {
+  const agent = new ScriptedAgent([
+    { type: EventType.RUN_STARTED, threadId: "t1", runId: "r1" },
+    ...script,
+    { type: EventType.RUN_FINISHED, threadId: "t1", runId: "r1" },
+  ]);
+  const input: RunAgentInput = {
+    threadId: "t1",
+    runId: "r1",
+    state: {},
+    messages: [],
+    tools: options.tools ?? [],
+    context: [],
+    forwardedProps: options.forwardedProps ?? uiProps(),
+  };
+  const middleware = new CopilotKitStandardUIMiddleware({
+    format,
+    agentId: "agent-1",
+    threads: options.threads ?? new StandardUIThreads(),
+  });
+  const output = await firstValueFrom(
+    middleware.run(input, agent).pipe(toArray()),
+  );
+  return { output, input: agent.lastInput!, middleware };
+}
+
+type Run = Awaited<ReturnType<typeof run>>;
+
+function snapshotOf(output: BaseEvent[], surfaceId: string) {
+  const snapshot = output.find(
+    (e): e is ActivitySnapshotEvent =>
+      e.type === EventType.ACTIVITY_SNAPSHOT &&
+      e.messageId === `standard-ui:${surfaceId}`,
+  );
+  if (!snapshot) throw new Error(`no ACTIVITY_SNAPSHOT for ${surfaceId}`);
+  return snapshot;
+}
+
+/** The surface as the thread holds it at the end of the run. */
+function surfaceOf({ middleware }: Run, surfaceId: string) {
+  const content = middleware.encoder("t1").content(surfaceId);
+  if (!content) throw new Error(`the thread has no surface ${surfaceId}`);
+  return content;
+}
+
+/** The components of the surface, without their ids. */
+function componentsOf(result: Run, surfaceId: string) {
+  return Object.values(surfaceOf(result, surfaceId).document?.components ?? {});
+}
+
+const productCard = expect.objectContaining({
+  type: "ProductCard",
+  props: expect.objectContaining({ name: "Lamp" }),
+});
+
+function guideOf(input: RunAgentInput) {
+  return input.context.find(
+    (c) => c.description === GENERATIVE_UI_CONTEXT_DESCRIPTION,
+  )?.value;
+}
+
+function streamedArgs(output: BaseEvent[], toolCallId: string) {
+  return output
+    .filter(
+      (e) => e.type === EventType.TOOL_CALL_ARGS && e.toolCallId === toolCallId,
+    )
+    .map((e) => e.delta)
+    .join("");
+}
+
+describe.each(libraries)(
+  "CopilotKitStandardUIMiddleware with $name",
+  (library) => {
+    it("shows a render_ui call as a standard-ui surface", async () => {
+      const result = await run(library.format, renderCall(library.args));
+
+      const snapshot = snapshotOf(result.output, "call-1");
+      expect(snapshot.activityType).toBe("standard-ui");
+      expect(snapshot.content).toMatchObject({
+        surfaceId: "call-1",
+        target: "chat",
+        catalog: { id: "shop" },
+        options: { syncData: "always" },
+      });
+      expect(surfaceOf(result, "call-1").status).toBe("ready");
+      expect(componentsOf(result, "call-1")).toContainEqual(productCard);
+    });
+
+    it("tells a markdown-transport run to write its fence", async () => {
+      const { input } = await run(library.format, [], {
+        forwardedProps: markdownProps(),
+      });
+
+      expect(guideOf(input)).toContain(
+        `write it in a code fence that opens with the line \`\`\`${library.fence} and closes`,
+      );
+    });
+
+    it("shows a fence of its language as a standard-ui surface", async () => {
+      const result = await run(
+        library.format,
+        fencedText(library.fence, library.fenced),
+        { forwardedProps: markdownProps() },
+      );
+
+      const snapshot = snapshotOf(result.output, "msg-1");
+      expect(snapshot.activityType).toBe("standard-ui");
+      expect(snapshot.content).toMatchObject({
+        target: "chat",
+        options: { syncData: "always" },
+      });
+      expect(surfaceOf(result, "msg-1").status).toBe("ready");
+      expect(componentsOf(result, "msg-1")).toContainEqual(productCard);
+    });
+
+    it("shows the standard-ui messages of a backend tool result", async () => {
+      const result = await run(library.format, [backendResult()]);
+
+      const snapshot = snapshotOf(result.output, "backend-1");
+      expect(snapshot.activityType).toBe("standard-ui");
+      expect(componentsOf(result, "backend-1")).toContainEqual(productCard);
+    });
+  },
+);
+
+describe("StandardUIThreads", () => {
+  it("keeps one encoder for each agent and thread", () => {
+    const threads = new StandardUIThreads();
+    const first = threads.encoder("agent-1", "t1");
+
+    expect(threads.encoder("agent-1", "t1")).toBe(first);
+    expect(threads.encoder("agent-2", "t1")).not.toBe(first);
+    expect(threads.encoder("agent-1", "t2")).not.toBe(first);
+  });
+
+  it("drops the thread used the longest time ago past 1000 threads", () => {
+    const threads = new StandardUIThreads();
+    const first = threads.encoder("agent-1", "thread-0");
+    const second = threads.encoder("agent-1", "thread-1");
+    // Use the first thread again, so the second is now the oldest.
+    threads.encoder("agent-1", "thread-0");
+    for (let i = 2; i <= 1000; i++) threads.encoder("agent-1", `thread-${i}`);
+
+    expect(threads.encoder("agent-1", "thread-0")).toBe(first);
+    expect(threads.encoder("agent-1", "thread-1")).not.toBe(second);
+  });
+});
+
+describe("CopilotKitStandardUIMiddleware", () => {
+  const format = a2uiFromCatalog();
+
+  it("gives a tool-transport run the render tool and one guide, in place of the client's", async () => {
+    const { input } = await run(format, [], {
+      tools: [{ name: "render_ui", description: "client", parameters: {} }],
+    });
+
+    const renderTools = input.tools.filter((t) => t.name === "render_ui");
+    expect(renderTools).toHaveLength(1);
+    expect(renderTools[0].description).toBe("Shows UI to the user.");
+    expect(Object.keys(renderTools[0].parameters.properties)).toEqual([
+      "messages",
+    ]);
+    expect(guideOf(input)).toContain(
+      "Each render_ui call shows a new surface.",
+    );
+  });
+
+  it("gives the render tool only the top level of the adapter schema", async () => {
+    const { input } = await run(format, []);
+
+    const tool = input.tools.find((t) => t.name === "render_ui");
+    expect(tool?.parameters).toEqual({
+      type: "object",
+      description: expect.any(String),
+      properties: { messages: { type: "array", items: {} } },
+      required: ["messages"],
+    });
+  });
+
+  it("gives a text language a string arg named ui", async () => {
+    const openui = libraries.find((l) => l.name === "OpenUI")!.format;
+    const { input } = await run(openui, []);
+
+    const tool = input.tools.find((t) => t.name === "render_ui");
+    expect(tool?.parameters.properties).toEqual({
+      ui: { type: "string", description: expect.any(String) },
+    });
+  });
+
+  it("gives a markdown-transport run no render tool, and a guide that names the fence", async () => {
+    const { input } = await run(format, [], {
+      forwardedProps: markdownProps(),
+    });
+
+    expect(input.tools).toEqual([]);
+    expect(guideOf(input)).toContain("```a2ui");
+    expect(guideOf(input)).not.toContain("render_ui");
+  });
+
+  it("gives a markdown run of another language no a2ui fence and no vendor fence", async () => {
+    const openui = libraries.find((l) => l.name === "OpenUI")!.format;
+    const { input } = await run(openui, [], {
+      forwardedProps: markdownProps(),
+    });
+
+    expect(guideOf(input)).not.toContain("```a2ui");
+    expect(guideOf(input)).not.toContain("```openui");
+  });
+
+  it("does not read a fence named after the vendor of another language", async () => {
+    const openui = libraries.find((l) => l.name === "OpenUI")!.format;
+    const result = await run(openui, fencedText("openui", openuiProgram), {
+      forwardedProps: markdownProps(),
+    });
+
+    expect(() => snapshotOf(result.output, "msg-1")).toThrow();
+  });
+
+  it("reads an A2UI fence written as ui language too", async () => {
+    const result = await run(
+      format,
+      fencedText(
+        'ui language="application/a2ui+json"',
+        JSON.stringify({ messages: a2uiMessages }),
+      ),
+      { forwardedProps: markdownProps() },
+    );
+
+    expect(componentsOf(result, "msg-1")).toContainEqual(productCard);
+  });
+
+  it("adds no tool and no guide without an envelope, and still shows backend tool results", async () => {
+    const result = await run(format, [backendResult()], {
+      forwardedProps: {},
+    });
+
+    expect(result.input.tools).toEqual([]);
+    expect(result.input.context).toEqual([]);
+    expect(componentsOf(result, "backend-1")).toContainEqual(productCard);
+  });
+
+  describe("targets", () => {
+    const args = JSON.stringify({ messages: a2uiMessages });
+
+    it("puts the target first in the render_ui parameters when the app has more than chat", async () => {
+      const { input } = await run(format, [], {
+        forwardedProps: sidebarProps(),
+      });
+
+      const tool = input.tools.find((t) => t.name === "render_ui");
+      expect(Object.keys(tool?.parameters.properties)).toEqual([
+        "target",
+        "messages",
+      ]);
+      expect(tool?.parameters.properties.target.enum).toEqual([
+        "chat",
+        "sidebar",
+      ]);
+      expect(tool?.parameters.required).toEqual(["target", "messages"]);
+      expect(guideOf(input)).toContain(
+        "- sidebar (a named area of the app): The right panel",
+      );
+    });
+
+    it("reads the target from the args, and the client still gets the args as the model wrote them", async () => {
+      const targeted = `{"target":"sidebar",${args.slice(1)}`;
+      const result = await run(format, renderCall(targeted), {
+        forwardedProps: sidebarProps(),
+      });
+
+      expect(snapshotOf(result.output, "call-1").content).toMatchObject({
+        target: "sidebar",
+      });
+      expect(componentsOf(result, "call-1")).toContainEqual(productCard);
+      expect(streamedArgs(result.output, "call-1")).toBe(targeted);
+    });
+
+    it("shows the surface in chat when the args have no target", async () => {
+      const result = await run(format, renderCall(args), {
+        forwardedProps: sidebarProps(),
+      });
+
+      expect(snapshotOf(result.output, "call-1").content).toMatchObject({
+        target: "chat",
+      });
+      expect(componentsOf(result, "call-1")).toContainEqual(productCard);
+      expect(streamedArgs(result.output, "call-1")).toBe(args);
+    });
+
+    it("still ends a call whose args stop inside the target", async () => {
+      const result = await run(format, renderCall('{"target":"side'), {
+        forwardedProps: sidebarProps(),
+      });
+
+      const toolResult = result.output.find(
+        (e) =>
+          e.type === EventType.TOOL_CALL_RESULT && e.toolCallId === "call-1",
+      );
+      expect(JSON.parse(String(toolResult?.content))).toMatchObject({
+        status: "failed",
+      });
+      expect(streamedArgs(result.output, "call-1")).toBe('{"target":"side');
+    });
+
+    it("shows the surface in chat when the target is not a target of the app", async () => {
+      const targeted = `{"target":"footer",${args.slice(1)}`;
+      const result = await run(format, renderCall(targeted), {
+        forwardedProps: sidebarProps(),
+      });
+
+      expect(snapshotOf(result.output, "call-1").content).toMatchObject({
+        target: "chat",
+      });
+      expect(componentsOf(result, "call-1")).toContainEqual(productCard);
+    });
+  });
+
+  it("adds the activities of an earlier run to a later snapshot, after the message that made each one", async () => {
+    const threads = new StandardUIThreads();
+    await run(format, renderCall(JSON.stringify({ messages: a2uiMessages })), {
+      threads,
+    });
+    const history: Message[] = [
+      { id: "u1", role: "user", content: "Show a lamp" },
+      {
+        id: "a1",
+        role: "assistant",
+        toolCalls: [
+          {
+            id: "call-1",
+            type: "function",
+            function: { name: "render_ui", arguments: "{}" },
+          },
+        ],
+      },
+      { id: "tool-1", role: "tool", toolCallId: "call-1", content: "{}" },
+      { id: "a2", role: "assistant", content: "Here is the lamp." },
+    ];
+
+    const { output } = await run(
+      format,
+      [{ type: EventType.MESSAGES_SNAPSHOT, messages: history }],
+      { threads },
+    );
+
+    const snapshot = output.find(
+      (e): e is MessagesSnapshotEvent => e.type === EventType.MESSAGES_SNAPSHOT,
+    );
+    expect(snapshot?.messages.map((m) => m.id)).toEqual([
+      "u1",
+      "a1",
+      "standard-ui:call-1",
+      "tool-1",
+      "a2",
+    ]);
+    expect(snapshot?.messages[2]).toMatchObject({
+      role: "activity",
+      activityType: "standard-ui",
+      content: { surfaceId: "call-1", status: "ready" },
+    });
+  });
+});

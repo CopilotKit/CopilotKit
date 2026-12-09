@@ -1,12 +1,22 @@
 export * from "./core/runtime";
 
-// Export the generative UI middlewares and surface writer
+// Export the generative UI middlewares, surface writer and formats
 export {
   A2UIV09BridgeMiddleware,
-  GenerativeUIMiddleware,
+  CopilotKitStandardUIMiddleware,
+  StandardUIThreads,
   createSurfaceWriter,
+  a2uiFromCatalog,
+  a2uiV09,
+  A2UI_V09_FORMAT_ID,
 } from "./generative-ui";
-export type { GenerativeUISurfaceWriter } from "./generative-ui";
+export type {
+  A2UIV09Format,
+  CopilotKitStandardUIMiddlewareOptions,
+  GenerativeUIAdapterFactory,
+  GenerativeUIRuntimeFormat,
+  GenerativeUISurfaceWriter,
+} from "./generative-ui";
 
 // Export the A2UI / Open Generative UI middleware and the recorded-event
 // transforms (moved from `@copilotkit/shared/event-transforms` in 2.0)

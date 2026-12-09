@@ -11,6 +11,7 @@ import { A2UI_COMPONENT_ID_REF } from "../child-refs";
 import {
   GENERATIVE_UI_AGENT_FUNCTION_CALLS,
   GENERATIVE_UI_AGENT_FUNCTION_CALLS_OFF_REASON,
+  readComponentExtensions,
 } from "../types";
 import type { GenerativeUIManifest } from "../types";
 
@@ -80,6 +81,12 @@ const callFunction = (fields: Record<string, unknown>) => ({
 /** A valid ProductCard with `props` added or replaced. */
 const card = (props: Record<string, unknown>) =>
   update({ id: "c1", component: "ProductCard", name: "A", price: 1, ...props });
+/** A component node with this `metadata`. */
+const textNode = (metadata: unknown) => ({
+  id: "c1",
+  component: "Text",
+  metadata,
+});
 
 const reasonOf = (
   op: unknown,
@@ -322,6 +329,147 @@ describe("validateOperation: surface updates", () => {
     expect(reasonOf(card({ metadata: { extensions: 1 } }))).toBe(
       'component "c1": metadata must be { "extensions": { ... } }',
     );
+  });
+
+  describe("CopilotKit extensions in metadata.extensions.copilotkit", () => {
+    /** A valid ProductCard with these CopilotKit extensions. */
+    const withExtensions = (copilotkit: unknown) =>
+      card({ metadata: { extensions: { copilotkit } } });
+    const prefix = 'component "c1": metadata.extensions.copilotkit';
+
+    it("accepts visible as a boolean, a data binding or a value function", () => {
+      expect(reasonOf(withExtensions({ visible: false }))).toBe("ok");
+      expect(
+        reasonOf(withExtensions({ visible: { "@path": "/hasCountry" } })),
+      ).toBe("ok");
+      expect(
+        reasonOf(
+          withExtensions({
+            visible: {
+              "@call": "calc",
+              args: { expression: "seats > 0", seats: { "@path": "/seats" } },
+            },
+          }),
+        ),
+      ).toBe("ok");
+    });
+
+    it("accepts watch with an event and with a declared function, also in createSurface", () => {
+      const copilotkit = {
+        watch: {
+          "/country": { event: { name: "countryChanged" } },
+          "/cart/items": {
+            functionCall: { "@call": "addToCart", args: { sku: "a" } },
+          },
+        },
+      };
+      expect(reasonOf(withExtensions(copilotkit), { functions })).toBe("ok");
+      expect(
+        reasonOf(
+          create({
+            components: [
+              {
+                id: "root",
+                component: "ProductGrid",
+                metadata: { extensions: { copilotkit } },
+              },
+            ],
+          }),
+          { functions },
+        ),
+      ).toBe("ok");
+    });
+
+    it("rejects a visible value that is not a dynamic boolean", () => {
+      expect(reasonOf(withExtensions({ visible: "yes" }))).toBe(
+        `${prefix}.visible: must be true, false, {"@path": "/x"} or a function value`,
+      );
+      expect(
+        reasonOf(withExtensions({ visible: { "@call": "addToCart" } })),
+      ).toMatch(
+        /^component "c1": metadata\.extensions\.copilotkit\.visible: "addToCart" is not a basic function; a dynamic boolean can call only /,
+      );
+    });
+
+    it("rejects a watch key that is not a JSON pointer", () => {
+      expect(
+        reasonOf(
+          withExtensions({
+            watch: { country: { event: { name: "countryChanged" } } },
+          }),
+        ),
+      ).toBe(
+        `${prefix}.watch["country"]: the key must be an absolute JSON pointer, like "/country"`,
+      );
+    });
+
+    it("rejects a watch functionCall to a function that is not declared", () => {
+      expect(
+        reasonOf(
+          withExtensions({
+            watch: {
+              "/country": { functionCall: { "@call": "removeFromCart" } },
+            },
+          }),
+          { functions },
+        ),
+      ).toBe(
+        `${prefix}.watch["/country"]: function "removeFromCart" is not exposed to generative UI`,
+      );
+    });
+
+    it("rejects an unknown key and extensions that are not an object", () => {
+      expect(reasonOf(withExtensions({ hidden: true }))).toBe(
+        `${prefix}: unknown key "hidden"; use "visible" or "watch"`,
+      );
+      expect(reasonOf(withExtensions(true))).toBe(
+        `${prefix}: must be { "visible": ..., "watch": { "/path": { ... } } }`,
+      );
+    });
+
+    it("keeps visible and watch as normal props of a catalog component that declares them", () => {
+      const toggleManifest = {
+        ...manifest,
+        components: {
+          ...manifest.components,
+          Toggle: {
+            props: {
+              type: "object",
+              properties: {
+                visible: { type: "string" },
+                watch: { type: "string" },
+              },
+            },
+          },
+        },
+      };
+      const result = validateOperation(
+        update({
+          id: "t1",
+          component: "Toggle",
+          visible: "yes",
+          watch: "country",
+          metadata: { extensions: { copilotkit: { visible: false } } },
+        }),
+        { manifest: toggleManifest, knownSurfaces },
+      );
+      expect(result).toEqual({ ok: true });
+    });
+
+    it("reads the extensions of a node, and gives undefined when they are missing or not an object", () => {
+      expect(
+        readComponentExtensions(
+          textNode({ extensions: { copilotkit: { visible: false } } }),
+        ),
+      ).toEqual({ visible: false });
+      expect(readComponentExtensions({ id: "c1", component: "Text" })).toBe(
+        undefined,
+      );
+      expect(
+        readComponentExtensions(textNode({ extensions: { copilotkit: 1 } })),
+      ).toBe(undefined);
+      expect(readComponentExtensions(textNode("x"))).toBe(undefined);
+    });
   });
 
   it("rejects slot values that are not id references or reference the node itself", () => {

@@ -16,13 +16,13 @@ import {
   createFunctionCallRunner,
   createGenerativeUIDebugSource,
   createGenerativeUIDispatcher,
+  createStandardUISession,
   describeGenerativeUIRun,
   envelopeOptionsFor,
-  getMarkdownSurfaceSource,
   GenerativeUISurfaceManager,
-  markdownFunctionCalls,
   parseGenerativeUISurfaceContent,
   surfaceLabelResolver,
+  watchGenerativeUISurfaces,
 } from "@copilotkit/core/generative-ui";
 import type { ReadonlyMessages } from "@copilotkit/core/generative-ui";
 import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
@@ -34,13 +34,20 @@ import type { CopilotKitCoreVue } from "../lib/vue-core";
 import { useShallowStableRef } from "../lib/shallow-stable";
 import { catalogIdsOf } from "./catalog";
 import type { GenerativeUI } from "./catalog";
-import { useGenerativeUIMarkdownContext } from "./markdown/context";
 import type {
   GenerativeUIConfig,
   GenerativeUIRuntime,
 } from "./runtime-context";
 
 const isDevelopment = () => process.env.NODE_ENV !== "production";
+
+/**
+ * The envelope options of a run. The client sends no context entries: the
+ * runtime gives the model the markdown guide and the components.
+ */
+function runEnvelopeOptions(config: GenerativeUIConfig) {
+  return envelopeOptionsFor({ ...config, sendContext: false });
+}
 
 /**
  * The malformed-content warnings already printed, by manager, so each
@@ -122,7 +129,13 @@ function createRootCore(
         surfaceId,
         error: new Error(`operation ${index} rejected: ${reason}`),
       }),
+    // A user edit of a Standard UI surface goes to its Standard UI client,
+    // so the next run sends it. The session exists before any user write.
+    onUserWrite: (write) => session.onUserWrite(write),
   });
+  // The `standard-ui` surfaces of the agents: the session shows them in
+  // the manager, and sends the user edits and actions back to the agent.
+  const session = createStandardUISession({ copilotkit, manager, ui });
   const dispatcher = createGenerativeUIDispatcher({
     getDeclared: () => ui.functions,
     onError: ({ name, origin, error }) => {
@@ -192,7 +205,7 @@ function createRootCore(
     const envelope = buildGenerativeUIEnvelope(
       { ui, manager, dispatcher },
       agent.threadId,
-      { ...envelopeOptionsFor(latest), action },
+      { ...runEnvelopeOptions(latest), action },
     );
     const id = copilotkit.addScopedProperties({
       properties: { [COPILOTKIT_FORWARDED_PROPS_KEY]: { ui: envelope } },
@@ -252,10 +265,17 @@ function createRootCore(
         ? manager.getSurface(agent.threadId, event.surfaceId)
         : undefined;
       const resolveLabel = surface ? surfaceLabelResolver(surface) : undefined;
+      const userMessage = buildActionMessageText(event, resolveLabel);
+      // A Standard UI surface sends the event as a Standard UI action. The
+      // session adds the user message and starts the run.
+      if (session.owns(agent.threadId, event.surfaceId)) {
+        await session.sendAction(agent, event, userMessage);
+        return { ok: true, result: undefined };
+      }
       agent.addMessage({
         id: randomUUID(),
         role: "user",
-        content: buildActionMessageText(event, resolveLabel),
+        content: userMessage,
       });
       // Set now, not at the run start: while another agent runs, this run
       // starts with no run-start notification.
@@ -274,6 +294,7 @@ function createRootCore(
   return {
     copilotkit,
     manager,
+    session,
     dispatcher,
     ui,
     forwardEvent,
@@ -289,7 +310,8 @@ type RootCore = ReturnType<typeof createRootCore>;
 /**
  * Subscribes the root to core and the agents: the envelope at each run
  * start, and the surfaces and function calls of each message change. Sets
- * the inspector debug source. Returns the cleanup.
+ * the inspector debug source, and runs the `watch` actions of the surfaces
+ * (for every transport). Returns the cleanup.
  */
 function connectRootCore(
   core: RootCore,
@@ -303,11 +325,12 @@ function connectRootCore(
   const debug = createGenerativeUIDebugSource(core, () => {
     const latest: GenerativeUIConfig = latestConfig() ?? { ui: core.ui };
     return {
-      options: envelopeOptionsFor(latest),
+      options: runEnvelopeOptions(latest),
       agentIds: latest.agentIds,
     };
   });
   copilotkit.ɵsetGenerativeUIDebugSource(debug.source);
+  const stopWatching = watchGenerativeUISurfaces(core);
   const removeEnvelope = () => {
     if (envelopeId === undefined) return;
     copilotkit.removeScopedProperties(envelopeId);
@@ -323,7 +346,7 @@ function connectRootCore(
     const run = describeGenerativeUIRun(
       core,
       agent.threadId,
-      envelopeOptionsFor(latest),
+      runEnvelopeOptions(latest),
     );
     envelopeId = copilotkit.addScopedProperties({
       properties: {
@@ -344,10 +367,10 @@ function connectRootCore(
     }
   };
   /**
-   * The tool transport reads the surface activity messages. The markdown
-   * transport reads the ```a2ui fences of the assistant messages, and builds
-   * the surfaces of the thread from them again on each change. Both give
-   * their function calls to the one runner.
+   * The tool transport reads the `generative-ui` surface activity messages.
+   * In the markdown transport, the runtime makes a `standard-ui` surface
+   * for each UI fence, and the Standard UI session shows it. Both give the
+   * function calls of the activities to the one runner.
    */
   const readMessages = (
     agent: AbstractAgent,
@@ -356,19 +379,13 @@ function connectRootCore(
   ) => {
     const requests = activityFunctionCalls(messages);
     const { threadId } = agent;
-    if (latestConfig()?.transport !== "markdown") {
+    const latest = latestConfig();
+    if (latest?.transport !== "markdown") {
       ingestMessages(core.manager, agent, messages);
     } else if (threadId) {
       // A thread switch can happen with no run start. The named targets must
       // show the surfaces of the thread that the messages belong to.
       core.manager.setActiveThread(threadId);
-      const calls = getMarkdownSurfaceSource(core).sync(
-        threadId,
-        agent.agentId,
-        messages,
-        { running },
-      );
-      requests.push(...markdownFunctionCalls(calls));
     }
     core.functionCalls.run(agent, requests, messages, running);
   };
@@ -377,7 +394,12 @@ function connectRootCore(
     // envelope set here goes with this run. Tool-call follow-up runs do not
     // fire it. The scoped entry stays until the next run start replaces it,
     // so the follow-up runs send the same envelope.
+    // Core fires it for a connect too, so the agent of a reloaded thread is
+    // attached before its history loads, and its surfaces come back.
     onAgentRunStarted: ({ agent }) => {
+      // Attach first: the session adds the `standard-ui` run property of
+      // the agent, and core reads the properties after this callback.
+      core.session.attach(agent);
       core.manager.setActiveThread(agent.threadId);
       const latest = latestConfig();
       if (latest) setEnvelope(agent, latest);
@@ -400,12 +422,14 @@ function connectRootCore(
     },
   });
   return () => {
+    stopWatching();
     subscription.unsubscribe();
     for (const agentSubscription of agentSubscriptions) {
       agentSubscription.unsubscribe();
     }
     // Stop advertising a generative UI that is no longer mounted.
     core.dropAllActions();
+    core.session.dispose();
     removeEnvelope();
     if (copilotkit.ɵgenerativeUIDebugSource === debug.source) {
       copilotkit.ɵsetGenerativeUIDebugSource(undefined);
@@ -419,11 +443,13 @@ function connectRootCore(
  * in the setup of the provider, and `provide` the result with
  * `GenerativeUIRuntimeKey`.
  *
- * - The manager, the dispatcher, and the function-call runner are built once
- *   for each `ui` and core instance.
+ * - The manager, the dispatcher, the Standard UI session, and the
+ *   function-call runner are built once for each `ui` and core instance.
+ *   The session gets each agent at its run start or connect.
  * - The runtime object is built again when the theme (compared shallowly)
  *   or the transport changes, so components that read it render again.
- * - The subscriptions, the envelope, the markdown context entries, and the
+ * - The subscriptions, the `watch` actions of the surfaces, the envelope,
+ *   the Standard UI session, the markdown context entries, and the
  *   inspector debug source are removed when `ui` or the core changes, and
  *   when the effect scope is disposed.
  *
@@ -485,14 +511,6 @@ export function useGenerativeUIRoot(
     },
     { immediate: true },
   );
-
-  useGenerativeUIMarkdownContext(copilotkit, core, {
-    enabled: () => {
-      const latest = config();
-      return latest?.transport === "markdown" && latest.sendContext !== false;
-    },
-    agentIds: () => config()?.agentIds,
-  });
 
   return runtime;
 }
