@@ -15,6 +15,7 @@ import type {
   ConversationStore,
   MessageRef,
   ProviderActor,
+  EphemeralResult,
   UserQuery,
   IngressIdentityContext,
 } from "@copilotkit/channels-core";
@@ -80,6 +81,17 @@ interface TeamsMessageRef extends MessageRef {
  * `sink.onInteraction` to resolve the waiter. This path needs no Microsoft
  * credentials in the local M365 Agents Playground.
  */
+/** Whether an opaque reply target carries a Teams conversation reference. */
+function hasTeamsReference(target: ReplyTarget): target is TeamsReplyTarget {
+  return (
+    typeof target === "object" &&
+    target !== null &&
+    "reference" in target &&
+    typeof target.reference === "object" &&
+    target.reference !== null
+  );
+}
+
 export class TeamsAdapter implements PlatformAdapter {
   readonly platform = "teams";
   readonly capabilities: SurfaceCapabilities;
@@ -108,6 +120,8 @@ export class TeamsAdapter implements PlatformAdapter {
       // Streamed by message edit (post-then-updateActivity), not native
       // token-by-token streaming, but the engine's streaming path is honored.
       supportsStreaming: true,
+      // In a personal chat only; see `postEphemeral`.
+      supportsEphemeral: true,
     };
   }
 
@@ -493,6 +507,26 @@ export class TeamsAdapter implements PlatformAdapter {
         ? await this.sendText(t, payload.text)
         : await this.sendCard(t, payload.card);
     return { id, conversationKey: t.conversationKey, context: t.context };
+  }
+
+  /**
+   * A personal chat has one person in it, so an ordinary reply is private.
+   * `Action.Submit` clicks arrive as Message activities with no invoke to
+   * answer, so a group chat or channel has no reply limited to the clicker,
+   * and a personal chat reaches only its own participant.
+   */
+  async postEphemeral(
+    target: ReplyTarget,
+    user: ProviderActor | string,
+    ir: ChannelNode[],
+  ): Promise<EphemeralResult | null> {
+    if (!hasTeamsReference(target)) return null;
+    const t = target;
+    if (t.reference.conversation?.conversationType !== "personal") return null;
+    const userId = typeof user === "string" ? user : user.id;
+    const participantId = t.reference.user?.id;
+    if (!userId || (participantId && participantId !== userId)) return null;
+    return { ok: true, usedFallback: false, ref: await this.post(t, ir) };
   }
 
   async update(ref: MessageRef, ir: ChannelNode[]): Promise<void> {

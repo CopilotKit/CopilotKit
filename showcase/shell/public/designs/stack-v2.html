@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- impeccable-disable nested-cards, overused-font, hero-eyebrow-chip: an archived design exploration of the stack diagram, kept as drawn; its nested cards, face and eyebrow are the explored layout -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -13,12 +14,12 @@
         --surface-tint: rgba(190, 194, 255, 0.1);
         --text: #010507;
         --text-secondary: #57575b;
-        --text-muted: #838389;
+        --text-muted: #66666b;
         --border: #dbdbe5;
         --border-strong: rgba(1, 5, 7, 0.12);
         --lilac: #bec2ff;
         --mint: #85ecce;
-        --mint-deep: #189370;
+        --mint-deep: #147b5e;
         --orange: #ffac4d;
         --yellow: #fff388;
         --blue: #3d92e8;
@@ -186,7 +187,7 @@
         padding: 8px 12px;
         border-radius: var(--radius-pill);
         font-family: "Spline Sans Mono", "SFMono-Regular", monospace;
-        font-size: 11px;
+        font-size: 12px;
         line-height: 1;
         letter-spacing: 1.3px;
         text-transform: uppercase;
@@ -265,7 +266,7 @@
       }
 
       .chip-state {
-        color: #b7670d;
+        color: #9f5a0b;
         background: rgba(255, 172, 77, 0.15);
         border-color: rgba(255, 172, 77, 0.42);
       }
@@ -315,7 +316,7 @@
 
       .subgroup-label {
         font-family: "Spline Sans Mono", "SFMono-Regular", monospace;
-        font-size: 10px;
+        font-size: 12px;
         line-height: 1;
         letter-spacing: 1.3px;
         text-transform: uppercase;
@@ -337,7 +338,7 @@
         margin: 6px auto 12px;
         color: var(--text-muted);
         font-family: "Spline Sans Mono", "SFMono-Regular", monospace;
-        font-size: 8px;
+        font-size: 12px;
         letter-spacing: 1px;
         text-transform: uppercase;
       }
@@ -438,7 +439,7 @@
         box-shadow: 0 18px 34px rgba(1, 5, 7, 0.06);
       }
 
-      .central-node h3 {
+      .central-node h2 {
         font-size: 24px;
         line-height: 1.1;
         letter-spacing: -0.03em;
@@ -497,7 +498,7 @@
 
       .wing-label {
         font-family: "Spline Sans Mono", "SFMono-Regular", monospace;
-        font-size: 10px;
+        font-size: 12px;
         line-height: 1;
         letter-spacing: 1.3px;
         text-transform: uppercase;
@@ -505,7 +506,7 @@
       }
 
       .wing-desc {
-        font-size: 11px;
+        font-size: 12px;
         line-height: 1.5;
         color: var(--text-muted);
         text-align: center;
@@ -935,7 +936,7 @@
               class="tag"
               style="
                 background: rgba(133, 236, 206, 0.18);
-                color: #189370;
+                color: #147b5e;
                 border: 1px solid rgba(133, 236, 206, 0.42);
               "
               >Interaction Patterns</span
@@ -963,7 +964,7 @@
               class="tag"
               style="
                 background: rgba(255, 172, 77, 0.15);
-                color: #b7670d;
+                color: #9f5a0b;
                 border: 1px solid rgba(255, 172, 77, 0.32);
               "
               >State Sync</span
@@ -984,7 +985,7 @@
 
         <div class="central">
           <div class="central-node central-cpk">
-            <h3>CopilotKit</h3>
+            <h2>CopilotKit</h2>
             <p>Runtime, SDK, and UI bindings</p>
           </div>
         </div>
@@ -993,7 +994,7 @@
 
         <div class="central">
           <div class="central-node central-agui">
-            <h3>AG-UI Protocol</h3>
+            <h2>AG-UI Protocol</h2>
             <p>Agent to UI interop standard</p>
           </div>
         </div>
@@ -1075,7 +1076,7 @@
             <span class="desc">Where you deploy and run your agents</span>
           </div>
           <div class="layer-content">
-            <div class="chip chip-platform">LangSmith / LangGraph Cloud</div>
+            <div class="chip chip-platform">LangSmith Deployment</div>
             <div class="chip chip-platform">AWS Agent Core</div>
             <div class="chip chip-platform">Google Vertex AI</div>
             <div class="chip chip-platform">Azure AI Foundry</div>

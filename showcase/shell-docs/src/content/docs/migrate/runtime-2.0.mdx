@@ -220,6 +220,35 @@ methods above. The `LOG_LEVEL` environment variable still sets the log level.
 In 2.0 you can also pass your own logger, for example pino, as `logger`. See
 [Sending logs to your own logger](/backend/copilot-runtime#sending-logs-to-your-own-logger).
 
+### Debug event feed
+
+In 2.0, `debug: true` alone does not open the debug event feed
+(`/cpk-debug-events`) on a deployed runtime. The feed streams the events of
+every thread, including full message content, to any caller that reaches the
+route.
+
+The runtime serves the feed only in these cases:
+
+- `NODE_ENV` is `development`.
+- `NODE_ENV` is `test` and `debug` is on.
+- `exposeDebugEvents` is `true`, with any `NODE_ENV`.
+
+If you used `debug: true` to open the feed on a deployed runtime, for example
+for the AG-UI Inspector, set `exposeDebugEvents`:
+
+```ts
+import { CopilotKitRuntime } from "@copilotkit/runtime";
+
+const runtime = new CopilotKitRuntime({
+  agents: {}, // Supply your agents.
+  exposeDebugEvents: true,
+});
+```
+
+Outside `development` and `test`, the runtime then logs a warning one time.
+Restrict the route, or remove the option when you finish debugging. See
+[AG-UI Event Inspector](/troubleshooting/event-inspector).
+
 ## Thread names
 
 With Intelligence, the runtime gives each new thread a name. Before 1.88.0, it

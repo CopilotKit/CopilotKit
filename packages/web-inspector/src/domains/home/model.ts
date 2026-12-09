@@ -356,8 +356,8 @@ function heroForState(args: {
       // assistive tech and this one stable sentence is exposed instead. It has
       // to carry the whole chain on its own.
       body: renewing
-        ? "Renew Intelligence to restore Rich Threads and Automatic Learning."
-        : "Intelligence keeps every thread your users have, finds evidence-backed patterns in them, and proposes skills you approve before your agent uses them.",
+        ? "Renew Intelligence to restore Rich Threads."
+        : "Intelligence keeps every thread your users have, so you can open the one that broke. Automatic Learning finds evidence-backed patterns in threads and proposes skills you approve, but it is not offered on current CopilotKit Intelligence plans.",
       action: connectIntelligenceAction(
         args.action,
         args.connectUrl,

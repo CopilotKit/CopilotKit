@@ -1,0 +1,62 @@
+Wrap your ADK agent in `ADKJSAgent` from `@ag-ui/adk-js` and register it with
+Copilot Runtime. The agent runs inside the runtime's own Node.js process, so
+there is no separate agent server to start. Frontend tools need no extra
+wiring: on every run, the adapter adds the tools your UI registers to the
+agent's tool list.
+
+```ts title="server.ts"
+import { createServer } from "node:http";
+import { ADKJSAgent } from "@ag-ui/adk-js";
+import { CopilotKitRuntime } from "@copilotkit/runtime";
+import { createCopilotKitNodeListener } from "@copilotkit/runtime/node";
+import { Agent, InMemorySessionService } from "@google/adk";
+
+const agent = new Agent({
+  name: "assistant",
+  model: "gemini-3.8-flash",
+  instruction: "Help the user and call the available frontend tools when appropriate.",
+});
+
+const runtime = new CopilotKitRuntime({
+  agents: {
+    default: new ADKJSAgent({
+      appName: "my_app",
+      agent,
+      sessionService: new InMemorySessionService(),
+      // ADK keeps sessions per user. Resolve the id from your own auth.
+      userId: "demo_user",
+    }),
+  },
+});
+
+const port = Number(process.env['PORT'] ?? 8200);
+
+createServer(
+  createCopilotKitNodeListener({
+    runtime,
+    basePath: "/api/copilotkit",
+    cors: true,
+  }),
+).listen(port, () => {
+  console.log(`Copilot Runtime listening at http://localhost:${port}/api/copilotkit`);
+});
+```
+
+ADK reads your Gemini key from `GOOGLE_API_KEY` (or `GEMINI_API_KEY`). Start
+the server with the key set:
+
+```bash
+GOOGLE_API_KEY=your_google_api_key npx tsx server.ts
+```
+
+<Accordions>
+  <Accordion title="Install the packages">
+    If the adapter and ADK aren't already in your project, add them so the
+    imports above resolve:
+
+    ```bash
+    npm install @ag-ui/adk-js @google/adk @copilotkit/runtime
+    ```
+
+  </Accordion>
+</Accordions>

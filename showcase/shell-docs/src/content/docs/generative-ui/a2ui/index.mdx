@@ -131,7 +131,7 @@ default catalog id, and more. This is also how the
 [Fixed Schema](./a2ui/fixed-schema) approach works: your agent owns a
 data-only tool, and the runtime adds no tool.
 
-LangGraph agents that use the CopilotKit middleware (`CopilotKitMiddleware`
+LangChain agents that use the CopilotKit middleware (`CopilotKitMiddleware`
 in Python, `copilotkitMiddleware` in TypeScript) get `generate_a2ui` in place
 of `render_a2ui`. It runs a secondary LLM, a subagent, that designs the full
 surface from the client catalog. You do not write this tool yourself.

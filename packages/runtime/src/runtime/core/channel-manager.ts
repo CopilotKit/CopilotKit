@@ -382,7 +382,9 @@ interface ChannelEntry {
 /**
  * Runtime installs this pure-ESM package as a direct dependency, but the
  * specifier must stay non-literal so it never becomes a static dependency of
- * the runtime's CJS build. The packed-consumer contract is enforced by
+ * the runtime's CJS build, and edge bundlers do not pull the channels code
+ * (which uses Node built-ins) into a Worker that never starts a Channel. The
+ * packed-consumer contract is enforced by
  * `scripts/release/verify-runtime-package.ts`.
  */
 const CHANNELS_INTELLIGENCE_SPECIFIER = "@copilotkit/channels-intelligence";
@@ -872,8 +874,17 @@ export function isModuleNotFound(err: unknown): boolean {
   if (typeof err !== "object" || err === null) {
     return false;
   }
-  const code = (err as { code?: unknown }).code;
-  return code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND";
+  const value = err as { code?: unknown; message?: unknown };
+  if (
+    value.code === "ERR_MODULE_NOT_FOUND" ||
+    value.code === "MODULE_NOT_FOUND"
+  ) {
+    return true;
+  }
+  return (
+    typeof value.message === "string" &&
+    /^No such module "[^"]+"\.?$/.test(value.message)
+  );
 }
 
 /** Default deadline (ms) for a single `handle.stop()` during teardown. */

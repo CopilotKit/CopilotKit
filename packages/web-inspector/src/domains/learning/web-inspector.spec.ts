@@ -299,7 +299,7 @@ describe("WebInspectorElement memories — view states", () => {
     );
     expect(locked.textContent).toContain("Learning");
     expect(locked.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(root.querySelector("cpk-memory-list")).toBeNull();
     expect(root.querySelector("cpk-learning-view")).toBeNull();
@@ -626,5 +626,47 @@ describe("WebInspectorElement memories — Learning request headers", () => {
     expect(resolveHeadersSpy).toHaveBeenCalledTimes(requests.length);
     expect(requests.at(-1)?.["X-Old-Key"]).toBeUndefined();
     expect(requests.at(-1)?.Authorization).toBe("Bearer constant");
+  });
+});
+
+describe("WebInspectorElement memories — Learning not offered", () => {
+  it("shows the plan status without Retry or polling when the Runtime answers 404", async () => {
+    const runtimeFetch = vi.fn(
+      async (): Promise<Response> => new Response(null, { status: 404 }),
+    );
+    const core = Object.assign(makeCoreWithMemory([]), {
+      runtimeUrl: "https://runtime.customer.example/api/copilotkit",
+      runtimeTransport: "rest" as const,
+      inspectorLearning: true,
+      ɵruntimeFetch: runtimeFetch,
+    });
+    const el = await mountMemories(core);
+
+    const learningView = () =>
+      el.shadowRoot?.querySelector<HTMLElement>("cpk-learning-view")
+        ?.shadowRoot ?? null;
+    await vi.waitFor(() => {
+      expect(
+        learningView()?.querySelector('[data-learning-state="error"]'),
+      ).not.toBeNull();
+      expect(learningView()?.textContent).toContain(
+        "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+      );
+    });
+    const view = learningView();
+    expect(view?.textContent).toContain(
+      "Skills you already published keep reaching your agent.",
+    );
+    expect(view?.textContent).not.toContain("Learning status unavailable");
+    expect(
+      Array.from(
+        view?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+      ).some((button) => button.textContent?.trim() === "Retry"),
+    ).toBe(false);
+    // A 404 is permanent for this Runtime, so the setup poll does not run.
+    expect(
+      (el as unknown as { learningPollTimer: unknown }).learningPollTimer,
+    ).toBeNull();
+    el.remove();
   });
 });

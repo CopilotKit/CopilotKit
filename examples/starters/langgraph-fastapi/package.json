@@ -13,7 +13,7 @@
     "postinstall": "npm run install:agent"
   },
   "dependencies": {
-    "@ag-ui/client": "1.0.4",
+    "@ag-ui/client": "1.0.5",
     "@ag-ui/langgraph": "0.0.45",
     "@copilotkit/react-core": "2.0.0-rc.41",
     "@copilotkit/runtime": "2.0.0-rc.41",
@@ -24,7 +24,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^0.577.0",
     "maplibre-gl": "^5.24.0",
-    "next": "16.3.8",
+    "next": "16.4.6",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-is": "^19.2.4",
@@ -46,17 +46,17 @@
     "typescript": "^5"
   },
   "overrides": {
-    "@ag-ui/client": "1.0.4",
-    "@ag-ui/core": "1.0.4",
-    "@ag-ui/encoder": "1.0.4",
-    "@ag-ui/proto": "1.0.4"
+    "@ag-ui/client": "1.0.5",
+    "@ag-ui/core": "1.0.5",
+    "@ag-ui/encoder": "1.0.5",
+    "@ag-ui/proto": "1.0.5"
   },
   "pnpm": {
     "overrides": {
-      "@ag-ui/client": "1.0.4",
-      "@ag-ui/core": "1.0.4",
-      "@ag-ui/encoder": "1.0.4",
-      "@ag-ui/proto": "1.0.4"
+      "@ag-ui/client": "1.0.5",
+      "@ag-ui/core": "1.0.5",
+      "@ag-ui/encoder": "1.0.5",
+      "@ag-ui/proto": "1.0.5"
     }
   }
 }

@@ -172,7 +172,6 @@ import {
   learningDurationBucket,
 } from "../shared/telemetry/privacy.js";
 import {
-  LEARNING_LOCKED_COPY,
   LEARNING_LOCKED_FEATURE_OUTLINE,
   LEARNING_LOCKED_VIDEO_URL,
   THREADS_LOCKED_COPY,
@@ -190,6 +189,11 @@ import {
   fetchInspectorLearning,
   InspectorLearningUnsupportedError,
 } from "../domains/learning/inspector-learning.js";
+import {
+  LEARNING_NOT_OFFERED_STATUS,
+  LEARNING_PUBLISHED_SKILLS_NOTE,
+  LEARNING_SETUP_PROMPT_RESULT,
+} from "../shared/learning/copy.js";
 import {
   clearLearningSetupMarker,
   learningSetupMarkerMatches,
@@ -639,6 +643,12 @@ export class WebInspectorElement extends LitElement {
   private learningSnapshot: InspectorLearningSnapshotV1 | null = null;
   private learningSnapshotScope: string | null = null;
   private learningError: string | null = null;
+  /**
+   * True after the Runtime answered 404 for the Learning snapshot. That is
+   * permanent for this Runtime (no current plan includes Learning), so the
+   * Inspector shows the plan status instead of a Retry.
+   */
+  private learningNotOffered = false;
   private learningLoading = false;
   private learningRefreshing = false;
   private learningRequestGeneration = 0;
@@ -1481,7 +1491,8 @@ export class WebInspectorElement extends LitElement {
       !this.isOpen ||
       this.selectedMenu !== "memories" ||
       document.visibilityState !== "visible" ||
-      !this.learningSupported
+      !this.learningSupported ||
+      this.learningNotOffered
     ) {
       return false;
     }
@@ -1520,6 +1531,7 @@ export class WebInspectorElement extends LitElement {
     this.learningSnapshot = null;
     this.learningSnapshotScope = null;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.learningLoading = false;
     this.learningRefreshing = false;
     this.cancelLearningPoll();
@@ -1573,6 +1585,7 @@ export class WebInspectorElement extends LitElement {
     this.learningLoading = !preserve;
     this.learningRefreshing = preserve;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.requestUpdate();
     try {
       const snapshot = await fetchInspectorLearning({
@@ -1671,8 +1684,11 @@ export class WebInspectorElement extends LitElement {
         return;
       if (error instanceof InspectorLearningUnsupportedError) {
         loadOutcome = "unsupported";
+        this.learningNotOffered = true;
+        this.learningError = LEARNING_NOT_OFFERED_STATUS;
+      } else {
+        this.learningError = "Learning status unavailable";
       }
-      this.learningError = "Learning status unavailable";
       this.learningPollFailureCount += 1;
     } finally {
       if (generation === this.learningRequestGeneration) {
@@ -1845,10 +1861,10 @@ export class WebInspectorElement extends LitElement {
       featureName: isThreads ? "Rich Threads" : "Automatic Learning",
       heading: isThreads
         ? THREADS_LOCKED_COPY.heading
-        : LEARNING_LOCKED_COPY.heading,
+        : LEARNING_NOT_OFFERED_STATUS,
       description: isThreads
         ? THREADS_LOCKED_COPY.description
-        : LEARNING_LOCKED_COPY.description,
+        : `When it runs, Automatic Learning finds patterns in Rich Threads and proposes Skills you review. ${LEARNING_PUBLISHED_SKILLS_NOTE} ${LEARNING_SETUP_PROMPT_RESULT}`,
       videoUrl: isThreads
         ? THREADS_LOCKED_VIDEO_URL
         : LEARNING_LOCKED_VIDEO_URL,
@@ -2785,7 +2801,7 @@ export class WebInspectorElement extends LitElement {
           href=${action.url}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="${action.label} to enable Rich Threads and Automatic Learning (opens in a new tab)"
+          aria-label="${action.label} to enable Rich Threads (opens in a new tab)"
           title=${action.label}
           style=${INTERACTIVE_FOCUS_BASE_STYLE}
           @click=${() => this.handleHomeHeroCta(action)}
@@ -2808,7 +2824,7 @@ export class WebInspectorElement extends LitElement {
       ? planLabel
         ? `${planLabel} plan`
         : "Connected"
-      : "Rich Threads and Automatic Learning are off";
+      : "Rich Threads are off";
     const label = connected
       ? `${primaryLabel}, ${secondaryLabel}, Intelligence connected`
       : "Connect Intelligence";
@@ -2932,6 +2948,7 @@ export class WebInspectorElement extends LitElement {
 
   private getLearningStatus(): LearningStatus {
     return deriveLearningStatus({
+      notOffered: this.learningNotOffered,
       error: this.learningError,
       supported: this.learningSupported,
       snapshot: this.learningSnapshot,
@@ -4933,6 +4950,7 @@ export class WebInspectorElement extends LitElement {
         .loading=${this.learningLoading}
         .refreshing=${this.learningRefreshing}
         .error=${this.learningError}
+        .notOffered=${this.learningNotOffered}
         .snapshot=${this.learningSnapshot}
         .setupActive=${this.isLearningSetupActive()}
         .copyState=${this.learningPromptCopyState}

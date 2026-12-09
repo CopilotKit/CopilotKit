@@ -299,6 +299,65 @@ describe("getTurnWork", () => {
       "start",
     ]);
   });
+
+  const lookup: AssistantMessage = {
+    ...callMessage("a"),
+    content: "Let me look that up.",
+  };
+
+  it("keeps the answer written before a rendered card as the reply", () => {
+    const messages = [
+      question,
+      lookup,
+      result("a"),
+      { ...callMessage("b"), content: "Mount Kilimanjaro is 5,895 m." },
+      result("b"),
+      callMessage("w", "weather"),
+    ];
+    const turn = getTurnWork(messages, layoutsOf(messages)).get("u1")!;
+    expect(turn.replyTextMessageId).toBe("m-b");
+    expect(turn.workMessageIds.has("m-a")).toBe(true);
+    // The card stays in place, so the summary counts only what it folds.
+    expect(turn.calls.map((call) => call.toolCall.id)).toEqual(["a", "b"]);
+  });
+
+  it("keeps thinking that follows a rendered card inside the work", () => {
+    const messages = [
+      question,
+      callMessage("a"),
+      result("a"),
+      callMessage("w", "weather"),
+      result("w"),
+      think("r9", "That answers it."),
+      say("t4", "Done."),
+    ];
+    const turn = getTurnWork(messages, layoutsOf(messages)).get("u1")!;
+    expect(turn.workMessageIds.has("r9")).toBe(true);
+    expect(turn.calls.map((call) => call.toolCall.id)).toEqual(["a"]);
+  });
+
+  it("leaves a rendered card with its own text out of the work", () => {
+    const ask: AssistantMessage = {
+      ...callMessage("w", "weather"),
+      content: "Which city?",
+    };
+    const messages = [question, lookup, result("a"), ask];
+    const turn = getTurnWork(messages, layoutsOf(messages)).get("u1")!;
+    // The card's text is the reply, so the text before it was narration.
+    expect([...turn.workMessageIds]).toEqual(["m-a"]);
+    expect(turn.replyTextMessageId).toBeUndefined();
+  });
+
+  it("gives a reply whose only call is a rendered card no work", () => {
+    const messages = [
+      question,
+      callMessage("w", "weather"),
+      result("w"),
+      { id: "u2", role: "user", content: "Paris." } satisfies Message,
+      say("t", "Sunny."),
+    ];
+    expect(getTurnWork(messages, layoutsOf(messages)).has("u1")).toBe(false);
+  });
 });
 
 describe("getToolCallRendererNames", () => {

@@ -1,0 +1,105 @@
+ADK JS has no live demo on these pages yet, so the demo code below does not
+show for it. The steps below carry the code.
+
+<Steps>
+  <Step>
+    ### Expose each sub-agent as a tool
+
+    In ADK, `AgentTool` turns an agent into a tool: the supervisor calls it
+    with a request, the sub-agent runs on its own, and its final answer comes
+    back as the tool result. An `afterToolCallback` on the supervisor
+    records each delegation in the `delegations` slot of shared state, keyed
+    by the tool call id, so the UI can render a live log:
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+    import { randomUUID } from "node:crypto";
+    import { Agent, AgentTool } from "@google/adk";
+
+    const researchAgent = new Agent({
+      name: "research_agent",
+      model: "gemini-3.8-flash",
+      description: "Gathers three to five key facts about a topic.",
+      instruction: "Return three to five short, factual bullet points about the request.",
+    });
+
+    const writingAgent = new Agent({
+      name: "writing_agent",
+      model: "gemini-3.8-flash",
+      description: "Writes a short paragraph from a brief and facts.",
+      instruction: "Write one clear paragraph from the facts in the request.",
+    });
+
+    const critiqueAgent = new Agent({
+      name: "critique_agent",
+      model: "gemini-3.8-flash",
+      description: "Reviews a draft and suggests two improvements.",
+      instruction: "Suggest two concrete improvements to the draft in the request.",
+    });
+
+    type Delegation = { id: string; agent: string; task: string; result: string };
+
+    const agent = new Agent({
+      name: "supervisor",
+      model: "gemini-3.8-flash",
+      instruction: `You coordinate three sub-agents. For a writing request, call
+    research_agent, then writing_agent with the facts, then critique_agent with
+    the draft. Then give the user the final text.`,
+      tools: [
+        new AgentTool({ agent: researchAgent }),
+        new AgentTool({ agent: writingAgent }),
+        new AgentTool({ agent: critiqueAgent }),
+      ],
+      afterToolCallback: ({ tool, args, context, response }) => {
+        const id = context.functionCallId ?? randomUUID();
+        const log = context.state.get<Delegation[]>("delegations") ?? [];
+        context.state.set("delegations", [
+          ...log.filter((entry) => entry.id !== id),
+          {
+            id,
+            agent: tool.name,
+            task: String(args.request ?? ""),
+            result: String(response.result ?? ""),
+          },
+        ]);
+        return undefined;
+      },
+    });
+    ```
+
+    Register `agent` with `ADKJSAgent`, as in the
+    [quickstart](/google-adk-js/quickstart). Each write reaches the UI as
+    soon as the sub-agent returns. Because entries are merged by `id`, the
+    log does not double when the client sends its state back on the next run.
+
+  </Step>
+  <Step>
+    ### Render the delegation log
+
+    ```tsx title="app/delegation-log.tsx"
+    "use client";
+
+    import { UseAgentUpdate, useAgent } from "@copilotkit/react-core";
+
+    type Delegation = { id: string; agent: string; task: string; result: string };
+
+    export function DelegationLog() {
+      const { agent } = useAgent({
+        updates: [UseAgentUpdate.OnStateChanged, UseAgentUpdate.OnRunStatusChanged],
+      });
+      const delegations = (agent.state?.delegations as Delegation[] | undefined) ?? [];
+
+      return (
+        <ol>
+          {delegations.map((d) => (
+            <li key={d.id}>
+              <strong>{d.agent}</strong>: {d.task}
+              <p>{d.result}</p>
+            </li>
+          ))}
+        </ol>
+      );
+    }
+    ```
+
+  </Step>
+</Steps>

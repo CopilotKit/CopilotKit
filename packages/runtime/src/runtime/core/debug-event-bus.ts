@@ -56,12 +56,16 @@ export class DebugEventBus {
  *
  * The feed carries every event of every thread, including full message
  * content, to any subscriber — so serving it is an authorization decision, not
- * an environment detail. Two things open it:
+ * an environment detail. Three things open it:
  *
- * - `debug` is enabled on the runtime. An explicit opt-in, so it works
- *   wherever the operator asks for it.
+ * - `exposeDebugEvents: true`, the explicit opt-in, under any `NODE_ENV`.
  * - `NODE_ENV` is exactly `"development"`. Keeps the zero-configuration VS Code
  *   Inspector flow working under `next dev` and friends.
+ * - `debug` is enabled and `NODE_ENV` is exactly `"test"`.
+ *
+ * `debug` opens nothing under any other value, unset, `"prod"`, `"staging"` and
+ * empty included: it also turns on logging, which a deployed runtime can want
+ * without publishing every thread.
  *
  * The previous gate asked whether `NODE_ENV !== "production"`, which treats an
  * *unset* `NODE_ENV` as development. A plain `node server.js` sets nothing, so
@@ -70,7 +74,39 @@ export class DebugEventBus {
  */
 export function isDebugEventFeedEnabled(
   debug: ResolvedDebugConfig | undefined,
+  exposeDebugEvents?: boolean,
 ): boolean {
-  if (debug?.enabled) return true;
-  return processEnv().NODE_ENV === "development";
+  // oxlint-disable-next-line typescript/no-unnecessary-boolean-literal-compare -- JavaScript callers can pass a truthy non-boolean; only `true` opens the feed
+  if (exposeDebugEvents === true) return true;
+  const nodeEnv = processEnv().NODE_ENV;
+  if (nodeEnv === "development") return true;
+  return nodeEnv === "test" && Boolean(debug?.enabled);
+}
+
+let exposedFeedWarned = false;
+
+/** Re-arm the once-per-process warning. Internal: for tests. */
+export function ɵresetDebugEventFeedWarning(): void {
+  exposedFeedWarned = false;
+}
+
+/**
+ * Log once per process when the feed is served outside development and test.
+ *
+ * @param logger - Where the warning goes. Default: the console.
+ */
+export function warnIfDebugEventFeedExposed(
+  logger: CopilotKitRuntimeLogger = consoleLogger,
+): void {
+  const nodeEnv = processEnv().NODE_ENV;
+  if (exposedFeedWarned || nodeEnv === "development" || nodeEnv === "test") {
+    return;
+  }
+  exposedFeedWarned = true;
+  logger.warn(
+    "[CopilotKit] exposeDebugEvents is on outside development and test: " +
+      "/cpk-debug-events streams every thread's events, including full message " +
+      "content, to any caller that reaches the route. Restrict the route, or " +
+      "remove the option when you finish debugging.",
+  );
 }

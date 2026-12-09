@@ -1,3 +1,4 @@
+import { LEARNING_NOT_OFFERED_STATUS } from "../../shared/learning/copy.js";
 import {
   createOnboardingPrompt,
   createOnboardingRunId,
@@ -17,8 +18,7 @@ export const INTELLIGENCE_STORY_BEATS = [
     label: "Automatic Learning",
     duration: 6_000,
     lead: "Your users already told you what to fix.",
-    support:
-      "Automatic Learning reads the runs behind those threads and finds the patterns — every Insight linked to the messages that back it.",
+    support: `Automatic Learning finds these patterns in your threads, each linked to the messages that back it. ${LEARNING_NOT_OFFERED_STATUS}`,
   },
   {
     id: "skill",
@@ -32,9 +32,9 @@ export const INTELLIGENCE_STORY_BEATS = [
     id: "intelligence",
     label: "Intelligence",
     duration: 6_000,
-    lead: "Every round of real use leaves your agent better.",
+    lead: "Skills carry what worked into the next run.",
     support:
-      "Approve a skill, pull it into your project, and the next run starts from what already worked.",
+      "Pull a published skill into your project, and the next run starts from what already worked.",
   },
 ] as const;
 

@@ -10,6 +10,7 @@ The packages release in groups called scopes. Each scope has its own version num
 
 - `monorepo`: the main `@copilotkit/*` packages, released together at one version. This includes `@copilotkit/angular` and `@copilotkit/learning`.
 - `channels`: the channel packages.
+- `svelte`: `@copilotkit/svelte`, a 0.x community package (see `community/README.md`).
 - `intelligence-langgraph`, `intelligence-mastra`: other independent packages.
 
 A release-line branch, such as `2.0.0`, publishes release candidates under the `next` dist-tag. The monorepo packages get `2.0.0-rc.N`. Each other scope gets a candidate of its own next minor, built from the same commit.

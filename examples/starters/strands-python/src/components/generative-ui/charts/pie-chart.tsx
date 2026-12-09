@@ -8,6 +8,7 @@ import {
   CardContent,
 } from "@/components/ui/card";
 
+// react-doctor-disable-next-line react-doctor/only-export-components -- the tool prop schema stays next to the chart that it describes
 export const PieChartProps = z.object({
   title: z.string().describe("Chart title"),
   description: z.string().describe("Brief description or subtitle"),
@@ -126,6 +127,7 @@ export function PieChart({ title, description, data }: PieChartProps) {
             const pct = total > 0 ? ((val / total) * 100).toFixed(0) : 0;
             return (
               <div
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the list comes from the agent with no stable id and is never reordered, so its position is its identity
                 key={index}
                 className="flex items-center gap-3 text-sm transition-opacity duration-300 ease-out"
                 style={{ opacity: 1 }}

@@ -1,9 +1,9 @@
 # CopilotKit Examples
 
-This directory contains 64 examples, grouped by what you want to do with them:
+This directory contains 67 examples, grouped by what you want to do with them:
 
-- **[Starters](#starters-26)** — pick your agent framework and start building.
-- **[Demos](#demos-33)** — full applications that show CopilotKit in a real-world scenario.
+- **[Starters](#starters-27)** — pick your agent framework and start building.
+- **[Demos](#demos-35)** — full applications that show CopilotKit in a real-world scenario.
 - **[Templates](#templates-5)** — pick a surface or use case (Slack, Teams, Flutter, a shop, a custom chat UI) and start from there.
 - **[Dev](#dev)** — small apps the CopilotKit team uses to develop and test the packages in this repo.
 
@@ -15,19 +15,19 @@ cd CopilotKit/examples/<category>/<name>
 # Follow the example's own README for setup instructions
 ```
 
-Starters, demos, and the `shadcn` and `claude-managed-agents-flutter` templates install published `@copilotkit/*` packages from npm, so each one runs on its own. The other templates, the `generative-ui-playground` demo, and every app under `dev/` are members of the repo's pnpm workspace and build against the local packages.
+Starters, demos, and the `shadcn` and `claude-managed-agents-flutter` templates install published `@copilotkit/*` packages from npm, so each one runs on its own. The other templates, the `a2ui` and `generative-ui-playground` demos, and every app under `dev/` are members of the repo's pnpm workspace and build against the local packages.
 
 ---
 
-## Starters (26)
+## Starters (27)
 
 Framework starters demonstrating CopilotKit with each supported agent framework. Starter parity tooling lives in [`starters/_parity/`](./starters/_parity/).
 
 | Example                                                            | Description                                                                          |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| [langgraph-python](./starters/langgraph-python/)                   | Starter template for building AI agents using LangGraph (Python) and CopilotKit      |
-| [langgraph-js](./starters/langgraph-js/)                           | Starter template for building AI agents using LangGraph (JS) with Turborepo monorepo |
-| [langgraph-fastapi](./starters/langgraph-fastapi/)                 | Starter template for building AI agents using LangGraph with FastAPI and Poetry      |
+| [langgraph-python](./starters/langgraph-python/)                   | Starter template for building AI agents using LangChain (Python) and CopilotKit      |
+| [langgraph-js](./starters/langgraph-js/)                           | Starter template for building AI agents using LangChain (JS) with Turborepo monorepo |
+| [langgraph-fastapi](./starters/langgraph-fastapi/)                 | Starter template for building AI agents using LangChain with FastAPI and Poetry      |
 | [mastra](./starters/mastra/)                                       | Starter template for building AI agents using Mastra and CopilotKit                  |
 | [crewai-flows](./starters/crewai-flows/)                           | Starter template for building AI agents using CrewAI Flows (uv-based)                |
 | [crewai-crews](./starters/crewai-crews/)                           | Starter template for building AI agents using CrewAI Crews                           |
@@ -38,6 +38,7 @@ Framework starters demonstrating CopilotKit with each supported agent framework.
 | [ms-agent-framework-dotnet](./starters/ms-agent-framework-dotnet/) | CopilotKit with Microsoft Agent Framework (.NET/C#, AG-UI protocol)                  |
 | [strands-python](./starters/strands-python/)                       | Starter template with a Strands investment analyst agent                             |
 | [strands-typescript](./starters/strands-typescript/)               | Starter template using AWS Strands (TypeScript), AG-UI, and CopilotKit               |
+| [cloudflare-agents](./starters/cloudflare-agents/)                 | Starter template using Cloudflare Agents (Workers + Durable Objects) and CopilotKit  |
 | [mcp-apps](./starters/mcp-apps/)                                   | Integration of MCP Apps with CopilotKit using Three.js                               |
 | [adk](./starters/adk/)                                             | Starter template using Google ADK with an investment analyst agent                   |
 | [adk-angular](./starters/adk-angular/)                             | Angular starter with a Node runtime and Python Google ADK agent                      |
@@ -52,14 +53,15 @@ Framework starters demonstrating CopilotKit with each supported agent framework.
 | [claude-managed-agents](./starters/claude-managed-agents/)         | Beautiful Chat starter with Claude Managed Agents and Intelligence Skills            |
 | [omnara](./starters/omnara/)                                       | Beautiful Chat starter with Omnara agents and Intelligence threads                   |
 
-## Demos (33)
+## Demos (35)
 
 Full-featured demo applications highlighting CopilotKit capabilities in real-world scenarios.
 
-### Current demos (25)
+### Current demos (27)
 
 | Example                                                             | Description                                                                                                         |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [a2ui](./demos/a2ui/)                                               | A2UI Playground: a research desk on Google ADK and Gemini that answers with A2UI views, plus a component catalog    |
 | [a2ui-pdf-analyst](./demos/a2ui-pdf-analyst/)                       | PDF analyst that builds fixed or dynamic A2UI surfaces from document data                                           |
 | [a2ui-playground](./demos/a2ui-playground/)                         | Chat-first A2UI 1.0 playground: watch Gemini write Express line by line, with macros, skills and evals              |
 | [arcade-tools](./demos/arcade-tools/)                               | Built-in Agent with authenticated Arcade Gmail and news tools plus inline OAuth UI                                  |
@@ -84,6 +86,7 @@ Full-featured demo applications highlighting CopilotKit capabilities in real-wor
 | [todo](./demos/todo/)                                               | Simple todo app built with CopilotKit                                                                               |
 | [strands-crm](./demos/strands-crm/)                                 | Enterprise sales CRM — dashboard, pipeline, products, quotes, reports & agentic canvas (TypeScript Strands + AG-UI) |
 | [manufact-mcp-apps](./demos/manufact-mcp-apps/)                     | Built-in Agent rendering an MCP App built with Manufact's mcp-use SDK (inline Leaflet map)                          |
+| [antigravity-a2ui-canvas](./demos/antigravity-a2ui-canvas/)         | A Google Antigravity agent builds a live A2UI dashboard next to the chat, then edits, translates and versions it    |
 | [antigravity-repo-doctor](./demos/antigravity-repo-doctor/)         | Google Antigravity agent that fixes failing CI and proves the fix, with approval cards, a diff card and A2UI tests  |
 
 ### Retired hosted demos (8)

@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, Check, ChevronsUpDown, Info, Search } from "lucide-react";
 import { IntelligenceGlyph } from "@/components/icons/glyphs";
+import { EarlyAccessBadge } from "@/components/early-access/badge";
 import {
   Popover,
   PopoverContent,
@@ -14,6 +15,7 @@ import {
 import { cn } from "@/lib/cn";
 import { whereIs } from "@/lib/live-pages";
 import { frontendHref, liveFrontend, scopeFromPath } from "@/lib/live-scope";
+import { DOCS_FRONTENDS, frontendEventProperties } from "@/lib/frontends";
 import { useLivePages } from "./live-pages-context";
 import { trackEvent } from "@/lib/telemetry/analytics";
 import frameworkCategories from "@/data/framework-categories.json";
@@ -181,7 +183,11 @@ export function FrameworkMenu({
   );
 }
 
-/** Frontend dropdown, remembered across pages. */
+/**
+ * Frontend dropdown, remembered across pages. It only sets the reader's docs
+ * stack, so it lists the frontends with docs, as FrontendChips,
+ * PlainSentence, and TwoQuestions do: an early-access pick would do nothing.
+ */
 export function FrontendMenu({
   label,
   look = "sidebar",
@@ -212,7 +218,7 @@ export function FrontendMenu({
           />
         </PopoverTrigger>
         <PopoverContent align="start" sideOffset={6} className="w-72 p-1">
-          {FRONTENDS.map((f) => (
+          {DOCS_FRONTENDS.map((f) => (
             <button
               key={f.id}
               type="button"
@@ -251,7 +257,7 @@ export function FrontendChips({ size = "md" }: { size?: "sm" | "md" }) {
       // Above the content that follows, so the chips' grown hit area wins.
       className="not-prose relative z-10 flex-wrap"
     >
-      {FRONTENDS.map((f) => (
+      {DOCS_FRONTENDS.map((f) => (
         <ToggleGroupItem
           key={f.id}
           value={f.id}
@@ -283,7 +289,7 @@ export function PlainSentence({
   slug: string;
 }) {
   const { frontend, setFrontend } = useFrontend();
-  const other = FRONTENDS.find((f) => f.id !== frontend)!;
+  const other = DOCS_FRONTENDS.find((f) => f.id !== frontend)!;
   const fw = frameworkById(framework);
   const alt = FRAMEWORKS.find((f) => f.id !== framework && f.popular)!;
   return (
@@ -504,7 +510,7 @@ export function TwoQuestions({
           What are you building with?
         </p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {FRONTENDS.map((f) => {
+          {DOCS_FRONTENDS.map((f) => {
             const on = f.id === frontend;
             return (
               <button
@@ -675,6 +681,95 @@ function StackRow({
 }
 
 /**
+ * The frontend list of the sidebar's picker and the landing pages' picker:
+ * the app frontends, then the channels, each in the frontend list's order
+ * (the early-access channels follow Slack and Teams). A frontend in early
+ * access carries the "Early access" badge. Rows grow to 44px on touch
+ * screens, and the check mark has a slot of its own on every row, so the
+ * badges line up whichever row is checked.
+ */
+export function FrontendOptions({
+  current,
+  onPick,
+}: {
+  current: FrontendId;
+  onPick: (id: FrontendId) => void;
+}) {
+  return (["app", "channel"] as const).map((kind) => (
+    <div key={kind} className="p-1">
+      <p className="px-2 pt-1.5 pb-1 text-xs text-fd-muted-foreground">
+        {kind === "app" ? "Frontends" : "Channels"}
+      </p>
+      {FRONTENDS.filter((f) => f.kind === kind).map((f) => (
+        <button
+          key={f.id}
+          type="button"
+          aria-current={f.id === current ? "true" : undefined}
+          onClick={() => onPick(f.id)}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-start text-sm outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-fd-ring pointer-coarse:min-h-11"
+        >
+          <FrontendLogo icon={f.id} size={16} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{f.name}</span>
+          {f.earlyAccess ? <EarlyAccessBadge /> : null}
+          <span aria-hidden="true" className="flex size-4 shrink-0">
+            {f.id === current ? (
+              <Check className="size-4 text-fd-primary" />
+            ) : null}
+          </span>
+        </button>
+      ))}
+    </div>
+  ));
+}
+
+/**
+ * What picking a frontend in a picker does: the frontend is remembered as the
+ * reader's (`setFrontend` remembers only a frontend with docs, so an
+ * early-access pick leaves it alone), `docs.frontend_selected` goes out
+ * (shell-docs' framework selector event, same properties), and the
+ * destination opens.
+ */
+export function usePickFrontend() {
+  const { setFrontend } = useFrontend();
+  const router = useRouter();
+  const pathname = usePathname();
+  return useCallback(
+    (pick: {
+      frontend: FrontendId;
+      from: FrontendId;
+      framework: string;
+      destination: string;
+    }) => {
+      // Remembered for the pages that aren't per frontend, if it has docs.
+      setFrontend(pick.frontend);
+      trackEvent("docs.frontend_selected", {
+        ...frontendEventProperties(pick.frontend),
+        from_frontend: pick.from,
+        backend: pick.framework,
+        from_path: pathname,
+        destination_path: pick.destination,
+      });
+      router.push(pick.destination);
+    },
+    [setFrontend, router, pathname],
+  );
+}
+
+/**
+ * The picker's cue, an overlay on the card: one quick fade to lilac and back.
+ * The overlay is the card's look at the peak, its edge deepened to lilac-mid
+ * (2px with the ring around it) and its white washed lilac, and only its
+ * opacity animates: in over 0.45s, then straight back out over 1.35s with no
+ * hold (`stack-tint` in theme.css, which sets the easing, 1.8s in all). The
+ * card isolates and the overlay sits behind the rows (`-z-10`), so it tints
+ * the card's own white and edge but never the rows' text and icons, and their
+ * hover, open, and focus states draw on top. Only colors change, nothing
+ * moves, so it plays the same for reduced motion.
+ */
+const CUE =
+  "pointer-events-none absolute -inset-px -z-10 rounded-[24px] border border-ring bg-ring/16 opacity-0 ring-1 ring-ring animate-[stack-tint_1.8s]";
+
+/**
  * Frontend and agent framework as two rows, like the current docs sidebar.
  * Each changes the URL and keeps your page: the frontend is the URL's
  * (`/vue/mastra/...`, React when it names none), since that is what the page
@@ -685,18 +780,41 @@ export function StackRows({
   framework,
   slug,
   onFramework,
+  shown,
+  onShown,
 }: {
   variant: VariantId;
   framework: string;
   slug: string;
   /** Replaces navigating to the same page under the new framework. */
   onFramework?: (id: string) => void;
+  /**
+   * The stack the picker last showed in this visit (`"react mastra"`), or
+   * null before it first shows. The picker plays its cue as it mounts unless
+   * it shows that same stack again, and replays it whenever its frontend or
+   * framework changes, so readers notice where they set their stack.
+   */
+  shown?: string | null;
+  /** Hears the stack the picker shows, to hand back as `shown`. */
+  onShown?: (values: string) => void;
 }) {
-  const { setFrontend } = useFrontend();
-  const router = useRouter();
+  const pickFrontend = usePickFrontend();
   const pathname = usePathname();
   const path = pathname.split("/").filter(Boolean);
   const { frontend } = scopeFromPath(path);
+  // Each new stack is a new run of the cue. A run remounts only the cue's
+  // overlay, which restarts its animation and leaves the rows, and the
+  // focus on a trigger after a pick, in place.
+  const values = `${frontend} ${framework}`;
+  const [cue, setCue] = useState(() => ({
+    values,
+    run: shown === values ? 0 : 1,
+  }));
+  if (cue.values !== values) setCue({ values, run: cue.run + 1 });
+  useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent -- tells the parent which stack the cue played for, so the next page does not replay it
+    onShown?.(values);
+  }, [values, onShown]);
   const [open, setOpen] = useState<"frontend" | "framework" | null>(null);
   const pages = useLivePages();
   const scope = scopeFromPath(path);
@@ -714,7 +832,10 @@ export function StackRows({
     // sidebar's grey ground; at night a raised ink, since
     // the card color is darker than the frame. It takes the page panel's 24px
     // corners, and starts level with it (theme.css sizes the logo row).
-    <div className="flex flex-col rounded-[24px] border bg-card p-1 text-sm shadow-lift dark:bg-[#1e1e2a]">
+    <div className="relative isolate flex flex-col rounded-[24px] border bg-card p-1 text-sm shadow-lift dark:bg-[#1e1e2a]">
+      {cue.run > 0 ? (
+        <span key={cue.run} aria-hidden="true" className={CUE} />
+      ) : null}
       <StackRow
         label="Frontend"
         value={frontendById(frontend)?.name ?? ""}
@@ -722,55 +843,25 @@ export function StackRows({
         open={open === "frontend"}
         onOpenChange={(o) => setOpen(o ? "frontend" : null)}
       >
-        {(["app", "channel"] as const).map((kind) => (
-          <div key={kind} className="p-1">
-            <p className="px-2 pt-1.5 pb-1 text-xs text-fd-muted-foreground">
-              {kind === "app" ? "Frontends" : "Channels"}
-            </p>
-            {FRONTENDS.filter((f) => f.kind === kind).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => {
-                  setOpen(null);
-                  if (f.id === frontend) return;
-                  // Remembered for the pages that aren't per frontend.
-                  setFrontend(f.id);
-                  // The same page on the new frontend when it has one, else
-                  // the frontend's home.
-                  const same =
-                    !pages ||
-                    !scope.slug ||
-                    !!whereIs(pages, f.id, scope.framework, scope.slug);
-                  const destination = frontendHref(
-                    path,
-                    f.id,
-                    same ? undefined : "",
-                  );
-                  // Shell-docs' framework selector event, same properties.
-                  trackEvent("docs.frontend_selected", {
-                    frontend: f.id,
-                    from_frontend: frontend,
-                    backend: framework,
-                    from_path: pathname,
-                    destination_path: destination,
-                  });
-                  router.push(destination);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-start text-sm hover:bg-accent"
-              >
-                <FrontendLogo icon={f.id} size={16} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">{f.name}</span>
-                {f.id === frontend ? (
-                  <Check
-                    className="size-4 text-fd-primary"
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </button>
-            ))}
-          </div>
-        ))}
+        <FrontendOptions
+          current={frontend}
+          onPick={(id) => {
+            setOpen(null);
+            if (id === frontend) return;
+            // The same page on the new frontend when it has one, else the
+            // frontend's home.
+            const same =
+              !pages ||
+              !scope.slug ||
+              !!whereIs(pages, id, scope.framework, scope.slug);
+            pickFrontend({
+              frontend: id,
+              from: frontend,
+              framework,
+              destination: frontendHref(path, id, same ? undefined : ""),
+            });
+          }}
+        />
       </StackRow>
       <div className="mx-2 my-0.5 border-t" />
       <StackRow

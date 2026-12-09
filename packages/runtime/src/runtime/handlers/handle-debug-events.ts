@@ -11,7 +11,7 @@ export function handleDebugEvents({
   runtime,
   request,
 }: HandleDebugEventsParams): Response {
-  if (!isDebugEventFeedEnabled(runtime.debug)) {
+  if (!isDebugEventFeedEnabled(runtime.debug, runtime.exposeDebugEvents)) {
     return new Response("Not Found", { status: 404 });
   }
 

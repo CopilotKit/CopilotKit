@@ -10,6 +10,7 @@ examples/starters/antigravity/next.config.ts
 examples/starters/claude-sdk-python/next.config.ts
 examples/starters/claude-sdk-typescript/next.config.ts
 examples/starters/claude-managed-agents/next.config.mjs
+examples/starters/cloudflare-agents/next.config.ts
 examples/starters/crewai-crews/next.config.ts
 examples/starters/crewai-flows/next.config.ts
 examples/starters/langgraph-fastapi/next.config.ts
@@ -27,9 +28,11 @@ examples/starters/pydantic-ai/next.config.ts
 examples/starters/strands-python/next.config.ts
 examples/starters/strands-typescript/next.config.ts
 examples/demos/a2a-travel/next.config.ts
+examples/demos/a2ui/vite.config.ts
 examples/demos/a2ui-pdf-analyst/next.config.ts
 examples/demos/a2ui-playground/next.config.ts
 examples/demos/adk-dashboard/next.config.ts
+examples/demos/antigravity-a2ui-canvas/next.config.ts
 examples/demos/antigravity-repo-doctor/next.config.ts
 examples/demos/arcade-tools/next.config.ts
 examples/demos/chatkit-studio/apps/playground/next.config.ts
@@ -96,6 +99,7 @@ showcase/integrations/agno/next.config.ts
 showcase/integrations/built-in-agent/next.config.ts
 showcase/integrations/claude-sdk-python/next.config.ts
 showcase/integrations/claude-sdk-typescript/next.config.ts
+showcase/integrations/cloudflare-agents/next.config.ts
 showcase/integrations/crewai-conversational-flows/next.config.ts
 showcase/integrations/crewai-crews/next.config.ts
 showcase/integrations/google-adk/next.config.ts
@@ -120,3 +124,4 @@ showcase/shell-docs/next.config.mjs
 showcase/shell-dojo/next.config.ts
 showcase/shell/next.config.ts
 showcase/vue/vite.config.ts
+community/svelte/examples/demo/vite.config.ts

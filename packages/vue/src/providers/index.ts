@@ -4,6 +4,7 @@ export { default as CopilotKitProvider } from "./CopilotKitProvider.vue";
 export type {
   CopilotKitLearningOptions,
   CopilotKitProviderProps,
+  MCPAppsOptions,
 } from "./CopilotKitProvider.types";
 
 // `CopilotKit` is an alias of `CopilotKitProvider`: the same component under

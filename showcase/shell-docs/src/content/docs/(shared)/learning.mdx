@@ -8,6 +8,10 @@ doc_type: how-to
 import InspectorPaneLearning from "@/snippets/shared/inspector/open-inspector-pane-learning.mdx";
 
 
+<Callout type="warn" title="Not offered on current plans">
+  Automatic Learning is not offered on current CopilotKit Intelligence plans, cloud-hosted or self-hosted. Skills you already published keep reaching your agent. See [Skill delivery](/intelligence/learned-skills).
+</Callout>
+
 ## Overview
 
 Automatic Learning turns patterns from real agent runs into skills you can publish. It reads completed conversations in [AG-UI Streams](/AG-UI-Streams), writes insights, and proposes instructions you review before you publish them.
@@ -26,7 +30,7 @@ The video also shows [User Memory](/intelligence/memories), then an expense-revi
 
 ## Start with your coding agent
 
-Copy this prompt into your coding agent to inspect your existing app and configure Automatic Learning for one focused workflow. Prefer to work through the setup yourself? Follow the manual steps below.
+The setup prompt reports that Automatic Learning is not offered right now. It changes nothing in your project.
 
 <LearningSetupPrompt />
 
@@ -52,7 +56,7 @@ The learning loop has two connections. Run ingestion collects evidence in a Lear
 
 When an agent must learn from its own workflow, use the same project and Learning Space for both connections. The SDK adapters also work with native agents outside a CopilotKit frontend, but they do not collect those agents' runs automatically.
 
-For agent setup, use the [Mastra](/intelligence/learned-skills#mastra), [LangGraph TypeScript](/intelligence/learned-skills#langgraph-typescript), or [LangGraph Python](/intelligence/learned-skills#langgraph-python) example. The delivery guide also covers [Google ADK](/intelligence/learned-skills#google-adk), [BuiltInAgent](/intelligence/learned-skills#builtinagent), and [Microsoft Agent Framework](/intelligence/learned-skills#microsoft-agent-framework).
+For agent setup, use the [Mastra](/intelligence/learned-skills#mastra), [LangChain (JavaScript)](/intelligence/learned-skills#langchain-javascript), or [LangChain (Python)](/intelligence/learned-skills#langchain-python) example. The delivery guide also covers [Google ADK](/intelligence/learned-skills#google-adk), [BuiltInAgent](/intelligence/learned-skills#builtinagent), and [Microsoft Agent Framework](/intelligence/learned-skills#microsoft-agent-framework).
 
 ## Assign browser activity to a Learning Space
 
@@ -93,7 +97,7 @@ When you are done, your Runtime will send selected Threads to a Learning Space, 
 
     1. Complete the [Intelligence quickstart](/intelligence/quickstart). That page signs you in with the CLI and selects the project.
     2. Send a message and make sure that it appears in [AG-UI Streams](/AG-UI-Streams).
-    3. Open your project in [CopilotKit Intelligence](https://dashboard.operations.copilotkit.ai/) and make sure that Learning is available.
+    3. Open your project in [CopilotKit Intelligence](https://dashboard.operations.copilotkit.ai/) and make sure that **Automatic Learning** is available. Current plans do not include it.
 
   </Step>
 

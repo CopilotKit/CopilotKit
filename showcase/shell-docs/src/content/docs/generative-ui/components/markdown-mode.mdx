@@ -85,7 +85,7 @@ On every run, the runtime adds a guide to the agent's context. The guide tells t
 
 The runtime adds no `render_ui` tool to these runs. It reads the code blocks of the reply and turns each one into a surface. The chat draws the surface in place of the block.
 
-The built-in agent puts the context entries into its system prompt. For a LangGraph Python agent, add `CopilotKitMiddleware`. Any other agent needs one thing: put the run's context entries into its system prompt.
+The built-in agent puts the context entries into its system prompt. For a LangChain Python agent, add `CopilotKitMiddleware`. Any other agent needs one thing: put the run's context entries into its system prompt.
 
 ## Write blocks of another library
 
@@ -182,4 +182,4 @@ To give the catalog and the guide to some agents only, set `agentIds: ["chat"]` 
 - Values are literals, bindings (`{"@path": "/seats"}`) or function values (`{"@call": "calc", "args": { "expression": "seats * 29", "seats": {"@path": "/seats"} }}`); see [function values](/generative-ui/components/state-and-actions#compute-values-in-the-browser). There are no operators outside `calc`, and no function that maps over a list.
 - A `surfaceId` is never used twice, also after `deleteSurface`.
 
-To run it, start [`examples/dev/by-feature/a2ui-markdown`](https://github.com/CopilotKit/CopilotKit/tree/main/examples/dev/by-feature/a2ui-markdown) with the built-in agent or the LangGraph Python agent, and open `/?transport=markdown`.
+To run it, start [`examples/dev/by-feature/a2ui-markdown`](https://github.com/CopilotKit/CopilotKit/tree/main/examples/dev/by-feature/a2ui-markdown) with the built-in agent or the LangChain Python agent, and open `/?transport=markdown`.

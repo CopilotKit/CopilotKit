@@ -1,6 +1,6 @@
 {
   "name": "@copilotkit/runtime",
-  "version": "1.89.0",
+  "version": "1.92.0",
   "private": false,
   "keywords": [
     "ai",
@@ -134,6 +134,7 @@
     "fflate": "^0.8.4",
     "phoenix": "^1.8.4",
     "rxjs": "7.8.1",
+    "semver": "^7.8.5",
     "zod": "^4.2.0"
   },
   "devDependencies": {

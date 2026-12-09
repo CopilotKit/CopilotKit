@@ -1,4 +1,4 @@
-# QA: Human in the Loop — LangGraph (TypeScript)
+# QA: Human in the Loop — LangChain (JavaScript)
 
 ## Prerequisites
 

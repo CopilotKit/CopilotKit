@@ -1,4 +1,3 @@
-// oxlint-disable typescript/no-unnecessary-condition, typescript/no-unnecessary-boolean-literal-compare -- the runtime package compiles without strictNullChecks, so these rules read every value as defined and cannot judge the checks
 import { EventType } from "@ag-ui/client";
 import type {
   AbstractAgent,
@@ -382,7 +381,6 @@ class TargetReader {
 
   read(event: BaseEvent) {
     const toolCallId = stringField(event, "toolCallId") ?? "";
-    // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the default case passes every other event through unchanged
     switch (event.type) {
       case EventType.TOOL_CALL_START: {
         const name = stringField(event, "toolCallName");
@@ -572,7 +570,6 @@ export class CopilotKitStandardUIMiddleware extends StandardUIMiddleware {
       const out: BaseEvent[] = [];
       for (const extra of hidden) {
         // One at a time: the events must stay in order.
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- the events must reach the producer in order
         const produced = await producer.transform(extra);
         out.push(...produced.filter((e) => e !== extra));
       }

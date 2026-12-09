@@ -23,7 +23,7 @@ The feature implements [A2UI 1.0](https://a2ui.org) as of spec revision [`cbaa5e
 
 These steps add generative UI to a Next.js, Angular, React Native or Vue app, with an OpenAI model through TanStack AI.
 
-Already have CopilotKit running? Do step 3 only. Your runtime needs no change: when the provider sends a catalog with at least one component, the runtime gives that run a `render_ui` tool and a short guide. In React and Vue, the provider uses the standard catalog when you pass no `generativeUI`, so step 3 is only needed for your own components. Your agent must pass the run's tools and context to its model, as in step 2. For a LangGraph Python agent, add `CopilotKitMiddleware`.
+Already have CopilotKit running? Do step 3 only. Your runtime needs no change: when the provider sends a catalog with at least one component, the runtime gives that run a `render_ui` tool and a short guide. In React and Vue, the provider uses the standard catalog when you pass no `generativeUI`, so step 3 is only needed for your own components. Your agent must pass the run's tools and context to its model, as in step 2. For a LangChain Python agent, add `CopilotKitMiddleware`.
 
 <Steps>
   <Step>

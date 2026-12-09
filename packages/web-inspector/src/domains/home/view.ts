@@ -21,6 +21,8 @@ import type { LearningStatus } from "../../shared/learning/status.js";
 const LEARNING_STATUS_LABELS: Record<LearningStatus, string> = {
   configured: "Learning configured",
   not_configured: "Learning not configured",
+  // Short like its siblings; the tile truncates long labels.
+  not_offered: "Learning not offered",
   unavailable: "Learning status unavailable",
   checking: "Checking Learning status",
 };

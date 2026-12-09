@@ -29,6 +29,7 @@ export const CHANGELOG_PATHS: Record<ReleaseScope, string> = {
   channels: "packages/channels/CHANGELOG.md",
   "intelligence-langgraph": "packages/intelligence-langgraph/CHANGELOG.md",
   "intelligence-mastra": "packages/intelligence-mastra/CHANGELOG.md",
+  svelte: "community/svelte/CHANGELOG.md",
 };
 
 export function changelogPathForScope(scope: ReleaseScope): string {
@@ -67,8 +68,42 @@ function linesWithFenceState(
   });
 }
 
+/**
+ * A section boundary is a `## ` heading that names a version, e.g.
+ * `## 1.91.0 - 2026-12-01`. Only those, because a release's own notes may use
+ * `## Features` or `## Fixes`: treating those as boundaries hands the publish
+ * job only the summary paragraph above them as the GitHub Release body.
+ */
 function isSectionHeading(line: string): boolean {
-  return /^##\s+\S/.test(line);
+  return /^##\s+v?\d+\.\d+\.\d+/.test(line);
+}
+
+/**
+ * Shift the notes' headings down so the shallowest one is `###`.
+ *
+ * Each release is a `## <version>` section, so headings inside it read best one
+ * level below. The relative structure is kept: `##` and `###` become `###` and
+ * `####`. Lines inside code fences are left alone.
+ */
+export function demoteHeadings(notes: string): string {
+  const lines = linesWithFenceState(notes);
+  const levels = lines
+    .filter((entry) => !entry.fenced)
+    .map((entry) => /^(#{1,6})\s+\S/.exec(entry.line)?.[1].length)
+    .filter((level): level is number => level !== undefined);
+  if (levels.length === 0) return notes;
+
+  const shift = Math.max(0, 3 - Math.min(...levels));
+  if (shift === 0) return notes;
+
+  return lines
+    .map(({ line, fenced }) => {
+      if (fenced) return line;
+      return line.replace(/^(#{1,6})(?=\s+\S)/, (hashes) =>
+        "#".repeat(Math.min(6, hashes.length + shift)),
+      );
+    })
+    .join("\n");
 }
 
 /**
@@ -90,7 +125,7 @@ export function formatSection(
   date: string,
   notes: string,
 ): string {
-  const body = stripVersionHeading(notes, version).trim();
+  const body = demoteHeadings(stripVersionHeading(notes, version)).trim();
   return `## ${version} - ${date}\n\n${body || "No changes."}\n`;
 }
 

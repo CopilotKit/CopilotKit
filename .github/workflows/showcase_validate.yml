@@ -777,7 +777,10 @@ jobs:
             # google-adk: the pinned google-adk==2.12.0 declares `requires-python >=3.11`;
             # the package Dockerfile uses Python 3.12.
             # Revisit when ag_ui_strands relaxes its floor or when 3.10 is dropped.
-            if [ "$py_mm" = "3.10" ] && { [ "$pkg" = "claude-sdk-python" ] || [ "$pkg" = "strands" ] || [ "$pkg" = "langroid" ] || [ "$pkg" = "google-adk" ]; }; then
+            # llamaindex, openai-agents-python, google-antigravity: they pin
+            # fastapi==0.163.2 (security fix), which declares `requires-python >=3.11`;
+            # their Dockerfiles use Python 3.12.
+            if [ "$py_mm" = "3.10" ] && { [ "$pkg" = "claude-sdk-python" ] || [ "$pkg" = "strands" ] || [ "$pkg" = "langroid" ] || [ "$pkg" = "google-adk" ] || [ "$pkg" = "llamaindex" ] || [ "$pkg" = "openai-agents-python" ] || [ "$pkg" = "google-antigravity" ]; }; then
               echo "--- pytest: $pkg --- SKIPPED on Python $py_mm (requires >=3.11/3.12)"
               continue
             fi

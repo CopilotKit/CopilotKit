@@ -48,6 +48,11 @@ describe("home-briefing", () => {
     // platform does not apply skills at run time, and promising that it does
     // is a promise the product cannot keep.
     expect(model.hero.body).toContain("approve");
+    // Connecting Intelligence does not turn Learning on: no current plan
+    // includes it, so the summary must say so.
+    expect(model.hero.body).toContain(
+      "Automatic Learning finds evidence-backed patterns in threads and proposes skills you approve, but it is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(model.hero.connection).toBe("disconnected");
     expect(model.hero.action).toBeUndefined();
     expect(model.projectLinked).toBe(false);
@@ -178,6 +183,8 @@ describe("home-briefing", () => {
 
     expect(model.hero.connection).toBe("disconnected");
     expect(model.hero.action?.kind).toBe("renew");
+    // Renewing restores Rich Threads only; no current plan includes Learning.
+    expect(model.hero.body).toBe("Renew Intelligence to restore Rich Threads.");
   });
 
   it("keeps usage-only metadata visible on the project card", () => {

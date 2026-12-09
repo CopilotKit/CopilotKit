@@ -41,6 +41,8 @@ export function createOpenGenerativeUITool() {
     parameters: GENERATE_SANDBOXED_UI_ARGS_SCHEMA,
     handler: () => Promise.resolve("UI generated"),
     reconnectBehavior: "resume-pending" as const,
+    // Renders in the chat only, so it is never offered to browser agents.
+    webmcp: false,
     followUp: true,
   };
 }

@@ -348,6 +348,37 @@ export async function handleDeleteThread({
   }
 }
 
+/** Longest `after` or `before` message id the runtime forwards to the platform. */
+const MAX_CURSOR_MESSAGE_ID_LENGTH = 256;
+
+/**
+ * Reads an optional message id (`after` or `before`) from the query string.
+ * Returns it only when it is a non-empty string of at most
+ * {@link MAX_CURSOR_MESSAGE_ID_LENGTH} characters; any other value is ignored.
+ */
+function readCursorMessageId(
+  searchParams: URLSearchParams,
+  name: "after" | "before",
+): string | undefined {
+  const value = searchParams.get(name);
+  if (!value || value.length > MAX_CURSOR_MESSAGE_ID_LENGTH) return undefined;
+  return value;
+}
+
+/**
+ * Reads the optional `limit` from the query string. Returns it only when it
+ * is a positive whole number written as plain digits; any other value is
+ * ignored. Values above the platform's cap are forwarded as is, because the
+ * platform applies its own cap.
+ */
+function readLimit(searchParams: URLSearchParams): number | undefined {
+  const raw = searchParams.get("limit");
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const limit = Number(raw);
+  if (!Number.isSafeInteger(limit) || limit < 1) return undefined;
+  return limit;
+}
+
 export async function handleGetThreadMessages({
   runtime,
   request,
@@ -360,10 +391,19 @@ export async function handleGetThreadMessages({
       const user = await resolveIntelligenceUser({ runtime, request });
       if (isHandlerResponse(user)) return user;
 
+      const { searchParams } = new URL(request.url);
+      const after = readCursorMessageId(searchParams, "after");
+      const before = readCursorMessageId(searchParams, "before");
+      const limit = readLimit(searchParams);
       const data = await runtime.intelligence.getThreadMessages({
         threadId,
         userId: user.id,
+        ...(after ? { after } : {}),
+        ...(before ? { before } : {}),
+        ...(limit ? { limit } : {}),
       });
+      // Pass the platform body through as is, so its `after`, `before` and
+      // `page` fields reach the app.
       return Response.json(data);
     } catch (error) {
       logger.error({ err: error, threadId }, "Error fetching thread messages");
@@ -371,7 +411,10 @@ export async function handleGetThreadMessages({
     }
   }
 
-  // Local in-memory fallback — useful for local development without Intelligence
+  // Local in-memory fallback — useful for local development without Intelligence.
+  // It ignores `after`, `before` and `limit` and returns the full transcript
+  // with no `after`, `before` or `page` field, which is what an older
+  // platform does, so apps handle it the same way.
   if (supportsLocalThreadEndpoints(runtime.runner)) {
     const ownerId = await resolveLocalThreadOwner({
       runtime,

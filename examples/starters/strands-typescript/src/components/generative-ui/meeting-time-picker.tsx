@@ -133,12 +133,13 @@ export function MeetingTimePicker({
           <div className="space-y-3">
             {slots.map((slot, index) => (
               <button
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the list comes from the agent with no stable id and is never reordered, so its position is its identity
                 key={index}
                 onClick={() => handleSelectSlot(slot)}
                 className="group w-full px-6 py-5 rounded-[var(--radius)]
                   border border-[var(--border)]
                   hover:border-[var(--ring)] hover:bg-[var(--accent)]
-                  transition-all duration-150 cursor-pointer
+                  transition-colors duration-150 cursor-pointer
                   flex items-center gap-4"
               >
                 <div className="flex-1 text-left">

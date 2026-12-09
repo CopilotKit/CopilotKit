@@ -7,66 +7,11 @@
 // showcase integration ships a React app with e2e coverage; the other states
 // are illustrative until this reads the real registry.
 
-export type FrontendId =
-  | "react"
-  | "vue"
-  | "react-native"
-  | "angular"
-  | "slack"
-  | "teams";
-
-export interface Frontend {
-  id: FrontendId;
-  name: string;
-  group: "Web" | "Mobile" | "Channels";
-  /** From frontend-registry.json. */
-  summary: string;
-}
-
-export const FRONTENDS: readonly Frontend[] = [
-  {
-    id: "react",
-    name: "React",
-    group: "Web",
-    summary: "The complete CopilotKit docs experience.",
-  },
-  {
-    id: "vue",
-    name: "Vue",
-    group: "Web",
-    summary: "Vue 3 provider, composables, and chat primitives.",
-  },
-  {
-    id: "angular",
-    name: "Angular",
-    group: "Web",
-    summary: "Angular components, directives, and services.",
-  },
-  {
-    id: "react-native",
-    name: "React Native",
-    group: "Mobile",
-    summary: "Mobile bindings for React Native and Expo apps.",
-  },
-  {
-    id: "slack",
-    name: "Slack",
-    group: "Channels",
-    summary: "Managed Slack channel through CopilotKit Intelligence.",
-  },
-  {
-    id: "teams",
-    name: "Teams",
-    group: "Channels",
-    summary: "Managed Teams channel through CopilotKit Intelligence.",
-  },
-];
-
-export const FRONTEND_GROUPS: readonly Frontend["group"][] = [
-  "Web",
-  "Mobile",
-  "Channels",
-];
+// The frontends are the one frontend list every picker reads.
+export { FRONTENDS, FRONTEND_GROUPS, frontendById } from "@/lib/frontends";
+export type { Frontend, FrontendId } from "@/lib/frontends";
+import { frontendById } from "@/lib/frontends";
+import type { FrontendId } from "@/lib/frontends";
 
 export type Language = "TypeScript" | "Python" | ".NET" | "Java";
 
@@ -87,7 +32,7 @@ export const BACKENDS: readonly Backend[] = [
   { id: "mastra", name: "Mastra", language: "TypeScript", popular: true },
   {
     id: "langgraph-typescript",
-    name: "LangGraph (TypeScript)",
+    name: "LangChain (JavaScript)",
     language: "TypeScript",
     popular: true,
   },
@@ -101,13 +46,18 @@ export const BACKENDS: readonly Backend[] = [
     name: "Strands Agents (TypeScript)",
     language: "TypeScript",
   },
+  { id: "google-adk-js", name: "ADK JS", language: "TypeScript" },
   {
     id: "langgraph-python",
-    name: "LangGraph (Python)",
+    name: "LangChain (Python)",
     language: "Python",
     popular: true,
   },
-  { id: "langgraph-fastapi", name: "LangGraph (FastAPI)", language: "Python" },
+  {
+    id: "langgraph-fastapi",
+    name: "LangChain (Python, FastAPI)",
+    language: "Python",
+  },
   {
     id: "crewai-crews",
     name: "CrewAI Flows",
@@ -182,10 +132,6 @@ export function coverageFor(frontend: FrontendId, backend: Backend): Coverage {
 export interface Stack {
   frontend: FrontendId;
   backend: string;
-}
-
-export function frontendById(id: string): Frontend | undefined {
-  return FRONTENDS.find((f) => f.id === id);
 }
 
 export function backendById(id: string): Backend | undefined {

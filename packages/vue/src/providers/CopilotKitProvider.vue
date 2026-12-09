@@ -2,6 +2,7 @@
 import {
   computed,
   h,
+  onBeforeUnmount,
   onMounted,
   onUnmounted,
   provide,
@@ -11,7 +12,6 @@ import {
   triggerRef,
   watch,
 } from "vue";
-import type { Component, FunctionalComponent } from "vue";
 import {
   ɵLearningAutoStarter,
   ɵassembleActivityRenderers,
@@ -83,31 +83,6 @@ import type {
   VueToolCallRenderer,
   VueToolCallRendererRenderProps,
 } from "../types";
-
-/**
- * The MCP Apps renderer with `mcpApps.allowSameOriginFallback` and
- * `mcpApps.modelContext` applied. Built once per combination, so a new
- * `mcpApps` object with the same flags does not remount every widget.
- */
-const configuredMCPAppsRenderers = new Map<string, FunctionalComponent>();
-function mcpAppsRendererFor(
-  allowSameOriginFallback: boolean,
-  modelContext: boolean,
-): Component {
-  if (!allowSameOriginFallback && !modelContext) return MCPAppsActivityRenderer;
-  const key = `${allowSameOriginFallback}:${modelContext}`;
-  let renderer = configuredMCPAppsRenderers.get(key);
-  if (!renderer) {
-    renderer = (_, { attrs }) =>
-      h(MCPAppsActivityRenderer as Component, {
-        ...attrs,
-        allowSameOriginFallback,
-        modelContext,
-      });
-    configuredMCPAppsRenderers.set(key, renderer);
-  }
-  return renderer;
-}
 
 const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   headers: () => ({}),
@@ -395,10 +370,9 @@ const allRenderActivityMessages = computed(() =>
       {
         activityType: MCPAppsActivityType,
         content: MCPAppsActivityContentSchema,
-        render: mcpAppsRendererFor(
-          props.mcpApps?.allowSameOriginFallback === true,
-          props.mcpApps?.modelContext === true,
-        ) as unknown as VueActivityMessageRenderer<unknown>["render"],
+        // Reads the provider's `mcpApps` options from the CopilotKit context.
+        render:
+          MCPAppsActivityRenderer as unknown as VueActivityMessageRenderer<unknown>["render"],
       },
       openGenerativeUIActive.value && {
         activityType: OpenGenerativeUIActivityType,
@@ -429,6 +403,7 @@ const createCopilotKit = () =>
     properties: resolvedProperties.value,
     agents__unsafe_dev_only: mergedAgents.value,
     tools: allTools.value,
+    defaultWebMCPTools: props.defaultWebMCPTools,
     renderToolCalls: allRenderToolCalls.value,
     renderActivityMessages: allRenderActivityMessages.value,
     renderCustomMessages: allRenderCustomMessages.value,
@@ -576,6 +551,22 @@ watch(
   },
 );
 
+watch(
+  () => props.defaultWebMCPTools,
+  (enabled) => {
+    copilotkit.value.setDefaultWebMCPTools(enabled);
+  },
+);
+
+// Remove the WebMCP registrations when the provider unmounts, so a browser
+// agent cannot call a handler after its provider is gone. `onBeforeUnmount`,
+// not the `onUnmounted` that disposes the core: Vue runs unmounted hooks after
+// a replacement provider's setup, which would make the replacement's
+// same-named tools collide.
+onBeforeUnmount(() => {
+  copilotkit.value.stopWebMCP();
+});
+
 onMounted(() => {
   syncRuntimeConfig();
   // The constructor deferred `/info`; start it now that we are in the browser
@@ -632,6 +623,7 @@ watch(
 provide(CopilotKitKey, {
   copilotkit,
   executingToolCallIds,
+  mcpApps: computed(() => props.mcpApps),
 });
 provide(SandboxFunctionsKey, sandboxFunctions);
 provide(MARKDOWN_RENDERER_KEY, props.markdownRenderer);

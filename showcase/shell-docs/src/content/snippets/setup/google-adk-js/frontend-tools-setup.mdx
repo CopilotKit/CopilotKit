@@ -1,0 +1,66 @@
+<Steps>
+  <Step>
+    ### Keep your agent as it is
+
+    `@ag-ui/adk-js` hands every tool your UI registers to the ADK agent. On each
+    run it adds an `AGUIClientToolset` to the root agent's tools, so the model
+    sees `useFrontendTool` tools next to your own. When the model calls one,
+    the run pauses, the browser runs the handler, and the result goes back to
+    ADK as the tool's response.
+
+    To give frontend tools to a sub-agent instead of the root agent, put
+    `new AGUIClientToolset()` in that sub-agent's `tools`.
+
+  </Step>
+  <Step>
+    ### Tell the model when to call it
+
+    The tool arrives on every run, but a model with no instruction about it
+    answers in prose and never calls it. Name the tool in the agent's
+    `instruction` and say what it is for:
+
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+    import { Agent } from "@google/adk";
+
+    const agent = new Agent({
+      name: "assistant",
+      model: "gemini-3.8-flash",
+      instruction:
+        "You are a helpful assistant. When the user asks to change the " +
+        "background, call change_background with a CSS background value.",
+    });
+    ```
+
+  </Step>
+  <Step>
+    ### Register the tool in the browser
+
+    ADK JS has no live demo on these pages yet, so the demo code below does
+    not show for it. This is the `change_background` tool to start from:
+
+    ```tsx title="app/page.tsx"
+    "use client";
+
+    import { z } from "zod";
+    import { useFrontendTool } from "@copilotkit/react-core";
+
+    export function BackgroundTool() {
+      useFrontendTool({
+        name: "change_background",
+        description: "Change the page background.",
+        parameters: z.object({
+          background: z.string().describe("A CSS background value, such as a gradient."),
+        }),
+        handler: async ({ background }) => {
+          document.body.style.background = background;
+          return { status: "success" };
+        },
+      });
+      return null;
+    }
+    ```
+
+    Render `<BackgroundTool />` anywhere inside your `CopilotKit` provider.
+
+  </Step>
+</Steps>

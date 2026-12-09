@@ -1,0 +1,64 @@
+---
+description: Find CopilotKit examples, SDK packages, and contributor setup commands.
+alwaysApply: false
+---
+# CopilotKit Quick Reference
+
+## Need to...?
+
+### Build a Simple Copilot
+- Start with [chat-with-your-data/](mdc:examples/v1/chat-with-your-data)
+- Use [react-core/](mdc:packages/react-core) for basic integration
+- Add [react-ui/](mdc:packages/react-ui) for pre-built components
+
+### Create Multi-Agent Systems
+- Start with the [multi-agent docs](mdc:showcase/shell-docs/src/content/docs/(shared)/multi-agent).
+- For CrewAI Flows, see [examples/integrations/crewai-flows/](mdc:examples/integrations/crewai-flows).
+
+### Develop Python Agents
+- Use [sdk-python/](mdc:sdk-python) package
+- Check [copilotkit/agent.py](mdc:sdk-python/copilotkit/agent.py) for main agent class
+
+### Develop JavaScript Agents
+- Use [sdk-js/](mdc:packages/sdk-js) package
+
+### Customize UI Components
+- Use [react-ui/](mdc:packages/react-ui) for pre-built components
+- Browse the [React API reference](mdc:showcase/shell-docs/src/content/reference)
+
+### Set Up Development Environment
+- Review [package.json](mdc:package.json) for workspace setup
+- Use scripts in [scripts/](mdc:scripts)
+- Check [tsconfig/](mdc:packages/tsconfig) for shared TypeScript configurations
+
+### Run Tests
+- Use [examples/e2e/](mdc:examples/e2e) for end-to-end testing
+- Check [playwright.config.ts](mdc:examples/e2e/playwright.config.ts) for configuration
+
+### Build Documentation
+- See [the docs workspace](mdc:showcase/shell-docs) for the documentation site
+- Use [docs/](mdc:showcase/shell-docs/src/content/docs) for guides and [snippets/](mdc:showcase/shell-docs/src/content/snippets) for examples
+
+## Key Files to Know
+- **[package.json](mdc:package.json)** - Main workspace configuration
+- **[sdk-python/pyproject.toml](mdc:sdk-python/pyproject.toml)** - Python SDK configuration
+
+## Common Patterns
+1. **Frontend**: Next.js app with CopilotProvider and CopilotChat
+2. **Backend**: Python or Node.js agent with actions and state management
+3. **Integration**: Runtime connects frontend to backend agents
+4. **Testing**: Playwright E2E tests for full integration validation
+
+## Getting Started Checklist
+1. Clone the repository
+2. Navigate to the project root directory
+3. Run `pnpm install` to install workspace dependencies
+4. Choose an example from [examples/](mdc:examples)
+5. Follow the example's README.md
+6. Start developing your custom copilot or agent
+
+## Need Help?
+- Check [CONTRIBUTING.md](mdc:CONTRIBUTING.md) for contribution guidelines
+- Browse [community/](mdc:community) for demos and examples
+- Look at [the docs workspace](mdc:showcase/shell-docs) for comprehensive documentation
+

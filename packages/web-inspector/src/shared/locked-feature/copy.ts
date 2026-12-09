@@ -17,12 +17,6 @@ export const THREADS_LOCKED_COPY = {
     "Chat threads that go beyond text with generative UI and multimodal inputs, built to replay missed events and stay in sync across tabs, sessions, and devices.",
 } as const;
 
-export const LEARNING_LOCKED_COPY = {
-  heading: "Turn every interaction into reusable context.",
-  description:
-    "Learning captures durable information from agent interactions and brings it back when it matters, so your product gets more useful over time.",
-} as const;
-
 export const THREADS_LOCKED_FEATURE_OUTLINE = [
   {
     icon: "MessagesSquare",
@@ -50,29 +44,31 @@ export const THREADS_LOCKED_FEATURE_OUTLINE = [
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;
 
+// Describes Automatic Learning itself. User Memory (facts, recall by meaning)
+// is a separate feature and does not belong on this screen.
 export const LEARNING_LOCKED_FEATURE_OUTLINE = [
   {
-    icon: "History",
-    title: "Memory across sessions",
+    icon: "Lightbulb",
+    title: "Insights backed by evidence",
     description:
-      "Keep useful facts, preferences, and decisions after the thread closes. Learning gives future conversations the context they need without asking users to repeat themselves.",
+      "Automatic Learning reads Rich Threads and finds patterns. Each Insight links to the messages that back it.",
   },
   {
-    icon: "Search",
-    title: "Recall by meaning",
+    icon: "FileText",
+    title: "Skills you review",
     description:
-      "Surface relevant memories by what they mean, not by an exact phrase. Your agent can bring the right context into a new interaction even when the user asks in a completely different way.",
+      "Automatic Learning turns an Insight into a Skill candidate. A person reviews each candidate before it is published.",
   },
   {
-    icon: "Layers",
-    title: "Built-in structure",
+    icon: "Wand2",
+    title: "Published Skills keep working",
     description:
-      "Turn raw interactions into organized topical, episodic, and operational knowledge. Learning separates enduring facts from individual experiences and useful instructions automatically.",
+      "Skills you already published keep reaching your agent, also when Automatic Learning is not offered.",
   },
   {
     icon: "Eye",
     title: "Full visibility",
     description:
-      "Inspect exactly what your agent learned and trace each memory back to the threads that shaped it. Review the stored context instead of treating memory like a black box.",
+      "Inspect each Insight and Skill, and trace it back to the Threads that shaped it.",
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;

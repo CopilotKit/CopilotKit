@@ -153,7 +153,7 @@ The sample reads the action from either interrupt shape:
 - A standard AG-UI interrupt: the agent puts the action in `interrupt.metadata.action`.
 - A custom `on_interrupt` event: `interrupt` is `null`, and `event.value` holds the value from the agent. A LangGraph agent sends this event by default, with the value that the graph passed to `interrupt()` as JSON.
 
-On resume, the agent runs the action only when it receives an approved answer for the same action id and reference. In a LangGraph Python agent, the tool calls `interrupt()` with the action and checks the resume value:
+On resume, the agent runs the action only when it receives an approved answer for the same action id and reference. In a LangChain Python agent, the tool calls `interrupt()` with the action and checks the resume value:
 
 ```python title="agent.py"
 import hashlib
