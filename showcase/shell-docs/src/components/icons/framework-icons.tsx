@@ -1,4 +1,5 @@
 import React from "react";
+import { withBasePath } from "@/lib/base-path";
 
 interface IconProps {
   className?: string;
@@ -359,6 +360,7 @@ const FRAMEWORK_ICONS: Record<string, React.ComponentType<IconProps>> = {
   strands: StrandsIcon,
   "strands-typescript": StrandsIcon,
   "google-adk": AdkIcon,
+  "google-adk-js": AdkIcon,
   "google-antigravity": AntigravityIcon,
   "ms-agent-python": MicrosoftIcon,
   "ms-agent-dotnet": MicrosoftIcon,
@@ -388,6 +390,7 @@ const BRAND_LOGOS: Record<
   "crewai-conversational-flows": { src: "/logos/frameworks/crewai-crews.png" },
   "pydantic-ai": { src: "/logos/frameworks/pydantic-ai.svg" },
   "google-adk": { src: "/logos/frameworks/google-adk.png" },
+  "google-adk-js": { src: "/logos/frameworks/google-adk.png" },
   llamaindex: { src: "/logos/frameworks/llamaindex.png", tile: true },
   agno: { src: "/logos/frameworks/agno.png", tile: true },
   ag2: {
@@ -404,6 +407,9 @@ const BRAND_LOGOS: Record<
   "strands-typescript": { src: "/logos/frameworks/strands.svg", tile: true },
   // Oracle's Agent Spec mark, as shell-docs shows it.
   "agent-spec": { src: "/logos/oracle-agent-spec.png" },
+  // The Cloudflare cloud from Simple Icons (simple-icons@16.37.0, CC0) in
+  // Cloudflare orange #F38020; the showcase shell ships the same file.
+  "cloudflare-agents": { src: "/logos/cloudflare-agents.svg" },
 };
 
 function BrandImage({
@@ -418,7 +424,7 @@ function BrandImage({
   return (
     // oxlint-disable-next-line nextjs/no-img-element -- tiny static marks; next/image adds nothing here
     <img
-      src={src}
+      src={withBasePath(src)}
       alt=""
       aria-hidden="true"
       width={size}
@@ -472,7 +478,7 @@ export function FrameworkLogo({
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={fallbackSrc}
+        src={withBasePath(fallbackSrc)}
         alt=""
         width={size}
         height={size}

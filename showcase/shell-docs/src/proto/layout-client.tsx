@@ -4,7 +4,6 @@ import { useEffect } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import Link from "fumadocs-core/link";
-import { buttonVariants } from "fumadocs-ui/components/ui/button";
 import {
   AskAIGlyph,
   BackendGlyph,
@@ -25,22 +24,35 @@ import {
   ThreadsGlyph,
 } from "@/components/icons/glyphs";
 import { SiDiscord, SiX } from "react-icons/si";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, CalendarDays } from "lucide-react";
 import type { LinkItemType } from "fumadocs-ui/layouts/shared";
 // Spacious' DocsLayout with the CopilotKit "Ask AI" chat in its aiChat slot.
 import { DocsLayout as SpaciousLayout } from "@/components/ai/docs-layout";
+import { VersionPicker } from "@/components/version-picker";
 import { ProtoStackAgent } from "@/components/ai/stack-agents";
 import { HomeLayout } from "fumadocs-ui/layouts/home";
 import { FullSearchTrigger } from "fumadocs-ui/layouts/shared/slots/search-trigger";
+import { Header as SpaciousHeader } from "fumadocs-ui/layouts/spacious/slots/header";
 import { CopilotKitLogo } from "@/components/copilotkit-logo";
 import { Button } from "@/components/ui/button";
-import { PanelActions } from "@/components/layout/panel-actions";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  IconLinks,
+  PanelActions,
+  PanelSidebarToggle,
+} from "@/components/layout/panel-actions";
 import { AdaptiveThemeSwitch } from "@/components/layout/theme-toggle";
 import { FRAMEWORKS, FRAMEWORK_FAMILIES } from "./data";
 import { FamilyMenuCard, IntegrationCardBody } from "./link-card";
 import { rememberFramework, useLastFramework } from "./last-framework";
+import { rememberFrontend } from "./frontend";
+import { useStackHref } from "./stack-href";
 import { useMenuSwitchClick } from "./use-menu-switch-click";
-import { frameworkHref, locationFromPathname } from "./routes";
+import { locationFromPathname } from "./routes";
 import type { VariantId } from "./routes";
 import { SidebarTop, buildTree, layoutTabs } from "./variants";
 import { liveTree } from "./live-tree";
@@ -48,7 +60,9 @@ import { LivePagesProvider } from "./live-pages-context";
 import { trackEvent } from "@/lib/telemetry/analytics";
 import { cn } from "@/lib/cn";
 import type { LiveNav } from "@/lib/live-nav";
+import { whereIs } from "@/lib/live-pages";
 import { ROOT_FRAMEWORK, liveFrontend, scopeFromPath } from "@/lib/live-scope";
+import { landingPage } from "@/lib/frontends";
 import { variantMeta } from "./meta";
 
 const GITHUB = "https://github.com/CopilotKit/CopilotKit";
@@ -71,88 +85,184 @@ const X: LinkItemType = {
   external: true,
 };
 
+/**
+ * The Intelligence menu. Its pages are per stack like every docs page, so
+ * each opens on the reader's frontend and framework (`useStackHref`).
+ */
 const INTELLIGENCE_MENU = [
   {
     text: "Overview",
-    url: "/intelligence/overview",
+    slug: "intelligence/overview",
     icon: <IntelligenceGlyph />,
     description: "What Intelligence adds to an agent app in production.",
   },
   {
     text: "Quickstart",
-    url: "/intelligence/quickstart",
+    slug: "intelligence/quickstart",
     icon: <QuickstartGlyph />,
     description: "Turn on Intelligence in your runtime.",
   },
   {
     text: "AG-UI Streams",
-    url: "/AG-UI-Streams",
+    slug: "AG-UI-Streams",
     icon: <ThreadsGlyph />,
     description: "Threads that persist with their generative UI.",
   },
   {
     text: "Automatic learning",
-    url: "/learning",
+    slug: "learning",
     icon: <LearningGlyph />,
     description: "Agents that learn from real use.",
   },
   {
     text: "User memories",
-    url: "/intelligence/memories",
+    slug: "intelligence/memories",
     icon: <MemoryGlyph />,
     description: "Remember each user across conversations.",
   },
   {
     text: "Self-hosted",
-    url: "/intelligence/self-hosting",
+    slug: "intelligence/self-hosting",
     icon: <BackendGlyph />,
     description: "Run Intelligence in your own infrastructure.",
   },
 ];
 
 /**
- * Spacious' `actions` slot with the docs' three sections before the icon
- * links, where docs.copilotkit.ai's top bar has them: Cookbook and Reference
+ * The docs' top bar contents: the docs' three sections at its left edge, in
+ * line with the page panel, and the theme switch, Talk to an engineer, and
+ * the icon links at its right. Ask CopilotKit stays off the bar: the round
+ * chat button in the page's corner opens it. Cookbook and Reference
  * are one click from any page and Docs one click back, without taking a row
  * of the sidebar. Cookbook and Reference own their URL prefix; Docs is every
- * other docs page, and opens your framework's quickstart.
+ * other docs page, and opens your stack's quickstart.
  */
 function SectionActions({ className, ...props }: ComponentProps<"div">) {
   const path = usePathname().split("/").filter(Boolean);
-  const [lastFramework] = useLastFramework();
-  const framework = scopeFromPath(path).framework ?? lastFramework;
+  const stackHref = useStackHref();
+  const inDocs = path[0] !== "cookbook" && path[0] !== "reference";
+  // On a docs page, the quickstart of the stack being read (a URL with no
+  // framework is the built-in agent's); elsewhere, the reader's stack.
+  const scope = scopeFromPath(path);
   const sections = [
     {
       title: "Docs",
-      url: frameworkHref("d", framework, "quickstart"),
-      active: path[0] !== "cookbook" && path[0] !== "reference",
+      url: inDocs
+        ? stackHref("quickstart", {
+            frontend: scope.frontend,
+            framework: scope.framework ?? ROOT_FRAMEWORK,
+          })
+        : stackHref("quickstart"),
+      active: inDocs,
     },
     { title: "Cookbook", url: "/cookbook", active: path[0] === "cookbook" },
     { title: "Reference", url: "/reference", active: path[0] === "reference" },
   ];
   return (
-    <div className={cn("flex items-center gap-1", className)} {...props}>
-      <nav aria-label="Docs sections" className="flex items-center">
+    <div className={cn("flex w-full items-center gap-2", className)} {...props}>
+      <nav
+        aria-label="Docs sections"
+        className="ms-3.5 me-auto flex items-center gap-1"
+      >
         {sections.map((s) => (
           <Link
             key={s.title}
             href={s.url}
             aria-current={s.active ? "true" : undefined}
             className={cn(
-              buttonVariants({ variant: "ghost" }),
-              "h-7.5 px-2",
-              s.active ? "text-fd-primary" : "text-fd-muted-foreground",
+              "rounded-md px-2.5 py-1 text-[15px] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-fd-ring motion-reduce:transition-none",
+              s.active
+                ? "font-medium text-primary"
+                : "text-fd-muted-foreground hover:text-fd-foreground",
             )}
           >
             {s.title}
           </Link>
         ))}
       </nav>
-      <span aria-hidden="true" className="mx-1 h-4 w-px bg-fd-border" />
-      <PanelActions />
+      <AdaptiveThemeSwitch className="bg-fd-background" />
+      <TalkToEngineerPill className="h-8 px-3.5" />
+      <span
+        aria-hidden="true"
+        className="mx-1.5 h-5 w-px bg-frame-foreground/25"
+      />
+      <IconLinks className="gap-0.5" />
     </div>
   );
 }
+
+/**
+ * Spacious' `header` slot: its phone navbar, unchanged, and on tablets and
+ * desktops a compact bar on the frame above the page panel carrying the
+ * section links, icon links, and theme switch (the same `actions` component
+ * Spacious would otherwise draw in the panel's corner, where it competed with
+ * the breadcrumb). It spans the page's column and Ask CopilotKit's, so the
+ * chat opens under it. No search: it lives at the top of the sidebar. The panel's
+ * `actions` slot holds the sidebar toggle instead (`PanelSidebarToggle`).
+ */
+function topBar(Actions: (props: ComponentProps<"div">) => ReactNode) {
+  return function TopBar(props: ComponentProps<"header">) {
+    return (
+      <>
+        <SpaciousHeader {...props} />
+        <header
+          data-docs-topbar
+          // It spans the sidebar's column too, so the logo and version picker
+          // live here and stay put while the sidebar collapses. The padding
+          // is the sidebar's 268px width, so the section links keep their x.
+          className="relative [grid-area:1/1/2/-1] flex h-(--fd-header-height) items-center justify-end ps-[268px] pe-3 max-md:hidden"
+        >
+          <div className="absolute inset-y-0 start-0 flex items-center ps-5.5">
+            <Brand
+              href="/"
+              className="inline-flex items-center text-[0.9375rem] font-semibold"
+            />
+          </div>
+          <Actions className="bg-transparent" />
+        </header>
+      </>
+    );
+  };
+}
+
+/**
+ * The logo with the docs version picker beside it. Drawn in the top bar on
+ * tablets and desktops, and in Spacious' phone header via `nav.title`.
+ */
+function Brand({ className, ...props }: ComponentProps<"a">) {
+  // The layout's className (me-auto in the phone header) goes on the wrapper,
+  // so the picker travels with the logo and the header's buttons stay right.
+  return (
+    <span
+      data-brand=""
+      className={cn("inline-flex min-w-0 items-center gap-1", className)}
+    >
+      {/* Link, not <a>: it keeps the logo under this build's base path. */}
+      <Link
+        {...props}
+        href={props.href ?? "/"}
+        className="inline-flex shrink-0 items-center"
+      >
+        <CopilotKitLogo className="h-[22px] w-auto" />
+      </Link>
+      <VersionPicker />
+    </span>
+  );
+}
+
+/**
+ * Spacious' `nav.title`: the sidebar's logo row on tablets and desktops, and
+ * the phone header below 768px. From 768px the top bar draws the logo and
+ * picker (`topBar`), so this copy keeps its row but steps aside; it would
+ * otherwise slide away as the sidebar collapses. The phone header is
+ * hidden from 768px, so `md:invisible` only ever affects the sidebar copy.
+ */
+function NavTitleBrand({ className, ...props }: ComponentProps<"a">) {
+  return <Brand {...props} className={cn(className, "md:invisible")} />;
+}
+
+const SectionsTopBar = topBar(SectionActions);
+const PanelTopBar = topBar(PanelActions);
 
 /**
  * Sets a navbar dropdown on the lilac-grey tray: a hidden marker that
@@ -196,49 +306,53 @@ function card(icon: ReactNode) {
   };
 }
 
-/** Integrations cards: tiles, the logo's tile over the name. */
+/** Integrations cards: tiles, the logo over the name. */
 const TILE_CARD = `${HOVER} gap-3 p-3`;
 
 /**
  * The Integrations menu: one card per framework, a family (LangGraph,
  * Strands, ...) as one card whose languages open in a popover, as on the home.
+ * Each opens the framework's quickstart on the reader's frontend.
  */
 type MenuItem = Extract<LinkItemType, { type: "menu" }>["items"][number];
 
-const INTEGRATIONS_MENU: MenuItem[] = FRAMEWORKS.flatMap((f): MenuItem[] => {
-  const family = FRAMEWORK_FAMILIES.find((fam) =>
-    fam.variants.some((v) => v.id === f.id),
-  );
-  if (!family) {
+const integrationsMenu = (
+  quickstart: (framework: string) => string,
+): MenuItem[] =>
+  FRAMEWORKS.flatMap((f): MenuItem[] => {
+    const family = FRAMEWORK_FAMILIES.find((fam) =>
+      fam.variants.some((v) => v.id === f.id),
+    );
+    if (!family) {
+      return [
+        {
+          text: f.name,
+          url: quickstart(f.id),
+          menu: {
+            className: TILE_CARD,
+            children: <IntegrationCardBody slug={f.id} name={f.name} />,
+          },
+        },
+      ];
+    }
+    if (family.variants[0].id !== f.id) return [];
     return [
       {
-        text: f.name,
-        url: frameworkHref("d", f.id, "quickstart"),
-        menu: {
-          className: TILE_CARD,
-          children: <IntegrationCardBody slug={f.id} name={f.name} />,
-        },
+        type: "custom",
+        children: (
+          <FamilyMenuCard
+            key={family.name}
+            name={family.name}
+            className={TILE_CARD}
+            variants={family.variants.map((v) => ({
+              ...v,
+              href: quickstart(v.id),
+            }))}
+          />
+        ),
       },
     ];
-  }
-  if (family.variants[0].id !== f.id) return [];
-  return [
-    {
-      type: "custom",
-      children: (
-        <FamilyMenuCard
-          key={family.name}
-          name={family.name}
-          className={TILE_CARD}
-          variants={family.variants.map((v) => ({
-            ...v,
-            href: frameworkHref("d", v.id, "quickstart"),
-          }))}
-        />
-      ),
-    },
-  ];
-});
+  });
 
 /**
  * The Examples menu: a two-row "all demos" tile, then seven demos worth
@@ -389,6 +503,74 @@ function MiniDemo({
   );
 }
 
+/**
+ * The full-page Ask CopilotKit, as a white outlined pill, in the home
+ * navbar. Hidden on /ask itself.
+ */
+function AskCopilotKitPill({ className }: { className?: string }) {
+  const pathname = usePathname();
+  return (
+    <Button
+      variant="outline"
+      render={<Link href="/ask" />}
+      nativeButton={false}
+      aria-current={pathname === "/ask" ? "page" : undefined}
+      className={cn(
+        "h-9 gap-2 rounded-full bg-card px-3.5 shadow-lift aria-[current=page]:hidden [&_svg]:size-4",
+        className,
+      )}
+    >
+      <AskAIGlyph aria-hidden="true" />
+      Ask CopilotKit
+    </Button>
+  );
+}
+
+/**
+ * Talk to an engineer, as the solid indigo pill (the website's lilac-deep,
+ * white text) in both themes. Shared by the home navbar and the docs' top bar.
+ */
+function TalkToEngineerPill({ className }: { className?: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            render={
+              <a
+                href="https://www.copilotkit.ai/talk-to-an-engineer"
+                target="_blank"
+                rel="noreferrer noopener"
+              />
+            }
+            nativeButton={false}
+            onClick={() =>
+              trackEvent("talk_to_us_clicked", { location: "docs_nav" })
+            }
+            aria-label="Talk to an engineer"
+            className={cn(
+              "h-9 rounded-full bg-brand-lilac-deep px-4 text-white hover:bg-[#5057cc]",
+              className,
+              // Below lg the top bar has no room for the label, so a calendar
+              // icon stands in for it and the tooltip names it.
+              "max-lg:size-8 max-lg:px-0",
+              // The icon stays 32px; an invisible ::after makes the hit area 44px.
+              "max-lg:relative max-lg:after:absolute max-lg:after:-inset-1.5 max-lg:after:content-['']",
+            )}
+          />
+        }
+      >
+        <CalendarDays className="size-4 lg:hidden" aria-hidden />
+        <span className="max-lg:hidden">Talk to an engineer</span>
+      </TooltipTrigger>
+      {/* Only the icon needs a tooltip; the pill says it already. */}
+      <TooltipContent side="bottom" className="lg:hidden">
+        Talk to an engineer
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** Prototype D's home: Fumadocs' navbar-only Home Layout. */
 function DHomeLayout({
   examples,
@@ -397,8 +579,7 @@ function DHomeLayout({
   examples: readonly string[];
   children: ReactNode;
 }) {
-  const [framework] = useLastFramework();
-  const pathname = usePathname();
+  const stackHref = useStackHref();
   useMenuSwitchClick();
   const links: LinkItemType[] = [
     {
@@ -408,7 +589,7 @@ function DHomeLayout({
         {
           text: "Quickstart",
           description: "Add a chat to your app and connect it to your agent.",
-          url: frameworkHref("d", framework, "quickstart"),
+          url: stackHref("quickstart"),
           menu: card(<QuickstartGlyph />),
         },
         {
@@ -437,7 +618,10 @@ function DHomeLayout({
     {
       type: "menu",
       text: "Integrations",
-      items: [...INTEGRATIONS_MENU, TILES_TRAY],
+      items: [
+        ...integrationsMenu((id) => stackHref("quickstart", { framework: id })),
+        TILES_TRAY,
+      ],
     },
     {
       type: "menu",
@@ -472,7 +656,7 @@ function DHomeLayout({
         ...INTELLIGENCE_MENU.map((i) => ({
           text: i.text,
           description: i.description,
-          url: i.url,
+          url: stackHref(i.slug),
           menu: card(i.icon),
         })),
         MENU_TRAY,
@@ -482,47 +666,19 @@ function DHomeLayout({
       // The full-page Ask CopilotKit, as a pill beside the search pill.
       type: "custom",
       secondary: true,
-      children: (
-        <Button
-          variant="outline"
-          render={<Link href="/ask" />}
-          nativeButton={false}
-          aria-current={pathname === "/ask" ? "page" : undefined}
-          className="h-9 gap-2 rounded-full bg-card px-3.5 shadow-lift aria-[current=page]:hidden [&_svg]:size-4"
-        >
-          <AskAIGlyph aria-hidden="true" />
-          Ask CopilotKit
-        </Button>
-      ),
+      children: <AskCopilotKitPill />,
     },
     {
       // A custom item so the button can match the navbar's pill search.
       type: "custom",
       secondary: true,
-      children: (
-        <Button
-          render={
-            <a
-              href="https://www.copilotkit.ai/talk-to-an-engineer"
-              target="_blank"
-              rel="noreferrer noopener"
-            />
-          }
-          nativeButton={false}
-          onClick={() =>
-            trackEvent("talk_to_us_clicked", { location: "docs_nav" })
-          }
-          className="h-9 rounded-full bg-foreground px-4 text-background hover:bg-foreground/85"
-        >
-          Talk to an engineer
-        </Button>
-      ),
+      children: <TalkToEngineerPill />,
     },
   ];
   return (
     <HomeLayout
       nav={{
-        title: <CopilotKitLogo className="h-[22px] w-auto" />,
+        title: Brand,
         url: "/",
       }}
       links={links}
@@ -549,27 +705,61 @@ export function ProtoLayout({
 }) {
   const pathname = usePathname();
   const [lastFramework] = useLastFramework();
-  const loc = liveLocation(
-    locationFromPathname(pathname).location,
-    liveNav ? pathname : null,
-  );
+  // An early-access frontend's landing page (/whatsapp), its only page, is
+  // not a docs page: it has no stack to pick, and visiting it must not move
+  // the remembered framework, which reading it as a built-in agent page would.
+  const channelPage =
+    variant === "d" && landingPage(pathname.split("/")[1]) === pathname;
+  const loc = channelPage
+    ? null
+    : liveLocation(
+        locationFromPathname(pathname).location,
+        liveNav ? pathname : null,
+      );
   const meta = variantMeta(variant);
-  const framework = loc?.kind === "framework" ? loc.framework : undefined;
+  const urlFrontend = scopeFromPath(
+    pathname.split("/").filter(Boolean),
+  ).frontend;
+  // A URL no page answers (a 404) isn't a stack the reader chose.
+  const exists =
+    loc?.kind !== "framework" ||
+    !liveNav ||
+    !loc.slug ||
+    !!whereIs(
+      liveNav.index,
+      urlFrontend,
+      loc.framework === ROOT_FRAMEWORK ? null : loc.framework,
+      loc.slug,
+    );
+  const framework =
+    loc?.kind === "framework" && exists ? loc.framework : undefined;
+  // The URL's frontend, on a docs page (`/vue/...`; React when it names none).
+  const frontend = framework && liveNav ? urlFrontend : undefined;
 
-  // Prototype D remembers the last framework so its home points at your docs.
+  // Prototype D remembers the stack being read so the home, the reference,
+  // and the cookbook point at your docs.
   useEffect(() => {
     if (variant === "d" && framework) rememberFramework(framework);
   }, [variant, framework]);
+  useEffect(() => {
+    if (variant === "d" && frontend) rememberFrontend(frontend);
+  }, [variant, frontend]);
 
-  // The home, the playground, and the full-page Ask CopilotKit take the
-  // navbar-only Home Layout.
+  // The home, the playground, the full-page Ask CopilotKit, and the
+  // early-access channel pages take the navbar-only Home Layout.
   if (
     variant === "d" &&
-    ((loc?.kind === "docs" && !loc.slug) ||
+    (channelPage ||
+      (loc?.kind === "docs" && !loc.slug) ||
       loc?.kind === "examples" ||
       pathname === "/ask")
   ) {
-    return <DHomeLayout examples={examples}>{children}</DHomeLayout>;
+    // The page index lets its menus check a page exists on your stack.
+    return (
+      <LivePagesProvider index={liveNav?.index ?? null}>
+        <DHomeLayout examples={examples}>{children}</DHomeLayout>
+      </LivePagesProvider>
+    );
   }
 
   const tree =
@@ -584,14 +774,15 @@ export function ProtoLayout({
       <SpaciousLayout
         tree={tree}
         nav={{
-          title: <CopilotKitLogo className="h-[22px] w-auto" />,
+          title: NavTitleBrand,
           url: meta.entry,
         }}
         tabs={layoutTabs(variant) ?? false}
         githubUrl={GITHUB}
         links={[DISCORD, X]}
         slots={{
-          actions: variant === "d" && liveNav ? SectionActions : PanelActions,
+          header: variant === "d" && liveNav ? SectionsTopBar : PanelTopBar,
+          actions: PanelSidebarToggle,
           themeSwitch: AdaptiveThemeSwitch,
         }}
         agent={
@@ -604,11 +795,11 @@ export function ProtoLayout({
         searchToggle={{
           components: {
             lg: (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-3">
                 {top}
                 <FullSearchTrigger
                   hideIfDisabled
-                  className="h-10 gap-3 rounded-xl bg-card ps-[calc(--spacing(2.5)-1px)] pe-2 shadow-lift hover:bg-accent [&_svg]:shrink-0"
+                  className="h-10 gap-3 rounded-xl bg-card ps-[calc(--spacing(2.5)-1px)] pe-2 shadow-lift hover:bg-accent dark:bg-[#1e1e2a] dark:hover:bg-[#262634] [&_svg]:shrink-0"
                 />
               </div>
             ),
@@ -633,7 +824,12 @@ function liveLocation(
   loc: ReturnType<typeof locationFromPathname>["location"],
   pathname: string | null,
 ): ReturnType<typeof locationFromPathname>["location"] {
-  if (loc || !pathname) return loc;
+  if (!pathname) return loc;
+  // The prototypes' framework-less Intelligence section: the live
+  // `/intelligence/*` pages are per stack, the built-in agent's when the URL
+  // names no framework, like any other unscoped page.
+  if (loc?.kind === "intelligence") loc = null;
+  if (loc) return loc;
   const path = pathname.split("/").filter(Boolean);
   if (liveFrontend(path[0])) {
     const page = `/${path.slice(1).join("/")}`;

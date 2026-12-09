@@ -54,6 +54,9 @@ For multi-user applications, configure the runtime to [scope Rich Threads to the
         if (!session?.user) throw new Error("Unauthorized");
         return { id: session.user.id, name: session.user.name };
       },
+      // Each new thread is named from its first user message.
+      // For a short title from a model, pass { model: "openai/gpt-5-mini" }.
+      // Set to false to disable:
       // generateThreadNames: false,
       // lockTtlSeconds: 20,
       // lockHeartbeatIntervalSeconds: 15,
@@ -145,7 +148,7 @@ For multi-user applications, configure the runtime to [scope Rich Threads to the
 
     <WhenFrameworkHas flag="thread_persistence_pattern" equals="langgraph">
       <Callout type="info" title="LangGraph persistence">
-        CopilotKit forwards the explicit thread id as the AG-UI `threadId`. A LangGraph backend can use or map it to its own checkpoint identifier. LangGraph Platform ids must be UUIDs. Rename, archive, and delete affect CopilotKit Intelligence only unless your backend adds a bridge.
+        CopilotKit forwards the explicit thread id as the AG-UI `threadId`. A LangGraph backend can use or map it to its own checkpoint identifier. LangSmith Deployment (formerly LangGraph Platform) ids must be UUIDs. Rename, archive, and delete affect CopilotKit Intelligence only unless your backend adds a bridge.
       </Callout>
     </WhenFrameworkHas>
 

@@ -42,7 +42,7 @@ Starting fresh? CopilotKit Intelligence provides conversation persistence: it st
 
 Keep your existing thread system when you connect Intelligence. As conversations run through your connected CopilotKit runtime, Intelligence automatically records its own copy of the supported AG-UI interaction history. Your framework continues managing the original conversation and agent state. Keep your [durable LangGraph checkpointer or deployment](https://docs.langchain.com/oss/python/langgraph/persistence) configured. For ADK, keep your [durable session service](https://google.github.io/adk-docs/sessions/session/) configured. Replaying recorded AG-UI history does not resume framework execution from a checkpoint. Your framework still handles that recovery.
 
-Keep the same thread ID, or a stable mapping to the native thread or session ID, when you continue a conversation. [Bring your own thread system](/intelligence/bring-your-own-thread-system) explains what Intelligence records and shows an existing LangGraph app example.
+Keep the same thread ID, or a stable mapping to the native thread or session ID, when you continue a conversation. [Bring your own thread system](/intelligence/bring-your-own-thread-system) explains what Intelligence records and shows an existing LangChain app example.
 
 Historical import is optional. It copies supported history and does not create a general replication link between databases. Intelligence rename, archive, and delete actions affect only its own records.
 
@@ -68,9 +68,24 @@ To wire these pieces into a custom chat UI, follow [Headless Threads](/headless-
 
 ### Auto-naming
 
-When the first run creates a thread, the runtime asks a copy of your agent for a short name (2 to 5 words) based on the first messages. This runs asynchronously, so it doesn't block thread creation or the agent's response. The generated name appears through the frontend thread API via realtime sync.
+When the first run creates a thread, the runtime gives the thread a name. By default, the name is the first user message, cut to 8 words. No model runs for this.
 
-Auto-naming is enabled by default. Disable it with `generateThreadNames: false` on the runtime. Users can always override the generated name via `renameThread()`.
+For a short summary title (2 to 5 words), give the runtime a model:
+
+```ts
+const runtime = new CopilotRuntime({
+  agents,
+  intelligence,
+  identifyUser: async (request) => resolveUser(request),
+  generateThreadNames: { model: "openai/gpt-5-mini" },
+});
+```
+
+The runtime calls this model once per new thread, with no tools. If the call fails, the runtime uses the first user message. The runtime never runs your agent to name a thread, because your agent's own tools could run and change app data.
+
+Naming runs asynchronously, so it does not block thread creation or the agent's response. The name appears through the frontend thread API via realtime sync.
+
+Auto-naming is on by default. Turn it off with `generateThreadNames: false` on the runtime. Users can always change the name with `renameThread()`.
 
 ### Archive vs. delete
 

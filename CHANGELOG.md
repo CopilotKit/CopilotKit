@@ -16,6 +16,268 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.92.0 - 2026-12-08
+
+This release includes an important security fix for credentialed CORS handling, along with several reliability and layout fixes across the runtime and React packages. Upgrading is recommended.
+
+### Breaking Changes
+
+#### Credentialed CORS now requires an explicit origin (#8493)
+
+Previously, configuring `cors: { credentials: true }` without a `cors.origin` caused the runtime to reflect each request's own origin back with `Access-Control-Allow-Credentials: true`. This has been corrected: that configuration now sends **no** CORS headers (for both preflight and actual responses) and logs a one-time warning.
+
+**Migration:** If you use credentialed CORS, set `cors.origin` to the intended origin (string, array, or function). This was already the documented requirement. An explicit `origin: "*"` is unchanged. An empty or `null` origin counts as unset, so a line such as `origin: process.env.CORS_ORIGIN || ""` with the variable unset also sends no CORS headers now.
+
+### Fixes
+
+#### Runtime
+
+- Report every declared AG-UI adapter framework as itself (#8633).
+- Continue id-less `TEXT_MESSAGE_CHUNK` and `TOOL_CALL_CHUNK` events in `afterRequestMiddleware` messages, so middleware now sees the full text and tool-call arguments instead of truncated content — most visible with OpenAI-style agents that send a tool-call id only on the first delta (#7981).
+- Support loading channels in Worker runtimes (e.g. Cloudflare/Workerd): package metadata is now resolved lazily with a safe fallback, channel intelligence loads via a statically-resolvable dynamic import, and Workerd's message-only module-not-found errors now surface the usual install guidance (#8560).
+- Reduce memory use during a run: `BuiltInAgent` no longer retains every step's request body for the whole run (#8618), and `GenerativeUIMiddleware` no longer copies the conversation on every event (#8617).
+
+#### React
+
+- Keep unmeasured rows stable in long, virtualized v2 chat threads so sending a message no longer jumps the view up the history before returning to the bottom. This also covers width changes while pinned, discarded renders, and switching between threads (#8407).
+- Stop the tool-hook dependency comparison (`useFrontendTool`, `useRenderTool`, and related hooks) from overflowing the stack when comparing cyclic dependencies of different lengths (#8514).
+- Open the attachment drop zone only for drags that carry files. Text and link drags are now left to the browser, so dragging a selection over the chat no longer opens the "Drop files here" overlay or swallows the drop (#8473, also in `@copilotkit/vue`).
+
+#### Core
+
+- `completePartialMarkdown` no longer appends a stray closer to text that is already complete. Intraword underscores (`snake_case`), `*`/`_` next to whitespace (`2 * 3`), and matching brackets (`arr[0]`, `[ ]` task items) are no longer treated as open delimiters, while genuinely unfinished emphasis, brackets, code, and links are still completed (#8400).
+
+#### A2UI Renderer
+
+- Keep full-width basic catalog components inside their container. Components with both `width: 100%` and side margins (Image, Video, AudioPlayer, Card, Tabs, Divider, TextField, ChoicePicker, Slider, and DateTimeInput) no longer overflow their container or run into a Card's padding (#8567, also in `@copilotkit/vue`).
+
+### Other
+
+This release also includes a security fix delivered via dependency upgrades.
+
+## 1.91.0 - 2026-12-01
+
+This release adds opt-in WebMCP exposure for frontend tools, brings pagination to thread message reads, and fixes reconnection and metadata-preservation bugs.
+
+## Features
+
+- **Expose frontend tools to WebMCP with `defaultWebMCPTools`** (#8577): A new provider-level setting lets you expose every eligible CopilotKit frontend tool through WebMCP, so your own agent — and any compatible browser agent visiting the page — can call them. The setting is **off by default**; without it, only tools that explicitly set `webmcp` are registered, exactly as before.
+  - Available on `CopilotKitCore` (config, `setDefaultWebMCPTools()`, and a `defaultWebMCPTools` getter), the React and Vue `CopilotKitProvider` (and their v1 wrappers).
+  - A tool's own `webmcp` value always wins: with the setting on, `webmcp: false` keeps a single tool private.
+  - When enabled, a tool is exposed only if it has both a `handler` and a `description`. Human-in-the-loop tools, render-only tools, and the built-in `generateSandboxedUi` tool are never exposed.
+  - **New registration lifecycle:** `CopilotKitCore` gains `startWebMCP()`, `stopWebMCP()`, and a `deferWebMCP` config option so registrations no longer outlive their owner. React registers in a commit-phase effect and releases on unmount; Vue releases in `onBeforeUnmount`. This also fixes `webmcp: true` registrations that previously lingered on the page after a provider unmounted.
+  - **Security note:** When the setting is on, any WebMCP-aware browser agent can call every handler-backed tool on the page, including `agentId`-scoped ones (WebMCP is page-level). Check authorization in every handler before turning it on.
+
+- **Paginate thread message reads** (#8609): The runtime now passes `after`, `before`, and `limit` query params through to Intelligence on `GET /threads/:threadId/messages`, so apps can fetch only new messages or page through long transcripts instead of re-reading the whole thread each time.
+  - `after` and `before` are forwarded only as non-empty strings of at most 256 characters; `limit` only as a positive whole number (values above 1000 are passed through, since the platform caps at 1000). Invalid values are dropped.
+  - Responses pass the platform's new `after`, `before`, and `page` fields through unchanged. All new fields are optional and the change is backward compatible: older platforms and the local runner ignore the params and return the full transcript with no new fields. Treat a response with none of the new fields as a full transcript.
+
+## Fixes
+
+- **Retry the Intelligence socket when its opening handshake is refused on Node 22** (#8574): On Node 22, the built-in WebSocket raises only `error` (no `close`) when a server refuses or fails the opening handshake, so the runner never retried — a new run would strand silently, and a connected run would fail ~60 seconds later. The runner now arms its one-second reconnect watchdog from `error` as well, cycling the socket and recovering as it already did after a close. Node 22 now retries every ~2.5 seconds; timing on Node 24 and later is unchanged.
+
+- **Keep tool result metadata when reconciling run results** (#8481): When a run ended, `reconcilePendingResults` rebuilt tool messages field by field and dropped the `TOOL_CALL_RESULT` event's `metadata` — both when restoring a result a snapshot had dropped and when promoting a kept placeholder. Both paths now preserve metadata (merged with `mergeMetadata` for placeholders), so details like LangGraph tool artifacts survive reconciliation. Results without metadata are unchanged.
+
+## 1.90.2 - 2026-11-23
+
+This is a maintenance release that keeps all `monorepo` lane packages in sync at version `1.90.2`. There are no functional changes since the previous release.
+
+## What's Changed
+
+No user-facing changes. All packages listed below were republished at `1.90.2` to maintain version alignment across the monorepo:
+
+- `@copilotkit/a2ui-renderer`
+- `@copilotkit/agentcore-runner`
+- `@copilotkit/core`
+- `@copilotkit/learning`
+- `@copilotkit/mcp-apps-renderer`
+- `@copilotkit/react-core`
+- `@copilotkit/react-native`
+- `@copilotkit/react-textarea`
+- `@copilotkit/react-ui`
+- `@copilotkit/runtime`
+- `@copilotkit/runtime-client-gql`
+- `@copilotkit/sdk-js`
+- `@copilotkit/shared`
+- `@copilotkit/sqlite-runner`
+- `@copilotkit/voice`
+- `@copilotkit/vue`
+- `@copilotkit/web-components`
+- `@copilotkit/web-inspector`
+
+No migration steps are required. You can safely upgrade to `1.90.2`.
+
+## 1.90.1 - 2026-11-23
+
+This release adds fullscreen support for MCP Apps widgets and improves telemetry accuracy, alongside an important breaking change to runtime thread history and debug event handling.
+
+## Breaking Changes
+
+### Runtime: stored thread history retained, debug feed now opt-in (#8117)
+
+Stored in-memory thread messages are now preserved when clients omit history, while agent updates and the configured run-history limit are still respected. Reconnect replay includes the stored message snapshot, so retained text messages survive run eviction and rejected same-ID client edits no longer replace the stored copy on reconnect.
+
+The `debug` flag now enables the `/cpk-debug-events` feed only in development or test. In all other environments — including an unset `NODE_ENV` — the feed requires `exposeDebugEvents: true`. This opt-in does not bypass the Intelligence runtime's web-identity route gate, and an available feed contains events from all threads.
+
+**Migration:** Production deployments that relied on `debug` to serve `/cpk-debug-events` must now explicitly set `exposeDebugEvents: true` and restrict access to the route.
+
+## Features
+
+### MCP Apps: fullscreen display mode (#7760)
+
+MCP Apps widgets can now switch between `inline` and `fullscreen` display modes in React and Vue via `ui/request-display-mode`. Key details:
+
+- Fullscreen uses a native modal `<dialog>` in the browser top layer, so the surface reliably fills the viewport regardless of the chat container's layout.
+- Widget content stays mounted across mode changes — toggling never reloads the widget — and the previous inline height is restored on return.
+- Requests are honored only when both the host and the widget support the mode; unsupported requests (including `pip`) leave the current mode unchanged.
+- Fullscreen is granted only on a genuine user gesture within the widget, and never immediately after a user exits fullscreen, preventing widgets from forcing the page inert.
+- Fullscreen provides an exit button, supports returning to inline with Escape (focus lands on the exit button so Escape works immediately), and locks page scrolling (ref-counted across widgets) until fullscreen ends.
+- Integrators can keep widgets inline via `<CopilotKit mcpApps={{ hostContext: { availableDisplayModes: ["inline"] } }}>` in React or `<CopilotKitProvider :mcp-apps="...">` in Vue.
+
+New session API: `onDisplayModeChange`, `session.setDisplayMode(mode, containerDimensions?)`, and `session.getDisplayMode()`, plus shared dialog-surface and scroll-lock helpers in the bridge-free `/activity` entry.
+
+### Core: continue capture after Intelligence seals a Trajectory (#8521)
+
+Capture now continues on a new Trajectory after Intelligence seals the current one.
+
+## Fixes
+
+- **Runtime:** Connect telemetry is now captured after agent validation. Previously the `oss.runtime.copilot_request_created` event was emitted before the agent ID was validated, so a client retry-looping against a nonexistent agent billed one event per attempt indefinitely. The capture now runs after the 404 guard, so an unknown agent ID emits nothing; the event is otherwise unchanged on the success path.
+
+## Documentation
+
+- Telemetry comments now accurately describe how anonymous connect events are sampled at the telemetry sink per its configuration, composing the sink's rate into any client-stamped rate, and clarify that the lambda wire is left unsampled at the source by design.
+
+## 1.90.0 - 2026-11-20
+
+This release adds framework-level telemetry to the runtime and sends the CopilotKit version to the Intelligence gateway, giving the gateway the context it needs to tailor behavior to a client's version.
+
+## Features
+
+### Runtime now reports the agent framework each adapter declares (#8500)
+
+The runtime now emits a new telemetry event, `oss.runtime.agent_identified`, which reports the framework each agent runs on. This helps CopilotKit understand which framework integrations are in active use.
+
+- **Sent once per agent class and name per server process**, on the first run of each agent. Apps that build a new `CopilotRuntime` on every request still send it only once.
+- The event is derived from the adapter's AG-UI `identity.type`, matched against a fixed list (`langgraph`, `mastra`, `built-in`, `crewai`, `adk`, and others). Unrecognized values report as `other`; agents with no declaration report as `undeclared`.
+- `BuiltInAgent` now declares `identity: { type: "built-in" }`. An identity override that sets only a name preserves the type.
+- `LangGraphAgent` and `MastraAgent` already declare their frameworks (`langgraph` and `mastra`).
+
+**Privacy and safety:**
+
+- The event never sends agent names, descriptions, URLs, or a developer's free-text `identity.type`.
+- It respects the existing telemetry opt-out.
+- The capabilities lookup runs in the background with a 2-second timeout, and never delays, blocks, or fails a request.
+- The event is sent only to the CopilotKit telemetry sink, never to Segment.
+- Identification runs during the request handler after forwarded headers are applied, so adapters that fetch capabilities remotely (such as ADK) use the caller's auth.
+
+The pinned runtime events are unchanged, so other runtime SDKs require no changes.
+
+### Core sends the CopilotKit version to the Intelligence gateway (#8476)
+
+The `@copilotkit/core` client now includes its CopilotKit version as a socket parameter when connecting the thread socket. This lets the Intelligence gateway tailor behavior to a client's version — for example, to safely send a thread's stored history early only to clients (1.89.0 and later) that hold it until replay completes.
+
+This is an internal connection-level change with no visible behavior difference. Older gateways ignore the parameter. The memory and thread-list sockets are unchanged.
+
+## 1.89.0 - 2026-11-17
+
+This release improves performance and reliability for long Intelligence threads, adds support for distinct agent display names, and expands MCP Apps with model-context sharing.
+
+## Features
+
+- **Separate agent IDs and display names** (#7868): Built-in and proxied agents can now have an optional `name` display label that differs from their registry ID. The registry ID is still used for routing, and a blank or whitespace-only name falls back to the agent ID. Display names are reflected in runtime information, and existing agent instances are preserved when names are refreshed.
+
+- **MCP Apps model-context sharing** (#7811): MCP App widgets can now report their state (a selection, active filters, a cart) to the model via `ui/update-model-context` in React, Vue, and Angular. The shared state is scoped to the agent and conversation, included in the next run's context, and retained in memory while the page is open. This is **off by default** and opt-in:
+  - React/Vue: `mcpApps={{ modelContext: true }}` on `CopilotKitProvider`
+  - Angular: `provideMCPApps({ modelContext: true })`
+
+  While disabled, the host does not announce the capability and answers `-32601 Method not found`. Because any MCP server the agent uses can write to this context, enable it only for trusted servers.
+
+  This also introduces several additions to the `@copilotkit/core` public API: `upsertContext(id, context)` for atomic create-or-replace, an optional `ScopedContext.threadId` to scope an entry to one conversation, a `threadId` argument on `getContextForAgent`, and `subscribeToThreadDeletions` on thread stores. Generated suggestions now stay tied to the conversation they were made for.
+
+## Fixes
+
+- **Faster loading of long Intelligence threads** (#8247): Replayed history is now held until replay completes and applied in a single burst rather than one websocket frame at a time. Opening a 32,819-event thread previously froze the tab for minutes; it now appears in one update a few seconds after the click. This also brings a number of chat rendering fixes, mostly in Safari:
+  - The loading spinner's arc now spins inside the icon, fixing an off-center wobble in Safari.
+  - Chat rows that render nothing now take 0px instead of a 100px placeholder, shrinking tool-heavy histories dramatically.
+  - Finished messages render in static mode with no empty first frame; only the message being written uses streaming Markdown.
+  - Overscan now reaches at least a viewport's height, fixing scroll jumps when scrolling up through long threads.
+  - Scroll corrections are held while the reader is scrolling and settle smoothly once scrolling stops, eliminating scroll-position jumps.
+
+- **Intelligence runner durability and replay handling** (#7826):
+  - Healthy but slow gateways no longer time out runs. The 60s durability deadline now counts from the last acknowledged batch rather than when the oldest event was queued.
+  - Per-event queue scans have been removed to avoid quadratic work on long runs, and runs are no longer kept fully in memory.
+  - The pending-event queue is now bounded by a configurable `maxPendingEvents` (default 50,000); exceeding it fails the run with `RunnerEventQueueFullError`.
+  - A new `onEventDeliveryStats` runtime option reports acknowledgement latency, pending event count, and the age of the oldest pending event per batch.
+  - Live runs now settle when their replay fails, producing a typed `IntelligenceReplayFailedError` (`code: "INTELLIGENCE_REPLAY_FAILED"`) instead of hanging, and restore the reconnect cursor so the next connect doesn't skip undelivered history.
+  - `onError` now distinguishes replayed run errors from live ones via `context.phase` (`"replay"`, `"live"`, or `"unknown"`), so apps no longer show stale errors from an old run's history. `IntelligenceReplayFailedError` and `RunErrorPhase` are re-exported from `@copilotkit/react-core`.
+  - A2UI renderers (React, Vue, Angular) now pass a copy of operation payloads to the processor, so form input is no longer written back into conversation history.
+
+- **Keep all tool calls when merging duplicate messages** (#8408): When two copies of an assistant message share an id and both carry tool calls, the chat view now keeps the calls from both copies instead of dropping those held only by the earlier copy. A blank copy still never replaces a populated one.
+
+- **Credentialed CORS preflights** (#8011): When credentials are enabled and an origin is explicitly allowed, the runtime now echoes the browser's `Access-Control-Request-Headers` on preflight responses instead of answering with `*`, which the Fetch spec disallows for credentialed requests. This unblocks the cookie-auth setup (`credentials: true` with an explicit origin) for the Hono endpoint. A configured `allowHeaders` still takes precedence, and non-credentialed and wildcard-reflection cases keep `*`.
+
+## 1.88.0 - 2026-11-13
+
+This release adds server-side agent runs through Intelligence, richer Learning capture, and several fixes to chat rendering and tool-call handling. It also includes one breaking change to thread naming.
+
+## Breaking Changes
+
+### Thread naming no longer runs your agent (#8377)
+
+Thread naming (`generateThreadNames`, on by default) previously ran a clone of your app's agent to write a title. Because `runAgent({ tools: [] })` only removes frontend tools, agents that bind their own server-side tools (such as LangGraph) would often repeat the user's task during the title run, call write tools, and loop to the recursion limit — retried up to three times per new thread.
+
+The runtime now never runs your agent to name a thread:
+
+| `generateThreadNames` | Before                          | After                                                                                                                                                    |
+| --------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `true` (default)      | Agent clone runs, up to 3 times | Title is the first user message, cut to 8 words. No model runs.                                                                                          |
+| `{ model, apiKey? }`  | (did not exist)                 | One direct `generateText` call with no tools, no retries, and a 15s timeout. Falls back to the first user message if it fails or returns no valid title. |
+| `false`               | No naming                       | No naming                                                                                                                                                |
+
+**Migration:** Apps that set nothing now get the first user message as the title instead of a model-generated summary. To restore summary titles, set `generateThreadNames: { model: "openai/gpt-5-mini" }`. The `model` option accepts a `"provider/model"` string or an AI SDK `LanguageModel`, and a new public type `ThreadNameGenerationConfig` is exported.
+
+Messages with attachments are now named from their text parts only, so file URLs and base64 data no longer leak into titles or title prompts. A thread whose first message has no text is not named.
+
+## Features
+
+### Server-side agent runs with `runAgentInThread` (#8392)
+
+`@copilotkit/runtime/v2` now exports `runAgentInThread`, which runs an agent in an Intelligence Thread from the server with no client attached — for scheduled runs, agent hand-offs, and runs that resume once a person answers. The run is stored in the Thread exactly as a browser's run is, so the person sees it when they open the Thread.
+
+```ts
+const { newMessages, stopped } = await runAgentInThread({
+  runtime, // a CopilotRuntime configured with intelligence, or { intelligence }
+  agent: assistant.clone(),
+  agentId: "assistant",
+  threadId,
+  userId,
+  messages: [{ id: randomUUID(), role: "user", content: "Summarize today" }],
+  signal: AbortSignal.timeout(5 * 60_000),
+});
+```
+
+It creates the Thread if needed, takes and renews its lock, reads the Thread's history and stored state once the lock is held, runs the agent, stores only messages the Thread does not already hold, and releases the lock on every path. A busy Thread rejects with `PlatformRequestError` 409; a failed run, a lost lock, or a stop that never ends rejects with a `ThreadRunError`. Options carry tools, context, forwardedProps, resume, a Learning Container, analytics context, a request id, an `AgentSubscriber` for live events, and `onLockLost`. With only `{ intelligence }`, it needs no runtime or runner wiring, so a job worker can run without them.
+
+Managed Channel runs now share the same lock lifecycle, which also fixes a lock leak: attaching Channel Memory now happens inside the locked section, so a Memory setup error releases the lock instead of leaving it to expire.
+
+### Richer Learning capture (#8378)
+
+The Learning collector gains three additions:
+
+- **Field labels on edits.** `input` events now carry `target.label`, the field's caption from `aria-labelledby`, `aria-label`, or its `<label>` elements, cleaned the same way click labels are. It never comes from the value, placeholder, `title`, or the field's own text. A select adds its chosen options (`Deal stage: Negotiation`), so Learning can tell which fields a person corrects repeatedly without capturing typed text.
+- **SDK and app version.** The start `page` event now carries `sdkVersion` (set at build time) and `appVersion`, a new option passed through Core on both capture paths.
+- **Page errors.** A new `page.error` event captures `uncaught` errors, promise `rejection`s, failed `resource` loads, `invalid` native form validation (with the field label, never the value), and `alert` text. Messages and alert text are cleaned like labels and capped. Each distinct error is sent at its 1st, 10th, 100th, … occurrence, with at most 50 per session. Error capture is on by default (`capture.errors: false` disables it); alert text is opt-in with `capture.alerts: true`, since it can contain page content such as names. The gzip size budget rises from 10 KiB to 11 KiB.
+
+Note: `page.error` is now a reserved built-in name, so `emit("page.error")` from app code is refused.
+
+## Fixes
+
+- **core:** Intelligence channel rejoins now resume from the confirmed cursor instead of replaying the run from the start (#8394). Previously, a `phx_error` or socket reconnect re-sent static join params, causing the gateway to replay from `RUN_STARTED`, failing verification with `Cannot send 'RUN_STARTED' while a run is still active` and moving the saved cursor backward. Join params are now evaluated per rejoin and use connect mode with the latest cursor once a durable cursor exists, the cursor never moves backward within a run, and already-delivered events are dropped before reaching verification or subscribers.
+- **core:** Calls to a frontend tool that was advertised at the start of a run but unregistered before the result is processed (for example, when its component unmounts mid-run) are now answered when the run finishes cleanly (#8010). Such a call receives a `Tool not found: <name>` error result and a `TOOL_NOT_FOUND` event, so the thread can continue instead of every later message failing with a missing tool result. This applies only to names the client advertised for that run, on a cleanly finished run, when nothing else handles the call and it has no real result; interrupted, cancelled, and failed runs leave their calls open, and a `*` wildcard tool still takes precedence.
+- **react-core:** The chat virtualizer now keys rows by row key instead of by index (#8188). With `groupMessages` or `transformMessages`, indexes shift as tool calls fold together or stand-ins drop out, which meant cached row heights belonged to the wrong rows and the view jumped. Row heights now stay with their rows, and rows that leave the list are dropped from the estimate.
+- **react-core:** A reply's trailing thinking now folds into its work summary (#8381). Reasoning messages that came after a reply's last tool call were left outside the work phase, so a stack of `Thought for 2 seconds` lines stayed on screen permanently. Work now reaches past the last call over trailing thinking, while a single live reasoning line shimmers during the turn and the full trace returns when the folded work summary is expanded. Replies with no tool calls keep their thinking visible, unchanged.
+
 ## 1.87.1 - 2026-11-12
 
 This patch release fixes A2UI rendering for catalogs that declare protocol version 1.0 when streaming Direct JSON.

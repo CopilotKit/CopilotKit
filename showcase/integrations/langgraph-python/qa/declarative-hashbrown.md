@@ -1,4 +1,4 @@
-# QA: Declarative UI — Hashbrown — LangGraph (Python)
+# QA: Declarative UI — Hashbrown — LangChain (Python)
 
 ## Prerequisites
 
