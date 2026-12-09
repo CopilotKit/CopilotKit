@@ -1,4 +1,4 @@
-import { LEARNING_NOT_OFFERED_STATUS } from "../learning/inspector-learning.js";
+import { LEARNING_NOT_OFFERED_STATUS } from "../../shared/learning/copy.js";
 import {
   createOnboardingPrompt,
   createOnboardingRunId,

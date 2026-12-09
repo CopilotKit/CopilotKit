@@ -8,7 +8,7 @@ import {
   LEARNING_NOT_OFFERED_STATUS,
   LEARNING_PUBLISHED_SKILLS_NOTE,
   LEARNING_SETUP_PROMPT_RESULT,
-} from "./inspector-learning.js";
+} from "../../shared/learning/copy.js";
 import { deriveLearningViewState } from "./snapshot-state.js";
 import {
   evidenceCountLabel,

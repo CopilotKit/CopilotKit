@@ -188,10 +188,12 @@ import type { ThreadDebuggerProvider } from "../shared/thread-debugger/types.js"
 import {
   fetchInspectorLearning,
   InspectorLearningUnsupportedError,
+} from "../domains/learning/inspector-learning.js";
+import {
   LEARNING_NOT_OFFERED_STATUS,
   LEARNING_PUBLISHED_SKILLS_NOTE,
   LEARNING_SETUP_PROMPT_RESULT,
-} from "../domains/learning/inspector-learning.js";
+} from "../shared/learning/copy.js";
 import {
   clearLearningSetupMarker,
   learningSetupMarkerMatches,

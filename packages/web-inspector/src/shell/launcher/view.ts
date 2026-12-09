@@ -3,7 +3,7 @@ import type { TemplateResult } from "lit";
 import { styleMap } from "lit/directives/style-map.js";
 
 import inspectorLogoKiteUrl from "../../assets/inspector-logo-kite.svg";
-import { LEARNING_NOT_OFFERED_STATUS } from "../../domains/learning/inspector-learning.js";
+import { LEARNING_NOT_OFFERED_STATUS } from "../../shared/learning/copy.js";
 import { isLearningStatusPending } from "../../shared/learning/status.js";
 import type { LearningStatus } from "../../shared/learning/status.js";
 import type { InspectorColorScheme } from "../contracts.js";
