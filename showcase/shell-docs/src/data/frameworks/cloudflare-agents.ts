@@ -11,11 +11,7 @@ const data: FrameworkOverviewData = {
   subheader:
     "The Agents SDK runs your agent on Workers, with a Durable Object for every conversation. CopilotKit gives it a surface your users can see, interrupt and steer.",
   guideLink: "/cloudflare-agents/quickstart",
-  // No CLI starter exists for this framework yet. The type requires a
-  // command, and the landing shows the generic one, as it did for other
-  // frameworks before their starter shipped; the quickstart's manual path is
-  // the way in.
-  initCommand: "npx copilotkit@latest init",
+  initCommand: "npx copilotkit@latest init --framework cloudflare-agents",
   // Link to the integration source for its supported features.
   featuresLink:
     "https://github.com/CopilotKit/CopilotKit/tree/main/showcase/integrations/cloudflare-agents",
@@ -78,6 +74,7 @@ const handler = createCopilotRuntimeHandler({
 
 export const POST = (req: NextRequest) => handler(req);`,
     guideLink: "/cloudflare-agents/quickstart",
+    initCommand: "npx copilotkit@latest init --framework cloudflare-agents",
   },
 
   liveDemos: [],

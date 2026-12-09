@@ -1,4 +1,4 @@
-# QA: Chat Customization (Slots) — LangGraph (Python)
+# QA: Chat Customization (Slots) — LangChain (Python)
 
 ## Prerequisites
 

@@ -127,6 +127,7 @@ jobs:
           dotnet-version: |
             8.0.x
             9.0.x
+            10.0.x
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Canonical .NET transport tests
         run: pnpm nx exec --projects=runtime-dotnet -- dotnet run --project "$PWD/packages/runtime-dotnet/sdk-tests/Intelligence.Tests.csproj"
