@@ -127,6 +127,22 @@ const ALL_FRAMEWORKS: Framework[] = [
     caps: WITH_INTERRUPTS,
   },
   {
+    id: "google-adk-js",
+    name: "ADK JS",
+    short: "ADK JS",
+    language: "TypeScript",
+    summary:
+      "Google's open-source framework to build, debug, and deploy AI agents, in TypeScript.",
+    demos: 0,
+    caps: [
+      "Generative UI",
+      "Human in the loop",
+      "Interrupts",
+      "Shared state",
+      "Subagents",
+    ],
+  },
+  {
     id: "llamaindex",
     name: "LlamaIndex",
     short: "LlamaIndex",
@@ -230,6 +246,16 @@ const ALL_FRAMEWORKS: Framework[] = [
       "OpenAI's agent loop: a model, its tools, guardrails and handoffs.",
     demos: 39,
     caps: ALL,
+  },
+  {
+    id: "cloudflare-agents",
+    name: "Cloudflare Agents",
+    short: "Cloudflare Agents",
+    language: "TypeScript",
+    summary:
+      "Cloudflare's SDK for stateful agents on Workers and Durable Objects.",
+    demos: 41,
+    caps: WITH_INTERRUPTS,
   },
   {
     id: "langroid",
@@ -348,6 +374,15 @@ export const FRAMEWORK_FAMILIES: {
     variants: [
       { id: "strands", label: "Python", lang: "python" },
       { id: "strands-typescript", label: "TypeScript", lang: "typescript" },
+    ],
+  },
+  {
+    name: "Agent Development Kit (ADK)",
+    summary:
+      "Google's open-source framework to build, debug, and deploy AI agents.",
+    variants: [
+      { id: "google-adk", label: "Python", lang: "python" },
+      { id: "google-adk-js", label: "TypeScript", lang: "typescript" },
     ],
   },
   {
