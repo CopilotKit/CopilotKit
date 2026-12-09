@@ -27,11 +27,8 @@ interaction_modalities:
   - sidebar
   - embedded
   - chat
-not_supported_features:
-  # No CLI starter: `npx copilotkit init --framework ...` has no Cloudflare
-  # Agents template yet.
-  - cli-start
 features:
+  - cli-start
   - agentic-chat
   - chat-customization-css
   - prebuilt-sidebar
@@ -82,6 +79,12 @@ interrupt_pattern: native
 agent_config_pattern: shared-state
 auth_pattern: runtime-onrequest
 demos:
+  - id: cli-start
+    name: CLI Start Command
+    description: Copy-paste command to clone the canonical starter
+    tags:
+      - chat-ui
+    command: "npx copilotkit@latest init --framework cloudflare-agents"
   - id: agentic-chat
     name: Agentic Chat
     description: Natural conversation with frontend tool execution

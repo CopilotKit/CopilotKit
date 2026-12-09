@@ -1,6 +1,10 @@
 {
   "framework": "cloudflare-agents",
   "features": {
+    "cli-start": {
+      "og_docs_url": "https://docs.copilotkit.ai/cloudflare-agents/quickstart",
+      "shell_docs_path": "/quickstart"
+    },
     "beautiful-chat": {
       "og_docs_url": "https://docs.copilotkit.ai/cloudflare-agents/prebuilt-components/chat",
       "shell_docs_path": "/prebuilt-components/chat"
