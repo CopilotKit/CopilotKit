@@ -31,7 +31,7 @@
     AI SDK v6. The AI SDK stops before the tool runs, and the adapter ends the
     AG-UI run with an interrupt for that call, which `useInterrupt` renders.
     The interrupt's `reason` is `"tool_approval"`, its `metadata` carries
-    `tool_name` and the parsed `tool_input`, and it asks for
+    `tool_name` and the parsed `tool_input`, and its `responseSchema` asks for
     `{ "approved": boolean }`.
 
     The showcase's agents list the tools that need approval in
@@ -40,20 +40,36 @@
 
     <DemoCode file="src/agent/agents.ts" region="agent-run" />
 
-    The next request resumes the interrupt. `{ "approved": true }` runs the
-    tool before the model is called again. A rejection or a cancel tells the
-    model the tool did not run, and a `reason` in the payload becomes the
-    reason the model reads.
+    The next request resumes the interrupt, and its answer has to decide.
+    `true` or `{ "approved": true }` runs the tool before the model is called
+    again. `false` or `{ "approved": false }` tells the model the tool did not
+    run, and a nonempty `reason` beside `"approved": false` becomes the reason
+    the model reads. A resume entry with `status: "cancelled"` (what
+    `useInterrupt`'s `cancel()` sends) also skips the tool, but the model
+    reads the adapter's fixed reason, `The user cancelled this tool call. It
+    did not run.`, whatever the payload says. Any other answer is refused
+    with a `RUN_ERROR` (code `INVALID_RESUME`), so nothing but a yes runs the
+    tool.
 
   </Step>
   <Step>
     ### Hand the tool more than a yes or no
 
-    An approval is only a yes or a no, so an approved tool runs with its own
-    arguments and nothing else. The showcase's time picker resumes with the
-    chosen slot instead. Its `Interrupt` agent rewrites the resume before the
-    adapter reads the request: a picked slot becomes `{ approved: true }` and is
-    kept by tool call id, where `schedule_meeting` reads it once it runs:
+    An approval can carry a value, such as the slot the user picked. Declare
+    the value's schema under the tool's name in the agent's `approvalValues`,
+    and the interrupt's `responseSchema` asks for it beside the approval:
+    `{ "approved": true, "value": ... }`. The showcase's `Interrupt` agent
+    declares the picked slot:
+
+    <DemoCode file="src/agent/agents.ts" region="backend-interrupt-tool" />
+
+    The time picker approves with the slot it shows, and its Cancel button
+    denies the call. Before the tool runs, the adapter checks the slot against
+    the schema; an approval without a slot (a bare `true` too), or with one
+    the schema refuses, is refused with `INVALID_RESUME`, and the approval
+    keeps waiting.
+    `schedule_meeting` then reads the slot with `run.approvalValue(toolCallId)`
+    (`execute` gets the `toolCallId` as its second argument):
 
     <DemoCode file="src/agent/scheduling.ts" region="interrupt-resume-payload" />
 
