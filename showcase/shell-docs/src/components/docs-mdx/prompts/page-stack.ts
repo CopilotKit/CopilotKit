@@ -9,6 +9,7 @@ const FRONTEND_SEGMENTS = new Set([
   "vue",
   "angular",
   "react-native",
+  "flutter",
   "slack",
   "teams",
 ]);

@@ -1,6 +1,6 @@
 import type React from "react";
 import { BiLogoMicrosoftTeams } from "react-icons/bi";
-import { SiAngular, SiReact, SiVuedotjs } from "react-icons/si";
+import { SiAngular, SiFlutter, SiReact, SiVuedotjs } from "react-icons/si";
 import { TbBrandReactNative } from "react-icons/tb";
 import type { FrontendId } from "@/lib/stack";
 
@@ -76,6 +76,7 @@ const FRONTEND_ICONS: Record<FrontendId, { Icon: BrandIcon; color: string }> = {
   react: { Icon: SiReact, color: "#61DAFB" },
   vue: { Icon: SiVuedotjs, color: "#4FC08D" },
   "react-native": { Icon: TbBrandReactNative, color: "#61DAFB" },
+  flutter: { Icon: SiFlutter, color: "#02569B" },
   angular: { Icon: SiAngular, color: "#DD0031" },
   slack: { Icon: SlackColorLogo, color: "currentColor" },
   teams: { Icon: BiLogoMicrosoftTeams, color: "#6264A7" },

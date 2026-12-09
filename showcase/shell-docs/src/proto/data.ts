@@ -9,6 +9,7 @@ export type FrontendId =
   | "vue"
   | "angular"
   | "react-native"
+  | "flutter"
   | "slack"
   | "teams";
 
@@ -41,6 +42,12 @@ export const FRONTENDS: {
     id: "react-native",
     name: "React Native",
     summary: "Bindings for React Native and Expo apps.",
+    kind: "app",
+  },
+  {
+    id: "flutter",
+    name: "Flutter",
+    summary: "Widgets and blocs for Flutter apps.",
     kind: "app",
   },
   {
