@@ -1,0 +1,158 @@
+{/*
+  The Cloudflare Agents SDK backend for the Vue, Angular and React Native
+  quickstarts (`/vue/cloudflare-agents` and so on), picked by `index.mdx`.
+  The page around it already created the app and installed
+  `@copilotkit/runtime` and `tsx`. Its next steps start `npx tsx server.ts`
+  from the app folder, so the Worker here must be running by then.
+*/}
+
+<Step>
+  ### Create your Cloudflare agent
+
+  You need Node.js 22.12+ (wrangler refuses to run on older versions) and an OpenAI API key. Running the Worker locally needs no Cloudflare account. The agent gets its own folder next to your app. From your app folder:
+
+  ```bash
+  cd ..
+  mkdir my-agent
+  cd my-agent
+  npm init -y
+  npm install agents @ag-ui/cloudflare-agents ai @ai-sdk/openai
+  npm install -D wrangler typescript
+  ```
+
+  Each agent class is a Durable Object. Declare it in `wrangler.jsonc`, with the migration that creates its storage:
+
+  ```jsonc title="wrangler.jsonc"
+  {
+    "name": "agent",
+    "main": "src/index.ts",
+    "compatibility_date": "2026-09-01",
+    "compatibility_flags": ["nodejs_compat"],
+    "durable_objects": {
+      "bindings": [{ "name": "Assistant", "class_name": "Assistant" }]
+    },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Assistant"] }]
+  }
+  ```
+
+  Put your OpenAI key in `.dev.vars`. `wrangler dev` reads local secrets from it:
+
+  ```plaintext title=".dev.vars"
+  OPENAI_API_KEY=your_openai_api_key
+  ```
+
+  Add a `tsconfig.json`, then generate the `Env` type of your bindings and secrets:
+
+  ```json title="tsconfig.json"
+  {
+    "compilerOptions": {
+      "target": "es2024",
+      "lib": ["es2024"],
+      "module": "es2022",
+      "moduleResolution": "bundler",
+      "strict": true,
+      "skipLibCheck": true,
+      "noEmit": true
+    },
+    "include": ["worker-configuration.d.ts", "src/**/*.ts"]
+  }
+  ```
+
+  ```bash
+  npx wrangler types
+  ```
+
+  Create `src/index.ts`. `withAGUI` makes the agent class speak AG-UI. `run.streamTextOptions()` passes in what the app sent: its context, the shared state, the conversation and the frontend's tools. If you already have a Cloudflare agent, use this as a reference:
+
+  ```ts title="src/index.ts"
+  import { Agent, routeAgentRequest } from "agents";
+  import {
+    toThreadRequest,
+    withAGUI,
+    type AGUIRun,
+  } from "@ag-ui/cloudflare-agents";
+  import { createOpenAI } from "@ai-sdk/openai";
+  import { streamText } from "ai";
+
+  type State = Record<string, unknown>;
+
+  export class Assistant extends withAGUI(Agent<Env, State>) {
+    onAGUIRun(run: AGUIRun<State>) {
+      const openai = createOpenAI({ apiKey: this.env.OPENAI_API_KEY });
+      return streamText({
+        model: openai("gpt-6-luna"),
+        ...run.streamTextOptions({
+          instructions: "You are a helpful assistant embedded in a CopilotKit app.",
+        }),
+      });
+    }
+  }
+
+  export default {
+    async fetch(request, env): Promise<Response> {
+      return (
+        (await routeAgentRequest(await toThreadRequest(request), env)) ??
+        new Response("Not found", { status: 404 })
+      );
+    },
+  } satisfies ExportedHandler<Env>;
+  ```
+
+  `routeAgentRequest` serves the `Assistant` binding at `/agents/assistant/<thread id>`, one Durable Object per thread. The runtime posts every run to `/agents/assistant`, so `toThreadRequest` first moves the thread id from the request body into the path.
+</Step>
+
+<Step>
+  ### Start the agent
+
+  ```bash
+  npx wrangler dev --port 8000
+  ```
+
+  Keep this terminal open. The agent listens on `http://localhost:8000/agents/assistant`. If the runtime later gets `Not found`, check that `toThreadRequest` wraps the request in `src/index.ts`.
+</Step>
+
+<Step>
+  ### Create the Copilot Runtime
+
+  Open a new terminal in your app folder. The runtime reaches the agent with `HttpAgent` from `@ag-ui/client`:
+
+  ```bash
+  npm install @ag-ui/client
+  ```
+
+  `@ag-ui/client` must be the same version that `@copilotkit/runtime` uses. Run `npm ls @ag-ui/client`. The top-level copy must be the version that `@copilotkit/runtime` lists as `deduped`.
+
+  Add `server.ts`, a small Node server that hosts Copilot Runtime at `/api/copilotkit` and registers your agent as the `default` agent:
+
+  ```ts title="server.ts"
+  import { createServer } from "node:http";
+  import { HttpAgent } from "@ag-ui/client";
+  import { CopilotRuntime } from "@copilotkit/runtime/v2";
+  import { createCopilotNodeListener } from "@copilotkit/runtime/v2/node";
+
+  const runtime = new CopilotRuntime({
+    agents: {
+      // [!code highlight:3]
+      default: new HttpAgent({
+        url: process.env.AGENT_URL ?? "http://localhost:8000/agents/assistant",
+      }),
+    },
+  });
+
+  const port = Number(process.env.PORT ?? 8200);
+
+  createServer(
+    createCopilotNodeListener({
+      runtime,
+      basePath: "/api/copilotkit",
+      cors: true,
+    }),
+  ).listen(port, () => {
+    console.log(
+      `Copilot Runtime listening at http://localhost:${port}/api/copilotkit`,
+    );
+  });
+  ```
+
+  `cors: true` lets the app's dev server, on another port, call the runtime. The model key stays in the Worker's `.dev.vars`, so the runtime needs none.
+</Step>
