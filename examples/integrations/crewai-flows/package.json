@@ -15,9 +15,10 @@
   },
   "dependencies": {
     "@ag-ui/client": "1.0.5",
+    "@ag-ui/crewai": "0.0.5",
     "@copilotkit/channels": "0.13.0",
-    "@copilotkit/react-core": "1.90.2",
-    "@copilotkit/runtime": "1.90.2",
+    "@copilotkit/react-core": "1.92.0",
+    "@copilotkit/runtime": "1.92.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dotenv": "^16.4.7",

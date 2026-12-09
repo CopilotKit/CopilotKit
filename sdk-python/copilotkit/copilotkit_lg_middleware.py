@@ -441,21 +441,29 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
             body = str(snapshot)
         return f"Current agent state:\n{body}"
 
+    @staticmethod
+    def _append_system_note(request: ModelRequest, note: str) -> ModelRequest:
+        """Return ``request`` with ``note`` after its system message.
+
+        A system message whose content is a list of content blocks (other
+        middleware write it that way, e.g. to put ``cache_control`` on a block)
+        keeps its blocks, and the note is added as a text block of its own:
+        ``str()`` of the list would send the model the list's Python repr.
+        """
+        existing = request.system_message
+        if existing is None:
+            return request.override(system_message=SystemMessage(content=note))
+        if isinstance(existing.content, str):
+            content: str | list[str | dict] = f"{existing.content}\n\n{note}"
+        else:
+            content = [*existing.content, {"type": "text", "text": f"\n\n{note}"}]
+        return request.override(system_message=SystemMessage(content=content))
+
     def _apply_state_note(self, request: ModelRequest) -> ModelRequest:
         note = self._build_state_note(request.state or {})
         if not note:
             return request
-        existing = request.system_message
-        if existing is None:
-            return request.override(system_message=SystemMessage(content=note))
-        base = (
-            existing.content
-            if isinstance(existing.content, str)
-            else str(existing.content)
-        )
-        return request.override(
-            system_message=SystemMessage(content=f"{base}\n\n{note}")
-        )
+        return self._append_system_note(request, note)
 
     def _build_app_context_note(
         self,
@@ -507,17 +515,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         )
         if not note:
             return request
-        existing = request.system_message
-        if existing is None:
-            return request.override(system_message=SystemMessage(content=note))
-        base = (
-            existing.content
-            if isinstance(existing.content, str)
-            else str(existing.content)
-        )
-        return request.override(
-            system_message=SystemMessage(content=f"{base}\n\n{note}")
-        )
+        return self._append_system_note(request, note)
 
     # ------------------------------------------------------------------
     # Auto-A2UI tool injection
