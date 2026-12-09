@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import { useState } from "react";
 import { Button } from "./_components/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./_components/card";
 import { Checkbox } from "./_components/checkbox";
@@ -19,15 +19,15 @@ export function StepsFeedback({
   const [localSteps, setLocalSteps] = useState<Step[]>([]);
   const [decided, setDecided] = useState<boolean | null>(null);
 
-  React.useEffect(() => {
-    if (
-      status === "executing" &&
-      localSteps.length === 0 &&
-      args?.steps?.length > 0
-    ) {
-      setLocalSteps(args.steps);
-    }
-  }, [status, args?.steps, localSteps.length]);
+  // Take the agent's steps once it starts executing. This adjusts state while
+  // rendering, so the steps show without an extra effect pass.
+  if (
+    status === "executing" &&
+    localSteps.length === 0 &&
+    args?.steps?.length > 0
+  ) {
+    setLocalSteps(args.steps);
+  }
 
   if (!args?.steps?.length) return null;
 
@@ -49,6 +49,7 @@ export function StepsFeedback({
           <div className="space-y-1">
             {steps.map((step: any, i: number) => (
               <label
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- items are edited in place and never reordered, and the text can repeat, so the position is the identity
                 key={i}
                 className="flex items-center gap-3 rounded-md p-2 hover:bg-neutral-50 dark:hover:bg-muted cursor-pointer transition-colors"
                 data-testid="step-item"

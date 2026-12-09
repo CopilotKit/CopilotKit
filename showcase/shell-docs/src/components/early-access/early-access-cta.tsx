@@ -31,6 +31,7 @@ export function EarlyAccessCta({
     <Button
       nativeButton={false}
       render={
+        // react-doctor-disable-next-line react-doctor/anchor-has-content -- the Button renders its children inside this anchor through the render prop
         <a
           href={href}
           onClick={() => {

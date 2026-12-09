@@ -20,7 +20,7 @@ export type SlotColor =
 
 // Static lookups so Tailwind v4's source scanner finds every class string at
 // build time. Dynamic concatenation like `border-${color}-400` would not work.
-export const SLOT_COLORS: Record<
+const SLOT_COLORS: Record<
   SlotColor,
   { border: string; label: string; ring: string }
 > = {

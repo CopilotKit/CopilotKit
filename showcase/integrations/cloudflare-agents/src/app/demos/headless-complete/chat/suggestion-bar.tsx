@@ -30,6 +30,7 @@ export function SuggestionBar({
     <div className="flex flex-wrap items-center gap-2 px-3 pb-2 pt-1 sm:px-4">
       {suggestions.map((s, i) => (
         <Badge
+          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the list comes from the agent with no stable id and is never reordered, so its position is its identity
           key={`${s.title}-${i}`}
           asChild
           variant="secondary"

@@ -38,6 +38,7 @@ function groupThreads(threads: readonly Thread[]) {
   return groups.filter((group) => group.threads.length);
 }
 
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- one drawer with its search, groups and collapse states; the branches are small and local
 export function ThreadDrawer({
   threads: threadsState,
   icons,
@@ -321,12 +322,13 @@ function NotesTab() {
         Notes
         <span className="notes__count">{notes.length}</span>
       </button>
+      {/* react-doctor-disable-next-line react-doctor/no-noninteractive-element-interactions -- a backdrop click on a modal dialog; the keyboard closes it with Escape */}
       <dialog
         ref={dialog}
         className="notes-dialog"
         aria-labelledby="notes-dialog-title"
         // A click on the backdrop lands on the dialog itself; the content
-        // sits in its own element.
+        // sits in its own element. Escape closes the dialog natively.
         onClick={(event) => event.target === event.currentTarget && close()}
       >
         <div className="notes-dialog__body">

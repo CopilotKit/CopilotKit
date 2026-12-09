@@ -1,5 +1,5 @@
 import { useAgent, useCopilotChatConfiguration } from "@copilotkit/react-core";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AGENT_ID } from "./agent";
 import { useDesk } from "./desk-store";
 import { ViewRequestSubmissions } from "./view-request-messages";
@@ -9,10 +9,10 @@ export function useViewRequestMessages() {
   const { agent } = useAgent({ agentId: AGENT_ID, updates: [] });
   const threadId = useCopilotChatConfiguration()?.threadId;
   const { viewRequest } = useDesk();
-  const submissions = useRef(new ViewRequestSubmissions());
+  const [submissions] = useState(() => new ViewRequestSubmissions());
 
   useEffect(() => {
-    const pending = submissions.current;
+    const pending = submissions;
     const subscription = agent.subscribe({
       onRunInitialized: ({ messages, input }) => {
         // Subscriber mutations update both the local message list and the
@@ -25,11 +25,11 @@ export function useViewRequestMessages() {
       subscription.unsubscribe();
       pending.clear();
     };
-  }, [agent, threadId]);
+  }, [agent, threadId, submissions]);
 
   return useCallback(
     <T>(submit: () => T): T => {
-      const pending = submissions.current;
+      const pending = submissions;
       const submission = pending.begin(
         threadId ?? agent.threadId,
         viewRequest?.id ?? null,
@@ -49,6 +49,6 @@ export function useViewRequestMessages() {
         throw error;
       }
     },
-    [agent, threadId, viewRequest],
+    [agent, threadId, viewRequest, submissions],
   );
 }
