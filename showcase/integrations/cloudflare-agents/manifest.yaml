@@ -608,4 +608,4 @@ demos:
       - src/app/api/copilotkit/route.ts
 
 starter_validation:
-  path: examples/integrations/cloudflare-agents
+  path: examples/starters/cloudflare-agents
