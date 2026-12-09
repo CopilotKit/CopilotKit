@@ -104,10 +104,39 @@ function learning(overrides = {}) {
       skippedRuns: 0,
     },
   };
+  const created = {
+    id: containerId,
+    projectId: 1,
+    name: "Local acceptance proof",
+    promptContext: null,
+    createdAt: "2026-12-09T00:00:00.000Z",
+    updatedAt: "2026-12-09T00:00:00.000Z",
+  };
+  const stat = {
+    containerId,
+    lastRunStatus: null,
+    lastSucceededAt: null,
+    pendingThreadCount: 0,
+    threadCount: 0,
+    unrecoverableRunCount: 0,
+    hasRuntimeThreads: false,
+  };
   const request = async (method, path, body) => {
     calls.push({ method, path, body });
     if (path.endsWith("/containers"))
-      return { container: { id: containerId, projectId: 1 } };
+      return method === "POST"
+        ? { container: { ...created, ...overrides.created } }
+        : {
+            containers: overrides.containers ?? [
+              { ...created, ...overrides.listed },
+            ],
+            nextCursor: null,
+          };
+    if (path.endsWith(`/containers/${containerId}`))
+      return { container: { ...created, ...overrides.read } };
+    if (path.includes("/container-stats?"))
+      return { stats: overrides.stats ?? [{ ...stat, ...overrides.stat }] };
+    if (path.endsWith("/skills")) return { skills: overrides.skills ?? [] };
     if (path.endsWith("/thread-binding-operations"))
       return {
         operationId,
@@ -226,34 +255,57 @@ test("Learning binds real thread and reads stable persisted output twice", async
     { selection: { mode: "explicit", threadIds: [threadId] } },
   );
 });
-test("Learning without a run proves binding and harvest and never asks for a run", async () => {
+test("Learning without a run checks the new Container and never asks for a run", async () => {
   const { input, calls } = learning();
   const result = await proof.verifyLearning({
     ...input,
     startRun: false,
     expectedCitationIds: undefined,
   });
-  assert.deepEqual(result, {
-    threadId,
-    containerId,
-    sourceRunId,
-    harvestedRuns: 1,
-    run: "not_requested",
-  });
-  assert.equal(
-    calls.some((c) => c.path.endsWith("/runs")),
-    false,
+  assert.equal(result.run, "not_requested");
+  assert.equal(result.skills, 0);
+  assert.equal(result.container.id, containerId);
+  const base = "/api/learning/projects/1/containers";
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.path}`),
+    [
+      `POST ${base}`,
+      `GET ${base}/${containerId}`,
+      `GET ${base}`,
+      `GET /api/learning/projects/1/container-stats?containerId=${containerId}`,
+      `GET ${base}/${containerId}/skills`,
+    ],
   );
-  assert.equal(calls.filter((c) => c.path.endsWith("/insights")).length, 1);
 });
 for (const [name, change, error] of [
   [
-    "harvest timeout",
-    { progress: { harvestedRuns: 0, pendingRuns: 1 } },
-    /timed out/,
+    "created without timestamps",
+    { created: { createdAt: "" } },
+    /Container response/,
   ],
-  ["skipped harvest", { progress: { skippedRuns: 1 } }, /harvest/],
-  ["existing output", { existing: [{}] }, /new Learning Container/],
+  ["a different read", { read: { name: "Other" } }, /differs/],
+  ["a missing read", { read: { id: "other" } }, /differs/],
+  ["a missing list entry", { containers: [] }, /once/],
+  [
+    "a duplicated list entry",
+    { containers: [{}, {}].map(() => ({ id: containerId })) },
+    /once/,
+  ],
+  ["a changed list entry", { listed: { promptContext: "x" } }, /once/],
+  ["missing stats", { stats: [] }, /stats/],
+  ["another Container's stats", { stat: { containerId: "other" } }, /stats/],
+  ["existing sources", { stat: { threadCount: 1 } }, /new Learning Container/],
+  [
+    "pending sources",
+    { stat: { pendingThreadCount: 1 } },
+    /new Learning Container/,
+  ],
+  [
+    "a previous run",
+    { stat: { lastRunStatus: "succeeded" } },
+    /new Learning Container/,
+  ],
+  ["existing output", { skills: [{}] }, /new Learning Container/],
 ])
   test(`Learning without a run rejects ${name}`, async () => {
     await assert.rejects(

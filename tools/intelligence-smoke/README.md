@@ -31,9 +31,12 @@ the default model. The public fixture remains the default. Keep private model
 modules outside this repository.
 
 A candidate without a Learning run API exports `learningRun = false` and may
-omit `expectedCitationIds`. Its Learning check creates the Container, binds the
-Thread, waits for the harvest and reads empty output. It does not ask for a
-Learning run, and the model check does not compare an Insight snapshot.
+omit `expectedCitationIds`. This is the Learning API of Intelligence PR 2715,
+which has no thread binding routes. Its Learning check uses only the routes
+the service token reaches. It creates the Container and reads it back by id
+and in the project's list. Its stats must show no sources and no runs, and its
+Skills must be empty. It does not ask for a Learning run, and the model check
+does not compare an Insight snapshot.
 
 To exercise the failure path, use a new output directory and an incorrect expected reply:
 
