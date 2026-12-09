@@ -215,7 +215,7 @@ Use this prompt to connect your Agent Spec agent to CopilotKit and verify a work
           ### Install CopilotKit packages
 
           ```npm
-          npm install @copilotkit/react-core @copilotkit/runtime @ag-ui/client
+          npm install @copilotkit/react-core @copilotkit/runtime @ag-ui/client@1.0.5
           ```
 
           `@ag-ui/client` must be the same version that `@copilotkit/runtime` uses. Two versions make TypeScript report that `HttpAgent` is not assignable to `AbstractAgent`. Run `npm ls @ag-ui/client`: the top-level copy must be the version that `@copilotkit/runtime` lists as `deduped`.
