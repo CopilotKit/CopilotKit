@@ -72,7 +72,6 @@
     "@standard_ui/a2ui": "0.4.0",
     "@standard_ui/ag-ui": "0.4.0",
     "@standard_ui/client": "0.4.0",
-    "@standard_ui/core": "0.4.0",
     "@tanstack/pacer": "^0.20.1",
     "jsonrepair": "^3.15.0",
     "phoenix": "^1.8.4",

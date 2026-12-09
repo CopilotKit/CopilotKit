@@ -2085,9 +2085,6 @@ importers:
       '@standard_ui/client':
         specifier: 0.4.0
         version: 0.4.0(zod@4.6.7)
-      '@standard_ui/core':
-        specifier: 0.4.0
-        version: 0.4.0(zod@4.6.7)
       '@tanstack/pacer':
         specifier: ^0.20.1
         version: 0.20.1
@@ -2590,9 +2587,6 @@ importers:
       '@standard_ui/ag-ui':
         specifier: 0.4.0
         version: 0.4.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)
-      '@standard_ui/core':
-        specifier: 0.4.0
-        version: 0.4.0(zod@4.6.7)
       '@tanstack/ai':
         specifier: ^1.2.0
         version: 1.2.0(@opentelemetry/api@1.9.1)(zod@4.6.7)
