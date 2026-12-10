@@ -64,22 +64,34 @@ bin/showcase test omnara:frontend-tools --d6 --direct
 bin/showcase test omnara:tool-rendering-default-catchall --d6 --direct
 ```
 
-They require the local Docker infrastructure and a configured Omnara project.
-For these D6 checks, explicitly set `OMNARA_PROFILE` in `showcase/.env`
-(`.env.local` when running Next.js directly) to
-the isolated `copilotkit-showcase-aimock-pni773` profile in the test project.
-Confirm its provider is `copilotkit-aimock` / `aimock`, with fixed
-`X-AIMock-Context: omnara` and `X-AIMock-Strict: true` headers. Before starting a
-D6 agent run, the runtime requires an explicit server-side `OMNARA_PROFILE` and
-uses Omnara's project API to verify the selected profile's current provider
-and model. A lookup failure or a mismatch stops the run. The project API
-does not verify the provider's endpoint or headers. Use the AIMock journal to
-confirm strict fixture traffic during hosted verification.
-Keep the selected test profile fixed during a run. The adapter resolves the
-profile again at launch and accepts a profile name or ID.
-Run the checks serially: the provider cannot yet forward per-run test IDs.
-Omnara runs model calls on its hosted service: the local container's
-`OPENAI_BASE_URL`/aimock headers do not configure the remote model provider.
+Local fixture-only deployments can set `OMNARA_PROFILE` in `showcase/.env`
+(`.env.local` for Next.js) to `copilotkit-showcase-aimock-pni773`. The two
+fixture-session settings below are optional in that configuration.
+
+### Live demos and dashboard fixtures on one deployment
+
+Set `OMNARA_PROFILE` to the live profile and `OMNARA_FIXTURE_PROFILE` to
+`copilotkit-showcase-aimock-pni773` (or the corresponding profile ID). Both
+profiles use the same configured Omnara project and API key. Set
+`SHOWCASE_FIXTURE_SESSION_KEY` on the backend to a dedicated, randomly
+generated 32-byte secret encoded as lowercase hex. Set
+`SHOWCASE_FIXTURE_SESSION_KEYS` on the harness workers to a JSON map from the
+exact Omnara origin to that same secret. See the
+[harness configuration](../../harness/README.md#fixture-session-authentication).
+
+The adapter selects the profile when it issues the signed thread session.
+Public sessions use the live profile. Authenticated D4, D5, and D6 sessions
+use the fixture profile. A marked probe with missing or invalid credentials
+fails before launching an agent. Keep the signed thread credential in memory.
+
+The fixture profile must use `copilotkit-aimock` / `aimock`, with fixed
+`X-AIMock-Context: omnara` and `X-AIMock-Strict: true` provider headers.
+The adapter checks the selected profile before fixture runs. Verify the
+provider endpoint and strict-mode traffic in the AIMock journal. Omnara
+executes model calls on its hosted service, so the Showcase container's
+`OPENAI_BASE_URL` does not affect where those calls go. For direct validation,
+run the fixture checks serially while the provider lacks per-run IDs.
+
 PNI-773 must establish public hosted aimock protocol support, strict misses,
 fixture context and concurrent isolation before these cells can count as
 verified deterministic coverage. No custom mock agent or copied probe is used.

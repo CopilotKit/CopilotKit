@@ -13,8 +13,17 @@ export function isOmnaraD6Run(request: Request): boolean {
   return request.headers.get("X-Test-Id")?.startsWith("d6-omnara-") ?? false;
 }
 
-export async function omnaraD6ProfileError(env: OmnaraEnv) {
-  return (await checkFixtureProfile(env))?.message;
+// D5 shares the D6 browser driver and test ID.
+export function isOmnaraFixtureProbe(request: Request): boolean {
+  const testId = request.headers.get("X-Test-Id") ?? "";
+  return testId.startsWith("d4-omnara-") || isOmnaraD6Run(request);
+}
+
+export async function omnaraD6ProfileError(
+  env: OmnaraEnv,
+  fixtureProfile?: string,
+): Promise<string | undefined> {
+  return (await checkFixtureProfile(env, fixtureProfile))?.message;
 }
 
 // Cache only the demo's display mode. D6 checks the hosted profile on every run.
@@ -46,8 +55,10 @@ export function createOmnaraFixturePreview(env: OmnaraEnv) {
 
 async function checkFixtureProfile(
   env: OmnaraEnv,
+  fixtureProfile?: string,
 ): Promise<ProfileFailure | undefined> {
-  if (!env.OMNARA_PROFILE?.trim()) {
+  const profile = fixtureProfile ?? env.OMNARA_PROFILE;
+  if (!profile?.trim()) {
     return {
       message:
         "Omnara D6 preflight requires OMNARA_PROFILE to name an isolated AIMock profile.",
@@ -55,7 +66,7 @@ async function checkFixtureProfile(
   }
 
   try {
-    const { apiKey, baseUrl, orgId, projectId, profile } = omnaraConfig(env);
+    const { apiKey, baseUrl, orgId, projectId } = omnaraConfig(env);
     const client = createOmnaraClient({ baseUrl, auth: bearerToken(apiKey) });
     const path = { orgID: orgId, projectID: projectId };
     const signal = AbortSignal.timeout(5_000);
