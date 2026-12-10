@@ -17,8 +17,8 @@ name: "Showcase: Promote (staging → prod)"
 #                                     target service(s). Feature-level probes,
 #                                     not naked 200. Then the prod equivalence
 #                                     re-sweep gate (§6.2) and the pinned-ness
-#                                     gate (lint-prod, §8.2 — every prod service
-#                                     must be on an immutable @sha256: digest).
+#                                     gate (lint-prod, §8.2 — image pins and the
+#                                     active Git revision for branch-backed docs-v2).
 #   4. notify                       → Slack #oss-alerts on any red. Never #engr.
 #                                     success → #team-showcase.
 
@@ -548,20 +548,9 @@ jobs:
           # `npx`) so the dynamically-imported harness producer graph resolves
           # through the workspace node_modules the install step above created.
           pnpm exec tsx verify-prod-resweep.ts
-      # ── Prod pinned-ness gate (UNIT U12, spec §8.2) ──────────────────────
-      # COMPLEMENTS the equivalence gate above — it asserts PINNED-NESS, not
-      # equivalence. After the promote pins the closure and prod is verified
-      # healthy + equivalent, assert that EVERY prod service is on an immutable
-      # `@sha256:` digest, not a mutable `:latest` tag. A born-on-:latest prod
-      # service (deploy-to-railway.ts provisions an unpinned source.image, spec
-      # R-E) can be healthy AND equivalent while still floating on a mutable tag
-      # — a latent rollback/repro hazard the other gates do not catch. The gate
-      # logic lives in the bats-tested showcase/scripts/lint-prod-gate.sh (a thin
-      # `bin/railway lint-prod` wrapper) so it can't drift from its test (see
-      # __tests__/lint-prod-gate.bats). Runs whenever prod was actually probed
-      # (same `status == 'success'` guard as the equivalence gate); a non-zero
-      # exit (an unpinned prod service, or a hard lint-prod error) fails the step
-      # and the run. No `--exit-zero`: an unpinned prod service must red the run.
+      # Validate production image pins and the active docs-v2 Git revision after
+      # the target services pass health and equivalence checks. Any finding or
+      # Railway API error fails the step (see __tests__/lint-prod-gate.bats).
       - name: Prod pinned-ness gate (lint-prod)
         if: ${{ steps.verify.outputs.status == 'success' }}
         env:
