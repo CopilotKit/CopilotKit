@@ -6,15 +6,23 @@ export function isOmnaraD6Run(request: Request): boolean {
   return request.headers.get("X-Test-Id")?.startsWith("d6-omnara-") ?? false;
 }
 
+// D5 shares the D6 browser driver and test ID.
+export function isOmnaraFixtureProbe(request: Request): boolean {
+  const testId = request.headers.get("X-Test-Id") ?? "";
+  return testId.startsWith("d4-omnara-") || isOmnaraD6Run(request);
+}
+
 export async function omnaraD6ProfileError(
   env: Readonly<Record<string, string | undefined>>,
+  fixtureProfile?: string,
 ): Promise<string | undefined> {
-  if (!env.OMNARA_PROFILE?.trim()) {
+  const profile = fixtureProfile ?? env.OMNARA_PROFILE?.trim();
+  if (!profile) {
     return "Omnara D6 preflight requires OMNARA_PROFILE to name an isolated AIMock profile.";
   }
 
   try {
-    const { apiKey, baseUrl, orgId, projectId, profile } = omnaraConfig(env);
+    const { apiKey, baseUrl, orgId, projectId } = omnaraConfig(env);
     const client = createOmnaraClient({ baseUrl, auth: bearerToken(apiKey) });
     const path = { orgID: orgId, projectID: projectId };
     const signal = AbortSignal.timeout(5_000);

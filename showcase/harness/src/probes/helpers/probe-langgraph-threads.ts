@@ -1,22 +1,8 @@
+import { installFixtureSessionAuth } from "./fixture-session-auth.js";
+import type { ProbeBrowserPage } from "./fixture-session-auth.js";
+
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-type RequestRoute = {
-  continue(options?: { postData?: string }): Promise<void>;
-};
-
-type RunRequest = {
-  url(): string;
-  method(): string;
-  postData(): string | null;
-};
-
-type RouteablePage = {
-  route?(
-    pattern: RegExp,
-    handler: (route: RequestRoute, request: RunRequest) => Promise<void>,
-  ): Promise<unknown>;
-};
 
 type ProbeLogger = {
   warn(event: string, meta?: Record<string, unknown>): void;
@@ -24,12 +10,12 @@ type ProbeLogger = {
 
 /** Mark fresh probe threads in LangGraph and retain their exact IDs for cleanup. */
 export async function captureProbeThreads(
-  page: RouteablePage,
+  page: ProbeBrowserPage,
   testId: string,
 ): Promise<Set<string>> {
   const threadIds = new Set<string>();
   await page.route?.(
-    /\/api\/copilotkit(?:\/|-|$|\?)/,
+    /\/api\/copilotkit(?:-[a-z0-9-]+)?(?:\/agent\/[^/?]+\/run)?(?:\?.*)?$/,
     async (route, request) => {
       let postData: string | null = null;
       try {
@@ -90,6 +76,7 @@ export async function captureProbeThreads(
       }
     },
   );
+  await installFixtureSessionAuth(page);
   return threadIds;
 }
 
