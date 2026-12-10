@@ -60,5 +60,10 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "yaml": "^2.9.1"
+  },
+  "overrides": {
+    "@ai-sdk/provider-utils@3": {
+      "undici": "^6.29.1"
+    }
   }
 }
