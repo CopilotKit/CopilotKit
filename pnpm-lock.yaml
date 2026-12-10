@@ -2077,14 +2077,14 @@ importers:
         specifier: ^1.1.3
         version: 1.1.3
       '@standard_ui/a2ui':
-        specifier: 0.5.1
-        version: 0.5.1(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(zod@4.6.7)
       '@standard_ui/ag-ui':
-        specifier: 0.5.1
-        version: 0.5.1(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)
       '@standard_ui/client':
-        specifier: 0.5.1
-        version: 0.5.1(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(zod@4.6.7)
       '@tanstack/pacer':
         specifier: ^0.20.1
         version: 0.20.1
@@ -2582,11 +2582,11 @@ importers:
         specifier: ^0.13.0
         version: 0.13.0
       '@standard_ui/a2ui':
-        specifier: 0.5.1
-        version: 0.5.1(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(zod@4.6.7)
       '@standard_ui/ag-ui':
-        specifier: 0.5.1
-        version: 0.5.1(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)
       '@tanstack/ai':
         specifier: ^1.2.0
         version: 1.2.0(@opentelemetry/api@1.9.1)(zod@4.6.7)
@@ -2619,14 +2619,14 @@ importers:
         specifier: '>=1.19.13'
         version: 2.0.0(hono@4.13.24)
       '@standard_ui/hashbrown':
-        specifier: 0.5.1
-        version: 0.5.1(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(zod@4.6.7)
       '@standard_ui/json-render':
-        specifier: 0.5.1
-        version: 0.5.1(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(zod@4.6.7)
       '@standard_ui/openui':
-        specifier: 0.5.1
-        version: 0.5.1(zod@4.6.7)
+        specifier: 0.6.0
+        version: 0.6.0(zod@4.6.7)
       '@stryker-mutator/core':
         specifier: 10.1.1
         version: 10.1.1(@types/node@18.19.130)
@@ -12581,12 +12581,12 @@ packages:
   '@standard-schema/utils@0.3.0':
     resolution: {integrity: sha512-e7Mew686owMaPJVNNLs55PUvgz371nKgwsc4vxE49zsODpJEnxgxRo2y/OKrqueavXgZNMDVj3DdHFlaSAeU8g==}
 
-  '@standard_ui/a2ui@0.5.1':
-    resolution: {integrity: sha512-4uUPhjj7BpYuiitADf51aS3YeCg/LLTw3vdLgFmFmE7spHe1Bm1BGwFP+HtzAUV0rA8xYVVLNp5mnvcE2BRmkg==}
+  '@standard_ui/a2ui@0.6.0':
+    resolution: {integrity: sha512-Id13Bl9CLABUt9jiTTaJzvf1aGTR9SEir8bvvBhnymOHJ9t3IqmtZHrdJnYO8kCgmRz2cnFsDZ1rJXgiz/UX2g==}
     engines: {node: '>=20'}
 
-  '@standard_ui/ag-ui@0.5.1':
-    resolution: {integrity: sha512-NbPlDq6+ff83isjGGlVNe9/ZhlEvijBFq7YjGoi2fiOUZlQE39QCMvrvFZtKuBvxgP3IMIDWGJgRUbrkDEOFzg==}
+  '@standard_ui/ag-ui@0.6.0':
+    resolution: {integrity: sha512-kx2P4XFL5hzwLzl4LR7BQ3QT44DkD7WLwppDlWeQGyIpCT0Et7cyxz96vnrIxFV0xrR7GvOuxh702bHQxuQQ8A==}
     engines: {node: '>=20'}
     peerDependencies:
       '@ag-ui/client': ^1.0.0
@@ -12599,14 +12599,14 @@ packages:
       rxjs:
         optional: true
 
-  '@standard_ui/client@0.5.1':
-    resolution: {integrity: sha512-fl3G3inqSftNenv/QEESA/s6/ZoRSy8T8hEZTn1pV7mmd7RXp7UqNabyxpk0wFy82kynpFVqx+eaY/MqGnrCUA==}
+  '@standard_ui/client@0.6.0':
+    resolution: {integrity: sha512-ecD3njvNSjrDaGAF16NnxX75T/cfaDWl//8FMrkdJ9rBAyI+GNJBAMssP6gjxKp/QK79HPy/e7CxkES2E865GQ==}
     engines: {node: '>=20'}
     peerDependencies:
       zod: ^3.25.18 || ^4.0.0
 
-  '@standard_ui/core@0.5.1':
-    resolution: {integrity: sha512-ZNiJPN1T7PPZ/Aw9Fc+l59QtICObo7spDGbcl9Jsu6VuQ9VepLnUhxnuyI4QxQ5Fba0WqfTrN1dJrm/Gdtt5tg==}
+  '@standard_ui/core@0.6.0':
+    resolution: {integrity: sha512-ktevQ26+U6A2hRQRfXiPQzHCZGhwSyZUlJLE+K5fzY7IG/xYVdWlvYv/1rFilUukZOVsFIPBg4fjzX4y69TGNg==}
     engines: {node: '>=20'}
     peerDependencies:
       zod: ^3.25.18 || ^4.0.0
@@ -12614,16 +12614,16 @@ packages:
       zod:
         optional: true
 
-  '@standard_ui/hashbrown@0.5.1':
-    resolution: {integrity: sha512-J6ItBk4FDVdd8w2u6hbi7sHGpH4zyRSCZ7yg9n5Z5ADFIYBv65MQuy1kpQXhRi3GCrJ/ZYk7321J5FFbhs1ZFw==}
+  '@standard_ui/hashbrown@0.6.0':
+    resolution: {integrity: sha512-uZHKbTR/3D/ykKdjxywHfSKEdG34OnZjKgoGhf3Z60Gq6yhwUEjswetPuBfZrwLATltJS/WNE17x1qOTDZoULw==}
     engines: {node: '>=20'}
 
-  '@standard_ui/json-render@0.5.1':
-    resolution: {integrity: sha512-j08IqhhoUL2wcZXOHcIjIrJLTFfaNrDRiYZGFWu44MheegwB23Ys5UlcLcVKTALtlxmbUg9LunVY/zkMh6yAig==}
+  '@standard_ui/json-render@0.6.0':
+    resolution: {integrity: sha512-KGkpmwzRrJe4FosUJ1Aq9S8Il6MbeXmDP9B9fav2OIeBc9usPqJJyHB47CXaIcRczkA3pF8Zm6ZHJ/p0XEhhrA==}
     engines: {node: '>=20'}
 
-  '@standard_ui/openui@0.5.1':
-    resolution: {integrity: sha512-IA9QgU1Wh+IQwav1hxXLztpFeYaJ1wFLDSgdy3zwrrbPuyHDbcUkSioHChklD7D+GKAWTM7kWgObwjZUiLwQVA==}
+  '@standard_ui/openui@0.6.0':
+    resolution: {integrity: sha512-EXJUO+CmwDPoTosiRvDe1+E1+7N6hEwdu7R1tJ+JGYct5Abom67wqjoCbEF87DLoGPHsCu55UsT3s0bZky48DA==}
     engines: {node: '>=20'}
 
   '@storybook/addon-docs@10.3.5':
@@ -36280,46 +36280,46 @@ snapshots:
 
   '@standard-schema/utils@0.3.0': {}
 
-  '@standard_ui/a2ui@0.5.1(zod@4.6.7)':
+  '@standard_ui/a2ui@0.6.0(zod@4.6.7)':
     dependencies:
-      '@standard_ui/core': 0.5.1(zod@4.6.7)
+      '@standard_ui/core': 0.6.0(zod@4.6.7)
     transitivePeerDependencies:
       - zod
 
-  '@standard_ui/ag-ui@0.5.1(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)':
+  '@standard_ui/ag-ui@0.6.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)':
     dependencies:
       '@ag-ui/core': 1.0.5(zod@4.6.7)
-      '@standard_ui/client': 0.5.1(zod@4.6.7)
-      '@standard_ui/core': 0.5.1(zod@4.6.7)
+      '@standard_ui/client': 0.6.0(zod@4.6.7)
+      '@standard_ui/core': 0.6.0(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
       '@ag-ui/client': 1.0.5(zod@4.6.7)
       rxjs: 7.8.1
 
-  '@standard_ui/client@0.5.1(zod@4.6.7)':
+  '@standard_ui/client@0.6.0(zod@4.6.7)':
     dependencies:
-      '@standard_ui/core': 0.5.1(zod@4.6.7)
+      '@standard_ui/core': 0.6.0(zod@4.6.7)
       zod: 4.6.7
 
-  '@standard_ui/core@0.5.1(zod@4.6.7)':
+  '@standard_ui/core@0.6.0(zod@4.6.7)':
     optionalDependencies:
       zod: 4.6.7
 
-  '@standard_ui/hashbrown@0.5.1(zod@4.6.7)':
+  '@standard_ui/hashbrown@0.6.0(zod@4.6.7)':
     dependencies:
-      '@standard_ui/core': 0.5.1(zod@4.6.7)
+      '@standard_ui/core': 0.6.0(zod@4.6.7)
     transitivePeerDependencies:
       - zod
 
-  '@standard_ui/json-render@0.5.1(zod@4.6.7)':
+  '@standard_ui/json-render@0.6.0(zod@4.6.7)':
     dependencies:
-      '@standard_ui/core': 0.5.1(zod@4.6.7)
+      '@standard_ui/core': 0.6.0(zod@4.6.7)
     transitivePeerDependencies:
       - zod
 
-  '@standard_ui/openui@0.5.1(zod@4.6.7)':
+  '@standard_ui/openui@0.6.0(zod@4.6.7)':
     dependencies:
-      '@standard_ui/core': 0.5.1(zod@4.6.7)
+      '@standard_ui/core': 0.6.0(zod@4.6.7)
     transitivePeerDependencies:
       - zod
 

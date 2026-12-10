@@ -584,7 +584,7 @@
       "messageId": "uuid-1",
       "toolCallId": "call-1",
       "role": "tool",
-      "content": "{\"status\":\"rendered\",\"applied\":1,\"issues\":[]}"
+      "content": "{\"surfaceId\":\"call-1\",\"status\":\"rendered\",\"applied\":1,\"issues\":[]}"
     },
     {
       "type": "RUN_FINISHED",

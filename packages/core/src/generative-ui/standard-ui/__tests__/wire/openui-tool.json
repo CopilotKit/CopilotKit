@@ -770,7 +770,7 @@
       "messageId": "uuid-1",
       "toolCallId": "call-1",
       "role": "tool",
-      "content": "{\"status\":\"rendered\",\"applied\":20,\"issues\":[]}"
+      "content": "{\"surfaceId\":\"call-1\",\"status\":\"rendered\",\"applied\":20,\"issues\":[]}"
     },
     {
       "type": "RUN_FINISHED",
