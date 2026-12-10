@@ -3,6 +3,7 @@ import { GENERATE_SANDBOXED_UI_DESCRIPTION } from "@copilotkit/shared";
 import {
   computed,
   h,
+  onBeforeUnmount,
   onMounted,
   provide,
   ref,
@@ -42,6 +43,13 @@ import {
   MCPAppsActivityRenderer,
   MCPAppsActivityType,
 } from "../components/MCPAppsActivityRenderer";
+import {
+  createGenerativeUIActivityRenderer,
+  createGenerativeUIFunctionCallActivityRenderer,
+  registerGenerativeUIToolCallRenderer,
+} from "../generative-ui/chat";
+import { GenerativeUIRuntimeKey } from "../generative-ui/runtime-context";
+import { useGenerativeUIRoot } from "../generative-ui/use-generative-ui-root";
 import { CopilotKitKey, InspectorKey, SandboxFunctionsKey } from "./keys";
 import type { VueInspectorOpenRequest } from "./keys";
 import {
@@ -103,6 +111,8 @@ const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   openGenerativeUI: undefined,
   useSingleEndpoint: undefined,
   a2ui: undefined,
+  generativeUI: undefined,
+  mcpApps: undefined,
   enableInspector: undefined,
 });
 
@@ -396,6 +406,7 @@ const a2uiCatalogProvided = computed(() => !!props.a2ui?.catalog);
 const a2uiActive = computed(
   () => runtimeA2UIEnabled.value || a2uiCatalogProvided.value,
 );
+const generativeUIActive = computed(() => !!props.generativeUI?.ui);
 // Forward a per-run signal when the provider has an A2UI catalog so the
 // runtime can turn A2UI on (and inject the render tool) without a separate
 // `a2ui.injectA2UITool` flag on the runtime.
@@ -424,6 +435,10 @@ const builtInFrontendTools = computed<VueFrontendTool[]>(() => {
       description: GENERATE_SANDBOXED_UI_DESCRIPTION,
       parameters: GenerateSandboxedUiArgsSchema,
       handler: async () => "UI generated",
+      // This acknowledgement has no side effects and is safe to reconstruct.
+      reconnectBehavior: "resume-pending",
+      // Renders in the chat only, so it is never offered to browser agents.
+      webmcp: false,
       followUp: true,
       render:
         OpenGenerativeUIToolRenderer as unknown as VueFrontendTool["render"],
@@ -462,6 +477,13 @@ const builtInActivityRenderers = computed<
     );
   }
 
+  if (generativeUIActive.value) {
+    renderers.push(
+      createGenerativeUIActivityRenderer(),
+      createGenerativeUIFunctionCallActivityRenderer(),
+    );
+  }
+
   return renderers;
 });
 
@@ -497,6 +519,7 @@ const createCopilotKit = () => {
     properties: resolvedProperties.value,
     agents__unsafe_dev_only: mergedAgents.value,
     tools: allTools.value,
+    defaultWebMCPTools: props.defaultWebMCPTools,
     renderToolCalls: allRenderToolCalls.value,
     renderActivityMessages: allRenderActivityMessages.value,
     renderCustomMessages: allRenderCustomMessages.value,
@@ -665,6 +688,21 @@ watch(
 );
 
 watch(
+  () => props.defaultWebMCPTools,
+  (enabled) => {
+    copilotkit.value.setDefaultWebMCPTools(enabled);
+  },
+);
+
+// Remove the WebMCP registrations when the provider unmounts, so a browser
+// agent cannot call a handler after its provider is gone. `onBeforeUnmount`,
+// not `onUnmounted`: Vue runs unmounted hooks after a replacement provider's
+// setup, which would make the replacement's same-named tools collide.
+onBeforeUnmount(() => {
+  copilotkit.value.stopWebMCP();
+});
+
+watch(
   () => props.defaultThrottleMs,
   () => {
     if (!didMountRef.value) return;
@@ -699,6 +737,20 @@ registerA2UICatalogContext(copilotkit, {
   catalog: () => props.a2ui?.catalog,
   includeSchema: () => props.a2ui?.includeSchema ?? true,
 });
+
+// Native generative UI: the surface manager, the envelope of each run, and
+// the `render_ui` renderer that keeps a wildcard tool renderer from showing
+// the raw arguments. The envelope goes in as scoped properties, so
+// `setProperties` in `syncRuntimeConfig` does not replace it.
+const generativeUIRuntime = useGenerativeUIRoot(
+  copilotkit,
+  () => props.generativeUI,
+);
+provide(GenerativeUIRuntimeKey, generativeUIRuntime);
+registerGenerativeUIToolCallRenderer(
+  copilotkit,
+  () => generativeUIActive.value,
+);
 
 const providerContextIds = ref<string[]>([]);
 watch(
@@ -755,6 +807,7 @@ provide(CopilotKitKey, {
   a2uiCatalog,
   a2uiLoadingComponent,
   a2uiIncludeSchema,
+  mcpApps: computed(() => props.mcpApps),
 });
 provide(SandboxFunctionsKey, sandboxFunctions);
 

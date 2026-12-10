@@ -697,7 +697,12 @@ describe("createChannel", () => {
     });
 
     await channel.ɵruntime.start();
-    fake.emitTurn({ userText: "create a thing", conversationKey: "c1" });
+    const user = { id: "U1", kind: "human" as const };
+    fake.emitTurn({
+      userText: "create a thing",
+      conversationKey: "c1",
+      actor: user,
+    });
     await tick();
 
     const button = findNode(fake.posted[0]!, "button")!;
@@ -706,7 +711,7 @@ describe("createChannel", () => {
     // Telegram can't carry the button value in callback_data, so the event has
     // no `value`. The waiter must still resolve with the button's value, which
     // the registry recovers from the rendered element.
-    fake.emitInteraction({ id, conversationKey: "c1" });
+    fake.emitInteraction({ id, conversationKey: "c1", actor: user });
     await tick();
 
     expect(chosen).toEqual({ confirmed: true });
@@ -847,7 +852,8 @@ describe("createChannel", () => {
     });
 
     await channel.ɵruntime.start();
-    fake.emitTurn({ userText: "decide", conversationKey: "c1" });
+    const user = { id: "U1", kind: "human" as const };
+    fake.emitTurn({ userText: "decide", conversationKey: "c1", actor: user });
     await tick();
 
     const button = findNode(fake.posted[0]!, "button")!;
@@ -856,6 +862,7 @@ describe("createChannel", () => {
     fake.emitInteraction({
       id,
       conversationKey: "c1",
+      actor: user,
       value: { confirmed: true },
     });
     await tick();
@@ -1806,6 +1813,45 @@ describe("createChannel lock and dedup edge cases", () => {
 
     // Handler must still run despite the dedup store error.
     expect(runs).toBe(1);
+  });
+
+  describe("a handler that throws gives its eventId back", () => {
+    const base = {
+      eventId: "E1",
+      conversationKey: "c1",
+      replyTarget: {},
+      platform: "fake",
+    };
+
+    it.each([
+      ["command", "onCommand", { ...base, command: "go", text: "" }],
+      ["interaction", "onInteraction", { ...base, id: "go" }],
+      ["welcome", "onWelcome", base],
+    ] as const)("retries a redelivered %s", async (_label, method, event) => {
+      const fake = new FakeAdapter();
+      const channel = createChannel({
+        identifyUser: "platform",
+        adapters: [fake],
+        store: { adapter: new MemoryStore() },
+      });
+      const handler = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("handler failed"))
+        .mockResolvedValue(undefined);
+      channel.onCommand("go", handler);
+      channel.onInteraction("go", handler);
+      channel.onWelcome(handler);
+      await channel.ɵruntime.start();
+      const sink = fake.getSink();
+      const deliver = () =>
+        (sink[method] as (evt: typeof event) => Promise<void>)(event);
+
+      await expect(deliver()).rejects.toThrow("handler failed");
+      await deliver();
+      await deliver();
+
+      expect(handler).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("a turn dropped on lock-conflict does not burn its eventId — a redelivery is processed", async () => {

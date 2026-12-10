@@ -39,7 +39,16 @@ describe("thread handlers", () => {
       mode: "intelligence",
       generateThreadNames: false,
       identifyUser: options?.identifyUser ?? createIdentifyUser(),
-      intelligence: options?.intelligence,
+      // Events and state reads first confirm the thread through the
+      // user-scoped `getThread`; by default the user can see the thread.
+      intelligence: options?.intelligence && {
+        getThread: vi
+          .fn()
+          .mockImplementation(({ threadId }: { threadId: string }) =>
+            Promise.resolve({ id: threadId, name: null }),
+          ),
+        ...options.intelligence,
+      },
     }) as unknown as CopilotRuntime;
 
   const createMutationRequest = (
@@ -54,7 +63,10 @@ describe("thread handlers", () => {
     });
 
   it("returns empty thread list when intelligence is not configured for listThreads", async () => {
-    const runtime = new CopilotRuntime({ agents: {} });
+    const runtime = new CopilotRuntime({
+      agents: {},
+      threads: { access: "open" },
+    });
 
     const response = await handleListThreads({
       runtime,
@@ -134,6 +146,7 @@ describe("thread handlers", () => {
     const runtime = new CopilotRuntime({
       agents: {},
       runner: new InMemoryAgentRunner(),
+      threads: { access: "open" },
     });
 
     const response = await handleListThreads({
@@ -188,12 +201,12 @@ describe("thread handlers", () => {
       expect(intelligence.ɵsubscribeToThreads).not.toHaveBeenCalled();
       // The handler must log the auth failure so an operator looking at
       // the runtime logs sees why the request 500ed. Asserting the
-      // operation name ("identifying intelligence user") catches a
+      // operation name ("identifying user") catches a
       // regression that swaps the diagnostic for a generic placeholder.
       // The throw originates inside `resolveIntelligenceUser`, which
       // logs and returns 500 before `subscribeToThreads` is reached.
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining("Error identifying intelligence user"),
+        expect.stringContaining("Error identifying user"),
         expect.any(Error),
       );
     } finally {
@@ -409,7 +422,10 @@ describe("thread handlers", () => {
   });
 
   it("returns 422 when intelligence is not configured for thread mutations", async () => {
-    const runtime = new CopilotRuntime({ agents: {} });
+    const runtime = new CopilotRuntime({
+      agents: {},
+      threads: { access: "open" },
+    });
     const buildRequest = (method: "PATCH" | "POST" | "DELETE") =>
       new Request("https://example.com/threads/thread-1", {
         method,
@@ -443,41 +459,34 @@ describe("thread handlers", () => {
   });
 
   describe("handleClearThreads", () => {
-    // handleClearThreads is intentionally synchronous — it has no I/O on
-    // either branch (in-memory map mutation or platform no-op), so it
-    // returns a plain Response rather than a Promise. The other handlers
-    // in this suite are awaited because they either parse JSON or hit
-    // CopilotKit Intelligence; this one does neither.
-    it("clears in-memory threads and returns 204 for InMemoryAgentRunner", () => {
+    it("clears the caller's in-memory threads and returns 204 for InMemoryAgentRunner", async () => {
       const runner = new InMemoryAgentRunner();
       const clearThreadsSpy = vi.spyOn(runner, "clearThreads");
-      const runtime = new CopilotRuntime({ agents: {}, runner });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
 
-      const response = handleClearThreads({
+      const response = await handleClearThreads({
         runtime,
         request: new Request("https://example.com/threads"),
       });
 
-      // Lock the synchronous contract: a regression that starts awaiting
-      // I/O inside this handler must update the call sites that rely on
-      // the synchronous return shape. Asserting `not.toBeInstanceOf(Promise)`
-      // catches that drift at runtime.
-      expect(response).not.toBeInstanceOf(Promise);
       expect(response.status).toBe(204);
       expect(clearThreadsSpy).toHaveBeenCalledTimes(1);
+      expect(clearThreadsSpy).toHaveBeenCalledWith({ ownerId: "" });
     });
 
-    it("returns 204 without touching state when intelligence runtime is configured", () => {
+    it("returns 204 without touching state when intelligence runtime is configured", async () => {
       const intelligence = { listThreads: vi.fn() };
       const runtime = createIntelligenceRuntime({ intelligence });
 
-      const response = handleClearThreads({
+      const response = await handleClearThreads({
         runtime,
         request: new Request("https://example.com/threads"),
       });
 
-      // Same synchronous-contract guard as the in-memory branch above.
-      expect(response).not.toBeInstanceOf(Promise);
       expect(response.status).toBe(204);
       expect(intelligence.listThreads).not.toHaveBeenCalled();
     });
@@ -490,7 +499,11 @@ describe("thread handlers", () => {
         { id: "m1", role: "user", content: "hello" } as never,
         { id: "m2", role: "assistant", content: "hi there" } as never,
       ]);
-      const runtime = new CopilotRuntime({ agents: {}, runner });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadMessages({
         runtime,
@@ -514,7 +527,10 @@ describe("thread handlers", () => {
     });
 
     it("returns empty messages for an unknown threadId", async () => {
-      const runtime = new CopilotRuntime({ agents: {} });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadMessages({
         runtime,
@@ -558,6 +574,346 @@ describe("thread handlers", () => {
       expect(identifyUser).toHaveBeenCalledWith(
         expect.objectContaining({ url: expect.stringContaining("thread-1") }),
       );
+    });
+
+    it("forwards a valid after query param to intelligence.getThreadMessages", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m-41",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        after: "m-41",
+      });
+    });
+
+    it.each([
+      ["empty", "?after="],
+      ["longer than 256 characters", `?after=${"x".repeat(257)}`],
+    ])(
+      "does not forward an after query param that is %s",
+      async (_label, query) => {
+        const intelligence = {
+          getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        };
+        const runtime = createIntelligenceRuntime({ intelligence });
+
+        await handleGetThreadMessages({
+          runtime,
+          request: new Request(
+            `https://example.com/threads/thread-1/messages${query}`,
+          ),
+          threadId: "thread-1",
+        });
+
+        const [params] = intelligence.getThreadMessages.mock.calls[0];
+        expect(params).toEqual({ threadId: "thread-1", userId: "user-1" });
+        expect(params).not.toHaveProperty("after");
+      },
+    );
+
+    it("forwards an after query param of exactly 256 characters", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+      const after = "x".repeat(256);
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          `https://example.com/threads/thread-1/messages?after=${after}`,
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        after,
+      });
+    });
+
+    it("does not pass after when the query param is absent", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request("https://example.com/threads/thread-1/messages"),
+        threadId: "thread-1",
+      });
+
+      const [params] = intelligence.getThreadMessages.mock.calls[0];
+      expect(params).not.toHaveProperty("after");
+    });
+
+    it("passes the platform's after field through to the response", async () => {
+      const payload = {
+        messages: [{ id: "m-42", role: "assistant", content: "Newer" }],
+        after: { messageId: "m-41", found: true },
+      };
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue(payload),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      const response = await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m-41",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual(payload);
+    });
+
+    it("ignores after on the in-memory runner and returns the full transcript", async () => {
+      const runner = new InMemoryAgentRunner();
+      vi.spyOn(runner, "getThreadMessages").mockReturnValue([
+        { id: "m1", role: "user", content: "hello" } as never,
+        { id: "m2", role: "assistant", content: "hi there" } as never,
+      ]);
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
+
+      const response = await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m1",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.messages.map((m: { id: string }) => m.id)).toEqual([
+        "m1",
+        "m2",
+      ]);
+      expect(body).not.toHaveProperty("after");
+    });
+
+    it.each([
+      ["1", 1],
+      ["50", 50],
+      ["1000", 1000],
+      ["5000", 5000],
+    ])(
+      "forwards a positive integer limit query param (%s)",
+      async (raw, limit) => {
+        const intelligence = {
+          getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        };
+        const runtime = createIntelligenceRuntime({ intelligence });
+
+        await handleGetThreadMessages({
+          runtime,
+          request: new Request(
+            `https://example.com/threads/thread-1/messages?limit=${raw}`,
+          ),
+          threadId: "thread-1",
+        });
+
+        expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+          threadId: "thread-1",
+          userId: "user-1",
+          limit,
+        });
+      },
+    );
+
+    it.each([
+      ["0", "?limit=0"],
+      ["-1", "?limit=-1"],
+      ["1.5", "?limit=1.5"],
+      ["abc", "?limit=abc"],
+      ["empty", "?limit="],
+      ["10abc", "?limit=10abc"],
+      ["1e3", "?limit=1e3"],
+      ["unsafe integer", `?limit=${"9".repeat(20)}`],
+    ])(
+      "does not forward a limit query param that is %s",
+      async (_label, query) => {
+        const intelligence = {
+          getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        };
+        const runtime = createIntelligenceRuntime({ intelligence });
+
+        await handleGetThreadMessages({
+          runtime,
+          request: new Request(
+            `https://example.com/threads/thread-1/messages${query}`,
+          ),
+          threadId: "thread-1",
+        });
+
+        const [params] = intelligence.getThreadMessages.mock.calls[0];
+        expect(params).toEqual({ threadId: "thread-1", userId: "user-1" });
+        expect(params).not.toHaveProperty("limit");
+      },
+    );
+
+    it("forwards a valid before query param", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?before=m-41",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        before: "m-41",
+      });
+    });
+
+    it.each([
+      ["empty", "?before="],
+      ["longer than 256 characters", `?before=${"x".repeat(257)}`],
+    ])(
+      "does not forward a before query param that is %s",
+      async (_label, query) => {
+        const intelligence = {
+          getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        };
+        const runtime = createIntelligenceRuntime({ intelligence });
+
+        await handleGetThreadMessages({
+          runtime,
+          request: new Request(
+            `https://example.com/threads/thread-1/messages${query}`,
+          ),
+          threadId: "thread-1",
+        });
+
+        const [params] = intelligence.getThreadMessages.mock.calls[0];
+        expect(params).toEqual({ threadId: "thread-1", userId: "user-1" });
+        expect(params).not.toHaveProperty("before");
+      },
+    );
+
+    it("forwards a before query param of exactly 256 characters", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+      const before = "x".repeat(256);
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          `https://example.com/threads/thread-1/messages?before=${before}`,
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        before,
+      });
+    });
+
+    it("forwards after, before and limit together", async () => {
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m-1&before=m-9&limit=20",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(intelligence.getThreadMessages).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        after: "m-1",
+        before: "m-9",
+        limit: 20,
+      });
+    });
+
+    it("passes the platform's before and page fields through to the response", async () => {
+      const payload = {
+        messages: [{ id: "m-39", role: "user", content: "Older" }],
+        before: { messageId: "m-40", found: true },
+        page: { hasOlder: true, olderThan: "m-39", truncated: true },
+      };
+      const intelligence = {
+        getThreadMessages: vi.fn().mockResolvedValue(payload),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+
+      const response = await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?before=m-40&limit=1",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual(payload);
+    });
+
+    it("ignores limit and before on the in-memory runner and returns the full transcript", async () => {
+      const runner = new InMemoryAgentRunner();
+      vi.spyOn(runner, "getThreadMessages").mockReturnValue([
+        { id: "m1", role: "user", content: "hello" } as never,
+        { id: "m2", role: "assistant", content: "hi there" } as never,
+      ]);
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
+
+      const response = await handleGetThreadMessages({
+        runtime,
+        request: new Request(
+          "https://example.com/threads/thread-1/messages?after=m1&before=m2&limit=1",
+        ),
+        threadId: "thread-1",
+      });
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.messages.map((m: { id: string }) => m.id)).toEqual([
+        "m1",
+        "m2",
+      ]);
+      expect(body).not.toHaveProperty("after");
+      expect(body).not.toHaveProperty("before");
+      expect(body).not.toHaveProperty("page");
     });
 
     it("returns 500 when identifyUser throws for getThreadMessages", async () => {
@@ -624,7 +980,11 @@ describe("thread handlers", () => {
         },
       ];
       vi.spyOn(runner, "getThreadMessages").mockReturnValue(messages);
-      const runtime = new CopilotRuntime({ agents: {}, runner });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadMessages({
         runtime,
@@ -653,7 +1013,10 @@ describe("thread handlers", () => {
   });
 
   it("returns 422 when intelligence is not configured for thread subscription", async () => {
-    const runtime = new CopilotRuntime({ agents: {} });
+    const runtime = new CopilotRuntime({
+      agents: {},
+      threads: { access: "open" },
+    });
 
     const response = await handleSubscribeToThreads({
       runtime,
@@ -724,7 +1087,11 @@ describe("thread handlers", () => {
         },
       ];
       vi.spyOn(runner, "getThreadEvents").mockReturnValue(fakeEvents as never);
-      const runtime = new CopilotRuntime({ agents: {}, runner });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadEvents({
         runtime,
@@ -739,7 +1106,10 @@ describe("thread handlers", () => {
     });
 
     it("returns empty events for an unknown threadId via the in-memory runner", async () => {
-      const runtime = new CopilotRuntime({ agents: {} });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadEvents({
         runtime,
@@ -780,6 +1150,7 @@ describe("thread handlers", () => {
       expect(response.status).toBe(200);
       expect(intelligence.getThreadEvents).toHaveBeenCalledWith({
         threadId: "thread-1",
+        userId: "user-1",
       });
       expect(identifyUser).toHaveBeenCalledTimes(1);
       const body = await response.json();
@@ -814,7 +1185,11 @@ describe("thread handlers", () => {
       vi.spyOn(runner, "getThreadEvents").mockImplementation(() => {
         throw new Error("boom");
       });
-      const runtime = new CopilotRuntime({ agents: {}, runner });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadEvents({
         runtime,
@@ -831,7 +1206,11 @@ describe("thread handlers", () => {
       const runner = new InMemoryAgentRunner();
       const snapshot = { counter: 3, label: "alpha" };
       vi.spyOn(runner, "getThreadState").mockReturnValue(snapshot as never);
-      const runtime = new CopilotRuntime({ agents: {}, runner });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadState({
         runtime,
@@ -845,7 +1224,10 @@ describe("thread handlers", () => {
     });
 
     it("returns state:null when the runner has no snapshot for the thread", async () => {
-      const runtime = new CopilotRuntime({ agents: {} });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadState({
         runtime,
@@ -883,6 +1265,7 @@ describe("thread handlers", () => {
       expect(response.status).toBe(200);
       expect(intelligence.getThreadState).toHaveBeenCalledWith({
         threadId: "thread-1",
+        userId: "user-1",
       });
       expect(identifyUser).toHaveBeenCalledTimes(1);
       const body = await response.json();
@@ -955,7 +1338,11 @@ describe("thread handlers", () => {
       vi.spyOn(runner, "getThreadState").mockImplementation(() => {
         throw new Error("boom");
       });
-      const runtime = new CopilotRuntime({ agents: {}, runner });
+      const runtime = new CopilotRuntime({
+        agents: {},
+        runner,
+        threads: { access: "open" },
+      });
 
       const response = await handleGetThreadState({
         runtime,

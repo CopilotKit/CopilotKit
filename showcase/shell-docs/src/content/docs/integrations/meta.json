@@ -3,6 +3,7 @@
   "pages": [
     "langgraph",
     "adk",
+    "google-adk-js",
     "microsoft-agent-framework",
     "aws-strands",
     "mastra",

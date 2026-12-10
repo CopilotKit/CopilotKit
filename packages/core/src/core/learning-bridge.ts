@@ -31,6 +31,11 @@ export type TrajectoryStartOptions = {
    * `getTrajectoryLearningContainerIds` on `CopilotKitIntelligence`.
    */
   learningContainerIds?: string[];
+  /**
+   * @internal The provider generated `trajectoryId`, so capture may replace it
+   * with a new ID when Intelligence reports it sealed.
+   */
+  ɵreplaceWhenClosed?: boolean;
 };
 
 /** Returned by {@link CopilotKitCore.registerOpenThread}. */
@@ -105,6 +110,23 @@ export class LearningBridge {
     return this.config !== undefined;
   }
 
+  /**
+   * Whether events may carry agent message text: not when the capture's config
+   * sets `capture.agentText` to false. A running custom-sink capture keeps the
+   * choice it started with; otherwise the current config decides.
+   */
+  get capturesAgentText() {
+    const config = this.activeConfig ?? this.config;
+    if (config === undefined) return false;
+    // Typed for custom sinks only, but honored for authenticated capture too.
+    const capture: unknown = config.capture;
+    return !(
+      typeof capture === "object" &&
+      capture !== null &&
+      (capture as { agentText?: unknown }).agentText === false
+    );
+  }
+
   private get isLegacyCaptureActive() {
     return this.collector !== null && this.collector.trajectoryId !== null;
   }
@@ -156,7 +178,11 @@ export class LearningBridge {
         );
       }
       this.stopLegacy();
-      return this.connection.start(options.trajectoryId, config);
+      return this.connection.start(
+        options.trajectoryId,
+        config,
+        options.ɵreplaceWhenClosed === true,
+      );
     }
     this.connection.stop();
     const trajectoryId =
@@ -217,11 +243,16 @@ export class LearningBridge {
     this.executingTools.clear();
   }
 
-  /** A developer event. Only an explicit legacy sink adds open-Thread context. */
+  /**
+   * A developer event. Only an explicit legacy sink adds open-Thread context;
+   * an event that names its own Thread gets no ambiguity next to it.
+   */
   emit(name: string, value: JsonValue) {
     this.connection.emit(name, value);
     if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      this.collector?.emit(name, { ...this.openThreadContext(), ...value });
+      const context =
+        typeof value["threadId"] === "string" ? {} : this.openThreadContext();
+      this.collector?.emit(name, { ...context, ...value });
     }
   }
 
@@ -349,8 +380,7 @@ export class LearningBridge {
     // `tool.call` events carry the tool name and this `messageId`.
     const content = typeof message.content === "string" ? message.content : "";
     const includeText =
-      this.activeConfig?.capture?.agentText !== false &&
-      typeof message.content === "string";
+      this.capturesAgentText && typeof message.content === "string";
     this.collector?.ɵemit("agent.message", {
       messageId: message.id,
       runId: this.runIdForMessage(agent, message.id),

@@ -11,15 +11,17 @@ import type { FrameworkOverviewData } from "./types";
 
 const data: FrameworkOverviewData = {
   slug: "langgraph-python",
-  // Was "LangChain", which nothing else in the repository agrees with: the
-  // registry names these integrations "LangGraph Python" and "LangGraph
-  // (TypeScript)", the icon key is `langgraph`, the docs folder is
-  // `integrations/langgraph/`, and every page inside it says LangGraph.
-  frameworkName: "LangGraph",
+  // "LangChain", not "LangGraph": every starter builds its agent with
+  // LangChain's `create_agent` / `createAgent`, so LangChain is the framework
+  // the reader writes code in, and LangGraph is the runtime under it. Copy that
+  // is about the runtime (graphs, nodes, state, interrupts) still says
+  // LangGraph. The docs folder (`integrations/langgraph/`), the slugs and the
+  // icon key stay `langgraph`; only the user-facing label changed.
+  frameworkName: "LangChain",
   iconKey: "langgraph",
-  header: "Bring your LangGraph agents to your users",
+  header: "Bring your LangChain agents to your users",
   subheader:
-    "LangGraph runs your graph. CopilotKit gives it a surface your users can see, interrupt and steer.",
+    "LangGraph runs your LangChain agent. CopilotKit gives it a surface your users can see, interrupt and steer.",
   bannerVideo:
     "https://cdn.copilotkit.ai/docs/copilotkit/videos/coagents/overview.mp4",
   guideLink: "/langgraph/quickstart",
@@ -41,7 +43,7 @@ const data: FrameworkOverviewData = {
       iconKey: "user",
       description:
         "A node calls interrupt() and stops mid-execution. CopilotKit catches that event, renders your own UI for the decision, and resumes the graph with the answer.",
-      documentationLink: "/langgraph/human-in-the-loop/interrupt-flow",
+      documentationLink: "/langgraph-python/human-in-the-loop/useInterrupt",
     },
     {
       title: "Shared state",
@@ -52,14 +54,14 @@ const data: FrameworkOverviewData = {
     },
   ],
   capabilitiesFootnote: {
-    text: "Chat surfaces, headless UI, frontend tools and subagent flows work with LangGraph too.",
+    text: "Chat surfaces, headless UI, frontend tools and subagent flows work with LangChain too.",
     linkLabel: "And more",
     href: "/langgraph/build-with-agents",
   },
 
   connect: {
     intro:
-      "Your graph stays where it runs today: LangGraph Platform, LangSmith, or your own FastAPI service. CopilotKit reaches it over AG-UI, so nothing inside the graph changes.",
+      "Your graph stays where it runs today: LangSmith Deployment (formerly LangGraph Platform) or your own FastAPI service. CopilotKit reaches it over AG-UI, so nothing inside the graph changes.",
     filename: "app/api/copilotkit/[[...slug]]/route.ts",
     language: "ts",
     code: `import { CopilotRuntime, createCopilotRuntimeHandler } from "@copilotkit/runtime/v2";
@@ -98,7 +100,7 @@ export const DELETE = handler;
       "langgraph-fastapi": "langgraph-fastapi",
     },
     intro:
-      "LangGraph and CopilotKit running together, in the React frontend. Every demo below is the same integration with one capability turned on.",
+      "LangChain and CopilotKit running together, in the React frontend. Every demo below is the same integration with one capability turned on.",
     // Titles are the showcase's own labels for these cells, so a reader who
     // clicks through finds the same name on the page they land on.
     demos: [
@@ -116,10 +118,10 @@ export const DELETE = handler;
   architectureImage:
     "https://cdn.copilotkit.ai/docs/copilotkit/images/coagents/coagents-highlevel-overview.png",
   liveDemos: [],
-  tutorialLink: "/langgraph/tutorials/ai-travel-app",
+  tutorialLink: "/langgraph-python/quickstart",
   cta: {
     variant: "card",
-    title: "Bring your LangGraph agents to production",
+    title: "Bring your LangChain agents to production",
     body: "Add persistent threads, observability, and the inspector with CopilotKit Intelligence.",
     ctaLabel: "Create a free account",
     surface: "docs_langgraph_overview",

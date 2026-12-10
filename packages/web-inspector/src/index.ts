@@ -60,6 +60,16 @@ import type { AbstractAgent, AgentSubscriber, Message } from "@ag-ui/client";
 import type { InspectorLearningSnapshotV1 } from "@copilotkit/shared";
 import { deriveLearningViewState } from "./components/learning-view.js";
 import type { LearningViewState } from "./components/learning-view.js";
+import "./components/generative-ui-view.js";
+import {
+  CpkJsonBlock,
+  JSON_BLOCK_TAG,
+  coerceJsonValue,
+  escapeHtml,
+  renderHighlightedJsonBlock,
+} from "./lib/json-block.js";
+export { setInspectorJsonRenderer } from "./lib/json-block.js";
+export type { InspectorJsonRenderer } from "./lib/json-block.js";
 import type {
   Anchor,
   ContextKey,
@@ -104,6 +114,9 @@ import type { LearningSetupMarker } from "./lib/learning-setup.js";
 import {
   fetchInspectorLearning,
   InspectorLearningUnsupportedError,
+  LEARNING_NOT_OFFERED_STATUS,
+  LEARNING_PUBLISHED_SKILLS_NOTE,
+  LEARNING_SETUP_PROMPT_RESULT,
 } from "./lib/inspector-learning.js";
 import {
   buildPopOutFeatures,
@@ -418,8 +431,11 @@ const EVENT_ERROR_GUIDANCE: Readonly<
     advice:
       "Confirm CopilotKit Intelligence is connected, then retry Learning.",
   },
+  headers: {
+    title: "Header resolution failed",
+    advice: "Check the configured request headers, then retry the connection.",
+  },
 };
-
 /**
  * The pill's second line, shared by every subject that carries a pill.
  *
@@ -522,6 +538,15 @@ const LAUNCHER_SIGNALS: Readonly<
     accessibleLabel: "learning error",
     pillLabel: MEMORY_LOAD_ERROR_LABEL,
   },
+  headers: {
+    tone: "error",
+    markerTarget: "ag-ui-events",
+    landingTarget: "ag-ui-events",
+    cadence: ERROR_GESTURE_MS.beat,
+    priority: 3,
+    accessibleLabel: "header resolution failed",
+    pillLabel: "Header resolution failed",
+  },
 };
 
 /** Highest priority first, so the winner of the single dot is the head. */
@@ -540,6 +565,7 @@ const EVENT_ERROR_KEYS = [
   "run",
   "tool",
   "memory",
+  "headers",
 ] as const satisfies ReadonlyArray<InspectorEventErrorSource>;
 
 type InspectorEventErrorDetails = Readonly<{
@@ -606,6 +632,8 @@ function eventErrorKeyForCode(
     case CopilotKitCoreErrorCode.AGENT_RUN_FAILED_EVENT:
     case CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT:
       return "run";
+    case CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED:
+      return "headers";
     default:
       return null;
   }
@@ -787,8 +815,7 @@ const INTELLIGENCE_STORY_BEATS = [
     // is the credibility hook for a sceptical developer: a claim you can open,
     // not a model's opinion. Learning's own onboarding leads with "46 evidence
     // refs" across "12 Threads" for exactly this reason.
-    support:
-      "Automatic Learning reads the runs behind those threads and finds the patterns — every Insight linked to the messages that back it.",
+    support: `Automatic Learning finds these patterns in your threads, each linked to the messages that back it. ${LEARNING_NOT_OFFERED_STATUS}`,
   },
   {
     id: "skill",
@@ -812,14 +839,14 @@ const INTELLIGENCE_STORY_BEATS = [
     // unites them. "Reuse" named neither a surface nor an outcome.
     label: "Intelligence",
     duration: 6_000,
-    lead: "Every round of real use leaves your agent better.",
+    lead: "Skills carry what worked into the next run.",
     // Deliberately NOT "Skills apply it for you". The platform does not apply
     // skills at run time — there is no run-time read of published skills, only
     // a bundle the developer pulls down with `copilotkit skills download`.
     // Claiming automatic application would be a promise the product does not
     // keep, and the first developer to check would stop believing the rest.
     support:
-      "Approve a skill, pull it into your project, and the next run starts from what already worked.",
+      "Pull a published skill into your project, and the next run starts from what already worked.",
   },
 ] as const;
 
@@ -925,30 +952,32 @@ const THREADS_LOCKED_FEATURE_OUTLINE = [
       "CopilotKit handles durable event storage, replay, synchronization, lifecycle APIs, and thread locks on one portable AG-UI history model. Use CopilotKit Cloud or deploy Intelligence in your own Kubernetes environment.",
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;
+// Describes Automatic Learning itself. User Memory (facts, recall by meaning)
+// is a separate feature and does not belong on this screen.
 const LEARNING_LOCKED_FEATURE_OUTLINE = [
   {
-    icon: "History",
-    title: "Memory across sessions",
+    icon: "Lightbulb",
+    title: "Insights backed by evidence",
     description:
-      "Keep useful facts, preferences, and decisions after the thread closes. Learning gives future conversations the context they need without asking users to repeat themselves.",
+      "Automatic Learning reads Rich Threads and finds patterns. Each Insight links to the messages that back it.",
   },
   {
-    icon: "Search",
-    title: "Recall by meaning",
+    icon: "FileText",
+    title: "Skills you review",
     description:
-      "Surface relevant memories by what they mean, not by an exact phrase. Your agent can bring the right context into a new interaction even when the user asks in a completely different way.",
+      "Automatic Learning turns an Insight into a Skill candidate. A person reviews each candidate before it is published.",
   },
   {
-    icon: "Layers",
-    title: "Built-in structure",
+    icon: "Wand2",
+    title: "Published Skills keep working",
     description:
-      "Turn raw interactions into organized topical, episodic, and operational knowledge. Learning separates enduring facts from individual experiences and useful instructions automatically.",
+      "Skills you already published keep reaching your agent, also when Automatic Learning is not offered.",
   },
   {
     icon: "Eye",
     title: "Full visibility",
     description:
-      "Inspect exactly what your agent learned and trace each memory back to the threads that shaped it. Review the stored context instead of treating memory like a black box.",
+      "Inspect each Insight and Skill, and trace it back to the Threads that shaped it.",
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;
 const THREADS_EXAMPLE_TOUR_STORAGE_KEY =
@@ -1641,208 +1670,6 @@ function getMetadataActionPlacement(
   placement: "threads-footer" | "locked",
 ): MetadataActionPlacement {
   return placement === "threads-footer" ? "threads_footer" : "threads_locked";
-}
-
-// ─── JSON syntax highlighter ─────────────────────────────────────────────────
-// Inline-styled so shadow DOM encapsulation preserves colors when the output
-// is injected via unsafeHTML. Only for structured data — never raw user HTML.
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-// Memoize highlight output by payload reference. Tab switches cause Lit to
-// re-render the active panel from scratch, and the JSON.stringify + regex
-// pass below is by far the most expensive thing in the events / state
-// panels (potentially MB of agent state). Caching by object reference
-// turns subsequent renders of an unchanged event list into near-zero JS work.
-const highlightedJsonCache = new WeakMap<object, string>();
-
-function highlightedJson(obj: unknown): string {
-  if (typeof obj === "object" && obj !== null) {
-    const cached = highlightedJsonCache.get(obj);
-    if (cached !== undefined) return cached;
-  }
-  const json = JSON.stringify(obj, null, 2);
-  if (!json) return "";
-  const parts: string[] = [];
-  let lastIndex = 0;
-  const re =
-    /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(json)) !== null) {
-    parts.push(escapeHtml(json.slice(lastIndex, match.index)));
-    const m = match[0];
-    let token = "num";
-    if (m.startsWith('"')) {
-      token = m.trimEnd().endsWith(":") ? "key" : "str";
-    } else if (m === "true" || m === "false") {
-      token = "bool";
-    } else if (m === "null") {
-      token = "nil";
-    }
-    parts.push(
-      `<span class="cpk-json-token cpk-json-token--${token}">${escapeHtml(m)}</span>`,
-    );
-    lastIndex = match.index + m.length;
-  }
-  parts.push(escapeHtml(json.slice(lastIndex)));
-  const result = parts.join("");
-  if (typeof obj === "object" && obj !== null) {
-    highlightedJsonCache.set(obj, result);
-  }
-  return result;
-}
-
-function coerceJsonValue(value: unknown): unknown {
-  if (typeof value !== "string") {
-    return value;
-  }
-
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    return value;
-  }
-
-  const looksJson =
-    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-    (trimmed.startsWith("[") && trimmed.endsWith("]"));
-  if (!looksJson) {
-    return value;
-  }
-
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return value;
-  }
-}
-
-/**
- * Draws one JSON value of the inspector into a container that the host page
- * owns. `value` is the raw value: a JSON string or an already-parsed value.
- * Return a function to run when the inspector removes or replaces the value.
- */
-export type InspectorJsonRenderer = (
-  container: HTMLElement,
-  value: unknown,
-) => (() => void) | void;
-
-let inspectorJsonRenderer: InspectorJsonRenderer | null = null;
-let inspectorJsonSlotCount = 0;
-
-const JSON_BLOCK_TAG = "cpk-json-block";
-
-/**
- * Replaces the inspector's built-in JSON blocks (tool arguments and results,
- * state, events, and context) with a host renderer. Pass `null` to restore the
- * built-in blocks. Set it before the inspector renders: a block that is
- * already on screen changes at the inspector's next render.
- *
- * @example
- * ```ts
- * setInspectorJsonRenderer((container, value) => {
- *   const root = createRoot(container);
- *   root.render(<JsonView value={value} />);
- *   return () => root.unmount();
- * });
- * ```
- */
-export function setInspectorJsonRenderer(
-  renderer: InspectorJsonRenderer | null,
-): void {
-  inspectorJsonRenderer = renderer;
-}
-
-/**
- * Hosts one value drawn by the host renderer. Inside a shadow root, the
- * container lives in the shadow host's light DOM and shows here through a
- * named slot, so the host page's own styles apply to what the renderer draws.
- */
-// The fallback keeps module import safe where no DOM exists (server render).
-class CpkJsonBlock extends ((globalThis.HTMLElement ??
-  class {}) as typeof HTMLElement) {
-  #value: unknown = undefined;
-  #hasValue = false;
-  #cleanup: (() => void) | undefined;
-  #container: HTMLElement | undefined;
-
-  get value(): unknown {
-    return this.#value;
-  }
-
-  set value(next: unknown) {
-    if (this.#hasValue && Object.is(next, this.#value)) return;
-    this.#value = next;
-    this.#hasValue = true;
-    if (this.isConnected) this.#render();
-  }
-
-  connectedCallback(): void {
-    this.style.display = "block";
-    this.#render();
-  }
-
-  disconnectedCallback(): void {
-    this.#teardown();
-  }
-
-  #render(): void {
-    this.#teardown();
-    const renderer = inspectorJsonRenderer;
-    if (!renderer) return;
-    const root = this.getRootNode();
-    const container = this.ownerDocument.createElement("div");
-    // `instanceof ShadowRoot` fails across realms (the pop-out window).
-    if (root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "host" in root) {
-      inspectorJsonSlotCount += 1;
-      const name = `cpk-json-${inspectorJsonSlotCount}`;
-      const slot = this.ownerDocument.createElement("slot");
-      slot.name = name;
-      this.replaceChildren(slot);
-      container.slot = name;
-      (root as ShadowRoot).host.append(container);
-    } else {
-      this.replaceChildren(container);
-    }
-    this.#container = container;
-    const cleanup = renderer(container, this.#value);
-    this.#cleanup = typeof cleanup === "function" ? cleanup : undefined;
-  }
-
-  #teardown(): void {
-    const cleanup = this.#cleanup;
-    this.#cleanup = undefined;
-    cleanup?.();
-    this.#container?.remove();
-    this.#container = undefined;
-    this.replaceChildren();
-  }
-}
-
-function renderHighlightedJsonBlock(
-  value: unknown,
-  options: { maxHeight?: string } = {},
-) {
-  if (inspectorJsonRenderer) {
-    // The raw value keeps its identity across renders, so an unchanged
-    // value does not draw again.
-    return html`<cpk-json-block
-      .value=${value}
-      style=${
-        options.maxHeight
-          ? `overflow:auto;max-height:${options.maxHeight}`
-          : nothing
-      }
-    ></cpk-json-block>`;
-  }
-  const parsed = coerceJsonValue(value);
-  const style = options.maxHeight
-    ? `max-height:${options.maxHeight}`
-    : undefined;
-  return html`<pre class="cpk-json-block" style=${style || nothing}>
-${unsafeHTML(highlightedJson(parsed))}</pre
-  >`;
 }
 
 function humanizeEventType(type: string): string {
@@ -6910,6 +6737,7 @@ export class WebInspectorElement extends LitElement {
   // list route). Drives the "live" indicator: only "connected" shows "live".
   private _memoriesRealtimeStatus: MemoryRealtimeStatus = "connecting";
   private _memoryUnsub: (() => void) | null = null;
+  private _generativeUIUnsub: (() => void) | null = null;
   // Lazy-subscription guard. The memory store is created + started + opens
   // realtime the first time `core.getMemoryStore()` is called, so we defer
   // that call until the user actually activates the Memories tab (see
@@ -6927,6 +6755,12 @@ export class WebInspectorElement extends LitElement {
   private learningLoading = false;
   private learningRefreshing = false;
   private learningError: string | null = null;
+  /**
+   * True after the Runtime answered 404 for the Learning snapshot. That is
+   * permanent for this Runtime (no current plan includes Learning), so the
+   * Inspector shows the plan status instead of a Retry.
+   */
+  private learningNotOffered = false;
   private learningSupported = false;
   private learningRequestGeneration = 0;
   private learningAbortController: AbortController | null = null;
@@ -7160,12 +6994,12 @@ export class WebInspectorElement extends LitElement {
   > = { connection: false, threads: false };
   /** Unread app errors. Cleared when the landing view is read. */
   private readonly eventErrorArmed: Record<InspectorEventErrorSource, boolean> =
-    { run: false, tool: false, memory: false };
+    { run: false, tool: false, memory: false, headers: false };
   /** Latest detail for each event source, retained after that source is read. */
   private readonly eventErrorDetails: Record<
     InspectorEventErrorSource,
     InspectorEventErrorDetails | null
-  > = { run: null, tool: null, memory: null };
+  > = { run: null, tool: null, memory: null, headers: null };
   private pendingScrollToEventId: string | null = null;
   private pendingScrollToToolCallId: string | null = null;
   /** Last time an inspector-owned /threads refresh left this host, per agent. */
@@ -7410,6 +7244,15 @@ export class WebInspectorElement extends LitElement {
         label: "Context",
         icon: "FileText" as LucideIconName,
       },
+      ...(this._core?.ɵgenerativeUIDebugSource
+        ? [
+            {
+              key: "generative-ui" as const,
+              label: "Generative UI",
+              icon: "LayoutTemplate" as LucideIconName,
+            },
+          ]
+        : []),
       {
         key: "threads",
         label: "Rich Threads",
@@ -8151,6 +7994,12 @@ export class WebInspectorElement extends LitElement {
     } satisfies CopilotKitCoreSubscriber;
 
     this.coreUnsubscribe = core.subscribe(this.coreSubscriber).unsubscribe;
+    // The Generative UI leaf shows only while a provider sets a debug source.
+    this._generativeUIUnsub =
+      core.ɵsubscribeToGenerativeUIDebugSource?.(() => {
+        this.reconcileSelectedMenuVisibility();
+        this.requestUpdate();
+      }) ?? null;
     this.processAgentsChanged(core.agents);
 
     if (core.runtimeConnectionStatus === "connected") {
@@ -8383,7 +8232,8 @@ export class WebInspectorElement extends LitElement {
       !this.isOpen ||
       this.selectedMenu !== "memories" ||
       document.visibilityState !== "visible" ||
-      !this.learningSupported
+      !this.learningSupported ||
+      this.learningNotOffered
     ) {
       return false;
     }
@@ -8422,6 +8272,7 @@ export class WebInspectorElement extends LitElement {
     this.learningSnapshot = null;
     this.learningSnapshotScope = null;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.learningLoading = false;
     this.learningRefreshing = false;
     this.cancelLearningPoll();
@@ -8475,6 +8326,7 @@ export class WebInspectorElement extends LitElement {
     this.learningLoading = !preserve;
     this.learningRefreshing = preserve;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.requestUpdate();
     try {
       const snapshot = await fetchInspectorLearning({
@@ -8574,15 +8426,12 @@ export class WebInspectorElement extends LitElement {
         return;
       if (error instanceof InspectorLearningUnsupportedError) {
         loadOutcome = "unsupported";
-        this.learningSupported = false;
-        this.learningSnapshot = null;
+        this.learningNotOffered = true;
+        this.learningError = LEARNING_NOT_OFFERED_STATUS;
       } else {
-        this.learningError =
-          error instanceof Error
-            ? error.message
-            : "Learning data is unavailable.";
-        this.learningPollFailureCount += 1;
+        this.learningError = "Learning status unavailable";
       }
+      this.learningPollFailureCount += 1;
     } finally {
       if (generation === this.learningRequestGeneration) {
         this.learningLoading = false;
@@ -8760,6 +8609,8 @@ export class WebInspectorElement extends LitElement {
     }
     this._memoryUnsub?.();
     this._memoryUnsub = null;
+    this._generativeUIUnsub?.();
+    this._generativeUIUnsub = null;
     this._memories = [];
     this._memoriesLoading = false;
     this._memoriesError = null;
@@ -12611,6 +12462,30 @@ export class WebInspectorElement extends LitElement {
       : title;
   }
 
+  /** A failed or pending read must never imply that Learning is disabled. */
+  private getLearningStatus():
+    | "configured"
+    | "not_configured"
+    | "not_offered"
+    | "unavailable"
+    | "checking" {
+    if (this.learningNotOffered) return "not_offered";
+    if (this.learningError) return "unavailable";
+    if (this.learningSupported && !this.learningSnapshot) return "checking";
+    return this.learningSnapshot?.configuration.state === "configured"
+      ? "configured"
+      : "not_configured";
+  }
+
+  private retryLearningStatus = (event: Event): void => {
+    event.stopPropagation();
+    // refreshLearningSnapshot owns errors and cancellation for this request.
+    this.refreshLearningSnapshot().catch(() => {
+      this.learningError = "Learning status unavailable";
+      this.requestUpdate();
+    });
+  };
+
   private renderHudRow(args: {
     id: LauncherHudRowId;
     icon: LucideIconName;
@@ -12618,6 +12493,23 @@ export class WebInspectorElement extends LitElement {
     introIndex: number;
   }): TemplateResult | typeof nothing {
     if (args.connected) return nothing;
+    const learningStatus =
+      args.id === "learning" ? this.getLearningStatus() : null;
+    if (learningStatus === "not_offered") {
+      return html`
+        <li class="cpk-launcher-hud__row" data-cpk-hud-row="learning">
+          <span class="cpk-launcher-hud__label" role="status" title=${LEARNING_NOT_OFFERED_STATUS}>Learning not offered on current plans</span>
+        </li>`;
+    }
+    if (learningStatus === "unavailable" || learningStatus === "checking") {
+      return html`
+        <li class="cpk-launcher-hud__row" data-cpk-hud-row="learning">
+          <span class="cpk-launcher-hud__label" role="status">${learningStatus === "unavailable" ? "Learning status unavailable" : "Checking Learning status"}</span>
+          <button type="button" class="cpk-launcher-hud__action" aria-label="Retry Learning status"
+            ?disabled=${this.learningLoading || this.learningRefreshing}
+            @click=${this.retryLearningStatus}>Retry</button>
+        </li>`;
+    }
     const detailId = `cpk-hud-detail-${args.id}`;
     // Feed text is bound as text, never as markup.
     const { label, description } = this.hudContent[args.id];
@@ -12748,7 +12640,7 @@ export class WebInspectorElement extends LitElement {
                         type="button"
                         class="cpk-launcher-hud__news"
                         data-cpk-hud-news
-                        aria-label=${`Open new notification: ${announcementTitle}`}
+                        aria-label=${`New ${announcementTitle}`}
                         @click=${this.handleHudNewsClick}
                         @pointerdown=${(event: Event) => event.stopPropagation()}
                       >
@@ -13052,7 +12944,7 @@ export class WebInspectorElement extends LitElement {
           href=${action.url}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="${action.label} to enable Rich Threads and Automatic Learning (opens in a new tab)"
+          aria-label="${action.label} to enable Rich Threads (opens in a new tab)"
           title=${action.label}
           style=${INTERACTIVE_FOCUS_BASE_STYLE}
           @click=${() => this.handleHomeHeroCta(action)}
@@ -13075,7 +12967,7 @@ export class WebInspectorElement extends LitElement {
       ? planLabel
         ? `${planLabel} plan`
         : "Connected"
-      : "Rich Threads and Automatic Learning are off";
+      : "Rich Threads are off";
     const label = connected
       ? `${primaryLabel}, ${secondaryLabel}, Intelligence connected`
       : "Connect Intelligence";
@@ -13819,19 +13711,38 @@ export class WebInspectorElement extends LitElement {
 
   private renderHomeFeatures(model: HomeModel) {
     const enabledServices = model.services.filter((service) => service.enabled);
+    const learningStatus = this.getLearningStatus();
+    const unavailableServices = model.services.filter(
+      (service) =>
+        service.id === "memory" &&
+        (learningStatus === "unavailable" || learningStatus === "checking"),
+    );
     const disabledServices = model.services.filter(
-      (service) => !service.enabled,
+      (service) => !service.enabled && !unavailableServices.includes(service),
     );
     const renderService = (service: HomeModel["services"][number]) => {
       const copyState =
         this.homeFeaturePromptCopyState?.serviceId === service.id
           ? this.homeFeaturePromptCopyState.state
           : "idle";
-      const stateDescription = `${service.label} is ${
-        service.enabled
-          ? "enabled in your runtime"
-          : "not enabled in your runtime"
-      }`;
+      const learningStatus =
+        service.id === "memory" ? this.getLearningStatus() : null;
+      const learningUnavailable =
+        learningStatus === "unavailable" || learningStatus === "checking";
+      const stateDescription = learningStatus
+        ? {
+            configured: "Learning configured",
+            not_configured: "Learning not configured",
+            // Short like its siblings; the tile truncates long labels.
+            not_offered: "Learning not offered",
+            unavailable: "Learning status unavailable",
+            checking: "Checking Learning status",
+          }[learningStatus]
+        : `${service.label} is ${
+            service.enabled
+              ? "enabled in your runtime"
+              : "not enabled in your runtime"
+          }`;
       const copyLabel =
         copyState === "copied"
           ? "Copied"
@@ -13843,7 +13754,7 @@ export class WebInspectorElement extends LitElement {
       <div
         class="inspector-home-feature"
         data-inspector-service=${service.id}
-        data-state=${service.enabled ? "on" : "off"}
+        data-state=${learningUnavailable ? "unavailable" : service.enabled ? "on" : "off"}
         role="listitem"
       >
         <span
@@ -13862,14 +13773,21 @@ export class WebInspectorElement extends LitElement {
           rel="noopener noreferrer"
           aria-label="Open ${service.label} documentation in a new tab"
         >
-          <span>${service.label}</span>
+          <span>${learningStatus ? stateDescription : service.label}</span>
           <span class="inspector-home-feature-label-icon" aria-hidden="true"
             >${this.renderIcon("ArrowUpRight")}</span
           >
         </a>
         <span class="inspector-home-feature-actions">
           ${
-            service.enabled
+            learningUnavailable
+              ? html`<button type="button" class="inspector-home-feature-action" aria-label="Retry Learning status"
+            ?disabled=${this.learningLoading || this.learningRefreshing}
+            @click=${this.retryLearningStatus}>Retry</button>`
+              : nothing
+          }
+          ${
+            service.enabled || learningUnavailable
               ? nothing
               : html`
                   <button
@@ -13930,6 +13848,14 @@ export class WebInspectorElement extends LitElement {
               `
             : html`
               <div class="inspector-home-feature-groups">
+                ${
+                  unavailableServices.length
+                    ? html`
+                  <section class="inspector-home-feature-group" data-feature-state-group="unavailable" aria-label="Feature status unavailable">
+                    <div class="inspector-home-feature-list" role="list">${unavailableServices.map(renderService)}</div>
+                  </section>`
+                    : nothing
+                }
                 <section
                   class="inspector-home-feature-group"
                   data-feature-state-group="active"
@@ -17024,6 +16950,7 @@ export class WebInspectorElement extends LitElement {
       return html`
         <div class="flex h-full min-h-0 flex-col">
           ${this.renderEventErrorBanner("run")}
+          ${this.renderEventErrorBanner("headers")}
           <div class="min-h-0 flex-1 overflow-hidden">
             ${this.renderEventsTable()}
           </div>
@@ -17049,6 +16976,13 @@ export class WebInspectorElement extends LitElement {
 
     if (this.selectedMenu === "agent-context") {
       return this.renderContextView();
+    }
+
+    if (this.selectedMenu === "generative-ui") {
+      return html`<cpk-generative-ui-view
+        data-color-scheme=${this.colorScheme}
+        .source=${this._core?.ɵgenerativeUIDebugSource}
+      ></cpk-generative-ui-view>`;
     }
 
     if (this.selectedMenu === "threads") {
@@ -18986,9 +18920,8 @@ export class WebInspectorElement extends LitElement {
       return this.renderLockedFeatureOverview({
         serviceId: "memory",
         featureName: "Automatic Learning",
-        heading: "Turn every interaction into reusable context.",
-        description:
-          "Learning captures durable information from agent interactions and brings it back when it matters, so your product gets more useful over time.",
+        heading: LEARNING_NOT_OFFERED_STATUS,
+        description: `When it runs, Automatic Learning finds patterns in Rich Threads and proposes Skills you review. ${LEARNING_PUBLISHED_SKILLS_NOTE} ${LEARNING_SETUP_PROMPT_RESULT}`,
         videoUrl: LEARNING_LOCKED_VIDEO_URL,
         videoTitle: "CopilotKit Learning overview",
         outlineItems: LEARNING_LOCKED_FEATURE_OUTLINE,
@@ -19006,6 +18939,7 @@ export class WebInspectorElement extends LitElement {
         .loading=${this.learningLoading}
         .refreshing=${this.learningRefreshing}
         .error=${this.learningError}
+        .notOffered=${this.learningNotOffered}
         .snapshot=${this.learningSnapshot}
         .setupActive=${this.isLearningSetupActive()}
         .copyState=${this.learningPromptCopyState}

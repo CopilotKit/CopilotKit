@@ -7,8 +7,7 @@ name: "Showcase: lint-prod (digest pinning)"
 # still print to the step log so we can monitor drift. Once we have confidence
 # the findings are clean, remove `--exit-zero` to flip this to enforcing.
 #
-# Long-term contract: production must always be reproducible from a snapshot
-# (every service pinned to `ghcr.io/...@sha256:...`).
+# Audit production image pins and the serving Git commit for branch-backed docs-v2.
 #
 # Visibility surfaces:
 #   - $GITHUB_STEP_SUMMARY: structured markdown table rendered at the top of
@@ -44,7 +43,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@651ff0d62c5c79bed6d53ec518387aae20e72c1a # v1.329.0
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.2"
 
@@ -108,6 +107,7 @@ jobs:
           data = JSON.parse(File.read("lint-prod.json"))
           services = data["services"] || []
           findings = (data["findings"] || 0).to_i
+          git_services = services.select { |s| s["status"] == "git-revision" }
           ts_utc = Time.parse(data["timestamp"] || Time.now.utc.iso8601)
           ts_pt = ts_utc.getlocal
           total = services.size
@@ -120,18 +120,22 @@ jobs:
               out << "Audit could not run this round.\n\n"
               out << "<details><summary>Error</summary>\n\n```\n#{err}\n```\n\n</details>\n\n"
           elsif findings.zero?
-              out << "All #{total} services digest-pinned.\n\n"
+              out << "#{total - git_services.size} production services digest-pinned.\n\n"
           else
-              out << "#{findings} of #{total} service(s) not digest-pinned.\n\n"
+              out << "#{findings} of #{total} service(s) failed deployment source verification.\n\n"
               out << "| Service | Source.image | Status |\n"
               out << "|---|---|---|\n"
               services.each do |s|
-                  next if s["status"] == "pinned"
+                  next if %w[pinned git-revision].include?(s["status"])
                   src = s["source"].to_s.empty? ? "_(unset)_" : "`#{s['source']}`"
-                  out << "| #{s['name']} | #{src} | mutable-tag |\n"
+                  out << "| #{s['name']} | #{src} | #{s['status']} |\n"
               end
               out << "\n"
           end
+          git_services.each do |s|
+              out << "\n`#{s['name']}` serving Git revision `#{s['revision']}`.\n"
+          end
+          out << "\n"
           out << "_Run #{ts_pt.strftime('%Y-%m-%d %H:%M:%S %Z')} — #{findings} finding(s)._\n"
           puts out
           RUBY
@@ -176,7 +180,7 @@ jobs:
           node-version: 22
 
       - name: Set up pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Install lifecycle bridge dependencies
         # The Ruby suite invokes the real classifier through root-local tsx.

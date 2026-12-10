@@ -46,8 +46,11 @@ export function isTelemetryDisabled(): boolean {
 
 export class TelemetryClient {
   private telemetryDisabled: boolean = false;
-  // Opt-down for anonymous events, defaulting to 1: the sink is ours, so a
-  // real count beats one extrapolated from a fraction of the population.
+  // Opt-down for anonymous events, defaulting to 1. The lambda wire is left
+  // unsampled at the source on purpose: anonymous connect events may be
+  // sampled at the telemetry sink instead, per its configuration, and the
+  // sink multiplies its rate into the one stamped here (see sampling.ts in
+  // @copilotkit/shared).
   // It stays configurable because it is the cross-SDK lever for reducing or
   // stopping anonymous volume — the Go, Python, Ruby, and .NET runtimes all
   // expose it, and the cross-language conformance suite drives it to 0 to
@@ -147,7 +150,9 @@ export class TelemetryClient {
     properties: AnalyticsEvents[K],
     identity: ResolvedTelemetryIdentity,
   ): Promise<void> {
-    if (this.telemetryDisabled) return;
+    // Re-read the environment: an opt-out set after import (for example a
+    // dotenv call below the imports) must still stop events.
+    if (this.telemetryDisabled || isTelemetryDisabled()) return;
     // Nothing is gated at the default rate of 1. A caller who dialled it
     // down means it, and identified callers are exempt either way.
     if (!identity.licenseTelemetryId && !this.shouldSendEvent()) return;

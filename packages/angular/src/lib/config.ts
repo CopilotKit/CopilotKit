@@ -31,6 +31,21 @@ export interface A2UIConfig {
   catalog?: A2UICatalog;
   /** Shown until the first surface renders. */
   loadingComponent?: Type<unknown>;
+  /**
+   * When true (the default), the full component schemas from the catalog are
+   * sent as agent context so the agent knows what components and props are
+   * available. The A2UI middleware can overwrite this with a server-side
+   * schema if configured.
+   *
+   * When false, the agent context still describes the catalog, but only by its
+   * catalog ID and the names of its custom components, without their JSON
+   * schemas. The component schema entry and the A2UI generation and design
+   * guidelines are not sent. With the CopilotKit LangGraph middleware's
+   * injected A2UI tool, the A2UI subagent then gets the component names only;
+   * a host can still give it a composition guide through the middleware's
+   * guidelines (`a2uiParams.guidelines.compositionGuide` in TypeScript,
+   * `a2ui_params["guidelines"]["composition_guide"]` in Python).
+   */
   includeSchema?: boolean;
   recovery?: A2UIRecoveryOptions;
 }
@@ -87,6 +102,26 @@ export interface CopilotKitConfig {
   suggestionsConfig?: SuggestionsConfig[];
   frontendTools?: FrontendToolConfig[];
   humanInTheLoop?: HumanInTheLoopConfig[];
+  /**
+   * Expose your frontend tools to browser agents through WebMCP
+   * (`document.modelContext`), not only to your own agent. Defaults to `false`.
+   *
+   * When `true`, every frontend tool that has a `handler` and a `description`
+   * is registered with WebMCP, unless the tool sets `webmcp: false`.
+   * Human-in-the-loop tools and render-only tools are not included. When
+   * `false`, only tools that set `webmcp: true` or `webmcp: { annotations }`
+   * are registered. Does nothing in browsers without WebMCP support. Turn it
+   * on only when every handler checks its own authorization: any browser
+   * agent on the page can call an exposed tool.
+   *
+   * ```ts
+   * provideCopilotKit({
+   *   runtimeUrl: "/api/copilotkit",
+   *   defaultWebMCPTools: true,
+   * });
+   * ```
+   */
+  defaultWebMCPTools?: boolean;
   /** Opt in to a text-only renderer for otherwise unknown tool calls. */
   defaultToolRendering?: boolean;
   a2ui?: A2UIConfig;
