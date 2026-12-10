@@ -44,5 +44,8 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.14.0",
     "tailwind-merge": "^3.5.0"
+  },
+  "overrides": {
+    "@copilotkit/channels-teams": "0.12.0"
   }
 }
