@@ -41,6 +41,7 @@
  * `runControlPlane` wires the real `railwayServicesSource` + `process.env`.
  */
 
+import { z } from "zod";
 import type { Logger } from "../../types/index.js";
 import type { DiscoverySource, DiscoveryContext } from "../../probes/types.js";
 import type { RailwayServiceInfo } from "../../probes/discovery/railway-services.js";
@@ -490,27 +491,48 @@ function deriveSlug(name: string): string {
   return name.startsWith("showcase-") ? name.slice("showcase-".length) : name;
 }
 
+const fixtureProbeUrlsSchema = z.record(
+  z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  z
+    .string()
+    .url()
+    .regex(
+      /^https?:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.railway\.internal(?::\d+)?\/?$/,
+    )
+    .transform((url) => new URL(url).origin),
+);
+
+function readFixtureProbeUrls(raw: string | undefined): Map<string, string> {
+  if (raw === undefined) return new Map();
+
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Error("SHOWCASE_FIXTURE_PROBE_URLS must contain valid JSON.");
+  }
+  const result = fixtureProbeUrlsSchema.safeParse(value);
+  if (!result.success) {
+    throw new Error(
+      "SHOWCASE_FIXTURE_PROBE_URLS must map integration slugs to private Railway HTTP(S) origins.",
+    );
+  }
+  return new Map(Object.entries(result.data));
+}
+
 /**
- * Map one discovered `RailwayServiceInfo` into the d6 driver input the worker
- * re-hydrates. Field names match the d6 `inputSchema`
- * (`key`/`backendUrl`/`demos`/`notSupportedFeatures`/`shape`/`deployedAt`/
- * `name`). The driver reads `backendUrl ?? publicUrl`; we set `backendUrl` to
- * the discovered `publicUrl` (the live URL the spec navigates against — local
- * container host or Railway public domain) and emit ONLY `backendUrl` — the
- * driver's `??` fallback never needs a second copy under `publicUrl`, and
- * emitting both would drift the serialized shape from the documented contract.
- * `key` is the `d6:<slug>` aggregate key so the driver emits the exact
- * dashboard row keys.
+ * Send the worker exactly one backend URL. Fixture routing changes the
+ * destination while preserving the discovered service's dashboard identity.
  */
 function toDriverInputs(
   svc: RailwayServiceInfo,
-  slug: string,
   probeKey: string,
+  fixtureProbeUrl?: string,
 ): Record<string, unknown> {
   return {
     key: probeKey,
     name: svc.name,
-    backendUrl: svc.publicUrl,
+    backendUrl: fixtureProbeUrl ?? svc.publicUrl,
     demos: [...svc.demos],
     notSupportedFeatures: [...svc.notSupportedFeatures],
     shape: svc.shape,
@@ -549,6 +571,11 @@ export function createServiceEnumerator(
   const sleep = params.sleep ?? defaultSleep;
   const now = params.now ?? (() => Date.now());
   const retrySchedule = params.retrySchedule ?? ENUMERATE_RETRY_BACKOFF_MS;
+  // D5 uses the same driver as D6. Demo readiness keeps the public origin.
+  const fixtureProbeUrls =
+    driverKind === D6_DRIVER_KIND || driverKind === E2E_SMOKE_DRIVER_KIND
+      ? readFixtureProbeUrls(env.SHOWCASE_FIXTURE_PROBE_URLS)
+      : undefined;
 
   // Fail loud on a filter with no `namePrefix`: the discovery source treats an
   // absent/empty prefix as "match everything", which would enumerate ALL
@@ -627,7 +654,7 @@ export function createServiceEnumerator(
         // collision — the conveyed knobs never overlap the per-service shape.
         driverInputs: {
           ...extraDriverInputs,
-          ...toDriverInputs(svc, slug, probeKey),
+          ...toDriverInputs(svc, probeKey, fixtureProbeUrls?.get(slug)),
         },
       };
       // Forward the operator feature-type scoping to the worker as a cell

@@ -61,6 +61,20 @@ All read at boot unless marked otherwise. See `showcase/harness/src/orchestrator
 | `PORT`                   | HTTP listen port. Default `8080`.                                                                                                                                                                                                                                                                        |
 | `SLACK_WEBHOOK_<ALIAS>`  | One env var per webhook alias referenced by any rule (`SLACK_WEBHOOK_OSS_ALERTS`, etc.). See §1.4.                                                                                                                                                                                                       |
 
+**Fixture probe targets**
+
+Set `SHOWCASE_FIXTURE_PROBE_URLS` on the harness control plane to route an
+integration's D4, D5, and D6 jobs to a separate deployment. Use a JSON object
+keyed by integration slug, for example
+`{"omnara":"http://omnara-fixtures.railway.internal:10000"}`. Run the same
+integration image with its fixture profile on a private Railway origin in the
+workers' environment. Use a service name outside the `showcase-*` discovery
+prefix so the fixture deployment does not appear as another integration.
+
+The dashboard records results under the original slug. D2 and demo readiness
+use the public backend. An invalid mapping fails control-plane startup. A
+configured fixture origin remains the only target for that job if unreachable.
+
 **Caller-side (GitHub Actions repo secrets, not this service):**
 
 | Secret                           | Used by                                           |

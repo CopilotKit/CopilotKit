@@ -83,6 +83,69 @@ function fakeSource(
 
 const CTX: EnumerateContext = { triggered: false, runId: "run-1" };
 
+describe("private fixture probe targets", () => {
+  const fixtureUrl = "http://omnara-fixtures.railway.internal:10000";
+  const liveUrl = "https://showcase-omnara-production.up.railway.app";
+  const deps = {
+    source: fakeSource([
+      svc({ name: "showcase-omnara", publicUrl: liveUrl }),
+      svc({ publicUrl: "https://langgraph.example.com" }),
+    ]),
+    env: {
+      SHOWCASE_FIXTURE_PROBE_URLS: JSON.stringify({ omnara: `${fixtureUrl}/` }),
+    },
+    fetchImpl: globalThis.fetch,
+    logger: SILENT_LOGGER,
+  };
+
+  it.each([
+    ["d4", createE2eSmokeServiceEnumerator],
+    ["d5-single-pill-e2e", createE2eDeepServiceEnumerator],
+    ["d6", createD6ServiceEnumerator],
+  ] as const)(
+    "routes %s to fixtures under the existing dashboard key",
+    async (prefix, create) => {
+      const specs = await create(deps)(CTX);
+      expect(specs).toMatchObject([
+        {
+          serviceSlug: "omnara",
+          probeKey: `${prefix}:omnara`,
+          driverInputs: { key: `${prefix}:omnara`, backendUrl: fixtureUrl },
+        },
+        {
+          serviceSlug: "langgraph-python",
+          driverInputs: { backendUrl: "https://langgraph.example.com" },
+        },
+      ]);
+    },
+  );
+
+  it("uses the public target for demo readiness", async () => {
+    const specs = await createE2eDemosServiceEnumerator(deps)(CTX);
+    expect(specs[0].driverInputs?.backendUrl).toBe(liveUrl);
+  });
+
+  it.each([
+    "{",
+    "null",
+    "[]",
+    JSON.stringify({ omnara: "" }),
+    JSON.stringify({ omnara: liveUrl }),
+    JSON.stringify({ omnara: `${fixtureUrl}/demos` }),
+    JSON.stringify({ omnara: `${fixtureUrl}?key=definitely-not-a-secret` }),
+    JSON.stringify({ omnara: "http://user:password@fixture.railway.internal" }),
+    JSON.stringify({ omnara: "http://fixtures.railway.internal.example.com" }),
+    JSON.stringify({ "Omnara Demo": fixtureUrl }),
+  ])("rejects invalid fixture probe settings", (value) => {
+    expect(() =>
+      createD6ServiceEnumerator({
+        ...deps,
+        env: { SHOWCASE_FIXTURE_PROBE_URLS: value },
+      }),
+    ).toThrow(/^SHOWCASE_FIXTURE_PROBE_URLS /);
+  });
+});
+
 describe("createD6ServiceEnumerator", () => {
   it("yields one spec per service with the exact d6 keys (probeKey d6:<slug>, kind e2e_d6)", async () => {
     const source = fakeSource([
