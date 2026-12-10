@@ -8,7 +8,11 @@ type ProbeLogger = {
   warn(event: string, meta?: Record<string, unknown>): void;
 };
 
-/** Mark fresh probe threads in LangGraph and retain their exact IDs for cleanup. */
+/**
+ * Prepare D4–D6 probe pages for fixture session authentication and LangGraph
+ * thread cleanup. Call this before navigating so the session bootstrap can
+ * use the auth route. The returned set tracks the exact thread IDs for cleanup.
+ */
 export async function captureProbeThreads(
   page: ProbeBrowserPage,
   testId: string,

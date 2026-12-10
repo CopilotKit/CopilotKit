@@ -84,6 +84,10 @@ Public sessions use the live profile. Authenticated D4, D5, and D6 sessions
 use the fixture profile. A marked probe with missing or invalid credentials
 fails before launching an agent. Keep the signed thread credential in memory.
 
+The preview banner and canned suggestions follow the deployment's default
+profile. With a live default, browser probes still use the fixture profile
+and supply their own prompts.
+
 The fixture profile must use `copilotkit-aimock` / `aimock`, with fixed
 `X-AIMock-Context: omnara` and `X-AIMock-Strict: true` provider headers.
 The adapter checks the selected profile before fixture runs. Verify the
