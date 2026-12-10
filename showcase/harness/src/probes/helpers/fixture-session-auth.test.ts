@@ -40,9 +40,9 @@ describe("fixture session authentication", () => {
       postData: () => "{}",
     };
     const route = {
-      continue: vi.fn(),
-      fulfill: vi.fn(),
-      abort: vi.fn(),
+      continue: vi.fn().mockResolvedValue(undefined),
+      fulfill: vi.fn().mockResolvedValue(undefined),
+      abort: vi.fn().mockResolvedValue(undefined),
     };
     const handleRequest = () => handle(route, request);
     await handleRequest();
