@@ -18,12 +18,19 @@ export function isDemoAgentId(value: unknown): value is DemoAgentId {
 export function createAgents(
   env: Readonly<Record<string, string | undefined>>,
   visitorId: string,
+  fixtureProfile?: string,
 ): Record<string, OmnaraAgent> {
-  const config = { ...omnaraConfig(env), user: { id: visitorId } };
+  const config = omnaraConfig(env);
   return Object.fromEntries(
     Object.entries(demoTools).map(([agentId, tools]) => [
       agentId,
-      new OmnaraAgent({ ...config, agentId, backendTools: tools }),
+      new OmnaraAgent({
+        ...config,
+        profile: fixtureProfile ?? config.profile,
+        user: { id: visitorId },
+        agentId,
+        backendTools: tools,
+      }),
     ]),
   );
 }
