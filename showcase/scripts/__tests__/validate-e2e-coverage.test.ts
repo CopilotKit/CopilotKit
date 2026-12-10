@@ -18,6 +18,7 @@ import yaml from "yaml";
 import * as scripts from "../../harness/src/probes/drivers/d6-all-pills.js";
 import { D5_REGISTRY } from "../../harness/src/probes/helpers/d5-registry.js";
 import { validateE2eCoverage } from "../validate-e2e-coverage.js";
+import type { CoverageResult } from "../validate-e2e-coverage.js";
 
 const showcase = fileURLToPath(new URL("../..", import.meta.url));
 const demoIds = [
@@ -63,6 +64,42 @@ function sharedIntegration() {
 }
 const check = () => validateE2eCoverage({ showcaseRoot: root });
 const errors = async () => (await check()).errors.join("\n");
+
+function checkWithBrokenImport(filename: string): CoverageResult {
+  // A fresh process keeps prior side-effect registrations out of the test.
+  const hooks = `
+    export async function load(url, context, nextLoad) {
+      if (url.endsWith(${JSON.stringify(`/${filename}`)})) {
+        throw new Error("injected import failure: " + url);
+      }
+      return nextLoad(url, context);
+    }
+  `;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      import.meta.resolve("tsx"),
+      "--input-type=module",
+      "--eval",
+      `
+        import { register } from "node:module";
+        const [validator, root, hooks] = process.argv.slice(1);
+        register(hooks);
+        const { validateE2eCoverage } = await import(validator);
+        console.log(JSON.stringify(await validateE2eCoverage({ showcaseRoot: root })));
+      `,
+      new URL("../validate-e2e-coverage.ts", import.meta.url).href,
+      root,
+      `data:text/javascript,${encodeURIComponent(hooks)}`,
+    ],
+    { encoding: "utf8", timeout: 20_000 },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+  return JSON.parse(result.stdout);
+}
+
 beforeAll(async () => {
   const failures: string[] = [];
   await scripts.defaultScriptLoader({
@@ -109,6 +146,18 @@ it("retains the nine direct-file spec floor and aggregates package failures", as
     "skip: meta (manifest-only, no src/)",
     "ok: nine has 9 spec(s)",
   ]);
+});
+it("checks the legacy spec floor when a D6 dependency is unavailable", () => {
+  integration("eight");
+  specs("eight", 8);
+  integration("nine");
+  specs("nine", 9);
+  const result = checkWithBrokenImport("railway-services.ts");
+  expect(result.exitCode).toBe(1);
+  expect(result.errors).toEqual([
+    "Package 'eight' has 8 e2e spec(s); minimum required is 9",
+  ]);
+  expect(result.messages).toEqual(["ok: nine has 9 spec(s)"]);
 });
 it.each([
   ["{", 2],
@@ -169,17 +218,69 @@ describe("shared D6 inventory", () => {
     integration("omnara", true, demos as string[]);
     expect(await errors()).toMatch(diagnostic as RegExp);
   });
+  it("skips informational command demos such as cli-start", async () => {
+    write(
+      "integrations/omnara/manifest.yaml",
+      yaml.stringify({
+        slug: "omnara",
+        test_coverage: "shared-d6",
+        demos: [
+          {
+            id: "cli-start",
+            command: "npx copilotkit@latest init --framework omnara",
+          },
+          ...demoIds.map((id) => ({ id })),
+        ],
+      }),
+    );
+    const result = await check();
+    expect(result.errors).toEqual([]);
+    expect(result.messages).toContain(
+      "ok: omnara has structural shared-d6 coverage for 3 demo(s)",
+    );
+  });
   it("requires actual mapped registrations", async () => {
     D5_REGISTRY.delete("frontend-tools");
     expect(await errors()).toMatch(/frontend-tools.*registered/);
   });
+  it("accepts required registrations when an unrelated script fails to import", () => {
+    const result = checkWithBrokenImport("d5-auth.ts");
+    expect(result.exitCode, result.errors.join("\n")).toBe(0);
+    expect(result.messages).toContain(
+      "ok: omnara has structural shared-d6 coverage for 3 demo(s)",
+    );
+  });
+  it("reports the missing registration and import failure for a required script", () => {
+    const result = checkWithBrokenImport("d5-frontend-tools.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.errors).toEqual([
+      "omnara/frontend-tools (frontend-tools): no registered shared script",
+      expect.stringMatching(
+        /omnara: shared script import failures.*d5-frontend-tools\.ts.*injected import failure/,
+      ),
+    ]);
+  });
+  it("reports harness import failures and still checks legacy integrations", () => {
+    integration("z-legacy");
+    specs("z-legacy", 9);
+    const result = checkWithBrokenImport("railway-services.ts");
+    expect(result.exitCode).toBe(1);
+    expect(result.errors).toEqual([
+      expect.stringMatching(
+        /omnara: shared script loading failed.*injected import failure.*railway-services\.ts/,
+      ),
+    ]);
+    expect(result.messages).toEqual(["ok: z-legacy has 9 spec(s)"]);
+  });
   it.each(["warn", "error", "throw"] as const)(
-    "rejects shared loader %s failures",
+    "rejects global shared loader %s failures",
     async (failure) => {
       vi.spyOn(scripts, "defaultScriptLoader").mockImplementation(
         async (ctx) => {
           if (failure === "throw") throw new Error("broken import");
-          ctx.logger[failure]("script-import-failed", { err: "broken import" });
+          ctx.logger[failure]("scripts-dir-unavailable", {
+            err: "broken import",
+          });
         },
       );
       expect(await errors()).toMatch(

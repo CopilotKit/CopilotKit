@@ -75,8 +75,8 @@ const FEATURE_OPTIONS = [
 ] as const;
 
 const LANGUAGE_OPTIONS = [
-  { id: "python", label: "Python (LangGraph, PydanticAI, CrewAI, etc.)" },
-  { id: "typescript", label: "TypeScript/Node.js (Mastra, LangGraph JS)" },
+  { id: "python", label: "Python (LangChain, PydanticAI, CrewAI, etc.)" },
+  { id: "typescript", label: "TypeScript/Node.js (Mastra, LangChain.js)" },
   { id: "dotnet", label: ".NET (Microsoft Agent Framework)" },
   { id: "java", label: "Java (Spring AI)" },
   { id: "unsure", label: "Not sure yet" },

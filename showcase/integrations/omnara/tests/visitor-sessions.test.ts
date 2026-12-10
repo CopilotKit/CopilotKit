@@ -45,6 +45,16 @@ test("the Omnara runtime binds a browser session to its demo, visitor, and threa
     });
   }
 
+  const reachability = await POST(
+    new Request(baseUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+  );
+  assert.equal(reachability.status, 401);
+  assert.match((await reachability.json()).error, /Start a new chat/);
+
   const visitor = await createSession();
   const other = await createSession();
   assert.notEqual(visitor.threadId, other.threadId);
