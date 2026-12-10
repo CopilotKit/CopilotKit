@@ -2632,4 +2632,41 @@ describe("runtime connection health (OSS-904)", () => {
       CopilotKitCoreRuntimeConnectionStatus.Connected,
     );
   });
+
+  // --- isRuntimeReady: readiness of the runtime, with no agent named --------
+
+  it("isRuntimeReady is false while connecting and true once /info answered", async () => {
+    const core = createCore();
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Connecting,
+    );
+    expect(core.isRuntimeReady).toBe(false);
+
+    await waitForStatus(core, CopilotKitCoreRuntimeConnectionStatus.Connected);
+    expect(core.isRuntimeReady).toBe(true);
+  });
+
+  it("isRuntimeReady is false after the connection failed", async () => {
+    const core = await bootFailedCore();
+    expect(core.isRuntimeReady).toBe(false);
+  });
+
+  it("isRuntimeReady is true for a runtime that has no agents", async () => {
+    bringRuntimeUp({ version: "1.0.0", agents: {} });
+    const core = await bootConnectedCore();
+    expect(core.getAgent("default")).toBeUndefined();
+    expect(core.isRuntimeReady).toBe(true);
+  });
+
+  it("isRuntimeReady is true without a runtime url, and false once one is set", async () => {
+    const core = new CopilotKitCore({});
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Disconnected,
+    );
+    expect(core.isRuntimeReady).toBe(true);
+
+    takeRuntimeDown({ hang: true });
+    core.setRuntimeUrl(RUNTIME_URL);
+    expect(core.isRuntimeReady).toBe(false);
+  });
 });

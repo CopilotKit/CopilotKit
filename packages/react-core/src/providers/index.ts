@@ -14,6 +14,7 @@ export {
   type CopilotKitProviderProps,
   type CopilotKitProps,
   type CopilotKitContextValue,
+  type UseCopilotKitResult,
 } from "./CopilotKitProvider";
 
 export type { Anchor as InspectorAnchor } from "@copilotkit/web-inspector";
