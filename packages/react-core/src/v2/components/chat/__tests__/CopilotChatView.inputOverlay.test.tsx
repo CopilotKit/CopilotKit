@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import React from "react";
 import { CopilotKitProvider } from "../../../providers/CopilotKitProvider";
 import { CopilotChatConfigurationProvider } from "../../../providers/CopilotChatConfigurationProvider";
@@ -264,8 +264,12 @@ describe("CopilotChatView input overlay layout", () => {
 });
 
 describe("CopilotChatView inputLayout", () => {
-  /** Renders the view and reports `height` from the input wrapper's observer. */
-  async function renderReportingInputHeight(
+  /**
+   * Renders the view with an input wrapper `height` px high, as the view
+   * measures it on mount (`offsetHeight`). `resize` reports a new height
+   * through the wrapper's ResizeObserver, as the input grows.
+   */
+  async function renderWithInputHeight(
     inputLayout: "overlay" | "inline" | undefined,
     height: number,
   ) {
@@ -284,6 +288,11 @@ describe("CopilotChatView inputLayout", () => {
       unobserve() {}
       disconnect() {}
     };
+    const offsetHeight = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.dataset.testid === "copilot-input-overlay" ? height : 0;
+      });
     try {
       const screen = render(
         <TestWrapper>
@@ -297,49 +306,58 @@ describe("CopilotChatView inputLayout", () => {
       );
       await waitForMount(screen);
       const overlay = screen.getByTestId("copilot-input-overlay");
-      for (const { cb, target } of callbacks) {
-        if (target !== overlay) continue;
-        cb(
-          [
-            {
-              target,
-              contentRect: { height } as DOMRectReadOnly,
-            } as unknown as ResizeObserverEntry,
-          ],
-          {} as ResizeObserver,
-        );
-      }
-      return { screen, overlay };
+      const resize = (newHeight: number) =>
+        act(() => {
+          for (const { cb, target } of callbacks) {
+            if (target !== overlay) continue;
+            cb(
+              [
+                {
+                  target,
+                  contentRect: { height: newHeight } as DOMRectReadOnly,
+                } as unknown as ResizeObserverEntry,
+              ],
+              {} as ResizeObserver,
+            );
+          }
+        });
+      return {
+        overlay,
+        content: screen.getByTestId("copilot-scroll-content"),
+        resize,
+      };
     } finally {
+      offsetHeight.mockRestore();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (global as any).ResizeObserver = OriginalRO;
     }
   }
 
   it("overlays the input on the conversation by default", async () => {
-    const { screen, overlay } = await renderReportingInputHeight(
+    const { overlay, content, resize } = await renderWithInputHeight(
       undefined,
       120,
     );
+
     expect(overlay.className).toMatch(/cpk:absolute/);
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("copilot-scroll-content").style.paddingBottom,
-      ).toBe("152px"),
-    );
+    // Room for the input below the last message: its height plus 32px.
+    expect(content.style.paddingBottom).toBe("152px");
+    resize(150);
+    expect(content.style.paddingBottom).toBe("182px");
   });
 
   it("lays an inline input out below the conversation and keeps no room for it", async () => {
-    const { screen, overlay } = await renderReportingInputHeight("inline", 120);
+    const { overlay, content, resize } = await renderWithInputHeight(
+      "inline",
+      120,
+    );
 
     expect(overlay.className).not.toMatch(/cpk:absolute/);
     expect(overlay.className).toMatch(/cpk:relative/);
     // The input takes its own space below the conversation; padding the
     // conversation by its height too would leave an input-high blank.
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("copilot-scroll-content").style.paddingBottom,
-      ).toBe("32px"),
-    );
+    expect(content.style.paddingBottom).toBe("32px");
+    resize(150);
+    expect(content.style.paddingBottom).toBe("32px");
   });
 });
