@@ -15,9 +15,9 @@ export function hexToRgb(
 
 /**
  * How a board column wears the theme colour: a solid bar along its top edge
- * and a wash over the glass, strongest under the heading and fading to a
+ * and a wash over the card, strongest under the heading and fading to a
  * faint tint over the cards. The wash stays light (at most 18%) so headings
- * and the secondary text on the glass keep their contrast with any colour,
+ * and the secondary text on the card keep their contrast with any colour,
  * and the cards stay white. No theme colour, no tint.
  */
 export function columnTint(

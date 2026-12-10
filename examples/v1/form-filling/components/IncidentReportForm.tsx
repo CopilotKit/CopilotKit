@@ -126,7 +126,7 @@ export function IncidentReportForm() {
   return (
     <section
       aria-labelledby="incident-report-title"
-      className="ck-glass h-fit w-full max-w-2xl p-4 sm:p-6"
+      className="ck-card h-fit w-full max-w-2xl p-4 sm:p-6"
     >
       <header className="mb-6">
         <h2

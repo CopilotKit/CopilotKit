@@ -154,7 +154,7 @@ export function PieChart({
               textAnchor="middle"
               dominantBaseline="middle"
               className="text-lg font-medium"
-              fill="#010507"
+              fill="#141021"
             >
               {centerText}
             </Text>

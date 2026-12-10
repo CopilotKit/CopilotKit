@@ -15,15 +15,15 @@ function nodeStyle(active: boolean): CSSProperties {
     fontFamily: "var(--ck-font-sans)",
     fontSize: 12,
     fontWeight: active ? 600 : 500,
-    background: active ? "#010507" : "#ffffff",
+    background: active ? "#141021" : "#ffffff",
     color: active ? "#ffffff" : "#57575b",
-    border: `1px solid ${active ? "#010507" : "#dbdbe5"}`,
+    border: `1px solid ${active ? "#141021" : "#dbdbe5"}`,
     boxShadow: active ? "0px 6px 6px -2px rgba(1, 5, 7, 0.08)" : "none",
   };
 }
 
 function edgeProps(active: boolean): Pick<Edge, "style" | "markerEnd"> {
-  const color = active ? "#010507" : "#afafb7";
+  const color = active ? "#141021" : "#afafb7";
   return {
     style: { stroke: color, strokeWidth: active ? 2 : 1 },
     markerEnd: { type: MarkerType.ArrowClosed, color },

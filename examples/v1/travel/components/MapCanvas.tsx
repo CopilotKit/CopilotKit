@@ -88,7 +88,7 @@ export function MapCanvas({ className }: MapCanvasProps) {
           map={map ?? undefined}
         />
       )}
-      <div className="ck-glass relative min-w-0 flex-1 overflow-hidden">
+      <div className="ck-card relative min-w-0 flex-1 overflow-hidden">
         <MapContainer
           className="h-full w-full"
           style={{ zIndex: 0 }}
@@ -110,7 +110,7 @@ export function MapCanvas({ className }: MapCanvasProps) {
                 title={place.name}
                 icon={divIcon({
                   className: "bg-transparent",
-                  html: `<div class="flex size-8 items-center justify-center rounded-full border-2 border-white bg-[#010507] text-sm font-semibold text-white shadow-lg">${i + 1}</div>`,
+                  html: `<div class="flex size-8 items-center justify-center rounded-full border-2 border-white bg-[#141021] text-sm font-semibold text-white shadow-lg">${i + 1}</div>`,
                   iconSize: [32, 32],
                   iconAnchor: [16, 16],
                 })}

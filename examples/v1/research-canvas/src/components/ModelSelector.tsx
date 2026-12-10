@@ -33,7 +33,7 @@ export function ModelSelector() {
     <Select value={model} onValueChange={(v) => setModel(v)}>
       <SelectTrigger
         aria-label="Model"
-        className="h-8 w-auto shrink-0 gap-2 rounded-[var(--ck-radius-card)] border-0 bg-transparent px-2 text-sm font-medium text-[var(--ck-text-primary)] shadow-none transition-colors hover:bg-[var(--ck-white-70)] sm:px-3 [&>svg:last-child]:hidden sm:[&>svg:last-child]:block"
+        className="h-8 w-auto shrink-0 gap-2 rounded-[var(--ck-radius-card)] border-0 bg-transparent px-2 text-sm font-medium text-[var(--ck-text-primary)] shadow-none transition-colors hover:bg-[var(--ck-grey-200)] sm:px-3 [&>svg:last-child]:hidden sm:[&>svg:last-child]:block"
       >
         <Sparkles aria-hidden="true" className="size-4 shrink-0" />
         <div className="hidden sm:block">

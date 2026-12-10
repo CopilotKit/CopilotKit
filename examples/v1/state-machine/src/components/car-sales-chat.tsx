@@ -59,7 +59,7 @@ export function CarSalesChat({ className }: ChatProps) {
   return (
     <div
       className={cn(
-        "ck-glass ck-chat-embedded flex min-h-0 w-full flex-col overflow-hidden",
+        "ck-card ck-chat-embedded flex min-h-0 w-full flex-col overflow-hidden",
         className,
       )}
     >

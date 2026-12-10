@@ -86,7 +86,7 @@ export function BarChart({
           formatter={(value: number) => [valueFormatter(value), ""]}
           labelFormatter={(value) => `${value}`}
           separator=""
-          itemStyle={{ padding: "2px 0", color: "#010507" }}
+          itemStyle={{ padding: "2px 0", color: "#141021" }}
           labelStyle={{ color: "#57575b" }}
           cursor={{ fill: "rgba(255, 255, 255, 0.6)" }}
           contentStyle={{

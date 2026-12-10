@@ -26,7 +26,7 @@ const MapCanvas = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="ck-glass h-full animate-pulse" aria-label="Loading map" />
+      <div className="ck-card h-full animate-pulse" aria-label="Loading map" />
     ),
   },
 );

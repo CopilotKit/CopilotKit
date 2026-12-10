@@ -123,7 +123,7 @@ export function AddPlace({ map, compact = false, className }: AddPlaceProps) {
             "gap-1.5 rounded-[var(--ck-radius-card)] text-sm font-medium",
             compact
               ? "size-14 shrink-0 bg-white shadow-[var(--ck-elevation-md)] hover:bg-[var(--ck-grey-100)]"
-              : "h-8 w-full justify-start border border-dashed border-[var(--ck-grey-600)] px-3 text-[var(--ck-text-secondary)] hover:border-solid hover:bg-[var(--ck-white-70)] hover:text-[var(--ck-text-primary)]",
+              : "h-8 w-full justify-start border border-dashed border-[var(--ck-grey-600)] px-3 text-[var(--ck-text-secondary)] hover:border-solid hover:bg-[var(--ck-grey-200)] hover:text-[var(--ck-text-primary)]",
             className,
           )}
         >

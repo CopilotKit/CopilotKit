@@ -1,5 +1,5 @@
 /** Neutral until the agent is asked for a colour; the design has no brand hue. */
-const NEUTRAL_TILE = "#010507";
+const NEUTRAL_TILE = "#141021";
 
 export function ProjectHeader({
   name,
@@ -58,5 +58,5 @@ function textColorOn(hex: string): string {
   // Contrast with white is 1.05 / (L + 0.05); with black, (L + 0.05) / 0.05.
   return 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.05
     ? "#ffffff"
-    : "#010507";
+    : "#141021";
 }

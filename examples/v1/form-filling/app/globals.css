@@ -12,19 +12,19 @@
 :root {
   /* shadcn tokens set to the CopilotKit neutrals. */
   --background: #ffffff;
-  --foreground: #010507;
+  --foreground: #141021;
   --card: #ffffff;
-  --card-foreground: #010507;
+  --card-foreground: #141021;
   --popover: #ffffff;
-  --popover-foreground: #010507;
-  --primary: #010507;
+  --popover-foreground: #141021;
+  --primary: #141021;
   --primary-foreground: #ffffff;
   --secondary: #f7f7f9;
-  --secondary-foreground: #010507;
+  --secondary-foreground: #141021;
   --muted: #f7f7f9;
   --muted-foreground: #57575b;
   --accent: #f0f0f4;
-  --accent-foreground: #010507;
+  --accent-foreground: #141021;
   --destructive: #b42318;
   --destructive-foreground: #b42318;
   --border: #dbdbe5;
@@ -67,33 +67,36 @@
 
 /* ---- CopilotKit demo theme (shared by the six /examples demos) ----
    Append to the app's globals.css AFTER `@import "tailwindcss";` and the
-   CopilotKit stylesheet import. Values come from the CopilotKit design system
-   and copilotkit.ai: a pale neutral page, white glass, black text, and no
-   purple; do not approximate them. */
+   CopilotKit stylesheet import. Values follow the docs design system
+   (showcase/shell-docs/DESIGN.md): white cards on the website's lilac-grey
+   frame, plum ink, lilac for focus, a hairline and a small indigo lift on
+   cards, and no glows, glass or blur. */
 
 :root {
   --ck-surface-main: #ededf5;
   --ck-surface-background: #dbdbe5;
   --ck-surface-container: #ffffff;
   --ck-surface-hover: #fafcfa;
-  --ck-border-default: #ffffff;
+  --ck-border-default: #e9e9ef;
   --ck-border-container: #dbdbe5;
-  --ck-text-primary: #010507;
+  --ck-text-primary: #141021;
+  --ck-lilac-ink: #5057cc;
   --ck-text-secondary: #57575b;
   --ck-text-disabled: #838389;
   --ck-text-invert: #ffffff;
-  --ck-white-50: rgba(255, 255, 255, 0.5);
-  --ck-white-65: rgba(255, 255, 255, 0.65);
-  --ck-white-70: rgba(255, 255, 255, 0.7);
   --ck-grey-100: #f7f7f9;
   --ck-grey-200: #f0f0f4;
   --ck-grey-300: #e9e9ef;
   --ck-grey-600: #afafb7;
-  --ck-elevation-sm: 0px 1px 3px 0px rgba(1, 5, 7, 0.08);
-  --ck-elevation-md: 0px 6px 6px -2px rgba(1, 5, 7, 0.08);
-  --ck-elevation-lg: 0px 16px 24px -8px rgba(1, 5, 7, 0.12);
+  --ck-elevation-sm:
+    0 1px 2px rgb(20 16 33 / 0.04), 0 4px 10px rgb(20 16 33 / 0.05);
+  --ck-elevation-md:
+    0 1px 2px rgb(20 16 33 / 0.06), 0 6px 16px -8px rgb(80 87 204 / 0.22);
+  --ck-elevation-lg:
+    0 2px 6px rgb(20 16 33 / 0.06), 0 16px 32px -12px rgb(80 87 204 / 0.4);
   --ck-radius-item: 4px;
   --ck-radius-card: 8px;
+  --ck-radius-panel: 12px;
   --ck-radius-lg: 16px;
   --ck-font-sans:
     var(--font-jakarta), "Plus Jakarta Sans", ui-sans-serif, system-ui,
@@ -113,7 +116,7 @@ body {
 
 /* Browser surfaces carry the palette too. */
 ::selection {
-  background: rgba(1, 5, 7, 0.14);
+  background: rgb(80 87 204 / 0.18);
   color: var(--ck-text-primary);
 }
 * {
@@ -125,7 +128,7 @@ textarea {
   caret-color: var(--ck-text-primary);
 }
 :focus-visible {
-  outline: 2px solid var(--ck-text-primary);
+  outline: 2px solid var(--ck-lilac-ink);
   outline-offset: 2px;
 }
 a {
@@ -138,47 +141,49 @@ samp {
   font-family: var(--ck-font-mono);
 }
 
-/* Glass surface: cards, panels, the frame around an embedded chat. */
-.ck-glass {
-  background: var(--ck-white-50);
-  border: 2px solid var(--ck-border-default);
-  border-radius: var(--ck-radius-card);
+/* Card: panels, the header, the frame around an embedded chat. White on the
+   frame, with a hairline and the indigo card lift. */
+.ck-card {
+  background: var(--ck-surface-container);
+  border: 1px solid var(--ck-border-default);
+  border-radius: var(--ck-radius-panel);
+  box-shadow: var(--ck-elevation-md);
 }
 
-/* An embedded <CopilotChat> sits inside a .ck-glass card. The chat root paints
-   an opaque white background through [data-copilotkit]; clear only that paint
-   so the glass shows. Keep --background/--card alone: pills, menus and popovers
+/* An embedded <CopilotChat> sits inside a .ck-card. The chat root paints its
+   own background through [data-copilotkit]; clear only that paint so the
+   card's white shows through its rounded corners. Keep --background/--card alone: pills, menus and popovers
    inside the chat use them for their own surfaces. */
 .ck-chat-embedded [data-copilotkit] {
   background-color: transparent !important;
 }
 
-/* With the chat root cleared to glass, the input area no longer hides the
-   transcript scrolling under it, and messages show through behind the
-   disclaimer. Fade the overlay to the glass tone over the page background.
+/* With the chat root cleared, the input area no longer hides the transcript
+   scrolling under it, and messages show through behind the disclaimer. Fade
+   the overlay to the card's white.
    Background only: the chat measures this overlay to pad the transcript. */
 .ck-chat-embedded [data-testid="copilot-input-overlay"] {
   background: linear-gradient(
     to bottom,
-    rgb(246 246 250 / 0) 0,
-    rgb(246 246 250 / 0.95) 28px,
-    rgb(246 246 250) 64px
+    rgb(255 255 255 / 0) 0,
+    rgb(255 255 255 / 0.95) 28px,
+    rgb(255 255 255) 64px
   );
 }
 
 /* The chat sets its own font stack and neutrals through --cpk-* and shadcn
    variables on [data-copilotkit]; point them at the page fonts and the
-   design-system neutrals. */
+   docs design system's ink, lilac focus ring and neutrals. */
 [data-copilotkit] {
   --cpk-default-font-family: var(--ck-font-sans);
   --cpk-font-sans: var(--ck-font-sans);
   --cpk-default-mono-font-family: var(--ck-font-mono);
   --cpk-font-mono: var(--ck-font-mono);
-  --foreground: #010507;
-  --primary: #010507;
+  --foreground: #141021;
+  --primary: #141021;
   --primary-foreground: #ffffff;
   --muted-foreground: #57575b;
-  --ring: #010507;
+  --ring: #5057cc;
 }
 
 /* The global :focus-visible outline boxes the textarea inside the chat's
@@ -191,7 +196,7 @@ samp {
 }
 [data-copilotkit]
   [data-testid="copilot-chat-input"]:has(textarea:focus-visible) {
-  outline: 2px solid var(--ck-text-primary);
+  outline: 2px solid var(--ck-lilac-ink);
   outline-offset: 2px;
 }
 [data-copilotkit] [data-testid="copilot-chat-textarea"]::placeholder {
@@ -239,20 +244,19 @@ samp {
   display: none;
 }
 
-/* The docked sidebar and the popup take the glass look of the embedded chats.
-   They are a bit more opaque, with a blur, because they cover the page. */
+/* The docked sidebar and the popup are solid white cards, like the embedded
+   chats: a hairline edge and no blur. */
 aside.copilotKitSidebar,
 .copilotKitPopup[data-copilot-popup] {
-  background-color: rgb(255 255 255 / 0.7) !important;
-  backdrop-filter: blur(24px);
+  background-color: var(--ck-surface-container) !important;
 }
 aside.copilotKitSidebar {
-  border-left: 2px solid var(--ck-border-default);
+  border-left: 1px solid var(--ck-border-default);
 }
 /* Below 768px the popup fills the screen and has no border to restyle. */
 @media (min-width: 768px) {
   .copilotKitPopup[data-copilot-popup] {
-    border: 2px solid var(--ck-border-default) !important;
+    border: 1px solid var(--ck-border-default) !important;
   }
 }
 aside.copilotKitSidebar [data-copilotkit],
@@ -261,8 +265,8 @@ aside.copilotKitSidebar [data-testid="copilot-modal-header"],
 .copilotKitPopup [data-testid="copilot-modal-header"] {
   background-color: transparent !important;
 }
-/* The header's own blur sits inside the panel's, so it can only blur the
-   panel's white and paints a brighter band. The panel's blur covers it. */
+/* The header carries its own blur, which would paint a band over the white
+   panel; turn it off. */
 aside.copilotKitSidebar [data-testid="copilot-modal-header"],
 .copilotKitPopup [data-testid="copilot-modal-header"] {
   border-color: var(--ck-border-default);
@@ -276,8 +280,8 @@ aside.copilotKitSidebar [data-testid="copilot-input-overlay"],
 .copilotKitPopup [data-testid="copilot-input-overlay"] {
   background: linear-gradient(
     to bottom,
-    rgb(250 250 252 / 0) 0,
-    rgb(250 250 252 / 0.95) 28px,
-    rgb(250 250 252) 64px
+    rgb(255 255 255 / 0) 0,
+    rgb(255 255 255 / 0.95) 28px,
+    rgb(255 255 255) 64px
   );
 }

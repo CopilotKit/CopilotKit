@@ -92,7 +92,7 @@ export function Dashboard() {
       {/* Key Metrics */}
       <dl className="col-span-1 grid grid-cols-2 gap-2 sm:grid-cols-3 md:col-span-2 lg:col-span-4 lg:grid-cols-6">
         {metrics.map((metric) => (
-          <div key={metric.label} className="ck-glass min-w-0 p-4">
+          <div key={metric.label} className="ck-card min-w-0 p-4">
             <dt className="truncate text-xs font-medium text-[var(--ck-text-secondary)]">
               {metric.label}
             </dt>

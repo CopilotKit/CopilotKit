@@ -81,7 +81,7 @@ export function AreaChart({
           formatter={(value: number, name) => [valueFormatter(value), name]}
           labelFormatter={(value) => `${value}`}
           separator=": "
-          itemStyle={{ padding: "2px 0", color: "#010507" }}
+          itemStyle={{ padding: "2px 0", color: "#141021" }}
           labelStyle={{ color: "#57575b" }}
           contentStyle={{
             backgroundColor: "white",

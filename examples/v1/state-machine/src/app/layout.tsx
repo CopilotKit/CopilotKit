@@ -3,7 +3,6 @@ import { Plus_Jakarta_Sans, Spline_Sans_Mono } from "next/font/google";
 import "@copilotkit/react-core/v2/styles.css";
 import "./globals.css";
 import { AppShell } from "@/components/app-shell";
-import { BlurBackdrop } from "@/components/BlurBackdrop";
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
@@ -31,7 +30,6 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${jakarta.variable} ${splineMono.variable}`}>
       <body>
-        <BlurBackdrop />
         <AppShell>{children}</AppShell>
       </body>
     </html>

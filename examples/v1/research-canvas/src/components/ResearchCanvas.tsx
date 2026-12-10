@@ -106,7 +106,7 @@ export function ResearchCanvas() {
                 <button
                   type="button"
                   onClick={() => void respond?.("NO")}
-                  className="h-8 rounded-[var(--ck-radius-card)] border border-[var(--ck-border-container)] bg-transparent px-3 text-sm font-medium text-[var(--ck-text-primary)] transition-colors hover:bg-[var(--ck-white-70)]"
+                  className="h-8 rounded-[var(--ck-radius-card)] border border-[var(--ck-border-container)] bg-transparent px-3 text-sm font-medium text-[var(--ck-text-primary)] transition-colors hover:bg-[var(--ck-grey-200)]"
                 >
                   Cancel
                 </button>

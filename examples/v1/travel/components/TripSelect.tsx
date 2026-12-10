@@ -25,7 +25,7 @@ export function TripSelect({ className }: { className?: string }) {
           variant="ghost"
           disabled={trips.length === 0}
           className={cn(
-            "h-8 shrink-0 gap-1.5 rounded-[var(--ck-radius-card)] px-3 text-sm font-medium hover:bg-[var(--ck-white-70)]",
+            "h-8 shrink-0 gap-1.5 rounded-[var(--ck-radius-card)] px-3 text-sm font-medium hover:bg-[var(--ck-grey-200)]",
             className,
           )}
         >

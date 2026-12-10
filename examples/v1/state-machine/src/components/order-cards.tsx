@@ -12,7 +12,7 @@ export function OrderCard({ order, index }: { order: Order; index: number }) {
     // narrowest beside the chat on a tablet, where a photo beside the details
     // would leave the car's name one word per line. There the photo goes on
     // top instead.
-    <div className="@container rounded-[var(--ck-radius-card)] bg-[var(--ck-white-70)]">
+    <div className="@container rounded-[var(--ck-radius-card)] bg-[var(--ck-grey-200)]">
       <div className="flex flex-col gap-3 p-3 @min-[18rem]:flex-row @min-[18rem]:items-start">
         {/* Car Image */}
         <div className="relative shrink-0 @min-[18rem]:w-28 @min-[26rem]:w-[140px]">

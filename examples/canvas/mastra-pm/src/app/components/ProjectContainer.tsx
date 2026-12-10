@@ -12,7 +12,7 @@ interface ProjectContainerProps {
 export function ProjectContainer({ state, themeColor }: ProjectContainerProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <section className="ck-glass flex shrink-0 flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
+      <section className="ck-card flex shrink-0 flex-col gap-4 p-4 xl:flex-row xl:items-center xl:justify-between">
         <ProjectHeader
           name={state?.projectName}
           description={state?.projectDescription}

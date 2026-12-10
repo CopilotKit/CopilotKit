@@ -32,7 +32,7 @@ export function AddResourceDialog({
         <Button
           variant="ghost"
           size="sm"
-          className="h-8 gap-1.5 rounded-[var(--ck-radius-card)] px-3 text-sm font-medium text-[var(--ck-text-primary)] hover:bg-[var(--ck-white-70)]"
+          className="h-8 gap-1.5 rounded-[var(--ck-radius-card)] px-3 text-sm font-medium text-[var(--ck-text-primary)] hover:bg-[var(--ck-grey-200)]"
         >
           <Plus aria-hidden="true" className="size-4" /> Add resource
         </Button>

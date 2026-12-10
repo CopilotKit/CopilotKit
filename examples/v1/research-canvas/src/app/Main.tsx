@@ -82,12 +82,12 @@ export default function Main() {
       </DemoHeader>
 
       <div className="flex flex-col gap-2 lg:min-h-0 lg:flex-1 lg:flex-row">
-        <main className="ck-glass lg:min-h-0 lg:flex-1 lg:basis-auto lg:overflow-hidden">
+        <main className="ck-card lg:min-h-0 lg:flex-1 lg:basis-auto lg:overflow-hidden">
           <ResearchCanvas />
         </main>
         <aside
           aria-label="Research assistant"
-          className="ck-glass ck-chat-embedded flex h-[72dvh] min-h-[420px] flex-col overflow-hidden max-lg:order-first lg:h-auto lg:min-h-0 lg:w-[440px] lg:flex-none"
+          className="ck-card ck-chat-embedded flex h-[72dvh] min-h-[420px] flex-col overflow-hidden max-lg:order-first lg:h-auto lg:min-h-0 lg:w-[440px] lg:flex-none"
         >
           {researchAgent.isRunning && state.logs.length > 0 && (
             <div className="max-h-[40%] shrink-0 overflow-y-auto border-b-2 border-[var(--ck-border-default)] p-4">

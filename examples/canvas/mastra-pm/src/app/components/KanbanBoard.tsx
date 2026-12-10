@@ -30,7 +30,7 @@ export function KanbanBoard({ state, themeColor }: KanbanBoardProps) {
             <section
               key={status}
               aria-label={label}
-              className="ck-glass flex min-h-0 flex-col"
+              className="ck-card flex min-h-0 flex-col"
               style={tint}
             >
               <div className="flex items-center gap-2 px-4 pt-4 pb-3">
@@ -41,7 +41,7 @@ export function KanbanBoard({ state, themeColor }: KanbanBoardProps) {
                 <h3 className="text-sm font-semibold text-[var(--ck-text-primary)]">
                   {label}
                 </h3>
-                <span className="ml-auto rounded-full bg-[var(--ck-white-70)] px-2 py-0.5 text-xs font-medium text-[var(--ck-text-secondary)] tabular-nums">
+                <span className="ml-auto rounded-full bg-[var(--ck-grey-200)] px-2 py-0.5 text-xs font-medium text-[var(--ck-text-secondary)] tabular-nums">
                   {tasks.length}
                   <span className="sr-only">
                     {tasks.length === 1 ? " task" : " tasks"}

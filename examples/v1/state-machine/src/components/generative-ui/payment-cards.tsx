@@ -92,7 +92,7 @@ const CreditCard = ({
       aria-label={`Pay with ${cardInfo.type} ending in ${lastFour}, ${cardInfo.name}`}
       className={cardClassName}
       style={{
-        background: "linear-gradient(135deg, #010507 0%, #45454d 100%)",
+        background: "linear-gradient(135deg, #141021 0%, #45454d 100%)",
       }}
     >
       {/* Card Header */}

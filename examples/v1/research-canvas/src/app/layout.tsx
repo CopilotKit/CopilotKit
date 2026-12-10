@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Spline_Sans_Mono } from "next/font/google";
 import "@copilotkit/react-core/v2/styles.css";
 import "./globals.css";
-import { BlurBackdrop } from "@/components/BlurBackdrop";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -28,10 +27,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${jakarta.variable} ${splineMono.variable}`}>
-      <body>
-        <BlurBackdrop />
-        {children}
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

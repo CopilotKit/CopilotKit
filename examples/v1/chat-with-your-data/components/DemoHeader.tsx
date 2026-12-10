@@ -19,7 +19,7 @@ export function DemoHeader({
   children,
 }: DemoHeaderProps) {
   return (
-    <header className="ck-glass relative z-10 flex h-14 shrink-0 items-center gap-4 px-4">
+    <header className="ck-card relative z-10 flex h-14 shrink-0 items-center gap-4 px-4">
       <div className="flex min-w-0 flex-1 items-baseline gap-3">
         {/* From 640px up the description shows; it gives way before the title. */}
         <h1 className="truncate text-[18px] leading-5 font-light text-[var(--ck-text-primary)] sm:shrink-0">
@@ -34,7 +34,7 @@ export function DemoHeader({
         href={sourceHref}
         target="_blank"
         rel="noreferrer"
-        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--ck-radius-card)] px-3 text-sm font-medium text-[var(--ck-text-primary)] transition-colors hover:bg-[var(--ck-white-70)]"
+        className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--ck-radius-card)] px-3 text-sm font-medium text-[var(--ck-text-primary)] transition-colors hover:bg-[var(--ck-grey-200)]"
       >
         View source
         <svg

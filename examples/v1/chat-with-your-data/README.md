@@ -74,7 +74,6 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${jakarta.variable} ${splineMono.variable}`}>
       <body>
-        <BlurBackdrop />
         <CopilotKit runtimeUrl="/api/copilotkit" useSingleEndpoint={false}>
           {children}
         </CopilotKit>
@@ -251,11 +250,11 @@ The dashboard uses CSS variables to customize the appearance of the CopilotKit c
   --cpk-font-sans: var(--ck-font-sans);
   --cpk-default-mono-font-family: var(--ck-font-mono);
   --cpk-font-mono: var(--ck-font-mono);
-  --foreground: #010507;
-  --primary: #010507;
+  --foreground: #141021;
+  --primary: #141021;
   --primary-foreground: #ffffff;
   --muted-foreground: #57575b;
-  --ring: #010507;
+  --ring: #141021;
 }
 ```
 

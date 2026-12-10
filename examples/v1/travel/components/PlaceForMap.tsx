@@ -59,7 +59,7 @@ export function PlaceForMap({ place, number, map }: PlaceProps) {
   return (
     <PlaceCard
       shouldShowCheckbox={false}
-      className="hover:bg-[var(--ck-white-70)]"
+      className="hover:bg-[var(--ck-grey-200)]"
       place={place}
       number={number}
       actions={actions}

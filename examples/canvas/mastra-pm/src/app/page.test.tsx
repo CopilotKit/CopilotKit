@@ -158,7 +158,7 @@ test("the theme tool tints the board and rejects invalid colors", async () => {
       await tool?.handler?.({ themeColor: "#008000" });
     });
 
-    // Every column carries the colour: a wash over the glass and a bar along
+    // Every column carries the colour: a wash over the card and a bar along
     // its top edge. Cards stay white, so their text keeps its contrast.
     for (const column of boardColumns(view.container)) {
       expect(column.style.backgroundImage).toContain("rgba(0, 128, 0, 0.18)");

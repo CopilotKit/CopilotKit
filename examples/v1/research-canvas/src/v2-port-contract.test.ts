@@ -48,7 +48,7 @@ test("leaves the chat's colors to the shared theme", () => {
   const themeStart = globalStyles.indexOf("/* ---- CopilotKit demo theme");
   expect(themeStart).toBeGreaterThanOrEqual(0);
   const theme = globalStyles.slice(themeStart);
-  expect(theme).toMatch(/--ck-text-primary:\s*#010507;/);
+  expect(theme).toMatch(/--ck-text-primary:\s*#141021;/);
   expect(theme).toMatch(/\[data-copilotkit\]\s*\{[^}]*--cpk-font-sans:/);
   expect(theme).toMatch(
     /\.ck-chat-embedded \[data-copilotkit\]\s*\{[^}]*background-color: transparent/,

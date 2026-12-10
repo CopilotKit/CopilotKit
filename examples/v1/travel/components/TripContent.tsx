@@ -23,7 +23,7 @@ function EmptyState({
     <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
       <span
         aria-hidden="true"
-        className="mb-1 flex size-10 items-center justify-center rounded-full bg-[var(--ck-white-70)] text-[var(--ck-text-primary)]"
+        className="mb-1 flex size-10 items-center justify-center rounded-full bg-[var(--ck-grey-200)] text-[var(--ck-text-primary)]"
       >
         <Icon className="size-4" />
       </span>

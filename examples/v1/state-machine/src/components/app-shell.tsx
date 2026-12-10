@@ -51,7 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <main className="flex flex-col gap-2 md:grid md:min-h-0 md:flex-1 md:grid-cols-[2fr_3fr]">
             <section
               aria-label="Orders and state"
-              className="ck-glass flex h-[560px] min-h-0 flex-col md:h-auto"
+              className="ck-card flex h-[560px] min-h-0 flex-col md:h-auto"
             >
               {children}
             </section>

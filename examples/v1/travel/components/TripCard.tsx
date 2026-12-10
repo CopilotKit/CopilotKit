@@ -20,7 +20,7 @@ export function TripCard({ className, map }: TripCardProps) {
   return (
     <section
       aria-label="Selected trip"
-      className={cn("ck-glass flex min-h-0 flex-col", className)}
+      className={cn("ck-card flex min-h-0 flex-col", className)}
     >
       <header className="flex items-start gap-2 p-4 pb-3">
         <div className="min-w-0 flex-1">
