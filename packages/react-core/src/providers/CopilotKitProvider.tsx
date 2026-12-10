@@ -38,7 +38,7 @@ import {
   LicenseContext,
 } from "../context";
 import type { CopilotKitContextValue } from "../context";
-export type { CopilotKitContextValue } from "../context";
+export type { CopilotKitContextValue, UseCopilotKitResult } from "../context";
 export { CopilotKitContext, useLicenseContext } from "../context";
 import { CopilotKitInspector } from "../components/CopilotKitInspector";
 import { CopilotKitInspectorContextProvider } from "../components/CopilotKitInspectorContext";
