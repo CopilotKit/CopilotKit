@@ -113,7 +113,7 @@ export function PieChart({
   data,
   category,
   index,
-  colors = ["#3b82f6", "#64748b", "#10b981", "#f59e0b", "#94a3b8"],
+  colors = ["#5057cc", "#1b70c4", "#189370", "#ffac4d", "#afafb7"],
   valueFormatter = (value: number) => `${value}`,
   className,
   innerRadius = 0,

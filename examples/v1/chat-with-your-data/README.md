@@ -251,10 +251,18 @@ The dashboard uses CSS variables to customize the appearance of the CopilotKit c
   --cpk-default-mono-font-family: var(--ck-font-mono);
   --cpk-font-mono: var(--ck-font-mono);
   --foreground: #141021;
-  --primary: #141021;
+  --primary: #5057cc;
   --primary-foreground: #ffffff;
+  --secondary: #f4f4f8;
+  --secondary-foreground: #141021;
+  --muted: #f4f4f8;
   --muted-foreground: #57575b;
-  --ring: #141021;
+  --accent: #f0f0f4;
+  --accent-foreground: #141021;
+  --destructive: #c8323b;
+  --border: #e9e9ef;
+  --input: #e2e2ea;
+  --ring: #757cf2;
 }
 ```
 

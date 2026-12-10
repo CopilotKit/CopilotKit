@@ -9,7 +9,7 @@
    Append to the app's globals.css AFTER `@import "tailwindcss";` and the
    CopilotKit stylesheet import. Values follow the docs design system
    (showcase/shell-docs/DESIGN.md): white cards on the website's lilac-grey
-   frame, plum ink, lilac for focus, a hairline and a small indigo lift on
+   frame, plum ink, lilac-mid focus rings, a hairline and a small indigo lift on
    cards, and no glows, glass or blur. */
 
 :root {
@@ -21,6 +21,7 @@
   --ck-border-container: #dbdbe5;
   --ck-text-primary: #141021;
   --ck-lilac-ink: #5057cc;
+  --ck-ring: #757cf2;
   --ck-text-secondary: #57575b;
   --ck-text-disabled: #838389;
   --ck-text-invert: #ffffff;
@@ -68,7 +69,7 @@ textarea {
   caret-color: var(--ck-text-primary);
 }
 :focus-visible {
-  outline: 2px solid var(--ck-lilac-ink);
+  outline: 2px solid var(--ck-ring);
   outline-offset: 2px;
 }
 a {
@@ -113,17 +114,26 @@ samp {
 
 /* The chat sets its own font stack and neutrals through --cpk-* and shadcn
    variables on [data-copilotkit]; point them at the page fonts and the
-   docs design system's ink, lilac focus ring and neutrals. */
+   docs theme.css values (showcase/shell-docs/src/app/theme.css), so the
+   chat reads the docs' Ask CopilotKit palette. */
 [data-copilotkit] {
   --cpk-default-font-family: var(--ck-font-sans);
   --cpk-font-sans: var(--ck-font-sans);
   --cpk-default-mono-font-family: var(--ck-font-mono);
   --cpk-font-mono: var(--ck-font-mono);
   --foreground: #141021;
-  --primary: #141021;
+  --primary: #5057cc;
   --primary-foreground: #ffffff;
+  --secondary: #f4f4f8;
+  --secondary-foreground: #141021;
+  --muted: #f4f4f8;
   --muted-foreground: #57575b;
-  --ring: #5057cc;
+  --accent: #f0f0f4;
+  --accent-foreground: #141021;
+  --destructive: #c8323b;
+  --border: #e9e9ef;
+  --input: #e2e2ea;
+  --ring: #757cf2;
 }
 
 /* The global :focus-visible outline boxes the textarea inside the chat's
@@ -136,7 +146,7 @@ samp {
 }
 [data-copilotkit]
   [data-testid="copilot-chat-input"]:has(textarea:focus-visible) {
-  outline: 2px solid var(--ck-lilac-ink);
+  outline: 2px solid var(--ck-ring);
   outline-offset: 2px;
 }
 [data-copilotkit] [data-testid="copilot-chat-textarea"]::placeholder {

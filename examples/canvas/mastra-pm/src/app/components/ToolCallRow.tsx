@@ -34,7 +34,7 @@ export function ToolCallRow({ icon, label, detail, state }: ToolCallRowProps) {
         aria-hidden="true"
         className={`flex size-6 shrink-0 items-center justify-center rounded-full ${
           failed
-            ? "bg-[#fdecec] text-[#b42318]"
+            ? "bg-[#fdecec] text-[#c8323b]"
             : "bg-[var(--ck-grey-200)] text-[var(--ck-text-primary)]"
         }`}
       >
@@ -50,7 +50,7 @@ export function ToolCallRow({ icon, label, detail, state }: ToolCallRowProps) {
       </span>
       <span
         className={`shrink-0 font-medium ${
-          failed ? "text-[#b42318]" : "text-[var(--ck-text-primary)]"
+          failed ? "text-[#c8323b]" : "text-[var(--ck-text-primary)]"
         }`}
       >
         {label}

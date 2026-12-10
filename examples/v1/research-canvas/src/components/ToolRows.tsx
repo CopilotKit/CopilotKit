@@ -30,7 +30,7 @@ const BADGE: Record<RowState, string> = {
   done: "bg-white text-[var(--ck-text-secondary)]",
   stopped: "bg-white text-[var(--ck-text-secondary)]",
   warning: "bg-[#fef0c7] text-[#93370d]",
-  failed: "bg-[#fdecec] text-[#b42318]",
+  failed: "bg-[#fdecec] text-[#c8323b]",
 };
 
 const LABEL: Record<RowState, string> = {
@@ -38,7 +38,7 @@ const LABEL: Record<RowState, string> = {
   done: "text-[var(--ck-text-primary)]",
   stopped: "text-[var(--ck-text-primary)]",
   warning: "text-[#93370d]",
-  failed: "text-[#b42318]",
+  failed: "text-[#c8323b]",
 };
 
 /** One compact transcript line for a tool call: icon, label, the argument that matters. */

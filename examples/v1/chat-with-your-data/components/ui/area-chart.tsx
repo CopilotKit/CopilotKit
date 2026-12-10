@@ -34,7 +34,7 @@ export function AreaChart({
   data,
   index,
   categories,
-  colors = ["#3b82f6", "#10b981", "#64748b", "#f59e0b", "#ef4444"],
+  colors = ["#5057cc", "#189370", "#ffac4d", "#1b70c4", "#fa5f67"],
   valueFormatter = (value: number) => `${value}`,
   className,
   showLegend = true,

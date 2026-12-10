@@ -91,7 +91,7 @@ export function FillFormRow({
         aria-hidden="true"
         className={`flex size-6 shrink-0 items-center justify-center rounded-[var(--ck-radius-item)] ${
           failed
-            ? "bg-[#fdecec] text-[#b42318]"
+            ? "bg-[#fdecec] text-[#c8323b]"
             : "bg-[var(--ck-grey-100)] text-[var(--ck-text-secondary)]"
         }`}
       >
@@ -109,7 +109,7 @@ export function FillFormRow({
         className={`min-w-0 ${failed ? "" : "truncate"} text-[var(--ck-text-secondary)]`}
       >
         <span
-          className={`font-medium ${failed ? "text-[#b42318]" : "text-[var(--ck-text-primary)]"}`}
+          className={`font-medium ${failed ? "text-[#c8323b]" : "text-[var(--ck-text-primary)]"}`}
         >
           {LABELS[state]}
         </span>

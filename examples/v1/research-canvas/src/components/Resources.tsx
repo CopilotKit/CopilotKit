@@ -74,7 +74,7 @@ export function Resources({
               data-test-id="remove-resource"
               variant="ghost"
               size="icon"
-              className="absolute top-2 right-2 size-8 text-[var(--ck-text-secondary)] hover:bg-[#fdecec] hover:text-[#b42318]"
+              className="absolute top-2 right-2 size-8 text-[var(--ck-text-secondary)] hover:bg-[#fdecec] hover:text-[#c8323b]"
               onClick={(e) => {
                 e.stopPropagation();
                 removeResource?.(resource.url);

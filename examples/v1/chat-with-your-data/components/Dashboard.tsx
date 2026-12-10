@@ -71,11 +71,11 @@ export function Dashboard() {
 
   // Color palettes for different charts
   const colors = {
-    salesOverview: ["#3b82f6", "#10b981", "#ef4444"], // Blue, Green, Red
-    productPerformance: ["#3b82f6", "#64748b", "#94a3b8"], // Blue and slate, from the sales and category charts
-    categories: ["#3b82f6", "#64748b", "#10b981", "#f59e0b", "#94a3b8"], // Mixed
-    regional: ["#059669", "#10b981", "#34d399", "#6ee7b7", "#a7f3d0"], // Green spectrum
-    demographics: ["#f97316", "#f59e0b", "#eab308", "#facc15", "#fde047"], // Orange to Yellow
+    salesOverview: ["#5057cc", "#189370", "#fa5f67"], // Lilac, mint, red (docs --chart-1, -2, -5)
+    productPerformance: ["#5057cc", "#757cf2", "#bec2ff"], // Lilac family, as the sales line
+    categories: ["#5057cc", "#1b70c4", "#189370", "#ffac4d", "#afafb7"], // Docs chart colours, then grey
+    regional: ["#11785b", "#189370", "#4fd1a8", "#85ecce", "#dafbf1"], // Mint spectrum
+    demographics: ["#1b70c4", "#3d92e8", "#54a4f2", "#8dc1f1", "#c6e0f8"], // Signal blue spectrum
   };
 
   const metrics = [
