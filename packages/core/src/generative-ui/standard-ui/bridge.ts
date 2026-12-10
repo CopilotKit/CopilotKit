@@ -12,7 +12,7 @@ import type {
 import { exportA2UICatalog, isRecord } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
 import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
-import type { A2uiMessage, CoreToA2ui } from "@standard_ui/a2ui";
+import type { A2uiFromCoreConverter, A2uiMessage } from "@standard_ui/a2ui";
 import type {
   ClientEvent,
   SurfaceEvent,
@@ -51,7 +51,7 @@ export interface A2UIRenderBridgeOptions {
 /** The state of one surface in the bridge. */
 interface BridgedSurface {
   /** Keeps the A2UI mirror of the surface, so updates convert to small operations. */
-  converter: CoreToA2ui;
+  converter: A2uiFromCoreConverter<A2uiMessage>;
   /** The cumulative A2UI operations that the manager gets. */
   operations: A2UIOperation[];
   /** The document data that the operations already hold. */
