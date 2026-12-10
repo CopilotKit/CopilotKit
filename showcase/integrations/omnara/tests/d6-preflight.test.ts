@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { POST } from "../src/app/api/copilotkit/[[...slug]]/route";
+import {
+  createOmnaraFixturePreview,
+  omnaraD6ProfileError,
+} from "../src/lib/d6-preflight";
 
 const runtime = "http://localhost/api/copilotkit";
 const agentId = "agentic_chat";
@@ -50,6 +54,76 @@ function profileSummary(name: string, model: typeof aimockModel) {
     },
   };
 }
+
+test("fixture preview reuses profile reads while D6 checks the current profile", async (t) => {
+  const env = {
+    OMNARA_API_KEY: "test-key",
+    OMNARA_ORG_ID: orgId,
+    OMNARA_PROJECT_ID: projectId,
+    OMNARA_API_URL: "https://omnara.invalid/v1",
+    OMNARA_PROFILE: "preview-profile",
+  };
+  let now = Date.parse(timestamp);
+  let status = 503;
+  let model = aimockModel;
+  const fetchProfile = t.mock.method(globalThis, "fetch", async () => {
+    if (status !== 200) return Response.json({}, { status });
+    return Response.json({
+      data: [profileSummary(env.OMNARA_PROFILE, model)],
+      next_cursor: null,
+    });
+  });
+  t.mock.method(Date, "now", () => now);
+  const preview = createOmnaraFixturePreview(env);
+
+  assert.equal(await preview(), false);
+  assert.equal(await preview(), false);
+  assert.equal(
+    fetchProfile.mock.callCount(),
+    1,
+    "retry backoff on cold failure",
+  );
+
+  now += 10_000;
+  status = 200;
+  assert.deepEqual(await Promise.all([preview(), preview()]), [true, true]);
+  assert.equal(fetchProfile.mock.callCount(), 2, "one concurrent refresh");
+
+  now += 59_000;
+  status = 503;
+  assert.equal(await preview(), true);
+  assert.equal(fetchProfile.mock.callCount(), 2, "fresh result is reused");
+  assert.match((await omnaraD6ProfileError(env)) ?? "", /D6 preflight/);
+  assert.equal(
+    fetchProfile.mock.callCount(),
+    3,
+    "D6 ignores the preview cache",
+  );
+
+  now += 1_000;
+  assert.equal(await preview(), true, "keep the last verified fixture mode");
+  assert.equal(fetchProfile.mock.callCount(), 4);
+  now += 240_000;
+  assert.equal(await preview(), false, "expire a stale fixture result");
+
+  now += 10_000;
+  status = 200;
+  assert.equal(await preview(), true);
+  now += 60_000;
+  model = { provider_config: "live-provider", name: "live-model" };
+  assert.equal(
+    await preview(),
+    false,
+    "a verified live profile clears fixture mode",
+  );
+
+  now += 60_000;
+  model = aimockModel;
+  assert.equal(await preview(), true);
+  now += 60_000;
+  status = 403;
+  assert.equal(await preview(), false, "access denial clears fixture mode");
+});
 
 async function run(marked = true) {
   const session = await POST(
