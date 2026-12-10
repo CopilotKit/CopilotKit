@@ -62,6 +62,8 @@ interface CreateSseEventResponseParams {
    * run telemetry.
    */
   captureTelemetry?: boolean;
+  /** Whether an in-stream RUN_ERROR is counted as a failed execution. */
+  captureRunErrorTelemetry?: boolean;
   runtimeErrorReporter?: RuntimeErrorReporter;
   startTime?: number;
   /**
@@ -83,6 +85,7 @@ export function createSseEventResponse({
   telemetry = defaultTelemetry,
   executionSeed,
   captureTelemetry = true,
+  captureRunErrorTelemetry = true,
   runtimeErrorReporter,
   startTime,
   keepAliveIntervalSeconds,
@@ -266,7 +269,7 @@ export function createSseEventResponse({
             ),
             "sse.subscription",
           );
-          captureStreamErrored();
+          if (captureRunErrorTelemetry) captureStreamErrored();
         }
 
         // Broadcast to debug listeners BEFORE the stream-closed gate below.
