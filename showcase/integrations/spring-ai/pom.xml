@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.4</version>
+        <version>3.5.16</version>
         <relativePath/>
     </parent>
 
@@ -21,6 +21,10 @@
         <spring-ai.version>1.0.1</spring-ai.version>
         <ag-ui.version>0.0.1</ag-ui.version>
         <ag-ui.spring-ai.version>1.0.1</ag-ui.spring-ai.version>
+        <!-- Security floors above what Spring Boot 3.5.16 manages. Remove
+             these once the parent manages these versions or newer. -->
+        <tomcat.version>10.1.63</tomcat.version>
+        <jackson-bom.version>2.21.9</jackson-bom.version>
     </properties>
 
     <dependencyManagement>
