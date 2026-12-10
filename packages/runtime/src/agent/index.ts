@@ -1423,7 +1423,7 @@ export class BuiltInAgent extends AbstractAgent {
       let model = resolveModel(config.model, config.apiKey);
       const forwardedModel = input.forwardedProps?.model;
       if (
-        forwardedModel !== undefined &&
+        forwardedModel !== null &&
         this.canOverride("model") &&
         (typeof forwardedModel === "string" ||
           typeof forwardedModel === "object")
