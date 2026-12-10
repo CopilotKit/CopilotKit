@@ -38,12 +38,14 @@ describe("CopilotKitCore - abort during tool execution", () => {
         started = resolve;
       });
       const onToolExecutionEnd = vi.fn();
+      const onError = vi.fn();
       copilotKitCore.subscribe({
         onToolExecutionStart: async () => {
           started();
           await pending;
         },
         onToolExecutionEnd,
+        onError,
       });
       agent.setNewMessages([createToolCallMessage("slowTool")]);
 
@@ -55,6 +57,7 @@ describe("CopilotKitCore - abort during tool execution", () => {
 
       expect(handler).not.toHaveBeenCalled();
       expect(agent.runAgentCalls).toHaveLength(1);
+      expect(onError).not.toHaveBeenCalled();
       expect(onToolExecutionEnd).toHaveBeenCalledOnce();
       expect(onToolExecutionEnd).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -64,6 +67,87 @@ describe("CopilotKitCore - abort during tool execution", () => {
       );
     },
   );
+
+  it("does not cancel a new runTool call with an earlier stopped run's signal, while still cancelling in-flight runTool on stopAgent", async () => {
+    const agent = new MockAgent({ agentId: "test" });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test",
+      agent: agent as any,
+    });
+    const slowHandler = vi.fn(async () => "slow-done");
+    const manualHandler = vi.fn(async () => "manual-done");
+    copilotKitCore.addTool(
+      createTool({ name: "slowTool", handler: slowHandler }),
+    );
+    copilotKitCore.addTool(
+      createTool({ name: "manualTool", handler: manualHandler }),
+    );
+
+    let releaseSlowStart!: () => void;
+    const slowStartPending = new Promise<void>((resolve) => {
+      releaseSlowStart = resolve;
+    });
+    let slowStarted!: () => void;
+    const slowStart = new Promise<void>((resolve) => {
+      slowStarted = resolve;
+    });
+
+    let blockManualStart = false;
+    let releaseManualStart!: () => void;
+    const manualStartPending = new Promise<void>((resolve) => {
+      releaseManualStart = resolve;
+    });
+    let manualStarted!: () => void;
+    const manualStart = new Promise<void>((resolve) => {
+      manualStarted = resolve;
+    });
+
+    const onError = vi.fn();
+    copilotKitCore.subscribe({
+      onToolExecutionStart: async ({ toolName }) => {
+        if (toolName === "slowTool") {
+          slowStarted();
+          await slowStartPending;
+        } else if (toolName === "manualTool" && blockManualStart) {
+          manualStarted();
+          await manualStartPending;
+        }
+      },
+      onError,
+    });
+
+    agent.setNewMessages([createToolCallMessage("slowTool")]);
+    const stoppedRun = copilotKitCore.runAgent({ agent: agent as any });
+    await slowStart;
+    copilotKitCore.stopAgent({ agent: agent as any });
+
+    // Manual call started while the stopped run is still settling must succeed
+    const manualResult = await copilotKitCore.runTool({
+      name: "manualTool",
+      agentId: "test",
+    });
+    expect(manualHandler).toHaveBeenCalledOnce();
+    expect(manualResult.result).toBe("manual-done");
+    expect(manualResult.error).toBeUndefined();
+
+    releaseSlowStart();
+    await stoppedRun;
+    expect(slowHandler).not.toHaveBeenCalled();
+
+    // A subsequent manual call stopped while in flight must still abort cleanly
+    blockManualStart = true;
+    const abortedManual = copilotKitCore.runTool({
+      name: "manualTool",
+      agentId: "test",
+    });
+    await manualStart;
+    copilotKitCore.stopAgent({ agent: agent as any });
+    releaseManualStart();
+    const abortedResult = await abortedManual;
+    expect(manualHandler).toHaveBeenCalledOnce();
+    expect(abortedResult.error).toBe("Tool execution aborted");
+    expect(onError).not.toHaveBeenCalled();
+  });
 
   it("should NOT restart the run when stopAgent is called during tool execution", async () => {
     const agent = new MockAgent({ agentId: "test" });
