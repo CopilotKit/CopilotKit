@@ -653,6 +653,40 @@ export interface ThreadMessage {
 /** Response from {@link CopilotKitIntelligence.getThreadMessages}. */
 export interface ThreadMessagesResponse {
   messages: ThreadMessage[];
+  /**
+   * Present only when the request sent `after` and the platform knows the
+   * parameter.
+   *
+   * - `found: true`: `messages` holds only the messages after `messageId`.
+   *   If there are more than `limit` of them, it holds the newest `limit`
+   *   and `page.truncated` is `true`.
+   * - `found: false`: the client must replace what it holds. `messages` is
+   *   the full transcript, or its newest `limit` messages when `limit` was
+   *   sent.
+   *
+   * Older platforms ignore `after`, return the full transcript and leave
+   * this field out.
+   */
+  after?: { messageId: string; found: boolean };
+  /**
+   * Present only when the request sent `before` without `after` and the
+   * platform knows the parameter. With `found: true`, `messages` holds the
+   * messages before `messageId` (the newest `limit` of them when `limit` was
+   * sent). With `found: false`, `messages` is as if only `limit` was sent.
+   * When the request also sent `after`, the platform ignores `before`.
+   * Older platforms ignore `before`, return the full transcript and leave
+   * this field out.
+   */
+  before?: { messageId: string; found: boolean };
+  /**
+   * Present only when the request sent `limit`, or `before` without
+   * `after`, and the platform knows them. The runtime passes it through
+   * unchanged. `hasOlder` says whether there are older messages than the
+   * ones returned. `truncated` is `true` only when `after` was found and
+   * more than `limit` messages came after it. Older platforms ignore `limit`
+   * and `before`, return the full transcript and leave this field out.
+   */
+  page?: { hasOlder: boolean; olderThan: string | null; truncated?: boolean };
 }
 
 /**
@@ -732,6 +766,8 @@ export interface RenewThreadLockRequest {
 export interface CleanupThreadLockRequest {
   threadId: string;
   runId: string;
+  /** Aborts the request, e.g. when the caller stops waiting for it. */
+  signal?: AbortSignal;
 }
 
 export interface RenewThreadLockResponse {
@@ -2222,16 +2258,57 @@ export class CopilotKitIntelligence {
   /**
    * Fetch the full message history for a thread.
    *
-   * @returns All persisted messages in chronological order.
+   * With `after`, sends `after=<messageId>` so the platform can return only
+   * the messages after that id. The response then carries an `after` field
+   * that says whether the id was found. If it was not found, the client must
+   * replace what it holds with the returned messages.
+   *
+   * With `before`, sends `before=<messageId>` so the platform can return only
+   * the messages before that id, and the response carries a `before` field.
+   * The platform ignores `before` when `after` is also sent.
+   *
+   * With `limit`, sends `limit=<n>` so the platform returns at most that many
+   * messages, always the newest of the selected ones (the platform caps
+   * `limit` at 1000). The response then carries a `page` field. `limit`
+   * applies whether or not `after` or `before` was found.
+   *
+   * Platform versions that do not know these parameters ignore them and
+   * return the full transcript with no `after`, `before` or `page` field.
+   *
+   * @returns The selected messages in chronological order.
    * @throws {@link PlatformRequestError} on non-2xx responses.
    */
   async getThreadMessages(params: {
     threadId: string;
     userId: string;
+    /**
+     * Return only the messages after this message id, when the platform
+     * supports it. If the id is not found, the platform returns the full
+     * transcript (or its newest `limit` messages) to replace what the client
+     * holds.
+     */
+    after?: string;
+    /**
+     * Return only the messages before this message id, when the platform
+     * supports it. Ignored when `after` is sent. If the id is not found, the
+     * result is as if only `limit` was sent.
+     */
+    before?: string;
+    /**
+     * Return at most this many messages, the newest of the selected ones,
+     * when the platform supports it. Applies with or without `after` and
+     * `before`, found or not.
+     */
+    limit?: number;
     /** Internal managed-Channel delivery context for shared Thread access. */
     channelDeliveryId?: string;
   }): Promise<ThreadMessagesResponse> {
-    const qs = new URLSearchParams({ userId: params.userId }).toString();
+    const qs = new URLSearchParams({
+      userId: params.userId,
+      ...(params.after ? { after: params.after } : {}),
+      ...(params.before ? { before: params.before } : {}),
+      ...(params.limit ? { limit: String(params.limit) } : {}),
+    }).toString();
     return this.#request<ThreadMessagesResponse>(
       "GET",
       `/api/threads/${encodeURIComponent(params.threadId)}/messages?${qs}`,
@@ -2336,11 +2413,43 @@ export class CopilotKitIntelligence {
     /** The end user the read is for, as `identifyUser` returned it (not project-prefixed). */
     userId: string;
   }): Promise<ThreadStateResponse> {
+    return this.#getThreadState(params);
+  }
+
+  /**
+   * @internal Reads the state a run on the thread starts from, or undefined
+   * when the platform does not serve stored state. That platform answers
+   * 404, which is logged at debug rather than as a failed request.
+   *
+   * @throws {@link PlatformRequestError} on any other non-2xx response.
+   */
+  async ɵgetStoredThreadState(params: {
+    threadId: string;
+    userId: string;
+  }): Promise<ThreadStateResponse | undefined> {
+    try {
+      return await this.#getThreadState(params, NOT_FOUND);
+    } catch (error) {
+      if (error instanceof PlatformRequestError && error.status === 404) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  async #getThreadState(
+    params: { threadId: string; userId: string },
+    expectedStatuses?: ReadonlySet<number>,
+  ): Promise<ThreadStateResponse> {
     requireThreadReadUserId("getThreadState", params.userId);
     const qs = new URLSearchParams({ userId: params.userId }).toString();
     return this.#request<ThreadStateResponse>(
       "GET",
       `/api/_inspect/threads/${encodeURIComponent(params.threadId)}/state?${qs}`,
+      undefined,
+      undefined,
+      undefined,
+      expectedStatuses,
     );
   }
 
@@ -2490,6 +2599,8 @@ export class CopilotKitIntelligence {
       {
         runId: params.runId,
       },
+      undefined,
+      params.signal,
     );
   }
 

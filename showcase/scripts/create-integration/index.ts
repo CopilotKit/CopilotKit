@@ -469,7 +469,8 @@ function generateManifest(args: CLIArgs, features: Feature[]): string {
   };
 
   const MANAGED_PLATFORMS: Record<string, { name: string; url: string }> = {
-    LangGraph: { name: "LangGraph Platform", url: "https://langsmith.com" },
+    LangChain: { name: "LangSmith Deployment", url: "https://langsmith.com" },
+    LangGraph: { name: "LangSmith Deployment", url: "https://langsmith.com" },
     Mastra: { name: "Mastra Cloud", url: "https://mastra.ai/cloud" },
     CrewAI: { name: "CrewAI Enterprise", url: "https://crewai.com/amp" },
     Agno: { name: "Agent OS", url: "https://os.agno.com" },
@@ -589,49 +590,21 @@ export default config;
 `;
 }
 
+// Every integration shares one root stylesheet, so copy it rather than keep a
+// second version here. The demos need its `height: 100%` on <html> and <body>:
+// without it a full-page <CopilotChat> shrinks to the height of its welcome
+// screen and sits at the top of the page.
+const CANONICAL_GLOBALS_CSS_PATH = path.join(
+  ROOT,
+  "integrations",
+  "langgraph-python",
+  "src",
+  "app",
+  "globals.css",
+);
+
 function generateGlobalsCss(): string {
-  return `@import "tailwindcss";
-@import "@copilotkit/react-core/v2/styles.css";
-
-/* The layout's theme script puts \`class="dark"\` on <html>; \`dark:\` follows it. */
-@custom-variant dark (&:where(.dark, .dark *));
-
-:root {
-    color-scheme: light;
-    --copilot-kit-background-color: #f8f9fa;
-    --copilot-kit-primary-color: #0066ff;
-    --background: #ffffff;
-    --foreground: #1a1a18;
-    --border: #dbdbe5;
-}
-
-:root.dark {
-    color-scheme: dark;
-    --background: #0a0a0a;
-    --foreground: #fafafa;
-    --border: #303136;
-}
-
-/* In dark mode, a \`border\` without a color takes --border, not currentColor. */
-@layer base {
-    .dark *,
-    .dark ::before,
-    .dark ::after {
-        border-color: var(--border);
-    }
-}
-
-* {
-    box-sizing: border-box;
-}
-
-body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    min-height: 100vh;
-    background: var(--background);
-    color: var(--foreground);
-}
-`;
+  return fs.readFileSync(CANONICAL_GLOBALS_CSS_PATH, "utf-8");
 }
 
 function generateIndexPage(args: CLIArgs, features: Feature[]): string {
@@ -981,7 +954,8 @@ export const POST = async (req: NextRequest) => {
 }
 
 function generateHealthRoute(args: CLIArgs): string {
-  const isLangGraph = args.name.startsWith("LangGraph");
+  const isLangGraph =
+    args.name.startsWith("LangChain") || args.name.startsWith("LangGraph");
   const isInProcess = args.language === "typescript" && !isLangGraph;
 
   const agentUrl = isInProcess
@@ -990,7 +964,7 @@ function generateHealthRoute(args: CLIArgs): string {
       ? "http://localhost:8123"
       : "http://localhost:8000";
 
-  // LangGraph Platform (dev server default `:8123`) exposes `/ok`; our
+  // LangGraph Server (`langgraph dev` default `:8123`) exposes `/ok`; our
   // custom FastAPI backends expose `/health`. Individual starters may
   // override the port (e.g. `examples/v2/interrupts-langgraph` uses
   // `:8125`) — the template's constant below is only the default for
@@ -1069,8 +1043,9 @@ export async function GET(req: NextRequest) {
 }
 
 function generateDebugRoute(args: CLIArgs): string {
-  const isLangGraph = args.name.startsWith("LangGraph");
-  // LangGraph Platform exposes /ok; our backends expose /health
+  const isLangGraph =
+    args.name.startsWith("LangChain") || args.name.startsWith("LangGraph");
+  // LangGraph Server exposes /ok; our backends expose /health
   const probePath = isLangGraph ? "/ok" : "/health";
 
   return `import { NextRequest, NextResponse } from "next/server";

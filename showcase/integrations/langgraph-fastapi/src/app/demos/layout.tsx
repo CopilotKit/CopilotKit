@@ -39,11 +39,11 @@ export async function generateMetadata(): Promise<Metadata> {
   const pathname = h.get("x-pathname") ?? "";
   const match = pathname.match(/^\/demos\/([^/]+)/);
   const slug = match?.[1];
-  if (!slug) return { title: "LangGraph (FastAPI)" };
+  if (!slug) return { title: "LangChain (Python, FastAPI)" };
 
   const index = loadDemoIndex();
   const demoName = index.get(slug) ?? titleCase(slug);
-  return { title: `LangGraph (FastAPI) - ${demoName}` };
+  return { title: `LangChain (Python, FastAPI) - ${demoName}` };
 }
 
 export default function DemosLayout({

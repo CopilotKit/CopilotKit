@@ -18,6 +18,7 @@ import { CopilotKitCoreErrorCode } from "./core";
 import { AgentThreadLockedError } from "../intelligence-agent";
 import type { FrontendTool } from "../types";
 import { isAbortError } from "../utils/abort-error";
+import { ɵgetConnectRunErrorPhase } from "../utils/connect-replay";
 import type { CopilotKitCoreContinuationHandoff } from "./state-manager";
 import {
   isForwardedToClientPlaceholder,
@@ -40,6 +41,21 @@ import { WebMCPRegistry } from "./webmcp";
  * takes no reason and whose signals never expose one.
  */
 const liveHITLStops = new WeakMap<AbortSignal, () => boolean>();
+
+/**
+ * Edits `agent.messages` by replacing the array instead of changing it in
+ * place. The current array may be the one the agent emitted with its last
+ * update, which subscribers and stored snapshots still hold. Like the in-place
+ * edit it replaces, this notifies no subscriber.
+ */
+function editAgentMessages(
+  agent: AbstractAgent,
+  edit: (messages: Message[]) => void,
+): void {
+  const messages = [...agent.messages];
+  edit(messages);
+  agent.messages = messages;
+}
 
 // Explicitly stopping a live approval must retain its error result. History
 // restoration and thread-switch cancellation instead discard the old result.
@@ -283,6 +299,18 @@ export class RunHandler {
   private _webmcpRegistry = new WebMCPRegistry();
 
   /**
+   * Whether this core keeps its tools registered with WebMCP. While stopped,
+   * every registration is released and registry changes register nothing.
+   */
+  private _webmcpStarted = true;
+
+  /**
+   * Whether tools that do not set `webmcp` themselves are registered with
+   * WebMCP. See `CopilotKitCoreConfig.defaultWebMCPTools`.
+   */
+  private _defaultWebMCPTools = false;
+
+  /**
    * Tracks the threadId of the most recent `connectAgent` call so we
    * can distinguish a fresh thread restore (different threadId than
    * last time — chat is rebuilding state from scratch, must clear
@@ -409,7 +437,12 @@ export class RunHandler {
   /**
    * Initialize with tools
    */
-  initialize(tools: FrontendTool<any>[]): void {
+  initialize(
+    tools: FrontendTool<any>[],
+    options: { defaultWebMCPTools?: boolean; deferWebMCP?: boolean } = {},
+  ): void {
+    this._defaultWebMCPTools = options.defaultWebMCPTools ?? false;
+    this._webmcpStarted = !options.deferWebMCP;
     // Copied, like `setTools` does: the merged view is memoized, so holding the
     // caller's array would let an in-place mutation of it go unnoticed. (It
     // also used to be mutated from this side — `addTool` pushed straight onto
@@ -582,6 +615,11 @@ export class RunHandler {
     const connection = {};
     this._connectionGenerations.set(agent, connection);
     const incomingThreadId = agent.threadId ?? null;
+    // Suggestions generated for the thread the agent leaves must not show in
+    // the one it connects to.
+    if (agent.agentId) {
+      this._internal.suggestionEngine.syncThread(agent.agentId);
+    }
     const previousReplay = this._interactionAbortControllers.get(agent);
     if (previousReplay && previousReplay.threadId !== incomingThreadId) {
       for (const controller of previousReplay.controllers) controller.abort();
@@ -644,7 +682,10 @@ export class RunHandler {
       // Re-apply current headers (merged on top of the agent's own headers)
       // so the token in effect right now is what this connect carries — not
       // a value resolved earlier (#1937).
-      const headersApplied = this._internal.prepareAgentHeadersForRun(agent);
+      const headersApplied = this._internal.prepareAgentHeadersForRun(
+        agent,
+        !(agent.agentId && incomingThreadId),
+      );
       if (headersApplied) await headersApplied;
 
       // Notify subscribers (e.g. the inspector) about the agent that is about
@@ -670,9 +711,12 @@ export class RunHandler {
         {
           forwardedProps: this._internal.getPropertiesForAgent(agent.agentId),
           tools: this.buildFrontendTools(agent.agentId),
-          context: this._internal.getContextForAgent(agent.agentId),
+          context: this._internal.getContextForAgent(
+            agent.agentId,
+            agent.threadId,
+          ),
         },
-        this.createAgentErrorSubscriber(agent),
+        this.createAgentErrorSubscriber(agent, "connect"),
       );
 
       // Connecting ends when history is restored, not when a human answers.
@@ -760,12 +804,23 @@ export class RunHandler {
     // Re-apply current headers (merged on top of the agent's own headers) so
     // the token in effect right now is what this run carries — not a value
     // resolved earlier (#1937).
+    const originatingThreadId = agent.threadId;
     try {
-      const headersApplied = this._internal.prepareAgentHeadersForRun(agent);
+      const headersApplied = this._internal.prepareAgentHeadersForRun(
+        agent,
+        !(agent.agentId && originatingThreadId),
+      );
       if (headersApplied) await headersApplied;
-    } catch {
-      // Already reported as HEADER_RESOLUTION_FAILED by the resolver.
+    } catch (error) {
       continuationHandoff?.cancel();
+      await this._internal.emitError({
+        error: error instanceof Error ? error : new Error(String(error)),
+        code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
+        context: {
+          agentId: agent.agentId,
+          threadId: originatingThreadId,
+        },
+      });
       return { result: undefined, newMessages: [] };
     }
 
@@ -875,6 +930,7 @@ export class RunHandler {
       let logicalRunId = resumedRunId ?? runId;
       const agentSubscriber = this.createAgentErrorSubscriber(
         agent,
+        "run",
         controller.signal,
       );
       let started = false;
@@ -897,6 +953,35 @@ export class RunHandler {
         }
         return onRunStartedEvent?.(params);
       };
+      // Only a run that finished cleanly can leave an advertised call open by
+      // mistake. An interrupted run leaves its calls for the interrupt's
+      // answer, a stopped run ends with a `cancelled` outcome, and a failed
+      // run never finished. The state manager tracks interrupts too, but only
+      // for registered agents, not the per-thread clones that runs use. A
+      // stream can carry more than one run, so one that ends any other way
+      // keeps every call open, even if a later run finishes cleanly.
+      let finishedCleanly = false;
+      let leftCallsOpen = false;
+      const onRunFinishedEvent = agentSubscriber.onRunFinishedEvent;
+      const onRunErrorEvent = agentSubscriber.onRunErrorEvent;
+      const onCustomEvent = agentSubscriber.onCustomEvent;
+      agentSubscriber.onRunFinishedEvent = (params) => {
+        const outcome = params.event.outcome?.type;
+        if (outcome === undefined || outcome === "success") {
+          finishedCleanly = true;
+        } else {
+          leftCallsOpen = true;
+        }
+        return onRunFinishedEvent?.(params);
+      };
+      agentSubscriber.onRunErrorEvent = (params) => {
+        leftCallsOpen = true;
+        return onRunErrorEvent?.(params);
+      };
+      agentSubscriber.onCustomEvent = (params) => {
+        if (params.event.name === "on_interrupt") leftCallsOpen = true;
+        return onCustomEvent?.(params);
+      };
       // An internal continuation (a human-in-the-loop tool resolved and this is
       // the recursive follow-up) deliberately does NOT pin the originating run
       // id on the wire. Pinning it made the transport treat the follow-up as a
@@ -911,6 +996,7 @@ export class RunHandler {
       // reported under it. So external tracing still gets a single run without
       // the wire having to lie about which invocation this is.
       const pinRunIdOnWire = runId !== undefined && !continuationHandoff;
+      const tools = this.buildFrontendTools(agent.agentId);
       const agentRunInput = {
         forwardedProps: {
           ...this._internal.getPropertiesForAgent(agent.agentId),
@@ -919,8 +1005,12 @@ export class RunHandler {
         },
         ...(resume !== undefined ? { resume } : {}),
         ...(pinRunIdOnWire ? { runId } : {}),
-        tools: this.buildFrontendTools(agent.agentId),
-        context: this._internal.getContextForAgent(agent.agentId),
+        tools,
+        // The thread actually run: a per-thread clone carries its own.
+        context: this._internal.getContextForAgent(
+          agent.agentId,
+          agent.threadId,
+        ),
       };
       const runAgentResult = await agent.runAgent(
         agentRunInput,
@@ -937,6 +1027,10 @@ export class RunHandler {
         agent,
         runId: logicalRunId,
         runController: controller,
+        advertisedToolNames:
+          finishedCleanly && !leftCallsOpen
+            ? new Set(tools.map((tool) => tool.name))
+            : undefined,
       });
     } catch (error) {
       logicalHandoff?.cancel();
@@ -998,6 +1092,7 @@ export class RunHandler {
     toolExecutionMode = "all",
     runController,
     signal = runController?.signal,
+    advertisedToolNames,
     connectionGeneration,
   }: {
     runAgentResult: RunAgentResult;
@@ -1007,6 +1102,11 @@ export class RunHandler {
     /** Controller of the run that produced this result; follow-ups share it. */
     runController?: AbortController;
     signal?: AbortSignal;
+    /**
+     * Tools the run was offered, set only when it finished cleanly. A call to
+     * one of them that nothing handles any more is answered with an error.
+     */
+    advertisedToolNames?: ReadonlySet<string>;
     connectionGeneration?: object;
   }): Promise<RunAgentResult> {
     const { newMessages } = runAgentResult;
@@ -1136,21 +1236,47 @@ export class RunHandler {
           ) {
             continue;
           }
+
+          // An advertised tool that is gone can never replace the
+          // placeholder, so clear every placeholder for the not-found answer
+          // below, unless a run result already carries a real answer. A
+          // placeholder left behind would stay the call's only result.
+          const runResults = newMessages.filter(
+            (m) => m.role === "tool" && m.toolCallId === toolCall.id,
+          );
+          const answersRemovedTool =
+            !executableTool &&
+            !!advertisedToolNames?.has(toolCall.function.name) &&
+            runResults.every((m) => this.isFrontendPlaceholderResult(m));
+
           if (
             existingResult &&
             this.isFrontendPlaceholderResult(existingResult) &&
-            (toolExecutionMode === "restore" || executableTool?.handler)
+            (toolExecutionMode === "restore" ||
+              executableTool?.handler ||
+              answersRemovedTool)
           ) {
-            if (existingResultIndex !== -1)
-              newMessages.splice(existingResultIndex, 1);
-            existingResult = undefined;
+            if (answersRemovedTool) {
+              // All placeholders go; the arms below remove only the first.
+              // One left behind would stay the call's only result.
+              this.removePlaceholderResults(newMessages, toolCall.id);
+              editAgentMessages(agent, (messages) =>
+                this.removePlaceholderResults(messages, toolCall.id),
+              );
+            } else {
+              if (existingResultIndex !== -1)
+                newMessages.splice(existingResultIndex, 1);
 
-            const agentMsgIdx = agent.messages.findIndex(
-              (m) => m.role === "tool" && m.toolCallId === toolCall.id,
-            );
-            if (agentMsgIdx !== -1) {
-              agent.messages.splice(agentMsgIdx, 1);
+              const agentMsgIdx = agent.messages.findIndex(
+                (m) => m.role === "tool" && m.toolCallId === toolCall.id,
+              );
+              if (agentMsgIdx !== -1) {
+                editAgentMessages(agent, (messages) =>
+                  messages.splice(agentMsgIdx, 1),
+                );
+              }
             }
+            existingResult = undefined;
           }
 
           if (!existingResult) {
@@ -1224,6 +1350,13 @@ export class RunHandler {
                     ownsHandlerFollowUp ||= !!fallbackTool.handler;
                     needsFollowUp = true;
                   }
+                } else if (advertisedToolNames?.has(toolCall.function.name)) {
+                  await this.rejectUnregisteredTool(
+                    toolCall,
+                    message,
+                    agent,
+                    agentId,
+                  );
                 }
               }
             } finally {
@@ -1351,6 +1484,23 @@ export class RunHandler {
       insertAt++;
     }
     return insertAt;
+  }
+
+  /** Removes, in place, every placeholder result for `toolCallId`. */
+  private removePlaceholderResults(
+    messages: Message[],
+    toolCallId: string,
+  ): void {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      if (
+        m.role === "tool" &&
+        m.toolCallId === toolCallId &&
+        this.isFrontendPlaceholderResult(m)
+      ) {
+        messages.splice(i, 1);
+      }
+    }
   }
 
   /** Identify transport placeholders that must not count as completed answers. */
@@ -1555,7 +1705,9 @@ export class RunHandler {
         content: handlerResult.content,
         ...(handlerResult.error ? { error: handlerResult.error } : {}),
       };
-      agent.messages.splice(insertAt, 0, toolMessage);
+      editAgentMessages(agent, (messages) =>
+        messages.splice(insertAt, 0, toolMessage),
+      );
 
       if (!handlerResult.error && tool?.followUp !== false) {
         return true; // Needs follow-up
@@ -1715,7 +1867,9 @@ export class RunHandler {
         content: toolCallResult,
         ...(errorMessage ? { error: errorMessage } : {}),
       };
-      agent.messages.splice(insertAt, 0, toolMessage);
+      editAgentMessages(agent, (messages) =>
+        messages.splice(insertAt, 0, toolMessage),
+      );
 
       if (!errorMessage && wildcardTool?.followUp !== false) {
         return true; // Needs follow-up
@@ -1723,6 +1877,56 @@ export class RunHandler {
     }
 
     return false;
+  }
+
+  /**
+   * Answer a call to a tool the run was offered but that no frontend tool (and
+   * no wildcard) handles any more, e.g. because its component unmounted. Left
+   * open, the call has no result, and providers reject every later request in
+   * the thread. Like a failed handler, the error result starts no follow-up:
+   * the model sees it on the next turn.
+   */
+  private async rejectUnregisteredTool(
+    toolCall: ToolCall,
+    message: Message,
+    agent: AbstractAgent,
+    agentId: string,
+  ): Promise<void> {
+    const messageIndex = agent.messages.findIndex((m) => m.id === message.id);
+    if (
+      messageIndex === -1 ||
+      agent.messages.some(
+        (m) => m.role === "tool" && m.toolCallId === toolCall.id,
+      )
+    ) {
+      return;
+    }
+
+    const error = new Error(`Tool not found: ${toolCall.function.name}`);
+    const errorMessage = toolFailureMessage(error);
+    editAgentMessages(agent, (messages) =>
+      messages.splice(
+        this.toolResultInsertionIndex(messages, messageIndex, toolCall.id),
+        0,
+        {
+          id: randomUUID(),
+          role: "tool",
+          toolCallId: toolCall.id,
+          content: `Error: ${errorMessage}`,
+          error: errorMessage,
+        },
+      ),
+    );
+    await this._internal.emitError({
+      error,
+      code: CopilotKitCoreErrorCode.TOOL_NOT_FOUND,
+      context: {
+        agentId,
+        toolCallId: toolCall.id,
+        toolName: toolCall.function.name,
+        messageId: message.id,
+      },
+    });
   }
 
   /**
@@ -1778,7 +1982,7 @@ export class RunHandler {
     };
 
     // 4. Push assistant message into agent's messages
-    agent.messages.push(assistantMessage);
+    editAgentMessages(agent, (messages) => messages.push(assistantMessage));
 
     // 5. Execute the tool handler (if it has one)
     let handlerResult: ExecuteToolHandlerResult = {
@@ -1812,10 +2016,12 @@ export class RunHandler {
       (m) => m.id === assistantMessage.id,
     );
     if (assistantIndex !== -1) {
-      agent.messages.splice(assistantIndex + 1, 0, toolResultMessage);
+      editAgentMessages(agent, (messages) =>
+        messages.splice(assistantIndex + 1, 0, toolResultMessage),
+      );
     } else {
       // Fallback: push to end if assistant message was removed
-      agent.messages.push(toolResultMessage);
+      editAgentMessages(agent, (messages) => messages.push(toolResultMessage));
     }
 
     // 7. Handle followUp (only if no error)
@@ -1827,7 +2033,7 @@ export class RunHandler {
           role: "user",
           content: followUp,
         };
-        agent.messages.push(userMessage);
+        editAgentMessages(agent, (messages) => messages.push(userMessage));
       }
       // Yield to the framework scheduler so deferred state updates (e.g. React
       // useEffect in useAgentContext) can complete before the follow-up run reads
@@ -1894,18 +2100,69 @@ export class RunHandler {
       }));
   }
 
+  get defaultWebMCPTools(): boolean {
+    return this._defaultWebMCPTools;
+  }
+
+  setDefaultWebMCPTools(enabled: boolean): void {
+    if (this._defaultWebMCPTools === enabled) {
+      return;
+    }
+    this._defaultWebMCPTools = enabled;
+    this.syncWebMCP();
+  }
+
+  startWebMCP(): void {
+    if (this._webmcpStarted) {
+      return;
+    }
+    this._webmcpStarted = true;
+    this.syncWebMCP();
+  }
+
+  stopWebMCP(): void {
+    this._webmcpStarted = false;
+    this._webmcpRegistry.sync(new Map());
+  }
+
+  /**
+   * Whether a tool is exposed through WebMCP. A tool's own `webmcp` value
+   * wins. Without one, the tool follows `defaultWebMCPTools`, which covers
+   * only tools a browser agent can call on its own: a tool with a handler (a
+   * display-only tool would do nothing) and a description (WebMCP requires
+   * one), and not a human-in-the-loop tool (its handler waits for a response
+   * from UI that only the chat renders).
+   */
+  private isWebMCPTool(tool: FrontendTool<any>): boolean {
+    if (tool.webmcp !== undefined) {
+      return !!tool.webmcp;
+    }
+    return (
+      this._defaultWebMCPTools &&
+      !!tool.handler &&
+      !!tool.description &&
+      tool.type !== "human-in-the-loop"
+    );
+  }
+
   /**
    * Reconcile the WebMCP registrations with the current tool registry. Tools
-   * opt in via `webmcp: true` or `webmcp: { annotations }`; the same
-   * availability rules as `buildFrontendTools` apply. WebMCP tools are
-   * page-level, so unlike the agent tool list they are not filtered by
-   * agentId — a name collision across agentIds keeps the first registration.
+   * opt in via `webmcp: true` or `webmcp: { annotations }`, or through
+   * `defaultWebMCPTools` (see `isWebMCPTool`); the same availability rules as
+   * `buildFrontendTools` apply. WebMCP tools are page-level, so unlike the
+   * agent tool list they are not filtered by agentId. On a name collision
+   * across agentIds, the first tool that opted in with `webmcp` itself wins; without
+   * one, the first registration wins.
    */
   private syncWebMCP(): void {
     const desired = new Map<string, FrontendTool<any>>();
+    if (!this._webmcpStarted) {
+      this._webmcpRegistry.sync(desired);
+      return;
+    }
     const warnedCollisions = new Set<string>();
     for (const tool of this.tools) {
-      if (!tool.webmcp) {
+      if (!this.isWebMCPTool(tool)) {
         continue;
       }
       if (tool.name === WILDCARD_TOOL_NAME) {
@@ -1920,8 +2177,17 @@ export class RunHandler {
       if (!this.isToolEnabled(tool.name, tool.agentId)) {
         continue;
       }
-      if (desired.has(tool.name)) {
-        if (!warnedCollisions.has(tool.name)) {
+      const existing = desired.get(tool.name);
+      if (existing) {
+        // A tool that opted in itself wins over one that only follows
+        // defaultWebMCPTools, so explicit annotations are never dropped.
+        if (tool.webmcp && existing.webmcp === undefined) {
+          desired.set(tool.name, tool);
+          continue;
+        }
+        // Same-named tools scoped to different agents are normal; warn only
+        // when the tool left out asked for WebMCP itself.
+        if (tool.webmcp && !warnedCollisions.has(tool.name)) {
           warnedCollisions.add(tool.name);
           logger.warn(
             `[CopilotKit] Multiple WebMCP tools share the name '${tool.name}'. ` +
@@ -1940,6 +2206,7 @@ export class RunHandler {
    */
   private createAgentErrorSubscriber(
     agent: AbstractAgent,
+    stream: "run" | "connect",
     runSignal?: AbortSignal,
   ): AgentSubscriber {
     const emitAgentError = async (
@@ -2021,6 +2288,10 @@ export class RunHandler {
             source: "onRunErrorEvent",
             event,
             runtimeErrorCode: event?.code,
+            // A connect replays stored history, so an old run's RUN_ERROR
+            // arrives here too. `phase` tells it apart from a live failure;
+            // a run stream only carries the run it started.
+            phase: stream === "run" ? "live" : ɵgetConnectRunErrorPhase(event),
           },
         );
       },
