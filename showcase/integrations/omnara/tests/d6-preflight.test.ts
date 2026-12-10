@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import {
+  aimockModel,
+  idSuffix,
+  orgId,
+  profileId,
+  profilePath,
+  projectId,
+  profileSummary,
+} from "./omnara-profile-fixture";
 import { POST } from "../src/app/api/copilotkit/[[...slug]]/route";
 import {
   createOmnaraFixturePreview,
@@ -9,51 +18,6 @@ import {
 
 const runtime = "http://localhost/api/copilotkit";
 const agentId = "agentic_chat";
-const idSuffix = "a".repeat(26);
-const orgId = `org_${idSuffix}`;
-const projectId = `proj_${idSuffix}`;
-const configId = `acfg_${idSuffix}`;
-const profileId = `aprf_${idSuffix}`;
-const profilePath = `/v1/orgs/${orgId}/projects/${projectId}/agent-profiles`;
-const aimockModel = { provider_config: "copilotkit-aimock", name: "aimock" };
-const timestamp = "2026-12-03T00:00:00Z";
-
-function profileSummary(name: string, model: typeof aimockModel) {
-  return {
-    id: profileId,
-    org_id: orgId,
-    project_id: projectId,
-    name,
-    current_config_id: configId,
-    current_generation: 1,
-    created_at: timestamp,
-    updated_at: timestamp,
-    current_config: {
-      id: configId,
-      org_id: orgId,
-      project_id: projectId,
-      effective_definition_hash: "test-hash",
-      created_at: timestamp,
-      model: {
-        ...model,
-        provider_model_slug: model.name,
-        configured_model_id: `mdl_${idSuffix}`,
-        current_revision_id: `mrev_${idSuffix}`,
-        api_format: "openai-chat-completions",
-        api_variant: "default",
-        context_window_tokens: 1024,
-        max_output_tokens: null,
-        default_cache_retention: "none",
-        supports_tools: true,
-        supports_reasoning: false,
-        default_reasoning_effort: "none",
-        supported_reasoning_efforts: [],
-        input_modalities: ["text"],
-        output_modalities: ["text"],
-      },
-    },
-  };
-}
 
 test("fixture preview reuses profile reads while D6 checks the current profile", async (t) => {
   const env = {
@@ -63,7 +27,7 @@ test("fixture preview reuses profile reads while D6 checks the current profile",
     OMNARA_API_URL: "https://omnara.invalid/v1",
     OMNARA_PROFILE: "preview-profile",
   };
-  let now = Date.parse(timestamp);
+  let now = Date.parse("2026-12-03T00:00:00Z");
   let status = 503;
   let model = aimockModel;
   const fetchProfile = t.mock.method(globalThis, "fetch", async () => {
