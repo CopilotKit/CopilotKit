@@ -297,6 +297,13 @@
     }
   },
   "showcase-omnara": {
+    "prod": {
+      "instanceId": "7e614138-e1b4-428b-a005-7a9e9e1999f6",
+      "domain": null,
+      "probe": false,
+      "driver": "agent",
+      "repoName": "showcase-omnara"
+    },
     "staging": {
       "instanceId": "c5e4f332-6b5b-452e-aaf9-6ffea1ee9851",
       "domain": "showcase-omnara-staging.up.railway.app",

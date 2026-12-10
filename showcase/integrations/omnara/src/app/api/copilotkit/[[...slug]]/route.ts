@@ -4,9 +4,20 @@ import {
   createCopilotRuntimeHandler,
 } from "@copilotkit/runtime/v2";
 import { createAgents } from "@/lib/agents";
-import { isOmnaraD6Run, omnaraD6ProfileError } from "@/lib/d6-preflight";
-import { omnaraConfig, OmnaraConfigurationError } from "@/lib/omnara-config";
-import { createVisitorSessions } from "@/lib/visitor-session";
+import {
+  isOmnaraD6Run,
+  isOmnaraFixtureProbe,
+  omnaraD6ProfileError,
+} from "@/lib/d6-preflight";
+import {
+  omnaraConfig,
+  omnaraFixtureConfig,
+  OmnaraConfigurationError,
+} from "@/lib/omnara-config";
+import {
+  createVisitorSessions,
+  fixtureAccessDenied,
+} from "@/lib/visitor-session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,13 +28,20 @@ const basePath = "/api/copilotkit";
 function createHandler() {
   // Validate lazily: builds and health checks need no credentials.
   omnaraConfig(process.env);
-  const sessions = createVisitorSessions();
+  const fixture = omnaraFixtureConfig(process.env);
+  const sessions = createVisitorSessions(fixture?.key);
   const runtimeHandler = createCopilotRuntimeHandler({
     runtime: new CopilotRuntime({
-      agents: ({ request }) =>
-        createAgents(process.env, sessions.requireSession(request).threadId),
+      agents: ({ request }) => {
+        const session = sessions.requireSession(request);
+        return createAgents(
+          process.env,
+          session.threadId,
+          session.fixture ? fixture?.profile : undefined,
+        );
+      },
       runner: new InMemoryAgentRunner(),
-      forwardHeaders: { deny: ["authorization"] },
+      forwardHeaders: { deny: ["authorization", "x-showcase-fixture-key"] },
     }),
     basePath,
     hooks: {
@@ -59,9 +77,21 @@ function createHandler() {
                 { status: 403 },
               );
             }
-            if (route.method === "agent/run" && isOmnaraD6Run(request)) {
-              const error = await omnaraD6ProfileError(process.env);
-              if (error) throw Response.json({ error }, { status: 503 });
+            if (route.method === "agent/run") {
+              if (
+                fixture &&
+                isOmnaraFixtureProbe(request) &&
+                !session.fixture
+              ) {
+                throw fixtureAccessDenied();
+              }
+              if (session.fixture || (!fixture && isOmnaraD6Run(request))) {
+                const error = await omnaraD6ProfileError(
+                  process.env,
+                  fixture?.profile,
+                );
+                if (error) throw Response.json({ error }, { status: 503 });
+              }
             }
             return;
           }
@@ -74,7 +104,10 @@ function createHandler() {
   return (request: Request) =>
     request.method === "POST" &&
     new URL(request.url).pathname === `${basePath}/session`
-      ? sessions.startOrResume(request)
+      ? sessions.startOrResume(
+          request,
+          Boolean(fixture) && isOmnaraFixtureProbe(request),
+        )
       : runtimeHandler(request);
 }
 // @endregion[runtime-setup]
