@@ -52,11 +52,13 @@
   "overrides": {
     "@copilotkit/web-inspector": {
       "@copilotkit/core": "1.78.0"
-    }
+    },
+    "@copilotkit/channels-teams": "0.12.0"
   },
   "pnpm": {
     "overrides": {
-      "@copilotkit/web-inspector>@copilotkit/core": "1.78.0"
+      "@copilotkit/web-inspector>@copilotkit/core": "1.78.0",
+      "@copilotkit/channels-teams": "0.12.0"
     }
   }
 }

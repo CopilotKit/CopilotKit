@@ -59,6 +59,7 @@
   "overrides": {
     "@copilotkit/web-inspector": {
       "@copilotkit/core": "1.68.2"
-    }
+    },
+    "@copilotkit/channels-teams": "0.12.0"
   }
 }

@@ -222,16 +222,15 @@ describe("runRedeploy", () => {
     ]);
   });
 
-  it("default prod scope includes the dual-env worker, Strands TS, CrewAI conversational flows, OpenAI Agents Python, and Cloudflare Agents", async () => {
+  it("default prod scope includes CI-built services with production instances", async () => {
     // The default scope is env-aware: a service joins the prod scope when it
     // declares a prod env. harness-workers is now dual-env (the prod worker was
     // backfilled into the SSOT), so the env-aware imageOf expansion pulls it
     // into the prod scope as a showcase-harness consumer. showcase-strands-typescript
     // is also dual-env and joins. CrewAI Conversational Flows now has a prod
-    // instance and joins too, as do google-antigravity, openai-agents-python
-    // and cloudflare-agents. The prod default = the 44 services that declare
-    // prod (31 CI-built showcase/infra + 12 starters + the imageOf-consumer
-    // harness-workers).
+    // instance and joins too, as do google-antigravity, openai-agents-python,
+    // cloudflare-agents, and Omnara. The prod default has 45 services including
+    // the imageOf-consumer harness-workers.
     const seenNames: string[] = [];
     const redeploy = vi.fn(async (serviceId: string) => {
       const name = Object.entries(SERVICES).find(
@@ -245,7 +244,7 @@ describe("runRedeploy", () => {
       redeploy,
       appendSummary,
     });
-    expect(result.attempted).toBe(44);
+    expect(result.attempted).toBe(45);
     // harness-workers is now dual-env, so a prod redeploy of its showcase-harness
     // image bounces the prod worker too (it used to be silently skipped).
     expect(seenNames).toContain("harness-workers");
@@ -253,7 +252,7 @@ describe("runRedeploy", () => {
     expect(seenNames).toContain("showcase-strands-typescript");
     // CrewAI Conversational Flows is now dual-env, so it joins the prod scope.
     expect(seenNames).toContain("showcase-crewai-conversational-flows");
-    expect(seenNames).not.toContain("showcase-omnara");
+    expect(seenNames).toContain("showcase-omnara");
     // google-antigravity is now dual-env, so it joins the prod scope.
     expect(seenNames).toContain("showcase-google-antigravity");
     // openai-agents-python is now dual-env, so it joins the prod scope.
