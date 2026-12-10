@@ -19,6 +19,52 @@ describe("CopilotKitCore - abort during tool execution", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["slowTool", "*"])(
+    "does not start %s after stopping while a start subscriber is pending",
+    async (name) => {
+      const agent = new MockAgent({ agentId: "test" });
+      copilotKitCore.addAgent__unsafe_dev_only({
+        id: "test",
+        agent: agent as any,
+      });
+      const handler = vi.fn(async () => "done");
+      copilotKitCore.addTool(createTool({ name, handler, followUp: true }));
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let started!: () => void;
+      const start = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const onToolExecutionEnd = vi.fn();
+      copilotKitCore.subscribe({
+        onToolExecutionStart: async () => {
+          started();
+          await pending;
+        },
+        onToolExecutionEnd,
+      });
+      agent.setNewMessages([createToolCallMessage("slowTool")]);
+
+      const run = copilotKitCore.runAgent({ agent: agent as any });
+      await start;
+      copilotKitCore.stopAgent({ agent: agent as any });
+      release();
+      await run;
+
+      expect(handler).not.toHaveBeenCalled();
+      expect(agent.runAgentCalls).toHaveLength(1);
+      expect(onToolExecutionEnd).toHaveBeenCalledOnce();
+      expect(onToolExecutionEnd).toHaveBeenCalledWith(
+        expect.objectContaining({
+          error: "Tool execution aborted",
+          result: "",
+        }),
+      );
+    },
+  );
+
   it("should NOT restart the run when stopAgent is called during tool execution", async () => {
     const agent = new MockAgent({ agentId: "test" });
     copilotKitCore.addAgent__unsafe_dev_only({

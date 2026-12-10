@@ -1579,6 +1579,9 @@ export class RunHandler {
 
     if (!errorMessage) {
       try {
+        if (signal?.aborted) {
+          throw new Error("Tool execution aborted");
+        }
         const result = await tool.handler!(parsedArgs as any, {
           toolCall: toolCall as any,
           agent,
@@ -1788,6 +1791,9 @@ export class RunHandler {
 
       if (!errorMessage) {
         try {
+          if (signal?.aborted) {
+            throw new Error("Tool execution aborted");
+          }
           const result = await wildcardTool.handler(wildcardArgs as any, {
             toolCall,
             agent,
