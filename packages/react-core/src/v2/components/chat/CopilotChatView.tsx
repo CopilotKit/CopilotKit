@@ -160,6 +160,13 @@ export type CopilotChatViewProps = WithSlots<
      * className string, a props object, or a replacement component.
      */
     intelligenceIndicator?: SlotValue<typeof IntelligenceIndicatorView>;
+    /**
+     * When `true`, Page Up and Page Down typed in the input scroll the
+     * conversation by a page instead of moving the caret, in the default
+     * `"pin-to-bottom"` auto-scroll mode. Off by default: the page keys stay
+     * with the input.
+     */
+    pageKeysScrollTranscript?: boolean;
   } & Omit<React.HTMLAttributes<HTMLDivElement>, "inputMode">
 >;
 
@@ -219,6 +226,7 @@ export function CopilotChatView({
   disclaimer,
   // Pass-through to CopilotChatMessageView's intelligenceIndicator slot
   intelligenceIndicator,
+  pageKeysScrollTranscript = false,
   children,
   className,
   ...props
@@ -250,7 +258,8 @@ export function CopilotChatView({
   const [inputContainerEl, setInputContainerEl] =
     useState<HTMLDivElement | null>(null);
   const [inputContainerHeight, setInputContainerHeight] = useState(0);
-  // Filled in by the scroll view (pin-to-bottom): see the input's onKeyDown.
+  // Filled in by the scroll view (pin-to-bottom); the input's onKeyDown calls
+  // it when `pageKeysScrollTranscript` is on.
   const pageScrollRef = useRef<CopilotChatPageScroll | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const resizeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -512,16 +521,21 @@ export function CopilotChatView({
 
       <div
         ref={setInputContainerEl}
-        // Page Up / Page Down typed in the input scroll the conversation, as
-        // in other chat apps: the browser would move the caret, and the
-        // conversation next to it would not scroll. Arrow keys stay with the
-        // input.
-        onKeyDown={(event) => {
-          const direction = pageKeyDirection(event);
-          if (!direction || !pageScrollRef.current) return;
-          event.preventDefault();
-          pageScrollRef.current(direction);
-        }}
+        // With `pageKeysScrollTranscript`, Page Up / Page Down typed in the
+        // input scroll the conversation, as in other chat apps: the browser
+        // would move the caret, and the conversation next to it would not
+        // scroll. Arrow keys stay with the input. Without it, no handler: the
+        // page keys keep their browser behavior.
+        onKeyDown={
+          pageKeysScrollTranscript
+            ? (event) => {
+                const direction = pageKeyDirection(event);
+                if (!direction || !pageScrollRef.current) return;
+                event.preventDefault();
+                pageScrollRef.current(direction);
+              }
+            : undefined
+        }
         data-testid="copilot-input-overlay"
         className="cpk:absolute cpk:bottom-0 cpk:left-0 cpk:right-0 cpk:z-20 cpk:pointer-events-none"
       >
@@ -883,8 +897,9 @@ export namespace CopilotChatView {
       scrollThreadId?: string;
       /**
        * Set by the view to a function that scrolls the conversation a page
-       * up or down; CopilotChatView calls it for Page Up / Page Down typed in
-       * the input. Filled in the default `"pin-to-bottom"` mode.
+       * up or down; with `pageKeysScrollTranscript`, CopilotChatView calls it
+       * for Page Up / Page Down typed in the input. Filled in the default
+       * `"pin-to-bottom"` mode.
        */
       pageScrollRef?: React.MutableRefObject<CopilotChatPageScroll | null>;
       scrollToBottomButton?: SlotValue<
