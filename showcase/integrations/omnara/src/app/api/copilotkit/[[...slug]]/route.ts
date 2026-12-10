@@ -27,6 +27,11 @@ function createHandler() {
     }),
     basePath,
     hooks: {
+      onRequest({ request }) {
+        // Authenticate runtime requests before routing. Session bootstrap is
+        // handled separately before requests reach this handler.
+        sessions.requireSession(request);
+      },
       async onBeforeHandler({ request, route }) {
         const session = sessions.requireSession(request);
         switch (route.method) {
