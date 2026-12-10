@@ -200,6 +200,30 @@ describe("ɵbindSuggestionsConfig", () => {
     expect(titles(core, "default")).toEqual([]);
   });
 
+  it("takes its suggestions off the screen on dispose, without a reload", () => {
+    const core = new CopilotKitCore({});
+    const binding = bind(core, STATIC_GLOBAL);
+    expect(titles(core, "default")).toEqual(["Hi"]);
+
+    binding.dispose();
+
+    expect(titles(core, "default")).toEqual([]);
+  });
+
+  it("takes its suggestions off the screen when the config is removed or disabled", () => {
+    const core = new CopilotKitCore({});
+    const binding = bind(core, STATIC_GLOBAL);
+
+    binding.update(null);
+    expect(titles(core, "default")).toEqual([]);
+
+    binding.update(STATIC_GLOBAL);
+    expect(titles(core, "default")).toEqual(["Hi"]);
+
+    binding.update({ ...STATIC_GLOBAL, available: "disabled" });
+    expect(titles(core, "default")).toEqual([]);
+  });
+
   describe("agents that are running", () => {
     it("skips a running agent and reloads it once its run ends", async () => {
       const agent = new ControlledAgent();

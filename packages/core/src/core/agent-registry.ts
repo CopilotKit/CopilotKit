@@ -415,6 +415,24 @@ export class AgentRegistry {
     void this.updateRuntimeConnection();
   }
 
+  /**
+   * Fetch runtime `/info` again for the current url and transport, whatever
+   * the connection status is.
+   *
+   * Backs {@link CopilotKitCore.reconnect}. It runs as a recovery: the attempt
+   * is bounded, and a failure keeps the agents and their conversations. Calls
+   * made while an attempt to the same target is in flight share it.
+   */
+  reconnectRuntime(): Promise<void> {
+    if (!this._runtimeUrl) {
+      return Promise.resolve();
+    }
+    return this.updateRuntimeConnection({
+      preserveOnFailure: true,
+      recovery: true,
+    });
+  }
+
   setRuntimeTransport(runtimeTransport: CopilotRuntimeTransport): void {
     // Guard on the requested MODE, not the resolved value: after auto-detect
     // writes `_runtimeTransport = "rest"`, re-applying the same requested

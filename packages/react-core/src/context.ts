@@ -1,6 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useReducer } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+} from "react";
+import type { CopilotKitCoreRuntimeConnectionStatus } from "@copilotkit/core";
 import type { MCPAppsOptions } from "./components/MCPAppsActivityRenderer";
 import { CopilotKitCoreReact } from "./lib/react-core";
 import type { CopilotKitCoreReactConfig } from "./lib/react-core";
@@ -33,7 +40,27 @@ export const CopilotKitContext = createContext<CopilotKitContextValue | null>(
   null,
 );
 
-export const useCopilotKit = (): CopilotKitContextValue => {
+/** What {@link useCopilotKit} returns: the provider's context plus the runtime status. */
+export interface UseCopilotKitResult extends CopilotKitContextValue {
+  /** The status of the connection to the runtime. */
+  runtimeStatus: CopilotKitCoreRuntimeConnectionStatus;
+  /**
+   * Whether the runtime is ready to use: it answered `/info`, or the provider
+   * has no `runtimeUrl`. It does not name an agent, so it never throws for a
+   * missing one. `useAgent().isReady` is the readiness of one agent.
+   */
+  isRuntimeReady: boolean;
+}
+
+/**
+ * Returns the CopilotKit context, with the runtime connection status. The
+ * component renders again when the status or the headers change.
+ *
+ * @example
+ * const { copilotkit, runtimeStatus, isRuntimeReady } = useCopilotKit();
+ * if (!isRuntimeReady) return <Spinner />;
+ */
+export const useCopilotKit = (): UseCopilotKitResult => {
   const context = useContext(CopilotKitContext);
   const [, forceUpdate] = useReducer((x: number) => x + 1, 0);
 
@@ -55,7 +82,12 @@ export const useCopilotKit = (): CopilotKitContextValue => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return context;
+  const runtimeStatus = context.copilotkit.runtimeConnectionStatus;
+  const isRuntimeReady = context.copilotkit.isRuntimeReady;
+  return useMemo(
+    () => ({ ...context, runtimeStatus, isRuntimeReady }),
+    [context, runtimeStatus, isRuntimeReady],
+  );
 };
 
 // License context — shared between web and RN providers.

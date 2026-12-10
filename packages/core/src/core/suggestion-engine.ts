@@ -19,6 +19,8 @@ import type {
  * cancel either uniformly.
  */
 interface AbortableSuggestionRun {
+  /** The slot in `_suggestions` this generation fills. */
+  suggestionId: string;
   abortRun(): void;
 }
 
@@ -55,6 +57,11 @@ export class SuggestionEngine {
     string,
     { threadId: string | undefined; suggestionIds: Set<string> }
   > = {};
+  /**
+   * The config each slot in `_suggestions` came from, per agent. Removing a
+   * config removes the slots it produced. Reset with the agent's slots.
+   */
+  private _slotConfigIds: Record<string, Record<string, string>> = {};
 
   constructor(private core: CopilotKitCore) {}
 
@@ -88,7 +95,51 @@ export class SuggestionEngine {
    */
   removeSuggestionsConfig(id: string): void {
     delete this._suggestionsConfig[id];
+    this.removeSuggestionsOfConfig(id);
     void this.notifySuggestionsConfigChanged();
+  }
+
+  /**
+   * Drop what config `configId` produced, for every agent: its suggestions
+   * leave the list and its in-flight generations are aborted. Suggestions
+   * from other configs stay, so nothing is generated again.
+   */
+  private removeSuggestionsOfConfig(configId: string): void {
+    for (const [agentId, slotConfigIds] of Object.entries(
+      this._slotConfigIds,
+    )) {
+      const removed = new Set(
+        Object.keys(slotConfigIds).filter(
+          (suggestionId) => slotConfigIds[suggestionId] === configId,
+        ),
+      );
+      if (removed.size === 0) continue;
+
+      const slots = this._suggestions[agentId] ?? {};
+      for (const suggestionId of removed) {
+        delete slotConfigIds[suggestionId];
+        delete slots[suggestionId];
+      }
+
+      const running = this._runningSuggestions[agentId] ?? [];
+      const stillRunning = running.filter(
+        (run) => !removed.has(run.suggestionId),
+      );
+      for (const run of running) {
+        if (removed.has(run.suggestionId)) run.abortRun();
+      }
+      if (stillRunning.length === 0) {
+        delete this._runningSuggestions[agentId];
+      } else {
+        this._runningSuggestions[agentId] = stillRunning;
+      }
+
+      void this.notifySuggestionsChanged(
+        agentId,
+        Object.values(slots).flat(),
+        "config removed",
+      );
+    }
   }
 
   /**
@@ -107,7 +158,7 @@ export class SuggestionEngine {
     const messageCount = agent?.messages?.length ?? 0;
     let hasAnySuggestions = false;
 
-    for (const config of Object.values(this._suggestionsConfig)) {
+    for (const [configId, config] of Object.entries(this._suggestionsConfig)) {
       // Check if config applies to this agent
       if (
         config.consumerAgentId !== undefined &&
@@ -123,6 +174,7 @@ export class SuggestionEngine {
       }
 
       const suggestionId = randomUUID();
+      (this._slotConfigIds[agentId] ??= {})[suggestionId] = configId;
 
       if (isDynamicSuggestionsConfig(config)) {
         // Dynamic suggestions need a real agent (provider + consumer messages).
@@ -159,6 +211,7 @@ export class SuggestionEngine {
       delete this._runningSuggestions[agentId];
     }
     this._suggestions[agentId] = {};
+    delete this._slotConfigIds[agentId];
     delete this._generated[agentId];
 
     void this.notifySuggestionsChanged(agentId, []);
@@ -357,6 +410,7 @@ export class SuggestionEngine {
       suggestionAgent.setState(seededState);
 
       runHandle = {
+        suggestionId,
         abortRun: () => {
           aborted = true;
           suggestionAgent.abortRun();

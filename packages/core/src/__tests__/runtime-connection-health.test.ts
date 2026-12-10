@@ -2466,4 +2466,207 @@ describe("runtime connection health (OSS-904)", () => {
     expect(core.getAgent("default")).toBe(agent);
     expect(infoCalls).toBeGreaterThan(infoCallsAfterBoot);
   });
+
+  // --- reconnect(): the application asks for a new attempt ------------------
+
+  /** A core whose first `/info` failed: nothing ever loaded. */
+  async function bootFailedCore(): Promise<CopilotKitCore> {
+    takeRuntimeDown();
+    const core = createCore();
+    await waitForStatus(core, CopilotKitCoreRuntimeConnectionStatus.Error);
+    return core;
+  }
+
+  it("reconnect() connects from the error state, where connect() and the same url do nothing", async () => {
+    const core = await bootFailedCore();
+    expect(core.agents).toEqual({});
+    const infoCallsAfterBoot = infoCalls;
+    bringRuntimeUp();
+
+    // The two calls an application reaches for first issue no request.
+    core.connect();
+    core.setRuntimeUrl(RUNTIME_URL);
+    await settle();
+    expect(infoCalls).toBe(infoCallsAfterBoot);
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Error,
+    );
+
+    const statuses: CopilotKitCoreRuntimeConnectionStatus[] = [];
+    core.subscribe({
+      onRuntimeConnectionStatusChanged: ({ status }) => {
+        statuses.push(status);
+      },
+    });
+    await core.reconnect();
+
+    // Settled by the time the promise resolves: no polling needed.
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Connected,
+    );
+    expect(statuses).toEqual([
+      CopilotKitCoreRuntimeConnectionStatus.Connecting,
+      CopilotKitCoreRuntimeConnectionStatus.Connected,
+    ]);
+    expect(infoCalls).toBe(infoCallsAfterBoot + 1);
+    expect(Object.keys(core.agents)).toEqual(["default"]);
+    expect(core.runtimeVersion).toBe("1.0.0");
+  });
+
+  it("reconnect() resolves and reports the error again when the runtime is still down", async () => {
+    const core = await bootConnectedCore();
+    const agent = core.getAgent("default")!;
+    agent.addMessage({ id: "m1", role: "user", content: "hello" });
+    takeRuntimeDown();
+    await runOnce(core);
+    await waitForStatus(core, CopilotKitCoreRuntimeConnectionStatus.Error);
+    const infoCallsBefore = infoCalls;
+    const statuses: CopilotKitCoreRuntimeConnectionStatus[] = [];
+    const errorCodes: CopilotKitCoreErrorCode[] = [];
+    core.subscribe({
+      onRuntimeConnectionStatusChanged: ({ status }) => {
+        statuses.push(status);
+      },
+      onError: ({ code }) => {
+        errorCodes.push(code);
+      },
+    });
+
+    await expect(core.reconnect()).resolves.toBeUndefined();
+
+    expect(statuses).toEqual([
+      CopilotKitCoreRuntimeConnectionStatus.Connecting,
+      CopilotKitCoreRuntimeConnectionStatus.Error,
+    ]);
+    expect(errorCodes).toEqual([
+      CopilotKitCoreErrorCode.RUNTIME_INFO_FETCH_FAILED,
+    ]);
+    expect(infoCalls).toBe(infoCallsBefore + 1);
+    // A failed attempt must not cost the open conversation.
+    expect(core.getAgent("default")).toBe(agent);
+    expect(agent.messages.map((message) => message.id)).toContain("m1");
+  });
+
+  it("reconnect() re-syncs a connected runtime and keeps the open conversation", async () => {
+    const core = await bootConnectedCore();
+    const agent = core.getAgent("default")!;
+    bringRuntimeUp({
+      version: "2.0.0",
+      agents: {
+        default: { description: "assistant", capabilities: {} },
+        added: { description: "brand new", capabilities: {} },
+      },
+    });
+
+    await core.reconnect();
+
+    expect(Object.keys(core.agents).sort()).toEqual(["added", "default"]);
+    expect(core.runtimeVersion).toBe("2.0.0");
+    expect(core.getAgent("default")).toBe(agent);
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Connected,
+    );
+  });
+
+  it("reconnect() shares one request between calls made while it is in flight", async () => {
+    const core = await bootFailedCore();
+    const infoCallsAfterBoot = infoCalls;
+    let answer!: (response: Response) => void;
+    infoHandler = () =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+
+    const first = core.reconnect();
+    const second = core.reconnect();
+    await waitForCondition(() => infoCalls === infoCallsAfterBoot + 1);
+    answer(jsonResponse(DEFAULT_INFO));
+    await Promise.all([first, second]);
+
+    expect(infoCalls).toBe(infoCallsAfterBoot + 1);
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Connected,
+    );
+  });
+
+  it("reconnect() bounds the attempt, so a hung runtime cannot leave the status at connecting", async () => {
+    const core = await bootFailedCore();
+    vi.useFakeTimers();
+    takeRuntimeDown({ hang: true });
+
+    const attempt = core.reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Connecting,
+    );
+    await vi.advanceTimersByTimeAsync(ɵRUNTIME_PROBE_TIMEOUT_MS);
+    await attempt;
+
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Error,
+    );
+  });
+
+  it("reconnect() does nothing without a runtime url", async () => {
+    const core = new CopilotKitCore({});
+    const onStatus = vi.fn();
+    core.subscribe({ onRuntimeConnectionStatusChanged: onStatus });
+
+    await expect(core.reconnect()).resolves.toBeUndefined();
+
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Disconnected,
+    );
+  });
+
+  it("reconnect() does nothing during server rendering", async () => {
+    const core = await bootConnectedCore();
+    delete (globalThis as { window?: unknown }).window;
+
+    await core.reconnect();
+
+    expect(infoCalls).toBe(1);
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Connected,
+    );
+  });
+
+  // --- isRuntimeReady: readiness of the runtime, with no agent named --------
+
+  it("isRuntimeReady is false while connecting and true once /info answered", async () => {
+    const core = createCore();
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Connecting,
+    );
+    expect(core.isRuntimeReady).toBe(false);
+
+    await waitForStatus(core, CopilotKitCoreRuntimeConnectionStatus.Connected);
+    expect(core.isRuntimeReady).toBe(true);
+  });
+
+  it("isRuntimeReady is false after the connection failed", async () => {
+    const core = await bootFailedCore();
+    expect(core.isRuntimeReady).toBe(false);
+  });
+
+  it("isRuntimeReady is true for a runtime that has no agents", async () => {
+    bringRuntimeUp({ version: "1.0.0", agents: {} });
+    const core = await bootConnectedCore();
+    expect(core.getAgent("default")).toBeUndefined();
+    expect(core.isRuntimeReady).toBe(true);
+  });
+
+  it("isRuntimeReady is true without a runtime url, and false once one is set", async () => {
+    const core = new CopilotKitCore({});
+    expect(core.runtimeConnectionStatus).toBe(
+      CopilotKitCoreRuntimeConnectionStatus.Disconnected,
+    );
+    expect(core.isRuntimeReady).toBe(true);
+
+    takeRuntimeDown({ hang: true });
+    core.setRuntimeUrl(RUNTIME_URL);
+    expect(core.isRuntimeReady).toBe(false);
+  });
 });
