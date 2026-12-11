@@ -74,7 +74,7 @@ export type CopilotChatLabels = typeof CopilotChatDefaultLabels;
  * mirrors the `(max-width: 767px)` / `(min-width: 768px)` split already used by
  * CopilotChatInput and CopilotSidebarView.
  */
-const MOBILE_MAX_WIDTH_PX = 767;
+const MOBILE_MAX_WIDTH_PX = 768;
 
 /**
  * Reports whether the current viewport is in the mobile range (`<768px`), where
