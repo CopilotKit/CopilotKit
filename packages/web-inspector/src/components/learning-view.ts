@@ -1,7 +1,13 @@
 import { LitElement, css, html, nothing } from "lit";
+import {
+  LEARNING_NOT_OFFERED_STATUS,
+  LEARNING_PUBLISHED_SKILLS_NOTE,
+  LEARNING_SETUP_PROMPT_RESULT,
+} from "../lib/inspector-learning.js";
 import type {
   InspectorLearningInsight,
   InspectorLearningSnapshotV1,
+  InspectorLearningTrajectoryEvidence,
 } from "@copilotkit/shared";
 
 export type LearningViewState =
@@ -15,6 +21,78 @@ export type LearningViewState =
   | "empty"
   | "setup"
   | "landing";
+
+const plural = (count: number, singular: string, pluralForm: string) =>
+  `${count} ${count === 1 ? singular : pluralForm}`;
+
+/** Rows shown per evidence kind before the panel asks to show more. */
+const EVIDENCE_PREVIEW_LIMIT = 10;
+
+type EvidenceKind = "threads" | "trajectories";
+
+const EVIDENCE_NOUNS: Record<EvidenceKind, readonly [string, string]> = {
+  threads: ["Thread", "Threads"],
+  trajectories: ["Trajectory", "Trajectories"],
+};
+
+const trajectoryTimeFormat = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/**
+ * Reads the creation time from a UUIDv7 Trajectory id, whose first 48 bits
+ * are Unix milliseconds. Returns null for ids of any other version.
+ */
+const trajectoryCreatedAt = (trajectoryId: string): Date | null => {
+  const hex = trajectoryId.replace(/-/g, "");
+  if (!/^[0-9a-f]{12}7[0-9a-f]{19}$/i.test(hex)) return null;
+  return new Date(Number.parseInt(hex.slice(0, 12), 16));
+};
+
+/**
+ * "Showing 100 of 412 Trajectories" for each kind the response shortened,
+ * or null when every cited source is listed.
+ */
+function evidenceCoverageLabel(
+  insight: InspectorLearningInsight,
+): string | null {
+  if (!insight.evidenceTruncated) return null;
+  const parts: string[] = [];
+  if (insight.evidence.length < insight.totalThreadCount) {
+    parts.push(
+      `${insight.evidence.length} of ${plural(insight.totalThreadCount, ...EVIDENCE_NOUNS.threads)}`,
+    );
+  }
+  const trajectoriesShown = insight.trajectoryEvidence?.length ?? 0;
+  if (
+    insight.totalTrajectoryCount !== undefined &&
+    trajectoriesShown < insight.totalTrajectoryCount
+  ) {
+    parts.push(
+      `${trajectoriesShown} of ${plural(insight.totalTrajectoryCount, ...EVIDENCE_NOUNS.trajectories)}`,
+    );
+  }
+  return parts.length === 0 ? null : `Showing ${parts.join(" · ")}`;
+}
+
+/**
+ * Labels the sources an Insight cites. Trajectories are named only when
+ * cited, so Thread-only Insights and older Intelligence versions read as
+ * before.
+ */
+function evidenceCountLabel(insight: InspectorLearningInsight): string {
+  const threads = plural(insight.totalThreadCount, "Thread", "Threads");
+  const trajectoryCount =
+    insight.totalTrajectoryCount ?? insight.trajectoryEvidence?.length ?? 0;
+  if (trajectoryCount === 0) return threads;
+  const trajectories = plural(trajectoryCount, "Trajectory", "Trajectories");
+  return insight.totalThreadCount === 0
+    ? trajectories
+    : `${threads} · ${trajectories}`;
+}
 
 export function deriveLearningViewState(input: {
   readonly supported: boolean;
@@ -57,6 +135,7 @@ export class CpkLearningView extends LitElement {
     loading: { type: Boolean },
     refreshing: { type: Boolean },
     error: { attribute: false },
+    notOffered: { type: Boolean },
     snapshot: { attribute: false },
     setupActive: { type: Boolean },
     copyState: { attribute: false },
@@ -68,6 +147,8 @@ export class CpkLearningView extends LitElement {
   loading = false;
   refreshing = false;
   error: string | null = null;
+  /** The Runtime answered 404: Learning is not on the plan, so no Retry. */
+  notOffered = false;
   snapshot: InspectorLearningSnapshotV1 | null = null;
   setupActive = false;
   copyState: "idle" | "copied" | "error" = "idle";
@@ -77,6 +158,8 @@ export class CpkLearningView extends LitElement {
   private promptTrigger: HTMLElement | null = null;
   private expandedSkillId: string | null = null;
   private selectedInsightId: string | null = null;
+  /** Evidence groups showing every row, keyed by Insight id and kind. */
+  private readonly expandedEvidence = new Set<string>();
   private skillPageKey = "";
 
   static styles = css`
@@ -797,7 +880,9 @@ export class CpkLearningView extends LitElement {
       text-align: left;
     }
     .evidence-link {
+      box-sizing: border-box;
       width: 100%;
+      text-decoration: none;
       cursor: pointer;
     }
     .evidence-link span {
@@ -807,6 +892,40 @@ export class CpkLearningView extends LitElement {
     .evidence-unavailable {
       color: var(--learning-muted-strong);
       font-style: italic;
+    }
+    .evidence-coverage {
+      margin: 12px 0 0;
+      color: var(--learning-muted-strong);
+      font-size: 11px;
+    }
+    .evidence-group-heading {
+      margin: 6px 0 0;
+      color: var(--learning-muted-strong);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .evidence-group-heading:first-child {
+      margin-top: 0;
+    }
+    .evidence-id {
+      color: var(--learning-muted-strong);
+      font:
+        10px ui-monospace,
+        SFMono-Regular,
+        Menlo,
+        monospace;
+    }
+    .evidence-more {
+      justify-self: start;
+      padding: 2px 0;
+      color: var(--learning-purple-dark);
+      background: none;
+      border: 0;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
     }
     .pagination {
       display: flex;
@@ -1056,7 +1175,7 @@ export class CpkLearningView extends LitElement {
       ? "Learning setup needs attention"
       : mode === "setup"
         ? waitingForLearningSetup
-          ? "Waiting for Automatic Learning setup"
+          ? LEARNING_NOT_OFFERED_STATUS
           : "Waiting for the first Thread"
         : ready
           ? "Threads ready to analyze"
@@ -1071,7 +1190,7 @@ export class CpkLearningView extends LitElement {
       aria-labelledby="learning-setup-title"
     >
       <div class="setup-top">
-        <h2 id="learning-setup-title">Set up Automatic Learning</h2>
+        <h2 id="learning-setup-title">Automatic Learning setup</h2>
         <span class="progress-count">${completedSteps} of 3 steps</span>
       </div>
       <div class="progress-track" aria-hidden="true">
@@ -1122,14 +1241,14 @@ export class CpkLearningView extends LitElement {
           <h3>
             ${
               waitingForLearningSetup
-                ? "Set up Automatic Learning"
+                ? "Run the setup prompt"
                 : "Create your first Thread"
             }
           </h3>
           <p>
             ${
               waitingForLearningSetup
-                ? "Run the copied prompt in your coding agent. This page will continue when Automatic Learning is ready."
+                ? LEARNING_SETUP_PROMPT_RESULT
                 : "Open Checkout Assistant and complete a conversation."
             }
           </p>
@@ -1137,7 +1256,7 @@ export class CpkLearningView extends LitElement {
         <li class="step ${ready || running ? "current" : ""}">
           <div class="step-header"><span class="step-number">3</span></div>
           <h3>Analyze Threads</h3>
-          <p>We'll find patterns and turn them into insights and skills</p>
+          <p>When Automatic Learning runs, it finds patterns and turns them into Insights and Skills.</p>
         </li>
       </ol>
       <div class="setup-support">
@@ -1148,8 +1267,7 @@ export class CpkLearningView extends LitElement {
               ? html`<div class="error-alert" role="alert">
                 <p>
                   Inspector did not find the Learning Space or app
-                  instrumentation. Open the setup prompt, run it in your coding
-                  agent, then try again.
+                  instrumentation. ${LEARNING_SETUP_PROMPT_RESULT}
                 </p>
                 <button
                   class="prompt-link"
@@ -1194,7 +1312,7 @@ export class CpkLearningView extends LitElement {
                         : running
                           ? "Analysis running"
                           : waitingForLearningSetup
-                            ? "Waiting for Automatic Learning setup"
+                            ? "Not offered on current plans"
                             : "Waiting for first Thread"
                     }
                   </dd>
@@ -1234,6 +1352,10 @@ export class CpkLearningView extends LitElement {
   }
 
   private renderEvidence(insight: InspectorLearningInsight) {
+    const threads = insight.evidence;
+    const trajectories = insight.trajectoryEvidence ?? [];
+    const mixed = threads.length > 0 && trajectories.length > 0;
+    const coverage = evidenceCoverageLabel(insight);
     return html`<section class="detail-panel" aria-label="Insight evidence">
       <div class="detail-head">
         <div>
@@ -1252,18 +1374,20 @@ export class CpkLearningView extends LitElement {
           ×
         </button>
       </div>
+      ${coverage ? html`<p class="evidence-coverage">${coverage}</p>` : nothing}
       <div class="evidence-list">
         ${
-          insight.evidence.length === 0
+          threads.length === 0 && trajectories.length === 0
             ? html`
                 <div class="evidence-unavailable">Evidence is no longer available</div>
               `
-            : insight.evidence.map((evidence) =>
-                evidence.status === "unavailable"
-                  ? html`
-                      <div class="evidence-unavailable">Evidence is no longer available</div>
-                    `
-                  : html`<button
+            : html`${this.renderEvidenceGroup(
+                insight.id,
+                "threads",
+                threads,
+                mixed,
+                (evidence) =>
+                  html`<button
                     class="evidence-link"
                     type="button"
                     @click=${() =>
@@ -1279,17 +1403,114 @@ export class CpkLearningView extends LitElement {
                     }
                     <span>Open Thread →</span>
                   </button>`,
-              )
+              )}${this.renderEvidenceGroup(
+                insight.id,
+                "trajectories",
+                trajectories,
+                mixed,
+                (evidence) => this.renderTrajectoryEvidence(evidence),
+              )}`
         }
       </div>
       ${
-        insight.evidenceTruncated
+        insight.evidenceTruncated && !coverage
           ? html`
               <p class="supporting-unavailable">Evidence response shortened</p>
             `
           : nothing
       }
     </section>`;
+  }
+
+  /**
+   * Lists one kind of evidence: the first rows with a toggle for the rest,
+   * then one line counting the sources that are no longer available.
+   */
+  private renderEvidenceGroup<
+    T extends { readonly status: "available" | "unavailable" },
+  >(
+    insightId: string,
+    kind: EvidenceKind,
+    entries: readonly T[],
+    showHeading: boolean,
+    renderRow: (entry: Extract<T, { status: "available" }>) => unknown,
+  ) {
+    if (entries.length === 0) return nothing;
+    const available = entries.filter(
+      (entry): entry is Extract<T, { status: "available" }> =>
+        entry.status === "available",
+    );
+    const unavailable = entries.length - available.length;
+    const key = `${insightId}:${kind}`;
+    const expanded = this.expandedEvidence.has(key);
+    const hidden = Math.max(0, available.length - EVIDENCE_PREVIEW_LIMIT);
+    const [singular, pluralForm] = EVIDENCE_NOUNS[kind];
+    return html`
+      ${
+        showHeading
+          ? html`<h4 class="evidence-group-heading">${pluralForm}</h4>`
+          : nothing
+      }
+      ${(expanded ? available : available.slice(0, EVIDENCE_PREVIEW_LIMIT)).map(
+        renderRow,
+      )}
+      ${
+        hidden > 0
+          ? html`<button
+              class="evidence-more"
+              type="button"
+              aria-expanded=${expanded}
+              @click=${() => {
+                if (expanded) this.expandedEvidence.delete(key);
+                else this.expandedEvidence.add(key);
+                this.requestUpdate();
+              }}
+            >
+              ${
+                expanded
+                  ? `Show fewer ${pluralForm}`
+                  : `Show ${plural(hidden, `more ${singular}`, `more ${pluralForm}`)}`
+              }
+            </button>`
+          : nothing
+      }
+      ${
+        unavailable > 0
+          ? html`<div class="evidence-unavailable">
+              ${plural(unavailable, singular, pluralForm)}
+              ${unavailable === 1 ? "is" : "are"} no longer available
+            </div>`
+          : nothing
+      }
+    `;
+  }
+
+  private renderTrajectoryEvidence(
+    evidence: Extract<
+      InspectorLearningTrajectoryEvidence,
+      { status: "available" }
+    >,
+  ) {
+    const createdAt = trajectoryCreatedAt(evidence.trajectoryId);
+    const idTail = evidence.trajectoryId.slice(-8);
+    return html`<a
+      class="evidence-link"
+      href=${evidence.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title=${evidence.trajectoryId}
+      @click=${() => this.emit("learning-web-link", { category: "trajectory" })}
+    >
+      ⌁
+      ${
+        createdAt
+          ? `Trajectory · ${trajectoryTimeFormat.format(createdAt)}`
+          : `Trajectory ${idTail}`
+      }
+      · ${plural(evidence.eventCount, "cited event", "cited events")}
+      ${createdAt ? html`<small class="evidence-id">${idTail}</small>` : nothing}
+      <span>Open Trajectory ↗</span>
+    </a>`;
   }
 
   private selectInsight(insight: InspectorLearningInsight) {
@@ -1355,12 +1576,7 @@ export class CpkLearningView extends LitElement {
                         ${this.supportingInsightLabel(
                           skill.sourceInsight.statement,
                         )}<small
-                          >${skill.sourceInsight.totalThreadCount}
-                          ${
-                            skill.sourceInsight.totalThreadCount === 1
-                              ? "Thread"
-                              : "Threads"
-                          }</small
+                          >${evidenceCountLabel(skill.sourceInsight)}</small
                         >
                       </button>`
                       : html`
@@ -1435,8 +1651,7 @@ export class CpkLearningView extends LitElement {
                   <p>${insight.impact}</p>
                 </div>
                 <span class="evidence-count"
-                  >${insight.totalThreadCount}
-                  ${insight.totalThreadCount === 1 ? "Thread" : "Threads"}</span
+                  >${evidenceCountLabel(insight)}</span
                 >
               </button>`,
             )}
@@ -1482,6 +1697,11 @@ export class CpkLearningView extends LitElement {
 
   private renderRetryStrip() {
     if (!this.error) return nothing;
+    if (this.notOffered) {
+      return html`<div class="retry-strip" role="status">
+        <span>${LEARNING_NOT_OFFERED_STATUS} ${LEARNING_PUBLISHED_SKILLS_NOTE}</span>
+      </div>`;
+    }
     return html`<div class="retry-strip" role="status">
       <span>${this.error}</span>
       <button
@@ -1565,6 +1785,11 @@ export class CpkLearningView extends LitElement {
           <span></span><span></span><span></span>
         </div>
       `;
+    } else if (state === "error" && this.notOffered) {
+      content = this.renderCompactState({
+        title: LEARNING_NOT_OFFERED_STATUS,
+        copy: LEARNING_PUBLISHED_SKILLS_NOTE,
+      });
     } else if (state === "error") {
       content = this.renderCompactState({
         title: "Automatic Learning data is unavailable",
@@ -1661,8 +1886,8 @@ export class CpkLearningView extends LitElement {
             >
               <header>
                 <div>
-                  <h2 id="learning-prompt-title">Set up Rich Threads</h2>
-                  <p>Paste this prompt into your coding agent.</p>
+                  <h2 id="learning-prompt-title">Automatic Learning setup prompt</h2>
+                  <p>Paste this prompt into your coding agent. ${LEARNING_SETUP_PROMPT_RESULT}</p>
                 </div>
                 <button
                   class="dialog-close"

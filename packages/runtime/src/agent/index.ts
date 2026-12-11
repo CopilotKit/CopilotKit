@@ -54,11 +54,15 @@ import { z } from "zod";
 import type { StandardSchemaV1, InferSchemaOutput } from "@copilotkit/shared";
 import { schemaToJsonSchema } from "@copilotkit/shared";
 import { jsonSchema as aiJsonSchema } from "ai";
+import type { Experimental_DownloadFunction } from "ai";
+import { logModelCallError, resolveUrlDownloadSetting } from "./url-download";
+import type { SafeUrlDownloadOptions } from "./url-download";
 import {
   convertAISDKStream,
   formatToolError,
   getAISDKRunFinishedDetails,
   resolveStreamPartMessageId,
+  toolCallThoughtSignatureEvent,
 } from "./converters/aisdk";
 import { convertTanStackStream } from "./converters/tanstack";
 import {
@@ -68,6 +72,7 @@ import {
 } from "./converters/usage";
 import type { AgentRunFinishedDetails } from "./converters/usage";
 import { createStateEventNormalizer } from "./state-delta";
+import { describeEndpoint } from "../v1-deprecated/lib/runtime/mcp-client-cache";
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { randomUUID } from "@copilotkit/shared";
@@ -108,30 +113,22 @@ export type OverridableProperty =
   | "providerOptions";
 
 /**
- * Supported model identifiers for BuiltInAgent
+ * Model identifiers for BuiltInAgent. The named entries are editor
+ * suggestions, not an allowlist: any provider model id is sent through
+ * unchanged.
  */
 export type BuiltInAgentModel =
   // OpenAI models
-  | "openai/gpt-5"
-  | "openai/gpt-5-mini"
-  | "openai/gpt-4.1"
-  | "openai/gpt-4.1-mini"
-  | "openai/gpt-4.1-nano"
-  | "openai/gpt-4o"
-  | "openai/gpt-4o-mini"
-  // OpenAI reasoning series
-  | "openai/o3"
-  | "openai/o3-mini"
-  | "openai/o4-mini"
+  | "openai/gpt-6-luna"
   // Anthropic (Claude) models
   | "anthropic/claude-sonnet-4-6"
   | "anthropic/claude-sonnet-4-5"
   | "anthropic/claude-opus-4-8"
   | "anthropic/claude-haiku-4-5"
   // Google (Gemini) models
-  | "google/gemini-2.5-pro"
-  | "google/gemini-2.5-flash"
-  | "google/gemini-2.5-flash-lite"
+  | "google/gemini-3.8-flash"
+  | "google/gemini-3.5-flash"
+  | "google/gemini-3.5-flash-lite"
   // MiniMax models
   | "minimax/MiniMax-M3"
   | "minimax/MiniMax-M2.7"
@@ -139,7 +136,7 @@ export type BuiltInAgentModel =
   | (string & {});
 
 /**
- * Model specifier - can be a string like "openai/gpt-4o" or a LanguageModel instance
+ * Model specifier - can be a string like "openai/gpt-6-luna" or a LanguageModel instance
  */
 export type ModelSpecifier = string | LanguageModel;
 
@@ -210,7 +207,7 @@ export interface MCPClientProvider {
 
 /**
  * Resolves a model specifier to a LanguageModel instance
- * @param spec - Model string (e.g., "openai/gpt-4o") or LanguageModel instance
+ * @param spec - Model string (e.g., "openai/gpt-6-luna") or LanguageModel instance
  * @param apiKey - Optional API key to use instead of environment variables
  * @returns LanguageModel instance
  */
@@ -276,6 +273,84 @@ function toolResultOutput(
   };
 }
 
+/**
+ * Split a model string into provider and model id. The provider is the text
+ * before the FIRST ":" or "/"; everything after it is the model id, unchanged.
+ * So "openai:meta-llama/llama-3.3-70b" keeps the slash in its model id, and
+ * "openai/ft:gpt-4o-mini:org::id" keeps its colons. Empty strings mean the
+ * part is missing.
+ */
+function parseModelSpec(spec: string): { provider: string; model: string } {
+  const trimmed = spec.trim();
+  const separator = trimmed.search(/[:/]/);
+  if (separator === -1) {
+    return { provider: trimmed.toLowerCase(), model: "" };
+  }
+  return {
+    provider: trimmed.slice(0, separator).toLowerCase(),
+    model: trimmed.slice(separator + 1).trim(),
+  };
+}
+
+/**
+ * Whether an `OPENAI_BASE_URL` should get Chat Completions instead of the
+ * Responses API. OpenAI's own hosts (including `*.api.openai.com`, such as the
+ * EU data-residency host) and Azure serve `/responses`, so they keep it, as
+ * does an unset value. Any other host gets `/chat/completions`, which is what
+ * most OpenAI-compatible servers implement. The host rule is
+ * `classifyModelHost`, the same one telemetry uses.
+ *
+ * A value `new URL` throws on keeps the Responses route; the request will
+ * fail on that base URL either way. A schemeless value such as
+ * `localhost:11434/v1` does not throw (it parses with scheme `localhost:` and
+ * an empty host), so it classifies as `other` and gets Chat Completions.
+ */
+function usesChatCompletions(baseURL: string | undefined): boolean {
+  const trimmed = baseURL?.trim();
+  if (!trimmed) return false;
+  try {
+    new URL(trimmed);
+  } catch {
+    return false;
+  }
+  const host = classifyModelHost(trimmed, "openai");
+  return host !== "openai" && host !== "azure";
+}
+
+/** Whether the Chat Completions notice below was already logged. */
+let loggedChatCompletionsRoute = false;
+
+/**
+ * Which OpenAI API an `openai/...` model string targets.
+ *
+ * `COPILOTKIT_OPENAI_API` (`responses` or `chat`) wins when set, so a proxy in
+ * front of OpenAI can keep the Responses API, and an OpenAI host can use Chat
+ * Completions. Unset or blank, `usesChatCompletions` decides from
+ * `OPENAI_BASE_URL`.
+ *
+ * When that rule picks Chat Completions, this logs once per process. Through a
+ * proxy, Chat Completions drops Responses-only features (such as reasoning
+ * summaries) without an error, and the notice names the way back.
+ */
+function openAIApiFor(baseURL: string | undefined): "responses" | "chat" {
+  const raw = process.env.COPILOTKIT_OPENAI_API;
+  const override = raw?.trim().toLowerCase();
+  if (override === "responses" || override === "chat") return override;
+  if (override) {
+    throw new Error(
+      `Invalid COPILOTKIT_OPENAI_API "${raw}". Use "responses" or "chat", or leave it unset.`,
+    );
+  }
+  if (!usesChatCompletions(baseURL)) return "responses";
+  if (!loggedChatCompletionsRoute) {
+    loggedChatCompletionsRoute = true;
+    console.info(
+      '[CopilotKit] OPENAI_BASE_URL is not an OpenAI or Azure host, so "openai/..." models use the Chat Completions API. To use the Responses API instead, set COPILOTKIT_OPENAI_API=responses.',
+    );
+  }
+  return "chat";
+}
+
 export function resolveModel(
   spec: ModelSpecifier,
   apiKey?: string,
@@ -285,24 +360,17 @@ export function resolveModel(
     return spec;
   }
 
-  // Normalize "provider/model" or "provider:model" format
-  const normalized = spec.replace("/", ":").trim();
-  const parts = normalized.split(":");
-  const rawProvider = parts[0];
-  const rest = parts.slice(1);
+  const { provider, model } = parseModelSpec(spec);
 
-  if (!rawProvider) {
+  if (!provider) {
     throw new Error(
-      `Invalid model string "${spec}". Use "openai/gpt-5", "anthropic/claude-sonnet-4.5", or "google/gemini-2.5-pro".`,
+      `Invalid model string "${spec}". Use "openai/gpt-6-luna", "anthropic/claude-sonnet-4.5", or "google/gemini-3.8-flash".`,
     );
   }
 
-  const provider = rawProvider.toLowerCase();
-  const model = rest.join(":").trim();
-
   if (!model) {
     throw new Error(
-      `Invalid model string "${spec}". Use "openai/gpt-5", "anthropic/claude-sonnet-4.5", or "google/gemini-2.5-pro".`,
+      `Invalid model string "${spec}". Use "openai/gpt-6-luna", "anthropic/claude-sonnet-4.5", or "google/gemini-3.8-flash".`,
     );
   }
 
@@ -318,8 +386,14 @@ export function resolveModel(
         // (api.openai.com) — fully backward compatible.
         baseURL: process.env.OPENAI_BASE_URL,
       });
-      // Accepts any OpenAI model id, e.g. "gpt-4o", "gpt-4.1-mini", "o3-mini"
-      return openai(model);
+      // Accepts any OpenAI model id; Luna is the suggested default.
+      // `openai(model)` targets the Responses API (`{base}/responses`), which
+      // most OpenAI-compatible hosts do not serve. Off OpenAI and Azure hosts,
+      // use Chat Completions (`{base}/chat/completions`) instead, unless
+      // COPILOTKIT_OPENAI_API says otherwise.
+      return openAIApiFor(process.env.OPENAI_BASE_URL) === "chat"
+        ? openai.chat(model)
+        : openai(model);
     }
 
     case "anthropic": {
@@ -344,7 +418,7 @@ export function resolveModel(
         // Honor a custom Google-compatible endpoint via GOOGLE_GENERATIVE_AI_BASE_URL (see OpenAI note).
         baseURL: process.env.GOOGLE_GENERATIVE_AI_BASE_URL,
       });
-      // Accepts any Gemini id, e.g. "gemini-2.5-pro", "gemini-2.5-flash"
+      // Accepts any Gemini id, e.g. "gemini-3.8-flash", "gemini-3.5-flash-lite"
       return google(model);
     }
 
@@ -374,8 +448,9 @@ export function resolveModel(
  *
  * `resolveModel` above is the only place this runtime builds a provider, so it
  * is the only place that knows the endpoint. Once built, the endpoint is gone:
- * an AI SDK model reports `provider: "openai.responses"` whether it points at
- * api.openai.com, Azure, OpenRouter or a laptop, and its base URL survives
+ * an AI SDK model's `provider` names only the wire API (`"openai.responses"`
+ * on OpenAI and Azure, `"openai.chat"` on any other host), so it cannot tell
+ * OpenRouter from a laptop, and its base URL survives
  * only inside a closure that the public `LanguageModelV3` type does not
  * expose. Azure's own migration guide tells customers to use that same OpenAI
  * client, so the case we are blindest to is the common one.
@@ -392,7 +467,7 @@ export function classifyModelSpec(spec: ModelSpecifier): ModelHostClass {
   // A pre-built model: the endpoint was decided before it reached us.
   if (typeof spec !== "string") return "unknown";
 
-  const provider = spec.replace("/", ":").trim().split(":")[0]?.toLowerCase();
+  const { provider } = parseModelSpec(spec);
 
   switch (provider) {
     case "openai":
@@ -677,6 +752,13 @@ export function convertMessagesToVercelAISDKMessages(
           toolCallId: toolCall.id,
           toolName: toolCall.function.name,
           input: safeParseToolArgs(toolCall.function.arguments),
+          ...(toolCall.encryptedValue
+            ? {
+                providerOptions: {
+                  google: { thoughtSignature: toolCall.encryptedValue },
+                },
+              }
+            : {}),
         };
         parts.push(toolCallPart);
       }
@@ -908,7 +990,10 @@ function isZodSchema(schema: StandardSchemaV1): boolean {
  *
  * For Zod schemas, passes them directly to the AI SDK (Zod satisfies FlexibleSchema).
  * For non-Zod schemas, converts to JSON Schema via schemaToJsonSchema() and wraps
- * with the AI SDK's jsonSchema() helper.
+ * with the AI SDK's jsonSchema() helper, wiring the original schema's Standard
+ * Schema `validate` so tool-call arguments are validated (and any defaults or
+ * transforms applied) before `execute` runs — the same guarantee the Zod branch
+ * gets from the AI SDK.
  */
 export function convertToolDefinitionsToVercelAITools(
   tools: ToolDefinition[],
@@ -925,11 +1010,53 @@ export function convertToolDefinitionsToVercelAITools(
         execute: tool.execute,
       });
     } else {
-      // Non-Zod: convert to JSON Schema and wrap with AI SDK's jsonSchema()
+      // Non-Zod: convert to JSON Schema and wrap with AI SDK's jsonSchema().
+      // jsonSchema() alone performs no validation, so attach the original
+      // schema's Standard Schema validate. Success is keyed on the absence
+      // of `issues` per the Standard Schema spec: some libraries (e.g.
+      // Valibot) return a partial `value` alongside `issues` on failure,
+      // so the presence of `value` is not a success signal. On success the
+      // validated value is forwarded, preserving defaults/transforms.
+      const standard = tool.parameters["~standard"];
       const jsonSchemaObj = schemaToJsonSchema(tool.parameters);
       result[tool.name] = createVercelAISDKTool({
         description: tool.description,
-        inputSchema: aiJsonSchema(jsonSchemaObj),
+        inputSchema: aiJsonSchema(jsonSchemaObj, {
+          validate: async (value) => {
+            const validation = await standard.validate(value);
+            if (validation.issues) {
+              return {
+                success: false,
+                error: new Error(
+                  `Invalid arguments for tool ${tool.name}: ${validation.issues
+                    .map((issue) => {
+                      // Prefix the field path when the schema library
+                      // reports one: Valibot/ArkType messages alone do not
+                      // name the offending argument, and this error is
+                      // returned to the model as the tool error. Path
+                      // segments are PropertyKeys (possibly wrapped in
+                      // `{ key }` objects), so stringify each segment —
+                      // a bare join would throw on symbol keys.
+                      const path = issue.path
+                        ?.map((segment) =>
+                          String(
+                            typeof segment === "object" ? segment.key : segment,
+                          ),
+                        )
+                        .join(".");
+                      return path ? `${path}: ${issue.message}` : issue.message;
+                    })
+                    .join("; ")}`,
+                ),
+              };
+            }
+            return {
+              success: true,
+              value: (validation as StandardSchemaV1.SuccessResult<unknown>)
+                .value,
+            };
+          },
+        }),
         execute: tool.execute,
       });
     }
@@ -970,8 +1097,18 @@ export type BuiltInAgentFactoryContext = AgentFactoryContext;
  * Factory config for AI SDK backend.
  * The factory must return an object with a `fullStream` async iterable
  * (compatible with the result of `streamText()` — only `fullStream` is consumed).
+ *
+ * You own the `streamText()` call, so you also own its URL downloads. Pass
+ * `experimental_download: createSafeUrlDownload({ signal: ctx.abortSignal })`
+ * (imported from `@copilotkit/runtime/v2`) to keep the server from fetching
+ * internal addresses named in request attachments, and to stop the downloads
+ * when the run is aborted. BuiltInAgent's `urlDownload` setting does not apply
+ * here: setting it in factory mode throws when the agent is constructed.
  */
 export interface BuiltInAgentAISDKFactoryConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
+
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   type: "aisdk";
@@ -987,6 +1124,8 @@ export interface BuiltInAgentAISDKFactoryConfig {
  * The factory must return an async iterable of TanStack AI stream chunks.
  */
 export interface BuiltInAgentTanStackFactoryConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   type: "tanstack";
@@ -999,6 +1138,8 @@ export interface BuiltInAgentTanStackFactoryConfig {
  * Factory config for a custom backend that directly yields AG-UI events.
  */
 export interface BuiltInAgentCustomFactoryConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   type: "custom";
@@ -1019,6 +1160,8 @@ export type BuiltInAgentFactoryConfig =
  * Classic config — BuiltInAgent handles streamText, tools, MCP, state tools, prompt building.
  */
 export interface BuiltInAgentClassicConfig {
+  /** Human-readable display name, independent of the agent's ID. */
+  name?: string;
   /** Opt in to automatic snapshot acquisition before each run, including resumes. */
   learnedSkills?: BuiltInAgentLearnedSkillsOptions;
   /**
@@ -1122,6 +1265,36 @@ export interface BuiltInAgentClassicConfig {
    */
   providerOptions?: Record<string, any>;
   /**
+   * How the server downloads URL attachments (image and file parts) that the
+   * model cannot take as a URL. The URL comes from the request, so the server
+   * must not fetch it blindly.
+   *
+   * - Not set or an options object (default): download only from public
+   *   internet addresses. The hostname is resolved and every address must be
+   *   public; the connection uses only the checked addresses; each redirect is
+   *   checked again, and a redirect from https to http is refused; the size
+   *   (default 20 MiB) and the time (default 30 s) of each download, and the
+   *   number of distinct URLs (20) and total size (50 MiB) of the downloads
+   *   for one model call are limited. The AI SDK downloads the attachments
+   *   again for each step of a multi-step run. `allowedHosts` limits
+   *   downloads to the hostnames you list: `cdn.example.com` matches exactly,
+   *   `*.example.com` matches subdomains only. Invalid options, including an
+   *   unknown option name, throw when the agent is constructed.
+   * - `"disabled"`: never download from the network. Any attachment URL other
+   *   than `data:` that the model cannot take directly fails the run.
+   * - A function: your own AI SDK download function. You are responsible for
+   *   what it fetches.
+   *
+   * URLs that the model takes directly are sent to the provider unchanged and
+   * are not downloaded by the server. `data:` URLs are decoded locally by the
+   * AI SDK in every mode. Classic config only: in factory mode, see
+   * {@link BuiltInAgentAISDKFactoryConfig}.
+   */
+  urlDownload?:
+    | "disabled"
+    | SafeUrlDownloadOptions
+    | Experimental_DownloadFunction;
+  /**
    * Explicit agent capabilities. **Shallow-merged** at the category level on
    * top of auto-inferred defaults — providing a category (e.g. `tools`)
    * replaces that entire category, not individual fields within it.
@@ -1153,6 +1326,7 @@ function isFactoryConfig(
 }
 
 export class BuiltInAgent extends AbstractAgent {
+  name?: string;
   private abortController?: AbortController;
   private skillRegistry?: SkillRegistry;
 
@@ -1171,8 +1345,28 @@ export class BuiltInAgent extends AbstractAgent {
    */
   readonly modelHostClass: ModelHostClass;
 
+  /**
+   * Gives the download function for URL attachments for one run (classic
+   * config only). Resolved in the constructor so a bad setting fails fast.
+   */
+  private readonly urlDownload?: (
+    runSignal: AbortSignal,
+  ) => Experimental_DownloadFunction;
+
   constructor(private config: BuiltInAgentConfiguration) {
     super();
+    this.name = config.name;
+    if (!isFactoryConfig(config)) {
+      this.urlDownload = resolveUrlDownloadSetting(config.urlDownload);
+    } else if ("urlDownload" in config) {
+      // The factory owns its model call, so the setting could not take effect
+      // and the AI SDK's default downloader would run instead. Fail loudly.
+      throw new Error(
+        "BuiltInAgent: urlDownload has no effect in factory mode. Pass " +
+          "experimental_download: createSafeUrlDownload({ signal: ctx.abortSignal }) " +
+          "(from @copilotkit/runtime/v2) to your own streamText() call instead.",
+      );
+    }
     this.skillRegistry =
       config.learnedSkills === undefined
         ? undefined
@@ -1202,6 +1396,11 @@ export class BuiltInAgent extends AbstractAgent {
       humanInTheLoop: {
         interrupts: true,
       },
+      // The framework this agent runs on. The runtime reports it in
+      // `oss.runtime.agent_identified`; the version is the runtime's own.
+      identity: {
+        type: "built-in",
+      },
     };
 
     // Factory-mode configs have no `capabilities` property.
@@ -1215,9 +1414,12 @@ export class BuiltInAgent extends AbstractAgent {
 
     // Shallow merge at the category level — explicit overrides replace
     // entire categories when provided, inferred defaults fill the rest.
+    // Identity merges one level deeper, so setting only a display name keeps
+    // the framework type.
     return {
       ...inferred,
       ...capabilities,
+      identity: { ...inferred.identity, ...capabilities.identity },
     };
   }
 
@@ -1299,17 +1501,22 @@ export class BuiltInAgent extends AbstractAgent {
         systemPrompt = parts.join("");
       }
 
-      // Convert messages and prepend system message if we have a prompt
-      const messages = convertMessagesToVercelAISDKMessages(input.messages, {
-        forwardSystemMessages: config.forwardSystemMessages,
-        forwardDeveloperMessages: config.forwardDeveloperMessages,
-      });
+      // The agent's own system messages go through streamText's `system`
+      // option rather than `messages`: the AI SDK warns about system messages
+      // in `messages` (prompt-injection risk), and keeping them apart leaves
+      // `messages` with only what the client sent.
+      const systemMessages: SystemModelMessage[] = [];
       if (systemPrompt) {
-        messages.unshift({
+        systemMessages.push({
           role: "system",
           content: systemPrompt,
         });
       }
+
+      const messages = convertMessagesToVercelAISDKMessages(input.messages, {
+        forwardSystemMessages: config.forwardSystemMessages,
+        forwardDeveloperMessages: config.forwardDeveloperMessages,
+      });
 
       // Resume injection: each ResumeEntry maps to the interrupt tool call it
       // addresses (interruptId === toolCallId) and is appended as that call's
@@ -1385,6 +1592,13 @@ export class BuiltInAgent extends AbstractAgent {
         seed: config.seed,
         providerOptions: config.providerOptions,
         maxRetries: config.maxRetries,
+        experimental_download: this.urlDownload?.(abortController.signal),
+        // Every step's `start-step` part and step result carry that step's
+        // whole request body (the full conversation), and AI SDK keeps every
+        // part of the run in an unread tee branch until the run ends. Keeping
+        // them makes a long tool loop hold one copy of the conversation per
+        // step. Nothing here reads them, so drop them.
+        experimental_include: { requestBody: false },
       };
 
       // Apply forwardedProps overrides (if allowed)
@@ -1527,7 +1741,7 @@ export class BuiltInAgent extends AbstractAgent {
           );
           abortController.signal.throwIfAborted();
           if (learnedSkills.catalog) {
-            messages.unshift({
+            systemMessages.unshift({
               role: "system",
               content: learnedSkills.catalog,
             });
@@ -1651,7 +1865,7 @@ export class BuiltInAgent extends AbstractAgent {
                 } catch (err) {
                   abortController.signal.throwIfAborted();
                   console.error(
-                    `[CopilotKit] MCP server ${serverConfig.url} failed to connect — skipping it for this run:`,
+                    `[CopilotKit] MCP server ${describeEndpoint(serverConfig.url)} failed to connect — skipping it for this run:`,
                     err,
                   );
                   continue;
@@ -1670,7 +1884,7 @@ export class BuiltInAgent extends AbstractAgent {
                 } catch (err) {
                   abortController.signal.throwIfAborted();
                   console.error(
-                    `[CopilotKit] MCP server ${serverConfig.url} tools() failed — skipping its tools for this run:`,
+                    `[CopilotKit] MCP server ${describeEndpoint(serverConfig.url)} tools() failed — skipping its tools for this run:`,
                     err,
                   );
                 }
@@ -1694,10 +1908,40 @@ export class BuiltInAgent extends AbstractAgent {
           }
           abortController.signal.throwIfAborted();
 
-          // Call streamText and process the stream
+          // Luna supports tools in Chat Completions only with reasoning disabled.
+          // Inspect the final model after forwarded overrides; Responses keeps
+          // its configured reasoning effort.
+          const requestModel = streamTextParams.model;
+          if (
+            typeof requestModel === "object" &&
+            requestModel.modelId === "gpt-6-luna" &&
+            requestModel.provider === "openai.chat"
+          ) {
+            streamTextParams.providerOptions = {
+              ...streamTextParams.providerOptions,
+              openai: {
+                ...streamTextParams.providerOptions?.openai,
+                reasoningEffort: "none",
+              },
+            };
+          }
+
+          // Call streamText and process the stream. The AI SDK rejects an
+          // empty `messages` even when `system` is set, so a run with no
+          // conversation yet (e.g. started without a user message) sends the
+          // system messages as the conversation instead.
           const response = streamText({
             ...streamTextParams,
+            ...(messages.length > 0
+              ? {
+                  system:
+                    systemMessages.length > 0 ? systemMessages : undefined,
+                }
+              : { messages: systemMessages }),
             abortSignal: abortController.signal,
+            // The default prints the whole error, including a download URL's
+            // query; the error still reaches the client as RUN_ERROR.
+            onError: ({ error }) => logModelCallError(error),
           });
 
           // Names of tools flagged as interrupt tools (classic config only).
@@ -1901,6 +2145,11 @@ export class BuiltInAgent extends AbstractAgent {
                 }
 
                 if (!state.ended) {
+                  const signatureEvent = toolCallThoughtSignatureEvent(
+                    toolCallId,
+                    part.providerMetadata,
+                  );
+                  if (signatureEvent) subscriber.next(signatureEvent);
                   state.ended = true;
                   const endEvent: ToolCallEndEvent = {
                     type: EventType.TOOL_CALL_END,
@@ -2461,9 +2710,8 @@ export class BuiltInAgent extends AbstractAgent {
     });
     cloned.config = this.config;
     cloned.skillRegistry = this.skillRegistry;
-    // AbstractAgent.middlewares is private in @ag-ui/client — no public accessor exists.
-    // This coupling is intentional: clone() must preserve middleware chains.
-    // @ts-expect-error accessing private AbstractAgent.middlewares
+    // AbstractAgent.middlewares is protected in @ag-ui/client, with no public
+    // accessor. clone() must preserve middleware chains.
     cloned.middlewares = [...this.middlewares];
     return cloned;
   }
@@ -2487,3 +2735,8 @@ export class BasicAgent extends BuiltInAgent {
 export type BasicAgentConfiguration = BuiltInAgentClassicConfig;
 
 export * from "./converters";
+export { createSafeUrlDownload } from "./url-download";
+export type {
+  CreateSafeUrlDownloadOptions,
+  SafeUrlDownloadOptions,
+} from "./url-download";

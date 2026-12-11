@@ -1,10 +1,12 @@
 import { installClickCapture } from "./clicks";
+import { installErrorCapture } from "./errors";
 import { installNavigationCapture } from "./navigation";
 import { installInputCapture } from "./inputs";
 import { installNetworkCapture } from "./network";
 import { createRedactor } from "./redact";
 import { toRoute } from "./routes";
 import { BUILT_IN_EVENT_NAMES } from "./types";
+import { appContext } from "./version";
 import type {
   JsonValue,
   TrajectoryCaptureOptions,
@@ -53,7 +55,9 @@ export function createTrajectoryCollector(
   },
 ): TrajectoryCollector {
   let active = false;
+  let generation = 0;
   let uninstalls: (() => void)[] = [];
+  let flushInputs: (() => void) | undefined;
 
   const report = (code: string, message: string) => {
     try {
@@ -67,6 +71,9 @@ export function createTrajectoryCollector(
 
   const record = (name: string, value: JsonValue) => {
     if (!active) return;
+    const current = generation;
+    if (name !== "input" && name !== "network") flushInputs?.();
+    if (!active || generation !== current) return;
     let payload: TrajectoryEvent;
     try {
       const event: TrajectoryEvent = {
@@ -77,7 +84,7 @@ export function createTrajectoryCollector(
       };
       const kept =
         options.beforeSend === undefined ? event : options.beforeSend(event);
-      if (kept === null || !active) return;
+      if (kept === null || !active || generation !== current) return;
       if (
         kept.type !== "CUSTOM" ||
         typeof kept.name !== "string" ||
@@ -130,6 +137,12 @@ export function createTrajectoryCollector(
   };
 
   const stop = () => {
+    const current = generation;
+    const flush = flushInputs;
+    flushInputs = undefined;
+    flush?.();
+    if (generation !== current) return;
+    generation++;
     active = false;
     const installed = uninstalls;
     uninstalls = [];
@@ -140,6 +153,7 @@ export function createTrajectoryCollector(
     start() {
       if (active || typeof window === "undefined") return;
       active = true;
+      generation++;
       // Native callers can emit developer events without browser observers.
       if (typeof window.addEventListener !== "function") return;
       // One per session: fields seen and values typed are forgotten on stop().
@@ -155,7 +169,9 @@ export function createTrajectoryCollector(
           uninstalls.push(installNavigationCapture({ emit: capture, redact }));
         }
         if (options.capture?.inputs !== false) {
-          uninstalls.push(installInputCapture({ emit: capture, redact }));
+          const inputs = installInputCapture({ emit: capture, redact });
+          flushInputs = inputs.flush;
+          uninstalls.push(inputs);
         }
         if (options.capture?.network !== false) {
           uninstalls.push(
@@ -166,11 +182,21 @@ export function createTrajectoryCollector(
             }),
           );
         }
+        if (options.capture?.errors !== false) {
+          uninstalls.push(
+            installErrorCapture({
+              emit: capture,
+              redact,
+              alerts: options.capture?.alerts === true,
+            }),
+          );
+        }
         record("page", {
           route: getRoute(),
           url: redact.url(location.href),
           title: document.title,
           referrer: redact.url(document.referrer),
+          ...appContext(options.appVersion),
         });
       } catch {
         stop();

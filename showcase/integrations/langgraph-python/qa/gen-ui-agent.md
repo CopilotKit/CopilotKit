@@ -1,4 +1,4 @@
-# QA: Agentic Generative UI — LangGraph (Python)
+# QA: Agentic Generative UI — LangChain (Python)
 
 ## Prerequisites
 

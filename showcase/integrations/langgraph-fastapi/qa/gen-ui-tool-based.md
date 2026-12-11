@@ -1,4 +1,4 @@
-# QA: Tool-Based Generative UI — LangGraph (FastAPI)
+# QA: Tool-Based Generative UI — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

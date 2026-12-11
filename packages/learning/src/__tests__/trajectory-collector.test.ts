@@ -134,6 +134,7 @@ describe("Trajectory capture contract", () => {
     const input = document.querySelector("input")!;
     input.value = "synthetic@example.com";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    vi.advanceTimersByTime(300);
     expect(send.mock.calls[0]?.[0].value).toMatchObject({
       route: "/deals",
       url: expect.stringContaining("?email="),
@@ -202,6 +203,79 @@ describe("Trajectory capture contract", () => {
     collector.start();
     document.querySelector("button")!.click();
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds the SDK version, and the app version when configured, to the start page event", () => {
+    const send = vi.fn();
+    const withVersion = createTrajectoryCollector({
+      send,
+      appVersion: "2026.11.3",
+    });
+    withVersion.start();
+    withVersion.stop();
+    const blank = createTrajectoryCollector({ send, appVersion: "  " });
+    blank.start();
+    blank.stop();
+    const [first, second] = send.mock.calls.map(([event]) => event);
+    expect(first).toMatchObject({
+      name: "page",
+      value: {
+        sdkVersion: expect.stringMatching(/^\d+\.\d+\.\d+/),
+        appVersion: "2026.11.3",
+      },
+    });
+    expect(second.value).toHaveProperty("sdkVersion");
+    expect(second.value).not.toHaveProperty("appVersion");
+  });
+
+  it("records alert text only when capture.alerts is true", async () => {
+    const send = vi.fn();
+    const names = async (capture?: { alerts?: boolean }) => {
+      send.mockClear();
+      const collector = createTrajectoryCollector({ send, capture });
+      collector.start();
+      document.body.innerHTML = '<div role="alert">Could not save</div>';
+      await vi.advanceTimersByTimeAsync(0);
+      collector.stop();
+      document.body.innerHTML = "";
+      return send.mock.calls.map(([event]) => event.name);
+    };
+    expect(await names()).toEqual(["page"]);
+    expect(await names({ alerts: true })).toEqual(["page", "page.error"]);
+  });
+
+  it("records page errors by default and stops when capture.errors is false", () => {
+    const handled = (event: Event) => event.preventDefault();
+    window.addEventListener("error", handled);
+    try {
+      const send = vi.fn();
+      const on = createTrajectoryCollector({ send });
+      on.start();
+      window.dispatchEvent(
+        new ErrorEvent("error", { error: new Error("boom") }),
+      );
+      on.stop();
+      const off = createTrajectoryCollector({
+        send,
+        capture: { errors: false },
+      });
+      off.start();
+      window.dispatchEvent(
+        new ErrorEvent("error", { error: new Error("boom") }),
+      );
+      off.stop();
+      expect(send.mock.calls.map(([event]) => event.name)).toEqual([
+        "page",
+        "page.error",
+        "page",
+      ]);
+      expect(send.mock.calls[1]![0].value).toMatchObject({
+        kind: "uncaught",
+        message: "boom",
+      });
+    } finally {
+      window.removeEventListener("error", handled);
+    }
   });
 
   it("supports capture switches while retaining initial page context", () => {
@@ -365,3 +439,107 @@ describe("Trajectory capture contract", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+it.each(["custom", "click", "navigation", "stop", "pagehide"])(
+  "flushes pending text before %s",
+  (next) => {
+    const { collector, send } = setup();
+    document.body.innerHTML = '<input id="notes"><button>Approve</button>';
+    collector.start();
+    const input = document.querySelector("input")!;
+    input.value = "final notes";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(send.mock.calls.map(([event]) => event.name)).toEqual(["page"]);
+    if (next === "custom") collector.emit("order.approved", { total: 480 });
+    else if (next === "click") document.querySelector("button")!.click();
+    else if (next === "navigation") history.pushState(null, "", "/next");
+    else if (next === "pagehide") window.dispatchEvent(new Event("pagehide"));
+    else collector.stop();
+    const events = send.mock.calls.map(([event]) => event);
+    expect(events.map((event) => event.name)).toEqual([
+      "page",
+      "input",
+      ...(next === "custom"
+        ? ["order.approved"]
+        : next === "click" || next === "navigation"
+          ? [next]
+          : []),
+    ]);
+    expect(events[1]?.value).toMatchObject({
+      route: "/deals",
+      target: { value: "final notes" },
+    });
+    collector.stop();
+    vi.advanceTimersByTime(1000);
+    expect(send).toHaveBeenCalledTimes(events.length);
+  },
+);
+
+it("network capture does not flush or delay pending text in the trajectory collector", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async () => new Response(null, { status: 204 }));
+  const { collector, send } = setup();
+  document.body.innerHTML = "<input>";
+  try {
+    collector.start();
+    const input = document.querySelector("input")!;
+    input.value = "pending search";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(100);
+
+    await fetch("/typeahead?q=pending");
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(send.mock.calls.map(([event]) => event.name)).toEqual([
+      "page",
+      "network",
+    ]);
+    await vi.advanceTimersByTimeAsync(199);
+    expect(send.mock.calls.map(([event]) => event.name)).toEqual([
+      "page",
+      "network",
+    ]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(send.mock.calls.map(([event]) => event.name)).toEqual([
+      "page",
+      "network",
+      "input",
+    ]);
+    expect(send.mock.calls[2]?.[0]).toMatchObject({
+      timestamp: NOW + 300,
+      value: { target: { value: "pending search" } },
+    });
+  } finally {
+    collector.stop();
+    globalThis.fetch = originalFetch;
+  }
+});
+
+it.each(["emit", "stop"])(
+  "a beforeSend stop/restart during %s cannot carry an old event into the new capture",
+  (action) => {
+    const { collector, send } = setup({
+      beforeSend(event) {
+        if (event.name === "input") {
+          collector.stop();
+          collector.start();
+        }
+        return event;
+      },
+    });
+    document.body.innerHTML = "<input>";
+    collector.start();
+    document.querySelector("input")!.value = "pending";
+    document
+      .querySelector("input")!
+      .dispatchEvent(new Event("input", { bubbles: true }));
+    if (action === "emit") collector.emit("old.action", {});
+    else collector.stop();
+    expect(send.mock.calls.map(([event]) => event.name)).toEqual([
+      "page",
+      "page",
+    ]);
+    collector.emit("new.action", {});
+    expect(send.mock.calls.at(-1)?.[0].name).toBe("new.action");
+  },
+);

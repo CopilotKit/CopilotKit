@@ -45,20 +45,21 @@ All read at boot unless marked otherwise. See `showcase/harness/src/orchestrator
 
 **Optional:**
 
-| Var                      | Meaning / default                                                                                                                                                                  |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SHARED_SECRET_PREV`     | Accepted during rotation. See `docs/rotation-drill.md`.                                                                                                                            |
-| `AIMOCK_URL`             | Public aimock URL for the aimock-wiring probe to compare against. Probe disables itself if unset.                                                                                  |
-| `RAILWAY_TOKEN`          | Service token with read scope on the `showcase` project. Required by aimock-wiring probe to query service env vars.                                                                |
-| `RAILWAY_PROJECT_ID`     | Paired with token.                                                                                                                                                                 |
-| `RAILWAY_ENVIRONMENT_ID` | Paired with token.                                                                                                                                                                 |
-| `DASHBOARD_URL`          | Rendered as `{{env.dashboardUrl}}` in Slack link markup. Default `https://dashboard.showcase.copilotkit.ai`.                                                                       |
-| `REPO`                   | Rendered as `{{env.repo}}`. Default `CopilotKit/CopilotKit`.                                                                                                                       |
-| `S3_BACKUP_BUCKET`       | Enables the nightly PB-backup cron. Bucket must be writable via default AWS credential chain. Init failure emits `internal.backup.init-failed` on the bus but does not block boot. |
-| `AWS_REGION`             | Default `us-east-1`.                                                                                                                                                               |
-| `LOG_LEVEL`              | `debug` / `info` / `warn` / `error`. Default `info`. Mutable at runtime via SIGHUP after editing `LOG_LEVEL` env.                                                                  |
-| `PORT`                   | HTTP listen port. Default `8080`.                                                                                                                                                  |
-| `SLACK_WEBHOOK_<ALIAS>`  | One env var per webhook alias referenced by any rule (`SLACK_WEBHOOK_OSS_ALERTS`, etc.). See §1.4.                                                                                 |
+| Var                      | Meaning / default                                                                                                                                                                                                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SHARED_SECRET_PREV`     | Accepted during rotation. See `docs/rotation-drill.md`.                                                                                                                                                                                                                                                  |
+| `AIMOCK_URL`             | Public aimock URL for the aimock-wiring probe to compare against. Probe disables itself if unset.                                                                                                                                                                                                        |
+| `AIMOCK_API_KEY`         | aimock client credential, sent as `Authorization: Bearer` on the D6 journal read. Railway: `${{aimock.AIMOCK_CLIENT_KEY}}`. Unset for a local aimock. A 401/403 on the journal read logs at error level and FAILS the D6 row (`errorClass: aimock-journal-auth`); other journal errors stay best-effort. |
+| `RAILWAY_TOKEN`          | Service token with read scope on the `showcase` project. Required by aimock-wiring probe to query service env vars.                                                                                                                                                                                      |
+| `RAILWAY_PROJECT_ID`     | Paired with token.                                                                                                                                                                                                                                                                                       |
+| `RAILWAY_ENVIRONMENT_ID` | Paired with token.                                                                                                                                                                                                                                                                                       |
+| `DASHBOARD_URL`          | Rendered as `{{env.dashboardUrl}}` in Slack link markup. Default `https://dashboard.showcase.copilotkit.ai`.                                                                                                                                                                                             |
+| `REPO`                   | Rendered as `{{env.repo}}`. Default `CopilotKit/CopilotKit`.                                                                                                                                                                                                                                             |
+| `S3_BACKUP_BUCKET`       | Enables the nightly PB-backup cron. Bucket must be writable via default AWS credential chain. Init failure emits `internal.backup.init-failed` on the bus but does not block boot.                                                                                                                       |
+| `AWS_REGION`             | Default `us-east-1`.                                                                                                                                                                                                                                                                                     |
+| `LOG_LEVEL`              | `debug` / `info` / `warn` / `error`. Default `info`. Mutable at runtime via SIGHUP after editing `LOG_LEVEL` env.                                                                                                                                                                                        |
+| `PORT`                   | HTTP listen port. Default `8080`.                                                                                                                                                                                                                                                                        |
+| `SLACK_WEBHOOK_<ALIAS>`  | One env var per webhook alias referenced by any rule (`SLACK_WEBHOOK_OSS_ALERTS`, etc.). See §1.4.                                                                                                                                                                                                       |
 
 **Caller-side (GitHub Actions repo secrets, not this service):**
 
@@ -66,6 +67,21 @@ All read at boot unless marked otherwise. See `showcase/harness/src/orchestrator
 | -------------------------------- | ------------------------------------------------- |
 | `SHOWCASE_HARNESS_URL`           | `notify-harness` step in `showcase_deploy.yml`.   |
 | `SHOWCASE_HARNESS_SHARED_SECRET` | Same — paired with the service's `SHARED_SECRET`. |
+
+### Fixture session authentication
+
+D4–D6 browser probes can authenticate fixture sessions on integrations that
+offer live and fixture profiles. Set `SHOWCASE_FIXTURE_SESSION_KEYS` on the
+harness workers to a JSON object keyed by the exact HTTPS origin from service
+discovery, without a trailing slash. Local HTTP loopback origins also work
+for development. Each value is a dedicated, randomly generated 32-byte
+secret encoded as lowercase hex. Set the same secret on the integration
+backend as `SHOWCASE_FIXTURE_SESSION_KEY`.
+
+The workers send the key on the matching origin's
+`POST /api/copilotkit/session` request through the worker's Node process
+with redirects disabled. D2 and D3 keep their normal health and readiness
+checks.
 
 ## 1.3 Alert rule YAMLs
 
