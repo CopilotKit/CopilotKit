@@ -1,5 +1,5 @@
 import { Component, computed, signal } from "@angular/core";
-import { ChoicePickerApi } from "@a2ui/web_core/v0_9/basic_catalog";
+import type { ChoicePickerApi } from "@a2ui/web_core/v0_9/basic_catalog";
 import { CopilotA2UIBasicComponent } from "./basic-component";
 import { uniqueId } from "./shared";
 
@@ -26,6 +26,7 @@ import { uniqueId } from "./shared";
             type="button"
             class="chip"
             [class.selected]="selected().includes(option.value)"
+            [attr.aria-pressed]="selected().includes(option.value)"
             (click)="toggle(option.value)"
           >
             {{ option.label }}

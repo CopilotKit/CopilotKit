@@ -1,4 +1,5 @@
 import { isPlatformBrowser } from "@angular/common";
+import type { WritableSignal } from "@angular/core";
 import {
   Component,
   DestroyRef,
@@ -6,19 +7,18 @@ import {
   InjectionToken,
   Injector,
   PLATFORM_ID,
-  WritableSignal,
   computed,
   effect,
   inject,
   input,
+  isDevMode,
   signal,
   untracked,
 } from "@angular/core";
+import type { BehaviorNode, SurfaceModel } from "@a2ui/web_core/v0_9";
 import {
-  BehaviorNode,
   ComponentContext,
   GenericBinder,
-  SurfaceModel,
   scrapeSchemaBehavior,
 } from "@a2ui/web_core/v0_9";
 import { CopilotSlot } from "@copilotkit/angular";
@@ -27,9 +27,9 @@ import {
   A2UI_COMPONENT_CONTEXT,
   createA2UIComponentContext,
 } from "./component-context";
-import { CopilotA2UICatalogEntry } from "./types";
+import type { CopilotA2UICatalogEntry } from "./types";
+import type { A2uiWebComponentElement } from "./universal";
 import {
-  A2uiWebComponentElement,
   isWebComponentImplementation,
   registerUniversalElement,
 } from "./universal";
@@ -88,7 +88,7 @@ function withCurrentProps(
           [context]="props()"
           [injector]="injector()"
         />
-      } @else if (!implementation()) {
+      } @else if (!implementation() && showUnknownComponent) {
         <div
           class="copilot-a2ui-node-unknown"
           role="alert"
@@ -133,6 +133,9 @@ function withCurrentProps(
   `,
 })
 export class CopilotA2UINode {
+  /** Debug text for an unregistered type is for developers, never end users. */
+  protected readonly showUnknownComponent = isDevMode();
+
   readonly surface = input.required<SurfaceModel<CopilotA2UICatalogEntry>>();
   readonly componentId = input.required<string>();
   readonly basePath = input("/");
