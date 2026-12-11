@@ -1,11 +1,16 @@
 import { EventType, Middleware } from "@ag-ui/client";
 import type {
   AbstractAgent,
+  ActivitySnapshotEvent,
   BaseEvent,
   Message,
+  MessagesSnapshotEvent,
   RunAgentInput,
+  RunStartedEvent,
+  TextMessageStartEvent,
   ToolCallArgsEvent,
   ToolCallEndEvent,
+  ToolCallResultEvent,
   ToolCallStartEvent,
 } from "@ag-ui/client";
 import { Observable } from "rxjs";
@@ -33,7 +38,6 @@ import type {
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
 
-type EventWithState = { event: BaseEvent; messages: Message[] };
 type JsonPatchOperation = {
   op: "add" | "replace";
   path: string;
@@ -126,13 +130,81 @@ export class GenerativeUIMiddleware extends Middleware {
   run(input: RunAgentInput, next: AbstractAgent): Observable<BaseEvent> {
     const manifest = readManifest(input.forwardedProps);
     if (!manifest) return this.runNext(input, next);
+    // `runNext`, not `runNextWithState`: that copies the whole conversation on
+    // every event, so a long turn copies its history hundreds of times a step.
+    // The only thing read from the conversation is which tool calls have a
+    // result when the run finishes, and that is followed from the events.
+    const agentMessages = next.messages ?? [];
     return processStream(
-      this.runNextWithState(
-        prepareInput(input, manifest),
-        next,
-      ) as Observable<EventWithState>,
+      this.runNext(prepareInput(input, manifest), next),
       manifest,
+      () => new AnsweredToolCalls(agentMessages),
     );
+  }
+}
+
+/**
+ * Follows which tool calls have a result in the conversation, the way AG-UI
+ * applies each event to it, keeping ids instead of the messages:
+ * - it starts from the agent's messages, as `runNextWithState` does;
+ * - a TOOL_CALL_RESULT adds its result;
+ * - a RUN_STARTED adds the messages of its input whose id the conversation
+ *   does not hold yet;
+ * - a MESSAGES_SNAPSHOT replaces the conversation, so its messages replace
+ *   what is known.
+ */
+class AnsweredToolCalls {
+  private readonly answered = new Set<string>();
+  private readonly messageIds = new Set<string>();
+
+  constructor(messages: readonly Message[]) {
+    this.replace(messages);
+  }
+
+  has(toolCallId: string) {
+    return this.answered.has(toolCallId);
+  }
+
+  follow(event: BaseEvent) {
+    switch (event.type) {
+      case EventType.TEXT_MESSAGE_START:
+        this.messageIds.add((event as TextMessageStartEvent).messageId);
+        break;
+      case EventType.ACTIVITY_SNAPSHOT:
+        this.messageIds.add((event as ActivitySnapshotEvent).messageId);
+        break;
+      case EventType.TOOL_CALL_START: {
+        const { parentMessageId } = event as ToolCallStartEvent;
+        if (parentMessageId) this.messageIds.add(parentMessageId);
+        break;
+      }
+      case EventType.TOOL_CALL_RESULT: {
+        const { messageId, toolCallId } = event as ToolCallResultEvent;
+        this.messageIds.add(messageId);
+        this.answered.add(toolCallId);
+        break;
+      }
+      case EventType.RUN_STARTED:
+        for (const message of (event as RunStartedEvent).input?.messages ??
+          []) {
+          if (!this.messageIds.has(message.id)) this.add(message);
+        }
+        break;
+      case EventType.MESSAGES_SNAPSHOT:
+        this.replace((event as MessagesSnapshotEvent).messages);
+        break;
+    }
+  }
+
+  private replace(messages: readonly Message[]) {
+    this.answered.clear();
+    this.messageIds.clear();
+    for (const message of messages) this.add(message);
+  }
+
+  private add(message: Message) {
+    this.messageIds.add(message.id);
+    if (message.role === "tool") this.answered.add(message.toolCallId);
   }
 }
 
@@ -156,8 +228,9 @@ function beginSurfaceUpdate(
 }
 
 function processStream(
-  source: Observable<EventWithState>,
+  source: Observable<BaseEvent>,
   manifest: GenerativeUIManifest,
+  followAnswers: () => AnsweredToolCalls,
 ) {
   return new Observable<BaseEvent>((subscriber) => {
     const entries = Object.entries(manifest.surfaces);
@@ -180,7 +253,9 @@ function processStream(
     );
     const functionCallIds = new Set<string>();
     const calls = new Map<string, RenderCallState>();
-    let heldFinish: EventWithState | null = null;
+    let heldFinish: BaseEvent | null = null;
+    // The tool calls that have a result in the conversation so far.
+    const answered = followAnswers();
 
     const emit = (event: BaseEvent) => subscriber.next(event);
     const patch = (surfaceId: string, ops: JsonPatchOperation[]) =>
@@ -431,15 +506,16 @@ function processStream(
 
     const flushFinish = () => {
       if (heldFinish) {
-        emit(heldFinish.event);
+        emit(heldFinish);
         heldFinish = null;
       }
     };
 
-    const handleEvent = ({ event, messages }: EventWithState) => {
+    const handleEvent = (event: BaseEvent) => {
       flushFinish();
+      answered.follow(event);
       if (event.type === EventType.RUN_FINISHED) {
-        heldFinish = { event, messages };
+        heldFinish = event;
         return;
       }
       emit(event);
@@ -478,31 +554,28 @@ function processStream(
     const completeRun = () => {
       for (const state of calls.values()) finishCall(state);
       if (heldFinish) {
-        const answered = new Set(
-          heldFinish.messages
-            .filter((m) => m.role === "tool")
-            .map((m) => (m as { toolCallId: string }).toolCallId),
-        );
         for (const [toolCallId, state] of calls) {
           if (answered.has(toolCallId)) continue;
-          const nothingParsed =
-            state.applied === 0 &&
-            state.calls === 0 &&
-            state.rejected.length === 0;
           // `applied` counts the surface operations, `calls` the function calls.
+          // A call none of whose operations was accepted rendered nothing, so it
+          // must not report `rendered`: the model would tell the user a UI
+          // appeared. The rejections still go back, so it can correct them.
+          const nothingRendered = state.applied === 0 && state.calls === 0;
           emit({
             type: EventType.TOOL_CALL_RESULT,
             messageId: randomUUID(),
             toolCallId,
             content: JSON.stringify(
-              nothingParsed
+              nothingRendered
                 ? {
                     status: "error",
                     applied: 0,
                     calls: 0,
-                    rejected: [],
+                    rejected: state.rejected,
                     reason:
-                      "operations must be a JSON array of A2UI operation objects; nothing was rendered",
+                      state.rejected.length === 0
+                        ? "operations must be a JSON array of A2UI operation objects; nothing was rendered"
+                        : "every operation was rejected; nothing was rendered",
                   }
                 : {
                     status: "rendered",

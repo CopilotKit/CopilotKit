@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "service": "docs",
-  "image": "ghcr.io/copilotkit/showcase-shell-docs@sha256:ab3c1f6a86234e588822a40bed229c2d332180bdb5daa99c4b88fa5dba3d3c9d",
-  "digest": "sha256:ab3c1f6a86234e588822a40bed229c2d332180bdb5daa99c4b88fa5dba3d3c9d",
-  "git_sha": "814af9b33ff8a76c340d78c6bf2b80f5efca0fd8",
+  "image": "ghcr.io/copilotkit/showcase-shell-docs@sha256:039a365cee6f22b8d2ad86a2952c6c96e56143082a0564f21b915a79d62a3b72",
+  "digest": "sha256:039a365cee6f22b8d2ad86a2952c6c96e56143082a0564f21b915a79d62a3b72",
+  "git_sha": "03c6138141fd708cef53ef541fba90a12e1b0894",
   "staging_url": "https://docs.staging.copilotkit.ai",
-  "verified_at": "2026-11-06T15:53:17.164Z"
+  "verified_at": "2026-12-09T17:47:59.848Z"
 }

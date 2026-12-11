@@ -1,7 +1,8 @@
 name: "Showcase: Build Check (PR)"
 
-# Pre-merge Docker build check. Runs the same Depot Docker builds as the
-# post-merge showcase_build.yml pipeline but with push: false, so
+# Pre-merge Docker build check. Covers the Depot Docker builds from the
+# post-merge showcase_build.yml pipeline plus undeployed build-only sources,
+# all with push: false, so
 # Dockerfile-specific failures (missing deps that exist in the monorepo
 # but not in the isolated Docker context) are caught before merge. Final images
 # are loaded locally and run ONLY Node with networking disabled, never the app.
@@ -55,6 +56,10 @@ jobs:
           filters: |
             shared_theme:
               - 'showcase/integrations/_shared/ts/theme.ts'
+            shared_a2ui_sales:
+              - 'showcase/integrations/_shared/a2ui_sales.py'
+            shared_a2ui_sales_frontends:
+              - 'showcase/integrations/_shared/ts/a2ui/sales-context.ts'
             workflow_config:
               - '.github/workflows/showcase_build.yml'
               - '.github/workflows/showcase_build_check.yml'
@@ -119,6 +124,8 @@ jobs:
               - 'showcase/integrations/google-antigravity/**'
             openai_agents_python:
               - 'showcase/integrations/openai-agents-python/**'
+            cloudflare_agents:
+              - 'showcase/integrations/cloudflare-agents/**'
             ag2:
               - 'showcase/integrations/ag2/**'
             agno:
@@ -131,6 +138,8 @@ jobs:
               - 'showcase/integrations/langgraph-typescript/**'
             langroid:
               - 'showcase/integrations/langroid/**'
+            omnara:
+              - 'showcase/integrations/omnara/**'
             spring_ai:
               - 'showcase/integrations/spring-ai/**'
             strands:
@@ -182,13 +191,12 @@ jobs:
           PR_HEAD_REF: ${{ github.head_ref || github.ref_name }}
           FILTER_CHANGES: ${{ github.event_name == 'workflow_dispatch' && '["workflow_config"]' || steps.filter.outputs.changes }}
         run: |
-          # Showcase entries mirror ALL_SERVICES in showcase_build.yml; starter
-          # entries mirror ALL_STARTERS, and webhooks is built here without push.
-          # This covers every Node-bearing Showcase image recipe.
-          # Mirror of the ALL_SERVICES definition from showcase_build.yml.
-          # Keep in sync — the matrix here must match the production build
-          # workflow so that every service buildable post-merge is also
-          # checked pre-merge.
+          # Include ALL_SERVICES from showcase_build.yml plus undeployed
+          # build-only integrations. Starter entries mirror ALL_STARTERS,
+          # and webhooks is built here without push. This covers every
+          # Node-bearing Showcase image recipe without provisioning services.
+          # Keep production entries in sync so every service buildable
+          # post-merge is also checked pre-merge.
           #
           # Fields carried over: dispatch_name, filter_key, context, image,
           # timeout, build_args_*, dockerfile.
@@ -203,12 +211,14 @@ jobs:
             {"dispatch_name":"google-adk","filter_key":"google_adk","context":"showcase/integrations/google-adk","image":"showcase-google-adk","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"google-antigravity","filter_key":"google_antigravity","context":"showcase/integrations/google-antigravity","image":"showcase-google-antigravity","timeout":35,"build_args":"","dockerfile":""},
             {"dispatch_name":"openai-agents-python","filter_key":"openai_agents_python","context":"showcase/integrations/openai-agents-python","image":"showcase-openai-agents-python","timeout":25,"build_args":"","dockerfile":""},
+            {"dispatch_name":"cloudflare-agents","filter_key":"cloudflare_agents","context":"showcase/integrations/cloudflare-agents","image":"showcase-cloudflare-agents","timeout":25,"build_args":"","dockerfile":""},
             {"dispatch_name":"ag2","filter_key":"ag2","context":"showcase/integrations/ag2","image":"showcase-ag2","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"agno","filter_key":"agno","context":"showcase/integrations/agno","image":"showcase-agno","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"llamaindex","filter_key":"llamaindex","context":"showcase/integrations/llamaindex","image":"showcase-llamaindex","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"langgraph-fastapi","filter_key":"langgraph_fastapi","context":"showcase/integrations/langgraph-fastapi","image":"showcase-langgraph-fastapi","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"langgraph-typescript","filter_key":"langgraph_typescript","context":"showcase/integrations/langgraph-typescript","image":"showcase-langgraph-typescript","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"langroid","filter_key":"langroid","context":"showcase/integrations/langroid","image":"showcase-langroid","timeout":30,"build_args":"","dockerfile":""},
+            {"dispatch_name":"omnara","filter_key":"omnara","context":"showcase/integrations/omnara","image":"showcase-omnara","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"spring-ai","filter_key":"spring_ai","context":"showcase/integrations/spring-ai","image":"showcase-spring-ai","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"strands","filter_key":"strands","context":"showcase/integrations/strands","image":"showcase-strands","timeout":30,"build_args":"","dockerfile":""},
             {"dispatch_name":"strands-typescript","filter_key":"strands_typescript","context":"showcase/integrations/strands-typescript","image":"showcase-strands-typescript","timeout":30,"build_args":"","dockerfile":""},
@@ -260,6 +270,15 @@ jobs:
               (.filter_key as $fk | select(
               ($changes | index("workflow_config") != null) or
               ($changes | index($fk) != null) or
+              (($changes | index("shared_a2ui_sales") != null) and (
+                .dispatch_name | IN("ag2", "agno", "claude-sdk-python",
+                  "llamaindex", "ms-agent-python", "pydantic-ai")
+              )) or
+              (($changes | index("shared_a2ui_sales_frontends") != null) and (
+                .dispatch_name | IN("ag2", "agno", "claude-sdk-python", "claude-sdk-typescript",
+                  "google-adk", "langgraph-fastapi", "langgraph-python", "langgraph-typescript",
+                  "llamaindex", "ms-agent-python", "pydantic-ai", "strands")
+              )) or
               (($changes | index("shared_theme") != null) and (
                 (.context | startswith("showcase/integrations/")) or
                 (.dispatch_name | IN("shell", "shell-dojo", "shell-dashboard", "shell-docs"))

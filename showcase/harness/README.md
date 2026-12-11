@@ -68,6 +68,21 @@ All read at boot unless marked otherwise. See `showcase/harness/src/orchestrator
 | `SHOWCASE_HARNESS_URL`           | `notify-harness` step in `showcase_deploy.yml`.   |
 | `SHOWCASE_HARNESS_SHARED_SECRET` | Same — paired with the service's `SHARED_SECRET`. |
 
+### Fixture session authentication
+
+D4–D6 browser probes can authenticate fixture sessions on integrations that
+offer live and fixture profiles. Set `SHOWCASE_FIXTURE_SESSION_KEYS` on the
+harness workers to a JSON object keyed by the exact HTTPS origin from service
+discovery, without a trailing slash. Local HTTP loopback origins also work
+for development. Each value is a dedicated, randomly generated 32-byte
+secret encoded as lowercase hex. Set the same secret on the integration
+backend as `SHOWCASE_FIXTURE_SESSION_KEY`.
+
+The workers send the key on the matching origin's
+`POST /api/copilotkit/session` request through the worker's Node process
+with redirects disabled. D2 and D3 keep their normal health and readiness
+checks.
+
 ## 1.3 Alert rule YAMLs
 
 Location: `showcase/harness/config/alerts/*.yml`. The loader picks up every `.yml`/`.yaml` file except `_defaults.yml`, merges defaults in, compiles each rule through a Zod schema + structural validators, and hot-reloads on file changes (`chokidar`) or SIGHUP.

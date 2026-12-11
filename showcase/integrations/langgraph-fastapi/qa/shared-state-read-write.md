@@ -1,4 +1,4 @@
-# QA: Shared State (Read + Write) — LangGraph (FastAPI)
+# QA: Shared State (Read + Write) — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

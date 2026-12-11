@@ -117,7 +117,7 @@ const { getToken } = useAuth();
 
 <PropertyReference name="properties" type="Record<string, any>"  >
 Custom properties to be sent with the request.
-  Can include threadMetadata for thread creation and authorization for LangGraph Platform authentication.
+  Can include threadMetadata for thread creation and authorization for LangSmith Deployment authentication.
   For example:
   ```js
   {
@@ -205,7 +205,7 @@ override:
 and the A2UI generation and design guidelines to the agent as context. With
 `includeSchema: false`, the agent still receives the catalog ID and the names of
 the catalog's custom components, without their JSON schemas or the guidelines.
-A LangGraph agent that uses the CopilotKit middleware's injected A2UI tool then
+A LangChain agent that uses the CopilotKit middleware's injected A2UI tool then
 gives its A2UI subagent the component names only. To give the subagent more
 detail, pass a composition guide through the middleware's A2UI guidelines:
 `a2uiParams.guidelines.compositionGuide` in TypeScript, or
@@ -240,6 +240,18 @@ for widgets you trust that need `localStorage`, `IndexedDB` or cookies. See
   Default throttle interval, in milliseconds, for `useAgent` re-renders caused
   by message and state updates. Individual `useAgent` calls and prebuilt chat
   components can override it with their own `throttleMs`.
+</PropertyReference>
+
+<PropertyReference name="defaultWebMCPTools" type="boolean" default="false">
+  Exposes all your frontend tools to browser agents through
+  [WebMCP](/webmcp) (`document.modelContext`), not only to your own agent.
+  When `true`, every tool that has a `handler` and a `description` is
+  exposed, except tools that set `webmcp: false`. Human-in-the-loop tools are
+  left out unless they set `webmcp: true`. When `false`, only tools that set
+  `webmcp: true` or `webmcp: { annotations }` are exposed. A tool's own `webmcp` value always wins.
+  If tools for different agents share a name, only one is exposed: see
+  [WebMCP](/webmcp). Turn it on only when every handler checks its own
+  authorization.
 </PropertyReference>
 
 <PropertyReference name="agent" type="string">

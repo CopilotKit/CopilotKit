@@ -114,6 +114,9 @@ import type { LearningSetupMarker } from "./lib/learning-setup.js";
 import {
   fetchInspectorLearning,
   InspectorLearningUnsupportedError,
+  LEARNING_NOT_OFFERED_STATUS,
+  LEARNING_PUBLISHED_SKILLS_NOTE,
+  LEARNING_SETUP_PROMPT_RESULT,
 } from "./lib/inspector-learning.js";
 import {
   buildPopOutFeatures,
@@ -428,8 +431,11 @@ const EVENT_ERROR_GUIDANCE: Readonly<
     advice:
       "Confirm CopilotKit Intelligence is connected, then retry Learning.",
   },
+  headers: {
+    title: "Header resolution failed",
+    advice: "Check the configured request headers, then retry the connection.",
+  },
 };
-
 /**
  * The pill's second line, shared by every subject that carries a pill.
  *
@@ -532,6 +538,15 @@ const LAUNCHER_SIGNALS: Readonly<
     accessibleLabel: "learning error",
     pillLabel: MEMORY_LOAD_ERROR_LABEL,
   },
+  headers: {
+    tone: "error",
+    markerTarget: "ag-ui-events",
+    landingTarget: "ag-ui-events",
+    cadence: ERROR_GESTURE_MS.beat,
+    priority: 3,
+    accessibleLabel: "header resolution failed",
+    pillLabel: "Header resolution failed",
+  },
 };
 
 /** Highest priority first, so the winner of the single dot is the head. */
@@ -550,6 +565,7 @@ const EVENT_ERROR_KEYS = [
   "run",
   "tool",
   "memory",
+  "headers",
 ] as const satisfies ReadonlyArray<InspectorEventErrorSource>;
 
 type InspectorEventErrorDetails = Readonly<{
@@ -616,6 +632,8 @@ function eventErrorKeyForCode(
     case CopilotKitCoreErrorCode.AGENT_RUN_FAILED_EVENT:
     case CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT:
       return "run";
+    case CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED:
+      return "headers";
     default:
       return null;
   }
@@ -797,8 +815,7 @@ const INTELLIGENCE_STORY_BEATS = [
     // is the credibility hook for a sceptical developer: a claim you can open,
     // not a model's opinion. Learning's own onboarding leads with "46 evidence
     // refs" across "12 Threads" for exactly this reason.
-    support:
-      "Automatic Learning reads the runs behind those threads and finds the patterns — every Insight linked to the messages that back it.",
+    support: `Automatic Learning finds these patterns in your threads, each linked to the messages that back it. ${LEARNING_NOT_OFFERED_STATUS}`,
   },
   {
     id: "skill",
@@ -822,14 +839,14 @@ const INTELLIGENCE_STORY_BEATS = [
     // unites them. "Reuse" named neither a surface nor an outcome.
     label: "Intelligence",
     duration: 6_000,
-    lead: "Every round of real use leaves your agent better.",
+    lead: "Skills carry what worked into the next run.",
     // Deliberately NOT "Skills apply it for you". The platform does not apply
     // skills at run time — there is no run-time read of published skills, only
     // a bundle the developer pulls down with `copilotkit skills download`.
     // Claiming automatic application would be a promise the product does not
     // keep, and the first developer to check would stop believing the rest.
     support:
-      "Approve a skill, pull it into your project, and the next run starts from what already worked.",
+      "Pull a published skill into your project, and the next run starts from what already worked.",
   },
 ] as const;
 
@@ -935,30 +952,32 @@ const THREADS_LOCKED_FEATURE_OUTLINE = [
       "CopilotKit handles durable event storage, replay, synchronization, lifecycle APIs, and thread locks on one portable AG-UI history model. Use CopilotKit Cloud or deploy Intelligence in your own Kubernetes environment.",
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;
+// Describes Automatic Learning itself. User Memory (facts, recall by meaning)
+// is a separate feature and does not belong on this screen.
 const LEARNING_LOCKED_FEATURE_OUTLINE = [
   {
-    icon: "History",
-    title: "Memory across sessions",
+    icon: "Lightbulb",
+    title: "Insights backed by evidence",
     description:
-      "Keep useful facts, preferences, and decisions after the thread closes. Learning gives future conversations the context they need without asking users to repeat themselves.",
+      "Automatic Learning reads Rich Threads and finds patterns. Each Insight links to the messages that back it.",
   },
   {
-    icon: "Search",
-    title: "Recall by meaning",
+    icon: "FileText",
+    title: "Skills you review",
     description:
-      "Surface relevant memories by what they mean, not by an exact phrase. Your agent can bring the right context into a new interaction even when the user asks in a completely different way.",
+      "Automatic Learning turns an Insight into a Skill candidate. A person reviews each candidate before it is published.",
   },
   {
-    icon: "Layers",
-    title: "Built-in structure",
+    icon: "Wand2",
+    title: "Published Skills keep working",
     description:
-      "Turn raw interactions into organized topical, episodic, and operational knowledge. Learning separates enduring facts from individual experiences and useful instructions automatically.",
+      "Skills you already published keep reaching your agent, also when Automatic Learning is not offered.",
   },
   {
     icon: "Eye",
     title: "Full visibility",
     description:
-      "Inspect exactly what your agent learned and trace each memory back to the threads that shaped it. Review the stored context instead of treating memory like a black box.",
+      "Inspect each Insight and Skill, and trace it back to the Threads that shaped it.",
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;
 const THREADS_EXAMPLE_TOUR_STORAGE_KEY =
@@ -6736,6 +6755,12 @@ export class WebInspectorElement extends LitElement {
   private learningLoading = false;
   private learningRefreshing = false;
   private learningError: string | null = null;
+  /**
+   * True after the Runtime answered 404 for the Learning snapshot. That is
+   * permanent for this Runtime (no current plan includes Learning), so the
+   * Inspector shows the plan status instead of a Retry.
+   */
+  private learningNotOffered = false;
   private learningSupported = false;
   private learningRequestGeneration = 0;
   private learningAbortController: AbortController | null = null;
@@ -6969,12 +6994,12 @@ export class WebInspectorElement extends LitElement {
   > = { connection: false, threads: false };
   /** Unread app errors. Cleared when the landing view is read. */
   private readonly eventErrorArmed: Record<InspectorEventErrorSource, boolean> =
-    { run: false, tool: false, memory: false };
+    { run: false, tool: false, memory: false, headers: false };
   /** Latest detail for each event source, retained after that source is read. */
   private readonly eventErrorDetails: Record<
     InspectorEventErrorSource,
     InspectorEventErrorDetails | null
-  > = { run: null, tool: null, memory: null };
+  > = { run: null, tool: null, memory: null, headers: null };
   private pendingScrollToEventId: string | null = null;
   private pendingScrollToToolCallId: string | null = null;
   /** Last time an inspector-owned /threads refresh left this host, per agent. */
@@ -8207,7 +8232,8 @@ export class WebInspectorElement extends LitElement {
       !this.isOpen ||
       this.selectedMenu !== "memories" ||
       document.visibilityState !== "visible" ||
-      !this.learningSupported
+      !this.learningSupported ||
+      this.learningNotOffered
     ) {
       return false;
     }
@@ -8246,6 +8272,7 @@ export class WebInspectorElement extends LitElement {
     this.learningSnapshot = null;
     this.learningSnapshotScope = null;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.learningLoading = false;
     this.learningRefreshing = false;
     this.cancelLearningPoll();
@@ -8299,6 +8326,7 @@ export class WebInspectorElement extends LitElement {
     this.learningLoading = !preserve;
     this.learningRefreshing = preserve;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.requestUpdate();
     try {
       const snapshot = await fetchInspectorLearning({
@@ -8398,8 +8426,11 @@ export class WebInspectorElement extends LitElement {
         return;
       if (error instanceof InspectorLearningUnsupportedError) {
         loadOutcome = "unsupported";
+        this.learningNotOffered = true;
+        this.learningError = LEARNING_NOT_OFFERED_STATUS;
+      } else {
+        this.learningError = "Learning status unavailable";
       }
-      this.learningError = "Learning status unavailable";
       this.learningPollFailureCount += 1;
     } finally {
       if (generation === this.learningRequestGeneration) {
@@ -12435,8 +12466,10 @@ export class WebInspectorElement extends LitElement {
   private getLearningStatus():
     | "configured"
     | "not_configured"
+    | "not_offered"
     | "unavailable"
     | "checking" {
+    if (this.learningNotOffered) return "not_offered";
     if (this.learningError) return "unavailable";
     if (this.learningSupported && !this.learningSnapshot) return "checking";
     return this.learningSnapshot?.configuration.state === "configured"
@@ -12462,6 +12495,12 @@ export class WebInspectorElement extends LitElement {
     if (args.connected) return nothing;
     const learningStatus =
       args.id === "learning" ? this.getLearningStatus() : null;
+    if (learningStatus === "not_offered") {
+      return html`
+        <li class="cpk-launcher-hud__row" data-cpk-hud-row="learning">
+          <span class="cpk-launcher-hud__label" role="status" title=${LEARNING_NOT_OFFERED_STATUS}>Learning not offered on current plans</span>
+        </li>`;
+    }
     if (learningStatus === "unavailable" || learningStatus === "checking") {
       return html`
         <li class="cpk-launcher-hud__row" data-cpk-hud-row="learning">
@@ -12601,7 +12640,7 @@ export class WebInspectorElement extends LitElement {
                         type="button"
                         class="cpk-launcher-hud__news"
                         data-cpk-hud-news
-                        aria-label=${`Open new notification: ${announcementTitle}`}
+                        aria-label=${`New ${announcementTitle}`}
                         @click=${this.handleHudNewsClick}
                         @pointerdown=${(event: Event) => event.stopPropagation()}
                       >
@@ -12905,7 +12944,7 @@ export class WebInspectorElement extends LitElement {
           href=${action.url}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="${action.label} to enable Rich Threads and Automatic Learning (opens in a new tab)"
+          aria-label="${action.label} to enable Rich Threads (opens in a new tab)"
           title=${action.label}
           style=${INTERACTIVE_FOCUS_BASE_STYLE}
           @click=${() => this.handleHomeHeroCta(action)}
@@ -12928,7 +12967,7 @@ export class WebInspectorElement extends LitElement {
       ? planLabel
         ? `${planLabel} plan`
         : "Connected"
-      : "Rich Threads and Automatic Learning are off";
+      : "Rich Threads are off";
     const label = connected
       ? `${primaryLabel}, ${secondaryLabel}, Intelligence connected`
       : "Connect Intelligence";
@@ -13694,6 +13733,8 @@ export class WebInspectorElement extends LitElement {
         ? {
             configured: "Learning configured",
             not_configured: "Learning not configured",
+            // Short like its siblings; the tile truncates long labels.
+            not_offered: "Learning not offered",
             unavailable: "Learning status unavailable",
             checking: "Checking Learning status",
           }[learningStatus]
@@ -16909,6 +16950,7 @@ export class WebInspectorElement extends LitElement {
       return html`
         <div class="flex h-full min-h-0 flex-col">
           ${this.renderEventErrorBanner("run")}
+          ${this.renderEventErrorBanner("headers")}
           <div class="min-h-0 flex-1 overflow-hidden">
             ${this.renderEventsTable()}
           </div>
@@ -18878,9 +18920,8 @@ export class WebInspectorElement extends LitElement {
       return this.renderLockedFeatureOverview({
         serviceId: "memory",
         featureName: "Automatic Learning",
-        heading: "Turn every interaction into reusable context.",
-        description:
-          "Learning captures durable information from agent interactions and brings it back when it matters, so your product gets more useful over time.",
+        heading: LEARNING_NOT_OFFERED_STATUS,
+        description: `When it runs, Automatic Learning finds patterns in Rich Threads and proposes Skills you review. ${LEARNING_PUBLISHED_SKILLS_NOTE} ${LEARNING_SETUP_PROMPT_RESULT}`,
         videoUrl: LEARNING_LOCKED_VIDEO_URL,
         videoTitle: "CopilotKit Learning overview",
         outlineItems: LEARNING_LOCKED_FEATURE_OUTLINE,
@@ -18898,6 +18939,7 @@ export class WebInspectorElement extends LitElement {
         .loading=${this.learningLoading}
         .refreshing=${this.learningRefreshing}
         .error=${this.learningError}
+        .notOffered=${this.learningNotOffered}
         .snapshot=${this.learningSnapshot}
         .setupActive=${this.isLearningSetupActive()}
         .copyState=${this.learningPromptCopyState}

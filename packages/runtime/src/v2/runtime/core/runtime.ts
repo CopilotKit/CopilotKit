@@ -43,8 +43,13 @@ import { createLogger } from "../../../v1-deprecated/lib/logger";
 import type { CopilotRuntimeLogger } from "../../../v1-deprecated/lib/logger";
 import { logRuntimeTelemetryDisclosure } from "../../../v1-deprecated/lib/telemetry-disclosure";
 import type { TranscriptionService } from "../transcription-service/transcription-service";
-import { DebugEventBus, isDebugEventFeedEnabled } from "./debug-event-bus";
+import {
+  DebugEventBus,
+  isDebugEventFeedEnabled,
+  warnIfDebugEventFeedExposed,
+} from "./debug-event-bus";
 import type { AgentRunner } from "../runner/agent-runner";
+import type { IntelligenceAgentRunnerOptions } from "../runner/intelligence";
 import { InMemoryAgentRunner } from "../runner/in-memory";
 import { IntelligenceAgentRunner } from "../runner/intelligence";
 import type { CopilotKitIntelligence } from "../intelligence-platform";
@@ -236,6 +241,17 @@ interface BaseCopilotRuntimeOptions extends CopilotRuntimeMiddlewares {
   /** Enable debug logging for the event pipeline. */
   debug?: DebugConfig;
   /**
+   * Enable `/cpk-debug-events` regardless of `NODE_ENV` and `debug`. This is the
+   * only way to open the feed when `NODE_ENV` is neither `development` nor
+   * `test`, unset included. The feed streams every thread's events, including full message
+   * content, to any caller that reaches the route, so restrict the route first.
+   * Intelligence runtimes still require web `identifyUser` to serve this route;
+   * the callback does not filter the feed by user.
+   *
+   * @default false
+   */
+  exposeDebugEvents?: boolean;
+  /**
    * Policy controlling which inbound HTTP headers are forwarded onto the
    * outgoing agent call. By default a built-in denylist strips known
    * infrastructure/proxy/platform headers (`x-forwarded-*`, `x-real-ip`,
@@ -379,6 +395,13 @@ interface CopilotIntelligenceRuntimeBaseOptions extends BaseCopilotRuntimeOption
    * @default 15_000
    */
   heartbeatIntervalMs?: number;
+  /** Called each time Intelligence acknowledges a batch of runner events. */
+  onEventDeliveryStats?: IntelligenceAgentRunnerOptions["onEventDeliveryStats"];
+  /**
+   * Most runner events one run may hold while they wait for Intelligence to
+   * acknowledge them; past it the run fails. @default 50_000
+   */
+  maxPendingEvents?: IntelligenceAgentRunnerOptions["maxPendingEvents"];
   /** Lock TTL in seconds. Clamped to a maximum of 3600 (1 hour). @default 20 */
   lockTtlSeconds?: number;
   /** Custom Redis key prefix for the thread lock. */
@@ -464,6 +487,8 @@ export interface CopilotRuntimeLike {
    * (`BaseCopilotRuntime`) always resolve and set it.
    */
   exposeMemoryRoutes?: boolean;
+  /** Environment opt-in for `/cpk-debug-events`; see {@link isDebugEventFeedEnabled}. */
+  exposeDebugEvents?: boolean;
   /**
    * Resolved local Thread access mode. Optional on the published interface so
    * an external implementor stays source-compatible; a missing value means
@@ -509,6 +534,7 @@ abstract class BaseCopilotRuntime implements CopilotRuntimeLike {
   public readonly forwardHeadersPolicy: ResolvedForwardHeadersPolicy;
   public readonly sseKeepAliveIntervalSeconds: number;
   public readonly exposeMemoryRoutes: boolean;
+  public readonly exposeDebugEvents: boolean;
   public readonly threadAccess: ThreadAccessMode;
   public readonly memory?: CopilotRuntimeMemoryConfig;
 
@@ -589,8 +615,10 @@ abstract class BaseCopilotRuntime implements CopilotRuntimeLike {
     // The debug feed carries every thread's events to any subscriber, so the
     // bus only exists where the feed is allowed to be served. Resolving
     // `debug` first keeps the bus and the route gate reading one value.
-    if (isDebugEventFeedEnabled(this.debug)) {
+    this.exposeDebugEvents = options.exposeDebugEvents === true;
+    if (isDebugEventFeedEnabled(this.debug, this.exposeDebugEvents)) {
       this.debugEventBus = new DebugEventBus();
+      warnIfDebugEventFeedExposed();
     }
     // Resolve the inbound-header forwarding policy once (mirroring the
     // `debug` → `ResolvedDebugConfig` resolve-once above) so both the /run and
@@ -775,6 +803,8 @@ export class CopilotIntelligenceRuntime
         maxReconnectMs: options.maxReconnectMs,
         maxRejoinMs: options.maxRejoinMs,
         heartbeatIntervalMs: options.heartbeatIntervalMs,
+        onEventDeliveryStats: options.onEventDeliveryStats,
+        maxPendingEvents: options.maxPendingEvents,
       }),
     );
     this.intelligence = options.intelligence;
@@ -1056,6 +1086,10 @@ class CopilotRuntimeShim implements CopilotRuntime {
 
   get exposeMemoryRoutes(): boolean | undefined {
     return this.delegate.exposeMemoryRoutes;
+  }
+
+  get exposeDebugEvents(): boolean | undefined {
+    return this.delegate.exposeDebugEvents;
   }
 
   get memory(): CopilotRuntimeMemoryConfig | undefined {

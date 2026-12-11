@@ -110,11 +110,13 @@ jobs:
       (github.event.issue.pull_request
         && startsWith(github.event.comment.body, '/test-aimock ')
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
-    # Pinned to ubuntu-latest deliberately: the 'Determine slug' step uses
-    # POSIX-only `grep -oE` + `sed` (no `grep -oP` / PCRE) so a future BSD
-    # grep would still work, but ubuntu-latest keeps the install/setup matrix
-    # consistent with every other showcase workflow.
-    runs-on: ubuntu-latest
+    # Pinned to ubuntu-24.04: ubuntu-latest is now Ubuntu 26.04, and
+    # Playwright only has a Chromium build for 26.04 from 1.61. Eleven
+    # integrations lock Playwright 1.60, so their browser install would fail.
+    # Move back to ubuntu-latest after they all lock 1.61 or later. The
+    # 'Determine slug' step uses POSIX-only `grep -oE` + `sed` (no `grep -oP` /
+    # PCRE), so it works on any runner.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     steps:
@@ -353,9 +355,10 @@ jobs:
           python-version: "3.12"
           # Cache pip to avoid reinstalling CrewAI's heavy transitive dep
           # tree on every PR run. Key scopes to the selected slug so each
-          # package gets its own cache bucket keyed on its requirements.txt.
+          # package gets its own cache bucket keyed on its requirements.txt
+          # (and requirements.lock, where the package has one).
           cache: "pip"
-          cache-dependency-path: showcase/integrations/${{ steps.slug.outputs.slug }}/requirements.txt
+          cache-dependency-path: showcase/integrations/${{ steps.slug.outputs.slug }}/requirements.*
 
       - name: Start Python agent
         if: steps.pkg-type.outputs.has_python == 'true'
@@ -380,7 +383,16 @@ jobs:
           # linux-x86_64/py3.12. The `author_association` gate at the job
           # level still restricts WHO can trigger this workflow, so the
           # residual source-build-hook risk is bounded to a trusted commenter.
-          pip install --prefer-binary -r requirements.txt
+          #
+          # A package with a hashed requirements.lock installs exactly that
+          # lock, wheels only, as its Dockerfile does (see
+          # showcase/scripts/lock-python-deps.sh).
+          if [ -f requirements.lock ]; then
+            pip install --only-binary :all: --require-hashes --no-deps -r requirements.lock
+            pip check
+          else
+            pip install --prefer-binary -r requirements.txt
+          fi
 
           if [ "$AGENT_TYPE" = "langgraph" ]; then
             # langgraph-python: start via langgraph_cli dev on port 8123.
