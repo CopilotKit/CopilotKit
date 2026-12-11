@@ -1,16 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const app = join(root, "flutter");
-const sdk = join(app, ".sdk");
-const revision = "1f6006c270563fc305664bae30af975ba464d20b";
-
-/** Runs a setup command with its normal terminal output. */
-function run(command, args, cwd = root) {
-  execFileSync(command, args, { cwd, stdio: "inherit" });
-}
 
 const requirements =
   "Flutter 3.47.0 or later (before 4.0) with Dart 3.13.0 or later (before 4.0)";
@@ -24,7 +16,7 @@ function supported(version, minor) {
   return match !== null && Number(match[2]) >= minor;
 }
 
-/** Checks the Flutter executable used by pub before changing the SDK checkout. */
+/** Checks the Flutter executable used by pub before getting packages. */
 function checkFlutter() {
   let version;
   try {
@@ -46,32 +38,15 @@ function checkFlutter() {
     !supported(version?.dartSdkVersion, 13)
   ) {
     throw new Error(
-      `Found Flutter ${version?.frameworkVersion ?? "unknown"} / Dart ${version?.dartSdkVersion ?? "unknown"}. This template and its pinned CopilotKit Flutter SDK require ${requirements}. ${recovery}`,
+      `Found Flutter ${version?.frameworkVersion ?? "unknown"} / Dart ${version?.dartSdkVersion ?? "unknown"}. This template and copilotkit_flutter require ${requirements}. ${recovery}`,
     );
   }
 }
 
-/** Prepares the pinned SDK only after the local Flutter toolchain passes. */
+/** Gets the app's packages from pub.dev after the local Flutter toolchain passes. */
 function main() {
   checkFlutter();
-  if (!existsSync(sdk)) {
-    run("git", [
-      "clone",
-      "https://github.com/VGVentures/copilotkit_flutter_sdk.git",
-      sdk,
-    ]);
-  }
-  const actual = execFileSync("git", ["rev-parse", "HEAD"], {
-    cwd: sdk,
-    encoding: "utf8",
-  }).trim();
-  if (actual !== revision) run("git", ["checkout", "--detach", revision], sdk);
-
-  // The generated app is the workspace root. The pinned SDK packages are members.
-  rmSync(join(sdk, "pubspec.yaml"), { force: true });
-  rmSync(join(sdk, "pubspec.lock"), { force: true });
-
-  run("flutter", ["pub", "get"], app);
+  execFileSync("flutter", ["pub", "get"], { cwd: app, stdio: "inherit" });
   console.log(
     "Flutter app ready. Run flutter run with RUNTIME_URL from the README.",
   );
