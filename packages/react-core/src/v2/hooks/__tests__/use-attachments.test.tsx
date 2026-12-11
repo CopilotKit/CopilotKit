@@ -495,6 +495,32 @@ describe("useAttachments", () => {
       expect(result.current.attachments).toEqual([]);
     });
 
+    it("keeps the drop zone open across child elements", () => {
+      const { result } = renderHook(() =>
+        useAttachments({ config: { enabled: true, onUpload: inlineUpload } }),
+      );
+      const dropZone = document.createElement("div");
+      const message = dropZone.appendChild(document.createElement("div"));
+      const button = dropZone.appendChild(document.createElement("button"));
+
+      act(() => {
+        result.current.handleDragOver(dragEvent(["Files"]));
+      });
+      expect(result.current.dragOver).toBe(true);
+
+      act(() => {
+        result.current.handleDragLeave(
+          Object.assign(dragEvent(["Files"]), {
+            currentTarget: dropZone,
+            target: message,
+            relatedTarget: button,
+          }),
+        );
+      });
+
+      expect(result.current.dragOver).toBe(true);
+    });
+
     it("closes the drop zone when that drag leaves", () => {
       const { result } = renderHook(() =>
         useAttachments({ config: { enabled: true, onUpload: inlineUpload } }),
@@ -506,7 +532,12 @@ describe("useAttachments", () => {
       expect(result.current.dragOver).toBe(true);
 
       act(() => {
-        result.current.handleDragLeave(dragEvent(["Files"]));
+        result.current.handleDragLeave(
+          Object.assign(dragEvent(["Files"]), {
+            currentTarget: document.createElement("div"),
+            relatedTarget: document.createElement("div"),
+          }),
+        );
       });
 
       expect(result.current.dragOver).toBe(false);
