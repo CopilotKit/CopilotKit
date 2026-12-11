@@ -85,9 +85,10 @@ function resultCallIdOf(message: Message): string | undefined {
  *
  * A restored message is the filter's copy whenever the filter kept one, so a
  * filter that redacts content keeps its redaction; only what the filter removed
- * is read from the untrimmed thread. The exception is a copy that declares a
- * different set of tool calls: those calls decide which results the turn owes,
- * so there the stored message is sent.
+ * is read from the untrimmed thread. The exception is a copy that changed what
+ * the message pairs with — a different set of tool calls, or a different
+ * `toolCallId` on a result: those decide which call answers which result, so
+ * there the stored message is sent.
  */
 export function ɵrepairToolCallPairs(
   kept: Message[],
@@ -123,25 +124,21 @@ export function ɵrepairToolCallPairs(
   const emitted = new Set<string>();
   const expandedMessages = new Set<Message>();
 
-  // The filter's own copy of every message it kept, and the stored message it
-  // came from, both by id. Restoring a pair must not put the stored message
-  // back in place of the filter's copy: a filter that redacts a tool result
-  // would have its redaction undone by the very repair that keeps the result
-  // in the payload.
-  const storedById = new Map<string, Message>();
+  // The filter's own copy of every message it kept, by id. Restoring a pair
+  // must not put the stored message back in place of the filter's copy: a
+  // filter that redacts a tool result would have its redaction undone by the
+  // very repair that keeps the result in the payload.
   const keptCopyById = new Map<string, Message>();
-  for (const message of full) {
-    if (!storedById.has(message.id)) storedById.set(message.id, message);
-  }
   for (const message of kept) {
     if (!keptCopyById.has(message.id)) keptCopyById.set(message.id, message);
   }
 
   /**
-   * The filter's copy of a stored message, unless that copy declares a
-   * different set of tool calls. Those calls decide which results have to
-   * travel with the turn, and this repair pairs against the stored thread, so
-   * a copy that adds or drops a call sends the stored message instead.
+   * The filter's copy of a stored message, unless that copy changed what the
+   * message pairs with. The tool calls decide which results have to travel
+   * with the turn, and a result's `toolCallId` decides which call it answers;
+   * this repair pairs against the stored thread, so a copy that changed either
+   * sends the stored message instead of leaving a half pair.
    */
   const outboundCopyOf = (message: Message) => {
     const copy = keptCopyById.get(message.id);
@@ -150,7 +147,8 @@ export function ɵrepairToolCallPairs(
     const copyCalls = toolCallIdsOf(copy);
     if (
       storedCalls.length !== copyCalls.length ||
-      storedCalls.some((callId) => !copyCalls.includes(callId))
+      storedCalls.some((callId) => !copyCalls.includes(callId)) ||
+      resultCallIdOf(message) !== resultCallIdOf(copy)
     ) {
       return message;
     }
@@ -178,10 +176,7 @@ export function ɵrepairToolCallPairs(
   for (const message of kept) {
     const resultCallId = resultCallIdOf(message);
     if (resultCallId === undefined) {
-      // Expansion follows the untrimmed turn, not the copy: a copy that kept
-      // the same calls restores the same results, and one that dropped a call
-      // still restores that call's results rather than leaving them unpaired.
-      emitWithResults(storedById.get(message.id) ?? message);
+      emitWithResults(message);
       continue;
     }
 

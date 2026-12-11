@@ -88,8 +88,8 @@ describe("ɵrepairToolCallPairs keeps the filter's copies", () => {
 
   it("sends the stored call when the filter's copy declares a different call set", () => {
     // The call set decides which results the turn owes, and the repair pairs
-    // against the stored thread, so a copy that drops a call sends the stored
-    // message instead of leaving the kept result unpaired.
+    // against the stored thread, so a copy that drops a call cannot answer the
+    // result the repair restores: the stored message goes out instead.
     const call = assistantCall("a1", ["call_0"]);
     const result = toolResult("t1", "call_0", "ok");
     const full = [user("u1", "go"), call, result];
@@ -99,10 +99,24 @@ describe("ɵrepairToolCallPairs keeps the filter's copies", () => {
       toolCalls: [],
       content: "[redacted]",
     } as Message;
-    const repaired = ɵrepairToolCallPairs([stripped, result], full);
+    const repaired = ɵrepairToolCallPairs([result, stripped], full);
 
     expect(repaired.map((m) => m.id)).toEqual(["a1", "t1"]);
     expect(callIdsOf(repaired[0]!)).toEqual(["call_0"]);
+  });
+
+  it("sends the stored result when the filter's copy points it at another call", () => {
+    // A result's toolCallId says which call it answers, so a copy that rewrites
+    // it would leave the restored call unanswered and the result unmatched.
+    const call = assistantCall("a1", ["call_0"]);
+    const result = toolResult("t1", "call_0", "ok");
+    const full = [user("u1", "go"), call, result];
+
+    const repointed = { ...result, toolCallId: "call_1" } as Message;
+    const repaired = ɵrepairToolCallPairs([repointed], full);
+
+    expect(repaired.map((m) => m.id)).toEqual(["a1", "t1"]);
+    expect((repaired[1] as { toolCallId?: string }).toolCallId).toBe("call_0");
   });
 
   it("passes a message the filter synthesized through untouched", () => {
