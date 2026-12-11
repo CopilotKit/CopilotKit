@@ -14,7 +14,6 @@ const runtime = new CopilotRuntime({
     default: new BasicAgent({
       model: "openai/gpt-6-luna",
       maxSteps: 5,
-      temperature: 0.7,
     }),
   },
 });
