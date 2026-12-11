@@ -117,7 +117,7 @@ async function startRun(
   const runtime = new CopilotIntelligenceRuntime({
     agents: { test: new ScriptedAgent({ threadId }) },
     intelligence: new CopilotKitIntelligence({
-      apiKey: "test-key",
+      apiKey: "cpk-1_testkey_fixture",
       apiUrl: fake.apiUrl,
       wsUrl: fake.wsUrl,
     }),

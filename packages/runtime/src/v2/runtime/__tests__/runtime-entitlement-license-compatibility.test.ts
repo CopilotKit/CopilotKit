@@ -77,7 +77,7 @@ test("normalizes the current flat managed entitlement transport through /info", 
 
     try {
       const intelligence = new CopilotKitIntelligence({
-        apiKey: "test-api-key",
+        apiKey: "cpk-1_testapikey_fixture",
         apiUrl: "https://runtime.example",
         wsUrl: "wss://runtime.example",
       });
@@ -144,7 +144,7 @@ function setup(
   legacyLicenseStatus?: LicenseStatus,
 ) {
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "test-api-key",
+    apiKey: "cpk-1_testapikey_fixture",
     apiUrl: "https://runtime.example",
     wsUrl: "wss://runtime.example",
   });

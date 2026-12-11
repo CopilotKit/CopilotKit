@@ -86,7 +86,7 @@ function makeHandler() {
     intelligence: new CopilotKitIntelligence({
       apiUrl: PLATFORM,
       wsUrl: "wss://platform.test",
-      apiKey: "project-key",
+      apiKey: "cpk-1_projectkey_fixture",
     }),
     identifyUser: (request: Request) => {
       const id = request.headers.get("x-test-user") ?? "";
@@ -128,7 +128,7 @@ describe("Intelligence thread events and state ownership", () => {
       expect(text).not.toContain("ALICE_SECRET");
       expect(response.status).toBe(404);
     }
-    // The project-key `_inspect` endpoints are never called for Bob.
+    // The cpk-1_projectkey_fixture `_inspect` endpoints are never called for Bob.
     const urls = vi
       .mocked(fetch)
       .mock.calls.map(([input]) =>
@@ -184,7 +184,7 @@ describe("CopilotKitIntelligence thread events and state reads", () => {
     return new CopilotKitIntelligence({
       apiUrl: PLATFORM,
       wsUrl: "wss://platform.test",
-      apiKey: "project-key",
+      apiKey: "cpk-1_projectkey_fixture",
     });
   }
 

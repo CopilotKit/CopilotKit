@@ -41,7 +41,9 @@ function setup(historyResponse: () => Response) {
       }
       throw new Error("Unexpected request: " + String(url));
     });
-  const intelligence = new CopilotKitIntelligence({ apiKey: "test-key" });
+  const intelligence = new CopilotKitIntelligence({
+    apiKey: "cpk-1_testkey_fixture",
+  });
   vi.spyOn(intelligence, "getOrCreateThread").mockResolvedValue({
     thread: { id: threadId, name: "Existing" },
     created: false,

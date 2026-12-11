@@ -53,7 +53,7 @@ function createIntelligenceRuntimeLike(
     intelligence: new CopilotKitIntelligence({
       apiUrl: "https://runtime.example",
       wsUrl: "wss://runtime.example",
-      apiKey: "test-key",
+      apiKey: "cpk-1_testkey_fixture",
     }),
     identifyUser: vi.fn().mockResolvedValue({ id: "user-1", name: "User One" }),
     generateThreadNames: true,
@@ -998,7 +998,7 @@ test("get-runtime-info advertises inspector metadata without fetching it", async
   const intelligence = new CopilotKitIntelligence({
     apiUrl: "https://runtime.example",
     wsUrl: "wss://runtime.example",
-    apiKey: "server-api-key",
+    apiKey: "cpk-1_serverapikey_fixture",
   });
   const getInspectorMetadata = vi.spyOn(intelligence, "getInspectorMetadata");
   const runtime = new CopilotRuntime({

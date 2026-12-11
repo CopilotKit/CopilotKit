@@ -1,6 +1,11 @@
 import { describe, it, expect, test, vi, beforeEach } from "vitest";
-import { logger } from "@copilotkit/shared";
-import { CopilotKitIntelligence, PlatformRequestError } from "../client";
+import { logger, RUNTIME_MODE_SSE } from "@copilotkit/shared";
+import { CopilotRuntime } from "../../core/runtime";
+import {
+  CopilotKitIntelligence,
+  PlatformRequestError,
+  isCopilotKitIntelligenceApiKey,
+} from "../client";
 import { findForbiddenPublicKeyPaths } from "../../__tests__/runtime-entitlement-test-utils";
 
 const fetchMock = vi.fn();
@@ -68,7 +73,7 @@ function runtimeEntitlementsClient() {
   return new CopilotKitIntelligence({
     apiUrl: "https://api.example.com/",
     wsUrl: "wss://ws.example.com/socket",
-    apiKey: "cpk-project-key",
+    apiKey: "cpk-1_cpkprojectkey_fixture",
   });
 }
 
@@ -116,7 +121,7 @@ test("getRuntimeEntitlements normalizes the current flat managed App API respons
     expect.objectContaining({
       method: "GET",
       headers: expect.objectContaining({
-        Authorization: "Bearer cpk-project-key",
+        Authorization: "Bearer cpk-1_cpkprojectkey_fixture",
       }),
     }),
   );
@@ -412,7 +417,7 @@ describe("CopilotKitIntelligence", () => {
     client = new CopilotKitIntelligence({
       apiUrl: "https://api.example.com",
       wsUrl: "wss://ws.example.com/socket",
-      apiKey: "test-key",
+      apiKey: "cpk-1_testkey_fixture",
     });
   });
 
@@ -491,7 +496,7 @@ describe("CopilotKitIntelligence", () => {
     const c = new CopilotKitIntelligence({
       apiUrl: "https://api.example.com/",
       wsUrl: "wss://ws.example.com/socket",
-      apiKey: "k",
+      apiKey: "cpk-1_k_fixture",
     });
     fetchMock.mockReturnValue(jsonResponse({ threads: [], joinCode: "" }));
     await c.listThreads({ userId: "u", agentId: "a" });
@@ -504,7 +509,7 @@ describe("CopilotKitIntelligence", () => {
     const c = new CopilotKitIntelligence({
       apiUrl: "https://api.example.com",
       wsUrl: "wss://ws.example.com",
-      apiKey: "k",
+      apiKey: "cpk-1_k_fixture",
     });
 
     expect(c.ɵgetRunnerWsUrl()).toBe("wss://ws.example.com/runner");
@@ -547,16 +552,81 @@ describe("CopilotKitIntelligence", () => {
       expect(message).not.toContain("\t\t");
     });
 
-    it("accepts a non-blank key", () => {
-      expect(
-        new CopilotKitIntelligence({ apiKey: "cpk-1_key" }),
-      ).toBeInstanceOf(CopilotKitIntelligence);
+    it.each([
+      ["an issued project key", "cpk-1_7Hn3kQ2p_4Rt8Wm1Xc9Zb2Lq6Ns5Df3Gh7"],
+      ["a local Intelligence seed key", "cpk_sPRVSEED_seed0privat0longtoken00"],
+    ])("accepts %s", (_label, apiKey) => {
+      expect(new CopilotKitIntelligence({ apiKey })).toBeInstanceOf(
+        CopilotKitIntelligence,
+      );
+    });
+
+    it.each([
+      ["a placeholder", "ck_dummy_abcdefgh_ijklmn"],
+      ["a bare prefix", "cpk-test"],
+      ["a key with no tokens", "cpk-1_key"],
+      ["another vendor's key", "sk-live_abc_def"],
+      ["a key with a project id of 0", "cpk-0_abcdefgh_ijklmnop"],
+      ["a local dev placeholder", "local-test"],
+    ])(
+      "disables Intelligence for %s with one warning, without throwing or echoing it",
+      (_label, apiKey) => {
+        const warn = consoleWarnSpy;
+        warn.mockClear();
+        fetchMock.mockClear();
+        try {
+          const client = new CopilotKitIntelligence({ apiKey });
+          expect(client.ɵisDisabled()).toBe(true);
+          expect(warn).toHaveBeenCalledTimes(1);
+          const message = String(warn.mock.calls[0]?.[0]);
+          expect(message).toMatch(
+            /CPK_INTELLIGENCE_API_KEY does not look like a CopilotKit Intelligence key/,
+          );
+          expect(message).toMatch(/Intelligence is disabled/);
+          expect(message).not.toContain(apiKey);
+
+          // The app keeps running, without Intelligence and without any
+          // Intelligence connection.
+          const runtime = new CopilotRuntime({
+            agents: {},
+            intelligence: client,
+            identifyUser: () => ({ id: "u", name: "U" }),
+          });
+          expect(runtime.mode).toBe(RUNTIME_MODE_SSE);
+          expect(runtime.intelligence).toBeUndefined();
+          expect(fetchMock).not.toHaveBeenCalled();
+        } finally {
+          warn.mockClear();
+        }
+      },
+    );
+
+    it("keeps Intelligence on for a valid key", () => {
+      const client = new CopilotKitIntelligence({
+        apiKey: "cpk-1_7Hn3kQ2p_4Rt8Wm1Xc9Zb2Lq6Ns5Df3Gh7",
+      });
+      expect(client.ɵisDisabled()).toBe(false);
+    });
+  });
+
+  describe("isCopilotKitIntelligenceApiKey", () => {
+    it.each([
+      ["cpk-42_7Hn3kQ2p_4Rt8Wm1Xc9Zb2Lq6Ns5Df3Gh7", true],
+      ["cpk_sPRVSEED_seed0privat0longtoken00", true],
+      ["ck_dummy_abcdefgh_ijklmn", false],
+      ["cpk-42_7Hn3kQ2p", false],
+      ["cpk-42_a_b_c", false],
+      [" cpk-42_7Hn3kQ2p_4Rt8Wm1X", false],
+      ["", false],
+      [undefined, false],
+    ])("%s -> %s", (value, expected) => {
+      expect(isCopilotKitIntelligenceApiKey(value)).toBe(expected);
     });
   });
 
   describe("managed platform URL defaults", () => {
     it("defaults apiUrl to the managed Intelligence API host", async () => {
-      const c = new CopilotKitIntelligence({ apiKey: "k" });
+      const c = new CopilotKitIntelligence({ apiKey: "cpk-1_k_fixture" });
       fetchMock.mockReturnValue(jsonResponse({ threads: [], joinCode: "" }));
       await c.listThreads({ userId: "u", agentId: "a" });
       expect(fetchMock.mock.calls[0][0]).toMatch(
@@ -565,7 +635,7 @@ describe("CopilotKitIntelligence", () => {
     });
 
     it("defaults the websocket URLs to the managed realtime host", () => {
-      const c = new CopilotKitIntelligence({ apiKey: "k" });
+      const c = new CopilotKitIntelligence({ apiKey: "cpk-1_k_fixture" });
       expect(c.ɵgetRunnerWsUrl()).toBe(
         "wss://realtime.intelligence.copilotkit.ai/runner",
       );
@@ -581,7 +651,7 @@ describe("CopilotKitIntelligence", () => {
       const c = new CopilotKitIntelligence({
         apiUrl: "",
         wsUrl: "   ",
-        apiKey: "k",
+        apiKey: "cpk-1_k_fixture",
       });
       fetchMock.mockReturnValue(jsonResponse({ threads: [], joinCode: "" }));
       await c.listThreads({ userId: "u", agentId: "a" });
@@ -595,7 +665,7 @@ describe("CopilotKitIntelligence", () => {
     });
 
     it("does not warn when both URLs are omitted", () => {
-      const c = new CopilotKitIntelligence({ apiKey: "k" });
+      const c = new CopilotKitIntelligence({ apiKey: "cpk-1_k_fixture" });
       expect(c).toBeInstanceOf(CopilotKitIntelligence);
       expect(consoleWarnSpy).not.toHaveBeenCalled();
     });
@@ -604,7 +674,7 @@ describe("CopilotKitIntelligence", () => {
       const c = new CopilotKitIntelligence({
         apiUrl: "https://intelligence.internal",
         wsUrl: "wss://realtime.intelligence.internal",
-        apiKey: "k",
+        apiKey: "cpk-1_k_fixture",
       });
       expect(c.ɵgetRunnerWsUrl()).toBe(
         "wss://realtime.intelligence.internal/runner",
@@ -615,7 +685,7 @@ describe("CopilotKitIntelligence", () => {
     it("warns that wsUrl fell back to the managed host when only apiUrl is set", () => {
       const c = new CopilotKitIntelligence({
         apiUrl: "https://intelligence.internal",
-        apiKey: "k",
+        apiKey: "cpk-1_k_fixture",
       });
       expect(c.ɵgetRunnerWsUrl()).toBe(
         "wss://realtime.intelligence.copilotkit.ai/runner",
@@ -628,7 +698,7 @@ describe("CopilotKitIntelligence", () => {
     it("warns that apiUrl fell back to the managed host when only wsUrl is set", async () => {
       const c = new CopilotKitIntelligence({
         wsUrl: "wss://realtime.intelligence.internal",
-        apiKey: "k",
+        apiKey: "cpk-1_k_fixture",
       });
       fetchMock.mockReturnValue(jsonResponse({ threads: [], joinCode: "" }));
       await c.listThreads({ userId: "u", agentId: "a" });
@@ -645,7 +715,7 @@ describe("CopilotKitIntelligence", () => {
     fetchMock.mockReturnValue(jsonResponse({ threads: [], joinCode: "" }));
     await client.listThreads({ userId: "u", agentId: "a" });
     const headers = fetchMock.mock.calls[0][1].headers;
-    expect(headers.Authorization).toBe("Bearer test-key");
+    expect(headers.Authorization).toBe("Bearer cpk-1_testkey_fixture");
     expect(headers["Content-Type"]).toBe("application/json");
   });
 
@@ -709,7 +779,7 @@ describe("CopilotKitIntelligence", () => {
       expect(opts.method).toBe("GET");
       // The platform scopes by header, not a query param.
       expect(opts.headers["x-cpki-user-id"]).toBe("user-1");
-      expect(opts.headers.Authorization).toBe("Bearer test-key");
+      expect(opts.headers.Authorization).toBe("Bearer cpk-1_testkey_fixture");
     });
 
     it("forwards includeInvalidated as a query param", async () => {
@@ -937,7 +1007,7 @@ describe("CopilotKitIntelligence", () => {
       client = new CopilotKitIntelligence({
         apiUrl: "https://api.example.com",
         wsUrl: "wss://ws.example.com/socket",
-        apiKey: "test-key",
+        apiKey: "cpk-1_testkey_fixture",
         onThreadUpdated,
       });
       const thread = { id: "t-1", name: "Renamed" };
@@ -988,7 +1058,7 @@ describe("CopilotKitIntelligence", () => {
       client = new CopilotKitIntelligence({
         apiUrl: "https://api.example.com",
         wsUrl: "wss://ws.example.com/socket",
-        apiKey: "test-key",
+        apiKey: "cpk-1_testkey_fixture",
         onThreadCreated,
       });
       const thread = { id: "t-1", name: null };
@@ -1319,7 +1389,7 @@ describe("CopilotKitIntelligence", () => {
       client = new CopilotKitIntelligence({
         apiUrl: "https://api.example.com",
         wsUrl: "wss://ws.example.com/socket",
-        apiKey: "test-key",
+        apiKey: "cpk-1_testkey_fixture",
         onThreadUpdated,
       });
       const thread = { id: "t-1", name: "Archived", archived: true };
@@ -1361,7 +1431,7 @@ describe("CopilotKitIntelligence", () => {
       client = new CopilotKitIntelligence({
         apiUrl: "https://api.example.com",
         wsUrl: "wss://ws.example.com/socket",
-        apiKey: "test-key",
+        apiKey: "cpk-1_testkey_fixture",
         onThreadDeleted,
       });
       fetchMock.mockReturnValue(jsonResponse(undefined));
@@ -1383,7 +1453,7 @@ describe("CopilotKitIntelligence", () => {
       client = new CopilotKitIntelligence({
         apiUrl: "https://api.example.com",
         wsUrl: "wss://ws.example.com/socket",
-        apiKey: "test-key",
+        apiKey: "cpk-1_testkey_fixture",
         onThreadDeleted: () => {
           throw new Error("callback exploded");
         },
@@ -1562,7 +1632,7 @@ describe("CopilotKitIntelligence", () => {
       client = new CopilotKitIntelligence({
         apiUrl: "https://api.example.com",
         wsUrl: "wss://ws.example.com/socket",
-        apiKey: "test-key",
+        apiKey: "cpk-1_testkey_fixture",
         onThreadUpdated: configCb,
       });
       client.onThreadUpdated(runtimeCb);
@@ -1735,7 +1805,7 @@ describe("CopilotKitIntelligence", () => {
       await client.annotate(validParams);
 
       const [, opts] = fetchMock.mock.calls[0];
-      expect(opts.headers.Authorization).toBe("Bearer test-key");
+      expect(opts.headers.Authorization).toBe("Bearer cpk-1_testkey_fixture");
       expect(opts.headers["Content-Type"]).toBe("application/json");
     });
 
@@ -1844,7 +1914,7 @@ function setupInspectorMetadataClient() {
   const client = new CopilotKitIntelligence({
     apiUrl: "https://api.example.com/",
     wsUrl: "wss://ws.example.com",
-    apiKey: "server-api-key",
+    apiKey: "cpk-1_serverapikey_fixture",
   });
 
   return { client };
@@ -1874,7 +1944,7 @@ test("inspector-metadata client sends server auth and sanitizes a valid V1 respo
     "https://api.example.com/api/inspector/metadata",
     {
       method: "GET",
-      headers: { Authorization: "Bearer server-api-key" },
+      headers: { Authorization: "Bearer cpk-1_serverapikey_fixture" },
       signal: expect.any(AbortSignal),
     },
   );

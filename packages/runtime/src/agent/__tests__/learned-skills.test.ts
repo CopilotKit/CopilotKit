@@ -28,7 +28,9 @@ function response(name = "text-skill"): LearnedSkillsSnapshotResult {
   };
 }
 function setup() {
-  const client = new CopilotKitIntelligence({ apiKey: "test-key" });
+  const client = new CopilotKitIntelligence({
+    apiKey: "cpk-1_testkey_fixture",
+  });
   const fetch = vi
     .spyOn(client, "getLearnedSkillsSnapshot")
     .mockResolvedValue(response());
@@ -69,7 +71,7 @@ afterEach(() => {
 
 describe("BuiltInAgent learned skills", () => {
   it("always supplies an empty factory context when unconfigured, even with delivery environment variables", async () => {
-    vi.stubEnv("CPK_INTELLIGENCE_API_KEY", "environment-key");
+    vi.stubEnv("CPK_INTELLIGENCE_API_KEY", "cpk-1_environmentkey_fixture");
     vi.stubEnv(
       "CPK_INTELLIGENCE_LEARNING_CONTAINER_ID",
       "environment-container",

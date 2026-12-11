@@ -443,6 +443,13 @@ export type CopilotRuntimeOptions =
   | CopilotIntelligenceRuntimeOptions;
 
 export interface CopilotRuntimeLike {
+  /**
+   * True when every web route but `info` must 404: a Channels-only runtime
+   * (no `identifyUser`) whose Intelligence client is disabled by a malformed
+   * key. Turning Intelligence off must not open those routes to anonymous
+   * callers.
+   */
+  readonly ɵwebRoutesHidden?: boolean;
   agents: CopilotRuntimeOptions["agents"];
   transcriptionService: CopilotRuntimeOptions["transcriptionService"];
   beforeRequestMiddleware: CopilotRuntimeOptions["beforeRequestMiddleware"];
@@ -854,6 +861,27 @@ function hasIntelligenceOptions(
   return "intelligence" in options && !!options.intelligence;
 }
 
+/**
+ * The options for running without Intelligence when its client is disabled
+ * (its `apiKey` is not an Intelligence key; the client already logged why).
+ * Options that only the Intelligence runtime accepts are dropped so that the
+ * app still starts.
+ */
+function withoutIntelligence(
+  options: CopilotIntelligenceRuntimeOptions,
+): CopilotSseRuntimeOptions {
+  const {
+    intelligence: _intelligence,
+    channels: _channels,
+    ɵlearning: _learning,
+    ...rest
+  } = options as CopilotIntelligenceRuntimeOptions & {
+    channels?: unknown;
+    ɵlearning?: unknown;
+  };
+  return rest as CopilotSseRuntimeOptions;
+}
+
 export function isIntelligenceRuntime(
   runtime: CopilotRuntimeLike,
 ): runtime is CopilotIntelligenceRuntimeLike {
@@ -956,11 +984,21 @@ export interface CopilotRuntimeConstructor {
  */
 class CopilotRuntimeShim implements CopilotRuntime {
   private delegate: CopilotSseRuntime | CopilotIntelligenceRuntime;
+  readonly ɵwebRoutesHidden: boolean;
 
   constructor(options: CopilotRuntimeOptions) {
+    const intelligenceDisabled =
+      hasIntelligenceOptions(options) &&
+      options.intelligence.ɵisDisabled?.() === true;
     this.delegate = hasIntelligenceOptions(options)
-      ? new CopilotIntelligenceRuntime(options)
+      ? intelligenceDisabled
+        ? new CopilotSseRuntime(withoutIntelligence(options))
+        : new CopilotIntelligenceRuntime(options)
       : new CopilotSseRuntime(options);
+    // The Intelligence runtime hides web routes when it has no `identifyUser`
+    // (Channels-only). Keep them hidden when Intelligence is off.
+    this.ɵwebRoutesHidden =
+      intelligenceDisabled && options.identifyUser === undefined;
 
     const reporter = getRuntimeErrorReporterFromOptions(options);
     if (reporter) {

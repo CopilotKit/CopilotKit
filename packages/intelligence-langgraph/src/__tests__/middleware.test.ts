@@ -50,7 +50,9 @@ function archive(revision: string) {
 }
 function setup() {
   let revision = "A";
-  const client = new CopilotKitIntelligence({ apiKey: "unused-test-key" });
+  const client = new CopilotKitIntelligence({
+    apiKey: "cpk-1_unusedtestkey_fixture",
+  });
   const fetch = vi
     .spyOn(client, "getLearnedSkillsSnapshot")
     .mockImplementation(async () => archive(revision));
@@ -428,7 +430,7 @@ it("one aborted caller does not cancel a shared registry refresh", async () => {
 });
 
 it("uses a multi-container registry through native middleware and skill tools", async () => {
-  const client = new CopilotKitIntelligence({ apiKey: "test" });
+  const client = new CopilotKitIntelligence({ apiKey: "cpk-1_test_fixture" });
   vi.spyOn(client, "getLearnedSkillsSnapshots").mockImplementation(
     async ({ containers }) =>
       containers.map(({ containerId }) => ({

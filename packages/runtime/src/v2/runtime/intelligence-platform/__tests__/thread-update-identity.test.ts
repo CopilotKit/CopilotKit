@@ -9,7 +9,7 @@ function setup() {
     .mockResolvedValue(Response.json({ thread }));
   const updated = vi.fn();
   const client = new CopilotKitIntelligence({
-    apiKey: "test-project-key",
+    apiKey: "cpk-1_testprojectkey_fixture",
     onThreadUpdated: updated,
   });
   return {

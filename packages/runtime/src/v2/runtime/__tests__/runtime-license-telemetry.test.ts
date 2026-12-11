@@ -49,7 +49,7 @@ function createIntelligenceClient(): CopilotKitIntelligence {
   return new CopilotKitIntelligence({
     apiUrl: "https://api.example.com",
     wsUrl: "wss://ws.example.com",
-    apiKey: "cpk-project-key",
+    apiKey: "cpk-1_cpkprojectkey_fixture",
   });
 }
 
