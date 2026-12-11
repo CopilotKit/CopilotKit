@@ -265,7 +265,9 @@ class TestMalformedToolCallArguments:
                 "id": "ai-1",
                 "role": "assistant",
                 "content": "Let me look that up.",
-                "tool_calls": [{"id": "tc-1", "type": "function", "function": function}],
+                "tool_calls": [
+                    {"id": "tc-1", "type": "function", "function": function}
+                ],
             },
             {"id": "tm-1", "role": "tool", "tool_call_id": "tc-1", "content": "done"},
         ]
@@ -291,7 +293,9 @@ class TestMalformedToolCallArguments:
         assert entry["arguments"] == {}
 
     def test_missing_arguments_key_becomes_empty_dict(self):
-        entry = self._tool_call_entry(self._messages_with_arguments(None, drop_key=True))
+        entry = self._tool_call_entry(
+            self._messages_with_arguments(None, drop_key=True)
+        )
         assert entry["arguments"] == {}
 
     def test_null_arguments_become_empty_dict(self):
