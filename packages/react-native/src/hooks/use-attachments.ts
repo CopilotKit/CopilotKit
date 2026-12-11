@@ -4,6 +4,7 @@ import {
   randomUUID,
   getModalityFromMimeType,
   formatFileSize,
+  matchesAcceptFilter,
 } from "@copilotkit/shared";
 import type {
   Attachment,
@@ -106,26 +107,12 @@ export function useAttachments({
   const attachmentsRef = useRef<Attachment[]>([]);
   attachmentsRef.current = attachments;
 
-  /**
-   * Simple MIME accept filter for NativeFileInput.
-   * Handles wildcards like "image/*" and exact types like "application/pdf".
-   * Comma-separated lists are supported.
-   */
   const matchesAccept = useCallback(
-    (file: NativeFileInput, accept: string): boolean => {
-      if (!accept || accept === "*/*") return true;
-      const filters = accept.split(",").map((f) => f.trim());
-      return filters.some((filter) => {
-        if (filter.startsWith(".")) {
-          return file.name.toLowerCase().endsWith(filter.toLowerCase());
-        }
-        if (filter.endsWith("/*")) {
-          const prefix = filter.slice(0, -2);
-          return file.mimeType.startsWith(prefix + "/");
-        }
-        return file.mimeType === filter;
-      });
-    },
+    (file: NativeFileInput, accept: string): boolean =>
+      matchesAcceptFilter(
+        { name: file.name, type: file.mimeType } as File,
+        accept,
+      ),
     [],
   );
 
