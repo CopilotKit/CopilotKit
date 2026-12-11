@@ -158,6 +158,22 @@ test("workflow selection maintenance is isolated, but build/deploy and global ch
   }
 });
 
+test("changing the staging redeploy runner does not rebuild images", () => {
+  const changedRunner = source.replace(
+    /(^  redeploy-staging:\n[\s\S]*?^    runs-on: )\S+/m,
+    "$1ubuntu-24.04",
+  );
+  assert.notEqual(changedRunner, source);
+  assert.equal(workflowRuntimeChanged(source, changedRunner), false);
+
+  const changedBuildRunner = source.replace(
+    /(^  build:\n[\s\S]*?^    runs-on: )\S+/m,
+    "$1ubuntu-24.04",
+  );
+  assert.notEqual(changedBuildRunner, source);
+  assert.equal(workflowRuntimeChanged(source, changedBuildRunner), true);
+});
+
 test("runtime metadata in selection jobs still forces a full rebuild", () => {
   for (const [from, to] of [
     [
