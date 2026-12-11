@@ -95,6 +95,26 @@ class EventEmittingMockAgent extends AbstractAgent {
     }
   }
 
+  // Helper for a committed state change without a preceding RUN_STARTED,
+  // matching AG-UI's onRunInitialized -> onStateChanged order.
+  public async emitStateChanged(
+    runId: string,
+    state: State,
+    inputRunId: string = runId,
+  ) {
+    this.state = state;
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateChanged) {
+        await sub.onStateChanged({
+          state: this.state,
+          messages: this.messages,
+          agent: this,
+          input: this.createRunInput(inputRunId),
+        });
+      }
+    }
+  }
+
   // Helper to emit run finished event
   public async emitRunFinished(
     runId: string,
@@ -440,6 +460,22 @@ describe("StateManager - Basic State Tracking", () => {
     // One-delta lag would leave { count: 1, cart: { items: [1] } } here.
     expect(storedState).toEqual({ count: 2, meta: { nested: [1] } });
     expect(storedState).not.toHaveProperty("cart");
+  });
+
+  it("does not overwrite a finished run with initialization state (#8193)", async () => {
+    await agent.emitRunStarted("run-a", { count: 1 });
+    await agent.emitRunFinished("run-a", { count: 1 });
+
+    // AG-UI commits initialization state for run B and fires onStateChanged
+    // before run B's RUN_STARTED has replaced subRunId.
+    await agent.emitStateChanged("run-b", { count: 99 });
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", "run-a")).toEqual({
+      count: 1,
+    });
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", "run-b")).toEqual({
+      count: 99,
+    });
   });
 
   it("does not persist an uncommitted state snapshot (#8193)", async () => {

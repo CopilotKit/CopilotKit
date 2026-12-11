@@ -384,11 +384,15 @@ export class StateManager {
       },
       onStateChanged: ({ state, input }) => {
         if (revoked) return;
-        this.handleStateChanged(
-          agent,
-          input ? effectiveInput(input) : undefined,
-          state,
-        );
+        // Before RUN_STARTED, `subRunId` still names the previous logical run
+        // (for example during initialization of the next run). Remapping the
+        // new run's input there would overwrite the previous run's saved
+        // state. Only remap once the current run has started.
+        const stateInput =
+          input && !runFinished && subRunId !== undefined
+            ? effectiveInput(input)
+            : input;
+        this.handleStateChanged(agent, stateInput, state);
       },
       onTextMessageStartEvent: ({ event, input }) => {
         if (revoked) return;
