@@ -63,6 +63,7 @@ on:
           - ms-agent-dotnet
           - ms-agent-harness-dotnet
           - ms-agent-python
+          - omnara
           - openai-agents-python
           - pydantic-ai
           - shell
