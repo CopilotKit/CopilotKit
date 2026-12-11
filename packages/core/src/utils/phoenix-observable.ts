@@ -33,12 +33,21 @@ export interface ɵPhoenixChannelLike {
 }
 
 /**
+ * Channel join params. phoenix.js also accepts a function, which it calls on
+ * every join and rejoin, so a rejoin can send params that changed since the
+ * first join (for example a newer resume cursor).
+ */
+export type ɵPhoenixChannelParams =
+  | Record<string, unknown>
+  | (() => Record<string, unknown>);
+
+/**
  * Minimal Phoenix socket contract used by the observable adapters.
  */
 export interface ɵPhoenixSocketLike {
   connect(): void;
   disconnect(): void;
-  channel(topic: string, params?: Record<string, unknown>): ɵPhoenixChannelLike;
+  channel(topic: string, params?: ɵPhoenixChannelParams): ɵPhoenixChannelLike;
   onError(callback: (error?: unknown) => void): unknown;
   onOpen(callback: () => void): unknown;
 }
@@ -88,7 +97,8 @@ export interface ɵPhoenixSocketOptions {
 export interface ɵPhoenixChannelOptions {
   socket$: Observable<ɵPhoenixSocketSession>;
   topic: string;
-  params?: Record<string, unknown>;
+  /** Join params, or a function evaluated on every (re)join. */
+  params?: ɵPhoenixChannelParams;
   leaveOnUnsubscribe?: boolean;
 }
 
@@ -136,15 +146,19 @@ function ɵcreatePhoenixJoinOutcome$(
  *
  * The socket is constructed and connected on subscription, and disconnected on
  * teardown. Each subscription creates an isolated socket instance.
+ *
+ * Heartbeats default to every 15s: Phoenix's own 30s default matches common
+ * reverse-proxy WebSocket idle timeouts (e.g. Azure Application Gateway), which
+ * would drop the socket during a quiet run. Callers may override it.
  */
 export function ɵphoenixSocket$(
   options: ɵPhoenixSocketOptions,
 ): Observable<ɵPhoenixSocketSession> {
   return defer(() => {
-    const socket = new Socket(
-      options.url,
-      options.options as ConstructorParameters<typeof Socket>[1],
-    ) as ɵPhoenixSocketLike;
+    const socket = new Socket(options.url, {
+      heartbeatIntervalMs: 15_000,
+      ...options.options,
+    } as ConstructorParameters<typeof Socket>[1]) as ɵPhoenixSocketLike;
     const signals$ = ɵcreatePhoenixSocketSignals$(socket).pipe(
       shareReplay({ bufferSize: 1, refCount: true }),
     );

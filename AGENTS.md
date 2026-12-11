@@ -21,7 +21,7 @@ AI agent framework with three layers: **Frontend** (React/Angular/Vanilla) → *
 
 ## Essentials
 
-- **Nx monorepo** — always run tasks through `nx` (`nx run`, `nx run-many`, `nx affected`), never the underlying tooling directly.
+- **Nx monorepo** — run workspace tasks through `nx` (`nx run`, `nx run-many`, `nx affected`). **Dashboard exception:** `showcase/shell-dashboard` is deliberately outside the workspace and has no Nx targets. Use its [standalone verification instructions](showcase/shell-dashboard/README.md#verification) instead of the general Nx rule. Do not add it to the workspace or change its lockfile to make an Nx command work.
 - **Flat package structure** — All packages live under `packages/` with the `@copilotkit/` scope. Dual-version packages keep deprecated implementation code under `src/v1-deprecated/`, route the package root through `src/v1-deprecated-compatibility.ts`, and keep current code under `src/v2/`. These remain one published package; the deprecated source directory is not a public subpath.
 - **Simplicity** — prefer the simplest correct solution. For non-trivial changes, consider if there's a cleaner approach before committing.
 - **No changesets** — releases are conventional-commit-driven (`scripts/release/` reads commit subjects). This repo migrated off Changesets; never create `.changeset/*` files — nothing consumes them and CI fails on them. Describe the change in the commit subject instead, and leave `package.json` versions and `CHANGELOG.md` files to the release tooling.
@@ -29,6 +29,7 @@ AI agent framework with three layers: **Frontend** (React/Angular/Vanilla) → *
 - **Always start from fresh remote main** — at the start of every new task, before creating any branch or worktree, and before running `nx affected` or any base-sensitive comparison, run `git fetch origin main`. Create new work from `origin/main`, never from the local `main` ref. Local `main` may be arbitrarily stale and must not be used as an affected base. For an existing branch, compare against the fetched merge base explicitly (for example, `BASE=$(git merge-base HEAD origin/main)` followed by `nx affected --base="$BASE" --head=HEAD`).
 - **Commit as you go** — every meaningful unit of work gets its own commit, pushed immediately. Don't let untracked files accumulate across a session. Tests belong in the commit that introduces the code being tested. Full rules in [Git & PRs](.claude/docs/git.md#commit-early-and-often-in-logical-chunks).
 - **Documentation lives in shell-docs** — author CopilotKit docs in `showcase/shell-docs/src/content/`. The top-level `docs/` path is only a symlink to `showcase/shell-docs/`; never recreate the old `docs/content/docs/` tree for live documentation. AG-UI protocol docs are authored upstream in `ag-ui-protocol/ag-ui`, not directly in this repo. See [Documentation](.claude/docs/documentation.md).
+- **Writing docs** — when you write or edit a docs page, use the `write-cpk-docs` skill (`.claude/skills/write-cpk-docs/SKILL.md`). It loads `simple-english` and `i-have-adhd` for the sentences and the page shape. A typo, a broken link, or a small factual fix does not need the skill.
 - **Inspector UI work** — follow `skills/inspector-workbench/SKILL.md`. Start the standalone workbench and take screenshots after each visual change. Pane add/rename/remove also uses `skills/inspector-docs/SKILL.md`.
 
 ## Private Agent Instructions
@@ -57,8 +58,8 @@ Before editing anything that looks like product docs, read [Documentation](.clau
   - Framework overview pages: `showcase/shell-docs/src/content/framework-overviews/`
 - When adding or moving a guide page under `showcase/shell-docs/src/content/docs/`, update that section's `meta.json` so the page appears in navigation.
 - The v2 API reference under `showcase/shell-docs/src/content/reference/{components,hooks,sdk}/` does **not** use `meta.json`; navigation is generated from page frontmatter. Only `reference/v1/` uses `meta.json`.
-- For framework docs, check the framework's `docs_mode` in `showcase/integrations/<slug>/manifest.yaml` and confirm the docs folder with `getDocsFolder()` in `showcase/shell-docs/src/lib/registry.ts`.
-- For showcase-driven frameworks (`docs_mode: generated`), update the showcase source of truth: manifests, demos, feature coverage, source regions, registry inputs, shared/root MDX, and sparse framework overrides. Do not hand-edit generated files under `showcase/shell-docs/src/data/frameworks/`.
+- For framework docs, check the framework's `docs_mode` in `showcase/integrations/<slug>/manifest.yaml` and confirm the docs folder with `getDocsFolder()` in `showcase/shell-docs/src/components/docs-mdx/data.ts`.
+- For showcase-driven frameworks (`docs_mode: generated`), update the showcase source of truth: manifests, demos, feature coverage, source regions, registry inputs, shared/root MDX, and sparse framework overrides. Do not hand-edit the generated data under `showcase/shell-docs/src/data/`.
 - For authored frameworks (`docs_mode: authored`), edit `showcase/shell-docs/src/content/docs/integrations/<docsFolder>/` and its `meta.json`.
 - For snippets, edit `showcase/shell-docs/src/content/snippets/`; snippets can feed root docs, authored framework pages, and showcase-driven framework pages.
 - When the task changes Inspector UI, chrome, panes, or overlay behavior, follow `skills/inspector-workbench/SKILL.md`. Start the standalone workbench and take screenshots after each visual change.

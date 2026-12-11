@@ -4,6 +4,7 @@ import { createChannel } from "@copilotkit/channels";
 import { EMPTY, Observable, of, throwError } from "rxjs";
 import { expect, test, vi } from "vitest";
 import { CopilotKitIntelligence } from "../../intelligence-platform";
+import { PlatformRequestError } from "../../intelligence-platform/client";
 import { AgentRunner } from "../../runner/agent-runner";
 import type {
   AgentRunnerConnectRequest,
@@ -77,6 +78,8 @@ async function captureRunCanonical(
     };
     lockHeartbeatIntervalSeconds?: number;
     lockTtlSeconds?: number;
+    /** `ttlSeconds` returned by the mocked lock acquisition. */
+    acquiredTtlSeconds?: number;
   } = {},
 ): Promise<RunCanonical> {
   let captured: RunCanonical | undefined;
@@ -97,6 +100,9 @@ async function captureRunCanonical(
   vi.spyOn(intelligence, "ɵacquireThreadLock").mockResolvedValue({
     ...canonicalIdentity,
     joinToken: "join_token_not_used_by_channels",
+    ...(runtimeOptions.acquiredTtlSeconds !== undefined
+      ? { ttlSeconds: runtimeOptions.acquiredTtlSeconds }
+      : {}),
   });
   // Always mock cleanup/renew so unit tests never issue real HTTP to apiUrl.
   if (!vi.isMockFunction(intelligence.ɵcleanupThreadLock)) {
@@ -217,7 +223,9 @@ test("runCanonical rejects a RUN_ERROR event even when the runner completes", as
     details,
     cause: details,
   });
-  expect(cleanup).toHaveBeenCalledWith(canonicalIdentity);
+  expect(cleanup).toHaveBeenCalledWith(
+    expect.objectContaining(canonicalIdentity),
+  );
 });
 
 test("runCanonical renews the standard thread lock until the run settles", async () => {
@@ -251,6 +259,7 @@ test("runCanonical renews the standard thread lock until the run settles", async
       threadId: canonicalIdentity.threadId,
       runId: canonicalIdentity.runId,
       ttlSeconds: 120,
+      signal: expect.any(AbortSignal),
     });
 
     completeRun?.();
@@ -281,6 +290,7 @@ test("runCanonical stops only its exact run when the delivery is superseded", as
     ...runArgs(),
     signal: controller.signal,
   });
+  await vi.waitFor(() => expect(complete).toBeDefined());
 
   controller.abort("superseded");
   await running;
@@ -289,6 +299,114 @@ test("runCanonical stops only its exact run when the delivery is superseded", as
     threadId: canonicalIdentity.threadId,
     runId: canonicalIdentity.runId,
   });
+});
+
+test("runCanonical runs nothing and takes no lock for a delivery superseded before it started", async () => {
+  const controller = new AbortController();
+  const run = vi.fn(() => EMPTY);
+  const intelligence = new CopilotKitIntelligence({
+    apiUrl: "https://runtime.example",
+    wsUrl: "wss://runtime.example",
+    apiKey: "cpk-42_short_long",
+  });
+  const runCanonical = await captureRunCanonical(new TestRunner(run), {
+    intelligence,
+  });
+  controller.abort("superseded");
+
+  await expect(
+    runCanonical({ ...runArgs(), signal: controller.signal }),
+  ).resolves.toEqual({ iterations: 0, interrupted: false });
+  expect(intelligence.ɵacquireThreadLock).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+});
+
+test("runCanonical keeps the run alive through a transient renewal failure", async () => {
+  vi.useFakeTimers();
+  try {
+    const intelligence = new CopilotKitIntelligence({
+      apiUrl: "https://runtime.example",
+      wsUrl: "wss://runtime.example",
+      apiKey: "cpk-42_short_long",
+    });
+    const renew = vi
+      .spyOn(intelligence, "ɵrenewThreadLock")
+      .mockRejectedValueOnce(
+        new PlatformRequestError("Intelligence platform error 500", 500, true),
+      )
+      .mockResolvedValue({ ttlSeconds: 120, status: "renewed" });
+    let completeRun: (() => void) | undefined;
+    const stopRun = vi.fn(async () => true);
+    const runner = new TestRunner(
+      () =>
+        new Observable<BaseEvent>((observer) => {
+          completeRun = () => observer.complete();
+        }),
+      stopRun,
+    );
+    const runCanonical = await captureRunCanonical(runner, {
+      intelligence,
+      lockHeartbeatIntervalSeconds: 1,
+      lockTtlSeconds: 120,
+    });
+
+    const running = runCanonical(runArgs());
+    // Failure at t=1s, retry succeeds at t=2s.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(renew).toHaveBeenCalledTimes(2);
+
+    completeRun?.();
+    await expect(running).resolves.toBeDefined();
+    expect(stopRun).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("runCanonical retries a failed first renewal within the lifetime set at acquisition", async () => {
+  vi.useFakeTimers();
+  try {
+    const intelligence = new CopilotKitIntelligence({
+      apiUrl: "https://runtime.example",
+      wsUrl: "wss://runtime.example",
+      apiKey: "cpk-42_short_long",
+    });
+    const renew = vi.spyOn(intelligence, "ɵrenewThreadLock");
+    for (let i = 0; i < 5; i++) {
+      renew.mockRejectedValueOnce(
+        new PlatformRequestError("Intelligence platform error 500", 500, true),
+      );
+    }
+    renew.mockResolvedValue({ ttlSeconds: 120, status: "renewed" });
+    let completeRun: (() => void) | undefined;
+    const stopRun = vi.fn(async () => true);
+    const runner = new TestRunner(
+      () =>
+        new Observable<BaseEvent>((observer) => {
+          completeRun = () => observer.complete();
+        }),
+      stopRun,
+    );
+    const runCanonical = await captureRunCanonical(runner, {
+      intelligence,
+      lockHeartbeatIntervalSeconds: 1,
+      lockTtlSeconds: 20,
+      acquiredTtlSeconds: 120,
+    });
+
+    const running = runCanonical(runArgs());
+    // Failures at t=1, 2, 4, 8 and 16s would exhaust the 20s fallback; the
+    // platform set 120s at acquisition, so the retry at t=24s still runs.
+    await vi.advanceTimersByTimeAsync(24_000);
+    expect(renew).toHaveBeenCalledTimes(6);
+    expect(stopRun).not.toHaveBeenCalled();
+
+    completeRun?.();
+    await expect(running).resolves.toBeDefined();
+    expect(stopRun).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("runCanonical stops the standard runner when lock renewal fails", async () => {
@@ -300,7 +418,7 @@ test("runCanonical stops the standard runner when lock renewal fails", async () 
       apiKey: "cpk-42_short_long",
     });
     vi.spyOn(intelligence, "ɵrenewThreadLock").mockRejectedValue(
-      new Error("thread lock lost"),
+      new PlatformRequestError("thread lock lost", 409, false),
     );
     let completeRun: (() => void) | undefined;
     const stopRun = vi.fn(async () => {
@@ -383,6 +501,8 @@ test("runCanonical acquires the standard lock and uses the runner project key", 
     agentId: "support-agent",
     ttlSeconds: 20,
     channelDeliveryId: "dlv_delivery_1",
+    // A Channels delivery is one request, so its delivery id is the request id.
+    requestId: "dlv_delivery_1",
   });
   expect(request).not.toHaveProperty("authToken");
   // The thread id reaching the runner must stay the canonical product thread id,
@@ -517,7 +637,41 @@ test("runCanonical cleans up the lock when the runner cannot start", async () =>
   await expect(runCanonical(runArgs())).rejects.toThrow(
     "runner startup failed",
   );
-  expect(cleanup).toHaveBeenCalledWith(canonicalIdentity);
+  expect(cleanup).toHaveBeenCalledWith(
+    expect.objectContaining(canonicalIdentity),
+  );
+});
+
+test("runCanonical cleans up the lock when Channel Memory cannot attach to the agent", async () => {
+  const intelligence = new CopilotKitIntelligence({
+    apiUrl: "https://runtime.example",
+    wsUrl: "wss://runtime.example",
+    apiKey: "cpk-42_short_long",
+  });
+  const cleanup = vi
+    .spyOn(intelligence, "ɵcleanupThreadLock")
+    .mockResolvedValue(undefined);
+  const run = vi.fn(() => EMPTY);
+  const runCanonical = await captureRunCanonical(new TestRunner(run), {
+    intelligence,
+  });
+  // An agent with no middleware support cannot take the Memory tools.
+  const agent = new NoopAgent();
+  Object.defineProperty(agent, "use", { value: undefined });
+
+  const delivery: Parameters<RunCanonical>[0] = {
+    ...runArgs(),
+    agent,
+    memory: { grant: { user: "none", project: "read" }, user: null },
+  };
+
+  await expect(runCanonical(delivery)).rejects.toMatchObject({
+    code: "channel_memory_agent_unsupported",
+  });
+  expect(run).not.toHaveBeenCalled();
+  expect(cleanup).toHaveBeenCalledWith(
+    expect.objectContaining(canonicalIdentity),
+  );
 });
 
 test("runCanonical cleans up the lock after a successful runner stream", async () => {
@@ -534,7 +688,9 @@ test("runCanonical cleans up the lock after a successful runner stream", async (
 
   await runCanonical(runArgs());
 
-  expect(cleanup).toHaveBeenCalledWith(canonicalIdentity);
+  expect(cleanup).toHaveBeenCalledWith(
+    expect.objectContaining(canonicalIdentity),
+  );
 });
 
 test("runCanonical rejects an outer agent error completed by the standard runner", async () => {
