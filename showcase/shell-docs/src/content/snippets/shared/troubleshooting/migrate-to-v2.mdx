@@ -110,10 +110,10 @@ import "@copilotkit/react-core/v2/styles.css";
 <Step>
 ### Upgrade AG-UI client if using it directly
 
-If you import from `@ag-ui/client` directly, install the version that `@copilotkit/runtime` depends on:
+If you import from `@ag-ui/client` directly, check `npm ls @ag-ui/client` and install the exact version listed under your installed `@copilotkit/runtime`. For the latest `@copilotkit/runtime` release, run:
 
 ```bash
-npm install @ag-ui/client@1.0.2
+npm install @ag-ui/client@1.0.5
 ```
 
 A different version installs a second copy of the package, with its own `HttpAgent` class. Run `npm ls @ag-ui/client` to make sure that only one version is installed.

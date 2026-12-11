@@ -1,8 +1,9 @@
 import { Component, signal } from "@angular/core";
-import { TestBed, ComponentFixture } from "@angular/core/testing";
+import type { ComponentFixture } from "@angular/core/testing";
+import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { A2UIClientEventMessage } from "@copilotkit/angular";
+import type { A2UIClientEventMessage } from "@copilotkit/angular";
 import { BASIC_FUNCTIONS, TextApi } from "@a2ui/web_core/v0_9/basic_catalog";
 import { buildCatalogContextValue } from "../../../lib/components/a2ui/a2ui-catalog-context";
 import { basicCatalog } from "../basic/catalog";
@@ -414,6 +415,38 @@ describe("basic catalog components", () => {
       size: ["l"],
       tags: ["blue"],
     });
+  });
+
+  it("exposes chip selection with aria-pressed", async () => {
+    const { fixture, element } = await render(
+      surface(
+        [
+          {
+            id: "root",
+            component: "ChoicePicker",
+            variant: "multipleSelection",
+            displayStyle: "chips",
+            options: [
+              { label: "Red", value: "red" },
+              { label: "Blue", value: "blue" },
+            ],
+            value: { path: "/tags" },
+          },
+        ],
+        { tags: [] },
+      ),
+    );
+
+    const pressed = () =>
+      [...element.querySelectorAll<HTMLButtonElement>(".chip")].map((chip) =>
+        chip.getAttribute("aria-pressed"),
+      );
+    expect(pressed()).toEqual(["false", "false"]);
+
+    element.querySelector<HTMLButtonElement>(".chip")!.click();
+    await settle(fixture);
+
+    expect(pressed()).toEqual(["true", "false"]);
   });
 
   it("shows falsy values such as 0 in text fields", async () => {

@@ -3,6 +3,7 @@
   import type { Message } from "@ag-ui/core";
   import type { Snippet } from "svelte";
   import CopilotChatMessage from "./CopilotChatMessage.svelte";
+  import { deduplicateMessages } from "./deduplicate-messages";
   import { normalizeAutoScroll, type AutoScrollMode } from "./types";
 
   let {
@@ -21,12 +22,27 @@
 
   let container: HTMLDivElement | undefined = $state();
   const autoScrollMode = $derived(normalizeAutoScroll(autoScroll));
+  const deduplicatedMessages = $derived(deduplicateMessages(messages));
   let handledSentMessageId: string | null = null;
+
+  $effect(() => {
+    const messageCount = messages.length;
+    const deduplicatedCount = deduplicatedMessages.length;
+    if (
+      typeof process !== "undefined" &&
+      process.env?.NODE_ENV === "development" &&
+      deduplicatedCount < messageCount
+    ) {
+      console.warn(
+        `CopilotChatMessageView: Deduplicated ${messageCount - deduplicatedCount} message(s) with duplicate IDs.`,
+      );
+    }
+  });
 
   $effect(() => {
     if (!container) return;
     if (autoScrollMode === "pin-to-bottom") {
-      void messages;
+      void deduplicatedMessages;
       void isRunning;
       queueMicrotask(() => {
         if (!container) return;
@@ -55,8 +71,12 @@
 <div bind:this={container} class="copilotkit-message-list">
   <div class="copilotkit-message-list-padding cpk:px-4">
     <div class="copilotkit-message-list-inner cpk:w-full cpk:max-w-3xl cpk:mx-auto">
-      {#each messages as msg (msg.id)}
-        <CopilotChatMessage message={msg} {messages} {isRunning} />
+      {#each deduplicatedMessages as msg (msg.id)}
+        <CopilotChatMessage
+          message={msg}
+          messages={deduplicatedMessages}
+          {isRunning}
+        />
       {/each}
       {#if footer}
         <div class="copilotkit-message-list-footer cpk:mt-4">

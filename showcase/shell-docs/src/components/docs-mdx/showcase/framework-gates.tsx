@@ -11,6 +11,7 @@ type SupportedFlag =
   | "a2ui_pattern"
   | "a2ui_agent_form"
   | "interrupt_pattern"
+  | "interrupt_resume"
   | "thread_persistence_pattern"
   | "agent_config_pattern"
   | "auth_pattern"

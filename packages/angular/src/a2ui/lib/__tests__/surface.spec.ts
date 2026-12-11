@@ -1,13 +1,18 @@
-import { Component, input, signal, Type } from "@angular/core";
-import { TestBed, ComponentFixture } from "@angular/core/testing";
+import type { Type } from "@angular/core";
+import { Component, input, signal } from "@angular/core";
+import type { ComponentFixture } from "@angular/core/testing";
+import { TestBed } from "@angular/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { A2UIClientEventMessage, A2UISurfaceError } from "@copilotkit/angular";
+import type {
+  A2UIClientEventMessage,
+  A2UISurfaceError,
+} from "@copilotkit/angular";
 import { CopilotA2UIChild } from "../child";
 import { injectA2UIComponentContext } from "../component-context";
 import { createAngularCatalog } from "../create-catalog";
 import { CopilotA2UISurface } from "../surface";
-import { A2UICatalogDefinitions, A2UIProps } from "../types";
+import type { A2UICatalogDefinitions, A2UIProps } from "../types";
 import {
   ActionSchema,
   ChildListSchema,
@@ -424,6 +429,28 @@ describe("CopilotA2UISurface", () => {
     expect(
       element.querySelector('[data-testid="a2ui-node-unknown"]')?.textContent,
     ).toContain("Nope");
+  });
+
+  it("renders nothing for unknown components in production, keeping their siblings", async () => {
+    // A production build defines ngDevMode as false, which turns isDevMode() off.
+    vi.stubGlobal("ngDevMode", false);
+    try {
+      const fixture = setup();
+      const element = await render(fixture, [
+        updateComponents("default", [
+          { id: "root", component: "Column", children: ["before", "mystery"] },
+          { id: "before", component: "Text", text: "Before" },
+          { id: "mystery", component: "Nope" },
+        ]),
+      ]);
+      expect(element.textContent).toContain("Before");
+      expect(
+        element.querySelector('[data-testid="a2ui-node-unknown"]'),
+      ).toBeNull();
+      expect(element.textContent).not.toContain("Nope");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("shows a placeholder for children that have not arrived yet", async () => {

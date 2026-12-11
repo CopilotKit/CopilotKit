@@ -51,7 +51,7 @@ export function QuickstartIntelligenceCta({ scope }: { scope: DocsScope }) {
       <CtaCardBody
         size="inline"
         title="Your sample chat is running"
-        body="Add persistent threads, analytics, inspection, and learning when your app is ready for them."
+        body="Add persistent threads, analytics, and inspection when your app is ready for them."
         label="Explore Intelligence"
       />
     </Link>

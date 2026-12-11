@@ -17,7 +17,7 @@ repo: https://github.com/CopilotKit/CopilotKit/tree/main/showcase/integrations/c
 copilotkit_version: 2.0.0
 deployed: true
 test_coverage: shared-d6
-docs_mode: hidden
+docs_mode: generated
 sort_order: 63
 generative_ui:
   - constrained-explicit
@@ -27,11 +27,8 @@ interaction_modalities:
   - sidebar
   - embedded
   - chat
-not_supported_features:
-  # No CLI starter: `npx copilotkit init --framework ...` has no Cloudflare
-  # Agents template yet.
-  - cli-start
 features:
+  - cli-start
   - agentic-chat
   - chat-customization-css
   - prebuilt-sidebar
@@ -77,11 +74,18 @@ a2ui_pattern: schema-loading
 # schedule_meeting pauses through AI SDK `toolApproval`, which the adapter
 # turns into an AG-UI interrupt the page answers through `useInterrupt`.
 interrupt_pattern: native
+interrupt_resume: approval-value
 # The config page publishes tone/expertise/length through useAgentContext;
 # the adapter adds the run's context to the agent's instructions.
 agent_config_pattern: shared-state
 auth_pattern: runtime-onrequest
 demos:
+  - id: cli-start
+    name: CLI Start Command
+    description: Copy-paste command to clone the canonical starter
+    tags:
+      - chat-ui
+    command: "npx copilotkit@latest init --framework cloudflare-agents"
   - id: agentic-chat
     name: Agentic Chat
     description: Natural conversation with frontend tool execution
@@ -329,6 +333,7 @@ demos:
     animated_preview_url:
     highlight:
       - src/agent/agents.ts
+      - src/agent/a2ui.ts
       - src/app/demos/a2ui-fixed-schema/page.tsx
       - src/app/demos/a2ui-fixed-schema/a2ui/catalog.ts
       - src/app/demos/a2ui-fixed-schema/a2ui/definitions.ts
@@ -379,6 +384,7 @@ demos:
     highlight:
       - src/agent/agents.ts
       - src/agent/tools.ts
+      - src/agent/prompts.ts
       - src/app/demos/subagents/page.tsx
       - src/app/demos/subagents/delegation-log.tsx
       - src/app/api/copilotkit/route.ts
@@ -389,6 +395,10 @@ demos:
       - agent-state
     route: /demos/shared-state-streaming
     animated_preview_url:
+    highlight:
+      - src/agent/tools.ts
+      - src/app/demos/shared-state-streaming/page.tsx
+      - src/app/api/copilotkit/route.ts
   - id: readonly-state-agent-context
     name: Readonly State (Agent Context)
     description: Frontend provides read-only context to the agent via useAgentContext
@@ -579,6 +589,7 @@ demos:
     route: /demos/gen-ui-interrupt
     animated_preview_url:
     highlight:
+      - src/agent/agents.ts
       - src/agent/scheduling.ts
       - src/app/demos/gen-ui-interrupt/page.tsx
       - src/app/demos/gen-ui-interrupt/_components/time-picker-card.tsx
@@ -592,6 +603,7 @@ demos:
     route: /demos/interrupt-headless
     animated_preview_url:
     highlight:
+      - src/agent/agents.ts
       - src/agent/scheduling.ts
       - src/app/demos/interrupt-headless/page.tsx
       - src/app/api/copilotkit/route.ts

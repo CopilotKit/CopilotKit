@@ -96,18 +96,30 @@ const NON_PAGE_ROOTS = new Set(["frontends", "channels", "integrations"]);
 export function frontendHasPage(id: FrontendId, slugPath: string): boolean {
   const slug = slugPath.split("/").filter(Boolean).join("/");
   if (NON_PAGE_ROOTS.has(slug.split("/")[0])) return false;
-  if (id === "react" || id === "react-spa") {
-    // A root page or, through its route group, a shared one.
-    return slug !== "" && loadDoc(slug) !== null;
-  }
+  const isReact = id === "react" || id === "react-spa";
   const folders = isChannelFrontend(id)
     ? [`frontends/${id}`, "channels"]
     : [`frontends/${id}`];
-  if (folders.some((folder) => loadDoc(slug ? `${folder}/${slug}` : folder))) {
+  if (
+    !isReact &&
+    folders.some((folder) => loadDoc(slug ? `${folder}/${slug}` : folder))
+  ) {
     return true;
   }
-  return slug !== "" && loadDoc(`${SHARED_GROUP}/${slug}`) !== null;
+  if (slug === "") return false;
+  const doc = loadDoc(isReact ? slug : `${SHARED_GROUP}/${slug}`);
+  return doc !== null && (doc.fm.surfaces?.includes(SURFACES[id]) ?? true);
 }
+
+const SURFACES = {
+  react: "web",
+  "react-spa": "web",
+  vue: "web",
+  angular: "web",
+  "react-native": "mobile",
+  slack: "channel",
+  teams: "channel",
+} satisfies Record<FrontendId, "web" | "mobile" | "channel">;
 
 function filterFrontendNavNodes(id: FrontendId, nodes: NavNode[]): NavNode[] {
   const filtered: NavNode[] = [];
