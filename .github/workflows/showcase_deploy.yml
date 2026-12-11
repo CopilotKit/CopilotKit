@@ -299,6 +299,10 @@ jobs:
       - name: Run verify-deploy --env staging
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          # Secret x-showcase-verify header value. A Cloudflare skip rule lets
+          # GET / carrying it past Super Bot Fight Mode on the Showcase shell and
+          # dashboard hosts; without it, runners outside AS8075 get a 403 challenge.
+          SHOWCASE_VERIFY_PROBE_TOKEN: ${{ secrets.SHOWCASE_VERIFY_PROBE_TOKEN }}
           SERVICES_CSV: ${{ needs.resolve-matrix.outputs.services_csv }}
         run: |
           if [ -z "$RAILWAY_TOKEN" ]; then
