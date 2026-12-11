@@ -2,6 +2,7 @@
 import React from "react";
 import { render, act } from "@testing-library/react";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import type * as CopilotKitShared from "@copilotkit/shared";
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -147,23 +148,27 @@ vi.mock("@copilotkit/react-core/v2/context", () => {
   };
 });
 
-vi.mock("@copilotkit/shared", () => ({
-  DEFAULT_AGENT_ID: "default",
-  randomUUID: () => "test-uuid-" + Math.random().toString(36).slice(2, 8),
-  getModalityFromMimeType: (mimeType: string) => {
-    if (mimeType.startsWith("image/")) return "image";
-    if (mimeType.startsWith("audio/")) return "audio";
-    if (mimeType.startsWith("video/")) return "video";
-    return "document";
-  },
-  formatFileSize: (bytes: number) => `${bytes} B`,
-  createLicenseContextValue: () => ({
-    status: null,
-    license: null,
-    checkFeature: () => true,
-    getLimit: () => null,
-  }),
-}));
+vi.mock("@copilotkit/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof CopilotKitShared>();
+  return {
+    DEFAULT_AGENT_ID: "default",
+    randomUUID: () => "test-uuid-" + Math.random().toString(36).slice(2, 8),
+    getModalityFromMimeType: (mimeType: string) => {
+      if (mimeType.startsWith("image/")) return "image";
+      if (mimeType.startsWith("audio/")) return "audio";
+      if (mimeType.startsWith("video/")) return "video";
+      return "document";
+    },
+    formatFileSize: (bytes: number) => `${bytes} B`,
+    matchesAcceptFilter: actual.matchesAcceptFilter,
+    createLicenseContextValue: () => ({
+      status: null,
+      license: null,
+      checkFeature: () => true,
+      getLimit: () => null,
+    }),
+  };
+});
 
 import { CopilotKitProvider } from "../CopilotKitProvider";
 import { CopilotChat, useCopilotChatContext } from "../CopilotChat";

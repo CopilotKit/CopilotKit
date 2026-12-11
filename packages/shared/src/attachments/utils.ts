@@ -128,6 +128,7 @@ export function matchesAcceptFilter(file: File, accept: string): boolean {
 
   const filters = accept.split(",").map((f) => f.trim());
   return filters.some((filter) => {
+    if (filter === "*/*") return true;
     if (filter.startsWith(".")) {
       return (file.name ?? "").toLowerCase().endsWith(filter.toLowerCase());
     }

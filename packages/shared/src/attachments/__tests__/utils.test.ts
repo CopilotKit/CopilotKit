@@ -196,6 +196,25 @@ describe("matchesAcceptFilter", () => {
   it("returns false for empty file type against a specific filter", () => {
     expect(matchesAcceptFilter(mockFileWithType(""), "image/*")).toBe(false);
   });
+
+  it('returns true when "*/*" appears in a comma-separated accept list', () => {
+    expect(
+      matchesAcceptFilter(mockFileWithType("audio/mp3"), "image/*,*/*"),
+    ).toBe(true);
+    expect(
+      matchesAcceptFilter(mockFileWithType("audio/mp3"), "image/*, */*"),
+    ).toBe(true);
+    expect(
+      matchesAcceptFilter(mockFileWithType("audio/mp3"), "*/*,image/*"),
+    ).toBe(true);
+    expect(matchesAcceptFilter(mockFileWithType(""), "image/*,*/*")).toBe(true);
+  });
+
+  it('returns true for "*/*" with surrounding whitespace', () => {
+    expect(matchesAcceptFilter(mockFileWithType("audio/mp3"), " */* ")).toBe(
+      true,
+    );
+  });
 });
 
 describe("getSourceUrl", () => {
