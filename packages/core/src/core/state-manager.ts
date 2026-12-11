@@ -11,7 +11,7 @@ import type {
   ToolMessage,
 } from "@ag-ui/client";
 import { mergeMetadata, randomUUID, structuredClone_ } from "@ag-ui/client";
-import { applyPatch } from "fast-json-patch";
+import jsonpatch from "fast-json-patch";
 import type { CopilotKitCore } from "./core";
 import { isForwardedToClientPlaceholder } from "./tool-result-content";
 
@@ -579,7 +579,7 @@ export class StateManager {
     // applied (default.ts notifies subscribers, then runs jsonpatch
     // .applyPatch). Clone the patch first because fast-json-patch inserts
     // patch values by reference (#8193).
-    const { newDocument: patchedState } = applyPatch(
+    const { newDocument: patchedState } = jsonpatch.applyPatch(
       state,
       structuredClone_(event.delta),
       true,
