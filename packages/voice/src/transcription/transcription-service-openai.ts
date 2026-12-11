@@ -37,11 +37,13 @@ export interface TranscriptionServiceOpenAIConfig {
   temperature?: number;
 }
 
-type TranscriptionRequestParams = Parameters<
+type TranscriptionCreateParams = Parameters<
   OpenAI["audio"]["transcriptions"]["create"]
 >[0];
+/** Streaming is never requested, so drop it and keep the plain request. */
+type TranscriptionRequestParams = Omit<TranscriptionCreateParams, "stream">;
 
-/** "gpt-transcribe" reads the language hint from `languages`, not `language`. */
+/** `gpt-transcribe` reads the hint from `languages`, not `language`. */
 function readsLanguagesField(model: string): boolean {
   return model.startsWith("gpt-transcribe");
 }
@@ -63,22 +65,25 @@ export class TranscriptionServiceOpenAI extends TranscriptionService {
   }
 
   async transcribeFile(options: TranscribeFileOptions): Promise<string> {
-    // OpenAI's speech-to-text guide: for `gpt-transcribe`, `languages` replaces the
-    // singular `language` field, and a request must not send both. Every other model
-    // takes `language` only. The assertion lets the hint travel on either shape while
-    // the installed `openai` types still describe the older field.
-    const languageHint = this.language
-      ? readsLanguagesField(this.model)
-        ? { languages: [this.language] }
-        : { language: this.language }
-      : undefined;
-    const response = await this.openai.audio.transcriptions.create({
+    // OpenAI's guide: `gpt-transcribe` takes `languages` instead of
+    // `language`, and a request must not send both; every other model
+    // takes `language` alone. `languages` is newer than the `openai@5`
+    // types this package pins, so only that field is widened, not the
+    // whole request.
+    const request: TranscriptionRequestParams = {
       file: options.audioFile,
       model: this.model,
-      ...(languageHint as Partial<TranscriptionRequestParams> | undefined),
-      ...(this.prompt && { prompt: this.prompt }),
-      ...(this.temperature !== undefined && { temperature: this.temperature }),
-    });
+    };
+    if (this.language) {
+      if (readsLanguagesField(this.model)) {
+        (request as { languages?: string[] }).languages = [this.language];
+      } else {
+        request.language = this.language;
+      }
+    }
+    if (this.prompt) request.prompt = this.prompt;
+    if (this.temperature !== undefined) request.temperature = this.temperature;
+    const response = await this.openai.audio.transcriptions.create(request);
     return response.text;
   }
 }
