@@ -141,8 +141,9 @@ class PreferencesInjectorMiddleware(AgentMiddleware[AgentState, Any]):
         )
 
 
+# @region[shared-state-setup]
 graph = create_agent(
-    model=ChatOpenAI(model="gpt-4o-mini"),
+    model=ChatOpenAI(reasoning_effort="none", model="gpt-6-luna"),
     tools=[set_notes],
     middleware=[CopilotKitMiddleware(), PreferencesInjectorMiddleware()],
     state_schema=AgentState,
@@ -156,3 +157,4 @@ graph = create_agent(
         "FULL updated list of short note strings (existing notes + new)."
     ),
 )
+# @endregion[shared-state-setup]

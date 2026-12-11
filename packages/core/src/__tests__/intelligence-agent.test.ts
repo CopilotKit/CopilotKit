@@ -1,17 +1,23 @@
+import type { ConnectionReplayLifecycle } from "../utils/connect-replay";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { BaseEvent, RunAgentInput, RunAgentResult } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import type { Observable } from "rxjs";
-import { RUNTIME_MODE_INTELLIGENCE } from "@copilotkit/shared";
+import {
+  COPILOTKIT_VERSION,
+  RUNTIME_MODE_INTELLIGENCE,
+} from "@copilotkit/shared";
 import type { MockChannel } from "./test-utils";
 import { MockSocket } from "./test-utils";
+import { CopilotKitCore } from "../core";
 
 vi.mock("phoenix", () => ({
   Socket: MockSocket,
 }));
 
 // Must come after vi.mock so phoenix is mocked when the module is loaded.
-const { IntelligenceAgent } = await import("../intelligence-agent");
+const { IntelligenceAgent, IntelligenceReplayFailedError } =
+  await import("../intelligence-agent");
 const { ProxiedCopilotRuntimeAgent } = await import("../agent");
 type IntelligenceAgentInstance = InstanceType<typeof IntelligenceAgent>;
 
@@ -117,7 +123,10 @@ interface IntelligenceAgentTestAccess {
   activeChannel: MockChannel | null;
   canonicalRunId: string | null;
   config: unknown;
-  connect(input: RunAgentInput): Observable<BaseEvent>;
+  connect(
+    input: RunAgentInput,
+    lifecycle?: ConnectionReplayLifecycle,
+  ): Observable<BaseEvent>;
   messages: RunAgentInput["messages"];
   socket: MockSocket | null;
   threadId: string | undefined;
@@ -179,8 +188,9 @@ function getChannel(agent: IntelligenceAgentInstance): MockChannel | null {
 function connectWithTestAccess(
   agent: IntelligenceAgentInstance,
   input = defaultInput,
+  lifecycle?: ConnectionReplayLifecycle,
 ) {
-  return getAgentTestAccess(agent).connect(input);
+  return getAgentTestAccess(agent).connect(input, lifecycle);
 }
 
 function setThreadIdForTest(
@@ -209,6 +219,92 @@ function replaceMessagesForTest(
 
 describe("IntelligenceAgent", () => {
   describe("run kickoff", () => {
+    it("returns a proxied MCP resource without opening a realtime run", async () => {
+      mockFetch.mockResolvedValueOnce(
+        await jsonResponse({
+          kind: "mcp-resource-read",
+          threadId: "thread-1",
+          runId: "read-1",
+          result: { contents: [{ uri: "ui://app", text: "html" }] },
+        }),
+      );
+      const agent = createAgent();
+      const events: BaseEvent[] = [];
+      await new Promise<void>((resolve, reject) => {
+        agent
+          .run({
+            ...defaultInput,
+            runId: "read-1",
+            forwardedProps: {
+              __copilotkitMcpResourceReadOnly: true,
+              __proxiedMCPRequest: {
+                method: "resources/read",
+                params: { uri: "ui://app" },
+              },
+            },
+          })
+          .subscribe({
+            next: (event) => events.push(event),
+            error: reject,
+            complete: resolve,
+          });
+      });
+      expect(events.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_FINISHED,
+      ]);
+      expect(events[1]).toMatchObject({
+        result: { contents: [{ uri: "ui://app", text: "html" }] },
+      });
+      expect(getSocket(agent)).toBeNull();
+      expect(getChannel(agent)).toBeNull();
+    });
+
+    it("keeps an in-flight realtime approval connected during a resource read", async () => {
+      mockFetch.mockResolvedValueOnce(
+        await jsonResponse(runtimeCredentials({ runId: "approval" })),
+      );
+      mockFetch.mockResolvedValueOnce(
+        await jsonResponse({
+          kind: "mcp-resource-read",
+          threadId: "thread-1",
+          runId: "read",
+          result: { contents: [{ uri: "ui://app", text: "html" }] },
+        }),
+      );
+      const agent = createAgent();
+      const approval = agent
+        .run({ ...defaultInput, runId: "approval" })
+        .subscribe({ error: () => {} });
+      await waitForConnection(agent);
+      const socket = getSocket(agent);
+      const channel = getChannel(agent);
+      const events: BaseEvent[] = [];
+      await new Promise<void>((resolve, reject) => {
+        agent
+          .run({
+            ...defaultInput,
+            runId: "read",
+            forwardedProps: {
+              __copilotkitMcpResourceReadOnly: true,
+              __proxiedMCPRequest: { method: "resources/read" },
+            },
+          })
+          .subscribe({
+            next: (event) => events.push(event),
+            error: reject,
+            complete: resolve,
+          });
+      });
+      expect(events.at(-1)).toMatchObject({
+        type: EventType.RUN_FINISHED,
+        runId: "read",
+      });
+      expect(getSocket(agent)).toBe(socket);
+      expect(getChannel(agent)).toBe(channel);
+      approval.unsubscribe();
+    });
+
     it("fetches joinToken before connecting the socket", async () => {
       let resolveFetch: ((value: Response) => void) | null = null;
       mockFetch.mockReturnValueOnce(
@@ -234,6 +330,7 @@ describe("IntelligenceAgent", () => {
       expect(socket.url).toBe("ws://localhost:4000/client");
       expect(socket.opts.params).toEqual({
         token: "test-token",
+        copilotkit_version: COPILOTKIT_VERSION,
         join_token: "jt-delayed",
       });
 
@@ -267,6 +364,41 @@ describe("IntelligenceAgent", () => {
         state: {},
         forwardedProps: {},
       });
+    });
+
+    it("carries the AG-UI resume array in the run body", async () => {
+      const resume = [
+        {
+          interruptId: "int-1",
+          status: "resolved" as const,
+          payload: { ok: true },
+        },
+      ];
+      const agent = createAgent();
+      agent
+        .run({ ...defaultInput, resume })
+        .subscribe({ next: () => {}, error: () => {} });
+      await flushAsyncWork();
+
+      const [, options] = mockFetch.mock.calls[0]!;
+      expect(JSON.parse(options.body).resume).toEqual(resume);
+    });
+
+    it("posts every RunAgentInput field, so no protocol field is dropped", async () => {
+      const input: RunAgentInput = {
+        ...defaultInput,
+        forwardedProps: { command: { resume: "yes" } },
+        resume: [{ interruptId: "int-1", status: "cancelled" }],
+        state: { step: 2 },
+      };
+      const agent = createAgent();
+      agent.run(input).subscribe({ next: () => {}, error: () => {} });
+      await flushAsyncWork();
+
+      const body = JSON.parse(mockFetch.mock.calls[0]![1].body);
+      for (const key of Object.keys(input) as (keyof RunAgentInput)[]) {
+        expect(body[key]).toEqual(input[key]);
+      }
     });
 
     it("does not push any events to the channel during join", async () => {
@@ -387,6 +519,42 @@ describe("IntelligenceAgent", () => {
       expect(result.events).toContainEqual(finishedEvent);
     });
 
+    it("removes the runner's routing fields from run stream events", async () => {
+      const agent = createAgent();
+      const promise = collectEvents(agent);
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+
+      const routing = {
+        threadId: "thread-1",
+        runId: "run-1",
+        thread_id: "thread-1",
+        run_id: "run-1",
+      };
+      channel.serverPush("ag_ui_event", {
+        type: EventType.TEXT_MESSAGE_CONTENT,
+        messageId: "msg-1",
+        delta: "hello",
+        ...routing,
+      } as BaseEvent);
+      channel.serverPush("ag_ui_event", {
+        type: EventType.RUN_FINISHED,
+        ...routing,
+      } as BaseEvent);
+
+      const result = await promise;
+      expect(result.events).toEqual([
+        {
+          type: EventType.TEXT_MESSAGE_CONTENT,
+          messageId: "msg-1",
+          delta: "hello",
+        },
+        { type: EventType.RUN_FINISHED, threadId: "thread-1", runId: "run-1" },
+      ]);
+    });
+
     it("errors the observable on RUN_ERROR", async () => {
       const agent = createAgent();
       const promise = collectEvents(agent);
@@ -406,6 +574,153 @@ describe("IntelligenceAgent", () => {
       expect(result.error).toBeInstanceOf(Error);
       expect(result.error!.message).toBe("something went wrong");
       expect(result.events).toContainEqual(errorEvent);
+    });
+
+    it("fails a live run with a typed error when its replay fails, without stopping it", async () => {
+      const agent = createAgent();
+      const promise = collectEvents(agent);
+      await waitForConnection(agent);
+
+      const socket = getSocket(agent)!;
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      channel.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        threadId: "thread-1",
+        runId: "run-1",
+      } as BaseEvent);
+      channel.serverPush("replay_failed", { reason: "timeout" });
+      // The gateway still sends replay_complete for clients that ignore the
+      // failure; the run must not resume from it.
+      channel.serverPush("replay_complete", { latestEventId: null });
+
+      const result = await promise;
+      expect(result.completed).toBe(false);
+      expect(result.error).toBeInstanceOf(IntelligenceReplayFailedError);
+      expect(result.error).toMatchObject({
+        code: "INTELLIGENCE_REPLAY_FAILED",
+        threadId: "thread-1",
+      });
+      expect(channel.pushLog.some((push) => push.event === "stop_run")).toBe(
+        false,
+      );
+      expect(channel.left).toBe(true);
+      expect(socket.disconnected).toBe(true);
+    });
+
+    it("restores the join's cursor when a live run's replay fails", async () => {
+      const agent = createAgent();
+      const promise = collectEvents(agent);
+      await waitForConnection(agent);
+
+      const runChannel = getChannel(agent)!;
+      runChannel.triggerJoin("ok");
+      runChannel.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        threadId: "thread-1",
+        runId: "run-1",
+        metadata: { cpki_event_id: "event-1", cpki_event_seq: 1 },
+      } as BaseEvent);
+      runChannel.serverPush("replay_failed", { reason: "run_replay_gap" });
+      await promise;
+
+      // The failed replay never delivered the run whole, so the next connect
+      // must ask for that history again rather than resume after event-1.
+      mockFetch.mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
+      connectWithTestAccess(agent, defaultInput).subscribe({
+        next: () => {},
+        error: () => {},
+      });
+      await waitForConnection(agent);
+
+      expect(getChannel(agent)!.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: null,
+      });
+    });
+
+    it("lets the next connect move the cursor through the run again after a replay fails", async () => {
+      const agent = createAgent();
+      const connectOnce = async () => {
+        mockFetch.mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials()),
+        );
+        connectWithTestAccess(agent, defaultInput).subscribe({
+          next: () => {},
+          error: () => {},
+        });
+        await waitForConnection(agent);
+        const channel = getChannel(agent)!;
+        channel.triggerJoin("ok");
+        return channel;
+      };
+
+      // An earlier connect leaves the cursor at a previous run's event.
+      const first = await connectOnce();
+      first.serverPush("ag_ui_event", {
+        type: EventType.RUN_FINISHED,
+        threadId: "thread-1",
+        runId: "run-0",
+        metadata: { cpki_event_id: "event-0", cpki_event_seq: 9 },
+      } as BaseEvent);
+      // A connect holds its history until the replay ends; the cursor moves
+      // when the history is passed on.
+      first.serverPush("replay_complete", {});
+
+      // The run's replay gets as far as seq 2, then fails.
+      const promise = collectEvents(agent);
+      await waitForConnection(agent);
+      const runChannel = getChannel(agent)!;
+      runChannel.triggerJoin("ok");
+      for (const seq of [1, 2]) {
+        runChannel.serverPush("ag_ui_event", {
+          type: seq === 1 ? EventType.RUN_STARTED : EventType.STEP_STARTED,
+          threadId: "thread-1",
+          runId: "run-1",
+          stepName: "step",
+          metadata: { cpki_event_id: `event-${seq}`, cpki_event_seq: seq },
+        } as BaseEvent);
+      }
+      runChannel.serverPush("replay_failed", { reason: "run_replay_gap" });
+      await promise;
+
+      // The next connect resumes from event-0 and replays the run from seq 1;
+      // the cursor follows it rather than staying at event-0.
+      const third = await connectOnce();
+      expect(third.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: "event-0",
+      });
+      third.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        threadId: "thread-1",
+        runId: "run-1",
+        metadata: { cpki_event_id: "event-1", cpki_event_seq: 1 },
+      } as BaseEvent);
+      third.serverPush("replay_complete", {});
+
+      const fourth = await connectOnce();
+      expect(fourth.params.last_seen_event_id).toBe("event-1");
+    });
+
+    it("names the client's run in the replay error when the credentials omit it", async () => {
+      mockFetch.mockResolvedValueOnce(
+        await jsonResponse(runtimeCredentials({ runId: null })),
+      );
+      const agent = createAgent();
+      const promise = collectEvents(agent);
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      channel.serverPush("replay_failed", { reason: "run_replay_gap" });
+
+      const result = await promise;
+      expect(result.error).toMatchObject({
+        code: "INTELLIGENCE_REPLAY_FAILED",
+        threadId: "thread-1",
+        runId: "run-1",
+      });
     });
 
     it("cleans up socket and channel on RUN_FINISHED", async () => {
@@ -505,6 +820,83 @@ describe("IntelligenceAgent", () => {
       });
     });
 
+    // A realtime endpoint that answers 503 never opens the socket. Each exhausted
+    // session fetched fresh credentials and started over with no limit, so one chat
+    // turn waited about 96 s before anything reached the developer (PE-84).
+    it("fails the run with a realtime error when refreshed sockets never open", async () => {
+      mockFetch.mockImplementation(() =>
+        jsonResponse(
+          runtimeCredentials({ clientUrl: "wss://rt.example/client" }),
+        ),
+      );
+      const agent = createAgent();
+      const promise = collectEvents(agent);
+
+      for (let round = 0; round < 10; round += 1) {
+        await waitForConnection(agent);
+        const socket = getSocket(agent);
+        if (!socket) break;
+        for (let i = 0; i < 5; i++) {
+          socket.triggerError(new Error("503"));
+        }
+      }
+
+      const result = await promise;
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+      expect(result.completed).toBe(false);
+      expect(result.error?.message).toContain("wss://rt.example/client");
+      expect(result.error?.message).toContain("never opened");
+    });
+
+    it("keeps reconnecting a connect whose sockets never open", async () => {
+      mockFetch.mockImplementation(() => jsonResponse(runtimeCredentials()));
+      const agent = createAgent();
+      let error: Error | null = null;
+      connectWithTestAccess(agent).subscribe({
+        next: () => {},
+        error: (err) => {
+          error = err;
+        },
+      });
+
+      for (let round = 0; round < 5; round += 1) {
+        await waitForConnection(agent);
+        const socket = getSocket(agent)!;
+        for (let i = 0; i < 5; i++) {
+          socket.triggerError(new Error("503"));
+        }
+      }
+      await waitForConnection(agent);
+
+      expect(mockFetch).toHaveBeenCalledTimes(6);
+      expect(error).toBeNull();
+    });
+
+    it("keeps refreshing credentials when the refreshed socket opened before failing", async () => {
+      mockFetch.mockImplementation(() => jsonResponse(runtimeCredentials()));
+      const agent = createAgent();
+      let error: Error | null = null;
+      agent.run(defaultInput).subscribe({
+        next: () => {},
+        error: (err) => {
+          error = err;
+        },
+      });
+
+      for (let round = 0; round < 5; round += 1) {
+        await waitForConnection(agent);
+        const socket = getSocket(agent)!;
+        socket.triggerOpen();
+        for (let i = 0; i < 5; i++) {
+          socket.triggerError(new Error("network failure"));
+        }
+      }
+      await waitForConnection(agent);
+
+      expect(mockFetch).toHaveBeenCalledTimes(6);
+      expect(error).toBeNull();
+    });
+
     it("cleans up stale socket and channel before joining with refreshed credentials", async () => {
       mockFetch
         .mockResolvedValueOnce(
@@ -555,6 +947,335 @@ describe("IntelligenceAgent", () => {
         socket.triggerError();
       }
       expect(error).toBeNull();
+    });
+  });
+
+  // phoenix.js rejoins the same channel after `phx_error` (and after its socket
+  // reconnects on its own), re-evaluating the join params each time. Re-sending
+  // the first join's run params made the gateway replay the run from
+  // RUN_STARTED, which failed verification and moved the cursor back.
+  describe("same-socket rejoin", () => {
+    function durableEvent(
+      type: EventType,
+      eventId: string,
+      seq: number,
+      extra: Record<string, unknown> = {},
+    ): BaseEvent {
+      return {
+        type,
+        run_id: "run-1",
+        metadata: { cpki_event_id: eventId, cpki_event_seq: seq },
+        ...extra,
+      } as unknown as BaseEvent;
+    }
+
+    async function nextConnectCursor(agent: IntelligenceAgentInstance) {
+      mockFetch.mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
+      connectWithTestAccess(agent, defaultInput).subscribe({
+        next: () => {},
+        error: () => {},
+      });
+      await waitForConnection(agent);
+      return getChannel(agent)!.params.last_seen_event_id;
+    }
+
+    it("joins a run with the original run params", async () => {
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      expect(channel.params).toEqual({ stream_mode: "run", run_id: "run-1" });
+
+      // A rejoin before any durable event has nothing to resume from.
+      channel.triggerJoin("ok");
+      channel.serverPush("phx_error", {});
+      expect(channel.params).toEqual({ stream_mode: "run", run_id: "run-1" });
+    });
+
+    it("rejoins after phx_error in connect mode from the latest cursor", async () => {
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+
+      const socket = getSocket(agent)!;
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.RUN_STARTED, "event-1", 1, {
+          threadId: "thread-1",
+          runId: "run-1",
+        }),
+      );
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.TEXT_MESSAGE_START, "event-2", 2, {
+          messageId: "msg-1",
+          role: "assistant",
+        }),
+      );
+      channel.serverPush("phx_error", {});
+
+      // Same socket, same channel: phoenix.js re-sends whatever params are.
+      expect(socket.channels).toEqual([channel]);
+      expect(channel.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: "event-2",
+      });
+    });
+
+    it("rejoins from the latest cursor after the socket reconnects on its own", async () => {
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+
+      const socket = getSocket(agent)!;
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.RUN_STARTED, "event-1", 1),
+      );
+      channel.serverPush("replay_complete", { latestEventId: "event-1" });
+      socket.triggerError(new Error("network blip"));
+      socket.triggerOpen();
+
+      expect(socket.channels).toEqual([channel]);
+      expect(channel.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: "event-1",
+      });
+    });
+
+    it("drops a replayed RUN_STARTED and keeps the cursor", async () => {
+      const agent = createAgent();
+      const events: BaseEvent[] = [];
+      agent.run(defaultInput).subscribe({
+        next: (event) => events.push(event),
+        error: () => {},
+      });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      const runStarted = durableEvent(EventType.RUN_STARTED, "event-1", 1, {
+        threadId: "thread-1",
+        runId: "run-1",
+      });
+      channel.serverPush("ag_ui_event", runStarted);
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.TEXT_MESSAGE_START, "event-2", 2, {
+          messageId: "msg-1",
+          role: "assistant",
+        }),
+      );
+      channel.serverPush("phx_error", {});
+      // A gateway that still replays from the start after the rejoin.
+      channel.serverPush("ag_ui_event", runStarted);
+
+      expect(
+        events.filter((event) => event.type === EventType.RUN_STARTED),
+      ).toHaveLength(1);
+      expect(await nextConnectCursor(agent)).toBe("event-2");
+    });
+
+    it("remembers delivered events without holding every event id", () => {
+      const agent = createAgent() as unknown as {
+        markDelivered(
+          delivered: {
+            runs: Map<
+              string,
+              {
+                from: number;
+                through: number;
+                above: Set<number>;
+                below: Set<number>;
+              }
+            >;
+            unnumberedIds: Set<string>;
+          },
+          eventId: string,
+          payload: BaseEvent,
+        ): boolean;
+      };
+      const delivered = { runs: new Map(), unnumberedIds: new Set<string>() };
+      const mark = (seq: number) =>
+        agent.markDelivered(
+          delivered,
+          `event-${seq}`,
+          durableEvent(EventType.TEXT_MESSAGE_CONTENT, `event-${seq}`, seq),
+        );
+
+      // Joined mid-run at 500; a long in-order run stays two numbers.
+      for (let seq = 500; seq <= 30_000; seq += 1) {
+        expect(mark(seq)).toBe(true);
+      }
+      const run = delivered.runs.get("run-1")!;
+      expect(run).toMatchObject({ from: 500, through: 30_000 });
+      expect(run.above.size).toBe(0);
+      expect(run.below.size).toBe(0);
+      expect(delivered.unnumberedIds.size).toBe(0);
+
+      // A replay of anything already delivered is dropped.
+      expect(mark(500)).toBe(false);
+      expect(mark(29_999)).toBe(false);
+
+      // Out of order above the range: new once, then a duplicate, and the
+      // range closes when the hole fills.
+      expect(mark(30_002)).toBe(true);
+      expect(mark(30_002)).toBe(false);
+      expect(mark(30_001)).toBe(true);
+      expect(run.through).toBe(30_002);
+      expect(run.above.size).toBe(0);
+
+      // Older than the first event seen: new once, then a duplicate.
+      expect(mark(1)).toBe(true);
+      expect(mark(1)).toBe(false);
+
+      // Unnumbered (the gateway's RUN_ERROR) is remembered by id.
+      const gatewayError = {
+        type: EventType.RUN_ERROR,
+        metadata: { cpki_event_id: "cpki_gateway:drop" },
+      } as unknown as BaseEvent;
+      expect(
+        agent.markDelivered(delivered, "cpki_gateway:drop", gatewayError),
+      ).toBe(true);
+      expect(
+        agent.markDelivered(delivered, "cpki_gateway:drop", gatewayError),
+      ).toBe(false);
+    });
+
+    it("never moves the cursor back to an earlier event of the same run", async () => {
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.TEXT_MESSAGE_START, "event-3", 3, {
+          messageId: "msg-1",
+          role: "assistant",
+        }),
+      );
+      // Same run, lower sequence, under an id this connection has not seen.
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.RUN_STARTED, "event-1-replayed", 1),
+      );
+
+      expect(await nextConnectCursor(agent)).toBe("event-3");
+    });
+
+    it("moves the cursor to the first event of a later run", async () => {
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.TEXT_MESSAGE_START, "event-3", 3, {
+          messageId: "msg-1",
+          role: "assistant",
+        }),
+      );
+      channel.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        run_id: "run-2",
+        metadata: { cpki_event_id: "run-2-event-1", cpki_event_seq: 1 },
+      } as unknown as BaseEvent);
+
+      expect(await nextConnectCursor(agent)).toBe("run-2-event-1");
+    });
+
+    it("clearReconnectCursor() also resets the sequence guard", async () => {
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+
+      const runChannel = getChannel(agent)!;
+      runChannel.triggerJoin("ok");
+      runChannel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.TEXT_MESSAGE_START, "event-3", 3, {
+          messageId: "msg-1",
+          role: "assistant",
+        }),
+      );
+
+      agent.clearReconnectCursor("thread-1");
+
+      // A full replay after a thread switch restarts the run's history.
+      mockFetch.mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
+      connectWithTestAccess(agent, defaultInput).subscribe({
+        next: () => {},
+        error: () => {},
+      });
+      await waitForConnection(agent);
+      const replayChannel = getChannel(agent)!;
+      expect(replayChannel.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: null,
+      });
+      replayChannel.triggerJoin("ok");
+      replayChannel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.RUN_STARTED, "event-1", 1),
+      );
+      // A connect holds its history until the replay ends; the cursor moves
+      // when the history is passed on.
+      replayChannel.serverPush("replay_complete", {});
+
+      expect(await nextConnectCursor(agent)).toBe("event-1");
+    });
+
+    it("finishes runAgent() when the gateway replays the run after a rejoin", async () => {
+      const agent = createAgent();
+      setThreadIdForTest(agent, "thread-1");
+      const resultPromise = agent.runAgent({ runId: "run-1" });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      const runStarted = durableEvent(EventType.RUN_STARTED, "event-1", 1, {
+        threadId: "thread-1",
+        runId: "run-1",
+      });
+      const textStart = durableEvent(
+        EventType.TEXT_MESSAGE_START,
+        "event-2",
+        2,
+        {
+          messageId: "msg-1",
+          role: "assistant",
+        },
+      );
+      channel.serverPush("ag_ui_event", runStarted);
+      channel.serverPush("ag_ui_event", textStart);
+      channel.serverPush("phx_error", {});
+      // What the gateway sent when the rejoin re-sent the run params.
+      channel.serverPush("ag_ui_event", runStarted);
+      channel.serverPush("ag_ui_event", textStart);
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.TEXT_MESSAGE_END, "event-3", 3, {
+          messageId: "msg-1",
+        }),
+      );
+      channel.serverPush(
+        "ag_ui_event",
+        durableEvent(EventType.RUN_FINISHED, "event-4", 4, {
+          threadId: "thread-1",
+          runId: "run-1",
+        }),
+      );
+
+      await expect(resultPromise).resolves.toBeDefined();
     });
   });
 
@@ -701,6 +1422,7 @@ describe("IntelligenceAgent", () => {
           ],
         },
       } as BaseEvent);
+      channel.serverPush("replay_complete", {});
       await flushAsyncWork();
 
       agent.abortRun();
@@ -839,6 +1561,7 @@ describe("IntelligenceAgent", () => {
       const socket = getSocket(agent)!;
       expect(socket.opts.params).toEqual({
         token: "test-token",
+        copilotkit_version: COPILOTKIT_VERSION,
         join_token: "jt-123",
       });
 
@@ -1091,6 +1814,27 @@ describe("IntelligenceAgent", () => {
       expect(result.channel).toBeNull();
     });
 
+    it("brackets empty history with replay hooks before completing a 204 connect", async () => {
+      mockFetch.mockResolvedValueOnce(await emptyResponse());
+      const agent = createAgent();
+      const order: string[] = [];
+      await new Promise<void>((resolve, reject) => {
+        connectWithTestAccess(agent, defaultInput, {
+          onReplayStarted: () => order.push("started"),
+          onReplayFinished: () => order.push("finished"),
+        }).subscribe({
+          complete: () => {
+            order.push("completed");
+            resolve();
+          },
+          error: reject,
+        });
+      });
+      expect(order).toEqual(["started", "finished", "completed"]);
+      expect(getSocket(agent)).toBeNull();
+      expect(getChannel(agent)).toBeNull();
+    });
+
     it("completes on RUN_ERROR from server", async () => {
       mockFetch.mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
 
@@ -1334,6 +2078,31 @@ describe("IntelligenceAgent", () => {
       expect(agent.state).toEqual(finalSnapshot);
     });
 
+    it.each([true, false])(
+      "finishes replay before completion with idleFirst=%s",
+      async (idleFirst) => {
+        mockFetch.mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials()),
+        );
+        const agent = createAgent();
+        const order: string[] = [];
+        connectWithTestAccess(agent, defaultInput, {
+          onReplayStarted: () => order.push("started"),
+          onReplayFinished: () => order.push("finished"),
+        }).subscribe({ complete: () => order.push("completed") });
+        await waitForConnection(agent);
+        const channel = getChannel(agent)!;
+        channel.triggerJoin("ok");
+        const controls = idleFirst
+          ? ["stream_idle", "replay_complete"]
+          : ["replay_complete", "stream_idle"];
+        for (const control of controls)
+          channel.serverPush(control, { latestEventId: "event-1" });
+        await flushAsyncWork();
+        expect(order).toEqual(["started", "finished", "completed"]);
+      },
+    );
+
     it("completes connect streams on stream_idle after replay_complete", async () => {
       mockFetch.mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
 
@@ -1372,6 +2141,7 @@ describe("IntelligenceAgent", () => {
       channel.serverPush("stream_idle", { latestEventId: "event-2" });
       await flushAsyncWork();
 
+      expect(events).toHaveLength(1);
       expect(events[0]).toEqual({
         type: EventType.RUN_STARTED,
         threadId: "thread-1",
@@ -1491,6 +2261,331 @@ describe("IntelligenceAgent", () => {
       });
       getChannel(agent)!.serverPush("stream_idle", {
         latestEventId: "event-3",
+      });
+      await expectConnectAgentToResolve(secondConnectPromise);
+    });
+
+    it("keeps live progress when stream_idle repeats the older replay checkpoint", async () => {
+      mockFetch
+        .mockResolvedValueOnce(await jsonResponse(runtimeCredentials()))
+        .mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
+
+      const agent = createAgent();
+      setThreadIdForTest(agent, "thread-1");
+
+      const firstConnectPromise = agent.connectAgent({ runId: "run-1" });
+      await waitForConnection(agent);
+
+      // Production order from an older gateway: history ends at event 3, the
+      // run streams live to event 1073, then stream_idle repeats event 3.
+      const firstChannel = getChannel(agent)!;
+      firstChannel.triggerJoin("ok");
+      firstChannel.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        threadId: "thread-1",
+        run_id: "backend-run-1",
+        input: { messages: [] },
+        metadata: { cpki_event_id: "event-3", cpki_event_seq: 3 },
+      } as BaseEvent);
+      firstChannel.serverPush("replay_complete", { latestEventId: "event-3" });
+      firstChannel.serverPush("ag_ui_event", {
+        type: EventType.RUN_FINISHED,
+        threadId: "thread-1",
+        run_id: "backend-run-1",
+        metadata: { cpki_event_id: "event-1073", cpki_event_seq: 1073 },
+      } as BaseEvent);
+      firstChannel.serverPush("stream_idle", { latestEventId: "event-3" });
+      await expectConnectAgentToResolve(firstConnectPromise);
+
+      const secondConnectPromise = agent.connectAgent({ runId: "run-2" });
+      await waitForConnection(agent);
+
+      expect(JSON.parse(mockFetch.mock.calls[1]![1].body)).toMatchObject({
+        lastSeenEventId: "event-1073",
+      });
+      expect(getChannel(agent)!.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: "event-1073",
+      });
+
+      getChannel(agent)!.triggerJoin("ok");
+      getChannel(agent)!.serverPush("replay_complete", {
+        latestEventId: "event-1073",
+      });
+      getChannel(agent)!.serverPush("stream_idle", {
+        latestEventId: "event-1073",
+      });
+      await expectConnectAgentToResolve(secondConnectPromise);
+    });
+
+    // The gateway can fail to load a thread's history partway. It then sends
+    // replay_failed, may already have streamed part of the history, and holds
+    // the cursor where the join started. The connect drops what it held, leaves
+    // the channel and loads the history again from that cursor.
+    function pushHistory(channel: MockChannel, eventId: string) {
+      channel.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        threadId: "thread-1",
+        run_id: "backend-run-old",
+        input: {
+          messages: [{ id: "history-1", role: "user", content: "streamed" }],
+        },
+        metadata: { cpki_event_id: eventId, cpki_event_seq: 1 },
+      } as BaseEvent);
+    }
+
+    it("loads the history again after replay_failed and applies it once", async () => {
+      vi.useFakeTimers();
+      try {
+        mockFetch
+          .mockResolvedValueOnce(
+            await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+          )
+          .mockResolvedValueOnce(
+            await jsonResponse(runtimeCredentials({ joinToken: "jt-2" })),
+          );
+
+        const agent = createAgent();
+        setThreadIdForTest(agent, "thread-1");
+
+        const connectPromise = agent.connectAgent({ runId: "run-1" });
+        await waitForConnection(agent);
+
+        const firstChannel = getChannel(agent)!;
+        firstChannel.triggerJoin("ok");
+        pushHistory(firstChannel, "history-event");
+        firstChannel.serverPush("replay_failed", { reason: "crash" });
+        expect(firstChannel.left).toBe(true);
+        // What the gateway sends after the failure follows a gap and is not
+        // applied: the legacy completion and the live events it held back.
+        firstChannel.serverPush("replay_complete", { latestEventId: null });
+        firstChannel.serverPush("ag_ui_event", {
+          type: EventType.TEXT_MESSAGE_START,
+          messageId: "live-message",
+          role: "assistant",
+          metadata: { cpki_event_id: "live-9", cpki_event_seq: 9 },
+        } as BaseEvent);
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        await waitForConnection(agent);
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        // A first open has no cursor, so the whole history is asked for again.
+        expect(JSON.parse(mockFetch.mock.calls[1]![1].body)).toMatchObject({
+          lastSeenEventId: null,
+        });
+        const secondChannel = getChannel(agent)!;
+        expect(secondChannel).not.toBe(firstChannel);
+        expect(secondChannel.params).toEqual({
+          stream_mode: "connect",
+          last_seen_event_id: null,
+        });
+
+        secondChannel.triggerJoin("ok");
+        pushHistory(secondChannel, "history-event");
+        secondChannel.serverPush("replay_complete", {
+          latestEventId: "history-event",
+        });
+        secondChannel.serverPush("stream_idle", {
+          latestEventId: "history-event",
+        });
+        await connectPromise;
+
+        expect(agent.messages.map((message) => message.id)).toEqual([
+          "history-1",
+        ]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("loads the history again from the cursor the join started from", async () => {
+      vi.useFakeTimers();
+      try {
+        mockFetch.mockImplementation(() => jsonResponse(runtimeCredentials()));
+
+        const agent = createAgent();
+        setThreadIdForTest(agent, "thread-1");
+
+        const firstConnectPromise = agent.connectAgent({ runId: "run-1" });
+        await waitForConnection(agent);
+        getChannel(agent)!.triggerJoin("ok");
+        getChannel(agent)!.serverPush("replay_complete", {
+          latestEventId: "prior-cursor",
+        });
+        getChannel(agent)!.serverPush("stream_idle", {
+          latestEventId: "prior-cursor",
+        });
+        await firstConnectPromise;
+
+        const secondConnectPromise = agent.connectAgent({ runId: "run-2" });
+        await waitForConnection(agent);
+        const failingChannel = getChannel(agent)!;
+        failingChannel.triggerJoin("ok");
+        pushHistory(failingChannel, "new-history");
+        failingChannel.serverPush("replay_failed", { reason: "timeout" });
+
+        await vi.advanceTimersByTimeAsync(1_000);
+        await waitForConnection(agent);
+        expect(mockFetch).toHaveBeenCalledTimes(3);
+        expect(JSON.parse(mockFetch.mock.calls[2]![1].body)).toMatchObject({
+          lastSeenEventId: "prior-cursor",
+        });
+        expect(getChannel(agent)!.params).toEqual({
+          stream_mode: "connect",
+          last_seen_event_id: "prior-cursor",
+        });
+
+        getChannel(agent)!.triggerJoin("ok");
+        getChannel(agent)!.serverPush("replay_complete", {
+          latestEventId: "prior-cursor",
+        });
+        getChannel(agent)!.serverPush("stream_idle", {
+          latestEventId: "prior-cursor",
+        });
+        await secondConnectPromise;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("fails the connect when the history fails to load four times", async () => {
+      vi.useFakeTimers();
+      try {
+        mockFetch.mockImplementation(() => jsonResponse(runtimeCredentials()));
+
+        const agent = createAgent();
+        setThreadIdForTest(agent, "thread-1");
+
+        const outcome = agent.connectAgent({ runId: "run-1" }).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        const delays = [1_000, 2_000, 4_000, 0];
+        for (const delayMs of delays) {
+          await waitForConnection(agent);
+          const channel = getChannel(agent)!;
+          channel.triggerJoin("ok");
+          pushHistory(channel, "history-event");
+          channel.serverPush("replay_failed", { reason: "timeout" });
+          await vi.advanceTimersByTimeAsync(delayMs);
+        }
+
+        const error = await outcome;
+        expect(mockFetch).toHaveBeenCalledTimes(4);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toBe(
+          "Thread history failed to load (timeout). Gave up after 4 attempts.",
+        );
+        expect(agent.messages).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks for the held history again after a rejoin and applies it once", async () => {
+      mockFetch.mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
+
+      const agent = createAgent();
+      setThreadIdForTest(agent, "thread-1");
+
+      const connectPromise = agent.connectAgent({ runId: "run-1" });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      pushHistory(channel, "history-event");
+      channel.serverPush("phx_error", {});
+
+      // The held event was dropped and never passed on, so the rejoin does
+      // not resume after it.
+      expect(channel.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: null,
+      });
+
+      // The gateway sends it again. It is not a repeat of a delivered event.
+      pushHistory(channel, "history-event");
+      channel.serverPush("replay_complete", { latestEventId: "history-event" });
+      channel.serverPush("stream_idle", { latestEventId: "history-event" });
+      await connectPromise;
+
+      expect(agent.messages.map((message) => message.id)).toEqual([
+        "history-1",
+      ]);
+    });
+
+    it("does not load the history again when the gateway says the failure is permanent", async () => {
+      mockFetch.mockImplementation(() => jsonResponse(runtimeCredentials()));
+
+      const agent = createAgent();
+      setThreadIdForTest(agent, "thread-1");
+
+      const outcome = agent.connectAgent({ runId: "run-1" }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await waitForConnection(agent);
+      const channel = getChannel(agent)!;
+      channel.triggerJoin("ok");
+      pushHistory(channel, "history-event");
+      channel.serverPush("replay_failed", {
+        reason: "history_event_limit",
+        retryable: false,
+      });
+
+      const error = await outcome;
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(
+        "Thread history failed to load (history_event_limit).",
+      );
+      expect(agent.messages).toEqual([]);
+    });
+
+    it("keeps the replay_complete cursor when the released history ends earlier", async () => {
+      mockFetch
+        .mockResolvedValueOnce(await jsonResponse(runtimeCredentials()))
+        .mockResolvedValueOnce(await jsonResponse(runtimeCredentials()));
+
+      const agent = createAgent();
+      setThreadIdForTest(agent, "thread-1");
+
+      const firstConnectPromise = agent.connectAgent({ runId: "run-1" });
+      await waitForConnection(agent);
+
+      // Compaction left out the thread's last events, so the replay ends
+      // before the cursor replay_complete reports.
+      const firstChannel = getChannel(agent)!;
+      firstChannel.triggerJoin("ok");
+      firstChannel.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        threadId: "thread-1",
+        run_id: "backend-run-old",
+        input: { messages: [] },
+        metadata: { cpki_event_id: "history-earlier", cpki_event_seq: 1 },
+      } as BaseEvent);
+      firstChannel.serverPush("replay_complete", {
+        latestEventId: "history-latest",
+      });
+      firstChannel.serverPush("stream_idle", {
+        latestEventId: "history-latest",
+      });
+      await expectConnectAgentToResolve(firstConnectPromise);
+
+      const secondConnectPromise = agent.connectAgent({ runId: "run-2" });
+      await waitForConnection(agent);
+
+      expect(JSON.parse(mockFetch.mock.calls[1]![1].body)).toMatchObject({
+        lastSeenEventId: "history-latest",
+      });
+
+      getChannel(agent)!.triggerJoin("ok");
+      getChannel(agent)!.serverPush("replay_complete", {
+        latestEventId: "history-latest",
+      });
+      getChannel(agent)!.serverPush("stream_idle", {
+        latestEventId: "history-latest",
       });
       await expectConnectAgentToResolve(secondConnectPromise);
     });
@@ -1691,6 +2786,9 @@ describe("IntelligenceAgent", () => {
 
       const firstChannel = getChannel(agent)!;
       firstChannel.triggerJoin("ok");
+      // Once the replay is complete, events are passed on as they arrive and
+      // move the cursor.
+      firstChannel.serverPush("replay_complete", {});
       firstChannel.serverPush("ag_ui_event", {
         type: EventType.TEXT_MESSAGE_CONTENT,
         metadata: {
@@ -1722,6 +2820,46 @@ describe("IntelligenceAgent", () => {
       expect(getChannel(agent)!.params).toMatchObject({
         stream_mode: "connect",
         last_seen_event_id: "event-before-refresh",
+      });
+    });
+
+    it("asks for held history again when the socket gives out during the replay", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+        )
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-2" })),
+        );
+
+      const agent = createAgent();
+      connectWithTestAccess(agent, defaultInput).subscribe({
+        next: () => {},
+        error: () => {},
+      });
+      await waitForConnection(agent);
+
+      const firstChannel = getChannel(agent)!;
+      firstChannel.triggerJoin("ok");
+      firstChannel.serverPush("ag_ui_event", {
+        type: EventType.TEXT_MESSAGE_CONTENT,
+        metadata: { cpki_event_id: "held-history", cpki_event_seq: 1 },
+      } as BaseEvent);
+
+      // The session ends while the event is still held, so it is never
+      // passed on; the refresh must not resume after it.
+      for (let index = 0; index < 5; index += 1) {
+        getSocket(agent)!.triggerError(new Error("network failure"));
+      }
+      await flushAsyncWork();
+      await waitForConnection(agent);
+
+      expect(JSON.parse(mockFetch.mock.calls[1]![1].body)).toMatchObject({
+        lastSeenEventId: null,
+      });
+      expect(getChannel(agent)!.params).toMatchObject({
+        stream_mode: "connect",
+        last_seen_event_id: null,
       });
     });
 
@@ -1847,6 +2985,153 @@ describe("IntelligenceAgent", () => {
 });
 
 describe("ProxiedCopilotRuntimeAgent (intelligence mode)", () => {
+  it.each(["run", "connect"])(
+    "preserves approvals and incremental history after %s on the proxy and its clone",
+    async (source) => {
+      const agent = new ProxiedCopilotRuntimeAgent({
+        runtimeUrl: "http://localhost:4000/api/copilotkit",
+        agentId: "default",
+        runtimeMode: RUNTIME_MODE_INTELLIGENCE,
+        intelligence: { wsUrl: "ws://localhost:4401/client" },
+      });
+      agent.threadId = "thread-1";
+      const core = new CopilotKitCore({});
+      core.addAgent__unsafe_dev_only({ id: "default", agent });
+      const first =
+        source === "run"
+          ? core.runAgent({ agent, runId: "run-1" })
+          : core.connectAgent({ agent });
+      await flushAsyncWork();
+      const delegate = (
+        agent as unknown as { delegate: IntelligenceAgentInstance }
+      ).delegate;
+      await waitForConnection(delegate);
+      const channel = getChannel(delegate)!;
+      channel.triggerJoin("ok");
+      channel.serverPush("ag_ui_event", {
+        type: EventType.RUN_STARTED,
+        threadId: "thread-1",
+        runId: "run-1",
+      });
+      channel.serverPush("ag_ui_event", {
+        type: EventType.MESSAGES_SNAPSHOT,
+        messages: [
+          { id: "approval-message", role: "assistant", content: "Approve?" },
+        ],
+      });
+      channel.serverPush("ag_ui_event", {
+        type: EventType.STATE_SNAPSHOT,
+        snapshot: { approval: "pending" },
+      });
+      channel.serverPush("ag_ui_event", {
+        type: EventType.RUN_FINISHED,
+        threadId: "thread-1",
+        runId: "run-1",
+        metadata: { cpki_event_id: "approval-end" },
+        outcome: {
+          type: "interrupt",
+          interrupts: [{ id: "approval-one", reason: "approval" }],
+        },
+      });
+      channel.serverPush("replay_complete", { latestEventId: "approval-end" });
+      channel.serverPush("stream_idle", { latestEventId: "approval-end" });
+      await first;
+      expect(agent.pendingInterrupts.map((interrupt) => interrupt.id)).toEqual([
+        "approval-one",
+      ]);
+      expect(agent.clone().pendingInterrupts).toEqual(agent.pendingInterrupts);
+      const requests = mockFetch.mock.calls.length;
+      await expect(agent.runAgent()).rejects.toThrow(/resume/i);
+      expect(mockFetch).toHaveBeenCalledTimes(requests);
+
+      const second = core.connectAgent({ agent });
+      await waitForConnection(delegate);
+      const incremental = getChannel(delegate)!;
+      expect(incremental.params).toMatchObject({
+        last_seen_event_id: "approval-end",
+      });
+      expect(agent.messages.map((message) => message.content)).toEqual([
+        "Approve?",
+      ]);
+      expect(agent.state).toEqual({ approval: "pending" });
+      incremental.triggerJoin("ok");
+      incremental.serverPush("replay_complete", {
+        latestEventId: "approval-end",
+      });
+      incremental.serverPush("stream_idle", { latestEventId: "approval-end" });
+      await second;
+      expect(agent.messages.map((message) => message.content)).toEqual([
+        "Approve?",
+      ]);
+      expect(agent.state).toEqual({ approval: "pending" });
+      expect(agent.pendingInterrupts.map((interrupt) => interrupt.id)).toEqual([
+        "approval-one",
+      ]);
+    },
+  );
+
+  it("ignores an old delegate completion after a successor connects", async () => {
+    let releaseOld = () => {};
+    const oldCompletion = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    const originalConnect = IntelligenceAgent.prototype.connectAgent;
+    let calls = 0;
+    const connectSpy = vi
+      .spyOn(IntelligenceAgent.prototype, "connectAgent")
+      .mockImplementation(
+        async function (
+          this: IntelligenceAgentInstance,
+          parameters,
+          subscriber,
+        ) {
+          const call = ++calls;
+          const result = await originalConnect.call(
+            this,
+            parameters,
+            subscriber,
+          );
+          if (call === 1) await oldCompletion;
+          return result;
+        },
+      );
+    const agent = new ProxiedCopilotRuntimeAgent({
+      runtimeUrl: "http://localhost:4000/api/copilotkit",
+      agentId: "default",
+      runtimeMode: RUNTIME_MODE_INTELLIGENCE,
+      intelligence: { wsUrl: "ws://localhost:4401/client" },
+    });
+    agent.threadId = "thread-1";
+    const old = agent.connectAgent();
+    await flushAsyncWork();
+    const delegate = (
+      agent as unknown as { delegate: IntelligenceAgentInstance }
+    ).delegate;
+    await waitForConnection(delegate);
+    getChannel(delegate)!.triggerJoin("ok");
+    await agent.detachActiveRun();
+    expect(agent.isRunning).toBe(false);
+    const current = agent.connectAgent();
+    await waitForConnection(delegate);
+    const channel = getChannel(delegate)!;
+    channel.triggerJoin("ok");
+    channel.serverPush("ag_ui_event", {
+      type: EventType.STATE_SNAPSHOT,
+      snapshot: { current: true },
+    });
+    channel.serverPush("replay_complete", {});
+    await flushAsyncWork();
+    expect(agent.isRunning).toBe(true);
+    releaseOld();
+    await old;
+    expect(agent.isRunning).toBe(true);
+    expect(agent.state).toEqual({ current: true });
+    await agent.detachActiveRun();
+    await current;
+    expect(agent.isRunning).toBe(false);
+    connectSpy.mockRestore();
+  });
+
   // Mirrors the real demo wiring: Vite app → BFF runtime that exposes a
   // ProxiedCopilotRuntimeAgent in intelligence mode → IntelligenceAgent delegate
   // talking to the realtime gateway. On thread resume, gateway replay emits
@@ -1907,5 +3192,158 @@ describe("ProxiedCopilotRuntimeAgent (intelligence mode)", () => {
     await promise;
 
     expect(agent.state).toEqual(finalSnapshot);
+  });
+
+  // The delegate is created once and cached for the lifetime of the proxy, so
+  // anything it copied out of the proxy at construction time goes stale the
+  // moment the proxy is updated. `CopilotKitCore.setHeaders` /
+  // `applyHeadersToAgent` write the proxy's `headers`; the Intelligence join
+  // request must read that live value, not the construction-time copy.
+  describe("delegate reads live proxy headers", () => {
+    /** Drive one full connect cycle to resolution. */
+    async function completeConnect(
+      agent: InstanceType<typeof ProxiedCopilotRuntimeAgent>,
+      runId: string,
+      eventId: string,
+    ) {
+      const promise = agent.connectAgent({ runId });
+      await flushAsyncWork();
+      const delegate = (
+        agent as unknown as { delegate: IntelligenceAgentInstance }
+      ).delegate;
+      await waitForConnection(delegate);
+      const channel = getChannel(delegate)!;
+      channel.triggerJoin("ok");
+      channel.serverPush("replay_complete", { latestEventId: eventId });
+      channel.serverPush("stream_idle", { latestEventId: eventId });
+      await promise;
+    }
+
+    function joinHeaders(callIndex: number) {
+      return mockFetch.mock.calls[callIndex]![1].headers as Record<
+        string,
+        string
+      >;
+    }
+
+    it("sends a header changed after the delegate was created", async () => {
+      const agent = new ProxiedCopilotRuntimeAgent({
+        runtimeUrl: "http://localhost:4000/api/copilotkit",
+        agentId: "default",
+        runtimeMode: RUNTIME_MODE_INTELLIGENCE,
+        intelligence: { wsUrl: "ws://localhost:4401/client" },
+        headers: { "X-Tenant": "tenant-a" },
+      });
+      agent.threadId = "thread-1";
+
+      // First connect: builds and caches the delegate under tenant A.
+      await completeConnect(agent, "run-1", "event-1");
+      expect(joinHeaders(0)).toMatchObject({ "X-Tenant": "tenant-a" });
+
+      // Tenant switch — this is exactly what applyHeadersToAgent does to the
+      // proxy when the `headers` prop changes.
+      agent.headers = { "X-Tenant": "tenant-b" };
+
+      await completeConnect(agent, "run-2", "event-2");
+
+      expect(joinHeaders(1)).toMatchObject({ "X-Tenant": "tenant-b" });
+    });
+
+    // The report names both endpoints. `/run` reaches the delegate through
+    // `#runViaDelegate`, which shares `resolveDelegate` with the connect path —
+    // pin that rather than infer it from the shared call site.
+    it("sends a changed header on the run path too", async () => {
+      const agent = new ProxiedCopilotRuntimeAgent({
+        runtimeUrl: "http://localhost:4000/api/copilotkit",
+        agentId: "default",
+        runtimeMode: RUNTIME_MODE_INTELLIGENCE,
+        intelligence: { wsUrl: "ws://localhost:4401/client" },
+        headers: { "X-Tenant": "tenant-a" },
+      });
+      agent.threadId = "thread-1";
+
+      // First connect builds and caches the delegate under tenant A.
+      await completeConnect(agent, "run-1", "event-1");
+
+      agent.headers = { "X-Tenant": "tenant-b" };
+
+      // `run` is protected on AbstractAgent; concrete agents expose it.
+      (agent as unknown as { run(input: RunAgentInput): Observable<BaseEvent> })
+        .run({ ...defaultInput, runId: "run-2" })
+        .subscribe({ next: () => {}, error: () => {} });
+      await flushAsyncWork();
+
+      const runCall = mockFetch.mock.calls.find((call) =>
+        String(call[0]).includes("/run"),
+      );
+      expect(runCall).toBeDefined();
+      expect(runCall![1].headers).toMatchObject({ "X-Tenant": "tenant-b" });
+    });
+
+    it("sends credentials changed after the delegate was created", async () => {
+      const agent = new ProxiedCopilotRuntimeAgent({
+        runtimeUrl: "http://localhost:4000/api/copilotkit",
+        agentId: "default",
+        runtimeMode: RUNTIME_MODE_INTELLIGENCE,
+        intelligence: { wsUrl: "ws://localhost:4401/client" },
+      });
+      agent.threadId = "thread-1";
+
+      await completeConnect(agent, "run-1", "event-1");
+      expect(mockFetch.mock.calls[0]![1].credentials).toBeUndefined();
+
+      agent.credentials = "include";
+
+      await completeConnect(agent, "run-2", "event-2");
+
+      expect(mockFetch.mock.calls[1]![1].credentials).toBe("include");
+    });
+
+    // `IntelligenceAgent.clone()` hands the copy the same config object, so the
+    // headers setter must replace that object rather than write through it.
+    // The join path alone would mask an in-place write (syncDelegate rewrites
+    // headers just before every join), but the credential re-acquisition inside
+    // a running pipeline does not re-sync — so a clone's tenant could ride out
+    // on the original's refresh. This pins the invariant directly.
+    it("does not let a clone's header update reach the original", () => {
+      const original = new IntelligenceAgent({
+        url: "ws://localhost:4401/client",
+        runtimeUrl: "http://localhost:4000",
+        agentId: "default",
+        headers: { "X-Tenant": "tenant-a" },
+      });
+
+      const copy = original.clone();
+      copy.headers = { "X-Tenant": "tenant-b" };
+
+      expect(copy.headers).toEqual({ "X-Tenant": "tenant-b" });
+      expect(original.headers).toEqual({ "X-Tenant": "tenant-a" });
+    });
+
+    it("keeps a per-thread clone's headers independent of the original", async () => {
+      const agent = new ProxiedCopilotRuntimeAgent({
+        runtimeUrl: "http://localhost:4000/api/copilotkit",
+        agentId: "default",
+        runtimeMode: RUNTIME_MODE_INTELLIGENCE,
+        intelligence: { wsUrl: "ws://localhost:4401/client" },
+        headers: { "X-Tenant": "tenant-a" },
+      });
+      agent.threadId = "thread-1";
+
+      await completeConnect(agent, "run-1", "event-1");
+
+      // End-to-end companion to the invariant test above: each proxy's joins
+      // carry its own tenant. This does NOT guard the copy-on-write setter —
+      // syncDelegate rewrites headers before every join, so it passes even with
+      // an in-place write. The test above is what pins that.
+      const clone = agent.clone();
+      clone.headers = { "X-Tenant": "tenant-b" };
+      await completeConnect(clone, "run-2", "event-2");
+
+      await completeConnect(agent, "run-3", "event-3");
+
+      expect(joinHeaders(1)).toMatchObject({ "X-Tenant": "tenant-b" });
+      expect(joinHeaders(2)).toMatchObject({ "X-Tenant": "tenant-a" });
+    });
   });
 });

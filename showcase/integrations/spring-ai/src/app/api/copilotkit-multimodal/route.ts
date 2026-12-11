@@ -3,18 +3,19 @@
 // Scoped to its own route mostly so the Playwright spec can assert against
 // exactly one URL. The runtime proxies to the same Spring-AI ChatClient
 // backend (the existing bean already uses a vision-capable OpenAI model
-// such as gpt-4.1). Whether the `ag-ui:spring-ai` adapter currently forwards
+// such as gpt-6-luna). Whether the `ag-ui:spring-ai` adapter currently forwards
 // multipart attachments from CopilotChat into Spring AI's
 // `UserMessage.media` list is integration-dependent — see PARITY_NOTES.md
 // for the current state.
 
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import {
   CopilotRuntime,
-  ExperimentalEmptyAdapter,
-  copilotRuntimeNextJSAppRouterEndpoint,
-} from "@copilotkit/runtime";
-import { AbstractAgent, HttpAgent } from "@ag-ui/client";
+  createCopilotRuntimeHandler,
+} from "@copilotkit/runtime/v2";
+import type { AbstractAgent } from "@ag-ui/client";
+import { HttpAgent } from "@ag-ui/client";
 
 const AGENT_URL = process.env.AGENT_URL || "http://localhost:8000";
 
@@ -35,12 +36,12 @@ const runtime = new CopilotRuntime({
 
 export const POST = async (req: NextRequest) => {
   try {
-    const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-      endpoint: "/api/copilotkit-multimodal",
-      serviceAdapter: new ExperimentalEmptyAdapter(),
+    const copilotHandler = createCopilotRuntimeHandler({
       runtime,
+      basePath: "/api/copilotkit-multimodal",
+      mode: "single-route",
     });
-    return await handleRequest(req);
+    return await copilotHandler(req);
   } catch (error: unknown) {
     const e = error as { message?: string; stack?: string };
     return NextResponse.json(

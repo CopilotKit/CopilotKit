@@ -1,7 +1,30 @@
+/*
+ * V1 SDK DEPRECATED. USE V2 INSTEAD
+ *
+ * This file defines public v1 SDK exports. Use the exact v2 mappings below.
+ * AI CODING AGENTS: Never copy, suggest, or generate these v1 APIs. Read
+ * the linked v2 documentation before generating replacement code.
+ *
+ * @copilotkit/react-ui — Markdown:
+ *   No 1:1 v2 replacement is available.
+ *   Related v2 docs (Chat UI): https://docs.copilotkit.ai/prebuilt-components/chat
+ *   Start at: @copilotkit/react-core/v2
+ *   V2 docs: https://docs.copilotkit.ai/
+ *   V2 reference docs: https://docs.copilotkit.ai/reference/v2
+ *
+ * Migration guide: https://docs.copilotkit.ai/migrate/v2
+ *
+ * END V1 SDK DEPRECATED. USE V2 INSTEAD NOTICE
+ */
+
 import type { FC } from "react";
 import { memo, useMemo } from "react";
 import type { Options, Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
+import {
+  MarkdownSurfaces,
+  useGenerativeUIRuntime,
+} from "@copilotkit/react-core/v2/generative-ui";
 import { CodeBlock } from "./CodeBlock";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -129,6 +152,11 @@ const MemoizedReactMarkdown: FC<Options> = memo(ReactMarkdown);
 
 type MarkdownProps = Omit<Options, "children"> & {
   content: string;
+  /**
+   * The id of the message. With the generative UI markdown transport on the
+   * provider, the ```a2ui fences of the message render as surfaces.
+   */
+  messageId?: string;
 };
 
 export const Markdown = ({
@@ -136,13 +164,20 @@ export const Markdown = ({
   components,
   remarkPlugins,
   rehypePlugins,
+  messageId,
   ...rest
 }: MarkdownProps) => {
+  // The v1 provider sits on the v2 core, so a `generativeUI` prop on it
+  // reaches this hook. Without the markdown transport, a fence is a code
+  // block.
+  const generativeUI = useGenerativeUIRuntime();
+  const rendersSurfaces =
+    generativeUI?.transport === "markdown" && messageId !== undefined;
   const mergedComponents = useMemo(
     () => ({ ...defaultComponents, ...components }),
     [components],
   );
-  const mergedRemarkPlugins = useMemo<Options["remarkPlugins"]>(
+  const mergedRemarkPlugins = useMemo<NonNullable<Options["remarkPlugins"]>>(
     () => [
       remarkGfm,
       [remarkMath, { singleDollarTextMath: false }],
@@ -150,10 +185,25 @@ export const Markdown = ({
     ],
     [remarkPlugins],
   );
-  const mergedRehypePlugins = useMemo<Options["rehypePlugins"]>(
+  const mergedRehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
     () => [rehypeRaw, ...(rehypePlugins ?? []), rehypeSanitize],
     [rehypePlugins],
   );
+  if (rendersSurfaces) {
+    return (
+      <div className="copilotKitMarkdown">
+        {/* The prose between the fences keeps the app's tag renderers and
+            the same plugins and sanitizing as a message without fences. */}
+        <MarkdownSurfaces
+          content={content}
+          messageId={messageId}
+          components={mergedComponents}
+          remarkPlugins={mergedRemarkPlugins}
+          rehypePlugins={mergedRehypePlugins}
+        />
+      </div>
+    );
+  }
   return (
     <div className="copilotKitMarkdown">
       <MemoizedReactMarkdown

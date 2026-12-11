@@ -14,7 +14,6 @@ import { IntelligenceAgent } from "@copilotkit/core";
 import CopilotChat from "../CopilotChat.vue";
 import CopilotKitProvider from "../../../providers/CopilotKitProvider.vue";
 import CopilotChatConfigurationProvider from "../../../providers/CopilotChatConfigurationProvider.vue";
-import { getThreadClone } from "../../../hooks/use-agent";
 import { useCopilotKit } from "../../../providers/useCopilotKit";
 import { createA2UIMessageRenderer } from "../../../components/A2UIMessageRenderer";
 import {
@@ -74,9 +73,14 @@ const {
     private joinPush = new MockPhoenixPush();
     private nextRef = 1;
 
-    constructor(topic: string, params: Record<string, unknown>) {
+    constructor(
+      topic: string,
+      params: Record<string, unknown> | (() => Record<string, unknown>),
+    ) {
       this.topic = topic;
-      this.params = params;
+      // phoenix.js accepts a params function and evaluates it per join; keep
+      // what the first join sends.
+      this.params = typeof params === "function" ? params() : params;
     }
 
     on(event: string, callback: (payload: unknown) => void): number {
@@ -141,7 +145,7 @@ const {
 
     channel(
       topic: string,
-      params: Record<string, unknown>,
+      params: Record<string, unknown> | (() => Record<string, unknown>),
     ): MockPhoenixChannel {
       const channel = new MockPhoenixChannel(topic, params);
       this.channels.push(channel);
@@ -315,7 +319,7 @@ describe("CopilotChat activity message rendering", () => {
     expect(screen.getByTestId("copilotkit-probe").textContent).toBe("true");
   });
 
-  it("passes the per-thread clone (not the registry agent) to activity message renderers", async () => {
+  it("passes the registry agent to activity message renderers", async () => {
     const agent = new MockStepwiseAgent();
     const agentId = "action-agent";
     agent.agentId = agentId;
@@ -367,10 +371,11 @@ describe("CopilotChat activity message rendering", () => {
       expect(screen.getByTestId("action-button")).toBeDefined();
     });
 
-    const clone = getThreadClone(agent, threadId);
-    expect(clone).toBeDefined();
-    expect(toRaw(capturedAgent.value!)).toBe(clone);
-    expect(toRaw(capturedAgent.value!)).not.toBe(agent);
+    // Thread cloning is gone: renderers get the registry agent, with the
+    // thread pinned onto it rather than split across per-thread copies.
+    expect(capturedAgent.value).toBeDefined();
+    expect(toRaw(capturedAgent.value!)).toBe(agent);
+    expect(toRaw(capturedAgent.value!).threadId).toBe(threadId);
   });
 
   it("restores a completed A2UI surface after reconnect from an event-native baseline", async () => {

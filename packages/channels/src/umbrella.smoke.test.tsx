@@ -1,12 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createChannel, Message, Button } from "@copilotkit/channels";
 import { runStateStoreConformance } from "@copilotkit/channels/testing";
 import { slack } from "@copilotkit/channels/slack";
 import { teams } from "@copilotkit/channels/teams";
-import { intelligenceAdapter } from "@copilotkit/channels/intelligence";
-import * as intelligence from "@copilotkit/channels/intelligence";
 import { discord } from "@copilotkit/channels/discord";
-import { telegram } from "@copilotkit/channels/telegram";
 import { whatsapp } from "@copilotkit/channels/whatsapp";
 import { slackCodec } from "@copilotkit/channels/slack/codec";
 import { renderSlackMessage } from "@copilotkit/channels/slack/render";
@@ -28,9 +27,7 @@ describe("@copilotkit/channels umbrella", () => {
     for (const value of [
       slack,
       teams,
-      intelligenceAdapter,
       discord,
-      telegram,
       whatsapp,
       renderSlackMessage,
       renderAdaptiveCard,
@@ -40,7 +37,20 @@ describe("@copilotkit/channels umbrella", () => {
     expect(typeof slackCodec).toBe("object");
   });
 
-  it("keeps Intelligence gateway and bootstrap internals private", () => {
-    expect(Object.keys(intelligence).sort()).toEqual(["intelligenceAdapter"]);
+  it("does not resolve the retired /telegram entry", () => {
+    const result = execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        "try { console.log(import.meta.resolve(process.argv[1])); } catch (error) { console.log(error.code); }",
+        "@copilotkit/channels/telegram",
+      ],
+      {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        encoding: "utf8",
+      },
+    );
+    expect(result.trim()).toBe("ERR_PACKAGE_PATH_NOT_EXPORTED");
   });
 });

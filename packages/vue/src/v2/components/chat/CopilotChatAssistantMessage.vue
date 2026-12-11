@@ -2,7 +2,6 @@
 import {
   computed,
   defineComponent,
-  getCurrentInstance,
   h,
   onBeforeUnmount,
   onMounted,
@@ -34,6 +33,8 @@ import type {
   CopilotChatAssistantMessageToolbarSlotProps,
 } from "./types";
 import { useKatexStyles } from "../../hooks/use-katex-styles";
+import MarkdownSurfaces from "../../generative-ui/markdown/MarkdownSurfaces.vue";
+import { useGenerativeUIRuntime } from "../../generative-ui/runtime-context";
 
 useKatexStyles();
 
@@ -43,6 +44,10 @@ const props = withDefaults(
     messages?: Message[];
     isRunning?: boolean;
     toolbarVisible?: boolean;
+    onThumbsUp?: (message: AssistantMessage) => void;
+    onThumbsDown?: (message: AssistantMessage) => void;
+    onReadAloud?: (message: AssistantMessage) => void;
+    onRegenerate?: (message: AssistantMessage) => void;
   }>(),
   {
     messages: () => [],
@@ -88,12 +93,8 @@ const emit = defineEmits<{
 
 const config = useCopilotChatConfiguration();
 const labels = computed(() => config.value?.labels ?? CopilotChatDefaultLabels);
-const instance = getCurrentInstance();
 const copied = ref(false);
 let copiedResetTimeout: ReturnType<typeof setTimeout> | null = null;
-const vnodeProps = computed(
-  () => (instance?.vnode.props ?? {}) as Record<string, unknown>,
-);
 
 const toolbarButtonClass = [
   "cpk:inline-flex cpk:h-8 cpk:w-8 cpk:items-center cpk:justify-center cpk:rounded-md cpk:p-0",
@@ -608,6 +609,25 @@ const markdownComponents = {
   table: MarkdownTable,
 };
 
+/** The props of each `StreamMarkdown` of the message, without the content. */
+const streamMarkdownProps = {
+  class: "copilot-chat-assistant-markdown",
+  components: markdownComponents,
+  codeBlockActions: [CodeBlockDownloadAction, CodeBlockCopyAction],
+  codeBlockShowLineNumbers: false,
+  codeBlockHideCopy: true,
+  codeBlockHideDownload: true,
+  allowedLinkPrefixes: ["https://", "http://", "#", "/", "./", "../"],
+  shikiTheme: { light: "github-light", dark: "github-dark" },
+};
+
+// With the markdown transport, ```a2ui fences render as surfaces. The fences
+// are found by the message id.
+const generativeUI = useGenerativeUIRuntime();
+const isMarkdownTransport = computed(
+  () => generativeUI.value?.transport === "markdown",
+);
+
 function normalizeContent(content: unknown): string {
   if (!content) {
     return "";
@@ -643,18 +663,10 @@ const normalizedContent = computed(() =>
   normalizeContent(props.message.content),
 );
 const hasContent = computed(() => normalizedContent.value.trim().length > 0);
-function hasListener(listenerName: string) {
-  const listener = vnodeProps.value[listenerName];
-  if (Array.isArray(listener)) {
-    return listener.length > 0;
-  }
-  return !!listener;
-}
-
-const hasThumbsUp = computed(() => hasListener("onThumbsUp"));
-const hasThumbsDown = computed(() => hasListener("onThumbsDown"));
-const hasReadAloud = computed(() => hasListener("onReadAloud"));
-const hasRegenerate = computed(() => hasListener("onRegenerate"));
+const hasThumbsUp = computed(() => typeof props.onThumbsUp === "function");
+const hasThumbsDown = computed(() => typeof props.onThumbsDown === "function");
+const hasReadAloud = computed(() => typeof props.onReadAloud === "function");
+const hasRegenerate = computed(() => typeof props.onRegenerate === "function");
 const isLatestAssistantMessage = computed(
   () => props.messages[props.messages.length - 1]?.id === props.message.id,
 );
@@ -752,25 +764,19 @@ onBeforeUnmount(() => {
         :message="message"
         :content="normalizedContent"
       >
-        <StreamMarkdown
-          v-if="hasContent"
-          class="copilot-chat-assistant-markdown"
-          :content="normalizedContent"
-          :components="markdownComponents"
-          :code-block-actions="[CodeBlockDownloadAction, CodeBlockCopyAction]"
-          :code-block-show-line-numbers="false"
-          :code-block-hide-copy="true"
-          :code-block-hide-download="true"
-          :allowed-link-prefixes="[
-            'https://',
-            'http://',
-            '#',
-            '/',
-            './',
-            '../',
-          ]"
-          :shiki-theme="{ light: 'github-light', dark: 'github-dark' }"
-        />
+        <template v-if="hasContent">
+          <MarkdownSurfaces
+            v-if="isMarkdownTransport"
+            v-bind="streamMarkdownProps"
+            :content="normalizedContent"
+            :message-id="message.id"
+          />
+          <StreamMarkdown
+            v-else
+            v-bind="streamMarkdownProps"
+            :content="normalizedContent"
+          />
+        </template>
       </slot>
 
       <slot name="tool-calls-view" :message="message" :messages="messages">
@@ -815,7 +821,7 @@ onBeforeUnmount(() => {
             </slot>
 
             <slot
-              v-if="hasThumbsUp"
+              v-if="hasThumbsUp || $slots['thumbs-up-button']"
               name="thumbs-up-button"
               :on-thumbs-up="handleThumbsUp"
               :label="labels.assistantMessageToolbarThumbsUpLabel"
@@ -832,7 +838,7 @@ onBeforeUnmount(() => {
             </slot>
 
             <slot
-              v-if="hasThumbsDown"
+              v-if="hasThumbsDown || $slots['thumbs-down-button']"
               name="thumbs-down-button"
               :on-thumbs-down="handleThumbsDown"
               :label="labels.assistantMessageToolbarThumbsDownLabel"
@@ -849,7 +855,7 @@ onBeforeUnmount(() => {
             </slot>
 
             <slot
-              v-if="hasReadAloud"
+              v-if="hasReadAloud || $slots['read-aloud-button']"
               name="read-aloud-button"
               :on-read-aloud="handleReadAloud"
               :label="labels.assistantMessageToolbarReadAloudLabel"
@@ -866,7 +872,7 @@ onBeforeUnmount(() => {
             </slot>
 
             <slot
-              v-if="hasRegenerate"
+              v-if="hasRegenerate || $slots['regenerate-button']"
               name="regenerate-button"
               :on-regenerate="handleRegenerate"
               :label="labels.assistantMessageToolbarRegenerateLabel"

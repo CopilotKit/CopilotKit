@@ -2,15 +2,15 @@
   "_meta": {
     "description": "D6 fixtures for langgraph-typescript / gen-ui-interrupt",
     "sourceFile": "harness/fixtures/d5/gen-ui-interrupt.json",
-    "created": "2026-05-21",
-    "copiedFrom": "langgraph-python"
+    "created": "2026-05-21"
   },
   "fixtures": [
     {
-      "_comment": "gen-ui-interrupt sales-call pill — first leg: schedule_meeting tool call triggers the agent's interrupt(...). The toolName gate ensures this matches only when schedule_meeting is in the tool list (the agent must declare it). Placed BEFORE the toolCallId resume-leg so the duplicate-userMessage dedup does not shadow the tool-emitting leg — mirrors the passing mastra/pydantic-ai ordering.",
+      "_comment": "gen-ui-interrupt sales-call pill — first leg: call schedule_meeting before the current turn has a tool result.",
       "match": {
         "userMessage": "intro call with the sales team",
         "toolName": "schedule_meeting",
+        "hasToolResult": false,
         "context": "langgraph-typescript"
       },
       "response": {
@@ -49,10 +49,11 @@
       }
     },
     {
-      "_comment": "gen-ui-interrupt alice-1on1 pill — first leg: schedule_meeting tool call. Placed BEFORE the toolCallId resume-leg so the tool-emitting leg is not shadowed.",
+      "_comment": "gen-ui-interrupt alice-1on1 pill — first leg: call schedule_meeting before the current turn has a tool result.",
       "match": {
         "userMessage": "1:1 with Alice",
         "toolName": "schedule_meeting",
+        "hasToolResult": false,
         "context": "langgraph-typescript"
       },
       "response": {
@@ -90,5 +91,8 @@
         "content": "Scheduled: 1:1 with Alice locked in for the slot you picked."
       }
     }
-  ]
+  ],
+  "meta": {
+    "copiedFrom": "langgraph-python"
+  }
 }

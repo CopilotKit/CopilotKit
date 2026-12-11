@@ -27,6 +27,9 @@ export const D5_REPRESENTATIVES: Readonly<
   "beautiful-chat-search-flights": "beautiful-chat.json",
   "beautiful-chat-toggle-theme": "beautiful-chat.json",
   "background-agents": "background-agents.json",
+  // Navigation-only probe: the sentinel file keeps D5 eligibility explicit;
+  // no fixture request is made because the script has no conversation turns.
+  "browser-use-smoke": "_from-feature-parity.json",
   byoc: "_from-feature-parity.json",
   "chat-css": "chat-css.json",
   "chat-slots": "chat-slots.json",
@@ -52,7 +55,8 @@ export const D5_REPRESENTATIVES: Readonly<
   "prebuilt-popup": "agentic-chat.json",
   "prebuilt-sidebar": "agentic-chat.json",
   "readonly-state-context": "readonly-state.json",
-  "reasoning-display": "reasoning-display.json",
+  "reasoning-custom": "reasoning-display.json",
+  "reasoning-default": "reasoning-display.json",
   "shared-state-read": "shared-state-read.json",
   "shared-state-streaming": "shared-state-streaming.json",
   "shared-state-write": "shared-state-write.json",

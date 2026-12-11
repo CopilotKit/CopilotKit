@@ -14,8 +14,10 @@ import type {
   ReplyTarget,
   ConversationStore,
   MessageRef,
-  PlatformUser,
+  ProviderActor,
+  EphemeralResult,
   UserQuery,
+  IngressIdentityContext,
 } from "@copilotkit/channels-core";
 import type {
   ChannelNode,
@@ -25,16 +27,26 @@ import type {
 import type { ConversationReference } from "@microsoft/agents-activity";
 import { TeamsConversationStore } from "./conversation-store.js";
 import { buildFileContentParts } from "./download-files.js";
+import {
+  DownloadBudget,
+  resolveDownloadLimits,
+} from "./attachment-download.js";
 import type { TeamsAttachmentRef } from "./download-files.js";
 import { buildChannelFileContentParts } from "./graph-files.js";
 import type { GraphCredentials, ChannelMessageRef } from "./graph-files.js";
 import { createTeamsServer } from "./listener.js";
+import { resolveTeamsAuth } from "./auth-config.js";
+import {
+  isAllowedServiceUrl,
+  resolveAllowedServiceUrls,
+} from "./service-url.js";
 import type { TeamsServer } from "./listener.js";
 import { conversationKeyOf, parseCardAction } from "./interaction.js";
 import { createRunRenderer } from "./event-renderer.js";
 import { renderTeamsMarkdown } from "./render/markdown.js";
 import { renderAdaptiveCard, isPlainText } from "./render/adaptive-card.js";
 import type { AdaptiveCard } from "./render/adaptive-card.js";
+import { containsTeamsNative, renderTeamsNativeCard } from "./native-codec.js";
 import { TeamsMessageStream } from "./message-stream.js";
 import type { TeamsAdapterOptions, TeamsReplyTarget } from "./types.js";
 
@@ -80,8 +92,16 @@ export class TeamsAdapter implements PlatformAdapter {
   private cloud: CloudAdapter | undefined;
   private server: TeamsServer | undefined;
   private sink: IngressSink | undefined;
+  /** Auth settings as the SDK resolved them at `start` (see `appId`). */
+  private resolvedAuth: AuthConfiguration | undefined;
+  private readonly allowedServiceUrls: readonly string[];
 
   constructor(private readonly opts: TeamsAdapterOptions = {}) {
+    // Fail on invalid limits before accepting turns; budgets remain per-message.
+    resolveDownloadLimits(opts.files);
+    this.allowedServiceUrls = resolveAllowedServiceUrls(
+      opts.allowedServiceUrls,
+    );
     this.capabilities = {
       supportsModals: false,
       supportsTyping: true,
@@ -89,17 +109,29 @@ export class TeamsAdapter implements PlatformAdapter {
       // Streamed by message edit (post-then-updateActivity), not native
       // token-by-token streaming, but the engine's streaming path is honored.
       supportsStreaming: true,
+      // In a personal chat only; see `postEphemeral`.
+      supportsEphemeral: true,
     };
   }
 
   async start(sink: IngressSink): Promise<void> {
     this.sink = sink;
 
-    const authConfig: AuthConfiguration = {
-      clientId: this.opts.clientId ?? process.env.clientId,
-      clientSecret: this.opts.clientSecret ?? process.env.clientSecret,
-      tenantId: this.opts.tenantId ?? process.env.tenantId,
-    };
+    const configured: AuthConfiguration = {};
+    const clientId = this.opts.clientId ?? process.env.clientId;
+    const clientSecret = this.opts.clientSecret ?? process.env.clientSecret;
+    const tenantId = this.opts.tenantId ?? process.env.tenantId;
+    if (clientId) configured.clientId = clientId;
+    if (clientSecret) configured.clientSecret = clientSecret;
+    if (tenantId) configured.tenantId = tenantId;
+    // Resolve the way `CloudAdapter` does, once, so the app id the bot sends
+    // as, the token audience it accepts, and whether the endpoint requires a
+    // token at all come from the same settings, including credentials that
+    // only arrive through the SDK's own env vars (`Connections__*`).
+    // Fails startup when env settings drop or change the configured app id,
+    // or when only legacy (MicrosoftApp*) credentials are set.
+    const authConfig = resolveTeamsAuth(configured);
+    this.resolvedAuth = authConfig;
     this.cloud = new CloudAdapter(authConfig);
     // Contain turn-handler failures at the SDK boundary. Without this the M365
     // adapter rethrows (e.g. a Bot Connector 401 surfaces as "Unknown error
@@ -112,6 +144,11 @@ export class TeamsAdapter implements PlatformAdapter {
     this.server = createTeamsServer({
       adapter: this.cloud,
       port: this.opts.port ?? 3978,
+      host: this.opts.host,
+      // With a clientId, inbound requests must carry a valid token for it and
+      // name an allowed `serviceUrl`; without one the endpoint is anonymous.
+      authConfig,
+      allowedServiceUrls: this.allowedServiceUrls,
       onTurnContext: (context) => this.handleActivity(context, sink),
     });
     await this.server.start();
@@ -135,10 +172,13 @@ export class TeamsAdapter implements PlatformAdapter {
 
     const conversationKey = conversationKeyOf(activity);
     const reference = activity.getConversationReference();
-    const from = activity.from;
-    const user: PlatformUser | undefined = from?.id
-      ? { id: from.id, name: from.name }
-      : undefined;
+    const actor = this.actorFrom(activity);
+    const identityContext = this.identityContext(
+      activity,
+      conversationKey,
+      actor,
+      "message",
+    );
 
     // An Adaptive Card `Action.Submit` arrives as a Message activity carrying
     // our action `data` in `value` (and no user text). Route it as an
@@ -152,7 +192,12 @@ export class TeamsAdapter implements PlatformAdapter {
             id: action.id,
             conversationKey,
             value: action.value,
-            user,
+            values: action.values,
+            actor,
+            identityContext: {
+              ...identityContext,
+              trigger: "interaction",
+            },
             replyTarget: {
               conversationKey,
               reference,
@@ -236,7 +281,14 @@ export class TeamsAdapter implements PlatformAdapter {
           conversationKey,
           replyTarget: target,
           userText: text,
-          user,
+          operation: {
+            kind: "created",
+            logicalMessageId: activity.id ?? conversationKey,
+            revisionId: activity.id ?? conversationKey,
+            mentioned: false,
+          },
+          actor,
+          identityContext,
           platform: this.platform,
           contentParts,
         });
@@ -279,9 +331,16 @@ export class TeamsAdapter implements PlatformAdapter {
       activity.conversation as { conversationType?: string } | undefined
     )?.conversationType;
 
+    const budget = new DownloadBudget(this.opts.files);
+    const notes: string[] = [];
     // Inline path (personal chat, or any direct file/media attachment).
     if (attachments.length > 0) {
-      const result = await buildFileContentParts(attachments, this.opts.files);
+      const result = await buildFileContentParts(
+        attachments,
+        this.opts.files,
+        budget,
+      );
+      notes.push(...result.notes);
       this.logFileParts("attachment", result);
       if (result.parts.length > 0) return result;
     }
@@ -295,12 +354,13 @@ export class TeamsAdapter implements PlatformAdapter {
           ref,
           creds,
           this.opts.files,
+          budget,
         );
         this.logFileParts("graph", result);
-        return result;
+        return { parts: result.parts, notes: [...notes, ...result.notes] };
       }
     }
-    return { parts: [], notes: [] };
+    return { parts: [], notes };
   }
 
   /** App-only Graph credentials, when all three are configured. */
@@ -347,9 +407,18 @@ export class TeamsAdapter implements PlatformAdapter {
     );
   }
 
+  /**
+   * The Microsoft app id the bot acts as: the SDK-resolved one once started,
+   * else the configured option / env var.
+   */
+  private appId(): string | undefined {
+    if (this.resolvedAuth) return this.resolvedAuth.clientId || undefined;
+    return this.opts.clientId ?? process.env.clientId;
+  }
+
   /** Whether we can send proactively (out-of-turn). Requires a Microsoft app id. */
   private canGoProactive(): boolean {
-    return Boolean(this.opts.clientId ?? process.env.clientId);
+    return Boolean(this.appId());
   }
 
   /**
@@ -373,8 +442,32 @@ export class TeamsAdapter implements PlatformAdapter {
     fn: (context: TurnContext) => Promise<void>,
   ): Promise<void> {
     if (!this.cloud) return;
-    const appId = this.opts.clientId ?? process.env.clientId ?? "";
-    await this.cloud.continueConversation(
+    await this.continueConversation(this.cloud, reference, fn);
+  }
+
+  /**
+   * `CloudAdapter.continueConversation`, but only toward an allowed connector.
+   * The SDK sends the bot's app token to `reference.serviceUrl` without
+   * checking it, and a reference can come from an inbound activity, so with
+   * credentials configured an unknown host is refused before any token is
+   * requested or sent. (Anonymous mode has no app token, and the SDK refuses
+   * `continueConversation` without an app id anyway.)
+   */
+  private async continueConversation(
+    cloud: CloudAdapter,
+    reference: Partial<ConversationReference>,
+    fn: (context: TurnContext) => Promise<void>,
+  ): Promise<void> {
+    const appId = this.appId() ?? "";
+    if (
+      appId &&
+      !isAllowedServiceUrl(reference.serviceUrl, this.allowedServiceUrls)
+    ) {
+      throw new Error(
+        "[bot-teams] refusing to send to a serviceUrl that is not an allowed connector host",
+      );
+    }
+    await cloud.continueConversation(
       appId,
       reference as Parameters<CloudAdapter["continueConversation"]>[1],
       (context) => fn(context),
@@ -387,6 +480,9 @@ export class TeamsAdapter implements PlatformAdapter {
    * or interactive UI becomes a card.)
    */
   render(ir: ChannelNode[]): TeamsActivityPayload {
+    if (containsTeamsNative(ir)) {
+      return { card: renderTeamsNativeCard(ir) };
+    }
     return isPlainText(ir)
       ? { text: renderTeamsMarkdown(ir) }
       : { card: renderAdaptiveCard(ir) };
@@ -400,6 +496,25 @@ export class TeamsAdapter implements PlatformAdapter {
         ? await this.sendText(t, payload.text)
         : await this.sendCard(t, payload.card);
     return { id, conversationKey: t.conversationKey, context: t.context };
+  }
+
+  /**
+   * A personal chat has one person in it, so an ordinary reply is private.
+   * `Action.Submit` clicks arrive as Message activities with no invoke to
+   * answer, so a group chat or channel has no reply limited to the clicker,
+   * and a personal chat reaches only its own participant.
+   */
+  async postEphemeral(
+    target: ReplyTarget,
+    user: ProviderActor | string,
+    ir: ChannelNode[],
+  ): Promise<EphemeralResult | null> {
+    const t = target as TeamsReplyTarget;
+    if (t.reference.conversation?.conversationType !== "personal") return null;
+    const userId = typeof user === "string" ? user : user.id;
+    const participantId = t.reference.user?.id;
+    if (!userId || (participantId && participantId !== userId)) return null;
+    return { ok: true, usedFallback: false, ref: await this.post(t, ir) };
   }
 
   async update(ref: MessageRef, ir: ChannelNode[]): Promise<void> {
@@ -492,10 +607,9 @@ export class TeamsAdapter implements PlatformAdapter {
       }
       if (this.cloud && t.reference) {
         let fileId: string | undefined;
-        const appId = this.opts.clientId ?? process.env.clientId ?? "";
-        await this.cloud.continueConversation(
-          appId,
-          t.reference as Parameters<CloudAdapter["continueConversation"]>[1],
+        await this.continueConversation(
+          this.cloud,
+          t.reference,
           async (context) => {
             const res = await context.sendActivity(activity);
             fileId = res?.id;
@@ -527,12 +641,18 @@ export class TeamsAdapter implements PlatformAdapter {
     if (!action) return undefined;
     const conversationKey = conversationKeyOf(activity);
     const reference = activity.getConversationReference?.();
-    const from = activity.from;
+    const actor = this.actorFrom(activity);
     return {
       id: action.id,
       conversationKey,
       value: action.value,
-      user: from?.id ? { id: from.id, name: from.name } : undefined,
+      actor,
+      identityContext: this.identityContext(
+        activity,
+        conversationKey,
+        actor,
+        "interaction",
+      ),
       replyTarget: { conversationKey, reference } satisfies TeamsReplyTarget,
       messageRef: {
         id: activity.replyToId ?? "",
@@ -542,9 +662,74 @@ export class TeamsAdapter implements PlatformAdapter {
     };
   }
 
-  async lookupUser(_q: UserQuery): Promise<PlatformUser | undefined> {
+  async lookupUser(_q: UserQuery): Promise<ProviderActor | undefined> {
     // Directory lookups require Microsoft Graph; not wired in milestone-1.
     return undefined;
+  }
+
+  /** Classify the provider principal from the role Microsoft supplies. */
+  private actorFrom(activity: Activity): ProviderActor {
+    const from = activity.from as
+      | { id?: string; name?: string; role?: string }
+      | undefined;
+    const kind: ProviderActor["kind"] =
+      from?.role === "user"
+        ? "human"
+        : from?.role === "bot"
+          ? "bot"
+          : from?.role === "application"
+            ? "app"
+            : from?.role === "system"
+              ? "system"
+              : "unknown";
+    return {
+      id: from?.id ?? "",
+      kind,
+      ...(from?.name ? { name: from.name } : {}),
+    };
+  }
+
+  /** Build bounded identity facts from one Teams activity. */
+  private identityContext(
+    activity: Activity,
+    conversationKey: string,
+    _actor: ProviderActor,
+    trigger: string,
+  ): IngressIdentityContext {
+    const value = activity as Activity & {
+      id?: string;
+      timestamp?: Date | string;
+      conversation?: { id?: string; tenantId?: string };
+      channelData?: { tenant?: { id?: string }; channel?: { id?: string } };
+    };
+    const occurredAt = value.timestamp
+      ? new Date(value.timestamp).toISOString()
+      : undefined;
+    return {
+      tenant: {
+        id:
+          value.conversation?.tenantId ??
+          value.channelData?.tenant?.id ??
+          this.opts.tenantId ??
+          "unknown",
+      },
+      installation: {
+        id: this.appId() ?? "anonymous",
+      },
+      conversation: {
+        id: value.conversation?.id ?? conversationKey,
+        kind: "conversation",
+      },
+      trigger,
+      event: {
+        ...(value.id ? { id: value.id } : {}),
+        ...(occurredAt ? { occurredAt } : {}),
+      },
+      raw: {
+        type: value.type,
+        channelId: value.channelData?.channel?.id,
+      },
+    };
   }
 
   get conversationStore(): ConversationStore {
@@ -568,10 +753,9 @@ export class TeamsAdapter implements PlatformAdapter {
     // Out-of-turn (proactive) send: re-enter the conversation by reference.
     if (this.cloud && t.reference) {
       let id = "";
-      const appId = this.opts.clientId ?? process.env.clientId ?? "";
-      await this.cloud.continueConversation(
-        appId,
-        t.reference as Parameters<CloudAdapter["continueConversation"]>[1],
+      await this.continueConversation(
+        this.cloud,
+        t.reference,
         async (context) => {
           const res = await context.sendActivity(trimmed);
           id = res?.id ?? "";
@@ -594,10 +778,9 @@ export class TeamsAdapter implements PlatformAdapter {
     }
     if (this.cloud && t.reference) {
       let id = "";
-      const appId = this.opts.clientId ?? process.env.clientId ?? "";
-      await this.cloud.continueConversation(
-        appId,
-        t.reference as Parameters<CloudAdapter["continueConversation"]>[1],
+      await this.continueConversation(
+        this.cloud,
+        t.reference,
         async (context) => {
           const res = await context.sendActivity(activity);
           id = res?.id ?? "";

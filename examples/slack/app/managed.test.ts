@@ -4,10 +4,12 @@ const fakes = vi.hoisted(() => {
   const stop = vi.fn(async () => {
     throw new Error("stop failed");
   });
-  // The Node listener is a callable object carrying `.channels` (the shutdown
-  // surface), mirroring the real `createCopilotNodeListener` return.
-  const listener = Object.assign(vi.fn(), { channels: { stop } });
+  const ready = vi.fn(async () => {});
+  // The Node listener is a callable object carrying `.channels` (the activation
+  // + shutdown surface), mirroring the real `createCopilotNodeListener` return.
+  const listener = Object.assign(vi.fn(), { channels: { ready, stop } });
   return {
+    ready,
     stop,
     listener,
     closeBrowser: vi.fn(async () => {}),
@@ -36,11 +38,11 @@ const fakes = vi.hoisted(() => {
 vi.mock("node:http", () => ({ createServer: fakes.createServer }));
 vi.mock("@copilotkit/channels", () => ({
   createChannel: vi.fn(() => fakes.bot),
+  HttpAgent: function HttpAgent() {},
 }));
 vi.mock("@copilotkit/channels/slack", () => ({
   defaultSlackTools: [],
   defaultSlackContext: [],
-  SanitizingHttpAgent: function SanitizingHttpAgent() {},
 }));
 vi.mock("@copilotkit/runtime/v2", () => ({
   CopilotRuntime: fakes.CopilotRuntime,
@@ -50,6 +52,20 @@ vi.mock("@copilotkit/runtime/v2/node", () => ({
   createCopilotNodeListener: fakes.createCopilotNodeListener,
 }));
 vi.mock("./tools/index.js", () => ({ appTools: [] }));
+vi.mock("./tools/render-mrr.js", () => ({
+  renderMrrTool: { name: "render_mrr" },
+}));
+vi.mock("./tools/render-carousel.js", () => ({
+  renderCarouselTool: { name: "render_carousel" },
+  carouselCommand: { name: "carousel" },
+}));
+vi.mock("./showcase/index.js", () => ({
+  showcaseTools: [],
+  showcaseCommands: [],
+}));
+vi.mock("./render/brand.js", () => ({
+  loadBrandRender: async () => ({ fonts: [], stylesheets: [] }),
+}));
 vi.mock("./context/app-context.js", () => ({ appContext: [] }));
 vi.mock("./commands/index.js", () => ({ appCommands: [] }));
 vi.mock("./sender-context.js", () => ({ senderContext: vi.fn() }));
@@ -60,10 +76,12 @@ vi.mock("./modals/file-issue.js", () => ({
 vi.mock("./render/browser.js", () => ({ closeBrowser: fakes.closeBrowser }));
 
 const envKeys = [
+  "PORT",
   "AGENT_URL",
   "COPILOTKIT_INTELLIGENCE_URL",
   "COPILOTKIT_INTELLIGENCE_WS_URL",
   "COPILOTKIT_API_KEY",
+  "CPK_INTELLIGENCE_API_KEY",
 ] as const;
 
 describe("managed channel entrypoint", () => {
@@ -82,9 +100,12 @@ describe("managed channel entrypoint", () => {
   it("mounts the normal handler over a channels-carrying runtime and stops channels on shutdown", async () => {
     for (const key of envKeys) previousEnv.set(key, process.env[key]);
     process.env.AGENT_URL = "http://agent.test/run";
+    // Overrides the managed-platform defaults to point at a local stack. Both
+    // are set together, and deliberately at a different host+port: the realtime
+    // plane is deployed separately, so there is no derive from apiUrl.
     process.env.COPILOTKIT_INTELLIGENCE_URL = "http://localhost:4201";
-    delete process.env.COPILOTKIT_INTELLIGENCE_WS_URL;
-    process.env.COPILOTKIT_API_KEY = "cpk-test";
+    process.env.COPILOTKIT_INTELLIGENCE_WS_URL = "ws://localhost:4401";
+    process.env.CPK_INTELLIGENCE_API_KEY = "cpk-test";
 
     let sigterm: (() => void) | undefined;
     vi.spyOn(process, "on").mockImplementation(((event, listener) => {
@@ -100,6 +121,12 @@ describe("managed channel entrypoint", () => {
     await import("./managed.js");
     await vi.waitFor(() => expect(sigterm).toBeTypeOf("function"));
 
+    // The canonical name reaches the client. A key that is merely present in
+    // the environment proves nothing; this proves it was consumed.
+    expect(fakes.CopilotKitIntelligence).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKey: "cpk-test" }),
+    );
+
     // The listener is created from the NORMAL runtime handler — no realtime
     // gateway launcher is involved.
     expect(fakes.createCopilotNodeListener).toHaveBeenCalledWith(
@@ -111,6 +138,12 @@ describe("managed channel entrypoint", () => {
       expect.objectContaining({ channels: [fakes.bot] }),
     );
 
+    // Activation is what connects the Channel to the Realtime Gateway, and
+    // mounting the listener does not do it. Regression guard: this example
+    // shipped without the call and so connected nothing (OSS-646).
+    expect(fakes.ready).toHaveBeenCalledOnce();
+    expect(fakes.ready).toHaveBeenCalledWith({ timeoutMs: 30_000 });
+
     // Shutdown stops the managed Channel via listener.channels.stop().
     sigterm!();
     await vi.waitFor(() => expect(exit).toHaveBeenCalled());
@@ -119,4 +152,62 @@ describe("managed channel entrypoint", () => {
     // stop() threw, so shutdown exits nonzero.
     expect(exit).toHaveBeenCalledWith(1);
   });
+
+  it("still reads the deprecated COPILOTKIT_API_KEY alias", async () => {
+    for (const key of envKeys) previousEnv.set(key, process.env[key]);
+    vi.resetModules();
+    fakes.CopilotKitIntelligence.mockClear();
+    process.env.AGENT_URL = "http://agent.test/run";
+    delete process.env.CPK_INTELLIGENCE_API_KEY;
+    process.env.COPILOTKIT_API_KEY = "cpk-legacy";
+
+    vi.spyOn(process, "on").mockImplementation(
+      (() => process) as typeof process.on,
+    );
+    vi.spyOn(process, "exit").mockImplementation(
+      (() => undefined as never) as typeof process.exit,
+    );
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await import("./managed.js");
+
+    await vi.waitFor(() =>
+      expect(fakes.CopilotKitIntelligence).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKey: "cpk-legacy" }),
+      ),
+    );
+  });
+
+  it.each(["not-a-port", "-1", "65536", "8300.5"])(
+    "rejects PORT=%s before activating a channel",
+    async (port) => {
+      for (const key of envKeys) previousEnv.set(key, process.env[key]);
+      vi.resetModules();
+      fakes.createCopilotNodeListener.mockClear();
+      fakes.CopilotRuntime.mockClear();
+      fakes.createServer.mockClear();
+      process.env.PORT = port;
+      vi.spyOn(process, "on").mockImplementation(
+        (() => process) as typeof process.on,
+      );
+      const exit = vi
+        .spyOn(process, "exit")
+        .mockImplementation((() => undefined as never) as typeof process.exit);
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await import("./managed.js");
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+      expect(error).toHaveBeenCalledWith(
+        "[channel] fatal: failed to start managed Channel",
+        expect.objectContaining({
+          message: "PORT must be an integer between 0 and 65535.",
+        }),
+      );
+      expect(fakes.CopilotRuntime).not.toHaveBeenCalled();
+      expect(fakes.createCopilotNodeListener).not.toHaveBeenCalled();
+      expect(fakes.createServer).not.toHaveBeenCalled();
+    },
+  );
 });

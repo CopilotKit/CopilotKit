@@ -8,6 +8,7 @@ import {
   AssistantErroredError,
   waitForTurnComplete,
   TurnNotCompleteError,
+  surfaceMountEntries,
 } from "./conversation-runner.js";
 import type {
   ConversationTurn,
@@ -1114,6 +1115,7 @@ describe("runConversation", () => {
     // on a fresh sustained banner, then `page.reload()` flips the page into a
     // clean state where the assistant responds and the turn SETTLES.
     let reloaded = false;
+    const preparation: string[] = [];
     const recorded = { fills: [] as string[], presses: [] as string[] };
     let userCalls = 0;
     let bannerReadsBeforeReload = 0;
@@ -1122,12 +1124,14 @@ describe("runConversation", () => {
       async waitForSelector() {},
       async fill(_selector, value) {
         recorded.fills.push(value);
+        preparation.push("send");
       },
       async press(_selector, key) {
         recorded.presses.push(key);
       },
       async reload() {
         reloaded = true;
+        preparation.push("reload");
         // Reset send-verification baseline so the re-send's fillAndVerifySend
         // observes fresh user-message growth.
         userCalls = 0;
@@ -1170,12 +1174,21 @@ describe("runConversation", () => {
 
     const result = await runConversation(
       page,
-      [{ input: "hello cold start", responseTimeoutMs: 5000 }],
+      [
+        {
+          input: "hello cold start",
+          responseTimeoutMs: 5000,
+          afterReload: async () => {
+            preparation.push("prepare");
+          },
+        },
+      ],
       { assistantSettleMs: 50 },
     );
 
     // The retry recovered the flap: the turn SUCCEEDED.
     expect(reloaded).toBe(true);
+    expect(preparation).toEqual(["send", "reload", "prepare", "send"]);
     expect(result.turns_completed).toBe(1);
     expect(result.total_turns).toBe(1);
     expect(result.failure_turn).toBeUndefined();
@@ -1184,6 +1197,118 @@ describe("runConversation", () => {
     expect(recorded.fills).toEqual(["hello cold start", "hello cold start"]);
     // Real multi-poll settle loop; explicit timeout for CI headroom.
   }, 20_000);
+
+  describe("pre-send error-banner baseline", () => {
+    function immediatePage(
+      options: { stale?: boolean; fails?: boolean; retryFails?: boolean } = {},
+    ) {
+      let sends = 0;
+      let reloads = 0;
+      let userMessages = 0;
+      const failing = () =>
+        userMessages > 0 &&
+        options.fails &&
+        (reloads === 0 || options.retryFails);
+      const page: Page = {
+        async waitForSelector() {},
+        async fill() {},
+        async press() {
+          sends++;
+          userMessages++;
+        },
+        async reload() {
+          reloads++;
+          userMessages = 0;
+        },
+        async evaluate<R>(fn: () => R, arg?: unknown): Promise<R> {
+          const body = fn.toString();
+          if (body.includes("copilot-error-banner")) {
+            const text = failing()
+              ? "fresh immediate failure"
+              : options.stale
+                ? "persisted prior error"
+                : null;
+            return { visible: text !== null, text: text ?? "" } as R;
+          }
+          if (body.includes("copilot-user-message")) return userMessages as R;
+          if (body.includes("__hk_copilotRunning"))
+            return {
+              attrPresent: false,
+              runningNow: null,
+              sawRunningTrue: false,
+              runStartCount: 0,
+              lastStoppedAtMs: 0,
+            } as R;
+          const count = userMessages > 0 && !failing() ? 1 : 0;
+          if (isReadCascadeStateBody(body))
+            return cascadeStateOf(count, (arg as number) ?? 0) as R;
+          return count as R;
+        },
+      };
+      return { page, sends: () => sends, reloads: () => reloads };
+    }
+
+    it("retries an error that appears immediately when Enter is pressed", async () => {
+      const fixture = immediatePage({ fails: true });
+      const result = await runConversation(
+        fixture.page,
+        [{ input: "controlled request", responseTimeoutMs: 1000 }],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.turns_completed).toBe(1);
+      expect(fixture.sends()).toBe(2);
+      expect(fixture.reloads()).toBe(1);
+    });
+
+    it("reports an immediate retry failure instead of timing out or retrying again", async () => {
+      const fixture = immediatePage({ fails: true, retryFails: true });
+      const result = await runConversation(
+        fixture.page,
+        [{ input: "controlled request", responseTimeoutMs: 1000 }],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.error).toBe(
+        new AssistantErroredError("fresh immediate failure").message,
+      );
+      expect(fixture.sends()).toBe(2);
+      expect(fixture.reloads()).toBe(1);
+    });
+
+    it("does not treat an unchanged pre-existing banner as a new error", async () => {
+      const fixture = immediatePage({ stale: true });
+      const result = await runConversation(
+        fixture.page,
+        [{ input: "controlled request", responseTimeoutMs: 1000 }],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.turns_completed).toBe(1);
+      expect(fixture.sends()).toBe(1);
+      expect(fixture.reloads()).toBe(0);
+    });
+
+    it("captures the baseline before preFill when preFill submits the turn", async () => {
+      const fixture = immediatePage({ fails: true });
+      const result = await runConversation(
+        fixture.page,
+        [
+          {
+            input: "controlled request",
+            responseTimeoutMs: 1000,
+            skipSend: true,
+            preFill: async (page) => {
+              await page.press("input", "Enter");
+            },
+          },
+        ],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.error).toBe(
+        new AssistantErroredError("fresh immediate failure").message,
+      );
+      expect(fixture.sends()).toBe(1);
+      expect(fixture.reloads()).toBe(0);
+    });
+  });
 
   it("cold-start retry does NOT mask a real failure: a banner that SURVIVES the reload still fast-fails", async () => {
     // The bound that keeps #5142 intact: the cold-start retry fires AT MOST
@@ -2322,14 +2447,18 @@ describe("runConversation surface-mount completion (completeOnMount)", () => {
    * `makePage`'s dispatch but with two key differences:
    *   - the cascade-state read always returns non-empty `count` with
    *     `text: ""` (empty → text-stability impossible), and
-   *   - the `readTestIdCounts` closure (body has `data-testid` + builds an
-   *     `out` map, no `{ count`) returns the scripted per-testid counts.
+   *   - the `readSurfaceCounts` closure (body builds an `out[key]` map)
+   *     returns the scripted per-surface-entry counts.
    */
   function makeSurfacePage(opts: {
-    /** Per-testid count returned AFTER the surface "mounts". */
+    /**
+     * Per-surface-entry count returned AFTER the surface "mounts", keyed the
+     * way the runner keys its counts: a bare testid for a `testIds` entry, the
+     * selector string itself for a `selectors` entry.
+     */
     mounted: Record<string, number>;
     /**
-     * Polls before the surface mounts — until then `readTestIdCounts`
+     * Polls before the surface mounts — until then `readSurfaceCounts`
      * returns all-zero. Default 1 (mounts almost immediately). Set high
      * (or never-mounting via `neverMount`) to model a broken render.
      */
@@ -2392,10 +2521,11 @@ describe("runConversation surface-mount completion (completeOnMount)", () => {
         if (body.includes("copilot-assistant-message")) {
           return (sent ? 1 : 0) as never;
         }
-        // readTestIdCounts: references data-testid + querySelectorAll, builds
-        // an `out` map, no `{ count`, no `copilot-assistant-message`. This is
-        // the surface-mount poll.
-        if (body.includes("data-testid") && body.includes("querySelectorAll")) {
+        // readSurfaceCounts: the ONLY closure that builds an `out[key]` map
+        // over `pairs`. Routed on that shape rather than on `data-testid` so a
+        // spec using raw `selectors` (no testid in the source) still lands
+        // here. This is the surface-mount poll.
+        if (body.includes("out[key]") && body.includes("querySelectorAll")) {
           surfacePolls += 1;
           const ready = !opts.neverMount && surfacePolls >= mountAfter;
           return (ready ? opts.mounted : {}) as never;
@@ -2521,6 +2651,92 @@ describe("runConversation surface-mount completion (completeOnMount)", () => {
     expect(result.failure_turn).toBe(1);
     expect(result.error).toContain("surface-missing");
   }, 20_000);
+
+  // CF-1 (mcp-apps false-red): a surface whose contract is "any conforming
+  // form" is declared as ONE comma-separated `selectors` entry. Gating on a
+  // single testid instead red-lined D5/D6 `mcp-apps` on every non-Angular
+  // integration for a day while the demos rendered fine.
+  it("GREEN: completes on a raw `selectors` cascade entry (no testIds in the spec)", async () => {
+    const cascade = '[data-testid="mcp-app-iframe"], iframe[sandbox]';
+    const page = makeSurfacePage({
+      mounted: { [cascade]: 1 },
+      mountAfterPolls: 2,
+    });
+    let assertionRan = false;
+    const result = await runConversation(
+      page,
+      [
+        {
+          input:
+            "Open Excalidraw and sketch a system diagram with a client, server, and database.",
+          completeOnMount: { selectors: [cascade] },
+          assertions: async () => {
+            assertionRan = true;
+          },
+        },
+      ],
+      { assistantSettleMs: 50 },
+    );
+    expect(result.failure_turn).toBeUndefined();
+    expect(result.turns_completed).toBe(1);
+    expect(assertionRan).toBe(true);
+  }, 20_000);
+
+  it("INTEGRITY (red): a `selectors` cascade that never mounts still fails surface-missing", async () => {
+    const cascade = '[data-testid="mcp-app-iframe"], iframe[sandbox]';
+    const page = makeSurfacePage({ mounted: {}, neverMount: true });
+    const result = await runConversation(
+      page,
+      [
+        {
+          input: "Open Excalidraw and sketch a system diagram.",
+          responseTimeoutMs: 1_200,
+          completeOnMount: { selectors: [cascade] },
+        },
+      ],
+      { assistantSettleMs: 50 },
+    );
+    expect(result.failure_turn).toBe(1);
+    expect(result.error).toContain("surface-missing");
+  }, 20_000);
+
+  it("FAILS LOUD: a completeOnMount spec naming no surface errors instead of hanging", async () => {
+    const page = makeSurfacePage({ mounted: {}, neverMount: true });
+    const result = await runConversation(
+      page,
+      [
+        {
+          input: "Show me my sales dashboard for this quarter.",
+          responseTimeoutMs: 1_200,
+          completeOnMount: {},
+        },
+      ],
+      { assistantSettleMs: 50 },
+    );
+    expect(result.failure_turn).toBe(1);
+    expect(result.error).toContain("names no surface");
+  }, 20_000);
+});
+
+describe("surfaceMountEntries", () => {
+  it("renders testIds as data-testid selectors and keeps raw selectors verbatim", () => {
+    expect(
+      surfaceMountEntries({
+        testIds: ["declarative-metric"],
+        selectors: ["iframe[sandbox]"],
+      }),
+    ).toEqual([
+      {
+        key: "declarative-metric",
+        selector: '[data-testid="declarative-metric"]',
+      },
+      { key: "iframe[sandbox]", selector: "iframe[sandbox]" },
+    ]);
+  });
+
+  it("returns an empty list when neither axis is set", () => {
+    expect(surfaceMountEntries({})).toEqual([]);
+  });
 });
 
 describe("fillAndVerifySend", () => {
@@ -3145,6 +3361,40 @@ describe("waitForTurnComplete — data-copilot-running done-signal", () => {
       baselineRunStartCount: 0,
     });
     expect(result.text).toBe("fast reply");
+  });
+
+  it("supports an explicit SSE completion signal for suspend/resume turns whose DOM run counter does not advance", async () => {
+    const staleDomStop: CopilotRunningState = {
+      attrPresent: true,
+      runningNow: false,
+      sawRunningTrue: true,
+      runStartCount: 2,
+      lastStoppedAtMs: 1,
+    };
+    const page = makeRunSignalPage({
+      sse: [3],
+      running: [staleDomStop],
+      cascade: [
+        { count: 3, text: "Choose a time" },
+        { count: 3, text: "Choose a time" },
+        { count: 3, text: "Choose a time" },
+      ],
+    });
+
+    const result = await waitForTurnComplete({
+      page,
+      turnIndex: 2,
+      settleMs: 20,
+      timeoutMs: 1_000,
+      maxTurnDurationMs: 500,
+      baselineCount: 2,
+      baselineRunStartCount: 2,
+      baselineRunsFinished: 2,
+      completionSignal: "sse",
+      pollIntervalMs: 5,
+    });
+
+    expect(result.text).toBe("Choose a time");
   });
 
   it("(2) REAL BREAK STILL RED: silent multi-step hang (bubble painted + text settled, running STUCK TRUE, SSE never catches up) → done-signal-missing at the HARD timeout", async () => {

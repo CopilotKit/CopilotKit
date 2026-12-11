@@ -7,8 +7,26 @@ type Expiring<V> = { value: V; expiresAt?: number };
 const live = <V>(e: Expiring<V> | undefined): e is Expiring<V> =>
   !!e && (e.expiresAt === undefined || Date.now() <= e.expiresAt);
 
+/** Writes between sweeps of expired entries out of the in-memory maps. */
+const SWEEP_EVERY_WRITES = 256;
+
+/** Drop every expired entry from `map` (entries without a TTL are kept). */
+function sweepExpired<V>(map: Map<string, Expiring<V>>): void {
+  for (const [key, entry] of map) {
+    if (!live(entry)) map.delete(key);
+  }
+}
+
+/**
+ * In-process {@link StateStore}. Entries written with a TTL expire: they are
+ * dropped when read after their expiry, and every
+ * {@link SWEEP_EVERY_WRITES} writes a sweep drops the expired ones nobody read,
+ * so short-lived keys do not accumulate. Entries without a TTL are kept.
+ */
 export class MemoryStore implements StateStore {
   private kvMap = new Map<string, Expiring<unknown>>();
+  private dedupMap = new Map<string, Expiring<number>>();
+  private writesSinceSweep = 0;
   private lists = new Map<string, Expiring<unknown[]>>();
   private locks = new Map<string, { token: string; expiresAt?: number }>();
   private queues = new Map<string, unknown[]>();
@@ -23,6 +41,11 @@ export class MemoryStore implements StateStore {
       return e.value as T;
     },
     set: async <T>(key: string, value: T, ttlMs?: number): Promise<void> => {
+      if (++this.writesSinceSweep >= SWEEP_EVERY_WRITES) {
+        this.writesSinceSweep = 0;
+        sweepExpired(this.kvMap);
+        sweepExpired(this.dedupMap);
+      }
       this.kvMap.set(key, {
         value,
         expiresAt: ttlMs ? Date.now() + ttlMs : undefined,
@@ -30,6 +53,15 @@ export class MemoryStore implements StateStore {
     },
     delete: async (key: string): Promise<void> => {
       this.kvMap.delete(key);
+    },
+    consume: async <T>(key: string): Promise<T | undefined> => {
+      const e = this.kvMap.get(key);
+      if (!live(e)) {
+        this.kvMap.delete(key);
+        return undefined;
+      }
+      this.kvMap.delete(key);
+      return e.value as T;
     },
   };
 
@@ -93,11 +125,13 @@ export class MemoryStore implements StateStore {
 
   dedup = {
     seen: async (key: string, ttlMs: number): Promise<boolean> => {
-      const k = `dedup:${key}`;
-      const e = this.kvMap.get(k);
+      const e = this.dedupMap.get(key);
       if (live(e)) return true;
-      this.kvMap.set(k, { value: 1, expiresAt: Date.now() + ttlMs });
+      this.dedupMap.set(key, { value: 1, expiresAt: Date.now() + ttlMs });
       return false;
+    },
+    forget: async (key: string): Promise<void> => {
+      this.dedupMap.delete(key);
     },
   };
 

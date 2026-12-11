@@ -33,14 +33,21 @@
  * is LAZY: it is triggered by the first `await handler.channels.ready()` and
  * never before — not at handler creation, not on the first HTTP request.
  *
- * - On a LONG-RUNNING host (a Node server / container / the node/express/hono
- *   endpoint wrappers), call `await handler.channels.ready()` ONCE at startup to
- *   open the listener; the process owns it for its lifetime.
+ * - On a LONG-RUNNING host (a Node server / container / a Bun or Deno server),
+ *   call `await handler.channels.ready()` ONCE at startup to open the listener;
+ *   the process owns it for its lifetime.
  * - On a SERVERLESS / EDGE host (Cloudflare Workers, Next.js App Router), do NOT
  *   call `ready()` — those hosts freeze/recycle per-request isolates and cannot
  *   own a persistent listener, and separate cold starts would mint conflicting
  *   listeners. The generic Fetch handler stays a pure request/response function
  *   there, exactly as documented above.
+ *
+ * This laziness is a property of THIS handler, because it is the one entry point
+ * that must stay serverless-safe. The process-owning wrappers do not inherit it:
+ * `createCopilotNodeListener` and `createCopilotExpressHandler` START activation
+ * at creation (OSS-641), so `ready()` there is optional and await-and-observe.
+ * `createCopilotHonoHandler` keeps this handler's lazy behavior — a Hono app is
+ * multi-runtime and is our Next.js/edge surface in practice.
  *
  * @example
  * ```typescript
@@ -75,10 +82,17 @@ import {
 import { handleRunAgent } from "../handlers/handle-run";
 import { handleSuggestAgent } from "../handlers/handle-suggest";
 import { handleConnectAgent } from "../handlers/handle-connect";
+import {
+  handleTrajectoryConnect,
+  trajectoryErrorResponse,
+} from "../handlers/handle-trajectory-connect";
 import { handleStopAgent } from "../handlers/handle-stop";
 import { handleGetRuntimeInfo } from "../handlers/get-runtime-info";
+import { handleInspectorMetadata } from "../handlers/handle-inspector-metadata";
+import { handleInspectorLearning } from "../handlers/handle-inspector-learning";
 import { handleTranscribe } from "../handlers/handle-transcribe";
 import { handleDebugEvents } from "../handlers/handle-debug-events";
+import { isDebugEventFeedEnabled } from "./debug-event-bus";
 import {
   handleClearThreads,
   handleListThreads,
@@ -92,6 +106,7 @@ import {
 } from "../handlers/handle-threads";
 import {
   handleListMemories,
+  handleRecallMemories,
   handleSubscribeToMemories,
   handleCreateMemory,
   handleUpdateMemory,
@@ -101,11 +116,29 @@ import { handleAnnotate } from "../handlers/handle-user-actions";
 import {
   parseMethodCall,
   createJsonRequest,
+  createResourceRequest,
   expectString,
+  detectSingleRouteEnvelope,
 } from "../endpoints/single-route-helpers";
 import type { MethodCall } from "../endpoints/single-route-helpers";
 import { logger } from "@copilotkit/shared";
 import { fireInstanceCreatedTelemetry } from "../telemetry/instance-created";
+import type { RuntimeInstanceCreatedInfo } from "../telemetry/events";
+
+/**
+ * Emitted when a single-route client's JSON envelope reaches a runtime mounted
+ * in multi-route mode. Named so callers can branch on the cause rather than
+ * string-matching the prose.
+ */
+const SINGLE_ROUTE_ENVELOPE_CODE =
+  "single_route_envelope_against_multi_route_runtime";
+
+const SINGLE_ROUTE_ENVELOPE_MESSAGE =
+  'Received a single-route request envelope ({ method: "..." }) but this ' +
+  "runtime is mounted in multi-route mode, so the request matched no route. " +
+  "Either drop useSingleEndpoint from the frontend provider so it negotiates " +
+  'the transport, or mount the runtime with mode: "single-route" to serve ' +
+  "this envelope.";
 
 /* ------------------------------------------------------------------------------------------------
  * Public types
@@ -152,6 +185,11 @@ export interface CopilotRuntimeHandlerOptions {
    * TSDoc). Set `false` to opt out entirely: no {@link ChannelManager} is
    * constructed and the returned handler has no `.channels`. Non-intelligence or
    * channel-less runtimes never build a control surface regardless of this flag.
+   *
+   * The process-owning wrappers (`createCopilotNodeListener`,
+   * `createCopilotExpressHandler`) also START activation when this is left on,
+   * so `false` is the opt-out that keeps a mounted listener socket-free in a test
+   * or a short-lived script.
    */
   activateChannels?: boolean;
 
@@ -161,6 +199,14 @@ export interface CopilotRuntimeHandlerOptions {
    * API and may change or be removed without notice.
    */
   __channelEngine?: ActivateChannelEngine;
+
+  /**
+   * @internal Payload for the `oss.runtime.instance_created` event, used in
+   * place of the v2 defaults. The v1 integration wrappers pass the v1 payload
+   * here so that the event fires once, from this factory, with the v1 data.
+   * Not part of the public API and may change or be removed without notice.
+   */
+  __instanceCreatedInfo?: RuntimeInstanceCreatedInfo;
 }
 
 /**
@@ -234,7 +280,15 @@ function getOrCreateChannelManager(
   }
   const manager = new ChannelManager({
     intelligence: runtime.intelligence,
+    runner: runtime.runner,
+    ...(runtime.learning !== undefined ? { learning: runtime.learning } : {}),
+    lockTtlSeconds: runtime.lockTtlSeconds,
+    lockHeartbeatIntervalSeconds: runtime.lockHeartbeatIntervalSeconds,
+    ...(runtime.lockKeyPrefix !== undefined
+      ? { lockKeyPrefix: runtime.lockKeyPrefix }
+      : {}),
     channels: runtime.channels,
+    telemetry: runtime.telemetry,
     // Bridge the manager's diagnostic sink to the shared logger. Without this
     // every `this.log?.(...)` breadcrumb in the manager (setup_required,
     // failed-to-activate, dropped-session, teardown-stop failures) is a no-op,
@@ -285,7 +339,10 @@ export function createCopilotRuntimeHandler(
 ): CopilotRuntimeFetchHandler {
   const { runtime, basePath, mode = "multi-route", cors, hooks } = options;
 
-  fireInstanceCreatedTelemetry({ runtime });
+  fireInstanceCreatedTelemetry({
+    runtime,
+    info: options.__instanceCreatedInfo,
+  });
 
   const corsConfig = resolveCorsConfig(cors);
 
@@ -294,6 +351,7 @@ export function createCopilotRuntimeHandler(
   ): Promise<Response> => {
     const url = new URL(request.url, "http://localhost");
     const path = url.pathname;
+    let handlerPath = path;
     const requestOrigin = request.headers.get("origin");
 
     // Base hook context (route not yet known)
@@ -336,13 +394,29 @@ export function createCopilotRuntimeHandler(
       let response: Response;
 
       if (mode === "single-route") {
-        const resolved = await resolveSingleRoute(request, basePath, path);
+        const resolved = await resolveSingleRoute(
+          request,
+          basePath,
+          path,
+          runtime.exposeMemoryRoutes === true,
+        );
         route = resolved.route;
+        request = resolved.request;
+        handlerPath = resolved.path;
         const { methodCall } = resolved;
+        if (methodCall.method === "resource/request") {
+          if (isHiddenRoute(runtime, route)) {
+            throw jsonResponse({ error: "Not found" }, 404);
+          }
+          const methodError = validateHttpMethod(request.method, route);
+          if (methodError) {
+            throw methodError;
+          }
+        }
         // 5. onBeforeHandler hook
         request = await runOnBeforeHandler(hooks, {
           request,
-          path,
+          path: handlerPath,
           runtime,
           route,
         });
@@ -354,14 +428,65 @@ export function createCopilotRuntimeHandler(
           route.method === "transcribe"
         ) {
           request = createJsonRequest(request, methodCall.body);
+        } else if (route.method === "agent/stop") {
+          request = createJsonRequest(
+            request,
+            methodCall.body === undefined ? {} : methodCall.body,
+          );
+        } else if (route.method === "inspector/learning") {
+          const learningUrl = new URL(request.url);
+          for (const key of [
+            "agentId",
+            "skillsPage",
+            "insightsPage",
+          ] as const) {
+            const value = methodCall.params?.[key];
+            if (typeof value === "string" || typeof value === "number") {
+              learningUrl.searchParams.set(key, String(value));
+            }
+          }
+          request = new Request(learningUrl, {
+            method: "GET",
+            headers: request.headers,
+            signal: request.signal,
+          });
         }
         response = await dispatchRoute(runtime, request, route, {
-          threadEndpointsEnabled: false,
+          threadEndpointsEnabled: methodCall.method === "resource/request",
+          singleRouteResourceOperationsEnabled: true,
         });
       } else {
         // Multi-route: match URL pattern
         const matched = matchRoute(path, basePath);
         if (!matched) {
+          // A single-endpoint client POSTing `{ method }` at the base path
+          // matches no route here. Say so, rather than leaving the developer
+          // with a bare 404 and no way to tell a transport mismatch from a
+          // wrong `basePath` (issue OSS-882).
+          const envelopeMethod = await detectSingleRouteEnvelope(request);
+          if (envelopeMethod) {
+            logger.warn(
+              { url: request.url, path, method: envelopeMethod },
+              SINGLE_ROUTE_ENVELOPE_MESSAGE,
+            );
+            throw jsonResponse(
+              {
+                error: "Not found",
+                code: SINGLE_ROUTE_ENVELOPE_CODE,
+                message: SINGLE_ROUTE_ENVELOPE_MESSAGE,
+              },
+              404,
+            );
+          }
+          throw jsonResponse({ error: "Not found" }, 404);
+        }
+
+        // Runs BEFORE method validation so a hidden route 404s uniformly
+        // regardless of HTTP method — a 405 here would otherwise leak that the
+        // route exists. `dispatchRoute` re-applies the same gate as
+        // defense-in-depth (and to cover the single-route path).
+        if (isHiddenRoute(runtime, matched)) {
+          route = matched;
           throw jsonResponse({ error: "Not found" }, 404);
         }
 
@@ -385,6 +510,7 @@ export function createCopilotRuntimeHandler(
         // 6. Handler dispatch
         response = await dispatchRoute(runtime, request, route, {
           threadEndpointsEnabled: true,
+          singleRouteResourceOperationsEnabled: false,
         });
       }
 
@@ -392,7 +518,7 @@ export function createCopilotRuntimeHandler(
       response = await runOnResponse(hooks, {
         request,
         response,
-        path,
+        path: handlerPath,
         runtime,
         route,
       });
@@ -402,17 +528,21 @@ export function createCopilotRuntimeHandler(
 
       // 9. Legacy afterRequestMiddleware (non-blocking)
       // Clone the response so middleware can read the body without consuming
-      // the original stream that will be sent to the client.
-      callAfterRequestMiddleware({
-        runtime,
-        response: response.clone(),
-        path,
-      }).catch((error: unknown) => {
-        logger.error(
-          { err: error, url: request.url, path },
-          "Error running after request middleware",
-        );
-      });
+      // the original stream that will be sent to the client. Only clone when
+      // middleware is set: an unread clone still buffers every streamed chunk
+      // until the response ends.
+      if (runtime.afterRequestMiddleware) {
+        callAfterRequestMiddleware({
+          runtime,
+          response: response.clone(),
+          path: handlerPath,
+        }).catch((error: unknown) => {
+          logger.error(
+            { err: error, url: request.url, path: handlerPath },
+            "Error running after request middleware",
+          );
+        });
+      }
 
       return response;
     } catch (error) {
@@ -421,7 +551,7 @@ export function createCopilotRuntimeHandler(
         const finalResponse = await runOnResponse(hooks, {
           request,
           response: error,
-          path,
+          path: handlerPath,
           runtime,
           route: route ?? { method: "info" },
         });
@@ -433,7 +563,7 @@ export function createCopilotRuntimeHandler(
         const errorResponse = await runOnError(hooks, {
           request,
           error,
-          path,
+          path: handlerPath,
           runtime,
           route,
         });
@@ -443,13 +573,18 @@ export function createCopilotRuntimeHandler(
         }
       } catch (hookError: unknown) {
         logger.error(
-          { err: hookError, originalErr: error, url: request.url, path },
+          {
+            err: hookError,
+            originalErr: error,
+            url: request.url,
+            path: handlerPath,
+          },
           "onError hook threw",
         );
       }
 
       logger.error(
-        { err: error, url: request.url, path },
+        { err: error, url: request.url, path: handlerPath },
         "Unhandled error in CopilotKit runtime handler",
       );
 
@@ -488,13 +623,56 @@ export function createCopilotRuntimeHandler(
  * Route dispatch
  * --------------------------------------------------------------------------------------------- */
 
+/**
+ * True for a route that must 404 as if it did not exist, whatever the HTTP
+ * method.
+ */
+function isHiddenRoute(runtime: CopilotRuntimeLike, route: RouteInfo): boolean {
+  if (
+    isIntelligenceRuntime(runtime) &&
+    runtime.identifyUser === undefined &&
+    route.method !== "info" &&
+    route.method !== "trajectory/connect"
+  ) {
+    return true;
+  }
+
+  // Opt-in gate for the client-facing memory proxy routes (secure default:
+  // off). When not explicitly enabled, every `/memories/*` route 404s as if it
+  // did not exist — this MUST run before the per-handler `isIntelligenceRuntime`
+  // check so an un-opted-in deployment reveals nothing about memory (not even
+  // whether Intelligence is configured). Coalesce a missing flag (external
+  // `CopilotRuntimeLike` implementor) to `false`.
+  if (route.method.startsWith("memories/")) {
+    return runtime.exposeMemoryRoutes !== true;
+  }
+
+  return (
+    route.method === "cpk-debug-events" &&
+    !isDebugEventFeedEnabled(runtime.debug, runtime.exposeDebugEvents)
+  );
+}
+
 function dispatchRoute(
   runtime: CopilotRuntimeLike,
   request: Request,
   route: RouteInfo,
-  options: { threadEndpointsEnabled: boolean },
+  options: {
+    threadEndpointsEnabled: boolean;
+    singleRouteResourceOperationsEnabled: boolean;
+  },
 ): Promise<Response> {
+  if (isHiddenRoute(runtime, route)) {
+    throw jsonResponse({ error: "Not found" }, 404);
+  }
+
   switch (route.method) {
+    case "trajectory/connect":
+      return handleTrajectoryConnect({
+        runtime,
+        request,
+        trajectoryId: route.trajectoryId,
+      });
     case "agent/run":
       return handleRunAgent({
         runtime,
@@ -525,17 +703,28 @@ function dispatchRoute(
         runtime,
         request,
         threadEndpointsEnabled: options.threadEndpointsEnabled,
+        singleRouteResourceOperationsEnabled:
+          options.singleRouteResourceOperationsEnabled,
+      });
+    case "inspector/metadata":
+      return handleInspectorMetadata({ runtime, request });
+    case "inspector/learning":
+      return handleInspectorLearning({
+        runtime,
+        request,
       });
     case "transcribe":
       return handleTranscribe({ runtime, request });
     case "threads/clear":
-      return Promise.resolve(handleClearThreads({ runtime, request }));
+      return handleClearThreads({ runtime, request });
     case "threads/list":
       return handleListThreads({ runtime, request });
     case "memories/list":
       return request.method.toUpperCase() === "POST"
         ? handleCreateMemory({ runtime, request })
         : handleListMemories({ runtime, request });
+    case "memories/recall":
+      return handleRecallMemories({ runtime, request });
     case "memories/subscribe":
       return handleSubscribeToMemories({ runtime, request });
     case "memories/mutate":
@@ -597,20 +786,31 @@ function dispatchRoute(
 interface SingleRouteResolution {
   route: RouteInfo;
   methodCall: MethodCall;
+  request: Request;
+  path: string;
 }
 
 async function resolveSingleRoute(
   request: Request,
   basePath: string | undefined,
   pathname: string,
+  memoryRoutesExposed: boolean,
 ): Promise<SingleRouteResolution> {
   if (basePath) {
     const normalizedBase =
       basePath.length > 1 && basePath.endsWith("/")
         ? basePath.slice(0, -1)
         : basePath;
-    if (!pathname.startsWith(normalizedBase)) {
-      throw jsonResponse({ error: "Not found" }, 404);
+    // Same boundary rule as multi-route matchRoute: "/" matches everything;
+    // otherwise the character after basePath must be "/" or end of string.
+    if (normalizedBase !== "/") {
+      const afterBase = pathname.slice(normalizedBase.length);
+      if (
+        !pathname.startsWith(normalizedBase) ||
+        (afterBase.length > 0 && !afterBase.startsWith("/"))
+      ) {
+        throw jsonResponse({ error: "Not found" }, 404);
+      }
     }
   }
 
@@ -622,6 +822,18 @@ async function resolveSingleRoute(
 
   let route: RouteInfo;
   switch (methodCall.method) {
+    case "trajectory/connect": {
+      const trajectoryId = methodCall.params?.trajectoryId;
+      if (typeof trajectoryId !== "string") {
+        throw trajectoryErrorResponse(
+          "INVALID_REQUEST",
+          "A valid trajectoryId is required",
+          400,
+        );
+      }
+      route = { method: "trajectory/connect", trajectoryId };
+      break;
+    }
     case "agent/run":
       route = {
         method: "agent/run",
@@ -650,9 +862,40 @@ async function resolveSingleRoute(
     case "info":
       route = { method: "info" };
       break;
+    case "inspector/metadata":
+      route = { method: "inspector/metadata" };
+      break;
+    case "inspector/learning":
+      route = { method: "inspector/learning" };
+      break;
     case "transcribe":
       route = { method: "transcribe" };
       break;
+    case "resource/request": {
+      const resourceRequest = createResourceRequest(
+        request,
+        expectString(methodCall.params, "path"),
+        expectString(methodCall.params, "httpMethod"),
+        methodCall.body,
+      );
+      const resourceUrl = new URL(resourceRequest.url);
+      const resourceRoute = matchRoute(resourceUrl.pathname, pathname);
+      if (!resourceRoute || !isSingleRouteResourceRoute(resourceRoute)) {
+        throw jsonResponse({ error: "Not found" }, 404);
+      }
+      if (
+        resourceRoute.method.startsWith("memories/") &&
+        !memoryRoutesExposed
+      ) {
+        throw jsonResponse({ error: "Not found" }, 404);
+      }
+      return {
+        route: resourceRoute,
+        methodCall,
+        request: resourceRequest,
+        path: resourceUrl.pathname,
+      };
+    }
     default: {
       // Exhaustiveness guard: a new `METHOD_NAMES`/`EndpointMethod` variant
       // added without a case above becomes a compile error here instead of
@@ -662,7 +905,29 @@ async function resolveSingleRoute(
     }
   }
 
-  return { route, methodCall };
+  return { route, methodCall, request, path: pathname };
+}
+
+/** Limits the generic envelope bridge to the Runtime's resource APIs. */
+function isSingleRouteResourceRoute(route: RouteInfo): boolean {
+  switch (route.method) {
+    case "threads/list":
+    case "threads/subscribe":
+    case "threads/update":
+    case "threads/archive":
+    case "threads/messages":
+    case "threads/events":
+    case "threads/state":
+    case "threads/clear":
+    case "memories/list":
+    case "memories/recall":
+    case "memories/subscribe":
+    case "memories/mutate":
+    case "annotate":
+      return true;
+    default:
+      return false;
+  }
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -677,6 +942,8 @@ function validateHttpMethod(
 
   switch (route.method) {
     case "info":
+    case "inspector/metadata":
+    case "inspector/learning":
     case "threads/list":
     case "threads/messages":
     case "threads/events":
@@ -699,6 +966,13 @@ function validateHttpMethod(
       if (method === "PATCH" || method === "DELETE") return null;
       return jsonResponse({ error: "Method not allowed" }, 405, {
         Allow: "PATCH, DELETE",
+      });
+
+    case "memories/recall":
+      // POST-only: semantic recall carries its query in the body.
+      if (method === "POST") return null;
+      return jsonResponse({ error: "Method not allowed" }, 405, {
+        Allow: "POST",
       });
 
     case "threads/update":

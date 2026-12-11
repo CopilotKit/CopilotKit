@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SERVICES, computePromoteClosure } from "./railway-envs";
+import {
+  SERVICES,
+  computePromoteClosure,
+  effectiveStaticGatePolicy,
+  DISPOSABLE_LIFECYCLE_POLICY,
+} from "./railway-envs";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const EMITTER = resolve(SCRIPTS_DIR, "emit-railway-envs-json.ts");
@@ -45,6 +50,25 @@ describe("emit-railway-envs-json closure block", () => {
   });
 
   afterAll(() => cleanup?.());
+
+  it("emits separate disposable approval and effective static policy", () => {
+    expect(parsed.disposableLifecyclePolicy).toEqual(
+      DISPOSABLE_LIFECYCLE_POLICY,
+    );
+    const services = parsed.services as Array<Record<string, unknown>>;
+    for (const service of services) {
+      const entry = SERVICES[service.name as string];
+      expect(service.gateIgnore).toBe(entry.gateIgnore ?? false);
+      expect(service.gatePolicy).toEqual(effectiveStaticGatePolicy(entry));
+    }
+    const intelligence = services.filter((service) =>
+      (service.name as string).startsWith("showcase-intelligence-"),
+    );
+    expect(intelligence).toHaveLength(7);
+    expect(intelligence.every((service) => service.gateIgnore === true)).toBe(
+      true,
+    );
+  });
 
   it("emits a top-level `closure` block matching computePromoteClosure(all)", () => {
     const expected = computePromoteClosure(Object.keys(SERVICES));
@@ -89,6 +113,23 @@ describe("emit-railway-envs-json closure block", () => {
 
     // promoteTier is always present (defaults to 2 for a leaf integration).
     expect(agent?.promoteTier).toBe(2);
+  });
+
+  it("omits onlyEnvironment after CrewAI conversational flows becomes dual-env", () => {
+    const services = parsed.services as Array<{
+      name: string;
+      onlyEnvironment?: string;
+    }>;
+
+    expect(
+      services.find(
+        (service) => service.name === "showcase-crewai-conversational-flows",
+      )?.onlyEnvironment,
+    ).toBeUndefined();
+    expect(
+      services.find((service) => service.name === "showcase-crewai-crews")
+        ?.onlyEnvironment,
+    ).toBeUndefined();
   });
 
   it("emits per-env healthcheckPath when the SSOT declares one, omits it for live-null services", () => {

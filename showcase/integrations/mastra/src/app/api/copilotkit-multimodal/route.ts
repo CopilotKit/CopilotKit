@@ -1,7 +1,7 @@
 // Dedicated runtime for the Multimodal Attachments demo (Mastra).
 //
 // Why its own route? The backing Mastra agent runs a vision-capable model
-// (gpt-4o). Other cells in the showcase use cheaper text-only models.
+// (gpt-6-luna). Other cells in the showcase use cheaper text-only models.
 // Registering the multimodal agent under the shared `/api/copilotkit`
 // runtime would silently upgrade all cells sharing that runtime to a vision
 // model — wasting tokens and blurring the per-demo cost boundary. A
@@ -9,12 +9,12 @@
 // exactly the cell that exercises it, matching the pattern used by
 // `/api/copilotkit-beautiful-chat`.
 
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import {
   CopilotRuntime,
-  ExperimentalEmptyAdapter,
-  copilotRuntimeNextJSAppRouterEndpoint,
-} from "@copilotkit/runtime";
+  createCopilotRuntimeHandler,
+} from "@copilotkit/runtime/v2";
 import { getLocalAgent } from "@ag-ui/mastra";
 import { mastra } from "@/mastra";
 import { withForwardedHeaders } from "@/mastra/_header_forwarding";
@@ -42,12 +42,12 @@ const runtime = new CopilotRuntime({
 export const POST = async (req: NextRequest) =>
   withForwardedHeaders(req, async () => {
     try {
-      const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-        endpoint: "/api/copilotkit-multimodal",
-        serviceAdapter: new ExperimentalEmptyAdapter(),
+      const copilotHandler = createCopilotRuntimeHandler({
         runtime,
+        basePath: "/api/copilotkit-multimodal",
+        mode: "single-route",
       });
-      return await handleRequest(req);
+      return await copilotHandler(req);
     } catch (error: unknown) {
       const e = error as { message?: string; stack?: string };
       return NextResponse.json(

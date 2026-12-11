@@ -9,23 +9,14 @@
  * the resolved `ChipColor` (green | amber | red | gray), never the lower-level
  * `State`.
  *
- * ── OQ-5 decision: IMPORT, not mirror ────────────────────────────────────
- * `showcase/shell-dashboard` is intentionally OUTSIDE the pnpm workspace (npm),
- * while `showcase/scripts` is in it. But ChipColor derivation must have ONE
- * source of truth — duplicating `buildCellModel`'s ~300-line ladder/U7/U8 logic
- * here would be a guaranteed-to-drift second copy of the very thing the gate
- * exists to honor. So we import it by RELATIVE PATH
- * (`../shell-dashboard/src/lib/cell-model`). This is the lower-blast option and
- * is already an established pattern in this directory:
- * `redirect-decommission-core.test.ts` imports `../shell/src/lib/seo-redirects`
- * the same way. The dashboard lib subtree we pull in
- * (`cell-model → live-status → staleness → format-ts`) has ZERO React/Next/`@/`
- * dependencies — it is a pure-TS subtree — so the import resolves cleanly under
- * tsx / vitest / tsc (`moduleResolution: bundler`, extensionless) without
- * dragging the dashboard into the pnpm graph or the gate into npm. tsc on
- * `scripts/tsconfig.json` (`include: ["*.ts", …]`) follows the relative import
- * and typechecks the subtree with `skipLibCheck`. No tsconfig `paths` mapping
- * and no mirror+parity-test were needed.
+ * ── Shared model: IMPORT, not mirror ─────────────────────────────────────
+ * The dashboard and this gate use the canonical pure-TS cell model in the
+ * harness. Import that implementation directly: the standalone dashboard's
+ * package has no `type: module`, so its `export *` compatibility barrels are
+ * treated as CommonJS by the real Node/tsx CLI and do not expose the required
+ * named exports. Vitest's transformed imports hide that startup failure.
+ * Direct imports preserve one color/freshness implementation without changing
+ * the dashboard's module format or bringing it into the pnpm workspace.
  *
  * ── Gate rules (spec §6.3) ────────────────────────────────────────────────
  *   - FAIL only on a cell that is `green` on STAGING and NOT-`green` on PROD,
@@ -48,20 +39,22 @@
  * re-sweep freshness — only prod was just re-swept.)
  */
 
-import { buildCellModel } from "../shell-dashboard/src/lib/cell-model";
+import { buildCellModel } from "../harness/src/shared/cell-model/cell-model.js";
 import type {
   ChipColor,
   CellModelInput,
-} from "../shell-dashboard/src/lib/cell-model";
+} from "../harness/src/shared/cell-model/cell-model.js";
 import {
   keyFor,
   CATALOG_TO_D5_KEY,
-  STARTER_LEVELS,
-} from "../shell-dashboard/src/lib/live-status";
-import type { LiveStatusMap } from "../shell-dashboard/src/lib/live-status";
+  STARTER_ROW_LEVELS,
+} from "../harness/src/shared/cell-model/live-status.js";
+import type { LiveStatusMap } from "../harness/src/shared/cell-model/live-status.js";
 
-/** A single (integration, feature) cell to compare across envs. */
-export type GateCell = CellModelInput;
+/** A feature-bearing cell to compare across environments. */
+export type GateCell = Omit<CellModelInput, "featureId"> & {
+  featureId: string;
+};
 
 /** Why a cell was excluded from the gate verdict. */
 export type ExclusionReason =
@@ -139,12 +132,18 @@ function newestProdObservation(
 ): number | null {
   const { slug, featureId } = cell;
   // STARTER axis: a starter cell derives ONLY from its `starter:<col>/<level>`
-  // rows (`buildCellModel`'s `resolveStarterChip` reads exactly these), so its
-  // §6.4 freshness must be dated off the SAME keys — NOT the agent
-  // e2e/chat/tools/health + d5/d6 keyspace, which a starter never writes.
+  // rows (`collectStarterLadder` reads exactly these), so its §6.4 freshness
+  // must be dated off the SAME keys — NOT the agent e2e/chat/tools/health +
+  // d5/d6 keyspace, which a starter never writes.
+  //
+  // KEEP THIS IN LOCKSTEP WITH THE ENGINE'S KEYSPACE. `newestProdObservation`
+  // returns `null` when no key matches, and `compareCell` reads `null` as "not
+  // stale" — so a keyspace drift here does not error, it SILENTLY DISABLES the
+  // §6.4 re-sweep freshness guard across the whole starter axis and lets a
+  // stale-green prod starter cell pass the promote gate as fresh evidence.
   const keys: string[] =
     cell.probeAxis === "starter"
-      ? STARTER_LEVELS.map((level) => keyFor("starter", slug, level))
+      ? STARTER_ROW_LEVELS.map((level) => keyFor("starter", slug, level))
       : [
           keyFor("e2e", slug, featureId),
           keyFor("chat", slug),

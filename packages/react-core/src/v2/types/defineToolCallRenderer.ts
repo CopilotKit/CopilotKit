@@ -1,8 +1,8 @@
 import React from "react";
 import { z } from "zod";
 import type { StandardSchemaV1, InferSchemaOutput } from "@copilotkit/shared";
-import { ReactToolCallRenderer } from "./react-tool-call-renderer";
-import { ToolCallStatus } from "@copilotkit/core";
+import type { ReactToolCallRenderer } from "./react-tool-call-renderer";
+import type { ToolCallStatus } from "@copilotkit/core";
 
 /**
  * Helper to define a type-safe tool call renderer entry.
@@ -37,24 +37,29 @@ type RenderProps<T> =
 // Overload for wildcard tools without args
 export function defineToolCallRenderer(def: {
   name: "*";
-  render: (props: RenderProps<any>) => React.ReactElement;
+  render: (props: RenderProps<any>) => React.ReactElement | null;
   agentId?: string;
+  group?: boolean;
 }): ReactToolCallRenderer<any>;
 
 // Overload for regular tools with args
 export function defineToolCallRenderer<S extends StandardSchemaV1>(def: {
   name: string;
   args: S;
-  render: (props: RenderProps<InferSchemaOutput<S>>) => React.ReactElement;
+  render: (
+    props: RenderProps<InferSchemaOutput<S>>,
+  ) => React.ReactElement | null;
   agentId?: string;
+  group?: boolean;
 }): ReactToolCallRenderer<InferSchemaOutput<S>>;
 
 // Implementation
 export function defineToolCallRenderer<S extends StandardSchemaV1>(def: {
   name: string;
   args?: S;
-  render: (props: any) => React.ReactElement;
+  render: (props: any) => React.ReactElement | null;
   agentId?: string;
+  group?: boolean;
 }): ReactToolCallRenderer<any> {
   // For wildcard tools, default to z.any() if no args provided
   const argsSchema = def.name === "*" && !def.args ? z.any() : def.args;
@@ -64,5 +69,6 @@ export function defineToolCallRenderer<S extends StandardSchemaV1>(def: {
     args: argsSchema,
     render: def.render as React.ComponentType<any>,
     ...(def.agentId ? { agentId: def.agentId } : {}),
+    ...(def.group ? { group: true } : {}),
   };
 }

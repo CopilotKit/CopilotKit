@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextvars import ContextVar
 from textwrap import dedent
-from typing import Annotated
+from typing import Annotated, Any
 
-from agent_framework import ChatAgent, ChatClientProtocol, ai_function
+from agent_framework import Agent, ContextProvider, SupportsChatGetResponse, tool
 from agent_framework_ag_ui import AgentFrameworkAgent
+from agent_framework.openai import OpenAIChatCompletionClient
 from pydantic import Field
 
 STATE_SCHEMA: dict[str, object] = {
@@ -23,7 +26,7 @@ PREDICT_STATE_CONFIG: dict[str, dict[str, str]] = {
 }
 
 
-@ai_function(
+@tool(
     name="update_proverbs",
     description=(
         "Replace the entire list of proverbs with the provided values. "
@@ -45,7 +48,7 @@ def update_proverbs(
     return f"Proverbs updated. Tracking {len(proverbs)} item(s)."
 
 
-@ai_function(
+@tool(
     name="get_weather",
     description="Share a quick weather update for a location. Use this to render the frontend weather card.",
 )
@@ -65,19 +68,47 @@ def get_weather(
     )
 
 
-@ai_function(
-    name="go_to_moon",
-    description="Request a playful human-in-the-loop confirmation before launching a mission to the moon.",
-    approval_mode="always_require",
+# What the page shares (`useAgentContext`) for the run in progress.
+_page_context: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "page_context", default=None
 )
-def go_to_moon() -> str:
-    """Request human approval before continuing."""
-    return "Mission control requested. Awaiting human approval for the lunar launch."
 
 
-def create_agent(chat_client: ChatClientProtocol) -> AgentFrameworkAgent:
+class PageContextAgent(AgentFrameworkAgent):
+    """Make the run's AG-UI `context` available to `PageContextProvider`.
+
+    agent-framework-ag-ui only reads `context` for A2UI and does not add it to
+    the prompt itself, so without this the model never sees it.
+    """
+
+    async def run(self, input_data: dict[str, Any]) -> AsyncGenerator[Any, None]:
+        _page_context.set(input_data.get("context") or [])
+        async for event in super().run(input_data):
+            yield event
+
+
+class PageContextProvider(ContextProvider):
+    """Append the page's shared context to the agent's instructions."""
+
+    def __init__(self) -> None:
+        super().__init__("page_context")
+
+    async def before_run(self, *, context, **_: Any) -> None:
+        entries = _page_context.get()
+        if not entries:
+            return
+        shared = "\n\n".join(
+            f"{entry.get('description', '')}:\n{entry.get('value', '')}"
+            for entry in entries
+        )
+        context.extend_instructions(
+            self.source_id, f"Context provided by the application:\n\n{shared}"
+        )
+
+
+def create_agent(chat_client: SupportsChatGetResponse) -> AgentFrameworkAgent:
     """Instantiate the CopilotKit demo agent backed by Microsoft Agent Framework."""
-    base_agent = ChatAgent(
+    base_agent = Agent(
         name="proverbs_agent",
         instructions=dedent(
             """
@@ -112,11 +143,20 @@ def create_agent(chat_client: ChatClientProtocol) -> AgentFrameworkAgent:
               after that summary unless the user asks. ALWAYS send this conversational summary so the message persists.
             """.strip()
         ),
-        chat_client=chat_client,
-        tools=[update_proverbs, get_weather, go_to_moon],
+        client=chat_client,
+        default_options=(
+            {"reasoning_effort": "none"}
+            if isinstance(chat_client, OpenAIChatCompletionClient)
+            and chat_client.model == "gpt-6-luna"
+            else None
+        ),
+        # `go_to_moon` is a frontend-only tool registered by
+        # `useHumanInTheLoop`. AG-UI adds it to each run automatically.
+        tools=[update_proverbs, get_weather],
+        context_providers=[PageContextProvider()],
     )
 
-    return AgentFrameworkAgent(
+    return PageContextAgent(
         agent=base_agent,
         name="CopilotKitMicrosoftAgentFrameworkAgent",
         description="Manages proverbs, weather snippets, and human-in-the-loop moon launches.",

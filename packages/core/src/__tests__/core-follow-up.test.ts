@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { CopilotKitCore } from "../core";
-import { FrontendTool } from "../types";
+import type { FrontendTool } from "../types";
 import {
   MockAgent,
   createAssistantMessage,
@@ -51,6 +51,52 @@ describe("CopilotKitCore.runAgent - Follow-up Logic", () => {
 
     expect(agent.runAgentCalls).toHaveLength(2);
     expect(result.newMessages).toContain(followUpMessage);
+  });
+
+  it("should preserve the originating run ID through a frontend follow-up", async () => {
+    const tool = createTool({
+      name: "runIdTool",
+      handler: vi.fn(async () => "Result"),
+      followUp: true,
+    });
+    copilotKitCore.addTool(tool);
+
+    const agent = new MockAgent({
+      newMessages: [createToolCallMessage("runIdTool")],
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test",
+      agent: agent as any,
+    });
+    agent.runAgentCallback = (input) => {
+      if (agent.runAgentCalls.length === 2) {
+        agent.setNewMessages([createAssistantMessage({ content: "Done" })]);
+        expect(input.forwardedProps).not.toHaveProperty(
+          "__copilotkit_follow_up",
+        );
+      }
+    };
+
+    await copilotKitCore.runAgent({
+      agent: agent as any,
+      runId: "logical-hitl-run",
+    });
+
+    expect(agent.runAgentCalls).toHaveLength(2);
+    // The originating run is pinned on the first invocation. The follow-up
+    // deliberately does NOT pin it again: reusing the id on the wire made the
+    // transport treat the follow-up as a resumption of a run it had already
+    // finished, so it re-delivered that run's applied half (duplicating its
+    // tool calls, each duplicate carrying empty arguments) and the follow-up's
+    // own tool call never reached client state.
+    //
+    // Logical identity is preserved a layer up instead: the continuation is
+    // registered against the originating id and the state manager re-stamps its
+    // events onto it, so state/message association and external tracing still
+    // see ONE run. StateManager's "re-stamps a continuation onto the run it
+    // continues" test covers that end.
+    expect(agent.runAgentCalls[0]!.runId).toBe("logical-hitl-run");
+    expect(agent.runAgentCalls[1]!.runId).toBeUndefined();
   });
 
   it("should not trigger recursive call when tool.followUp is false", async () => {
@@ -242,5 +288,98 @@ describe("CopilotKitCore.runAgent - Follow-up Logic", () => {
 
     expect(agent.runAgentCalls).toHaveLength(3);
     expect(result.newMessages).toEqual([finalMsg]);
+  });
+
+  it("should not re-execute a tool whose result is already in agent.messages", async () => {
+    // A backend that re-emits an answered tool call (a RunError retry, a
+    // history replay) must not run the handler again or trigger a follow-up,
+    // or each follow-up re-sends the call and the loop never ends (#2416).
+    const handler = vi.fn(async () => "Result");
+    copilotKitCore.addTool(
+      createTool({ name: "dedupeTool", handler, followUp: true }),
+    );
+
+    const toolCallId = "tool-call-dedupe-1";
+    const assistantMessage = createAssistantMessage({
+      content: "",
+      toolCalls: [
+        {
+          id: toolCallId,
+          type: "function",
+          function: { name: "dedupeTool", arguments: "{}" },
+        },
+      ],
+    });
+    const toolResultMessage = {
+      id: "tool-result-dedupe-1",
+      role: "tool" as const,
+      toolCallId,
+      content: "Result",
+    };
+
+    const agent = new MockAgent({
+      messages: [assistantMessage, toolResultMessage],
+      newMessages: [assistantMessage],
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test",
+      agent: agent as any,
+    });
+
+    await copilotKitCore.runAgent({ agent: agent as any });
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(agent.runAgentCalls).toHaveLength(1);
+    expect(
+      agent.messages.filter(
+        (m) => m.role === "tool" && m.toolCallId === toolCallId,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("should still execute a re-emitted tool whose only result in agent.messages is a placeholder", async () => {
+    // The history lookup above must not treat a "Forwarded to client"
+    // placeholder as an answer, or a tool whose handler mounted after the
+    // placeholder arrived would never run.
+    const handler = vi.fn(async () => "Real result");
+    copilotKitCore.addTool(
+      createTool({ name: "placeholderTool", handler, followUp: false }),
+    );
+
+    const toolCallId = "tool-call-placeholder-1";
+    const assistantMessage = createAssistantMessage({
+      content: "",
+      toolCalls: [
+        {
+          id: toolCallId,
+          type: "function",
+          function: { name: "placeholderTool", arguments: "{}" },
+        },
+      ],
+    });
+    const placeholder = {
+      id: "tool-result-placeholder-1",
+      role: "tool" as const,
+      toolCallId,
+      content: "Forwarded to client",
+    };
+
+    const agent = new MockAgent({
+      messages: [assistantMessage, placeholder],
+      newMessages: [assistantMessage],
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test",
+      agent: agent as any,
+    });
+
+    await copilotKitCore.runAgent({ agent: agent as any });
+
+    expect(handler).toHaveBeenCalledOnce();
+    const toolMessages = agent.messages.filter(
+      (m) => m.role === "tool" && m.toolCallId === toolCallId,
+    );
+    expect(toolMessages).toHaveLength(1);
+    expect((toolMessages[0] as any).content).not.toBe("Forwarded to client");
   });
 });

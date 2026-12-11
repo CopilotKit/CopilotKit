@@ -11,7 +11,7 @@ partner_docs: https://docs.copilotkit.ai/integrations/mastra
 repo: https://github.com/CopilotKit/CopilotKit/tree/main/showcase/integrations/mastra
 copilotkit_version: 2.0.0
 deployed: true
-docs_mode: authored
+docs_mode: generated
 sort_order: 20
 generative_ui:
   - constrained-explicit
@@ -142,7 +142,6 @@ demos:
       - shared-tools/get-weather.ts
       - shared-tools/query-data.ts
       - shared-tools/schedule-meeting.ts
-      - shared-tools/search-flights.ts
       - src/app/demos/tool-rendering/page.tsx
       - src/app/api/copilotkit/route.ts
   - id: tool-rendering-default-catchall
@@ -187,6 +186,7 @@ demos:
     route: /demos/shared-state-streaming
     animated_preview_url:
     highlight:
+      - src/mastra/agents/index.ts
       - src/app/demos/shared-state-streaming/page.tsx
       - src/app/api/copilotkit/route.ts
   - id: readonly-state-agent-context
@@ -334,6 +334,8 @@ demos:
       - src/app/demos/a2ui-fixed-schema/a2ui/catalog.ts
       - src/app/demos/a2ui-fixed-schema/a2ui/definitions.ts
       - src/app/demos/a2ui-fixed-schema/a2ui/renderers.tsx
+      - src/mastra/tools/a2ui-generate.ts
+      - src/mastra/tools/a2ui-context.ts
       - src/mastra/tools/index.ts
       - src/app/api/copilotkit/route.ts
   - id: headless-complete
@@ -400,6 +402,8 @@ demos:
     highlight:
       - src/mastra/agents/index.ts
       - src/mastra/tools/subagents.ts
+      - src/mastra/tools/working-memory.ts
+      - src/mastra/_header_forwarding.ts
       - src/app/demos/subagents/page.tsx
       - src/app/demos/subagents/delegation-log.tsx
       - src/app/api/copilotkit/route.ts
@@ -418,7 +422,7 @@ demos:
       - src/app/api/copilotkit-beautiful-chat/route.ts
   - id: multimodal
     name: Multimodal Attachments
-    description: Image + PDF uploads forwarded to a vision-capable Mastra agent (gpt-4o)
+    description: Image + PDF uploads forwarded to a vision-capable Mastra agent (gpt-6-luna)
     tags:
       - chat-ui
     route: /demos/multimodal
@@ -463,6 +467,7 @@ demos:
     highlight:
       - src/app/demos/voice/page.tsx
       - src/app/demos/voice/sample-audio-button.tsx
+      - src/lib/transcription-service.ts
       - src/app/api/copilotkit-voice/[[...slug]]/route.ts
   - id: gen-ui-tool-based
     name: Tool-Based Generative UI
@@ -626,3 +631,9 @@ demos:
       - src/app/demos/observational-memory/page.tsx
       - src/app/demos/observational-memory/activity-renderer.tsx
       - src/app/api/copilotkit-observational-memory/route.ts
+
+# Starter VALIDATION ladder (dashboard). NOT the `starter:` key — that one
+# drives the public "Full Starter" section on the integration profile page.
+starter_validation:
+  path: examples/integrations/mastra
+  service: starter-mastra

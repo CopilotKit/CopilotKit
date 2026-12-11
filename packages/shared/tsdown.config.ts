@@ -2,7 +2,14 @@ import { defineConfig } from "tsdown";
 
 export default defineConfig([
   {
-    entry: ["src/index.ts"],
+    // Node-only telemetry and event transforms have separate entries.
+    // The browser-facing root must not re-export either (#4151).
+    entry: [
+      "src/index.ts",
+      "src/telemetry/index.ts",
+      "src/event-transforms/index.ts",
+      "src/generative-ui/index.ts",
+    ],
     format: ["esm", "cjs"],
     dts: true,
     sourcemap: true,
@@ -35,7 +42,6 @@ export default defineConfig([
         "@ag-ui/core": "AgUICore",
         "@ag-ui/client": "AgUIClient",
         "@segment/analytics-node": "SegmentAnalyticsNode",
-        chalk: "chalk",
         "partial-json": "PartialJSON",
       };
       return options;

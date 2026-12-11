@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
+  AIMOCK_JOURNAL_AUTH_ERROR_CLASS,
   BrowserDisconnectedError,
   createE2eFullDriver,
   createPooledE2eFullLauncher,
@@ -8,6 +9,8 @@ import {
   FEATURE_CONCURRENCY_D6,
   openGuardedContext,
   parseFailureClassifier,
+  resolveAimockStrictHeaders,
+  resolveTranscriptionReplay,
   Semaphore,
 } from "./d6-all-pills.js";
 import { CVDIAG_FAILURE_CLASSIFIERS } from "../../cvdiag/index.js";
@@ -23,7 +26,7 @@ import {
   __clearD5RegistryForTesting,
   registerD5Script,
 } from "../helpers/d5-registry.js";
-import type { D5Script } from "../helpers/d5-registry.js";
+import type { D5BuildContext, D5Script } from "../helpers/d5-registry.js";
 import { logger } from "../../logger.js";
 import type { Browser } from "playwright";
 import type { BrowserPool } from "../helpers/browser-pool.js";
@@ -33,6 +36,16 @@ import type {
   ProbeResultWriter,
 } from "../../types/index.js";
 
+beforeEach(() => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(null, { status: 204 }),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 // Driver tests for the e2e-full (D6) ProbeDriver.
 //
 // We mock the browser, the registry (via the registerD5Script + clear
@@ -40,6 +53,43 @@ import type {
 // disk). Each test populates the registry with the script(s) it needs.
 
 // --- Page / browser fakes -------------------------------------------------
+
+describe("resolveAimockStrictHeaders", () => {
+  it("keeps strict replay as the default", () => {
+    expect(resolveAimockStrictHeaders({})).toEqual({
+      "X-AIMock-Strict": "true",
+    });
+  });
+
+  it("omits the strict header only for an explicit live validation run", () => {
+    expect(resolveAimockStrictHeaders({ SHOWCASE_AIMOCK_STRICT: "0" })).toEqual(
+      {},
+    );
+  });
+});
+
+describe("resolveTranscriptionReplay", () => {
+  it("replays no integration's transcription by default", () => {
+    expect(resolveTranscriptionReplay("cloudflare-agents", {})).toBe(false);
+  });
+
+  it("opts in only the integrations the environment lists", () => {
+    const env = {
+      SHOWCASE_VOICE_TRANSCRIPTION_REPLAY: " cloudflare-agents , strands ",
+    };
+    expect(resolveTranscriptionReplay("cloudflare-agents", env)).toBe(true);
+    expect(resolveTranscriptionReplay("strands", env)).toBe(true);
+    expect(resolveTranscriptionReplay("strands-typescript", env)).toBe(false);
+  });
+
+  it("treats an empty list as no opt-in", () => {
+    expect(
+      resolveTranscriptionReplay("cloudflare-agents", {
+        SHOWCASE_VOICE_TRANSCRIPTION_REPLAY: "",
+      }),
+    ).toBe(false);
+  });
+});
 
 interface PageScript {
   throwOnGoto?: Error;
@@ -292,6 +342,61 @@ describe("e2e-full driver", () => {
   });
 
   describe("happy path", () => {
+    it("clears backend thread state once without changing a green result when cleanup rejects", async () => {
+      registerD5Script(makeScript(["agentic-chat"]));
+
+      const browser = makeBrowser();
+      let browserClosed = false;
+      browser.close = async () => {
+        browserClosed = true;
+      };
+      const driver = createE2eFullDriver({
+        launcher: async () => browser,
+        scriptLoader: noopScriptLoader(),
+      });
+      const fetchSpy = vi.mocked(globalThis.fetch);
+      const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      fetchSpy.mockImplementationOnce(async () => {
+        expect(browserClosed).toBe(true);
+        throw new Error("thread clear rejected");
+      });
+
+      const result = await driver.run(makeCtx(), {
+        key: "e2e_d6:showcase-test-slug",
+        backendUrl: "https://backend.example.com",
+        publicUrl: "https://public.example.com",
+        features: ["agentic-chat"],
+      });
+
+      expect(result).toMatchObject({
+        key: "e2e_d6:showcase-test-slug",
+        state: "green",
+        signal: {
+          shape: "package",
+          slug: "test-slug",
+          backendUrl: "https://backend.example.com",
+          total: 1,
+          passed: 1,
+          failed: [],
+        },
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://backend.example.com/api/copilotkit-voice/threads/clear",
+        {
+          method: "POST",
+          signal: expect.any(AbortSignal),
+        },
+      );
+      expect(warnSpy).toHaveBeenCalledWith(
+        "probe.e2e.threads-clear-failed",
+        expect.objectContaining({
+          slug: "test-slug",
+          err: "thread clear rejected",
+        }),
+      );
+    });
+
     it("runs registered features and emits aggregate green", async () => {
       registerD5Script(makeScript(["agentic-chat"]));
 
@@ -322,6 +427,141 @@ describe("e2e-full driver", () => {
         (r) => r.key === "d6:test-slug/agentic-chat",
       );
       expect(sideRow).toBeDefined();
+      expect(sideRow!.state).toBe("green");
+    });
+
+    it.each([
+      ["test-slug", true],
+      ["another-slug", false],
+    ])(
+      "hands the environment's transcription replay opt-in to the script (%s listed: %s)",
+      async (listed, expected) => {
+        vi.stubEnv("SHOWCASE_VOICE_TRANSCRIPTION_REPLAY", listed);
+        const seen: D5BuildContext[] = [];
+        registerD5Script({
+          ...makeScript(["voice"]),
+          buildTurns: (ctx) => {
+            seen.push(ctx);
+            return [{ input: "hello" }];
+          },
+        });
+        const driver = createE2eFullDriver({
+          launcher: async () => makeBrowser(),
+          scriptLoader: noopScriptLoader(),
+        });
+        try {
+          await driver.run(makeCtx(), {
+            key: "e2e_d6:showcase-test-slug",
+            backendUrl: "https://test.example.com",
+            features: ["voice"],
+          });
+        } finally {
+          vi.unstubAllEnvs();
+        }
+
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({
+          integrationSlug: "test-slug",
+          featureType: "voice",
+          transcriptionReplay: expected,
+        });
+      },
+    );
+  });
+
+  // The deployed aimock enforces inbound auth on the /__aimock control API.
+  // A journal read rejected for auth (key missing or wrong) must FAIL the
+  // feature verdict; other journal problems stay best-effort.
+  describe("aimock journal auth gates the verdict", () => {
+    const AIMOCK = "http://aimock.test:4010";
+
+    async function runWithJournal(
+      journalStatus: number,
+      env: Record<string, string>,
+    ) {
+      registerD5Script(makeScript(["agentic-chat"]));
+      const sideEmits: ProbeResult<unknown>[] = [];
+      const writer: ProbeResultWriter = {
+        write: async (r) => {
+          sideEmits.push(r);
+        },
+      };
+      const journalCalls: Headers[] = [];
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        if (String(input) === `${AIMOCK}/__aimock/journal`) {
+          journalCalls.push(new Headers(init?.headers));
+          return journalStatus === 200
+            ? Response.json([])
+            : new Response("{}", { status: journalStatus });
+        }
+        return new Response(null, { status: 204 });
+      });
+      const driver = createE2eFullDriver({
+        launcher: async () => makeBrowser(),
+        scriptLoader: noopScriptLoader(),
+      });
+      const result = await driver.run(
+        {
+          ...makeCtx({ writer }),
+          env: { AIMOCK_URL: AIMOCK, ...env },
+          fetchImpl,
+        },
+        {
+          key: "e2e_d6:showcase-test-slug",
+          backendUrl: "https://test.example.com",
+          features: ["agentic-chat"],
+        },
+      );
+      const sideRow = sideEmits.find(
+        (r) => r.key === "d6:test-slug/agentic-chat",
+      ) as ProbeResult<E2eFullFeatureSignal> | undefined;
+      return { result, sideRow, journalCalls };
+    }
+
+    it("fails the verdict when the journal read is rejected because the key is missing", async () => {
+      const { result, sideRow, journalCalls } = await runWithJournal(401, {});
+
+      expect(journalCalls).toHaveLength(1);
+      expect(journalCalls[0].has("authorization")).toBe(false);
+      expect(result.state).toBe("red");
+      expect((result.signal as E2eFullAggregateSignal).passed).toBe(0);
+      expect(sideRow!.state).toBe("red");
+      expect(sideRow!.signal.errorClass).toBe(AIMOCK_JOURNAL_AUTH_ERROR_CLASS);
+      expect(sideRow!.signal.errorDesc).toContain("AIMOCK_API_KEY unset");
+    });
+
+    it("fails the verdict when aimock rejects the configured key", async () => {
+      const { result, sideRow, journalCalls } = await runWithJournal(403, {
+        AIMOCK_API_KEY: "wrong-client-credential",
+      });
+
+      expect(journalCalls[0].get("authorization")).toBe(
+        "Bearer wrong-client-credential",
+      );
+      expect(result.state).toBe("red");
+      expect(sideRow!.state).toBe("red");
+      expect(sideRow!.signal.errorClass).toBe(AIMOCK_JOURNAL_AUTH_ERROR_CLASS);
+      expect(sideRow!.signal.errorDesc).toContain("AIMOCK_API_KEY rejected");
+    });
+
+    it("stays green when the keyed journal read succeeds", async () => {
+      const { result, sideRow, journalCalls } = await runWithJournal(200, {
+        AIMOCK_API_KEY: "good-client-credential",
+      });
+
+      expect(journalCalls[0].get("authorization")).toBe(
+        "Bearer good-client-credential",
+      );
+      expect(result.state).toBe("green");
+      expect(sideRow!.state).toBe("green");
+    });
+
+    it("keeps non-auth journal failures best-effort (verdict unchanged)", async () => {
+      const { result, sideRow } = await runWithJournal(500, {
+        AIMOCK_API_KEY: "good-client-credential",
+      });
+
+      expect(result.state).toBe("green");
       expect(sideRow!.state).toBe("green");
     });
   });

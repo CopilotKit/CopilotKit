@@ -1,7 +1,7 @@
 // Dedicated runtime for the Multimodal Attachments demo (Langroid).
 //
 // Why its own route? The backing agent (`multimodal_agent.py`) runs a
-// vision-capable model (gpt-4o). Every other cell in the showcase uses a
+// vision-capable model (gpt-6-luna). Every other cell in the showcase uses a
 // text-only, cheaper model. Registering this agent under the shared
 // `/api/copilotkit` runtime would silently upgrade *all* cells that share
 // that runtime to a vision model whenever the browser routed to this one
@@ -10,12 +10,12 @@
 // The page at `src/app/demos/multimodal/page.tsx` points its `runtimeUrl`
 // here and sets `agent="multimodal-demo"`.
 
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import {
   CopilotRuntime,
-  ExperimentalEmptyAdapter,
-  copilotRuntimeNextJSAppRouterEndpoint,
-} from "@copilotkit/runtime";
+  createCopilotRuntimeHandler,
+} from "@copilotkit/runtime/v2";
 import { HttpAgent } from "@ag-ui/client";
 
 const AGENT_URL = process.env.AGENT_URL || "http://localhost:8000";
@@ -31,15 +31,15 @@ const agents = {
 
 export const POST = async (req: NextRequest) => {
   try {
-    const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-      endpoint: "/api/copilotkit-multimodal",
-      serviceAdapter: new ExperimentalEmptyAdapter(),
+    const copilotHandler = createCopilotRuntimeHandler({
       runtime: new CopilotRuntime({
         // @ts-ignore -- see main route.ts
         agents,
       }),
+      basePath: "/api/copilotkit-multimodal",
+      mode: "single-route",
     });
-    return await handleRequest(req);
+    return await copilotHandler(req);
   } catch (error: unknown) {
     const e = error as { message?: string; stack?: string };
     return NextResponse.json(

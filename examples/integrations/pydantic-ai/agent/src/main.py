@@ -1,9 +1,23 @@
-from agent import ProverbsState, StateDeps, agent
+from agent import AppDeps, ProverbsState, agent
+from pydantic import ValidationError
+from pydantic_ai.ui.ag_ui import AGUIAdapter
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse
-from starlette.routing import Mount, Route
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
-agui_app = agent.to_ag_ui(deps=StateDeps(ProverbsState()))
+
+async def run_agent(request: Request) -> Response:
+    # Two steps instead of `dispatch_request`, which parses the request internally:
+    # `run_input` carries the page's AG-UI `context`, which the adapter does not use.
+    try:
+        adapter = await AGUIAdapter.from_request(request, agent=agent)
+    except ValidationError as e:
+        return Response(e.json(), status_code=422, media_type="application/json")
+    # Fresh deps per request: the adapter writes the client's state into
+    # `deps.state`, so a shared instance leaks state between threads, channels and users.
+    deps = AppDeps(state=ProverbsState(), context=adapter.run_input.context)
+    return adapter.streaming_response(adapter.run_stream(deps=deps))
 
 
 async def health(request):
@@ -13,7 +27,7 @@ async def health(request):
 app = Starlette(
     routes=[
         Route("/health", health),
-        Mount("/", app=agui_app),
+        Route("/", run_agent, methods=["POST"]),
     ]
 )
 

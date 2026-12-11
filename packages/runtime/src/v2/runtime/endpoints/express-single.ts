@@ -1,5 +1,5 @@
-import type { Router } from "express";
 import { createCopilotExpressHandler } from "./express";
+import type { CopilotExpressRouter } from "./express";
 import type { CopilotRuntimeLike } from "../core/runtime";
 import type { CopilotRuntimeHooks } from "../core/hooks";
 
@@ -27,7 +27,7 @@ interface CopilotSingleRouteExpressParams {
  * import { createCopilotEndpointSingleRouteExpress } from "@copilotkit/runtime/v2/express";
  *
  * const runtime = new CopilotRuntime({
- *   agents: { default: new BuiltInAgent({ model: "openai/gpt-4o-mini" }) },
+ *   agents: { default: new BuiltInAgent({ model: "openai/gpt-6-luna" }) },
  * });
  *
  * const app = express();
@@ -43,7 +43,7 @@ export function createCopilotEndpointSingleRouteExpress({
   runtime,
   basePath,
   hooks,
-}: CopilotSingleRouteExpressParams): Router {
+}: CopilotSingleRouteExpressParams): CopilotExpressRouter {
   return createCopilotExpressHandler({
     runtime,
     basePath,

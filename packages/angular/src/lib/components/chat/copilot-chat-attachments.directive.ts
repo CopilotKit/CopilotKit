@@ -8,6 +8,7 @@ import {
   input,
 } from "@angular/core";
 import {
+  createAttachmentContent,
   exceedsMaxSize,
   formatFileSize,
   generateVideoThumbnail,
@@ -20,6 +21,15 @@ import {
   type InputContent,
 } from "@copilotkit/shared";
 import { ChatState } from "../../chat-state";
+
+/**
+ * Whether a drag carries files. A drag that carries only text or a link belongs to the
+ * browser: claiming it would blur the chat and swallow a selection the user meant to drop
+ * into the input.
+ */
+function carriesFiles(dataTransfer: DataTransfer | null): boolean {
+  return Array.from(dataTransfer?.types ?? []).includes("Files");
+}
 
 @Directive({
   selector: "[copilotChatAttachments]",
@@ -40,18 +50,21 @@ export class CopilotChatAttachmentsDirective {
 
   onDragOver(event: DragEvent): void {
     if (!this.enabled) return;
+    if (!carriesFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
     this.chat.dragOver.set(true);
   }
 
   onDragLeave(event: DragEvent): void {
+    if (!carriesFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
     this.chat.dragOver.set(false);
   }
 
   async onDrop(event: DragEvent): Promise<void> {
+    if (!carriesFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
     this.chat.dragOver.set(false);
@@ -124,14 +137,7 @@ export class CopilotChatAttachmentsDirective {
     }
 
     for (const attachment of attachments) {
-      content.push({
-        type: attachment.type,
-        source: attachment.source,
-        metadata: {
-          ...(attachment.filename ? { filename: attachment.filename } : {}),
-          ...attachment.metadata,
-        },
-      } as InputContent);
+      content.push(createAttachmentContent(attachment));
     }
 
     return content;

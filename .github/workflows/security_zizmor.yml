@@ -53,8 +53,12 @@ jobs:
         # `min-severity: low` blocks PRs on the broadest set of findings
         # without flagging hypothetical-only `informational` notes. Drop
         # to `medium` if low-severity churn becomes a problem.
-        uses: zizmorcore/zizmor-action@6fc4b006235f201fdab3722e17240ab420d580e5 # v0.6.1
+        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
           min-severity: low
           advanced-security: false
           config: .github/zizmor.yml
+          # Pinned: with `latest`, each zizmor release can add audits that
+          # fail every PR touching a workflow. Bump it on purpose, and update
+          # .github/zizmor.yml in the same PR.
+          version: 1.32.0

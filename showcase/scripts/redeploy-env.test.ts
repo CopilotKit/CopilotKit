@@ -11,7 +11,10 @@ import {
   ENV_ID_BY_NAME,
   PRODUCTION_ENV_ID,
   SERVICES,
+  STAGING_ENV_ID,
 } from "./railway-envs";
+import * as docsVerification from "./verify-docs-deployment";
+import * as imageVerification from "./verify-image-deployment";
 
 describe("runRedeploy", () => {
   let consoleErrSpy: ReturnType<typeof vi.spyOn>;
@@ -48,7 +51,85 @@ describe("runRedeploy", () => {
     summary += s + "\n";
   };
 
-  it("default staging scope = 39 CI-built services + their imageOf consumers (harness-workers)", async () => {
+  it("counts superseded skips separately and keeps mixed errors blocking", async () => {
+    const result = await runRedeploy({
+      env: "staging",
+      services: ["docs", "showcase-mastra", "showcase-ag2"],
+      appendSummary,
+      redeploy: async (serviceId) =>
+        serviceId === SERVICES.docs.serviceId
+          ? {
+              ok: false,
+              skipped: true,
+              reason: "superseded",
+              supersededBy: "e".repeat(40),
+              supersedingImageDigest: `sha256:${"e".repeat(64)}`,
+              deploymentId: "fresh-docs",
+            }
+          : serviceId === SERVICES["showcase-ag2"].serviceId
+            ? { ok: false, error: "broken" }
+            : { ok: true },
+    });
+    expect(result).toMatchObject({
+      attempted: 3,
+      succeeded: 1,
+      skipped: 1,
+      failed: 1,
+      exitCode: 1,
+    });
+    expect(result.records.map((r) => [r.service, r.status])).toEqual([
+      ["docs", "skipped"],
+      ["showcase-ag2", "error"],
+      ["showcase-mastra", "ok"],
+    ]);
+    expect(result.records[0]).not.toHaveProperty("verified");
+    expect(result.records[0]).not.toHaveProperty("error");
+    expect(summary).toContain("- skipped: **1**");
+    expect(summary).toContain("SKIP");
+    expect(stdoutWriteSpy.mock.calls.flat().join("")).toContain("SKIP");
+  });
+
+  it("retains the verified docs deployment receipt in the artifact records", async () => {
+    const result = await runRedeploy({
+      env: "staging",
+      services: ["docs"],
+      appendSummary,
+      redeploy: async () => ({
+        ok: true,
+        deploymentId: "fresh-docs",
+        imageDigest: "sha256:expected",
+        verified: true,
+      }),
+    });
+    expect(result.records).toEqual([
+      {
+        service: "docs",
+        status: "ok",
+        deploymentId: "fresh-docs",
+        imageDigest: "sha256:expected",
+        verified: true,
+      },
+    ]);
+  });
+
+  it("fails the staging build on a docs deployment failure while still attempting independent services", async () => {
+    const redeploy = vi.fn(async (serviceId: string) =>
+      serviceId === SERVICES.docs.serviceId
+        ? { ok: false as const, error: "wrong docs image" }
+        : { ok: true as const },
+    );
+    const result = await runRedeploy({
+      env: "staging",
+      services: ["docs", "showcase-mastra"],
+      appendSummary,
+      redeploy,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.failed).toBe(1);
+    expect(result.succeeded).toBe(1);
+  });
+
+  it("default staging scope = 44 CI-built services + their imageOf consumers (harness-workers)", async () => {
     const seenNames: string[] = [];
     const redeploy = vi.fn(async (serviceId: string) => {
       // Reverse-lookup the SSOT name from serviceId so the test can
@@ -68,18 +149,17 @@ describe("runRedeploy", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    // 39 CI-built (27 showcase/infra incl. showcase-strands-typescript,
-    // now dual-env, + 12 starters) + harness-workers (imageOf consumer of
-    // showcase-harness) = 40. All 39 declare staging, so the env-aware
-    // default scope keeps every one of them.
-    expect(result.attempted).toBe(40);
-    expect(result.succeeded).toBe(40);
-    expect(redeploy).toHaveBeenCalledTimes(40);
+    // 44 CI-built services with staging instances + harness-workers.
+    expect(result.attempted).toBe(45);
+    expect(result.succeeded).toBe(45);
+    expect(redeploy).toHaveBeenCalledTimes(45);
     // pocketbase is now CI-built, so it IS in the default redeploy scope.
     expect(seenNames).toContain("pocketbase");
     // The TypeScript Strands integration declares staging, so it IS in the
     // staging default scope (and now prod too — see below).
     expect(seenNames).toContain("showcase-strands-typescript");
+    expect(seenNames).toContain("showcase-crewai-conversational-flows");
+    expect(seenNames).toContain("showcase-omnara");
     // S2: starters are CI-built, so they JOIN the default redeploy scope.
     expect(seenNames).toContain("starter-adk");
     expect(seenNames).toContain("starter-mastra");
@@ -142,14 +222,15 @@ describe("runRedeploy", () => {
     ]);
   });
 
-  it("default prod scope includes the dual-env worker (harness-workers) and dual-env showcase-strands-typescript", async () => {
+  it("default prod scope includes CI-built services with production instances", async () => {
     // The default scope is env-aware: a service joins the prod scope when it
     // declares a prod env. harness-workers is now dual-env (the prod worker was
     // backfilled into the SSOT), so the env-aware imageOf expansion pulls it
     // into the prod scope as a showcase-harness consumer. showcase-strands-typescript
-    // is also dual-env and joins. The prod default = the 40 services that
-    // declare prod (27 CI-built showcase/infra incl. showcase-strands-typescript
-    // + 12 starters + the imageOf-consumer harness-workers).
+    // is also dual-env and joins. CrewAI Conversational Flows now has a prod
+    // instance and joins too, as do google-antigravity, openai-agents-python,
+    // cloudflare-agents, and Omnara. The prod default has 45 services including
+    // the imageOf-consumer harness-workers.
     const seenNames: string[] = [];
     const redeploy = vi.fn(async (serviceId: string) => {
       const name = Object.entries(SERVICES).find(
@@ -163,12 +244,21 @@ describe("runRedeploy", () => {
       redeploy,
       appendSummary,
     });
-    expect(result.attempted).toBe(40);
+    expect(result.attempted).toBe(45);
     // harness-workers is now dual-env, so a prod redeploy of its showcase-harness
     // image bounces the prod worker too (it used to be silently skipped).
     expect(seenNames).toContain("harness-workers");
     // showcase-strands-typescript is dual-env, so it joins the prod scope.
     expect(seenNames).toContain("showcase-strands-typescript");
+    // CrewAI Conversational Flows is now dual-env, so it joins the prod scope.
+    expect(seenNames).toContain("showcase-crewai-conversational-flows");
+    expect(seenNames).toContain("showcase-omnara");
+    // google-antigravity is now dual-env, so it joins the prod scope.
+    expect(seenNames).toContain("showcase-google-antigravity");
+    // openai-agents-python is now dual-env, so it joins the prod scope.
+    expect(seenNames).toContain("showcase-openai-agents-python");
+    // cloudflare-agents is now dual-env, so it joins the prod scope.
+    expect(seenNames).toContain("showcase-cloudflare-agents");
     // S2: starters ARE in the default prod scope (CI-built, dual-env).
     expect(seenNames).toContain("starter-adk");
   });
@@ -223,6 +313,57 @@ describe("runRedeploy", () => {
     }
   });
 
+  it("makes a staging worker failure release-blocking without stopping independent services", async () => {
+    const redeploy = vi.fn(async (serviceId: string) =>
+      serviceId === SERVICES["harness-workers"].serviceId
+        ? { ok: false as const, error: "worker policy update failed" }
+        : { ok: true as const },
+    );
+
+    const result = await runRedeploy({
+      env: "staging",
+      redeploy,
+      appendSummary,
+      services: ["harness-workers", "showcase-mastra"],
+    });
+
+    expect(redeploy).toHaveBeenCalledTimes(2);
+    expect(result.exitCode).toBe(1);
+    expect(result.records).toEqual([
+      {
+        service: "harness-workers",
+        status: "error",
+        error: "worker policy update failed",
+      },
+      { service: "showcase-mastra", status: "ok" },
+    ]);
+  });
+
+  it("makes a thrown staging worker failure release-blocking without stopping independent services", async () => {
+    const redeploy = vi.fn(async (serviceId: string) => {
+      if (serviceId === SERVICES["harness-workers"].serviceId) {
+        throw new Error("worker request failed");
+      }
+      return { ok: true as const };
+    });
+
+    const result = await runRedeploy({
+      env: "staging",
+      redeploy,
+      appendSummary,
+      services: ["harness-workers", "showcase-mastra"],
+    });
+
+    expect(redeploy).toHaveBeenCalledTimes(2);
+    expect(result.exitCode).toBe(1);
+    expect(
+      result.records.map(({ service, status }) => ({ service, status })),
+    ).toEqual([
+      { service: "harness-workers", status: "error" },
+      { service: "showcase-mastra", status: "ok" },
+    ]);
+  });
+
   it("targets the prod env id when env=prod", async () => {
     const calls: Array<{ environmentId: string }> = [];
     const redeploy = vi.fn(async (_svc: string, environmentId: string) => {
@@ -240,7 +381,7 @@ describe("runRedeploy", () => {
     }
   });
 
-  it("treats per-service failures as non-fatal and exits 0", async () => {
+  it("fails staging on a per-service verification failure", async () => {
     // Deterministic: fail on a specific named service so the test does
     // not depend on the size of the default scope.
     const failTarget = SERVICES["showcase-mastra"].serviceId;
@@ -257,7 +398,7 @@ describe("runRedeploy", () => {
       appendSummary,
     });
 
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(1);
     expect(result.failed).toBe(1);
     expect(result.succeeded + result.failed).toBe(result.attempted);
     // Failure must be visible in the summary.
@@ -282,7 +423,7 @@ describe("runRedeploy", () => {
       appendSummary,
     });
 
-    expect(result.exitCode).toBe(0);
+    expect(result.exitCode).toBe(1);
     expect(result.failed).toBe(1);
     expect(summary).toMatch(/FAIL/);
   });
@@ -305,10 +446,7 @@ describe("runRedeploy", () => {
   });
 
   it("a registered NON-staging third env gets fail-loud semantics (exit 1 on per-service failure)", async () => {
-    // Exit-code policy is fail-loud by DEFAULT: staging is the single
-    // documented carve-out (non-fatal; verify-deploy is its gate). A future
-    // "preview" env must inherit prod-style fatal semantics without anyone
-    // remembering to extend an env allowlist.
+    // New environments inherit fail-loud semantics without an allowlist.
     ENV_ID_BY_NAME.preview = "preview-env-id-000";
     try {
       const redeploy = vi.fn(async () => ({
@@ -323,15 +461,14 @@ describe("runRedeploy", () => {
       });
       expect(result.failed).toBe(1);
       expect(result.exitCode).toBe(1);
-      // The "non-fatal" summary note is staging-only — a fatal env must
-      // not claim its failures are non-fatal.
+      // No failed deployment should be described as non-fatal.
       expect(summary).not.toMatch(/non-fatal/);
     } finally {
       delete ENV_ID_BY_NAME.preview;
     }
   });
 
-  it("staging keeps the non-fatal note in the failure summary (the documented carve-out)", async () => {
+  it("staging describes failed verification as release-blocking", async () => {
     const redeploy = vi.fn(async () => ({
       ok: false as const,
       error: "boom",
@@ -342,8 +479,8 @@ describe("runRedeploy", () => {
       appendSummary,
       services: ["showcase-mastra"],
     });
-    expect(result.exitCode).toBe(0);
-    expect(summary).toMatch(/non-fatal/);
+    expect(result.exitCode).toBe(1);
+    expect(summary).toMatch(/verification failed/);
   });
 
   it("sanitizes per-service THROWN error messages through sanitizeErrorBody", async () => {
@@ -426,6 +563,32 @@ describe("runRedeploy", () => {
     } finally {
       stderrSpy.mockRestore();
     }
+  });
+
+  it("bounds staging deployment verification concurrency and keeps every receipt", async () => {
+    let active = 0;
+    let peak = 0;
+    const result = await runRedeploy({
+      env: "staging",
+      appendSummary,
+      concurrency: 3,
+      services: [
+        "showcase-mastra",
+        "showcase-ag2",
+        "showcase-agno",
+        "showcase-llamaindex",
+      ],
+      redeploy: async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+        return { ok: true };
+      },
+    });
+    expect(peak).toBe(3);
+    expect(result.records).toHaveLength(4);
+    expect(result.exitCode).toBe(0);
   });
 
   it("env=prod returns exitCode 0 when all services succeed", async () => {
@@ -575,12 +738,13 @@ describe("resolveTargetServices", () => {
 
   it("returns the CI_BUILT_SERVICES set sorted when given undefined", () => {
     const resolved = resolveTargetServices(undefined);
-    // 27 showcase/infra CI-built (incl. showcase-strands-typescript) + 12
-    // starters = 39. resolveTargetServices returns the FULL CI_BUILT set;
+    // 32 showcase/infra services + 12 starters.
+    // resolveTargetServices returns the FULL CI_BUILT set;
     // the env-aware narrowing happens later in runRedeploy, not here.
-    expect(resolved.length).toBe(39);
+    expect(resolved.length).toBe(44);
     // pocketbase is now CI-built and part of the default scope.
     expect(resolved).toContain("pocketbase");
+    expect(resolved).toContain("showcase-crewai-conversational-flows");
     // S2: starters are CI-built and part of the default scope.
     expect(resolved).toContain("starter-adk");
     // webhooks remains out-of-band.
@@ -601,10 +765,17 @@ describe("resolveTargetServices", () => {
 });
 
 describe("makeLiveRedeploy", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  beforeEach(() => {
+    vi.spyOn(imageVerification, "readExpectedImage").mockResolvedValue({
+      digests: [digest],
+    });
+  });
   afterEach(() => {
     // restoreAllMocks does NOT undo stubGlobal — unstub explicitly or the
     // fetch stub leaks into other files under fork reuse.
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   function stubFetch(
@@ -614,6 +785,285 @@ describe("makeLiveRedeploy", () => {
     vi.stubGlobal("fetch", fetchMock);
     return fetchMock;
   }
+
+  it.each(["showcase-mastra", "harness-workers", "docs"])(
+    "returns a typed preflight skip without mutations for %s",
+    async (name) => {
+      const error = new imageVerification.SupersededImageError(
+        "e".repeat(40),
+        digest,
+      );
+      vi.mocked(imageVerification.readExpectedImage).mockRejectedValue(error);
+      vi.spyOn(docsVerification, "readExpectedDocsImage").mockRejectedValue(
+        error,
+      );
+      const fetchMock = stubFetch(async () => {
+        throw new Error("must not mutate");
+      });
+      await expect(
+        makeLiveRedeploy("token", {
+          expectedImageTag: "d".repeat(40),
+          ...(name === "docs" ? { docsExpectedImage: "built" } : {}),
+        })(SERVICES[name].serviceId, STAGING_ENV_ID),
+      ).resolves.toEqual({
+        ok: false,
+        skipped: true,
+        reason: "superseded",
+        supersededBy: "e".repeat(40),
+        supersedingImageDigest: digest,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+  it("retains the exact deployment id on a superseded race without marking it verified", async () => {
+    vi.spyOn(imageVerification, "verifyImageDeployment").mockRejectedValue(
+      new imageVerification.SupersededImageError("e".repeat(40), digest),
+    );
+    stubFetch(
+      async () =>
+        new Response(
+          JSON.stringify({ data: { serviceInstanceDeployV2: "fresh-race" } }),
+        ),
+    );
+    await expect(
+      makeLiveRedeploy("token")(
+        SERVICES["showcase-mastra"].serviceId,
+        STAGING_ENV_ID,
+      ),
+    ).resolves.toEqual({
+      ok: false,
+      skipped: true,
+      reason: "superseded",
+      supersededBy: "e".repeat(40),
+      supersedingImageDigest: digest,
+      deploymentId: "fresh-race",
+    });
+  });
+
+  it.each(
+    Object.entries(SERVICES).filter(
+      ([, entry]) => entry.autoUpdates.staging === "unmanaged",
+    ),
+  )(
+    "preserves the configured pinned image when explicitly redeploying unmanaged %s",
+    async (_name, entry) => {
+      const fetchMock = stubFetch(
+        async () =>
+          new Response(
+            JSON.stringify({ data: { serviceInstanceRedeploy: true } }),
+          ),
+      );
+      await expect(
+        makeLiveRedeploy("test-token", { expectedImageTag: "d".repeat(40) })(
+          entry.serviceId,
+          STAGING_ENV_ID,
+        ),
+      ).resolves.toEqual({ ok: true });
+      expect(imageVerification.readExpectedImage).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+      expect(request.query).toContain("serviceInstanceRedeploy(");
+      expect(request.query).not.toContain("serviceInstanceDeployV2");
+      expect(request.variables).toEqual({
+        serviceId: entry.serviceId,
+        environmentId: STAGING_ENV_ID,
+      });
+    },
+  );
+
+  it.each(["showcase-crewai-conversational-flows", "starter-adk"])(
+    "creates a fresh staging deployment for %s instead of replaying its snapshot",
+    async (name) => {
+      const fetchMock = stubFetch(async (_url, init) => {
+        const { query } = JSON.parse(String(init?.body));
+        return new Response(
+          JSON.stringify({
+            data: query.includes("serviceInstanceDeployV2")
+              ? { serviceInstanceDeployV2: "fresh-image" }
+              : {
+                  deployment: {
+                    id: "fresh-image",
+                    serviceId: SERVICES[name].serviceId,
+                    environmentId: STAGING_ENV_ID,
+                    status: "SUCCESS",
+                    meta: { imageDigest: digest },
+                  },
+                },
+          }),
+        );
+      });
+      const result = await makeLiveRedeploy("test-token")(
+        SERVICES[name].serviceId,
+        STAGING_ENV_ID,
+      );
+      expect(result).toEqual({
+        ok: true,
+        deploymentId: "fresh-image",
+        imageDigest: digest,
+        verified: true,
+      });
+      expect(
+        JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).query,
+      ).toContain("serviceInstanceDeployV2");
+      expect(
+        JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).query,
+      ).not.toContain("serviceInstanceRedeploy");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("records a staging agent failure when SUCCESS still serves the previous image", async () => {
+    stubFetch(async (_url, init) => {
+      const { query } = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          data: query.includes("serviceInstanceDeployV2")
+            ? { serviceInstanceDeployV2: "fresh-agent" }
+            : {
+                deployment: {
+                  id: "fresh-agent",
+                  serviceId: SERVICES["showcase-mastra"].serviceId,
+                  environmentId: STAGING_ENV_ID,
+                  status: "SUCCESS",
+                  meta: { imageDigest: `sha256:${"b".repeat(64)}` },
+                },
+              },
+        }),
+      );
+    });
+    await expect(
+      makeLiveRedeploy("test-token")(
+        SERVICES["showcase-mastra"].serviceId,
+        STAGING_ENV_ID,
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      deploymentId: "fresh-agent",
+      error: expect.stringMatching(/image digest/),
+    });
+  });
+
+  it.each(["showcase-mastra", "starter-adk", "harness-workers", "webhooks"])(
+    "selects this build for %s or latest for its out-of-band image",
+    async (name) => {
+      const read = vi
+        .mocked(imageVerification.readExpectedImage)
+        .mockImplementation(() => {
+          throw new Error("stop before mutation");
+        });
+      const fetchMock = stubFetch(async () => {
+        throw new Error("must not mutate");
+      });
+      await expect(
+        makeLiveRedeploy("test-token", { expectedImageTag: "d".repeat(40) })(
+          SERVICES[name].serviceId,
+          STAGING_ENV_ID,
+        ),
+      ).rejects.toThrow("stop before mutation");
+      const repo =
+        name === "harness-workers"
+          ? "showcase-harness"
+          : name === "webhooks"
+            ? "showcase-eval-webhook"
+            : name;
+      expect(read).toHaveBeenCalledWith(
+        `ghcr.io/copilotkit/${repo}:${name === "webhooks" ? "latest" : "d".repeat(40)}`,
+        expect.objectContaining({
+          requireCommit: name !== "webhooks",
+          checkLatest: name !== "webhooks",
+        }),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records the fresh deployment ID when CI verification rejects an old image", async () => {
+    vi.spyOn(docsVerification, "readExpectedDocsImage").mockResolvedValue({
+      digests: [`sha256:${"a".repeat(64)}`],
+    });
+    const fetchMock = stubFetch(async (_url, init) => {
+      const { query } = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          data: query.includes("serviceInstanceDeployV2")
+            ? { serviceInstanceDeployV2: "fresh-docs" }
+            : {
+                deployment: {
+                  id: "fresh-docs",
+                  serviceId: SERVICES.docs.serviceId,
+                  environmentId: STAGING_ENV_ID,
+                  status: "SUCCESS",
+                  meta: { imageDigest: `sha256:${"b".repeat(64)}` },
+                },
+              },
+        }),
+      );
+    });
+    const outcome = await makeLiveRedeploy("test-token", {
+      docsExpectedImage: "built-image",
+    })(SERVICES.docs.serviceId, STAGING_ENV_ID);
+    expect(outcome).toMatchObject({
+      ok: false,
+      deploymentId: "fresh-docs",
+      error: expect.stringMatching(/image digest/),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("creates a fresh staging docs deployment instead of replaying an old pinned image", async () => {
+    vi.spyOn(docsVerification, "verifyDocsDeployment").mockResolvedValue({
+      imageDigest: digest,
+    });
+    const fetchMock = stubFetch(async () => ({
+      ok: true,
+      json: async () => ({
+        data: {
+          serviceInstanceRedeploy: true,
+          serviceInstanceDeployV2: "fresh-docs-deployment",
+        },
+      }),
+    }));
+
+    const outcome = await makeLiveRedeploy("test-token")(
+      SERVICES.docs.serviceId,
+      STAGING_ENV_ID,
+    );
+
+    expect(outcome).toEqual({
+      ok: true,
+      deploymentId: "fresh-docs-deployment",
+      imageDigest: digest,
+      verified: true,
+    });
+    const request = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(request.query).toContain("serviceInstanceDeployV2");
+    expect(request.query).not.toContain("serviceInstanceRedeploy");
+    expect(request.variables).toEqual({
+      serviceId: SERVICES.docs.serviceId,
+      environmentId: STAGING_ENV_ID,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, null, "", " ", true])(
+    "rejects a missing or malformed fresh docs deployment ID (%s)",
+    async (deploymentId) => {
+      stubFetch(async () => ({
+        ok: true,
+        json: async () => ({
+          data: {
+            serviceInstanceRedeploy: true,
+            serviceInstanceDeployV2: deploymentId,
+          },
+        }),
+      }));
+      const outcome = await makeLiveRedeploy("test-token")(
+        SERVICES.docs.serviceId,
+        STAGING_ENV_ID,
+      );
+      expect(outcome.ok).toBe(false);
+    },
+  );
 
   it("passes an abort signal so a hung Railway API records a per-service FAIL", async () => {
     // Without a timeout signal a hung Railway API stalls the CI job until
@@ -633,6 +1083,92 @@ describe("makeLiveRedeploy", () => {
     expect(capturedInit?.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("updates the staging worker policy and replica count before deploying desired state", async () => {
+    const fetchMock = stubFetch(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        query: string;
+      };
+      if (body.query.includes("serviceInstanceUpdate")) {
+        return {
+          ok: true,
+          json: async () => ({ data: { serviceInstanceUpdate: true } }),
+        };
+      }
+      if (body.query.includes("serviceInstanceDeployV2")) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: { serviceInstanceDeployV2: "deployment-id" },
+          }),
+        };
+      }
+      return new Response(
+        JSON.stringify({
+          data: {
+            deployment: {
+              id: "deployment-id",
+              serviceId: SERVICES["harness-workers"].serviceId,
+              environmentId: STAGING_ENV_ID,
+              status: "SUCCESS",
+              meta: { imageDigest: digest },
+            },
+          },
+        }),
+      );
+    });
+
+    const outcome = await makeLiveRedeploy("test-token")(
+      SERVICES["harness-workers"].serviceId,
+      STAGING_ENV_ID,
+    );
+
+    expect(outcome).toEqual({
+      ok: true,
+      deploymentId: "deployment-id",
+      imageDigest: digest,
+      verified: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const requests = fetchMock.mock.calls.map(([, init]) =>
+      JSON.parse(String(init?.body)),
+    );
+    expect(requests[0]).toMatchObject({
+      variables: {
+        serviceId: SERVICES["harness-workers"].serviceId,
+        environmentId: STAGING_ENV_ID,
+        input: {
+          source: {
+            image: "ghcr.io/copilotkit/showcase-harness:latest",
+          },
+          restartPolicyType: "ALWAYS",
+          multiRegionConfig: {
+            "us-west2": { numReplicas: 6 },
+          },
+        },
+      },
+    });
+    expect(requests[0].query).toContain("serviceInstanceUpdate");
+    expect(requests[1].query).toContain("serviceInstanceDeployV2");
+  });
+
+  it("does not deploy the staging worker when its policy update fails", async () => {
+    const fetchMock = stubFetch(async () => ({
+      ok: true,
+      json: async () => ({ data: { serviceInstanceUpdate: false } }),
+    }));
+
+    const outcome = await makeLiveRedeploy("test-token")(
+      SERVICES["harness-workers"].serviceId,
+      STAGING_ENV_ID,
+    );
+
+    expect(outcome).toEqual({
+      ok: false,
+      error: "serviceInstanceUpdate returned false",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("sanitizes GraphQL errors[].message through sanitizeErrorBody", async () => {
     // Consistency with the HTTP-error path: GraphQL error strings can be
     // multi-KB / markdown-breaking too. Angle brackets + newlines must be
@@ -649,7 +1185,8 @@ describe("makeLiveRedeploy", () => {
     const redeploy = makeLiveRedeploy("test-token");
     const outcome = await redeploy("svc-id", "env-id");
     expect(outcome.ok).toBe(false);
-    if (!outcome.ok) {
+    expect(outcome).toHaveProperty("error");
+    if ("error" in outcome) {
       expect(outcome.error).toBe(`boom scriptline2; ${"x".repeat(200)}…`);
     }
   });
@@ -666,7 +1203,8 @@ describe("makeLiveRedeploy", () => {
     const redeploy = makeLiveRedeploy("test-token");
     const outcome = await redeploy("svc-id", "env-id");
     expect(outcome.ok).toBe(false);
-    if (!outcome.ok) {
+    expect(outcome).toHaveProperty("error");
+    if ("error" in outcome) {
       expect(outcome.error).toMatch(/^HTTP 503: /);
       expect(outcome.error).not.toMatch(/[<>\n]/);
       expect(outcome.error).toMatch(/…$/);

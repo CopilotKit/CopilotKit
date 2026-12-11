@@ -1,8 +1,9 @@
-ag2[openai,ag-ui]>=0.9.0
-ag-ui-protocol>=0.1.10
+ag2[openai,ag-ui,mcp]==1.1.2
 fastapi>=0.115.0
 uvicorn>=0.34.0
 httpx>=0.27.0
 python-dotenv==1.0.1
-pypdf>=4.0.0
-openai>=1.50.0
+# opentelemetry-api 1.46.0 changed _logs.get_logger(), which breaks the
+# telemetry in fastapi >=0.163 and agent-framework. Remove the cap once
+# upstream supports 1.46.
+opentelemetry-api<1.46

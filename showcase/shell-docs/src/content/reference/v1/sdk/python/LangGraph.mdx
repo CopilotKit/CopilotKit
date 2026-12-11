@@ -1,6 +1,6 @@
 ---
 title: "LangGraph SDK"
-description: "The CopilotKit LangGraph SDK for Python allows you to build and run LangGraph workflows with CopilotKit."
+description: "Use the CopilotKit LangGraph SDK for Python to build and run LangGraph workflows with CopilotKit."
 ---
 
 {
@@ -23,7 +23,7 @@ Customize the LangGraph configuration for use in CopilotKit.
     ### Examples
 
     Disable emitting messages and tool calls:
-    
+
     ```python
     from copilotkit.langgraph import copilotkit_customize_config
 
@@ -88,7 +88,7 @@ Exits the current agent after the run completes. Calling copilotkit_exit() will
     ```python
     from copilotkit.langgraph import copilotkit_exit
 
-    def my_node(state: Any):
+    async def my_node(state: Any, config: RunnableConfig):
         await copilotkit_exit(config)
         return state
     ```
@@ -178,7 +178,10 @@ Manually emits a tool call to CopilotKit.
     ```python
     from copilotkit.langgraph import copilotkit_emit_tool_call
 
-    await copilotkit_emit_tool_call(config, name="SearchTool", args={"steps": 10})
+    auto_id = await copilotkit_emit_tool_call(config, name="SearchTool", args={"steps": 10})
+
+    # With a custom ID for correlation/idempotency:
+    custom_id = await copilotkit_emit_tool_call(config, name="SearchTool", args={"steps": 10}, tool_call_id="my-custom-id")
     ```
 
 ### Parameters
@@ -195,9 +198,42 @@ The name of the tool to emit.
 The arguments to emit.
 </PropertyReference>
 
+<PropertyReference name="tool_call_id" type="Optional[str]" > 
+Optional tool call ID. If not provided, a random UUID is generated. When provided, this ID is used as the toolCallId and parentMessageId in AG-UI protocol events. The caller is responsible for ensuring uniqueness.
+</PropertyReference>
+
 ### Returns
 
-<PropertyReference name="returns" type="Awaitable[bool]">
-Always return True.
+<PropertyReference name="returns" type="str">
+The tool call ID used for the emitted tool call.
 </PropertyReference>
+
+## copilotkit_interrupt
+
+Interrupts the graph to ask the user through CopilotKit, and returns the answer.
+
+### Parameters
+
+<PropertyReference name="message" type="Optional[str]" > 
+A message to show the user. Pass either `message` or `action`.
+</PropertyReference>
+
+<PropertyReference name="action" type="Optional[str]" > 
+The name of a frontend action to call.
+</PropertyReference>
+
+<PropertyReference name="args" type="Optional[Dict[str, Any]]" > 
+The arguments for `action`.
+</PropertyReference>
+
+### Returns
+
+<PropertyReference name="returns" type="Tuple[str, Any]">
+The answer as a string, and the raw response.
+</PropertyReference>
+
+## CopilotKitState
+
+LangGraph state with a `copilotkit` key that holds the frontend actions and
+    context from CopilotKit.
 

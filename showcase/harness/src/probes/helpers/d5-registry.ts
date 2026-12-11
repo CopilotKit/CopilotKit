@@ -1,3 +1,4 @@
+import type { A2uiFormat } from "./a2ui-format.js";
 /**
  * D5 — script registry.
  *
@@ -65,8 +66,10 @@ export type D5FeatureType =
   | "frontend-tools"
   | "frontend-tools-async"
   | "threadid-frontend-tool-roundtrip"
-  // Reasoning family — reasoning/thinking block + final answer.
-  | "reasoning-display"
+  // Reasoning family — custom slot and built-in/default slot are separate
+  // probe identities so an integration declaring both must pass both routes.
+  | "reasoning-custom"
+  | "reasoning-default"
   // State family — streaming state updates and read-only agent context.
   | "shared-state-streaming"
   | "readonly-state-context"
@@ -98,7 +101,7 @@ export type D5FeatureType =
   // Tool-rendering with reasoning chain — combines per-tool renderers
   // (WeatherCard / FlightListCard / catchall) with a `reasoningMessage`
   // slot rendering reasoning tokens. Distinct from `tool-rendering`
-  // (no reasoning) and `reasoning-display` (no per-tool renderers).
+  // (no reasoning) and the reasoning display probes (no per-tool renderers).
   | "tool-rendering-reasoning-chain"
   // BYOC family — bring-your-own-component structured-output rendering
   // (one literal covers hashbrown + json-render via preNavigateRoute).
@@ -150,7 +153,8 @@ const D5_FEATURE_TYPES: readonly D5FeatureType[] = [
   "frontend-tools",
   "frontend-tools-async",
   "threadid-frontend-tool-roundtrip",
-  "reasoning-display",
+  "reasoning-custom",
+  "reasoning-default",
   "shared-state-streaming",
   "readonly-state-context",
   "gen-ui-declarative",
@@ -204,6 +208,14 @@ export interface D5BuildContext {
   integrationSlug: string;
   featureType: D5FeatureType;
   baseUrl: string;
+  /** Optional server inference format; omitted preserves each integration default. */
+  a2uiFormat?: A2uiFormat;
+  /**
+   * Whether this environment replays the integration's audio transcription
+   * from aimock, so the voice script may upload its sample. Omitted means
+   * no replay: a runtime reporting transcription on may use a real provider.
+   */
+  transcriptionReplay?: boolean;
 }
 
 /**

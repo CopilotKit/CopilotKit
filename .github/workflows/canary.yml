@@ -37,6 +37,9 @@ on:
           - monorepo
           - angular
           - channels
+          - intelligence-langgraph
+          - intelligence-mastra
+          - svelte
           # Sentinel, not a scope (see ALL_SCOPES in scripts/release/lib/config.ts):
           # publishes every scope from this commit under one shared canary id.
           # Required whenever the change spans scopes, because cross-scope
@@ -56,6 +59,25 @@ on:
         required: false
         default: false
         type: boolean
+  # release / rc (rc.yml) calls this to publish a release candidate instead of
+  # a canary. It runs in the caller's context, so the ref guard and canary ref
+  # below apply to the release-line branch that was pushed.
+  workflow_call:
+    inputs:
+      scope:
+        required: true
+        type: string
+      rc:
+        description: "Release-candidate base X.Y.Z; see publish-release.yml's rc input."
+        required: true
+        type: string
+      dry_run:
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      DEVOPS_BOT_PRIVATE_KEY:
+        required: true
 
 concurrency:
   # Serialize repeated dispatches on the same source branch FOR THE SAME SCOPE.
@@ -64,7 +86,9 @@ concurrency:
   # The scope is folded into the key so canaries for different scopes (e.g.
   # `monorepo` vs `angular`) on the same branch run in independent lanes instead
   # of queuing behind each other (cancel-in-progress: false).
-  group: canary-publish-${{ inputs.scope }}-${{ github.ref }}
+  # Dry runs get their own lane too: GitHub keeps one pending run per group, so
+  # a dry run sharing the group could replace a queued publish.
+  group: canary-publish-${{ inputs.scope }}-${{ github.ref }}${{ inputs.dry_run == true && '-dry-run' || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -115,9 +139,21 @@ jobs:
             exit 1
           fi
 
+      - name: Validate rc
+        if: inputs.rc != ''
+        env:
+          RC: ${{ inputs.rc }}
+        run: |
+          set -euo pipefail
+          # Same reasoning as "Validate suffix": fail before any ref exists.
+          if ! [[ "$RC" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid rc '$RC'. Expected a release-line branch name such as 2.0.0."
+            exit 1
+          fi
+
       - name: Mint devops-bot token
         id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           app-id: 1108748
           private-key: ${{ secrets.DEVOPS_BOT_PRIVATE_KEY }}
@@ -187,6 +223,7 @@ jobs:
           BRANCH: ${{ steps.slug.outputs.branch }}
           SCOPE: ${{ inputs.scope }}
           SUFFIX: ${{ inputs.suffix }}
+          RC: ${{ inputs.rc }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -203,6 +240,7 @@ jobs:
             -f mode=prerelease \
             -f scope="$SCOPE" \
             -f suffix="$SUFFIX" \
+            -f rc="$RC" \
             -f dry-run="$DRY_RUN"
 
           # The dispatch went through. If anything from here on fails BEFORE a run
@@ -225,7 +263,9 @@ jobs:
           RUN_ID=""
           ERR=$(mktemp)
           for i in $(seq 1 30); do
-            sleep 6
+            # Poll BEFORE sleeping: Actions has usually indexed the run by the
+            # time the dispatch call returns, so sleeping first paid a guaranteed
+            # 6s on every canary. Same 30-attempt / 3-min tolerance.
             RUN_ID=$(gh run list \
               --repo "$GITHUB_REPOSITORY" \
               --workflow=publish-release.yml \
@@ -241,6 +281,7 @@ jobs:
             if [ -n "$RUN_ID" ]; then
               break
             fi
+            sleep 6
           done
           if [ -z "$RUN_ID" ]; then
             echo "::error::Dispatched publish-release run never appeared on ${BRANCH}. Leaving the ref in place for debugging; delete it manually once resolved."
@@ -259,6 +300,7 @@ jobs:
             echo "## Canary publish"
             echo ""
             echo "- **Scope:** \`${SCOPE}\`"
+            if [ -n "$RC" ]; then echo "- **Release candidate of:** \`${RC}\`"; fi
             echo "- **Source branch:** \`${GITHUB_REF_NAME}\`"
             echo "- **Delegated run:** ${RUN_URL}"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -280,7 +322,7 @@ jobs:
         # token minted at job start can be expired by cleanup time. Mint a
         # fresh one. Same condition as the delete step below.
         if: always() && steps.slug.outputs.branch != '' && (steps.dispatch.outputs.located == 'true' || steps.dispatch.outputs.dispatched != 'true')
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           app-id: 1108748
           private-key: ${{ secrets.DEVOPS_BOT_PRIVATE_KEY }}

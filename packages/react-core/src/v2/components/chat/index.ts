@@ -7,6 +7,7 @@ export {
 export {
   default as CopilotChatAssistantMessage,
   type CopilotChatAssistantMessageProps,
+  type CopilotChatFeedbackMessage,
 } from "./CopilotChatAssistantMessage";
 
 export {
@@ -37,7 +38,12 @@ export {
 
 export {
   default as CopilotChatMessageView,
+  messageGroup,
+  messageRow,
   type CopilotChatMessageViewProps,
+  type MessageGroup,
+  type MessageGroupWrapperProps,
+  type MessageRow,
 } from "./CopilotChatMessageView";
 
 export {
@@ -94,3 +100,19 @@ export type {
 } from "@copilotkit/shared";
 
 export type { AutoScrollMode } from "./normalize-auto-scroll";
+
+export {
+  default as CopilotChatToolCallGroup,
+  type CopilotChatToolCallGroupProps,
+  type CopilotChatToolCallGroupAppearance,
+} from "./CopilotChatToolCallGroup";
+
+export {
+  default as CopilotChatWorkSummary,
+  type CopilotChatWorkSummaryProps,
+} from "./CopilotChatWorkSummary";
+
+export type {
+  CopilotChatToolCallDisplay,
+  ToolCallEntry,
+} from "./tool-call-layout";

@@ -5,13 +5,14 @@ icon: "lucide/Play"
 hideTOC: true
 ---
 
-<OpsPlatformCTA
-  variant="card"
-  title="Ship LlamaIndex to production"
-  body="Add persistent threads and the inspector with the Enterprise Intelligence Platform."
-  ctaLabel="Create a free account"
-  surface="docs_llamaindex_quickstart"
-/>
+import OpenInspectorStep from "@/snippets/shared/inspector/open-inspector-step.mdx";
+
+
+## Start with your coding agent
+
+Use this prompt to connect your LlamaIndex agent to CopilotKit and verify a working conversation. Your coding agent will follow this guide in your project, or you can work through the manual steps below.
+
+<PageAgentPrompt />
 
 ## Prerequisites
 
@@ -26,9 +27,9 @@ Before you begin, you'll need the following:
 
 <Steps>
     <Step>
-        ### Create a free account
+        ### Set up CopilotKit Intelligence
 
-        <SignupLink surface="docs_llamaindex_quickstart_step1">Sign up for a free developer account</SignupLink> on our Enterprise Intelligence Platform to get a license key. You'll use it later to enable persistent threads and the inspector.
+        <SignupLink surface="docs_llamaindex_quickstart_step1">Sign in to cloud-hosted Intelligence</SignupLink>. You will connect the app after you create it below.
     </Step>
 
     <Step>
@@ -55,8 +56,8 @@ Before you begin, you'll need the following:
                 The CLI walks you through:
 
                 - **Project name**
-                - **Enterprise Intelligence Platform** — persistent threads and the inspector. Choose **Yes** to scaffold a project pre-wired for the platform (the CLI walks you through sign-up, or you can [create an account](https://dashboard.operations.copilotkit.ai/?utm_source=docs&utm_medium=cta&utm_campaign=intelligence&utm_content=docs_cli_prompt) first), or **No** for a standard LlamaIndex setup.
-                - **Framework** — pick **LlamaIndex** when prompted.
+                - **CopilotKit Intelligence**: persistent threads and the Inspector. Choose **Yes** for a project that is wired to Intelligence. Choose **No** for a standard LlamaIndex setup. If you choose **Yes**, the CLI walks you through sign-up.
+                - **Framework**: pick **LlamaIndex** when prompted.
             </Step>
             <Step>
                 ### Install dependencies
@@ -76,7 +77,7 @@ Before you begin, you'll need the following:
                 ```
 
                 <Callout type="info" title="What about other models?">
-                  The starter template is configured to use OpenAI's GPT-4o by default, but you can modify it to use any language model supported by LlamaIndex.
+                  The starter template uses OpenAI's `gpt-6-luna` by default, but you can modify it to use any language model supported by LlamaIndex.
                 </Callout>
             </Step>
             <Step>
@@ -108,9 +109,9 @@ Before you begin, you'll need the following:
                 This will start both the UI and agent servers concurrently.
             </Step>
             <Step>
-                ### 🎉 Start chatting!
+                ### Start chatting
 
-                Your AI agent is now ready to use! Navigate to `localhost:3000` and start prompting it:
+                Your AI agent is now ready to use. Navigate to `localhost:3000` and start prompting it:
 
                 ```
                 What tools do you have access to?
@@ -126,13 +127,18 @@ Before you begin, you'll need the following:
 
                 <Accordions className="mb-4">
                     <Accordion title="Troubleshooting">
-                        - If you're having connection issues, try using `0.0.0.0` or `127.0.0.1` instead of `localhost`
-                        - Make sure your agent is running on port 8000
-                        - Check that your OpenAI API key is correctly set
+                        - If the chat cannot connect to the agent, use `0.0.0.0` or `127.0.0.1` instead of `localhost`.
+                        - If the chat shows a connection error, make sure that the `agent` lines in the `npm run dev` output show `Uvicorn running on http://127.0.0.1:9000`.
+                        - If the `agent` lines show an OpenAI `AuthenticationError`, make sure that `OPENAI_API_KEY` in `agent/.env` holds a valid key.
                     </Accordion>
                 </Accordions>
 
             </Step>
+
+    <Step>
+        <OpenInspectorStep components={props.components} />
+    </Step>
+
         </TailoredContentOption>
         <TailoredContentOption
             id="bring-your-own"
@@ -155,7 +161,7 @@ Before you begin, you'll need the following:
                 Add LlamaIndex with AG-UI support and uvicorn to your project:
 
                 ```bash
-                uv add llama-index llama-index-llms-openai llama-index-protocols-ag-ui fastapi uvicorn
+                uv add llama-index llama-index-llms-openai-like llama-index-protocols-ag-ui fastapi uvicorn
                 ```
 
                 <Callout type="info" title="What is AG-UI?">
@@ -172,7 +178,7 @@ Before you begin, you'll need the following:
                 ```
 
                 <Callout type="info" title="What about other models?">
-                  This example uses OpenAI's GPT-4o, but you can modify it to use any language model supported by LlamaIndex.
+                  This example uses OpenAI's `gpt-6-luna`. To use another model, change `OpenAI(model=...)`, or use another LLM class that LlamaIndex supports.
                 </Callout>
             </Step>
             <Step>
@@ -182,11 +188,17 @@ Before you begin, you'll need the following:
 
                 ```python title="main.py"
                 from fastapi import FastAPI
-                from llama_index.llms.openai import OpenAI
+                from llama_index.llms.openai_like import OpenAILike
                 from llama_index.protocols.ag_ui.router import get_ag_ui_workflow_router
 
                 # Initialize the LLM
-                llm = OpenAI(model="gpt-5.4")
+                llm = OpenAILike(
+                    model="gpt-6-luna",
+                    context_window=1_050_000,
+                    is_chat_model=True,
+                    is_function_calling_model=True,
+                    additional_kwargs={"reasoning_effort": "none"},
+                )
 
                 # Create the AG-UI workflow router
                 agentic_chat_router = get_ag_ui_workflow_router(
@@ -232,45 +244,88 @@ Before you begin, you'll need the following:
                 ```
             </Step>
             <Step>
-                ### Setup Copilot Runtime
+                ### Add the Copilot Runtime route
 
                 Create an API route to connect CopilotKit to your LlamaIndex agent:
 
-                ```tsx title="app/api/copilotkit/route.ts"
+                ```tsx title="app/api/copilotkit/[[...slug]]/route.ts" doctest="component"
                 import {
+                  CopilotKitIntelligence,
                   CopilotRuntime,
-                  ExperimentalEmptyAdapter,
-                  copilotRuntimeNextJSAppRouterEndpoint,
-                } from "@copilotkit/runtime";
+                  createCopilotRuntimeHandler,
+                } from "@copilotkit/runtime/v2";
                 import { LlamaIndexAgent } from "@ag-ui/llamaindex";
-                import { NextRequest } from "next/server";
-
-                const serviceAdapter = new ExperimentalEmptyAdapter();
 
                 const runtime = new CopilotRuntime({
                   agents: {
                     my_agent: new LlamaIndexAgent({ url: "http://localhost:8000/run" }),
-                  }   
+                  },
+                  // [!code highlight:9]
+                  intelligence: new CopilotKitIntelligence({
+                    apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+                  }),
+                  // Demo only: the browser sends no x-user-id header, so all visitors share
+                  // one "anonymous" history. Before you deploy, return the verified session user.
+                  identifyUser: (request) => ({
+                    id: request.headers.get("x-user-id") ?? "anonymous",
+                    name: request.headers.get("x-user-name") ?? "Anonymous",
+                  }),
                 });
 
-                export const POST = async (req: NextRequest) => {
-                  const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-                    runtime,
-                    serviceAdapter,
-                    endpoint: "/api/copilotkit",
-                  });
+                const handler = createCopilotRuntimeHandler({
+                  runtime,
+                  basePath: "/api/copilotkit",
+                });
 
-                  return handleRequest(req);
-                };
+                export const GET = handler;
+                export const POST = handler;
+                export const PATCH = handler;
+                export const DELETE = handler;
                ```
+
+                From this frontend app directory, connect the runtime to an Intelligence project:
+
+                ```bash title="Terminal"
+                npx copilotkit@latest project select
+                ```
+
+                The command writes the server-side project API key to `.env`. The runtime reads it here:
+
+                ```plaintext title=".env"
+                CPK_INTELLIGENCE_API_KEY=cpk-...
+                ```
+
+                <Callout type="info" title="Running without the Intelligence Platform?">
+                  Drop the `intelligence` and `identifyUser` options and the runtime falls back
+                  to SSE mode with an in-memory runner. Chat still works, but Threads and the
+                  Inspector stay locked and the key is never read. See
+                  [Connect your runtime to Intelligence](/intelligence/quickstart) for the
+                  full constructor and how to confirm the key is in use.
+                </Callout>
             </Step>
             <Step>
                 ### Configure CopilotKit Provider
 
                 Wrap your application with the CopilotKit provider:
 
+                ```tsx title="app/providers.tsx"
+                "use client";
+
+                import { CopilotKit } from "@copilotkit/react-core/v2";
+
+                export function Providers({ children }: { children: React.ReactNode }) {
+                  return (
+                    <CopilotKit runtimeUrl="/api/copilotkit" agent="my_agent" useSingleEndpoint={false}>
+                      {children}
+                    </CopilotKit>
+                  );
+                }
+                ```
+
+                Render `Providers` around your app in `app/layout.tsx`:
+
                 ```tsx title="app/layout.tsx"
-                import { CopilotKit } from "@copilotkit/react-core/v2"; // [!code highlight]
+                import { Providers } from "./providers"; // [!code highlight]
                 import "@copilotkit/react-core/v2/styles.css";
                 import './globals.css';
 
@@ -281,14 +336,22 @@ Before you begin, you'll need the following:
                     <html lang="en">
                       <body>
                         {/* [!code highlight:3] */}
-                        <CopilotKit runtimeUrl="/api/copilotkit" agent="my_agent">
+                        <Providers>
                           {children}
-                        </CopilotKit>
+                        </Providers>
                       </body>
                     </html>
                   );
                 }
                 ```
+
+                <Callout type="info" title="This relative runtimeUrl assumes Next.js serves the runtime">
+                  `/api/copilotkit` resolves only because Next.js serves your app and the runtime from the
+                  same origin. A client-only frontend has no shared origin, so it needs a standalone runtime
+                  server of its own and an absolute `runtimeUrl` such as
+                  `http://localhost:8200/api/copilotkit`. See the [React SPA](/react-spa), [Vue](/vue),
+                  [Angular](/angular), and [React Native](/react-native) guides for that setup.
+                </Callout>
             </Step>
             <Step>
               ### Add the chat interface
@@ -296,6 +359,8 @@ Before you begin, you'll need the following:
               Add the CopilotSidebar component to your page:
 
               ```tsx title="app/page.tsx"
+              "use client"; // [!code highlight]
+
               import { CopilotSidebar } from "@copilotkit/react-core/v2"; // [!code highlight:1]
 
               export default function Page() {
@@ -353,9 +418,9 @@ Before you begin, you'll need the following:
                 </Tabs>
             </Step>
             <Step>
-                ### 🎉 Start chatting!
+                ### Start chatting
 
-                Your AI agent is now ready to use! Navigate to `localhost:3000` and try asking it some questions:
+                Your AI agent is now ready to use. Navigate to `localhost:3000` and try asking it some questions:
 
                 ```
                 Can you tell me a joke?
@@ -371,14 +436,19 @@ Before you begin, you'll need the following:
 
                 <Accordions className="mb-4">
                     <Accordion title="Troubleshooting">
-                        - If you're having connection issues, try using `0.0.0.0` or `127.0.0.1` instead of `localhost`
-                        - Make sure your agent is running on port 8000
-                        - Check that your OpenAI API key is correctly set
-                        - Verify that the `@ag-ui/llamaindex` package is installed in your frontend
+                        - If the chat cannot connect to the agent, use `0.0.0.0` or `127.0.0.1` instead of `localhost`.
+                        - If the chat shows a connection error, make sure that the agent terminal prints `Uvicorn running on http://localhost:8000`.
+                        - If the agent terminal shows an OpenAI `AuthenticationError`, make sure that you exported `OPENAI_API_KEY` in the terminal that runs the agent.
+                        - If the build fails with `Module not found: Can't resolve '@ag-ui/llamaindex'`, install `@ag-ui/llamaindex` in your frontend.
                     </Accordion>
                 </Accordions>
 
             </Step>
+
+    <Step>
+        <OpenInspectorStep components={props.components} />
+    </Step>
+
         </TailoredContentOption>
     </TailoredContent>
     </Step>
@@ -408,7 +478,7 @@ Now that you have your basic agent setup, explore these advanced features:
     icon={<PaintbrushIcon />}
   />
   <Card
-    title="Setup frontend actions"
+    title="Add frontend tools"
     description="Give your agent the ability to call frontend tools, directly updating your application."
     href="/llamaindex/frontend-tools"
     icon={<WrenchIcon />}

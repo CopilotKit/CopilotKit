@@ -12,6 +12,8 @@ export interface StateStore {
     get<T>(key: string): Promise<T | undefined>;
     set<T>(key: string, value: T, ttlMs?: number): Promise<void>;
     delete(key: string): Promise<void>;
+    /** Atomically return and delete one live value. */
+    consume<T>(key: string): Promise<T | undefined>;
   };
   list: {
     /**
@@ -50,6 +52,11 @@ export interface StateStore {
   dedup: {
     /** Atomically record `key`; returns true if it was ALREADY seen within ttl. */
     seen(key: string, ttlMs: number): Promise<boolean>;
+    /**
+     * Drop a recorded `key`, so its next `seen` returns false. Optional: a
+     * store without it keeps the key for the rest of the TTL.
+     */
+    forget?(key: string): Promise<void>;
   };
   queue: {
     enqueue<T>(

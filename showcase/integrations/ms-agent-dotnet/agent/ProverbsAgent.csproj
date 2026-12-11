@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
+    <!-- Run on a newer major runtime when .NET 9 is absent (e.g. a .NET 10-only machine). -->
+    <RollForward>Major</RollForward>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>sales-agent-12345678-1234-1234-1234-123456789abc</UserSecretsId>
@@ -22,6 +24,7 @@
        Docker (the agent-build stage COPYs _shared/dotnet to /_shared/dotnet, and
        the csproj at /agent resolves ..\_shared\dotnet there). -->
   <ItemGroup>
+    <Compile Include="..\_shared\dotnet\LunaChatClientExtensions.cs" />
     <Compile Include="..\_shared\dotnet\CvdiagSchema.cs" />
     <Compile Include="..\_shared\dotnet\CvdiagEmitter.cs" />
   </ItemGroup>

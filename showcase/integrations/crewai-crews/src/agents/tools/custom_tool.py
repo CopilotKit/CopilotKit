@@ -12,13 +12,14 @@ from typing import Type
 from pydantic import BaseModel, Field
 
 from tools import (
+    RENDER_A2UI_TOOL_SCHEMA,
     get_weather_impl,
     query_data_impl,
     schedule_meeting_impl,
     search_flights_impl,
     build_a2ui_operations_from_tool_call,
 )
-from typing import Any, List
+from typing import Any, List, Optional
 
 
 class GetWeatherInput(BaseModel):
@@ -79,22 +80,67 @@ class ScheduleMeetingTool(BaseTool):
 class SearchFlightsInput(BaseModel):
     """Input schema for SearchFlightsTool."""
 
-    flights: List[dict] = Field(
-        ..., description="List of flight objects to search/display."
+    flights: Optional[List[dict]] = Field(
+        None,
+        description=(
+            "Optional route hints from an existing fixture. The mock search "
+            "returns the showcase's canonical United and Delta results."
+        ),
     )
+    origin: str = Field("SFO", description="Origin airport code.")
+    destination: str = Field("JFK", description="Destination airport code.")
 
 
 class SearchFlightsTool(BaseTool):
     name: str = "search_flights"
     description: str = (
-        "Search for flights and display the results as rich cards. Return exactly 2 flights. "
-        "Each flight must have: airline, airlineLogo, flightNumber, origin, destination, "
-        "date, departureTime, arrivalTime, duration, status, statusColor, price, and currency."
+        "Search mock flights and display exactly two canonical rich cards: "
+        "United at $349 and Delta at $289. Supply only origin and destination."
     )
     args_schema: Type[BaseModel] = SearchFlightsInput
 
-    def _run(self, flights: list) -> str:
-        result = search_flights_impl(flights)
+    def _run(
+        self,
+        flights: Optional[list] = None,
+        origin: str = "SFO",
+        destination: str = "JFK",
+    ) -> str:
+        if flights:
+            origin = str(flights[0].get("origin") or origin)
+            destination = str(flights[0].get("destination") or destination)
+        canonical_flights = [
+            {
+                "airline": "United",
+                "airlineLogo": "https://www.google.com/s2/favicons?domain=united.com&sz=128",
+                "flightNumber": "UA231",
+                "origin": origin,
+                "destination": destination,
+                "date": "Tue, Aug 18",
+                "departureTime": "08:00",
+                "arrivalTime": "16:30",
+                "duration": "5h 30m",
+                "status": "On Time",
+                "statusColor": "#22c55e",
+                "price": "$349",
+                "currency": "USD",
+            },
+            {
+                "airline": "Delta",
+                "airlineLogo": "https://www.google.com/s2/favicons?domain=delta.com&sz=128",
+                "flightNumber": "DL412",
+                "origin": origin,
+                "destination": destination,
+                "date": "Tue, Aug 18",
+                "departureTime": "11:20",
+                "arrivalTime": "19:55",
+                "duration": "5h 35m",
+                "status": "On Time",
+                "statusColor": "#22c55e",
+                "price": "$289",
+                "currency": "USD",
+            },
+        ]
+        result = search_flights_impl(canonical_flights)
         return json.dumps(result)
 
 
@@ -102,6 +148,35 @@ class GenerateA2uiInput(BaseModel):
     """Input schema for GenerateA2uiTool."""
 
     context: str = Field(..., description="Conversation context to generate UI for.")
+
+
+def _generate_a2ui_completion_params(context: str) -> dict[str, Any]:
+    return {
+        "model": "gpt-6-luna",
+        "reasoning_effort": "none",
+        "messages": [
+            {
+                "role": "system",
+                "content": context or "Generate a useful dashboard UI.",
+            },
+            {
+                "role": "user",
+                "content": "Generate a dynamic A2UI dashboard based on the conversation.",
+            },
+        ],
+        "tools": [{"type": "function", "function": RENDER_A2UI_TOOL_SCHEMA}],
+        "tool_choice": {"type": "function", "function": {"name": "render_a2ui"}},
+    }
+
+
+def _generate_a2ui_result(response: Any) -> str:
+    if not response.choices[0].message.tool_calls:
+        return json.dumps({"error": "LLM did not call render_a2ui"})
+
+    tool_call = response.choices[0].message.tool_calls[0]
+    args = json.loads(tool_call.function.arguments)
+    result = build_a2ui_operations_from_tool_call(args)
+    return json.dumps(result)
 
 
 class GenerateA2uiTool(BaseTool):
@@ -116,44 +191,16 @@ class GenerateA2uiTool(BaseTool):
         from openai import OpenAI
 
         client = OpenAI()
-        tool_schema = {
-            "type": "function",
-            "function": {
-                "name": "render_a2ui",
-                "description": "Render a dynamic A2UI v0.9 surface.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "surfaceId": {"type": "string"},
-                        "catalogId": {"type": "string"},
-                        "components": {"type": "array", "items": {"type": "object"}},
-                        "data": {"type": "object"},
-                    },
-                    "required": ["surfaceId", "catalogId", "components"],
-                },
-            },
-        }
-
         response = client.chat.completions.create(
-            model="gpt-4.1",
-            messages=[
-                {
-                    "role": "system",
-                    "content": context or "Generate a useful dashboard UI.",
-                },
-                {
-                    "role": "user",
-                    "content": "Generate a dynamic A2UI dashboard based on the conversation.",
-                },
-            ],
-            tools=[tool_schema],
-            tool_choice={"type": "function", "function": {"name": "render_a2ui"}},
+            **_generate_a2ui_completion_params(context)
         )
+        return _generate_a2ui_result(response)
 
-        if not response.choices[0].message.tool_calls:
-            return json.dumps({"error": "LLM did not call render_a2ui"})
+    async def _arun(self, context: str) -> str:
+        from openai import AsyncOpenAI
 
-        tool_call = response.choices[0].message.tool_calls[0]
-        args = json.loads(tool_call.function.arguments)
-        result = build_a2ui_operations_from_tool_call(args)
-        return json.dumps(result)
+        async with AsyncOpenAI() as client:
+            response = await client.chat.completions.create(
+                **_generate_a2ui_completion_params(context)
+            )
+        return _generate_a2ui_result(response)

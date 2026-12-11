@@ -44,6 +44,27 @@ describe("useDefaultRenderTool", () => {
     expect(typeof config.render).toBe("function");
   });
 
+  const drawNothing = () => null;
+  it.each<[string, Parameters<typeof useDefaultRenderTool>[0], boolean]>([
+    ["the built-in card", undefined, true],
+    ["a custom render", { render: drawNothing }, false],
+    [
+      "a custom render that opts in",
+      { render: drawNothing, group: true },
+      true,
+    ],
+  ])("groups calls drawn by %s", (_, config, group) => {
+    const Harness: React.FC = () => {
+      useDefaultRenderTool(config);
+      return null;
+    };
+    render(<Harness />);
+    const [registered] = mockUseRenderTool.mock.calls[0] as [
+      { group?: boolean },
+    ];
+    expect(registered.group).toBe(group);
+  });
+
   it("forwards toolCallId to custom wildcard render function", () => {
     // Verifies the registered render — when invoked with the framework-internal
     // RawRendererProps shape that useRenderToolCall actually passes — adapts
@@ -136,6 +157,54 @@ describe("useDefaultRenderTool", () => {
     });
     expect(customRender).toHaveBeenCalledTimes(1);
     expect(forwardedDeps).toBe(deps);
+  });
+
+  it("lets a custom catch-all renderer suppress output by returning null", () => {
+    // A caller who only wants to render *some* tool calls needs the catch-all
+    // render to be allowed to return nothing. Adapted from #5509.
+    const customRender = vi.fn(({ status }: DefaultRenderProps) => {
+      expect(status).toBe("inProgress");
+      return null;
+    });
+
+    const Harness: React.FC = () => {
+      useDefaultRenderTool({ render: customRender });
+      return null;
+    };
+
+    render(<Harness />);
+
+    expect(mockUseRenderTool).toHaveBeenCalledTimes(1);
+    const [config] = mockUseRenderTool.mock.calls[0] as [
+      {
+        name: string;
+        render: (props: {
+          name: string;
+          toolCallId: string;
+          args: unknown;
+          status: string;
+          result: string | undefined;
+        }) => React.ReactElement | null;
+      },
+    ];
+
+    const rendered = config.render({
+      name: "searchDocs",
+      toolCallId: "tc-null-catchall",
+      args: { query: "copilot" },
+      status: "inProgress",
+      result: undefined,
+    });
+
+    expect(rendered).toBeNull();
+    expect(customRender).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "searchDocs",
+        toolCallId: "tc-null-catchall",
+        parameters: { query: "copilot" },
+        status: "inProgress",
+      }),
+    );
   });
 
   it("default renderer shows status and expands to show parameters/result", () => {

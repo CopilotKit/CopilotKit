@@ -26,6 +26,26 @@ describe("frontend matrix Playwright execution", () => {
     ).toBe("settle-text-unstable");
     expect(
       conversationFailureSummary(
+        "waitForTurnComplete: reason=dom-missing, runsFinished=1",
+      ),
+    ).toBe("settle-dom-missing");
+    expect(
+      conversationFailureSummary(
+        "waitForTurnComplete: reason=sse-missing, runsFinished=0",
+      ),
+    ).toBe("settle-sse-missing");
+    expect(
+      conversationFailureSummary(
+        "waitForTurnComplete: reason=surface-missing, count=1",
+      ),
+    ).toBe("settle-surface-missing");
+    expect(
+      conversationFailureSummary(
+        "waitForTurnComplete: reason=done-signal-missing, count=1",
+      ),
+    ).toBe("settle-done-signal-missing");
+    expect(
+      conversationFailureSummary(
         'gen-ui-agent-pill: Observed: ["private generated response"]',
       ),
     ).toBe("rendered-content-mismatch");
@@ -90,9 +110,19 @@ describe("frontend matrix Playwright execution", () => {
         ) => undefined,
       ),
     };
+    const vuePage = {
+      waitForFunction: vi.fn(
+        async (
+          _expression: string,
+          _argument: undefined,
+          _options: { timeout: number },
+        ) => undefined,
+      ),
+    };
 
     await waitForFrameworkHydration(angularPage, "angular", 1234);
     await waitForFrameworkHydration(reactPage, "react", 5678);
+    await waitForFrameworkHydration(vuePage, "vue", 9012);
 
     expect(angularPage.waitForFunction).toHaveBeenCalledWith(
       expect.stringMatching(/ng-version/),
@@ -106,6 +136,11 @@ describe("frontend matrix Playwright execution", () => {
       expect.stringMatching(/querySelectorAll.*__react/s),
       undefined,
       { timeout: 5678 },
+    );
+    expect(vuePage.waitForFunction).toHaveBeenCalledWith(
+      expect.stringMatching(/#app.*__vue_app__/s),
+      undefined,
+      { timeout: 9012 },
     );
   });
 
