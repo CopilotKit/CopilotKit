@@ -11,7 +11,8 @@ import { frameworkById } from "./data";
 import type { FrontendId } from "./data";
 
 // Snippets use APIs checked in this repo (packages/react-core, vue, angular,
-// react-native, runtime). Feature examples exist for React only so far.
+// react-native, runtime) or published (copilotkit_flutter on pub.dev).
+// Feature examples exist for React only so far.
 
 export function Code({
   code,
@@ -38,6 +39,10 @@ export function Code({
 }
 
 export function installCommand(frontend: FrontendId): string {
+  // Flutter installs from pub.dev; its runtime is a separate Node server.
+  if (frontend === "flutter") {
+    return 'flutter pub add "copilotkit_flutter:^0.1.0" "flutter_bloc:^9.1.1"';
+  }
   const packages: Partial<Record<FrontendId, string>> = {
     react: "@copilotkit/react-core",
     vue: "@copilotkit/vue",
@@ -142,6 +147,24 @@ export default function App() {
     </CopilotKitProvider>
   );
 }`,
+      };
+    case "flutter":
+      return {
+        title: "lib/main.dart",
+        lang: "dart",
+        code: `import 'package:copilotkit_flutter/copilotkit_flutter.dart';
+import 'package:flutter/material.dart';
+
+void main() {
+  runApp(
+    CopilotKit(
+      runtimeUrl: Uri.parse('http://localhost:8200/api/copilotkit'),
+      child: const MaterialApp(home: ChatPage()),
+    ),
+  );
+}
+
+// In ChatPage: CopilotChatProvider(agentId: 'default', child: ...)`,
       };
     default:
       return {

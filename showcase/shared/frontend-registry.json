@@ -35,6 +35,14 @@
       "feature_support_required": false
     },
     {
+      "id": "flutter",
+      "name": "Flutter",
+      "icon": "flutter",
+      "summary": "Widgets and blocs for Flutter apps.",
+      "runnable": false,
+      "feature_support_required": false
+    },
+    {
       "id": "angular",
       "name": "Angular",
       "icon": "angular",
