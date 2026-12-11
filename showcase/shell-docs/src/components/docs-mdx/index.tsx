@@ -107,8 +107,8 @@ function build(scope: DocsScope, { readerStack = false }: LinkOptions = {}) {
     InteractiveCSSInspector,
     ImageAndCode,
     StandardCatalog,
-    FrontendOnly: ({ frontend, children }) =>
-      frontend === scope.frontend ? <>{children}</> : null,
+    FrontendOnly: ({ frontend, not = false, children }) =>
+      (frontend === scope.frontend) !== not ? <>{children}</> : null,
     ...showcase,
     Snippet: withPageDefaults(showcase.Snippet, {
       defaultFramework: "snippet_framework",
