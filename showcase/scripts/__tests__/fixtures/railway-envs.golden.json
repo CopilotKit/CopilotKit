@@ -299,8 +299,8 @@
   "showcase-omnara": {
     "prod": {
       "instanceId": "7e614138-e1b4-428b-a005-7a9e9e1999f6",
-      "domain": null,
-      "probe": false,
+      "domain": "showcase-omnara-production.up.railway.app",
+      "probe": true,
       "driver": "agent",
       "repoName": "showcase-omnara"
     },
