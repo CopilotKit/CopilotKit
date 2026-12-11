@@ -54,6 +54,7 @@ export {
 export {
   default as CopilotChatView,
   type CopilotChatViewProps,
+  type CopilotChatInputLayout,
 } from "./CopilotChatView";
 
 export { CopilotChat, type CopilotChatProps } from "./CopilotChat";
