@@ -20,7 +20,6 @@ import {
 import {
   MCPAppsActivityType,
   MCPAppsActivityContentSchema,
-  ɵmcpToolResultText,
 } from "../../../components/MCPAppsActivityRenderer";
 import type { ReactActivityMessageRenderer } from "../../../types";
 import type { RunAgentInput, RunAgentResult, BaseEvent } from "@ag-ui/client";
@@ -1059,21 +1058,6 @@ describe("MCP Apps Activity Renderer E2E", () => {
         { timeout: 3000 },
       );
       expect(screen.queryByTestId("copilot-mcp-apps-tool-error")).toBeNull();
-    });
-
-    it("joins only the text blocks of a mixed-content failure", () => {
-      expect(
-        ɵmcpToolResultText({
-          content: [
-            { type: "text", text: "first line" },
-            { type: "image", data: "…", mimeType: "image/png" },
-            { type: "text", text: "second line" },
-          ],
-          isError: true,
-        }),
-      ).toBe("first line\nsecond line");
-
-      expect(ɵmcpToolResultText({ isError: true })).toBe("");
     });
   });
 

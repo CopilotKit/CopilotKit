@@ -30,6 +30,7 @@ export type {
 import {
   ɵdialogRoleForMode,
   ɵlockBodyScroll,
+  ɵmcpToolResultText,
   ɵshowDialogForMode,
   ɵwatchViewportResize,
 } from "@copilotkit/mcp-apps-renderer/activity";
@@ -92,30 +93,6 @@ export interface MCPAppsOptions {
    * agent uses can write there. Only enable it for MCP servers you trust.
    */
   modelContext?: boolean;
-}
-
-/**
- * Join the human-readable text of an MCP tool result.
- *
- * `result.content` is a heterogeneous MCP content-block list (text, image,
- * resource, …) so each block is narrowed before its `text` is read; anything
- * that is not a text block is skipped.
- */
-export function ɵmcpToolResultText(
-  result: MCPAppsActivityContent["result"],
-): string {
-  if (!Array.isArray(result.content)) return "";
-  return result.content
-    .filter(
-      (block): block is { type: "text"; text: string } =>
-        typeof block === "object" &&
-        block !== null &&
-        (block as { type?: unknown }).type === "text" &&
-        typeof (block as { text?: unknown }).text === "string",
-    )
-    .map((block) => block.text)
-    .join("\n")
-    .trim();
 }
 
 /**
@@ -410,17 +387,17 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
 
     // The tool call that produced this activity can itself have failed
     // (`isError: true` from the MCP server, e.g. rejected arguments). The
-    // result is still forwarded to the app above, but an app that has no data
-    // to draw typically renders nothing for it — leaving an empty box that
-    // reads as success. Surface the failure host-side so it is visible.
-    const toolFailed = content.result.isError === true;
+    // result is still forwarded to the app, but an app that has no data to
+    // draw typically renders nothing for it, leaving an empty box that reads
+    // as success. Surface the failure host-side so it is visible.
+    const toolFailed = content.result?.isError === true;
     const toolFailureMessage = toolFailed
       ? ɵmcpToolResultText(content.result) ||
         "The tool call reported an error but returned no message."
       : null;
 
-    // Effect 5: Log tool failures. Kept out of Effect 4 so a failure is logged
-    // even if the app iframe never becomes ready.
+    // Log tool failures in their own effect, so a failure is logged even if
+    // the app never finishes loading.
     useEffect(() => {
       if (toolFailureMessage) {
         console.error(
@@ -490,7 +467,13 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
                 maxWidth: "none",
                 maxHeight: "none",
                 width: "100%",
-                height: iframeSize.height ? `${iframeSize.height}px` : "auto",
+                // A failure notice is stacked above the app iframe, so the
+                // container must grow to fit both instead of being pinned to
+                // the app's height (overflow is hidden).
+                height:
+                  iframeSize.height && !toolFailed
+                    ? `${iframeSize.height}px`
+                    : "auto",
                 minHeight: "100px",
                 overflow: "hidden",
                 background: "transparent",
@@ -534,6 +517,25 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
         {(error ?? contentError) && (
           <div style={{ color: "red", padding: "1rem" }}>
             Error: {(error ?? contentError)!.message}
+          </div>
+        )}
+        {toolFailureMessage && (
+          <div
+            data-testid="copilot-mcp-apps-tool-error"
+            role="alert"
+            style={{
+              color: "#b91c1c",
+              backgroundColor: "#fef2f2",
+              border: "1px solid #fecaca",
+              borderRadius: "8px",
+              padding: "0.75rem 1rem",
+              marginBottom: "0.5rem",
+              fontSize: "13px",
+              lineHeight: 1.45,
+              whiteSpace: "pre-wrap",
+            }}
+          >
+            Tool call failed: {toolFailureMessage}
           </div>
         )}
       </dialog>
