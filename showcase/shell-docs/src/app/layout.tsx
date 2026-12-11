@@ -16,6 +16,11 @@ export const metadata: Metadata = {
   metadataBase: new URL(getBaseUrl()),
   title: { default: SITE_NAME, template: `%s | ${SITE_NAME}` },
   applicationName: SITE_NAME,
+  // Proves to Yandex Webmaster and Seznam Webmaster that we own docs.copilotkit.ai.
+  verification: {
+    yandex: "06a3e0811089939b",
+    other: { "seznam-wmt": "7C3zsWQWm7ATjOy8LOhqLJgyf3Vck627" },
+  },
 };
 
 // Brand type system: Plus Jakarta Sans for reading and UI, Spline Sans Mono
