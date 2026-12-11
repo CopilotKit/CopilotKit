@@ -1231,8 +1231,8 @@ export const SERVICES: Record<
       prod: {
         instanceId: "7e614138-e1b4-428b-a005-7a9e9e1999f6",
         healthcheckPath: "/api/health",
-        // Enable after the live visitor and fixture verification paths are wired.
-        probe: false,
+        domain: "showcase-omnara-production.up.railway.app",
+        probe: true,
       },
       staging: {
         instanceId: "c5e4f332-6b5b-452e-aaf9-6ffea1ee9851",
