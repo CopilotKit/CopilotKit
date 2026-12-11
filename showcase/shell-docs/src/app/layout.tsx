@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Telemetry } from "@/components/telemetry";
 import { DemoThemeBridge } from "@/components/demo-theme-bridge";
 import { DocsSearchDialog } from "@/components/search";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { getBaseUrl } from "@/lib/seo/base-url";
 import { SITE_NAME } from "@/lib/seo/metadata";
 
@@ -50,6 +51,7 @@ export default function Layout({ children }: LayoutProps<"/">) {
         <RootProvider search={{ SearchDialog: DocsSearchDialog }}>
           <TooltipProvider>{children}</TooltipProvider>
         </RootProvider>
+        <NavigationProgress />
         <Telemetry />
         <DemoThemeBridge />
       </body>

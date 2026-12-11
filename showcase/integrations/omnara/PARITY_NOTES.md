@@ -1,8 +1,13 @@
 # Omnara capability and evidence inventory
 
 Tracking: [PNI-772](https://linear.app/copilotkit/issue/PNI-772).
-Manifest features identify implemented demo routes, not passing hosted probes.
-`deployed: false` and `docs_mode: hidden` remain in effect.
+The public Showcase and Dojo demos use the live Omnara profile. Production
+dashboard probes use the authenticated strict AIMock profile and passed for
+all three demos. The generated CopilotKit docs are still hidden.
+
+[Production D4](https://showcase-harness-production.up.railway.app/api/runs/e2e-smoke/frun_mxirsjs4_9hrjtl_1b) ·
+[Production D5](https://showcase-harness-production.up.railway.app/api/runs/d5/frun_mxir99c4_0pmxb8_o) ·
+[Production D6](https://showcase-harness-production.up.railway.app/api/runs/d6/frun_mxiqjjeo_p0zp15_c)
 
 | Area                | Adapter/starter evidence                                                                     | Shared Showcase status                                                                          |
 | ------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
