@@ -18,10 +18,9 @@ import { CopilotChatView } from "@copilotkit/vue/v2";
 ```
 
 <Callout type="info">
-  `CopilotChatView` is a controlled, presentational component. It does not own
-  the messages, agent state, or input value. When you use it standalone you must
-  supply `messages`, react to its emitted events, and (optionally) drive the
-  input value yourself.
+  `CopilotChatView` is a presentational component. You supply messages and agent
+  state and handle its emitted events. Input can be controlled with `inputValue`;
+  when that prop is omitted, the component manages the input value locally.
 </Callout>
 
 ## Example
@@ -55,12 +54,12 @@ function handleSubmit(value: string) {
 <PropertyReference name="messages" type="Message[]" default="[]">
   Array of conversation messages to display. When wired into an agent these are
   managed for you. When using `CopilotChatView` standalone, supply the messages
-  yourself.
+  yourself, for example from [`useAgent`](/reference/vue/hooks/useAgent).
 </PropertyReference>
 
 <PropertyReference name="autoScroll" type='AutoScrollMode | boolean' default="true">
-  Controls how the view scrolls as new messages stream in. Accepts the modern
-  `AutoScrollMode` strings or the legacy boolean shorthand:
+  Controls how the view scrolls as new messages stream in. Accepts an
+  `AutoScrollMode` string or a boolean:
 
   - `"pin-to-bottom"` / `true` -- stick to the bottom while the user is at the bottom.
   - `"pin-to-send"` -- anchor the latest user message near the top of the viewport while the assistant streams a response.
@@ -70,14 +69,16 @@ function handleSubmit(value: string) {
 </PropertyReference>
 
 <PropertyReference name="isRunning" type="boolean" default="false">
-  Whether the agent is currently processing. When `true`, the input shows a stop
-  button and the message view displays a typing cursor on the latest assistant
-  message.
+  Whether the agent is currently processing. When `true`, the message view shows
+  a typing cursor after the last message, unless that message is a reasoning
+  message. The send button becomes a stop button only when you listen for
+  `@stop`.
 </PropertyReference>
 
 <PropertyReference name="suggestions" type="Suggestion[]" default="[]">
   Array of suggestion objects to display as clickable pills near the input area.
   Suggestions are only shown when the view is not connecting and not running.
+  To read the configured suggestions, use [`useSuggestions`](/reference/vue/hooks/useSuggestions).
 </PropertyReference>
 
 <PropertyReference name="suggestionLoadingIndexes" type="ReadonlyArray<number>" default="[]">
@@ -238,11 +239,13 @@ that the default implementation also consumes, so a replacement can reuse them.
   callback to send a response back and resume the run.
 </PropertyReference>
 
-<PropertyReference name="input" type="{ modelValue: string; isRunning: boolean; inputMode: CopilotChatInputMode; inputToolsMenu: (ToolsMenuItem | '-')[]; attachments: Attachment[]; onUpdateModelValue; onSubmitMessage; onStop?; onAddFile; onStartTranscribe; onCancelTranscribe; onFinishTranscribe; onFinishTranscribeWithAudio }">
+<PropertyReference name="input" type="{ modelValue: string; isRunning: boolean; inputMode: CopilotChatInputMode; inputToolsMenu: (ToolsMenuItem | '-')[]; attachments: Attachment[]; canStop: boolean; canAddFile: boolean; canTranscribe: boolean; onUpdateModelValue; onSubmitMessage; onStop; onAddFile; onStartTranscribe; onCancelTranscribe; onFinishTranscribe; onFinishTranscribeWithAudio }">
   The message input. Defaults to `CopilotChatInput`, which provides a text area
   with a send button, transcription controls, file upload, and a tools menu.
   This slot is rendered in both the welcome screen and the main input overlay.
-  Replace it to build a fully custom input experience.
+  Command handlers are always present; use `canStop` / `canAddFile` /
+  `canTranscribe` to gate custom controls. Replace it to build a fully custom
+  input experience.
 </PropertyReference>
 
 <PropertyReference name="suggestion-view" type="{ suggestions: Suggestion[]; loadingIndexes: ReadonlyArray<number>; onSelectSuggestion: (suggestion, index) => void }">
@@ -251,16 +254,17 @@ that the default implementation also consumes, so a replacement can reuse them.
   transcript when suggestions are present.
 </PropertyReference>
 
-<PropertyReference name="welcome-screen" type="{ suggestions: Suggestion[]; loadingIndexes: ReadonlyArray<number>; attachments: Attachment[]; modelValue: string; isRunning: boolean; inputMode: CopilotChatInputMode; inputToolsMenu: (ToolsMenuItem | '-')[]; onUpdateModelValue; onSubmitMessage; onStop?; onAddFile; onStartTranscribe; onCancelTranscribe; onFinishTranscribe; onFinishTranscribeWithAudio; onSelectSuggestion }">
+<PropertyReference name="welcome-screen" type="{ suggestions: Suggestion[]; loadingIndexes: ReadonlyArray<number>; attachments: Attachment[]; modelValue: string; isRunning: boolean; inputMode: CopilotChatInputMode; inputToolsMenu: (ToolsMenuItem | '-')[]; canStop: boolean; canAddFile: boolean; canTranscribe: boolean; onUpdateModelValue; onSubmitMessage; onStop; onAddFile; onStartTranscribe; onCancelTranscribe; onFinishTranscribe; onFinishTranscribeWithAudio; onSelectSuggestion }">
   The full welcome screen shown when `messages` is empty and the welcome screen
   is not suppressed. The default centers the welcome message, the input, and any
   suggestions. Receives the input and suggestion handlers so a replacement can
-  compose them in a custom layout.
+  compose them in a custom layout. Command handlers are always present; use
+  `canStop` / `canAddFile` / `canTranscribe` to gate custom controls.
 </PropertyReference>
 
 <PropertyReference name="welcome-message" type="() => unknown">
   The heading shown inside the default welcome screen. The default renders the
-  configured welcome message text. Override it to provide custom welcome content.
+  `welcomeMessageText` label from [`useCopilotChatConfiguration`](/reference/vue/hooks/useCopilotChatConfiguration). Override it to provide custom welcome content.
 </PropertyReference>
 
 ## Usage
@@ -355,12 +359,6 @@ import { CopilotChatView } from "@copilotkit/vue/v2";
 ## Behavior
 
 - **Auto-scroll**: `pin-to-bottom` keeps the latest message visible while the user is at the bottom; `pin-to-send` anchors the latest user message near the top while the assistant streams. A scroll-to-bottom button appears when the user scrolls up.
-- **Welcome screen**: Rendered when `messages` is empty and the welcome screen is not suppressed by `welcomeScreen="false"`, `isConnecting`, or `hasExplicitThreadId`. The welcome screen embeds the input and suggestion slots.
+- **Welcome screen**: Rendered when `messages` is empty and the welcome screen is not suppressed by `:welcome-screen="false"`, `isConnecting`, or `hasExplicitThreadId`. The welcome screen embeds the input and suggestion slots.
 - **Input overlay positioning**: The input is rendered in an absolutely positioned overlay at the bottom of the chat, and the scroll content is padded to avoid overlap. The component measures the overlay height with a `ResizeObserver` and keeps the padding in sync.
 - **Mobile keyboard**: The view tracks the on-screen keyboard height so the input can translate above the keyboard on mobile devices.
-
-## Related
-
-- [`useAgent`](/reference/vue/hooks/useAgent) -- access and subscribe to an AG-UI agent to drive the chat view
-- [`useSuggestions`](/reference/vue/hooks/useSuggestions) -- generate the suggestion pills shown by this view
-- [`useCopilotChatConfiguration`](/reference/vue/hooks/useCopilotChatConfiguration) -- read the labels (including the welcome message text) consumed by the default slots

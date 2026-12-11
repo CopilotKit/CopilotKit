@@ -5,8 +5,10 @@ import { AbstractAgent, EventType, HttpAgent } from "@ag-ui/client";
 import { A2UIMiddleware } from "@ag-ui/a2ui-middleware";
 import { handleRunAgent } from "../handlers/handle-run";
 import { CopilotRuntime } from "../core/runtime";
+import type { CopilotRuntimeMemoryConfig } from "../core/runtime";
 import { resolveForwardHeadersPolicy } from "../handlers/header-utils";
 import { IntelligenceAgentRunner } from "../runner/intelligence";
+import { PlatformRequestError } from "../intelligence-platform/client";
 import { InMemoryAgentRunner } from "../runner/in-memory";
 
 describe("handleRunAgent", () => {
@@ -165,6 +167,130 @@ describe("handleRunAgent", () => {
     });
     expect(recordedHeaders[0]).not.toHaveProperty("origin");
     expect(recordedHeaders[0]).not.toHaveProperty("content-type");
+  });
+
+  it("keeps authorization request-local across concurrent runs on one thread", async () => {
+    const registeredAgent = new HttpAgent({
+      url: "https://runtime.example/agent",
+      headers: { "X-Server": "registered" },
+    });
+    const identities: string[] = [];
+    const requestAgents: HttpAgent[] = [];
+    const pendingRuns: Array<() => void> = [];
+    const usersByAuthorization: Record<string, string> = {
+      "Bearer request-a": "user-a",
+      "Bearer request-b": "user-b",
+    };
+    const runtime = {
+      agents: Promise.resolve({ "test-agent": registeredAgent }),
+      transcriptionService: undefined,
+      beforeRequestMiddleware: undefined,
+      afterRequestMiddleware: undefined,
+      forwardHeadersPolicy: resolveForwardHeadersPolicy(undefined),
+      runner: {
+        run: ({ agent }: { agent: AbstractAgent }) =>
+          new Observable<BaseEvent>((subscriber) => {
+            const requestAgent = agent as HttpAgent;
+            requestAgents.push(requestAgent);
+            const authorization = Object.entries(requestAgent.headers).find(
+              ([name]) => name.toLowerCase() === "authorization",
+            )?.[1];
+
+            pendingRuns.push(() => {
+              const identity = authorization
+                ? usersByAuthorization[authorization]
+                : undefined;
+              if (!identity) {
+                subscriber.error(new Error("Authentication required"));
+                return;
+              }
+              identities.push(identity);
+              subscriber.next({
+                type: EventType.CUSTOM,
+                name: "auth_identity",
+                value: { userId: identity },
+              } as BaseEvent);
+              subscriber.complete();
+            });
+
+            if (pendingRuns.length === 3) {
+              for (const release of pendingRuns.splice(0).toReversed())
+                release();
+            }
+          }),
+        connect: () => EMPTY,
+        isRunning: async () => false,
+        stop: async () => false,
+      },
+    } as unknown as CopilotRuntime;
+
+    const run = async (runId: string, authorization: string) => {
+      const response = await handleRunAgent({
+        runtime,
+        request: new Request("https://example.com/agent/test-agent/run", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: authorization,
+          },
+          body: JSON.stringify({
+            threadId: "shared-thread",
+            runId,
+            state: {},
+            messages: [],
+            tools: [],
+            context: [],
+            forwardedProps: {},
+          }),
+        }),
+        agentId: "test-agent",
+      });
+
+      expect(response.status).toBe(200);
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let output = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        output +=
+          typeof value === "string"
+            ? value
+            : decoder.decode(value, { stream: true });
+      }
+      return output + decoder.decode();
+    };
+
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const [firstOutput, secondOutput, failedOutput] = await Promise.all([
+        run("run-a", "Bearer request-a"),
+        run("run-b", "Bearer request-b"),
+        run("run-invalid", "Bearer raw-secret"),
+      ]);
+
+      expect(requestAgents).toHaveLength(3);
+      expect(new Set(requestAgents).size).toBe(3);
+      expect(requestAgents).not.toContain(registeredAgent);
+      expect(registeredAgent.headers).toEqual({ "X-Server": "registered" });
+      expect([...identities].sort()).toEqual(["user-a", "user-b"]);
+      expect(firstOutput).toContain("user-a");
+      expect(firstOutput).not.toContain("user-b");
+      expect(secondOutput).toContain("user-b");
+      expect(secondOutput).not.toContain("user-a");
+
+      const clientVisibleOutput = [
+        firstOutput,
+        secondOutput,
+        failedOutput,
+      ].join("\n");
+      expect(clientVisibleOutput).not.toMatch(/request-a|request-b|raw-secret/);
+      expect(errorSpy.mock.calls.flat().map(String).join("\n")).not.toContain(
+        "raw-secret",
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   const createMockAgentWithUse = () => {
@@ -484,6 +610,19 @@ describe("handleRunAgent", () => {
         ) =>
           | { id: string; name: string }
           | Promise<{ id: string; name: string }>;
+        learning?: {
+          containerId:
+            | string
+            | ((input: {
+                surface: "web";
+                request: Request;
+                threadId: string;
+                runId: string;
+                agentId: string;
+                userId: string;
+              }) => string | null | Promise<string | null>);
+        };
+        memory?: CopilotRuntimeMemoryConfig;
       },
     ) => {
       const runner = Object.create(IntelligenceAgentRunner.prototype);
@@ -507,11 +646,15 @@ describe("handleRunAgent", () => {
         lockTtlSeconds: options?.lockTtlSeconds ?? 20,
         intelligence: {
           ɵgetClientWsUrl: vi.fn(() => "wss://runtime.example/client"),
+          // The handler releases the lock when the runner's stream ends.
+          ɵcleanupThreadLock: vi.fn().mockResolvedValue(undefined),
           ...platform,
         },
         identifyUser:
           options?.identifyUser ??
           vi.fn().mockResolvedValue({ id: "user-1", name: "User One" }),
+        learning: options?.learning,
+        memory: options?.memory,
       } as unknown as CopilotRuntime;
     };
 
@@ -546,7 +689,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
@@ -580,16 +723,122 @@ describe("handleRunAgent", () => {
         agentId: "my-agent",
       });
       expect(platform.ɵacquireThreadLock).toHaveBeenCalledWith({
+        supportsBackendThreadId: true,
         threadId: "thread-1",
         runId: "run-1",
         userId: "user-1",
         agentId: "my-agent",
         ttlSeconds: 20,
       });
-      expect(platform.getThreadMessages).toHaveBeenCalledWith({
+      expect(platform.ɵgetThreadMessageIds).toHaveBeenCalledWith({
         threadId: "thread-1",
         userId: "user-1",
       });
+    });
+
+    /**
+     * The run-level regression for a Memory policy that grants nothing.
+     *
+     * `attachIntelligenceEnterpriseLearning` is covered directly in
+     * handlers/shared/__tests__, but the bug was only ever visible from here:
+     * the 403 that policy produced was returned as the response to
+     * `POST /agent/:id/run`, so a tenant with Memory switched off could not
+     * hold a conversation at all. Asserting on the handler keeps that whole
+     * path honest — the thread lock is taken, the runner starts, and the
+     * caller gets its join credentials, exactly as it would with no Memory
+     * policy configured.
+     *
+     * Both spellings of "nothing" are one outcome, so both run.
+     */
+    it.each([
+      ["a null grant", () => null],
+      ["an explicit all-none grant", () => ({ user: "none", project: "none" })],
+    ])(
+      "starts the run when the Memory policy returns %s",
+      async (_label, access) => {
+        const agent = createAgentForIntelligence();
+        const platform = {
+          getOrCreateThread: vi.fn().mockResolvedValue({
+            thread: { id: "thread-1", name: null },
+            created: false,
+          }),
+          ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
+          ɵacquireThreadLock: vi.fn().mockResolvedValue({
+            threadId: "thread-1",
+            runId: "run-1",
+            joinToken: "jt-123",
+          }),
+          ɵcleanupThreadLock: vi.fn().mockResolvedValue(undefined),
+        };
+        const runtime = createIntelligenceRuntime(agent, platform, {
+          memory: { access } as CopilotRuntimeMemoryConfig,
+        });
+
+        const response = await handleRunAgent({
+          runtime,
+          request: createRunRequest(),
+          agentId: "my-agent",
+        });
+
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body).toMatchObject({
+          threadId: "thread-1",
+          runId: "run-1",
+          joinToken: "jt-123",
+        });
+        expect(runtime.runner.run).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("resolves one Learning Container ID and uses it for create and lock", async () => {
+      const agent = createAgentForIntelligence();
+      const platform = {
+        getOrCreateThread: vi.fn().mockResolvedValue({
+          thread: { id: "thread-1", name: null },
+          created: true,
+        }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
+        ɵacquireThreadLock: vi.fn().mockResolvedValue({
+          threadId: "thread-1",
+          runId: "run-1",
+          joinToken: "jt-123",
+        }),
+        ɵcleanupThreadLock: vi.fn().mockResolvedValue(undefined),
+      };
+      const containerId = vi.fn().mockResolvedValue("support-quality");
+      const runtime = createIntelligenceRuntime(agent, platform, {
+        learning: { containerId },
+      });
+      const request = createRunRequest();
+
+      const response = await handleRunAgent({
+        runtime,
+        request,
+        agentId: "my-agent",
+      });
+
+      expect(response.status).toBe(200);
+      expect(containerId).toHaveBeenCalledOnce();
+      expect(containerId).toHaveBeenCalledWith({
+        surface: "web",
+        request,
+        threadId: "thread-1",
+        runId: "run-1",
+        agentId: "my-agent",
+        userId: "user-1",
+      });
+      expect(platform.getOrCreateThread).toHaveBeenCalledWith({
+        threadId: "thread-1",
+        userId: "user-1",
+        agentId: "my-agent",
+        learningContainerId: "support-quality",
+      });
+      expect(platform.ɵacquireThreadLock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          learningContainerId: "support-quality",
+        }),
+      );
     });
 
     it("uses identifyUser instead of a conflicting X-User-Id header", async () => {
@@ -599,7 +848,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
@@ -630,6 +879,7 @@ describe("handleRunAgent", () => {
         agentId: "my-agent",
       });
       expect(platform.ɵacquireThreadLock).toHaveBeenCalledWith({
+        supportsBackendThreadId: true,
         threadId: "thread-1",
         runId: "run-1",
         userId: "resolved-user",
@@ -638,6 +888,63 @@ describe("handleRunAgent", () => {
       });
     });
 
+    it.each([
+      ["a request id", { __copilotkitRequestId: "request-1" }, "request-1"],
+      ["an empty request id", { __copilotkitRequestId: "" }, undefined],
+      ["a non-string request id", { __copilotkitRequestId: 42 }, undefined],
+    ])(
+      "sends the lock call the request id for %s",
+      async (_case, forwardedProps, expectedRequestId) => {
+        const agent = createAgentForIntelligence();
+        const platform = {
+          getOrCreateThread: vi.fn().mockResolvedValue({
+            thread: { id: "thread-1", name: null },
+            created: false,
+          }),
+          ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
+          ɵacquireThreadLock: vi.fn().mockResolvedValue({
+            threadId: "thread-1",
+            runId: "run-1",
+            joinToken: "jt-123",
+          }),
+          ɵcleanupThreadLock: vi.fn().mockResolvedValue(undefined),
+        };
+        const runtime = createIntelligenceRuntime(agent, platform);
+        const request = new Request("https://example.com/agent/my-agent/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            threadId: "thread-1",
+            runId: "run-1",
+            state: {},
+            messages: [],
+            tools: [],
+            context: [],
+            forwardedProps,
+          }),
+        });
+
+        const response = await handleRunAgent({
+          runtime,
+          request,
+          agentId: "my-agent",
+        });
+
+        expect(response.status).toBe(200);
+        expect(platform.ɵacquireThreadLock).toHaveBeenCalledWith({
+          supportsBackendThreadId: true,
+          threadId: "thread-1",
+          runId: "run-1",
+          userId: "user-1",
+          agentId: "my-agent",
+          ttlSeconds: 20,
+          ...(expectedRequestId === undefined
+            ? {}
+            : { requestId: expectedRequestId }),
+        });
+      },
+    );
+
     it("starts the runner with canonical threadId and runId from the lock response", async () => {
       const agent = createAgentForIntelligence();
       const platform = {
@@ -645,7 +952,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "canonical-thread",
           runId: "canonical-run",
@@ -678,7 +985,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
@@ -710,7 +1017,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           joinToken: "jt-123",
         }),
@@ -732,14 +1039,14 @@ describe("handleRunAgent", () => {
       expect(runtime.runner.run).not.toHaveBeenCalled();
     });
 
-    it("returns 409 when thread lock is denied", async () => {
+    it("returns 502 when a statusless thread lock request fails", async () => {
       const agent = createAgentForIntelligence();
       const platform = {
         getOrCreateThread: vi.fn().mockResolvedValue({
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn(),
+        ɵgetThreadMessageIds: vi.fn(),
         ɵacquireThreadLock: vi
           .fn()
           .mockRejectedValue(new Error("Thread is locked by another runner")),
@@ -752,9 +1059,61 @@ describe("handleRunAgent", () => {
         agentId: "my-agent",
       });
 
-      expect(response.status).toBe(409);
+      expect(response.status).toBe(502);
       const body = await response.json();
       expect(body.error).toBe("Thread lock denied");
+    });
+
+    it("forwards a platform 404 when the Learning Container is unknown", async () => {
+      const agent = createAgentForIntelligence();
+      const platform = {
+        getOrCreateThread: vi.fn().mockRejectedValue(
+          Object.assign(new Error("Learning Container not found"), {
+            status: 404,
+          }),
+        ),
+        ɵacquireThreadLock: vi.fn(),
+      };
+      const runtime = createIntelligenceRuntime(agent, platform, {
+        learning: { containerId: "missing-container" },
+      });
+
+      const response = await handleRunAgent({
+        runtime,
+        request: createRunRequest(),
+        agentId: "my-agent",
+      });
+
+      expect(response.status).toBe(404);
+      expect(platform.ɵacquireThreadLock).not.toHaveBeenCalled();
+      expect(runtime.runner.run).not.toHaveBeenCalled();
+    });
+
+    it("forwards a platform 409 when an existing Thread has another Container", async () => {
+      const agent = createAgentForIntelligence();
+      const platform = {
+        getOrCreateThread: vi.fn().mockResolvedValue({
+          thread: { id: "thread-1", name: null },
+          created: false,
+        }),
+        ɵacquireThreadLock: vi.fn().mockRejectedValue(
+          Object.assign(new Error("Thread Container conflict"), {
+            status: 409,
+          }),
+        ),
+      };
+      const runtime = createIntelligenceRuntime(agent, platform, {
+        learning: { containerId: "support-quality" },
+      });
+
+      const response = await handleRunAgent({
+        runtime,
+        request: createRunRequest(),
+        agentId: "my-agent",
+      });
+
+      expect(response.status).toBe(409);
+      expect(runtime.runner.run).not.toHaveBeenCalled();
     });
 
     it("cleans up the canonical lock and returns 502 when runner start fails immediately", async () => {
@@ -764,7 +1123,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "canonical-thread",
           runId: "canonical-run",
@@ -814,7 +1173,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "canonical-thread",
           runId: "canonical-run",
@@ -867,7 +1226,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "canonical-thread",
           runId: "canonical-run",
@@ -926,13 +1285,15 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "canonical-thread",
           runId: "canonical-run",
           joinToken: "jt-123",
         }),
-        ɵrenewThreadLock: vi.fn().mockRejectedValue(new Error("lost lock")),
+        ɵrenewThreadLock: vi
+          .fn()
+          .mockRejectedValue(new PlatformRequestError("lost lock", 409, false)),
       };
       const runtime = createIntelligenceRuntime(baseAgent, platform, {
         lockHeartbeatIntervalSeconds: 1,
@@ -954,6 +1315,7 @@ describe("handleRunAgent", () => {
           threadId: "canonical-thread",
           runId: "canonical-run",
           ttlSeconds: 5,
+          signal: expect.any(AbortSignal),
         });
         expect(runningAgent.abortRun).toHaveBeenCalledTimes(1);
       } finally {
@@ -968,15 +1330,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({
-          messages: [
-            {
-              id: "msg-existing",
-              role: "user",
-              content: "First turn",
-            },
-          ],
-        }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue(["msg-existing"]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
@@ -1036,7 +1390,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: false,
         }),
-        getThreadMessages: vi
+        ɵgetThreadMessageIds: vi
           .fn()
           .mockRejectedValue(new Error("history unavailable")),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
@@ -1071,7 +1425,7 @@ describe("handleRunAgent", () => {
           thread: { id: "thread-1", name: null },
           created: true,
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
@@ -1093,6 +1447,7 @@ describe("handleRunAgent", () => {
         agentId: "my-agent",
       });
       expect(platform.ɵacquireThreadLock).toHaveBeenCalledWith({
+        supportsBackendThreadId: true,
         threadId: "thread-1",
         runId: "run-1",
         userId: "user-1",
@@ -1101,46 +1456,8 @@ describe("handleRunAgent", () => {
       });
     });
 
-    it("generates and persists a thread name in the background for new unnamed threads", async () => {
-      const namingAgent = {
-        clone: vi.fn(),
-        setMessages: vi.fn(),
-        setState: vi.fn(),
-        threadId: undefined,
-        headers: {},
-        runAgent: vi.fn().mockResolvedValue({
-          newMessages: [
-            {
-              id: "assistant-1",
-              role: "assistant",
-              content: '{"title":"**Order refund** status"}',
-            },
-            {
-              id: "tool-1",
-              role: "tool",
-              content: '{"timezone":"UTC","iso":"2026-06-01T00:00:00Z"}',
-            },
-          ],
-        }),
-      } as unknown as AbstractAgent;
-      const baseAgent = {
-        clone: vi
-          .fn()
-          .mockReturnValueOnce({
-            clone: vi.fn(),
-            setMessages: vi.fn(),
-            setState: vi.fn(),
-            threadId: undefined,
-            headers: {},
-            runAgent: vi.fn().mockResolvedValue(undefined),
-          })
-          .mockReturnValueOnce(namingAgent),
-        setMessages: vi.fn(),
-        setState: vi.fn(),
-        threadId: undefined,
-        headers: {},
-        runAgent: vi.fn().mockResolvedValue(undefined),
-      } as unknown as AbstractAgent;
+    it("names a new thread from the first user message without running the agent again", async () => {
+      const agent = createAgentForIntelligence();
       const platform = {
         getOrCreateThread: vi.fn().mockResolvedValue({
           thread: { id: "thread-1", name: null },
@@ -1148,16 +1465,16 @@ describe("handleRunAgent", () => {
         }),
         updateThread: vi.fn().mockResolvedValue({
           id: "thread-1",
-          name: "Order refund status",
+          name: "Can you help me with my refund",
         }),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
           joinToken: "jt-created",
         }),
       };
-      const runtime = createIntelligenceRuntime(baseAgent, platform, {
+      const runtime = createIntelligenceRuntime(agent, platform, {
         generateThreadNames: true,
       });
       const response = await handleRunAgent({
@@ -1192,9 +1509,11 @@ describe("handleRunAgent", () => {
           threadId: "thread-1",
           userId: "user-1",
           agentId: "my-agent",
-          updates: { name: "Order refund status" },
+          updates: { name: "Can you help me with my refund request" },
         }),
       );
+      // #8375: one clone for the user's run, none for naming.
+      expect(agent.clone).toHaveBeenCalledTimes(1);
       expect(runtime.runner.run).toHaveBeenCalledTimes(1);
     });
 
@@ -1206,7 +1525,7 @@ describe("handleRunAgent", () => {
           created: true,
         }),
         updateThread: vi.fn(),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
@@ -1236,7 +1555,7 @@ describe("handleRunAgent", () => {
           created: true,
         }),
         updateThread: vi.fn(),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
+        ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
         ɵacquireThreadLock: vi.fn().mockResolvedValue({
           threadId: "thread-1",
           runId: "run-1",
@@ -1258,101 +1577,97 @@ describe("handleRunAgent", () => {
       expect(platform.updateThread).not.toHaveBeenCalled();
     });
 
-    it("retries thread naming three times and falls back to Untitled", async () => {
-      const namingAgent = {
-        clone: vi.fn(),
-        setMessages: vi.fn(),
-        setState: vi.fn(),
-        threadId: undefined,
-        headers: {},
-        runAgent: vi.fn().mockRejectedValue(new Error("naming failed")),
-      } as unknown as AbstractAgent;
-      const baseAgent = {
-        clone: vi
-          .fn()
-          .mockReturnValueOnce({
-            clone: vi.fn(),
-            setMessages: vi.fn(),
-            setState: vi.fn(),
-            threadId: undefined,
-            headers: {},
-            runAgent: vi.fn().mockResolvedValue(undefined),
-          })
-          .mockReturnValueOnce(namingAgent)
-          .mockReturnValueOnce(namingAgent)
-          .mockReturnValueOnce(namingAgent),
-        setMessages: vi.fn(),
-        setState: vi.fn(),
-        threadId: undefined,
-        headers: {},
-        runAgent: vi.fn().mockResolvedValue(undefined),
-      } as unknown as AbstractAgent;
-      const platform = {
-        getOrCreateThread: vi.fn().mockResolvedValue({
-          thread: { id: "thread-1", name: null },
-          created: true,
-        }),
-        updateThread: vi.fn(),
-        getThreadMessages: vi.fn().mockResolvedValue({ messages: [] }),
-        ɵacquireThreadLock: vi.fn().mockResolvedValue({
-          threadId: "thread-1",
-          runId: "run-1",
-          joinToken: "jt-created",
-        }),
-      };
-      const runtime = createIntelligenceRuntime(baseAgent, platform, {
-        generateThreadNames: true,
-      });
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-      try {
-        const response = await handleRunAgent({
-          runtime,
-          request: new Request("https://example.com/agent/my-agent/run", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              threadId: "thread-1",
-              runId: "run-1",
-              state: {},
-              messages: [
-                {
-                  id: "user-1",
-                  role: "user",
-                  content: "Please help me name this failed thread.",
-                },
-              ],
-              tools: [],
-              context: [],
-              forwardedProps: {},
-            }),
+    it.each([
+      {
+        scenario: "uses the first usable user message",
+        contents: [
+          "Please help me name this failed thread from the first user message.",
+        ],
+        expectedTitle: "Please help me name this failed thread from",
+      },
+      {
+        scenario: "skips user messages that clean to empty",
+        contents: ["***", "   ", "Help debug this deployment", "A later topic"],
+        expectedTitle: "Help debug this deployment",
+      },
+      {
+        scenario: "uses Untitled when no user message has usable text",
+        contents: ["***", "   ", "__"],
+        expectedTitle: "Untitled",
+      },
+    ])(
+      "names a new thread from user messages: $scenario",
+      async ({ contents, expectedTitle }) => {
+        const baseAgent = createAgentForIntelligence();
+        const platform = {
+          getOrCreateThread: vi.fn().mockResolvedValue({
+            thread: { id: "thread-1", name: null },
+            created: true,
           }),
-          agentId: "my-agent",
-        });
-
-        expect(response.status).toBe(200);
-        await vi.waitFor(() =>
-          expect(platform.updateThread).toHaveBeenCalledWith({
+          updateThread: vi.fn(),
+          ɵgetThreadMessageIds: vi.fn().mockResolvedValue([]),
+          ɵacquireThreadLock: vi.fn().mockResolvedValue({
             threadId: "thread-1",
-            userId: "user-1",
-            agentId: "my-agent",
-            updates: { name: "Untitled" },
+            runId: "run-1",
+            joinToken: "jt-created",
           }),
-        );
-        expect(namingAgent.runAgent).toHaveBeenCalledTimes(3);
-        expect(runtime.runner.run).toHaveBeenCalledTimes(1);
-      } finally {
-        errorSpy.mockRestore();
-      }
-    });
+        };
+        const runtime = createIntelligenceRuntime(baseAgent, platform, {
+          generateThreadNames: true,
+        });
+        const errorSpy = vi
+          .spyOn(console, "error")
+          .mockImplementation(() => {});
+
+        try {
+          const response = await handleRunAgent({
+            runtime,
+            request: new Request("https://example.com/agent/my-agent/run", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                threadId: "thread-1",
+                runId: "run-1",
+                state: {},
+                messages: contents.map((content, index) => ({
+                  id: `user-${index + 1}`,
+                  role: "user",
+                  content,
+                })),
+                tools: [],
+                context: [],
+                forwardedProps: {},
+              }),
+            }),
+            agentId: "my-agent",
+          });
+
+          expect(response.status).toBe(200);
+          await vi.waitFor(() =>
+            expect(platform.updateThread).toHaveBeenCalledWith({
+              threadId: "thread-1",
+              userId: "user-1",
+              agentId: "my-agent",
+              updates: {
+                name: expectedTitle,
+              },
+            }),
+          );
+          expect(baseAgent.clone).toHaveBeenCalledTimes(1);
+          expect(runtime.runner.run).toHaveBeenCalledTimes(1);
+        } finally {
+          errorSpy.mockRestore();
+        }
+      },
+    );
 
     it("returns 400 when identifyUser returns an invalid id", async () => {
       const agent = createAgentForIntelligence();
       const platform = {
         getOrCreateThread: vi.fn(),
-        getThreadMessages: vi.fn(),
+        ɵgetThreadMessageIds: vi.fn(),
         ɵacquireThreadLock: vi.fn(),
       };
       const runtime = createIntelligenceRuntime(agent, platform, {
@@ -1374,7 +1689,7 @@ describe("handleRunAgent", () => {
       const agent = createAgentForIntelligence();
       const platform = {
         getOrCreateThread: vi.fn(),
-        getThreadMessages: vi.fn(),
+        ɵgetThreadMessageIds: vi.fn(),
         ɵacquireThreadLock: vi.fn(),
       };
       const runtime = createIntelligenceRuntime(agent, platform, {
@@ -1396,7 +1711,7 @@ describe("handleRunAgent", () => {
       const agent = createAgentForIntelligence();
       const platform = {
         getOrCreateThread: vi.fn(),
-        getThreadMessages: vi.fn(),
+        ɵgetThreadMessageIds: vi.fn(),
         ɵacquireThreadLock: vi.fn(),
       };
       const runtime = createIntelligenceRuntime(agent, platform, {
@@ -1429,11 +1744,15 @@ describe("handleRunAgent", () => {
         .mockResolvedValue(undefined);
 
       try {
-        const runtime = createMockRuntime({});
+        // A registered agent: the event is captured only once the agent id
+        // has been validated, so an unknown id emits nothing at all.
+        const runtime = createMockRuntime({
+          "test-agent": { clone: () => ({}) },
+        });
         await handleRunAgent({
           runtime,
           request: createMockRequest(),
-          agentId: "nonexistent-agent",
+          agentId: "test-agent",
         });
 
         expect(captureSpy).toHaveBeenCalledWith(
@@ -1448,7 +1767,9 @@ describe("handleRunAgent", () => {
       }
     });
 
-    it("includes cloud.public_api_key when x-copilotcloud-public-api-key header is set", async () => {
+    it("captures nothing when the agent does not exist", async () => {
+      // A client retry-looping against an unknown agent used to bill one
+      // event per attempt, indefinitely: the capture ran before the 404.
       const { telemetry } = await import("../telemetry");
       const captureSpy = vi
         .spyOn(telemetry, "capture")
@@ -1456,6 +1777,34 @@ describe("handleRunAgent", () => {
 
       try {
         const runtime = createMockRuntime({});
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const response = await handleRunAgent({
+            runtime,
+            request: createMockRequest(),
+            agentId: "nonexistent-agent",
+          });
+          expect(response.status).toBe(404);
+        }
+
+        expect(captureSpy).not.toHaveBeenCalledWith(
+          "oss.runtime.copilot_request_created",
+          expect.anything(),
+        );
+      } finally {
+        captureSpy.mockRestore();
+      }
+    });
+
+    it("includes cloud.public_api_key when x-copilotcloud-public-api-key header is set", async () => {
+      const { telemetry } = await import("../telemetry");
+      const captureSpy = vi
+        .spyOn(telemetry, "capture")
+        .mockResolvedValue(undefined);
+
+      try {
+        const runtime = createMockRuntime({
+          "test-agent": { clone: () => ({}) },
+        });
         const request = new Request("https://example.com/agent/test/run", {
           method: "POST",
           headers: {
@@ -1466,7 +1815,7 @@ describe("handleRunAgent", () => {
         await handleRunAgent({
           runtime,
           request,
-          agentId: "nonexistent-agent",
+          agentId: "test-agent",
         });
 
         expect(captureSpy).toHaveBeenCalledWith(
@@ -1547,7 +1896,7 @@ describe("handleRunAgent", () => {
       });
 
       // Use a unique threadId so this test does not collide with other
-      // tests that share the InMemoryAgentRunner GLOBAL_STORE.
+      // tests that share the InMemoryAgentRunner sharedStore.
       const threadId = `thread-tagged-${Date.now()}-${Math.random()}`;
 
       const response = await handleRunAgent({
@@ -1565,7 +1914,8 @@ describe("handleRunAgent", () => {
         if (done) break;
       }
 
-      const threads = runner.listThreads();
+      // The request carried no identity, so the thread is anonymous.
+      const threads = runner.listThreads({ ownerId: "" });
       const thisThread = threads.find((t) => t.id === threadId);
       expect(thisThread).toBeDefined();
       expect(thisThread!.agentId).toBe("tagged");

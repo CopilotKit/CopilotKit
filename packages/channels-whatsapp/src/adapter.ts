@@ -10,7 +10,8 @@ import type {
 import type {
   ChannelNode,
   MessageRef,
-  PlatformUser,
+  ProviderActor,
+  EphemeralResult,
   ThreadMessage,
 } from "@copilotkit/channels-ui";
 import type {
@@ -45,6 +46,7 @@ export class WhatsAppAdapter implements PlatformAdapter {
     supportsTyping: true,
     supportsReactions: false,
     supportsStreaming: false,
+    supportsEphemeral: true,
   };
   readonly ackDeadlineMs = 5000;
   readonly conversationStore: ConversationStore;
@@ -99,6 +101,7 @@ export class WhatsAppAdapter implements PlatformAdapter {
           sink: this.sink,
           history: this.history,
           phoneNumberId: this.opts.phoneNumberId,
+          tenantId: entry.id,
           commandPrefix: this.commandPrefix,
           client: this.client,
           files: this.opts.files ?? {},
@@ -123,6 +126,20 @@ export class WhatsAppAdapter implements PlatformAdapter {
       this.recordOutbound(target.to, outboundText(p), last);
     }
     return last;
+  }
+
+  /**
+   * Every conversation here is one-to-one, so a reply is already private, and
+   * it reaches only the other party.
+   */
+  async postEphemeral(
+    target: ReplyTarget,
+    user: ProviderActor | string,
+    ir: ChannelNode[],
+  ): Promise<EphemeralResult | null> {
+    if ((typeof user === "string" ? user : user.id) !== target.to) return null;
+    const ref = await this.post(target, ir);
+    return ref.id ? { ok: true, usedFallback: false, ref } : null;
   }
 
   async update(ref: MessageRef, ir: ChannelNode[]): Promise<void> {
@@ -162,7 +179,7 @@ export class WhatsAppAdapter implements PlatformAdapter {
     return decodeInteraction(r.message, r.replyTarget);
   }
 
-  async lookupUser(_q: UserQuery): Promise<PlatformUser | undefined> {
+  async lookupUser(_q: UserQuery): Promise<ProviderActor | undefined> {
     return undefined; // WhatsApp exposes no user directory.
   }
 

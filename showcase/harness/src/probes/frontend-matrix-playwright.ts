@@ -97,7 +97,7 @@ export function createFrontendCellExecutor(
     }
     const url = urlForFrontendCell(cell, {
       angularBaseUrl: options.angularBaseUrl,
-      reactBaseUrl: backendUrl,
+      integrationBaseUrl: backendUrl,
     });
     const probes: FrontendProbeResult[] = [];
     for (const featureType of cell.featureTypes) {
@@ -165,6 +165,10 @@ const REACT_HYDRATION_EXPRESSION = `
   })()
 `;
 
+const VUE_HYDRATION_EXPRESSION = `
+  Boolean(document.querySelector('#app')?.__vue_app__)
+`;
+
 /** Wait for the selected framework to hydrate its shell. */
 export async function waitForFrameworkHydration(
   page: HydrationPage,
@@ -174,7 +178,9 @@ export async function waitForFrameworkHydration(
   await page.waitForFunction(
     frontend === "angular"
       ? ANGULAR_HYDRATION_EXPRESSION
-      : REACT_HYDRATION_EXPRESSION,
+      : frontend === "vue"
+        ? VUE_HYDRATION_EXPRESSION
+        : REACT_HYDRATION_EXPRESSION,
     undefined,
     { timeout: timeoutMs },
   );
@@ -252,6 +258,7 @@ export function createPlaywrightProbeExecutor(
     let capture: SseCapture | undefined;
     let sseHandle: Awaited<ReturnType<typeof attachSseInterceptor>> | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let runPromise: Promise<FrontendProbeResult> | undefined;
     try {
       const timedOut = new Promise<never>((_, reject) => {
         timeout = setTimeout(() => {
@@ -297,6 +304,7 @@ export function createPlaywrightProbeExecutor(
             durationMs: Date.now() - startedAt,
             testId: input.testId,
             errorClass: "conversation-error",
+            failureReason: failureSummary,
             error: `conversation failed on turn ${conversation.failure_turn} (${failureSummary})`,
             diagnostics: {
               frontend: input.cell.frontend,
@@ -327,7 +335,8 @@ export function createPlaywrightProbeExecutor(
           },
         };
       };
-      return await Promise.race([run(), timedOut]);
+      runPromise = run();
+      return await Promise.race([runPromise, timedOut]);
     } catch {
       return {
         featureType: input.featureType,
@@ -355,6 +364,12 @@ export function createPlaywrightProbeExecutor(
       };
     } finally {
       if (timeout) clearTimeout(timeout);
+      // Closing a context interrupts Playwright calls, but Promise.race does
+      // not cancel the losing `run()` promise. Wait for that interrupted task
+      // to unwind before the shard starts its next cell; otherwise its
+      // conversation loop can keep emitting diagnostics or touching shared
+      // fixture/backend state after this probe has already returned.
+      await runPromise?.catch(() => undefined);
       if (sseHandle && !sseHandle.consumed) {
         try {
           capture = await sseHandle.stop();

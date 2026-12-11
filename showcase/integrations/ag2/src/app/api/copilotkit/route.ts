@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import {
   CopilotRuntime,
-  ExperimentalEmptyAdapter,
-  copilotRuntimeNextJSAppRouterEndpoint,
-} from "@copilotkit/runtime";
-import { AbstractAgent, HttpAgent } from "@ag-ui/client";
+  createCopilotRuntimeHandler,
+} from "@copilotkit/runtime/v2";
+import type { AbstractAgent } from "@ag-ui/client";
+import { HttpAgent } from "@ag-ui/client";
 
 // The agent backend runs as a separate process on port 8000.
 // This runtime proxies CopilotKit requests to it via AG-UI protocol.
@@ -26,10 +27,10 @@ function createAgent(path = "/") {
 }
 
 // Register the same default agent under all shared names used by demo
-// pages. AG2's AGUIStream wraps a single ConversableAgent; most names
+// pages. AG2's AGUIStream wraps a single Agent; most names
 // proxy to the same backend process. Frontend-only variations (slots,
 // sidebar, CSS theming, headless chat, tool rendering wildcards, etc.)
-// all reuse the shared `agent.py` ConversableAgent under a unique
+// all reuse the shared `agent.py` Agent under a unique
 // registered name.
 const sharedAgentNames = [
   "agentic_chat",
@@ -39,7 +40,7 @@ const sharedAgentNames = [
   "shared-state-read",
   "shared-state-write",
   "shared-state-streaming",
-  // Frontend-only variants (Batch 1) — same ConversableAgent, different UI.
+  // Frontend-only variants (Batch 1) — same Agent, different UI.
   "prebuilt-sidebar",
   "prebuilt-popup",
   "chat-slots",
@@ -50,8 +51,8 @@ const sharedAgentNames = [
   "tool-rendering-custom-catchall",
   "frontend_tools",
   "frontend-tools-async",
+  "threadid-frontend-tool-roundtrip",
   "hitl-in-app",
-  "hitl-in-chat",
 ];
 
 // Reasoning agent names — backed by the reasoning-enabled AG2 agent at
@@ -71,7 +72,7 @@ const reasoningAgentNames = [
 
 // Demos that own a dedicated FastAPI sub-app (mounted at a named path
 // in `agent_server.py`). Each gets its own HttpAgent pointed at that
-// path so its ContextVariables state slot is isolated from the shared
+// path so its `ctx.variables` state slot is isolated from the shared
 // default agent.
 const dedicatedAgents: Record<string, string> = {
   "shared-state-read-write": "/shared-state-read-write/",
@@ -80,6 +81,7 @@ const dedicatedAgents: Record<string, string> = {
   "tool-rendering-reasoning-chain": "/tool-rendering-reasoning-chain/",
   "agent-config-demo": "/agent-config/",
   "gen-ui-agent": "/gen-ui-agent/",
+  "hitl-in-chat": "/hitl-in-chat/",
 };
 
 // Interrupt-adapted demos: gen-ui-interrupt and interrupt-headless share the
@@ -116,16 +118,16 @@ export const POST = async (req: NextRequest) => {
   }
 
   try {
-    const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-      endpoint: "/api/copilotkit",
-      serviceAdapter: new ExperimentalEmptyAdapter(),
+    const copilotHandler = createCopilotRuntimeHandler({
       runtime: new CopilotRuntime({
         // @ts-ignore -- Published CopilotRuntime agents type wraps Record in MaybePromise<NonEmptyRecord<...>> which rejects plain Records; fixed in source, pending release
         agents,
       }),
+      basePath: "/api/copilotkit",
+      mode: "single-route",
     });
 
-    const response = await handleRequest(req);
+    const response = await copilotHandler(req);
     if (!response.ok) {
       console.log(`[copilotkit/route] Response status: ${response.status}`);
     } else if (ROUTE_DEBUG) {

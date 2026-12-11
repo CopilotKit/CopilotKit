@@ -1,5 +1,5 @@
 # Stage 1: Build Next.js frontend
-FROM node:22-slim AS frontend
+FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS frontend
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --legacy-peer-deps
@@ -26,7 +26,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:9.0.14 AS runner
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl && \
     curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
-    apt-get install -y nodejs && \
+    apt-get install -y nodejs=22.23.4-1nodesource1 && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -42,6 +42,15 @@ COPY --chown=app:app --from=frontend /app/.next ./.next
 COPY --chown=app:app --from=frontend /app/node_modules ./node_modules
 COPY --chown=app:app --from=frontend /app/package.json ./
 COPY --chown=app:app --from=frontend /app/public ./public
+
+# Manifest is read at runtime by `src/app/demos/layout.tsx` (`generateMetadata`
+# calls `headers()` for the `x-pathname` that `src/middleware.ts` sets, which
+# opts every `/demos/*` route into dynamic rendering, so Next can't bake the
+# demo titles into the build). Without this copy every demo page throws "An
+# error occurred in the Server Components render" (ENOENT on
+# /app/manifest.yaml) — the home page is unaffected because it has no dynamic
+# APIs and is statically prerendered at build time.
+COPY --chown=app:app manifest.yaml ./
 
 # .NET agent binary (from agent-build stage — no dotnet SDK at runtime)
 COPY --chown=app:app --from=agent-build /agent/publish /agent
@@ -69,3 +78,6 @@ EXPOSE 10000
 ENV PORT=10000
 ENV HOSTNAME=0.0.0.0
 CMD ["./entrypoint.sh"]
+
+# Fail the build if any base or install path regresses the accepted Node runtime.
+RUN test "$(node --version)" = "v22.23.4"

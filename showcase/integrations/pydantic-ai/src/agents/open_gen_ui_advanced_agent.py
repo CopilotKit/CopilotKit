@@ -70,6 +70,6 @@ SYSTEM_PROMPT = dedent(
 
 
 agent = Agent(
-    model=OpenAIResponsesModel("gpt-4.1"),
+    model=OpenAIResponsesModel("gpt-6-luna"),
     system_prompt=SYSTEM_PROMPT,
 )

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useReducer } from "react";
+import type { MCPAppsOptions } from "./components/MCPAppsActivityRenderer";
 import { CopilotKitCoreReact } from "./lib/react-core";
 import type { CopilotKitCoreReactConfig } from "./lib/react-core";
 import type { LicenseContextValue } from "@copilotkit/shared";
@@ -12,11 +13,18 @@ export type { CopilotKitCoreReactConfig };
 export interface CopilotKitContextValue {
   copilotkit: CopilotKitCoreReact;
   /**
+   * Whether CopilotKit should automatically mount Intelligence indicators.
+   * Defaults to true when omitted for compatibility with custom providers.
+   */
+  showIntelligenceIndicator?: boolean;
+  /**
    * Set of tool call IDs currently being executed.
    * This is tracked at the provider level to ensure tool execution events
    * are captured even before child components mount.
    */
   executingToolCallIds: ReadonlySet<string>;
+  /** Host-side MCP Apps options from `<CopilotKit mcpApps={...}>`. */
+  mcpApps?: MCPAppsOptions;
 }
 
 export const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -63,3 +71,23 @@ export const LicenseContext = createContext<LicenseContextValue>({
 
 export const useLicenseContext = (): LicenseContextValue =>
   useContext(LicenseContext);
+
+// Provider-level default agent id, published by `<CopilotKitProvider agentId>`.
+//
+// This is a context of its own rather than a `CopilotChatConfigurationProvider`
+// rendered at the root, because that provider also owns a thread: it resolves a
+// threadId (minting a UUID when none is given) and the top-most one owns the
+// imperative active-thread override. Rendering it around the whole application
+// would hand every `<CopilotChat>` the same inherited threadId, so two sibling
+// chats would share one transcript. A bare string context carries the agent
+// default and nothing else.
+//
+// It is the LAST fallback before `DEFAULT_AGENT_ID`, so an explicit `agentId`
+// argument, a `<CopilotChat agentId>`, and a `<CopilotChatConfigurationProvider
+// agentId>` all still win.
+export const CopilotKitAgentIdContext = createContext<string | undefined>(
+  undefined,
+);
+
+export const useDefaultAgentId = (): string | undefined =>
+  useContext(CopilotKitAgentIdContext);

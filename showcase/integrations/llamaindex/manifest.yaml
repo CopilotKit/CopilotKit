@@ -8,7 +8,7 @@ partner_docs: null
 repo: https://github.com/CopilotKit/CopilotKit/tree/main/showcase/integrations/llamaindex
 copilotkit_version: 2.0.0
 deployed: true
-docs_mode: authored
+docs_mode: generated
 sort_order: 110
 generative_ui:
   - constrained-explicit
@@ -19,23 +19,6 @@ interaction_modalities:
   - embedded
   - chat
 not_supported_features:
-  # UPSTREAM GAP, not an oversight. `multimodal` (Attachments) has never worked
-  # on LlamaIndex: the pinned `llama-index-protocols-ag-ui==0.2.2` adapter
-  # (`llama_index/protocols/ag_ui/utils.py:82-85`) passes an AG-UI UserMessage's
-  # `content` straight into `ChatMessage(...)`. For a text-only turn that is a
-  # plain string and works, but an attachment turn carries a LIST of AG-UI
-  # content-part models, which pydantic routes into `ChatMessage.blocks` — a
-  # union discriminated on `block_type`, a field AG-UI's TextInputContent /
-  # ImageInputContent / BinaryInputContent do not have. Every attachment turn
-  # therefore dies with `3 validation errors for ChatMessage / Unable to extract
-  # tag using discriminator 'block_type' [type=union_tag_not_found,
-  # input_type=TextInputContent]`. Fixing it needs an upstream content-part ->
-  # ContentBlock conversion (or replacing `get_ag_ui_workflow_router` for this
-  # demo). Marked not-supported so the cell reads unsupported (gray/🚫) rather
-  # than green (which would claim it works) or red (which would claim a
-  # regression). The demo entry stays wired below, matching every other
-  # not-supported feature here.
-  - multimodal
   - shared-state-streaming
   - gen-ui-interrupt
   - interrupt-headless
@@ -66,6 +49,7 @@ features:
   - byoc-hashbrown
   - auth
   - voice
+  - multimodal
   - open-gen-ui
   - open-gen-ui-advanced
   - agent-config
@@ -480,6 +464,7 @@ demos:
       - src/agents/agent.py
       - src/app/demos/voice/page.tsx
       - src/app/demos/voice/sample-audio-button.tsx
+      - src/lib/transcription-service.ts
       - src/app/api/copilotkit-voice/[[...slug]]/route.ts
   - id: agent-config
     name: Agent Config Object
@@ -501,7 +486,7 @@ demos:
     name: Multimodal Attachments
     description:
       Image and PDF uploads via CopilotChat attachments, processed by a
-      vision-capable agent (gpt-4o)
+      vision-capable agent (gpt-6-luna)
     tags:
       - chat-ui
     route: /demos/multimodal
@@ -564,3 +549,9 @@ demos:
       - src/agents/interrupt_agent.py
       - src/app/demos/interrupt-headless/page.tsx
       - src/app/api/copilotkit/route.ts
+
+# Starter VALIDATION ladder (dashboard). NOT the `starter:` key — that one
+# drives the public "Full Starter" section on the integration profile page.
+starter_validation:
+  path: examples/integrations/llamaindex
+  service: starter-llamaindex

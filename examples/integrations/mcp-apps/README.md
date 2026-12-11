@@ -54,7 +54,9 @@ bun install
 2. Set up your environment variables:
 
 ```bash
-echo 'OPENAI_API_KEY=your-openai-api-key-here' > .env
+cp .env.example .env
+# Add the key of the model provider in .env. COPILOTKIT_AGENT_MODEL chooses
+# the provider and model, for example anthropic:claude-sonnet-4-5.
 ```
 
 3. Start the development servers:
@@ -75,6 +77,39 @@ bun run dev
 
 This starts both the Next.js app and the MCP server concurrently.
 
+## Running a Channel
+
+`channel-host.mts` mounts the same agent as an Intelligence Channel
+(Slack, Teams). It requires `CPK_INTELLIGENCE_API_KEY` and a declared Channel in
+`.copilotkit/channels.json` — set both up with `copilotkit init` or
+`copilotkit channels add`, which write that file and the credentials your
+`.env` needs, then:
+
+```bash
+npm run channel
+```
+
+The host reads which Channel to hold from `.copilotkit/channels.json`. If a
+project declares more than one, set `INTELLIGENCE_CHANNEL_NAME` to pick one.
+
+The host holds no provider credentials and exposes no provider endpoint —
+Intelligence owns the provider edge — so the same file works for every provider.
+
+The Channel itself is declared in `channels.mts` — that is where to add commands,
+reactions, or an `onMention` handler. `channel-host.mts` only owns the process
+lifetime, and is byte-identical in every starter.
+
+Once startup finishes, the log reports the truth per Channel:
+
+- `Channel "<name>" is online.` — the session is up and can send.
+- `Channel "<name>" is declared but no provider is attached yet.` —
+  a normal waiting state, not a failure. Run `copilotkit channels status` to
+  see what setup remains.
+
+Neither message proves the provider app is installed, reachable, or that
+anyone can message it — verify that separately (invite the bot, then message
+it) before treating the Channel as working.
+
 ## Available Scripts
 
 The following scripts can also be run using your preferred package manager:
@@ -84,6 +119,8 @@ The following scripts can also be run using your preferred package manager:
 - `dev:mcp` - Starts only the MCP App Server
 - `build` - Builds the Next.js application for production
 - `start` - Starts the production server
+- `channel` - Holds an Intelligence Channel open (see "Running a Channel" above)
+- `typecheck:channel` - Type-checks the channel host on its own `tsconfig.channel.json`
 
 ## Customization
 

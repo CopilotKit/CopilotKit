@@ -1,7 +1,7 @@
 """CrewAI Flow backing the Tool Rendering demo.
 
-The default ``ChatWithCrewFlow`` (used for the catch-all
-``LatestAiDevelopment`` crew on "/") executes backend tools internally
+``ChatWithCrewFlow``, which backs the crew endpoints, executes
+backend tools internally
 without emitting AG-UI ``TOOL_CALL_START`` / ``TOOL_CALL_END`` events.
 The frontend's ``useRenderTool`` hook never sees the tool call and
 therefore never renders the WeatherCard.
@@ -26,9 +26,13 @@ from crewai.flow.flow import Flow, start
 from litellm import acompletion
 from pydantic import Field
 
-from ag_ui_crewai import CopilotKitState, copilotkit_stream
+from ag_ui_crewai import (
+    CopilotKitState,
+    copilotkit_emit_tool_result,
+    copilotkit_stream,
+)
 
-from tools import get_weather_impl
+from tools import get_weather_impl, roll_dice_impl
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +109,43 @@ GET_STOCK_PRICE_TOOL = {
     },
 }
 
+SEARCH_FLIGHTS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_flights",
+        "description": "Search mock flights between two airports.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string"},
+                "destination": {"type": "string"},
+            },
+            "required": ["origin", "destination"],
+        },
+    },
+}
+
+ROLL_D20_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "roll_d20",
+        "description": "Roll a 20-sided die, optionally using a test value.",
+        "parameters": {
+            "type": "object",
+            "properties": {"value": {"type": "integer", "minimum": 1, "maximum": 20}},
+        },
+    },
+}
+
+GET_REVENUE_CHART_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_revenue_chart",
+        "description": "Get a mock six-month revenue series for a chart.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
 
 def get_stock_price_impl(
     ticker: str,
@@ -146,12 +187,61 @@ _SYSTEM_PROMPT = (
     "You are a helpful, concise assistant.  When the user asks about "
     "weather for a location, call the `get_weather` tool.  When the "
     "user asks about a stock price or quote, call the `get_stock_price` "
-    "tool with the ticker symbol.  After receiving any tool result, "
-    "summarise it in a short sentence."
+    "tool with the ticker symbol. When the user asks for a revenue chart, "
+    "call `get_revenue_chart`. Use any supplied frontend tool when its "
+    "description matches the request. After receiving any tool result, "
+    "summarise it in a short sentence. When the user asks to render through "
+    "the wildcard renderer or custom catchall, finish with this exact "
+    "sentence: `Rendered through the custom wildcard catchall.`"
 )
 
 # Maximum LLM round-trips per user turn (prevents infinite loops).
-_MAX_ITERATIONS = 5
+_MAX_ITERATIONS = 8
+
+
+def search_flights_impl(origin: str, destination: str) -> dict:
+    return {
+        "origin": origin,
+        "destination": destination,
+        "flights": [
+            {
+                "airline": "United",
+                "flight": "UA231",
+                "depart": "08:15",
+                "arrive": "16:45",
+                "price_usd": 348,
+            },
+            {
+                "airline": "Delta",
+                "flight": "DL412",
+                "depart": "11:20",
+                "arrive": "19:55",
+                "price_usd": 312,
+            },
+            {
+                "airline": "JetBlue",
+                "flight": "B6722",
+                "depart": "17:05",
+                "arrive": "01:30",
+                "price_usd": 289,
+            },
+        ],
+    }
+
+
+def get_revenue_chart_impl() -> dict:
+    return {
+        "title": "Quarterly revenue",
+        "subtitle": "Last six months · USD thousands",
+        "data": [
+            {"label": "Jan", "value": 38},
+            {"label": "Feb", "value": 47},
+            {"label": "Mar", "value": 52},
+            {"label": "Apr", "value": 49},
+            {"label": "May", "value": 63},
+            {"label": "Jun", "value": 71},
+        ],
+    }
 
 
 class ToolRenderingFlow(Flow[ToolRenderingState]):
@@ -159,6 +249,9 @@ class ToolRenderingFlow(Flow[ToolRenderingState]):
 
     @start()
     async def chat(self) -> None:
+        starts_with_user = bool(
+            self.state.messages and self.state.messages[-1].get("role") == "user"
+        )
         system_message = {
             "role": "system",
             "content": _SYSTEM_PROMPT,
@@ -170,6 +263,9 @@ class ToolRenderingFlow(Flow[ToolRenderingState]):
             *self.state.copilotkit.actions,
             GET_WEATHER_TOOL,
             GET_STOCK_PRICE_TOOL,
+            SEARCH_FLIGHTS_TOOL,
+            ROLL_D20_TOOL,
+            GET_REVENUE_CHART_TOOL,
         ]
 
         for _iteration in range(_MAX_ITERATIONS):
@@ -177,9 +273,14 @@ class ToolRenderingFlow(Flow[ToolRenderingState]):
 
             response = await copilotkit_stream(
                 await acompletion(
-                    model="openai/gpt-4o-mini",
+                    allowed_openai_params=["reasoning_effort"],
+                    reasoning_effort="none",
+                    model="openai/gpt-6-luna",
                     messages=messages,
                     tools=tools,
+                    tool_choice=(
+                        "required" if _iteration == 0 and starts_with_user else "auto"
+                    ),
                     parallel_tool_calls=False,
                     stream=True,
                 )
@@ -213,6 +314,7 @@ class ToolRenderingFlow(Flow[ToolRenderingState]):
                             "tool_call_id": tool_call_id,
                         }
                     )
+                    await copilotkit_emit_tool_result(tool_call_id, result_str)
                 elif tool_name == "get_stock_price":
                     try:
                         args = json.loads(tool_call["function"]["arguments"] or "{}")
@@ -231,15 +333,63 @@ class ToolRenderingFlow(Flow[ToolRenderingState]):
                             "tool_call_id": tool_call_id,
                         }
                     )
-                else:
-                    # Frontend-registered action -- placeholder result.
+                    await copilotkit_emit_tool_result(
+                        tool_call_id, json.dumps(stock_result)
+                    )
+                elif tool_name == "search_flights":
+                    try:
+                        args = json.loads(tool_call["function"]["arguments"] or "{}")
+                    except json.JSONDecodeError:
+                        args = {}
+                    flight_result = search_flights_impl(
+                        args.get("origin", "SFO"), args.get("destination", "JFK")
+                    )
+                    result_str = json.dumps(flight_result)
                     self.state.messages.append(
                         {
                             "role": "tool",
-                            "content": "frontend tool -- handled client-side",
+                            "content": result_str,
                             "tool_call_id": tool_call_id,
                         }
                     )
+                    await copilotkit_emit_tool_result(tool_call_id, result_str)
+                elif tool_name == "roll_d20":
+                    try:
+                        args = json.loads(tool_call["function"]["arguments"] or "{}")
+                    except json.JSONDecodeError:
+                        args = {}
+                    scripted = args.get("value")
+                    dice_result = (
+                        {"sides": 20, "value": scripted, "result": scripted}
+                        if isinstance(scripted, int) and 1 <= scripted <= 20
+                        else {**roll_dice_impl(20), "value": None}
+                    )
+                    if dice_result["value"] is None:
+                        dice_result["value"] = dice_result["result"]
+                    result_str = json.dumps(dice_result)
+                    self.state.messages.append(
+                        {
+                            "role": "tool",
+                            "content": result_str,
+                            "tool_call_id": tool_call_id,
+                        }
+                    )
+                    await copilotkit_emit_tool_result(tool_call_id, result_str)
+                elif tool_name == "get_revenue_chart":
+                    result_str = json.dumps(get_revenue_chart_impl())
+                    self.state.messages.append(
+                        {
+                            "role": "tool",
+                            "content": result_str,
+                            "tool_call_id": tool_call_id,
+                        }
+                    )
+                    await copilotkit_emit_tool_result(tool_call_id, result_str)
+                else:
+                    # The browser owns frontend-tool execution. End this run
+                    # after streaming the call; CopilotKit resumes with the
+                    # real tool result in the next request.
+                    return
 
             # Loop back to call the LLM again with the tool results.
 

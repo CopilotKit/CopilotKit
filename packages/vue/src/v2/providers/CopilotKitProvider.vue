@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { GENERATE_SANDBOXED_UI_DESCRIPTION } from "@copilotkit/shared";
 import {
   computed,
+  h,
+  onBeforeUnmount,
   onMounted,
   provide,
   ref,
@@ -10,13 +13,19 @@ import {
 } from "vue";
 import { z } from "zod";
 import type { AbstractAgent } from "@ag-ui/client";
+import { ToolCallStatus } from "@copilotkit/core";
 import type {
   CopilotKitCoreErrorCode,
   CopilotKitCoreSubscriber,
+  CopilotKitHeadersSource,
   FrontendTool,
 } from "@copilotkit/core";
-import { schemaToJsonSchema } from "@copilotkit/shared";
-import type { RuntimeLicenseStatus } from "@copilotkit/shared";
+import { ɵwithHeaderDefaults } from "@copilotkit/core";
+import { schemaToJsonSchema, shouldEnableInspector } from "@copilotkit/shared";
+import type {
+  RuntimeEntitlementResponse,
+  RuntimeLicenseStatus,
+} from "@copilotkit/shared";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { CopilotKitCoreVue } from "../lib/vue-core";
 import { createA2UIMessageRenderer } from "../components/A2UIMessageRenderer";
@@ -34,7 +43,15 @@ import {
   MCPAppsActivityRenderer,
   MCPAppsActivityType,
 } from "../components/MCPAppsActivityRenderer";
-import { CopilotKitKey, SandboxFunctionsKey } from "./keys";
+import {
+  createGenerativeUIActivityRenderer,
+  createGenerativeUIFunctionCallActivityRenderer,
+  registerGenerativeUIToolCallRenderer,
+} from "../generative-ui/chat";
+import { GenerativeUIRuntimeKey } from "../generative-ui/runtime-context";
+import { useGenerativeUIRoot } from "../generative-ui/use-generative-ui-root";
+import { CopilotKitKey, InspectorKey, SandboxFunctionsKey } from "./keys";
+import type { VueInspectorOpenRequest } from "./keys";
 import {
   LicenseContextKey,
   createLicenseContextValue,
@@ -47,13 +64,12 @@ import type {
   SandboxFunction,
   VueActivityMessageRenderer,
   VueFrontendTool,
-  VueHumanInTheLoop,
   VueToolCallRenderer,
+  VueToolCallRendererRenderProps,
 } from "../types";
 
 const HEADER_NAME = "X-CopilotCloud-Public-Api-Key";
 const COPILOT_CLOUD_CHAT_URL = "https://api.cloud.copilotkit.ai/copilotkit/v1";
-
 // Canonical A2UI viewer theme default (matches @copilotkit/a2ui-renderer).
 // Defined locally to avoid pulling React dependencies from a2ui-renderer.
 const viewerTheme: Record<string, unknown> = {};
@@ -68,6 +84,10 @@ const RENDER_ACTIVITY_MESSAGES_STABLE_WARNING =
   "renderActivityMessages must be a stable array.";
 const SANDBOX_FUNCTIONS_STABLE_WARNING =
   "openGenerativeUI.sandboxFunctions must be a stable array.";
+// Matches the message React's `useHumanInTheLoop` rejects with, so an aborted
+// interrupt reads the same across frameworks (see #5554).
+const HUMAN_IN_THE_LOOP_ABORTED_MESSAGE =
+  "Human-in-the-loop interaction aborted";
 const DEFAULT_DESIGN_SKILL = `When generating UI with generateSandboxedUi, follow these design principles inspired by shadcn/ui:
 
 - Use a minimal, flat aesthetic. Avoid drop shadows and gradients — rely on subtle borders (1px solid, light gray like #e5e7eb) to define surfaces.
@@ -79,20 +99,6 @@ const DEFAULT_DESIGN_SKILL = `When generating UI with generateSandboxedUi, follo
 - Minimal transitions (150ms) for hover/focus states only. No decorative animations.
 - Keep the UI focused and dense — avoid excessive padding. Use compact spacing (8–12px gaps, 10–14px padding in controls).`;
 
-const GENERATE_SANDBOXED_UI_DESCRIPTION =
-  "Generate sandboxed UI. " +
-  "IMPORTANT: The generated code runs in a sandboxed iframe WITHOUT same-origin access. " +
-  "Do NOT use localStorage, sessionStorage, document.cookie, IndexedDB, or fetch/XMLHttpRequest to same-origin URLs. " +
-  "To communicate with the host application, use Websandbox.connection.remote.<functionName>(args) which returns a Promise.\n\n" +
-  "You CAN use external libraries from CDNs by including <script> or <link> tags in the HTML <head> (e.g., Chart.js, D3, Three.js, x-data-spreadsheet, etc.). " +
-  "CDN resources load normally inside the sandbox.\n\n" +
-  "PARAMETER ORDER IS CRITICAL — generate parameters in exactly this order:\n" +
-  "1. initialHeight + placeholderMessages (shown to user while generating)\n" +
-  "2. css (all styles FIRST — the user sees a placeholder until CSS is complete)\n" +
-  "3. html (streams in live — the user watches the UI build as HTML is generated)\n" +
-  "4. jsFunctions (reusable helper functions)\n" +
-  "5. jsExpressions (applied one-by-one — the user sees each expression take effect)";
-
 const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   headers: () => ({}),
   properties: () => ({}),
@@ -103,32 +109,36 @@ const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   renderCustomMessages: () => [],
   renderActivityMessages: () => [],
   openGenerativeUI: undefined,
-  showDevConsole: false,
   useSingleEndpoint: undefined,
   a2ui: undefined,
+  generativeUI: undefined,
+  mcpApps: undefined,
+  enableInspector: undefined,
 });
 
 const shouldRenderInspector = ref(false);
 
-const updateInspectorVisibility = () => {
-  if (props.showDevConsole === true) {
-    shouldRenderInspector.value = true;
-    return;
-  }
-  if (props.showDevConsole === "auto") {
-    if (typeof window === "undefined") {
-      shouldRenderInspector.value = false;
-      return;
-    }
-    const localhostHosts = new Set(["localhost", "127.0.0.1"]);
-    shouldRenderInspector.value = localhostHosts.has(window.location.hostname);
-    return;
-  }
-  shouldRenderInspector.value = false;
-};
+function updateInspectorVisibility(): void {
+  shouldRenderInspector.value = shouldEnableInspector({
+    enableInspector: props.enableInspector,
+    isBrowser: true,
+    isDevelopment: process.env.NODE_ENV === "development",
+  });
+}
 
-watch(() => props.showDevConsole, updateInspectorVisibility, {
-  immediate: true,
+onMounted(updateInspectorVisibility);
+watch(() => props.enableInspector, updateInspectorVisibility);
+
+const inspectorOpenRequest = ref<VueInspectorOpenRequest | null>(null);
+const isInspectorEnabled = computed(() => shouldRenderInspector.value);
+
+function openInspector(request: VueInspectorOpenRequest) {
+  inspectorOpenRequest.value = { ...request };
+}
+
+provide(InspectorKey, {
+  isInspectorEnabled,
+  openInspector,
 });
 
 const initialFrontendTools = props.frontendTools;
@@ -193,16 +203,36 @@ const hasLocalAgents = computed(
   () => Object.keys(mergedAgents.value).length > 0,
 );
 
-const resolvedHeaders = computed(() =>
-  typeof props.headers === "function" ? props.headers() : props.headers,
-);
+// Whether `headers` is a builder, as its own computed so that a re-render
+// merely passing a NEW function of the same kind (e.g. a fresh inline arrow)
+// doesn't propagate: this computed's VALUE doesn't change, so Vue never marks
+// `headersSource` below dirty on that account. Reading `props.headers`
+// directly inside `headersSource` would defeat this — its exact identity
+// would then be tracked there instead.
+const isHeadersBuilder = computed(() => typeof props.headers === "function");
 
-const mergedHeaders = computed(() => {
-  const headers = resolvedHeaders.value;
-  if (!resolvedPublicKey.value) return headers;
-  if (headers[HEADER_NAME]) return headers;
-  return { ...headers, [HEADER_NAME]: resolvedPublicKey.value };
-});
+// Stable for the component's lifetime: reads `props.headers` fresh on every
+// call, so it is always current at send time (#1937), never during render.
+// The read below can return a sync record or an async promise depending on
+// what `props.headers` happens to be at call time, which
+// `CopilotKitHeadersSource`'s shape can't express in one function signature
+// (sync-only OR async-only) — same rationale as the cast inside
+// `ɵwithHeaderDefaults`.
+const latestHeaders = (() =>
+  typeof props.headers === "function"
+    ? props.headers()
+    : props.headers) as () => Record<string, string>;
+
+// The source handed to core. A record keeps today's identity semantics (its
+// own reference changes propagate); a builder is represented by the stable
+// `latestHeaders` above, so only `isHeadersBuilder` and `resolvedPublicKey`
+// actually drive recomputation.
+const headersSource = computed<CopilotKitHeadersSource>(() =>
+  ɵwithHeaderDefaults(
+    isHeadersBuilder.value ? latestHeaders : props.headers,
+    resolvedPublicKey.value ? { [HEADER_NAME]: resolvedPublicKey.value } : {},
+  ),
+);
 
 const chatApiEndpoint = computed(
   () =>
@@ -224,29 +254,99 @@ watch(
   { immediate: true },
 );
 
+/**
+ * A human-in-the-loop tool call from the `humanInTheLoop` prop that is waiting
+ * on the user. Keyed by tool call id so parallel interrupts on the same tool
+ * stay independent.
+ */
+type PendingHumanInTheLoop = {
+  resolve: (result: unknown) => void;
+  detachAbort?: () => void;
+};
+
+const pendingHumanInTheLoop = new Map<string, PendingHumanInTheLoop>();
+
+/** Removes a pending interaction and detaches its abort listener. */
+const takePendingHumanInTheLoop = (key: string) => {
+  const pending = pendingHumanInTheLoop.get(key);
+  if (!pending) return undefined;
+  pending.detachAbort?.();
+  pendingHumanInTheLoop.delete(key);
+  return pending;
+};
+
 const processedHumanInTheLoop = computed(() => {
   const tools: FrontendTool[] = [];
   const renderToolCalls: VueToolCallRenderer<unknown>[] = [];
 
   for (const tool of props.humanInTheLoop) {
     tools.push({
+      type: "human-in-the-loop",
       name: tool.name,
       description: tool.description,
       parameters: tool.parameters,
       followUp: tool.followUp,
       ...(tool.agentId && { agentId: tool.agentId }),
-      handler: async () => {
-        console.warn(
-          `Human-in-the-loop tool '${tool.name}' called but no interactive handler is set up.`,
-        );
-        return undefined;
+      // Keep the tool call pending until the render calls `respond`, matching
+      // the `useHumanInTheLoop` composable. Resolving immediately made the HITL
+      // UI flash and disappear without ever waiting for the user.
+      handler: async (_args, context) => {
+        const signal = context?.signal;
+        const key = context?.toolCall?.id ?? tool.name;
+
+        return new Promise((resolve, reject) => {
+          // Already aborted before the handler ran — reject so core records an
+          // explicit error tool result rather than silently resolving empty.
+          if (signal?.aborted) {
+            reject(new Error(HUMAN_IN_THE_LOOP_ABORTED_MESSAGE));
+            return;
+          }
+
+          const pending: PendingHumanInTheLoop = { resolve };
+          pendingHumanInTheLoop.set(key, pending);
+
+          if (signal) {
+            const onAbort = () => {
+              pendingHumanInTheLoop.delete(key);
+              reject(new Error(HUMAN_IN_THE_LOOP_ABORTED_MESSAGE));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+            pending.detachAbort = () => {
+              signal.removeEventListener("abort", onAbort);
+            };
+          }
+        });
       },
     });
     if (tool.render) {
+      const ToolComponent = tool.render;
+      const render: VueToolCallRenderer<unknown>["render"] = (
+        renderProps: VueToolCallRendererRenderProps<unknown>,
+      ) => {
+        const key = renderProps.toolCallId ?? tool.name;
+        return h(ToolComponent as Parameters<typeof h>[0], {
+          ...renderProps,
+          // `renderProps.name` is the tool that was actually invoked. It equals
+          // `tool.name` for a named registration; for a wildcard (`"*"`) it is
+          // the only place the real name exists.
+          name: tool.name === "*" ? renderProps.name : tool.name,
+          description: tool.description || "",
+          agentId: tool.agentId,
+          // `respond` is live only while the tool is executing — the one phase
+          // with a promise waiting on the user.
+          respond:
+            renderProps.status === ToolCallStatus.Executing
+              ? async (result: unknown) => {
+                  takePendingHumanInTheLoop(key)?.resolve(result);
+                }
+              : undefined,
+        });
+      };
+
       renderToolCalls.push({
         name: tool.name,
         args: tool.parameters ?? z.any(),
-        render: tool.render,
+        render,
         ...(tool.agentId && { agentId: tool.agentId }),
       } as VueToolCallRenderer<unknown>);
     }
@@ -292,6 +392,10 @@ const allRenderCustomMessages = computed(
 const runtimeA2UIEnabled = ref(false);
 const runtimeOpenGenerativeUIEnabled = ref(false);
 const runtimeLicenseStatus = ref<RuntimeLicenseStatus | undefined>(undefined);
+const runtimeEntitlements = ref<RuntimeEntitlementResponse | undefined>(
+  undefined,
+);
+const runtimeEntitlementRetryPending = ref(false);
 const openGenerativeUIActive = computed(
   () => runtimeOpenGenerativeUIEnabled.value || !!props.openGenerativeUI,
 );
@@ -302,6 +406,7 @@ const a2uiCatalogProvided = computed(() => !!props.a2ui?.catalog);
 const a2uiActive = computed(
   () => runtimeA2UIEnabled.value || a2uiCatalogProvided.value,
 );
+const generativeUIActive = computed(() => !!props.generativeUI?.ui);
 // Forward a per-run signal when the provider has an A2UI catalog so the
 // runtime can turn A2UI on (and inject the render tool) without a separate
 // `a2ui.injectA2UITool` flag on the runtime.
@@ -330,6 +435,10 @@ const builtInFrontendTools = computed<VueFrontendTool[]>(() => {
       description: GENERATE_SANDBOXED_UI_DESCRIPTION,
       parameters: GenerateSandboxedUiArgsSchema,
       handler: async () => "UI generated",
+      // This acknowledgement has no side effects and is safe to reconstruct.
+      reconnectBehavior: "resume-pending",
+      // Renders in the chat only, so it is never offered to browser agents.
+      webmcp: false,
       followUp: true,
       render:
         OpenGenerativeUIToolRenderer as unknown as VueFrontendTool["render"],
@@ -368,6 +477,13 @@ const builtInActivityRenderers = computed<
     );
   }
 
+  if (generativeUIActive.value) {
+    renderers.push(
+      createGenerativeUIActivityRenderer(),
+      createGenerativeUIFunctionCallActivityRenderer(),
+    );
+  }
+
   return renderers;
 });
 
@@ -397,11 +513,13 @@ const createCopilotKit = () => {
         : props.useSingleEndpoint === false
           ? "rest"
           : "auto",
-    headers: mergedHeaders.value,
+    headers: headersSource.value,
     credentials: props.credentials,
+    messageFilter: props.messageFilter,
     properties: resolvedProperties.value,
     agents__unsafe_dev_only: mergedAgents.value,
     tools: allTools.value,
+    defaultWebMCPTools: props.defaultWebMCPTools,
     renderToolCalls: allRenderToolCalls.value,
     renderActivityMessages: allRenderActivityMessages.value,
     renderCustomMessages: allRenderCustomMessages.value,
@@ -458,20 +576,31 @@ watch(
         runtimeA2UIEnabled.value = core.a2uiEnabled;
         runtimeOpenGenerativeUIEnabled.value = core.openGenerativeUIEnabled;
         runtimeLicenseStatus.value = core.licenseStatus;
+        runtimeEntitlements.value = core.runtimeEntitlements;
+        runtimeEntitlementRetryPending.value =
+          core.runtimeEntitlementRetryPending;
         triggerRef(copilotkit);
       },
     });
     const sub5 = core.subscribe({
-      onError: (event: {
-        error: Error;
-        code: CopilotKitCoreErrorCode;
-        context: Record<string, any>;
-      }) => {
+      onError: (event) => {
         void props.onError?.({
           error: event.error,
           code: event.code,
           context: event.context,
         });
+      },
+    });
+    // `onHeadersChanged` fires only from a real `setHeaders()` call (a new
+    // source), never from a builder resolving a new token — same generation
+    // core bumps. Without this, nothing pokes Vue's reactivity when a source
+    // change lands: `ɵheadersGeneration` is a plain property read, not a
+    // ref/reactive value, so `headersKey` (use-threads.ts) and the
+    // HttpAgent watcher (use-agent.ts) only re-read it when SOME OTHER
+    // trigger happens to fire around the same time (#1937).
+    const sub6 = core.subscribe({
+      onHeadersChanged: () => {
+        triggerRef(copilotkit);
       },
     });
     onCleanup(() => {
@@ -480,6 +609,7 @@ watch(
       sub3.unsubscribe();
       sub4.unsubscribe();
       sub5.unsubscribe();
+      sub6.unsubscribe();
     });
   },
   { immediate: true },
@@ -507,6 +637,18 @@ watch([allRenderActivityMessages], ([renderActivityMessages]) => {
   triggerRef(copilotkit);
 });
 
+// The last `headersSource` reference actually handed to `core.setHeaders`.
+// `syncRuntimeConfig` runs once (unconditionally) from `onMounted` in
+// addition to the constructor already having applied this same value.
+// `HeaderSourceResolver.setSource` itself is a no-op both for an identical
+// function reference and for a record whose normalized values equal the
+// currently applied record's (see #1937), so this reference
+// check is now a cheap pre-filter rather than the only thing preventing a
+// spurious `onHeadersChanged`. It still avoids the `setHeaders` call (and
+// its normalize + shallow-equal work) entirely on the common path where
+// nothing changed.
+let lastAppliedHeadersSource: CopilotKitHeadersSource = headersSource.value;
+
 function syncRuntimeConfig() {
   copilotkit.value.setRuntimeUrl(chatApiEndpoint.value);
   copilotkit.value.setRuntimeTransport(
@@ -516,8 +658,12 @@ function syncRuntimeConfig() {
         ? "rest"
         : "auto",
   );
-  copilotkit.value.setHeaders(mergedHeaders.value);
+  if (headersSource.value !== lastAppliedHeadersSource) {
+    lastAppliedHeadersSource = headersSource.value;
+    copilotkit.value.setHeaders(headersSource.value);
+  }
   copilotkit.value.setCredentials(props.credentials);
+  copilotkit.value.setMessageFilter(props.messageFilter);
   copilotkit.value.setProperties(resolvedProperties.value);
   copilotkit.value.setAgents__unsafe_dev_only(mergedAgents.value);
   copilotkit.value.setDebug(props.debug);
@@ -527,8 +673,9 @@ function syncRuntimeConfig() {
 watch(
   [
     () => chatApiEndpoint.value,
-    () => mergedHeaders.value,
+    () => headersSource.value,
     () => props.credentials,
+    () => props.messageFilter,
     () => resolvedProperties.value,
     () => mergedAgents.value,
     () => props.useSingleEndpoint,
@@ -539,6 +686,21 @@ watch(
     syncRuntimeConfig();
   },
 );
+
+watch(
+  () => props.defaultWebMCPTools,
+  (enabled) => {
+    copilotkit.value.setDefaultWebMCPTools(enabled);
+  },
+);
+
+// Remove the WebMCP registrations when the provider unmounts, so a browser
+// agent cannot call a handler after its provider is gone. `onBeforeUnmount`,
+// not `onUnmounted`: Vue runs unmounted hooks after a replacement provider's
+// setup, which would make the replacement's same-named tools collide.
+onBeforeUnmount(() => {
+  copilotkit.value.stopWebMCP();
+});
 
 watch(
   () => props.defaultThrottleMs,
@@ -555,6 +717,9 @@ onMounted(() => {
   runtimeOpenGenerativeUIEnabled.value =
     copilotkit.value.openGenerativeUIEnabled;
   runtimeLicenseStatus.value = copilotkit.value.licenseStatus;
+  runtimeEntitlements.value = copilotkit.value.runtimeEntitlements;
+  runtimeEntitlementRetryPending.value =
+    copilotkit.value.runtimeEntitlementRetryPending;
   didMountRef.value = true;
 });
 
@@ -572,6 +737,20 @@ registerA2UICatalogContext(copilotkit, {
   catalog: () => props.a2ui?.catalog,
   includeSchema: () => props.a2ui?.includeSchema ?? true,
 });
+
+// Native generative UI: the surface manager, the envelope of each run, and
+// the `render_ui` renderer that keeps a wildcard tool renderer from showing
+// the raw arguments. The envelope goes in as scoped properties, so
+// `setProperties` in `syncRuntimeConfig` does not replace it.
+const generativeUIRuntime = useGenerativeUIRoot(
+  copilotkit,
+  () => props.generativeUI,
+);
+provide(GenerativeUIRuntimeKey, generativeUIRuntime);
+registerGenerativeUIToolCallRenderer(
+  copilotkit,
+  () => generativeUIActive.value,
+);
 
 const providerContextIds = ref<string[]>([]);
 watch(
@@ -628,26 +807,76 @@ provide(CopilotKitKey, {
   a2uiCatalog,
   a2uiLoadingComponent,
   a2uiIncludeSchema,
+  mcpApps: computed(() => props.mcpApps),
 });
 provide(SandboxFunctionsKey, sandboxFunctions);
 
-// License context — driven by server-reported `/info` license status.
-const licenseContextValue = computed<LicenseContextValue>(() =>
-  createLicenseContextValue(runtimeLicenseStatus.value),
+// License context — driven by structured and legacy Runtime authority.
+const retryableRuntimeEntitlementFailure = computed(
+  () =>
+    runtimeEntitlements.value?.status !== "ready" &&
+    runtimeEntitlements.value?.error.retryable === true,
 );
+const hasNonReadyRuntimeEntitlement = computed(
+  () =>
+    runtimeEntitlements.value !== undefined &&
+    runtimeEntitlements.value.status !== "ready",
+);
+const hasLegacyRuntimeEntitlementFallback = computed(
+  () =>
+    runtimeLicenseStatus.value === "valid" ||
+    runtimeLicenseStatus.value === "expiring",
+);
+const runtimeEntitlementRetryInProgress = computed(
+  () =>
+    retryableRuntimeEntitlementFailure.value &&
+    runtimeEntitlementRetryPending.value &&
+    !hasLegacyRuntimeEntitlementFallback.value,
+);
+// Only a terminal failure denies features. A retryable failure (a timeout,
+// a network error, a 5xx) says nothing about what the project may use.
+const terminalRuntimeEntitlementFailure = computed(
+  () =>
+    hasNonReadyRuntimeEntitlement.value &&
+    !retryableRuntimeEntitlementFailure.value &&
+    !hasLegacyRuntimeEntitlementFallback.value,
+);
+const licenseContextValue = computed<LicenseContextValue>(() => {
+  const runtimeLicenseContext = createLicenseContextValue(
+    runtimeEntitlementRetryInProgress.value
+      ? undefined
+      : runtimeLicenseStatus.value,
+    runtimeEntitlements.value,
+  );
+  if (!terminalRuntimeEntitlementFailure.value) {
+    return runtimeLicenseContext;
+  }
+
+  return {
+    ...runtimeLicenseContext,
+    checkFeature: () => false,
+    getLimit: () => null,
+  };
+});
 provide(LicenseContextKey, licenseContextValue);
 
+const runtimeLicenseWarningStatus = computed(() =>
+  runtimeEntitlementRetryInProgress.value
+    ? undefined
+    : (licenseContextValue.value.status ?? undefined),
+);
 const showNoLicenseBanner = computed(
-  () => runtimeLicenseStatus.value === "none" && !resolvedPublicKey.value,
+  () =>
+    runtimeLicenseWarningStatus.value === "none" && !resolvedPublicKey.value,
 );
 const showExpiredBanner = computed(
-  () => runtimeLicenseStatus.value === "expired",
+  () => runtimeLicenseWarningStatus.value === "expired",
 );
 const showInvalidBanner = computed(
-  () => runtimeLicenseStatus.value === "invalid",
+  () => runtimeLicenseWarningStatus.value === "invalid",
 );
 const showExpiringBanner = computed(
-  () => runtimeLicenseStatus.value === "expiring",
+  () => runtimeLicenseWarningStatus.value === "expiring",
 );
 </script>
 
@@ -656,7 +885,7 @@ const showExpiringBanner = computed(
   <CopilotKitInspector
     v-if="shouldRenderInspector"
     :core="copilotkit"
-    :default-anchor="props.inspectorDefaultAnchor"
+    :open-request="inspectorOpenRequest"
   />
   <!-- License warnings — driven by server-reported status -->
   <LicenseWarningBanner v-if="showNoLicenseBanner" type="no_license" />

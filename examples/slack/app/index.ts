@@ -4,22 +4,22 @@
  * wired to the Linear + Notion MCP servers); this directory holds everything
  * that runs on the chat-platform side of the bot for this deployment.
  *
- * MULTI-PLATFORM: this single app drives Slack, Discord, Telegram, and/or
- * WhatsApp from one process. `@copilotkit/channels`'s `createChannel` accepts an array
+ * MULTI-PLATFORM: this single app drives Slack, Discord, and/or WhatsApp from
+ * one process. `@copilotkit/channels`'s `createChannel` accepts an array
  * of adapters, so we include each platform's adapter only when its secrets are
  * present. Drop in `SLACK_*` to run Slack, `DISCORD_*` for Discord,
- * `TELEGRAM_BOT_TOKEN` for Telegram, `WHATSAPP_*` for WhatsApp — or any
- * combination to run them at once. The rest of `app/` (tools, components, HITL,
+ * `WHATSAPP_*` for WhatsApp — or any combination to run them at once. The rest of `app/` (tools, components, HITL,
  * rendering) is platform-agnostic and shared verbatim.
  *
  * RUN MODEL — a Channel runs ONLY through the Intelligence runtime, so this
- * example needs an Intelligence key (free tier: `COPILOTKIT_INTELLIGENCE_URL` +
- * `COPILOTKIT_API_KEY`). The platform adapters stay DIRECT (they keep their own
- * Slack/Discord/Telegram/WhatsApp credentials + transports); the runtime OWNS
+ * example needs an Intelligence key (free tier: `CPK_INTELLIGENCE_API_KEY`; the
+ * platform URLs default to the managed service). The platform adapters stay DIRECT (they keep their own
+ * Slack/Discord/WhatsApp credentials + transports); the runtime OWNS
  * the Channel's lifecycle and STARTS all of its direct adapters for us. So all
- * four platforms stay on the ONE Channel — you declare it on
- * `new CopilotRuntime({ intelligence, identifyUser, channels: [bot] })`, mount a
- * node listener, and drive `listener.channels?.ready()` / `.stop()`. There is no
+ * three platforms stay on the ONE Channel — you declare it on
+ * `new CopilotRuntime({ intelligence, identifyUser, channels: [bot] })` and mount
+ * a node listener — which starts the Channel. `listener.channels.ready()` waits
+ * for it to be live and `.stop()` tears it down. There is no
  * `bot.start()`/`bot.stop()` and no standalone path.
  *
  * Defaults are not auto-applied — you spread them explicitly. That's
@@ -28,7 +28,7 @@
  */
 import "dotenv/config";
 import { createServer } from "node:http";
-import { createChannel } from "@copilotkit/channels";
+import { createChannel, HttpAgent } from "@copilotkit/channels";
 import { CopilotRuntime, CopilotKitIntelligence } from "@copilotkit/runtime/v2";
 import { createCopilotNodeListener } from "@copilotkit/runtime/v2/node";
 import type {
@@ -40,18 +40,12 @@ import {
   slack,
   defaultSlackTools,
   defaultSlackContext,
-  SanitizingHttpAgent,
 } from "@copilotkit/channels/slack";
 import {
   discord,
   defaultDiscordTools,
   defaultDiscordContext,
 } from "@copilotkit/channels/discord";
-import {
-  telegram,
-  defaultTelegramTools,
-  defaultTelegramContext,
-} from "@copilotkit/channels/telegram";
 import {
   whatsapp,
   defaultWhatsAppTools,
@@ -73,16 +67,37 @@ const required = (name: string): string => {
   return v;
 };
 
+/**
+ * Resolves the Intelligence project key.
+ *
+ * `CPK_INTELLIGENCE_API_KEY` is the name `copilotkit project select` provisions and
+ * the name every other CopilotKit surface documents. `COPILOTKIT_API_KEY` is a
+ * deprecated alias, still read so an existing `.env` keeps working.
+ */
+const requiredIntelligenceKey = (): string => {
+  const key =
+    process.env.CPK_INTELLIGENCE_API_KEY ?? process.env.COPILOTKIT_API_KEY;
+  if (!key) {
+    console.error(
+      "Missing required env var: CPK_INTELLIGENCE_API_KEY\n" +
+        "Channels run only through the Intelligence runtime, which needs an " +
+        "Intelligence key (free tier).\n" +
+        "  Run `copilotkit project select` to provision one, or set it manually.\n" +
+        "No URLs to set: the SDK defaults to cloud-hosted CopilotKit Intelligence.",
+    );
+    process.exit(1);
+  }
+  if (!process.env.CPK_INTELLIGENCE_API_KEY) {
+    console.warn(
+      "COPILOTKIT_API_KEY is a deprecated alias; rename it to CPK_INTELLIGENCE_API_KEY.",
+    );
+  }
+  return key;
+};
+
 /** True only when every named env var is set and non-empty. */
 const have = (...names: string[]): boolean =>
   names.every((n) => Boolean(process.env[n]));
-
-/**
- * Derive the Intelligence websocket base URL from the API base URL when it
- * isn't set explicitly: `http(s)://…` → `ws(s)://…` (same host + port).
- */
-const deriveWsUrl = (apiUrl: string): string =>
-  apiUrl.replace(/^http(s?):\/\//, "ws$1://");
 
 async function main() {
   const agentUrl = required("AGENT_URL");
@@ -92,7 +107,7 @@ async function main() {
 
   // Build the platform list from whichever secrets are present. Each adapter
   // contributes its own built-in tools (e.g. `lookup_slack_user` /
-  // `lookup_discord_user` / `lookup_telegram_user`) and context (tagging +
+  // `lookup_discord_user`) and context (tagging +
   // formatting guidance), added only when that platform is active so the model
   // isn't handed a different platform's conventions.
   const adapters: PlatformAdapter[] = [];
@@ -104,10 +119,6 @@ async function main() {
       slack({
         botToken: required("SLACK_BOT_TOKEN"),
         appToken: required("SLACK_APP_TOKEN"),
-        // Don't surface tool-call progress in the UI (no task_update timeline,
-        // `:wrench:` rows, or pane "is using `tool`…" status). Tools still run;
-        // only the display is hidden.
-        showToolStatus: false,
         // Kite keeps DMs conversational and responds to explicit app mentions
         // in channels/threads. Plain channel thread replies stay quiet unless
         // they mention Kite again.
@@ -153,14 +164,6 @@ async function main() {
     context.push(...defaultDiscordContext);
   }
 
-  if (have("TELEGRAM_BOT_TOKEN")) {
-    // Telegram long-polls by default (no public URL / webhook setup needed).
-    // No greeting/suggestedPrompts: Telegram has no assistant-pane surface.
-    adapters.push(telegram({ token: required("TELEGRAM_BOT_TOKEN") }));
-    tools.push(...defaultTelegramTools);
-    context.push(...defaultTelegramContext);
-  }
-
   if (
     have(
       "WHATSAPP_ACCESS_TOKEN",
@@ -197,26 +200,26 @@ async function main() {
   if (adapters.length === 0) {
     console.error(
       "No platform secrets found. Set SLACK_BOT_TOKEN + SLACK_APP_TOKEN, " +
-        "DISCORD_BOT_TOKEN + DISCORD_APP_ID, TELEGRAM_BOT_TOKEN, " +
+        "DISCORD_BOT_TOKEN + DISCORD_APP_ID, " +
         "and/or the WHATSAPP_* vars (see README).",
     );
     process.exit(1);
   }
 
   const bot = createChannel({
+    identifyUser: "platform",
     // Every declared Channel needs a unique `name` — the Intelligence runtime
-    // keys its lifecycle by it. All four platforms ride this ONE Channel; the
+    // keys its lifecycle by it. All three platforms ride this ONE Channel; the
     // runtime starts each of its direct adapters when the Channel activates.
     name: "triage",
     adapters,
     // One AG-UI agent per conversation. The backend is a CopilotKit
     // `BuiltInAgent` (CopilotSseRuntime), which does NOT require a UUID-format
-    // threadId, so the raw conversation thread id is fine.
-    // `SanitizingHttpAgent` is a lenient superset of `HttpAgent` (tolerates a
-    // null `parentMessageId` from `@ag-ui/langgraph`); it's safe for every
-    // platform, so one factory covers Slack, Discord, Telegram, and WhatsApp alike.
+    // threadId, so the raw conversation thread id is fine. Nothing here is
+    // platform-specific, so one factory covers Slack, Discord, and WhatsApp
+    // alike.
     agent: (threadId) => {
-      const a = new SanitizingHttpAgent({
+      const a = new HttpAgent({
         url: agentUrl,
         headers: agentHeaders,
       });
@@ -232,7 +235,7 @@ async function main() {
     context,
     // Slash commands (`/agent`, `/triage`, `/preview`, `/file-issue`). For Slack
     // each must ALSO be declared in the app config (or paste the manifest); Discord
-    // and Telegram register them up front. The engine routes by name; adapters that
+    // registers them up front. The engine routes by name; adapters that
     // can't take commands ignore them.
     commands: appCommands,
   });
@@ -268,7 +271,7 @@ async function main() {
 
   // Slack-only nicety: personalize the assistant-pane prompt chips for the
   // opener. Harmless elsewhere — `onThreadStarted` only fires from adapters
-  // that emit it (Discord/Telegram/WhatsApp have no assistant pane), and
+  // that emit it (Discord/WhatsApp have no assistant pane), and
   // platforms without suggested-prompt support no-op.
   bot.onThreadStarted(async ({ thread, user }) => {
     if (!user?.name) return;
@@ -287,65 +290,95 @@ async function main() {
   // The Intelligence client the Channel-owning runtime is configured with. A
   // Channel runs only through the Intelligence runtime — the direct adapters
   // keep their own platform credentials, but the runtime is what starts them.
-  const intelligenceApiUrl = required("COPILOTKIT_INTELLIGENCE_URL");
+  // apiUrl/wsUrl default to cloud-hosted CopilotKit Intelligence; the env
+  // overrides target a self-hosted or dev deployment. Set both or neither: the
+  // API and realtime planes are separate hosts (api.… vs realtime.…), so
+  // neither can be derived from the other.
   const intelligence = new CopilotKitIntelligence({
-    apiUrl: intelligenceApiUrl,
-    wsUrl:
-      process.env.COPILOTKIT_INTELLIGENCE_WS_URL ??
-      deriveWsUrl(intelligenceApiUrl),
-    apiKey: required("COPILOTKIT_API_KEY"),
+    apiUrl: process.env.COPILOTKIT_INTELLIGENCE_URL,
+    wsUrl: process.env.COPILOTKIT_INTELLIGENCE_WS_URL,
+    apiKey: requiredIntelligenceKey(),
   });
 
   // Declare the Channel on the Intelligence runtime, which OWNS its lifecycle:
   // because Intelligence is configured, it starts EVERY direct adapter on the
-  // Channel (Slack + Discord + Telegram + WhatsApp alike) — there is no
+  // Channel (Slack + Discord + WhatsApp alike) — there is no
   // `bot.start()`. The runtime hosts no agents itself; the Channel supplies its
-  // own (the SanitizingHttpAgent above), so `agents` is empty.
+  // own (the HttpAgent above), so `agents` is empty.
   const channelRuntime = new CopilotRuntime({
     agents: {},
     intelligence,
-    // Demo stub — replace with your own auth-derived user identity (e.g. OIDC)
-    // before any multi-user deployment, or all users share one thread history.
-    identifyUser: () => ({ id: "demo-user", name: "Demo User" }),
     channels: [bot],
   });
 
-  // Mounting the Node listener creates the runtime handler, which activates the
-  // Channel (starting all its direct adapters) and exposes `.channels` for
-  // readiness + shutdown. This listener holds the Intelligence key and needs no
-  // public ingress (each platform adapter has its own — e.g. WhatsApp's webhook
-  // on $PORT); it only owns the Channel lifecycle and keeps the process alive.
+  // Teardown is wired BEFORE the listener exists, because creating the listener
+  // is what starts the Channel: `stopChannels` is assigned in the same tick as
+  // the creation below, so a Ctrl-C can never land in a window where the Channel
+  // is connecting but nothing knows how to tear it down.
+  let stopChannels: (() => Promise<void>) | undefined;
+
+  const shutdown = async (signal: string) => {
+    console.log(`\n[channel] received ${signal}, stopping…`);
+    let exitCode = 0;
+    try {
+      // Stop through the runtime's Channel control, which tears down every direct
+      // adapter it started.
+      await stopChannels?.();
+    } catch (err) {
+      console.error("[channel] error stopping Channel", err);
+      exitCode = 1;
+    }
+    // Tear down the shared headless browser used for chart/diagram rendering.
+    // Best-effort, but surface a failure rather than swallow it.
+    await closeBrowser().catch((err: unknown) =>
+      console.error(
+        "[channel] browser cleanup failed (continuing shutdown)",
+        err,
+      ),
+    );
+    process.exit(exitCode);
+  };
+  // A failed shutdown must not vanish, and must not leave the process alive: a
+  // rejection here would otherwise skip `process.exit` entirely and hang Ctrl-C.
+  const runShutdown = (signal: string): void => {
+    shutdown(signal).catch((err: unknown) => {
+      console.error(`[channel] fatal during ${signal} shutdown`, err);
+      process.exit(1);
+    });
+  };
+  // Registered BEFORE activation on purpose: activation begins the moment the
+  // listener is created and `ready()` below can take up to its timeout — a
+  // Ctrl-C anywhere in that window must still tear the Channel down rather than
+  // hit Node's default handler and skip teardown.
+  process.on("SIGINT", () => runShutdown("SIGINT"));
+  process.on("SIGTERM", () => runShutdown("SIGTERM"));
+
+  // Mounting the Node listener creates the runtime handler and STARTS the Channel
+  // (connecting all its direct adapters); `.channels` is how you observe and stop
+  // it. This listener holds the Intelligence key and needs no public ingress
+  // (each platform adapter has its own — e.g. WhatsApp's webhook on $PORT); it
+  // only owns the Channel lifecycle and keeps the process alive.
   const channelPort = Number(process.env.CHANNELS_PORT ?? 8300);
   const listener = createCopilotNodeListener({
     runtime: channelRuntime,
     basePath: "/api/copilotkit",
   });
+  stopChannels = () => listener.channels.stop();
   createServer(listener).listen(channelPort, "127.0.0.1", () => {
     console.log(
       `[channel] runtime (owns lifecycle) listening on 127.0.0.1:${channelPort}`,
     );
   });
 
-  // Drive readiness through the runtime's Channel control instead of a
-  // (now-removed) bot.start(): resolves once every direct adapter's transport is
-  // up across all active platforms.
-  // Bound startup so a wedged adapter connect can't hang readiness forever.
-  await listener.channels?.ready({ timeoutMs: 30_000 });
+  // Wait for the activation started above to settle, instead of a (now-removed)
+  // bot.start(): this resolves once every direct adapter's transport is up across
+  // all active platforms, and rejects if one failed — so a broken deploy exits
+  // non-zero instead of pretending to be a live bot.
+  // Bound it so a wedged adapter connect can't hang readiness forever.
+  await listener.channels.ready({ timeoutMs: 30_000 });
   console.log(
     `[channel] started on: ${adapters.map((a) => a.platform).join(", ")}`,
   );
-
-  const shutdown = async (signal: string) => {
-    console.log(`\n[channel] received ${signal}, stopping…`);
-    // Stop through the runtime's Channel control, which tears down every direct
-    // adapter it started.
-    await listener.channels?.stop();
-    // Tear down the shared headless browser used for chart/diagram rendering.
-    await closeBrowser();
-    process.exit(0);
-  };
-  process.on("SIGINT", () => void shutdown("SIGINT"));
-  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }
 
 // Fail loud, not silent: surface any stray async error (e.g. a throw deep in an

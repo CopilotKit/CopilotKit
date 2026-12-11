@@ -16,6 +16,8 @@ function makeTestThread(overrides: {
     adapter,
     replyTarget: {},
     conversationKey: overrides.conversationKey ?? "c1",
+    channelName: "test",
+    threadId: overrides.conversationKey ?? "c1",
     registry,
     agentFactory: (id) => {
       throw new Error(`agentFactory not needed in this test: ${id}`);
@@ -23,9 +25,12 @@ function makeTestThread(overrides: {
     tools: new Map(),
     toolDescriptors: [],
     context: [],
-    registerWaiter: () => {},
+    registerWaiter: () => () => {},
+    reserveChoiceControls: () => () => {},
     interruptHandlers: new Map(),
     state: overrides.state,
+    user: null,
+    actor: { id: "actor", kind: "unknown" },
   };
   return new Thread(deps);
 }

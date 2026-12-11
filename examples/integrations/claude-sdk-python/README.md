@@ -38,7 +38,8 @@ agent updates through the adapter's built-in `ag_ui_update_state` tool.
    ```
 
    The other values are optional and already set to sensible defaults:
-   `CLAUDE_MODEL=claude-sonnet-5` and `AGENT_URL=http://localhost:8000`.
+   `COPILOTKIT_AGENT_MODEL=anthropic:claude-sonnet-5` and `AGENT_URL=http://localhost:8000`.
+   This agent runs Anthropic models only.
 
 3. **Install dependencies:**
 
@@ -61,9 +62,43 @@ agent updates through the adapter's built-in `ag_ui_update_state` tool.
 5. **Open [http://localhost:3000](http://localhost:3000)** and try the suggested prompts
    (add todos, draw a chart, search flights, build a dashboard, schedule a meeting).
 
-6. **(Optional) Enable the Threads drawer.** Thread history is gated behind a CopilotKit
-   Intelligence license. Set `COPILOTKIT_LICENSE_TOKEN` (and the `INTELLIGENCE_*` URLs) in
-   `.env` to activate live thread history; without it the drawer shows a locked state.
+6. **(Optional) Enable the Threads drawer.** Set `CPK_INTELLIGENCE_API_KEY` in
+   `.env` to activate live thread history; without it the drawer shows a locked
+   state. The license token and `INTELLIGENCE_*` URLs are only for self-hosted
+   or offline Intelligence deployments.
+
+## Running a Channel
+
+`channel-host.mts` mounts the same agent as an Intelligence Channel
+(Slack, Teams). It requires `CPK_INTELLIGENCE_API_KEY` and a declared Channel in
+`.copilotkit/channels.json` — set both up with `copilotkit init` or
+`copilotkit channels add`, which write that file and the credentials your
+`.env` needs, then:
+
+```bash
+npm run channel
+```
+
+The host reads which Channel to hold from `.copilotkit/channels.json`. If a
+project declares more than one, set `INTELLIGENCE_CHANNEL_NAME` to pick one.
+
+The host holds no provider credentials and exposes no provider endpoint —
+Intelligence owns the provider edge — so the same file works for every provider.
+
+The Channel itself is declared in `channels.mts` — that is where to add commands,
+reactions, or an `onMention` handler. `channel-host.mts` only owns the process
+lifetime, and is byte-identical in every starter.
+
+Once startup finishes, the log reports the truth per Channel:
+
+- `Channel "<name>" is online.` — the session is up and can send.
+- `Channel "<name>" is declared but no provider is attached yet.` —
+  a normal waiting state, not a failure. Run `copilotkit channels status` to
+  see what setup remains.
+
+Neither message proves the provider app is installed, reachable, or that
+anyone can message it — verify that separately (invite the bot, then message
+it) before treating the Channel as working.
 
 ## Available scripts
 
@@ -73,6 +108,8 @@ agent updates through the adapter's built-in `ag_ui_update_state` tool.
 - `npm run build` — build the Next.js app for production
 - `npm start` — start the production server
 - `npm run install:agent` — (re)install the Python agent's dependencies
+- `npm run channel` — hold an Intelligence Channel open (see "Running a Channel" above)
+- `npm run typecheck:channel` — type-check the channel host on its own `tsconfig.channel.json`
 
 ## Project structure
 
@@ -89,7 +126,7 @@ agent updates through the adapter's built-in `ag_ui_update_state` tool.
     ├── pyproject.toml                     # Agent dependencies (managed by uv)
     └── src/
         ├── agent.py                       # The agent: backend tools → ClaudeAgentAdapter
-        ├── model.py                       # Model resolution (CLAUDE_MODEL)
+        ├── model.py                       # Model resolution (COPILOTKIT_AGENT_MODEL)
         ├── query.py                       # query_data tool
         ├── a2ui_fixed_schema.py           # search_flights tool (fixed A2UI schema)
         ├── a2ui_dynamic_schema.py         # generate_a2ui tool (LLM-designed dashboard)

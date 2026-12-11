@@ -1,25 +1,22 @@
-# bot-example — on-call triage assistant (Slack, Discord, Telegram &/or WhatsApp)
+# bot-example — on-call triage assistant (Slack, Discord &/or WhatsApp)
 
 A runnable demo for [`@copilotkit/channels`](../../packages/channels): an on-call triage
 bot that turns incident chatter into tracked work. The umbrella supplies the
 platform-agnostic bot core and cross-platform JSX vocabulary; use its
-`@copilotkit/channels/slack`, `@copilotkit/channels/discord`,
-`@copilotkit/channels/telegram`, and `@copilotkit/channels/whatsapp` subpaths for
-the platform adapters.
+`@copilotkit/channels/slack`, `@copilotkit/channels/discord`, and
+`@copilotkit/channels/whatsapp` subpaths for the platform adapters.
 
 **One app, any platform — or all at once.** `createChannel` takes an array of
 adapters; `app/index.ts` includes the Slack adapter when `SLACK_*` secrets are
-present, the Discord adapter when `DISCORD_*` are present, the Telegram adapter
-when `TELEGRAM_BOT_TOKEN` is present, and the WhatsApp adapter when `WHATSAPP_*`
-are present. Everything else in `app/` (tools,
+present, the Discord adapter when `DISCORD_*` are present, and the WhatsApp
+adapter when `WHATSAPP_*` are present. Everything else in `app/` (tools,
 components, the `confirm_write` HITL gate, chart/diagram/table rendering) is
 platform-agnostic and shared verbatim — set the secrets for whichever
 platform(s) you want and run the same process. It connects to **Linear** and
 **Notion** over MCP and can:
 
 - **Query Linear** — _"what's open in CPK this cycle?"_ → renders issues
-  as a rich card (Block Kit on Slack, Components V2 on Discord, HTML on
-  Telegram).
+  as a rich card (Block Kit on Slack, Components V2 on Discord).
 - **File a Linear issue** — _"file this thread as a bug"_ → drafts the
   issue, asks you to **confirm**, then creates it.
 - **Find Notion pages** — _"find the runbook for the auth outage"_ →
@@ -34,14 +31,14 @@ performs any Linear/Notion write.
 ## How it fits together
 
 ```
-Slack / Discord / Telegram ──@mention──▶  bot (app/)  ──AG-UI──▶  runtime (runtime.ts)
-                                                          │  BuiltInAgent (LLM)
-                                                          ├── Linear  MCP  (hosted)
-                                                          └── Notion  MCP  (sidecar)
+Slack / Discord ──@mention──▶  bot (app/)  ──AG-UI──▶  runtime (runtime.ts)
+                                               │  BuiltInAgent (LLM)
+                                               ├── Linear  MCP  (hosted)
+                                               └── Notion  MCP  (sidecar)
 ```
 
 - **`app/`** — the platform-agnostic bot: `createChannel` + whichever of the
-  `slack()` / `discord()` / `telegram()` adapters have secrets, the
+  `slack()` / `discord()` adapters have secrets, the
   `read_thread` / `render_chart` / `render_diagram` / `render_table` tools,
   the `issue_card` / `issue_list` / `page_list` render-tools, the
   `confirm_write` HITL gate, and the bot's context. The components emit a
@@ -50,9 +47,7 @@ Slack / Discord / Telegram ──@mention──▶  bot (app/)  ──AG-UI─�
 - **`runtime.ts`** — the agent backend: a single CopilotKit `BuiltInAgent`
   (LLM + Linear/Notion MCP), served over AG-UI. No Python, no LangGraph.
 - **`e2e/`** — live test harnesses. The Slack harness (`run.ts` /
-  `restart-recovery.ts`, `pnpm e2e`) is _legacy/WIP — see [Tests](#tests)_;
-  the Telegram harness (`telegram-run.ts`, `pnpm e2e:telegram`) is a
-  manual-trigger smoke test — see [`e2e/TELEGRAM-README.md`](e2e/TELEGRAM-README.md).
+  `restart-recovery.ts`, `pnpm e2e`) is _legacy/WIP — see [Tests](#tests)_.
 
 ### The bot (`app/index.ts`)
 
@@ -62,25 +57,24 @@ its lifecycle. A Channel runs ONLY through the Intelligence runtime: the platfor
 adapters stay direct (they keep their own credentials), but the runtime starts
 them — there is no `bot.start()`/`bot.stop()`. The snippet below is an
 **abridged, single-platform sketch** — the real `app/index.ts` builds the adapter
-list from whichever secrets are present (Slack, Discord, Telegram, and/or
-WhatsApp) and adds graceful shutdown; read the file for the full multi-platform
+list from whichever secrets are present (Slack, Discord, and/or WhatsApp) and adds graceful shutdown; read the file for the full multi-platform
 wiring:
 
 ```ts
 import { createServer } from "node:http";
-import { createChannel } from "@copilotkit/channels";
+import { createChannel, HttpAgent } from "@copilotkit/channels";
 import { CopilotRuntime, CopilotKitIntelligence } from "@copilotkit/runtime/v2";
 import { createCopilotNodeListener } from "@copilotkit/runtime/v2/node";
 import {
   slack,
   defaultSlackTools,
   defaultSlackContext,
-  SanitizingHttpAgent,
 } from "@copilotkit/channels/slack";
 import { appTools } from "./tools/index.js";
 import { appContext } from "./context/app-context.js";
 
 const bot = createChannel({
+  identifyUser: "platform",
   name: "triage", // every declared Channel needs a unique name
   adapters: [
     slack({
@@ -95,7 +89,7 @@ const bot = createChannel({
   ],
   // One AG-UI agent per conversation, pointed at the runtime.
   agent: (threadId) => {
-    const a = new SanitizingHttpAgent({ url: process.env.AGENT_URL! });
+    const a = new HttpAgent({ url: process.env.AGENT_URL! });
     a.threadId = threadId;
     return a;
   },
@@ -110,31 +104,32 @@ const bot = createChannel({
 // One handler covers explicit @-mentions and normal DMs.
 // senderContext names the requesting user so the agent acts "as" them.
 bot.onMention(async ({ thread, message }) => {
-  await thread.runAgent({ context: senderContext(message.user) });
+  await thread.runAgent({
+    context: senderContext(message.user, thread.platform),
+  });
 });
 
 // A Channel runs only through the Intelligence runtime, which OWNS its
 // lifecycle — it starts the direct Slack adapter for us.
 const intelligence = new CopilotKitIntelligence({
-  apiUrl: process.env.COPILOTKIT_INTELLIGENCE_URL!,
-  wsUrl: process.env.COPILOTKIT_INTELLIGENCE_WS_URL!, // or derive from apiUrl
-  apiKey: process.env.COPILOTKIT_API_KEY!,
+  // apiUrl/wsUrl default to cloud-hosted CopilotKit Intelligence.
+  apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
 });
 const runtime = new CopilotRuntime({
   agents: {}, // the Channel supplies its own agent
   intelligence,
-  identifyUser: () => ({ id: "demo-user", name: "Demo User" }), // demo stub
   channels: [bot],
 });
 
-// Mounting the listener activates the Channel (starting its adapters) and
-// exposes `.channels` for readiness + shutdown — no bot.start()/bot.stop().
+// Mounting the listener starts the Channel (and its adapters) and exposes
+// `.channels` to observe or shut it down; `ready()` waits until it is live.
+// No bot.start()/bot.stop().
 const listener = createCopilotNodeListener({
   runtime,
   basePath: "/api/copilotkit",
 });
 createServer(listener).listen(8300, "127.0.0.1");
-await listener.channels?.ready();
+await listener.channels.ready();
 ```
 
 The runnable Slack example keeps DMs and the assistant pane conversational, but
@@ -146,7 +141,7 @@ plain replies in a thread can continue after the bot has posted there.
 
 The bot's tools are plain `ChannelTool`s, collected into `appTools` and spread
 into `createChannel({ tools })`. Each handler receives the generic
-`ChannelToolContext` (`{ thread, message?, user?, signal?, platform }`) the
+`ChannelToolContext` (`{ thread, message?, user, actor, signal?, platform }`) the
 adapter supplies at call time; tools reach platform power (post, postFile,
 `thread.getMessages()`, …) via the `thread` methods:
 
@@ -168,7 +163,7 @@ vocabulary (`<Message>`, `<Header>`, `<Section>`, `<Context>`, `<Actions>`,
 `<Button>`, …). Each component (`IssueCard`, `IssueList`, `PageList`,
 `ConfirmWrite`) is a plain function whose zod prop schema doubles as a tool
 input schema. Each adapter renders the same IR natively (Block Kit on Slack,
-Components V2 on Discord, HTML on Telegram).
+Components V2 on Discord).
 
 The agent renders them through **render-tools** — `ChannelTool`s that wrap a
 component and post it. The agent calls the tool; the handler renders the
@@ -217,8 +212,7 @@ export const confirmWriteTool: ChannelTool<typeof confirmWriteSchema> = {
 `<ConfirmWrite>` is a JSX card whose Create/Cancel `<Button>`s each carry a
 `value` (`{ confirmed: true|false }`) and an inline `onClick` that updates
 the card in place to an approved/declined state — so the picker reflects the
-decision the moment it's clicked. (On Telegram the value can't ride in the
-64-byte `callback_data`, so the core recovers it from the rendered button.)
+decision the moment it's clicked.
 
 ### Slash commands (`app/commands/`)
 
@@ -231,7 +225,7 @@ Four app-owned slash commands, registered via `createChannel({ commands })`:
 - **`/preview <title>`** — privately previews the issue the bot would file
   (only you see it); degrades to a DM on platforms without ephemeral messages.
 - **`/file-issue`** — opens a structured Linear issue form; degrades to a
-  conversational flow on platforms without modal support (e.g. Telegram).
+  conversational flow on platforms without modal support.
 
 ```ts
 defineChannelCommand({
@@ -239,7 +233,10 @@ defineChannelCommand({
   description: "Ask the triage agent anything (no @mention needed).",
   async handler({ thread, text, user }) {
     if (!text) return void thread.post("Usage: `/agent <your question>`");
-    await thread.runAgent({ prompt: text, context: senderContext(user) });
+    await thread.runAgent({
+      prompt: text,
+      context: senderContext(user, thread.platform),
+    });
   },
 });
 ```
@@ -252,8 +249,8 @@ isn't in the history the agent reconstructs).
 > `/file-issue`) must be declared in your Slack app under **Slash Commands** —
 > Slack won't deliver an unregistered command, even over Socket Mode. The
 > easiest path is to paste the full `slack-app-manifest.yaml` when creating
-> (or updating) your app, which already declares all four. Discord and Telegram
-> register their commands up front via the adapter.
+> (or updating) your app, which already declares all four. Discord registers
+> its commands up front via the adapter.
 
 ### The agent (`runtime.ts`)
 
@@ -263,11 +260,11 @@ bearer token) and Notion (the official MCP server run as a local
 Streamable-HTTP sidecar), discovering the available list/search/create tools
 from each server at runtime. A server is only wired up when its credentials
 are present, so the bot runs Linear-only, Notion-only, or both. The default
-model is `openai/gpt-5.5` (override with `AGENT_MODEL`).
+model is `openai/gpt-6-luna` (override with `AGENT_MODEL`).
 
 ## Local run
 
-Pieces: the **chat-platform app(s)** (Slack, Discord, and/or Telegram, created
+Pieces: the **chat-platform app(s)** (Slack and/or Discord, created
 once), the optional **Notion MCP sidecar**, the **agent** (`runtime.ts`), and
 the **bot** (`app/`). Set up whichever platform(s) you want — the bot starts an
 adapter for each one whose secrets are present (so you can run any one, or
@@ -275,9 +272,8 @@ several from one process).
 
 > **This example runs from the monorepo.** Its application-level Channels
 > dependency is `@copilotkit/channels`; the root export and platform subpaths all
-> resolve from that umbrella. The Telegram adapter implementation is not published
-> separately yet, so all `@copilotkit/*` deps are `workspace:*` and the example runs
-> against local source: `pnpm --filter slack-example <script>`. Once the umbrella
+> resolve from that umbrella. All `@copilotkit/*` deps are `workspace:*`, so the
+> example runs against local source: `pnpm --filter slack-example <script>`. Once the umbrella
 > version publishes, use its published range for a standalone build and keep the
 > platform imports on `@copilotkit/channels/<platform>`.
 
@@ -285,8 +281,14 @@ several from one process).
 
 - <https://api.slack.com/apps?new_app=1> → **From a manifest** → paste
   `slack-app-manifest.yaml`.
-- _OAuth & Permissions_ → **Install to Workspace** → copy the `xoxb-`
-  bot token (`SLACK_BOT_TOKEN`).
+- _OAuth & Permissions_ → **Reinstall to Workspace** → **Allow**. Slack says
+  "Reinstall" because creating the app from a manifest already installed it —
+  with only a couple of the scopes the manifest declares. This is the grant that
+  applies the rest.
+- Copy the `xoxb-` bot token (`SLACK_BOT_TOKEN`) **after** that reinstall.
+  Reinstalling issues a new token, and one copied beforehand authenticates fine
+  and can post, but lacks `app_mentions:read` — so the bot never receives a
+  mention and stays silent with no error anywhere.
 - _Basic Information → App-Level Tokens_ → generate one with
   `connections:write` → copy the `xapp-` app token (`SLACK_APP_TOKEN`).
 - The manifest is tuned for mention-only channel threads. If you enable
@@ -307,34 +309,24 @@ several from one process).
   `DISCORD_GUILD_ID` (your server id) so slash commands register instantly
   during dev.
 
-### 1c. Telegram bot (set `TELEGRAM_BOT_TOKEN` to enable Telegram)
-
-- In Telegram, message **@BotFather** → `/newbot` → follow the prompts (name +
-  a username ending in `bot`) → copy the HTTP API token (`TELEGRAM_BOT_TOKEN`).
-- Long-polling is the default ingress — no public URL or webhook needed.
-- The bot auto-registers its slash commands (`/agent`, `/triage`, `/preview`,
-  `/file-issue` — all four passed to `createChannel`) via `setMyCommands` on start
-  (no manual BotFather `/setcommands` step). For group use, `/setprivacy` →
-  **Disable** if you want it to see non-mention messages.
-
 ### 2. Credentials
 
 ```bash
 cp .env.example .env
-# Fill in (set SLACK_*, DISCORD_*, and/or TELEGRAM_BOT_TOKEN — whichever you want):
-#   COPILOTKIT_INTELLIGENCE_URL / COPILOTKIT_API_KEY  (REQUIRED — owns the Channel; free tier)
+# Fill in (set SLACK_* and/or DISCORD_* — whichever you want):
+#   CPK_INTELLIGENCE_API_KEY                         (REQUIRED — owns the Channel; free tier)
 #   SLACK_BOT_TOKEN / SLACK_APP_TOKEN          (to run on Slack)
 #   DISCORD_BOT_TOKEN / DISCORD_APP_ID         (to run on Discord; DISCORD_GUILD_ID optional)
-#   TELEGRAM_BOT_TOKEN                         (to run on Telegram)
 #   OPENAI_API_KEY  (or ANTHROPIC_API_KEY / GOOGLE_API_KEY + AGENT_MODEL)
 #   LINEAR_API_KEY          (linear.app → Settings → API → Personal API keys)
 #   NOTION_TOKEN            (notion.so → Settings → Connections → integrations)
 #   NOTION_MCP_AUTH_TOKEN   (any strong string; shared between the sidecar and the agent)
 ```
 
-A Channel runs only through the Intelligence runtime, so
-`COPILOTKIT_INTELLIGENCE_URL` + `COPILOTKIT_API_KEY` are **required** (free tier).
-The platform adapters stay direct — the runtime that owns the Channel starts each
+A Channel runs only through the Intelligence runtime, so `CPK_INTELLIGENCE_API_KEY` is
+**required** (free tier; `COPILOTKIT_API_KEY` is a deprecated alias, still read as a
+fallback). There are no URLs to set — the SDK defaults to the
+cloud-hosted CopilotKit Intelligence. The platform adapters stay direct — the runtime that owns the Channel starts each
 of them for you. Linear and Notion are independent — set only the ones you want;
 the agent wires up whichever credentials are present.
 
@@ -367,8 +359,7 @@ pnpm --filter slack-example dev       # tsx watch app/index.ts
 
 ### 6. Try it
 
-@mention the bot in a channel (Slack/Discord) or DM it / @mention it in a
-group (Telegram). In Slack channel threads, mention Kite again for each
+@mention the bot in a channel (Slack/Discord) or DM it. In Slack channel threads, mention Kite again for each
 follow-up unless you enabled legacy thread continuation:
 
 > @CopilotKit Triage what are the open CPK issues this cycle?
@@ -381,16 +372,14 @@ follow-up unless you enabled legacy thread continuation:
 
 ## Per-user identity
 
-The `onMention` handler forwards the **requesting user** (resolved to name +
-email where the platform exposes it) to the agent each turn via
-`senderContext(message.user)`, so the bot acts on behalf of whoever's asking:
-"my issues" is scoped to you, and issues it files are assigned to you. On Slack
-this needs the `users:read.email` scope (already in the manifest — reinstall
-the app once after adding it).
+The `onMention` handler forwards the canonical **application user** returned by
+the Channel `identifyUser` policy to the agent each turn via
+`senderContext(message.user, thread.platform)`. The standard `"platform"`
+policy namespaces each confirmed human by provider and workspace. Use a custom
+policy when Slack and another surface must map to one application user.
 
-Caveat: a single API key can't forge Linear's `creator`, so created issues
-are _authored_ by the bot and _assigned_ to the requester. True per-user
-attribution (and reliable Notion personalization) needs per-user OAuth.
+Caveat: a single API key cannot forge Linear's `creator`, so the bot authors
+created issues. True per-user attribution needs per-user OAuth.
 
 ## Files → charts, diagrams & tables
 
@@ -401,8 +390,8 @@ multimodal content; the **app** (the `render_*` tools above) decides what to
 do.
 
 > **PDFs and images need a vision/document-capable model.** The default
-> `openai/gpt-5.5` reads both natively through this path, as do recent Claude
-> (`anthropic/claude-sonnet-4-6`) and Gemini (`google/gemini-2.5-*`) models.
+> `openai/gpt-6-luna` reads both natively through this path, as do recent Claude
+> (`anthropic/claude-sonnet-4-6`) and Gemini (`google/gemini-3.8-flash`) models.
 > An older text-only model will ignore the attached document.
 
 Try it: drop a CSV and say _"chart revenue by month"_, _"diagram this incident
@@ -500,9 +489,11 @@ Posts a private draft issue card visible only to you — a "here's what I'd file
 /file-issue
 ```
 
-Opens a structured Linear issue form. On Slack you get the full form (title, description text inputs, priority dropdown, type radio). On Discord the form is text-only. On Telegram there is no modal surface, so the bot narrates that and continues conversationally.
+Opens a structured Linear issue form. On Slack you get the full form (title, description text inputs, priority dropdown, type radio). On Discord the form is text-only. On a surface without modals, the bot narrates that and continues conversationally.
 
 On submission (`bot.onModalSubmit("file_issue", …)` in `app/index.ts`), the bot validates the inputs and files the issue via the agent (Linear MCP) with the usual `confirm_write` gate, then shows the filed card.
+
+The managed entrypoint (`pnpm channel`) registers the same handler with `support.onModalSubmit(FILE_ISSUE_CALLBACK, fileIssueSubmit)` in `app/managed.ts`. The default `pnpm start` and `pnpm dev` commands continue to use `app/index.ts`.
 
 **Source:** `app/modals/file-issue.tsx` (`FileIssueModal`, `issueFromValues`), `app/commands/index.ts` (`file-issue` command).
 
@@ -510,12 +501,12 @@ On submission (`bot.onModalSubmit("file_issue", …)` in `app/index.ts`), the bo
 
 ### Per-platform behavior
 
-| Demo                   | Slack                         | Discord                                         | Telegram                              |
-| ---------------------- | ----------------------------- | ----------------------------------------------- | ------------------------------------- |
-| Ephemeral (`/preview`) | native only-you message       | DM fallback                                     | DM fallback                           |
-| Modal (`/file-issue`)  | rich form (dropdowns + radio) | text-only (≤5 inputs; type/priority default in) | unsupported → conversational fallback |
+| Demo                   | Slack                         | Discord                                         |
+| ---------------------- | ----------------------------- | ----------------------------------------------- |
+| Ephemeral (`/preview`) | native only-you message       | DM fallback                                     |
+| Modal (`/file-issue`)  | rich form (dropdowns + radio) | text-only (≤5 inputs; type/priority default in) |
 
-The degradation is always narrated, never silent: `/preview` reports whether it used the DM path; `/file-issue` says "modals aren't supported here" on Telegram and continues in chat.
+The degradation is always narrated, never silent: `/preview` reports whether it used the DM path; `/file-issue` says "modals aren't supported here" where modals are unavailable and continues in chat.
 
 ## Tests
 
@@ -526,5 +517,17 @@ pnpm --filter slack-example test     # unit tests (read_thread, render tools, co
 > **Note:** the live-Slack e2e harness (`pnpm e2e` / `pnpm e2e:restart`) is
 > being migrated to the new `createChannel` API — it still targets the old bridge
 > and the obsolete button-value resume path, so it does not run against this
-> example as-is. The Telegram harness (`pnpm e2e:telegram`) is a working
-> manual-trigger smoke test — see [`e2e/TELEGRAM-README.md`](e2e/TELEGRAM-README.md).
+> example as-is.
+
+## JSX images and carousels (managed Slack)
+
+The existing entrypoints and chart/diagram tools are unchanged. Run `pnpm channel`
+for the managed Slack example. It additionally includes `render_mrr`,
+`render_carousel`, and the showcase commands, using bundled fonts and CSS for
+JSX snapshots. Images upload through Intelligence; carousel buttons remain
+native Slack actions. `pnpm build:css` regenerates the bundled stylesheet.
+
+See the Channels guides on posting JSX as images and mixing `<Render>` snapshots
+with native messages. The SDK also supports managed Teams. Embedded Teams card
+images share the existing 64 KiB packet budget; use a separate `thread.post(jsx)`
+image upload for larger snapshots.

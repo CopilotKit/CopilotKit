@@ -7,7 +7,7 @@ description: "Vue composable for registering a client-side tool with an optional
 
 `useFrontendTool` registers a client-side tool with CopilotKit at the current component scope. When the agent decides to call the tool, the provided `handler` function executes in the browser. Optionally, you can supply a `render` (a Vue component or render function) to display custom UI in the chat showing the tool's execution progress and result.
 
-The composable manages the full registration lifecycle: it registers the tool (and its optional renderer) immediately, re-runs the registration when reactive dependencies change, and removes the tool automatically when the owning scope is disposed. Parameter schemas are defined with a [Standard Schema](https://standardschema.dev) such as a [Zod](https://zod.dev) object, which is used for both validation and type inference.
+The composable manages the full registration lifecycle: it registers the tool (and its optional renderer) immediately, re-runs the registration when reactive dependencies change, and removes the tool automatically when the owning scope is disposed. Parameter schemas are defined with a [Standard Schema](https://standardschema.dev) such as a [Zod](https://zod.dev) object, for the advertised tool schema and TypeScript inference. Runtime arguments are JSON-parsed but are not validated against that schema.
 
 <Callout type="info">
   Import from the `/v2` subpath: `@copilotkit/vue/v2`. Like all CopilotKit
@@ -45,35 +45,45 @@ function useFrontendTool<T extends Record<string, unknown>>(
 
   <PropertyReference name="parameters" type="StandardSchemaV1<any, T>">
     A [Standard Schema](https://standardschema.dev) (for example a Zod object)
-    defining the tool's input parameters. The schema is used for both validation
-    and type inference of the `handler` arguments. May be omitted for tools that
-    take no parameters.
+    defining the tool's input parameters. The schema drives the advertised tool
+    schema and type inference for the `handler` arguments. Runtime arguments are
+    JSON-parsed but are not validated against that schema. May be omitted for
+    tools that take no parameters.
   </PropertyReference>
 
   <PropertyReference
     name="handler"
-    type="(args: T, context: { toolCall, agent, signal? }) => Promise<unknown>"
+    type="(args: T, context: FrontendToolHandlerContext) => Promise<unknown>"
   >
     An async function that executes when the agent calls the tool. Receives the
-    validated, typed arguments and a context object: `toolCall` (the raw tool
-    call metadata), `agent` (the agent instance that invoked the tool), and
-    `signal` (an `AbortSignal` that is aborted when the user stops the agent).
+    parsed arguments, typed from `parameters` but not validated against it, and
+    the context object:
+
+    - `toolCall`: the raw tool call metadata.
+    - `agent`: the agent that called the tool. Absent when the tool is called through WebMCP.
+    - `signal`: an `AbortSignal` that aborts when the user stops the agent.
+    - `isReplay`: `true` when the call runs while the thread history is restored. See `reconnectBehavior`.
+
     Long-running handlers can check `signal.aborted` or pass `signal` to
     `fetch` to cancel cooperatively. The resolved value is surfaced back to the
-    agent as the tool result.
+    agent as the tool result. `FrontendToolHandlerContext` is exported from
+    `@copilotkit/vue/v2`.
   </PropertyReference>
 
   <PropertyReference
     name="render"
-    type="Component<RenderProps<T>> | ((props: RenderProps<T>) => VNodeChild)"
+    type="Component<VueToolCallRendererRenderProps<T>> | ((props: VueToolCallRendererRenderProps<T>) => VNodeChild)"
   >
     An optional Vue component or render function used to visualize tool
-    execution in the chat. It receives a props object: `name` (the tool name),
-    `toolCallId` (the unique id of this tool call), `args` (the arguments,
-    partial while streaming during `InProgress`, complete during `Executing`
-    and `Complete`), `status` (one of `ToolCallStatus.InProgress`,
-    `ToolCallStatus.Executing`, or `ToolCallStatus.Complete`), and `result`
-    (the string result, available only when status is `Complete`).
+    execution in the chat. It receives these props:
+
+    - `name`: the tool name.
+    - `toolCallId`: the unique id of this tool call.
+    - `args`: the arguments. Partial while streaming during `InProgress`, complete during `Executing` and `Complete`.
+    - `status`: one of `ToolCallStatus.InProgress`, `ToolCallStatus.Executing`, or `ToolCallStatus.Complete`.
+    - `result`: the string result. Available only when status is `Complete`.
+
+    To render a tool call without a handler, use [`useRenderTool`](/reference/vue/hooks/useRenderTool). To render a component from tool arguments, use [`useComponent`](/reference/vue/hooks/useComponent).
   </PropertyReference>
 
   <PropertyReference name="available" type="boolean" default="true">
@@ -84,12 +94,28 @@ function useFrontendTool<T extends Record<string, unknown>>(
 
   <PropertyReference name="agentId" type="string">
     Optional agent scope. When set, the tool is only available to the agent with
-    this id. Duplicate-name detection is scoped per `agentId`.
+    this id. Duplicate-name detection is scoped per `agentId`. It does not limit [WebMCP](/webmcp): when the tool is exposed there, any browser agent on the page can call it.
   </PropertyReference>
 
   <PropertyReference name="followUp" type="boolean">
     Whether the agent should automatically continue the run after the tool
     result is returned.
+  </PropertyReference>
+
+  <PropertyReference name="reconnectBehavior" type='"passive" | "resume-pending"' default='"passive"'>
+    What happens to a call of this tool that is still unanswered when the thread's history is restored, for example after a page reload. With `"passive"`, the call is shown but the handler does not run. With `"resume-pending"`, the handler runs for that call with `isReplay: true` in its context, and the run then continues as usual. Opt in only for a handler that is safe to run more than once. A call does not start twice at the same time on one page. A call can run again after a stop or a thread switch, if its result never reached the agent. Two tabs that restore the same thread can each run the call. If the agent calls this tool together with a tool that stays passive, the follow-up run sends the passive call without a result, which some model providers reject.
+  </PropertyReference>
+
+  <PropertyReference name="webmcp" type="boolean | { annotations?: { readOnlyHint?: boolean; untrustedContentHint?: boolean } }">
+Controls whether browser agents can call this tool through the WebMCP API
+    (`document.modelContext`). `true` exposes the tool. An object exposes it
+    with WebMCP annotations. Both need a `description`: without one, the tool
+    is skipped and a warning is logged. `false` keeps it private. When you leave it out,
+    the tool follows the provider's `defaultWebMCPTools` setting. That setting is off
+    by default. When it is on, it exposes tools that have a `handler` and a `description`. The
+    same `handler` runs when a browser agent calls the tool, and the context
+    then has no `agent`. This does nothing where WebMCP is not available
+    (SSR, or browsers without the API enabled).
   </PropertyReference>
 </PropertyReference>
 
@@ -107,7 +133,9 @@ function useFrontendTool<T extends Record<string, unknown>>(
 - **Duplicate handling.** If a tool with the same `name` already exists for the same `agentId`, the previous registration is removed, the new one is added, and an override warning is logged. Only one tool per name (per agent) is active at a time.
 - **Renderer registration.** When `render` is provided, it is registered as a tool call renderer. The renderer is registered even when `parameters` is omitted, so parameter-free tools (for example confirm dialogs) can still render UI in the chat.
 - **Reactivity.** The registration re-runs when `tool.name`, `tool.available`, or any `deps` watch source changes. Pass changing reactive values through `deps`.
+- **WebMCP registration.** A tool that sets `webmcp: true` or `webmcp: { annotations }` is also registered on `document.modelContext`, and removed with the tool. With the provider's `defaultWebMCPTools` on, a tool with a `handler` and a `description` is registered without `webmcp`. Set `webmcp: false` to keep it private. See [WebMCP](/webmcp).
 - **Automatic cleanup.** The tool is removed when the watch cleans up, including when the owning component scope is disposed. A `render` registered alongside the tool is intentionally left in place so earlier chat history can still render it.
+- **Calls after cleanup.** If the agent calls the tool after it was removed (for example, the owning scope was disposed while the run was in flight), CopilotKit answers the call with a `Tool not found` error result and reports a `TOOL_NOT_FOUND` error, so the conversation can continue. This applies only to tools that were sent to the agent for that run, and only when the run finishes normally; an interrupted, stopped or failed run leaves the call open. A call to a name that was not sent to the agent for that run stays unanswered; register a wildcard tool (`name: "*"`) to handle those.
 - **No return value.** The composable returns `void`.
 
 ## Usage
@@ -150,7 +178,7 @@ Provide a `render` component to visualize the tool call in chat. The component r
 ```vue
 <!-- WeatherToolView.vue -->
 <script setup lang="ts">
-import { ToolCallStatus } from "@copilotkit/core";
+import { ToolCallStatus } from "@copilotkit/vue/v2";
 
 defineProps<{
   name: string;
@@ -232,23 +260,3 @@ useFrontendTool(
 );
 </script>
 ```
-
-## Related
-
-<Cards>
-  <Card
-    title="useComponent"
-    description="Convenience composable that renders a Vue component from tool args. Built on useFrontendTool."
-    href="/reference/vue/hooks/useComponent"
-  />
-  <Card
-    title="useRenderTool"
-    description="Register a renderer for a tool call with full access to status (in progress, executing, complete) and results."
-    href="/reference/vue/hooks/useRenderTool"
-  />
-  <Card
-    title="CopilotKitProvider"
-    description="The provider that must wrap any component calling useFrontendTool."
-    href="/reference/vue/components/CopilotKitProvider"
-  />
-</Cards>

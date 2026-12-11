@@ -16,14 +16,60 @@ export const routes: Routes = [
       ),
   },
   {
+    path: "generative-ui",
+    title: "Native generative UI",
+    loadComponent: () =>
+      import("./routes/generative-ui/generative-ui-demo.component").then(
+        (m) => m.GenerativeUIDemoComponent,
+      ),
+  },
+  {
+    path: "generative-ui/catalog",
+    title: "Standard components",
+    loadComponent: () =>
+      import("./routes/generative-ui/generative-ui-catalog.component").then(
+        (m) => m.GenerativeUICatalogComponent,
+      ),
+  },
+  {
+    path: "mcp-apps",
+    title: "MCP Apps Demo",
+    loadComponent: () =>
+      import("./routes/mcp-apps/mcp-apps.component").then(
+        (m) => m.MCPAppsComponent,
+      ),
+  },
+  {
+    path: "a2ui-angular",
+    title: "Angular A2UI",
+    loadComponent: () =>
+      import("./routes/a2ui-angular/a2ui-angular-demo.component").then(
+        (m) => m.A2UIAngularDemoComponent,
+      ),
+  },
+  {
+    path: "a2ui-web-components",
+    title: "A2UI: Angular + Web Components",
+    loadComponent: () =>
+      import("./routes/a2ui-web-components/a2ui-web-components-demo.component").then(
+        (m) => m.A2UIWebComponentsDemoComponent,
+      ),
+  },
+  {
+    path: "a2ui-recovery",
+    title: "A2UI Recovery",
+    loadComponent: () =>
+      import("./routes/a2ui-recovery/a2ui-recovery-demo.component").then(
+        (m) => m.A2UIRecoveryDemoComponent,
+      ),
+  },
+  {
     path: "headless",
     title: "Headless Chat",
     loadComponent: () =>
       import("./routes/headless/headless-chat.component").then(
         (m) => m.HeadlessChatComponent,
       ),
-    // The web inspector is hidden on the headless route.
-    data: { inspector: false },
   },
   {
     path: "custom-input",
@@ -47,6 +93,15 @@ export const routes: Routes = [
     loadComponent: () =>
       import("./routes/default/default-chat.component").then(
         (m) => m.DefaultChatComponent,
+      ),
+  },
+  {
+    // Fixed UI states for the visual regression tests in e2e/visual.
+    path: "visual/tool-calls",
+    title: "Visual: Tool Calls",
+    loadComponent: () =>
+      import("./routes/visual/tool-calls-visual.component").then(
+        (m) => m.ToolCallsVisualComponent,
       ),
   },
   {

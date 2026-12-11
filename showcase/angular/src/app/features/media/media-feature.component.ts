@@ -18,14 +18,13 @@ import {
 } from "@copilotkit/angular";
 import { z } from "zod";
 
-import { agentIdForRoute } from "../../feature-agent";
+import { agentIdForCurrentIntegration } from "../../feature-agent";
 import { FeatureHeaderComponent } from "../feature-header.component";
 import { ShowcaseChatHostComponent } from "../showcase-chat-host.component";
 import { WeatherToolCard } from "../tools/tool-cards";
 import {
   createMultimodalMessage,
   dedupeUserMessageMedia,
-  rewriteMessagesForLegacyConverter,
   validateSampleBytes,
   VOICE_WEATHER_TOOL_NAMES,
 } from "./media-model";
@@ -36,6 +35,7 @@ const VOICE_SAMPLE_TEXT = "What is the weather in Tokyo?";
 type VoiceWeatherArgs = Record<string, unknown>;
 
 /** Exact backend weather tools rendered by the voice demo. */
+// @region[voice-tool-renderers]
 export const voiceWeatherRendererConfigs: readonly RenderToolCallConfig<VoiceWeatherArgs>[] =
   VOICE_WEATHER_TOOL_NAMES.map((name) => ({
     name,
@@ -43,6 +43,7 @@ export const voiceWeatherRendererConfigs: readonly RenderToolCallConfig<VoiceWea
     component:
       WeatherToolCard as unknown as RenderToolCallConfig<VoiceWeatherArgs>["component"],
   }));
+// @endregion[voice-tool-renderers]
 
 const SAMPLES: readonly SampleSpec[] = [
   {
@@ -63,11 +64,13 @@ const SAMPLES: readonly SampleSpec[] = [
   },
 ];
 
+// @region[multimodal-attachments]
 const MULTIMODAL_ATTACHMENTS: AttachmentsConfig = {
   enabled: true,
   accept: "image/*,application/pdf",
   maxSize: 10 * 1024 * 1024,
 };
+// @endregion[multimodal-attachments]
 
 @Component({
   selector: "showcase-media-feature",
@@ -131,7 +134,7 @@ const MULTIMODAL_ATTACHMENTS: AttachmentsConfig = {
       grid-template-rows: auto minmax(0, 1fr);
       gap: 0.75rem;
       padding: 0.75rem;
-      background: #eef3f7;
+      background: light-dark(#eef3f7, #0a0a0a);
     }
     .sample-panel {
       display: flex;
@@ -139,18 +142,18 @@ const MULTIMODAL_ATTACHMENTS: AttachmentsConfig = {
       align-items: center;
       gap: 0.75rem 1rem;
       padding: 0.75rem 1rem;
-      border: 1px solid #d8e0ea;
+      border: 1px solid light-dark(#d8e0ea, #303136);
       border-radius: 0.9rem;
-      background: #fff;
+      background: light-dark(#fff, #191a1e);
     }
     .sample-copy {
       display: grid;
       flex: 1 1 16rem;
       gap: 0.15rem;
-      color: #14213d;
+      color: light-dark(#14213d, #fafafa);
     }
     .sample-copy span {
-      color: #52637a;
+      color: light-dark(#52637a, #adadb2);
       font-size: 0.82rem;
     }
     .sample-actions {
@@ -163,10 +166,10 @@ const MULTIMODAL_ATTACHMENTS: AttachmentsConfig = {
       align-items: center;
       gap: 0.4rem;
       padding: 0.55rem 0.8rem;
-      border: 1px solid #c7d2e0;
+      border: 1px solid light-dark(#c7d2e0, #303136);
       border-radius: 0.65rem;
-      color: #20324d;
-      background: #fff;
+      color: light-dark(#20324d, #fafafa);
+      background: light-dark(#fff, #191a1e);
       font: inherit;
       font-size: 0.84rem;
       font-weight: 650;
@@ -174,7 +177,7 @@ const MULTIMODAL_ATTACHMENTS: AttachmentsConfig = {
     }
     button:hover:not(:disabled) {
       border-color: #4263eb;
-      background: #f5f7ff;
+      background: light-dark(#f5f7ff, rgb(30 27 75 / 40%));
     }
     button:focus-visible {
       outline: 3px solid #91a7ff;
@@ -187,15 +190,15 @@ const MULTIMODAL_ATTACHMENTS: AttachmentsConfig = {
     .sample-error {
       flex-basis: 100%;
       margin: 0;
-      color: #991b1b;
+      color: light-dark(#991b1b, #fca5a5);
       font-size: 0.84rem;
     }
     .chat-surface {
       min-height: 0;
       overflow: hidden;
-      border: 1px solid #d8e0ea;
+      border: 1px solid light-dark(#d8e0ea, #303136);
       border-radius: 1rem;
-      background: #fff;
+      background: light-dark(#fff, #191a1e);
     }
   `,
 })
@@ -205,7 +208,7 @@ export class MediaFeatureComponent {
   private readonly chatHost = viewChild.required(ShowcaseChatHostComponent);
   protected readonly feature =
     (this.route.snapshot.data["feature"] as string | undefined) ?? "voice";
-  protected readonly agentId = agentIdForRoute(this.feature, this.route);
+  protected readonly agentId = agentIdForCurrentIntegration(this.feature);
   private readonly agentStore = injectAgentStore(this.agentId);
   protected readonly voiceSampleText = VOICE_SAMPLE_TEXT;
   protected readonly samples = SAMPLES;
@@ -221,7 +224,7 @@ export class MediaFeatureComponent {
     }
     if (this.feature === "multimodal") {
       effect((onCleanup) => {
-        const handle = installLegacyConverterShim(this.agentStore().agent);
+        const handle = installMediaDedupe(this.agentStore().agent);
         onCleanup(() => handle.unsubscribe());
       });
     }
@@ -276,18 +279,16 @@ interface SubscribableAgent {
   subscribe: (subscriber: unknown) => { unsubscribe: () => void };
 }
 
-/** Install the converter compatibility subscribers on one active agent. */
-function installLegacyConverterShim(agent: object): {
+/**
+ * Install the inbound media dedupe subscribers on one active agent.
+ *
+ * Outgoing messages are left as modern AG-UI media parts. Do not append a
+ * legacy `binary` mirror: AG-UI protocol 1.0 removed that part, and Python
+ * bridges on 1.0 reject the whole run with HTTP 422.
+ */
+function installMediaDedupe(agent: object): {
   unsubscribe: () => void;
 } {
-  const rewrite = ({
-    messages,
-  }: {
-    messages: ReadonlyArray<Readonly<MediaAgentMessage>>;
-  }) => {
-    const rewritten = rewriteMessagesForLegacyConverter(messages);
-    return rewritten ? { messages: rewritten } : undefined;
-  };
   const dedupe = ({
     messages,
   }: {
@@ -297,7 +298,6 @@ function installLegacyConverterShim(agent: object): {
     return deduped ? { messages: deduped } : undefined;
   };
   return (agent as SubscribableAgent).subscribe({
-    onRunInitialized: rewrite,
     onMessagesSnapshotEvent: dedupe,
     onRunFinalized: dedupe,
   });

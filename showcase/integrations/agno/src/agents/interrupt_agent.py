@@ -39,13 +39,16 @@ SYSTEM_PROMPT = (
 )
 
 agent = Agent(
-    model=OpenAIChat(id="gpt-4o-mini", timeout=120),
+    model=OpenAIChat(reasoning_effort="none", id="gpt-6-luna", timeout=120),
     # No backend tools. `schedule_meeting` is registered on the frontend
     # via `useFrontendTool` and dispatched through the CopilotKit runtime.
     # When the agent calls `schedule_meeting`, the request is routed to
     # the frontend handler, which returns a Promise that only resolves
     # once the user picks a slot -- equivalent to `interrupt()` in the
     # LangGraph reference.
+    # A database is intentionally unnecessary here: this agent has no Agno
+    # `external_execution` tools, and the custom route forwards the frontend
+    # tool-result messages directly on the second leg.
     tools=[],
     tool_call_limit=5,
     description="Scheduling assistant for the interrupt-adapted demos.",

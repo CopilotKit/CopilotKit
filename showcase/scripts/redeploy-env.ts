@@ -1,7 +1,7 @@
 #!/usr/bin/env npx tsx
 /**
- * redeploy-env.ts — Trigger Railway `serviceInstanceRedeploy` for the
- * CI-built showcase services in the named environment.
+ * redeploy-env.ts — Trigger Railway deployments for the CI-built showcase
+ * services in the named environment.
  *
  * Usage:
  *   npx tsx showcase/scripts/redeploy-env.ts <env> [--services <csv>]
@@ -39,31 +39,31 @@
  *   - Per-service Railway failures (including the all-services-fail case)
  *     print FAIL lines to stdout and land in the markdown summary written
  *     to $GITHUB_STEP_SUMMARY (mirrored to stderr). Exit-code policy is
- *     FAIL-LOUD BY DEFAULT: any per-service failure yields a non-zero
- *     exitCode for EVERY env except staging. Staging is the single
- *     documented carve-out (failures stay non-fatal) because staging is
- *     not a release gate — the verify-deploy workflow is what fails on
- *     bad images. A future env (preview, canary, …) inherits the fatal
- *     default; do NOT add it to a carve-out list unless it also gets its
- *     own downstream gate.
+ *     FAIL-LOUD: every per-service failure yields a non-zero exitCode.
+ *     Managed staging images get fresh deployments and verify the selected
+ *     image and SUCCESS for each returned deployment ID in six bounded slots.
+ *     Docs additionally verify serving routes; workers apply `ALWAYS`.
+ *     Production and unmanaged pinned services retain snapshot redeploys.
  *   - Operator/config errors (bad env name, unknown service, missing or
  *     malformed token) ALWAYS fail loud with a non-zero exit.
  *
  * Auth: RAILWAY_TOKEN env var or ~/.railway/config.json.
- * Exit code: 0 on staging even when per-service redeploys fail; non-zero
- * for per-service failures in any other env and for any operator/config
- * error.
+ * Exit code: non-zero for any per-service failure or operator/config error.
  */
 
 import fs from "fs";
 import { fileURLToPath } from "url";
 import {
   CI_BUILT_SERVICES,
+  effectiveStaticGatePolicy,
   ENV_IDS,
   ENV_ID_BY_NAME,
   SERVICES,
+  STAGING_ENV_ID,
+  repoNameFor,
   resolveEnv,
   serviceForDispatchName,
+  workerProvisioningFor,
 } from "./railway-envs";
 import type { EnvName } from "./railway-envs";
 import {
@@ -71,6 +71,17 @@ import {
   sanitizeErrorBody,
 } from "./lib/railway-graphql";
 import { RailwayTokenError, resolveRailwayToken } from "./lib/railway-token";
+import {
+  readExpectedDocsImage,
+  verifyDocsDeployment,
+} from "./verify-docs-deployment";
+
+import {
+  SupersededImageError,
+  readExpectedImage,
+  verifyImageDeployment,
+} from "./verify-image-deployment";
+import type { ExpectedImage } from "./verify-image-deployment";
 
 const RAILWAY_API = RAILWAY_GRAPHQL_ENDPOINT;
 
@@ -95,66 +106,254 @@ function getToken(): string {
 
 export interface RedeployResult {
   ok: true;
+  deploymentId?: string;
+  imageDigest?: string;
+  verified?: true;
 }
 export interface RedeployFailure {
   ok: false;
   error: string;
+  deploymentId?: string;
 }
-export type RedeployOutcome = RedeployResult | RedeployFailure;
+export interface RedeploySkipped {
+  ok: false;
+  skipped: true;
+  reason: "superseded";
+  supersededBy: string;
+  supersedingImageDigest: string;
+  deploymentId?: string;
+}
+export type RedeployOutcome =
+  | RedeployResult
+  | RedeployFailure
+  | RedeploySkipped;
+
+function skippedOutcome(
+  error: SupersededImageError,
+  deploymentId?: string,
+): RedeploySkipped {
+  return {
+    ok: false,
+    skipped: true,
+    reason: "superseded",
+    supersededBy: error.supersededBy,
+    supersedingImageDigest: error.supersedingImageDigest,
+    ...(deploymentId ? { deploymentId } : {}),
+  };
+}
 
 export type RedeployFn = (
   serviceId: string,
   environmentId: string,
 ) => Promise<RedeployOutcome>;
 
+type RailwayMutationResult =
+  | { ok: true; value: unknown }
+  | { ok: false; error: string };
+
+async function railwayMutation(
+  token: string,
+  query: string,
+  variables: Record<string, unknown>,
+  resultField: string,
+): Promise<RailwayMutationResult> {
+  const res = await fetch(RAILWAY_API, {
+    method: "POST",
+    signal: AbortSignal.timeout(30_000),
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  if (!res.ok) {
+    const body = sanitizeErrorBody(await res.text());
+    return { ok: false, error: `HTTP ${res.status}: ${body}` };
+  }
+  const json = (await res.json()) as {
+    data?: Record<string, unknown>;
+    errors?: Array<{ message: string }>;
+  };
+  if (json.errors?.length) {
+    return {
+      ok: false,
+      error: json.errors.map((e) => sanitizeErrorBody(e.message)).join("; "),
+    };
+  }
+  return { ok: true, value: json.data?.[resultField] };
+}
+
 /**
  * Build a `liveRedeploy` RedeployFn bound to a single resolved token, so
  * token resolution happens once per process rather than once per service.
  * Exported for direct unit testing (timeout signal + error sanitization).
  */
-export function makeLiveRedeploy(token: string): RedeployFn {
+export function makeLiveRedeploy(
+  token: string,
+  options: { docsExpectedImage?: string; expectedImageTag?: string } = {},
+): RedeployFn {
   return async function liveRedeploy(
     serviceId: string,
     environmentId: string,
   ): Promise<RedeployOutcome> {
-    const res = await fetch(RAILWAY_API, {
-      method: "POST",
-      // A hung Railway API must surface as a per-service FAIL (the timeout
-      // rejection is caught by runRedeploy's per-service try/catch), not
-      // stall the CI job until the runner's global timeout.
-      signal: AbortSignal.timeout(30_000),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        query: `mutation serviceInstanceRedeploy($serviceId: String!, $environmentId: String!) {
+    const isStaging = environmentId === STAGING_ENV_ID;
+    const service = Object.entries(SERVICES).find(
+      ([, entry]) => entry.serviceId === serviceId,
+    );
+    if (isStaging && !service) {
+      return { ok: false, error: `Unknown staging service ${serviceId}` };
+    }
+    const isManagedStaging =
+      isStaging &&
+      service !== undefined &&
+      effectiveStaticGatePolicy(service[1]).image === "showcase-convention";
+    const isStagingWorker =
+      serviceId === SERVICES["harness-workers"].serviceId &&
+      environmentId === STAGING_ENV_ID;
+    const isStagingDocs =
+      serviceId === SERVICES.docs.serviceId && environmentId === STAGING_ENV_ID;
+    let expectedImage: ExpectedImage | undefined;
+    try {
+      // Resolve before issuing a mutation, including refusal of superseded builds.
+      const expectedDocsImage =
+        isStagingDocs && options.docsExpectedImage !== undefined
+          ? await readExpectedDocsImage(options.docsExpectedImage)
+          : undefined;
+      // CI names its immutable build tag. Out-of-band images (webhooks) have no
+      // tag from this run; resolve their configured staging :latest instead.
+      // Reading before the mutation refuses superseded builds without rolling
+      // staging back, while post-deploy verification catches a tag moving later.
+      const imageOwner = service && SERVICES[service[1].imageOf ?? service[0]];
+      const commitTag =
+        isManagedStaging && imageOwner?.ciBuilt
+          ? options.expectedImageTag
+          : undefined;
+      if (commitTag !== undefined && !/^[0-9a-f]{40}$/.test(commitTag)) {
+        return {
+          ok: false,
+          error: "staging expected image tag must be a full commit SHA",
+        };
+      }
+      expectedImage = isManagedStaging
+        ? (expectedDocsImage ??
+          (await readExpectedImage(
+            `ghcr.io/copilotkit/${repoNameFor(service![0], "staging")}:${commitTag ?? "latest"}`,
+            {
+              requireCommit: commitTag !== undefined,
+              checkLatest: commitTag !== undefined,
+              label: service![0],
+            },
+          )))
+        : undefined;
+    } catch (error) {
+      if (error instanceof SupersededImageError) return skippedOutcome(error);
+      throw error;
+    }
+
+    if (isStagingWorker) {
+      const provisioning = workerProvisioningFor("harness-workers", "staging");
+      if (provisioning === undefined) {
+        return {
+          ok: false,
+          error: "harness-workers staging provisioning is missing from SSOT",
+        };
+      }
+
+      // A clean recycle needs the replacement policy in the deployment
+      // Railway creates from desired state.
+      const update = await railwayMutation(
+        token,
+        `mutation serviceInstanceUpdate($serviceId: String!, $environmentId: String!, $input: ServiceInstanceUpdateInput!) {
+        serviceInstanceUpdate(serviceId: $serviceId, environmentId: $environmentId, input: $input)
+      }`,
+        {
+          serviceId,
+          environmentId,
+          input: {
+            source: {
+              image: `ghcr.io/copilotkit/${repoNameFor(
+                "harness-workers",
+                "staging",
+              )}:latest`,
+            },
+            restartPolicyType: provisioning.restartPolicyType,
+            multiRegionConfig: {
+              "us-west2": {
+                numReplicas: provisioning.effectiveReplicas,
+              },
+            },
+          },
+        },
+        "serviceInstanceUpdate",
+      );
+      if (!update.ok) return update;
+      if (update.value !== true) {
+        return {
+          ok: false,
+          error: `serviceInstanceUpdate returned ${JSON.stringify(update.value)}`,
+        };
+      }
+    }
+
+    if (isManagedStaging) {
+      // Redeploy replays the previous image snapshot. Deploy from desired
+      // source instead, so managed staging services pull the selected image.
+      // Independent pinned services retain their configured snapshot below.
+      const deploy = await railwayMutation(
+        token,
+        `mutation serviceInstanceDeployV2($serviceId: String!, $environmentId: String!) {
+        serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId)
+      }`,
+        { serviceId, environmentId },
+        "serviceInstanceDeployV2",
+      );
+      if (!deploy.ok) return deploy;
+      if (typeof deploy.value !== "string" || deploy.value.trim() === "") {
+        return {
+          ok: false,
+          error: `serviceInstanceDeployV2 returned ${JSON.stringify(deploy.value)}`,
+        };
+      }
+      try {
+        const receipt = isStagingDocs
+          ? await verifyDocsDeployment(token, deploy.value, expectedImage!)
+          : await verifyImageDeployment(token, deploy.value, expectedImage!, {
+              serviceId,
+              environmentId,
+              label: service![0],
+            });
+        return {
+          ok: true,
+          deploymentId: deploy.value,
+          ...receipt,
+          verified: true,
+        };
+      } catch (error) {
+        if (error instanceof SupersededImageError)
+          return skippedOutcome(error, deploy.value);
+        return {
+          ok: false,
+          deploymentId: deploy.value,
+          error: sanitizeErrorBody(
+            error instanceof Error ? error.message : String(error),
+          ),
+        };
+      }
+    }
+
+    const redeploy = await railwayMutation(
+      token,
+      `mutation serviceInstanceRedeploy($serviceId: String!, $environmentId: String!) {
         serviceInstanceRedeploy(serviceId: $serviceId, environmentId: $environmentId)
       }`,
-        variables: { serviceId, environmentId },
-      }),
-    });
-    if (!res.ok) {
-      const body = sanitizeErrorBody(await res.text());
-      return { ok: false, error: `HTTP ${res.status}: ${body}` };
-    }
-    const json = (await res.json()) as {
-      data?: { serviceInstanceRedeploy?: boolean };
-      errors?: Array<{ message: string }>;
-    };
-    if (json.errors?.length) {
-      // Sanitize each GraphQL error message exactly like the HTTP-error
-      // path above — Railway/Cloudflare error strings can be multi-KB and
-      // markdown-breaking too.
+      { serviceId, environmentId },
+      "serviceInstanceRedeploy",
+    );
+    if (!redeploy.ok) return redeploy;
+    if (redeploy.value !== true) {
       return {
         ok: false,
-        error: json.errors.map((e) => sanitizeErrorBody(e.message)).join("; "),
-      };
-    }
-    if (json.data?.serviceInstanceRedeploy !== true) {
-      return {
-        ok: false,
-        error: `serviceInstanceRedeploy returned ${JSON.stringify(json.data?.serviceInstanceRedeploy)}`,
+        error: `serviceInstanceRedeploy returned ${JSON.stringify(redeploy.value)}`,
       };
     }
     return { ok: true };
@@ -177,12 +376,16 @@ export interface RunRedeployOpts {
    * expandImageConsumers).
    */
   services?: string[];
+  /** Staging verifies several independent deployments concurrently; prod stays serial. */
+  concurrency?: number;
 }
 
 /**
- * A single per-service redeploy outcome. `status:"ok"` means Railway accepted
- * the `serviceInstanceRedeploy` for that service; `status:"error"` carries the
- * sanitized failure. Callers that must confirm a SPECIFIC service was actually
+ * A single per-service redeploy outcome. Managed staging `status:"ok"` includes
+ * the verified deployment/image receipt; other environments and unmanaged
+ * services acknowledge the deployment request. `status:"error"` carries the
+ * sanitized failure; `status:"skipped"` records proven newer image ownership.
+ * Callers that must confirm a SPECIFIC service was actually
  * redeployed (e.g. reconcile-staging's per-service remediation check) match on
  * these records rather than the post-expansion `attempted` COUNT — imageOf
  * expansion inflates `attempted` above the requested set, so a count alone can
@@ -190,14 +393,21 @@ export interface RunRedeployOpts {
  */
 export interface RedeployServiceRecord {
   service: string;
-  status: "ok" | "error";
+  status: "ok" | "error" | "skipped";
+  reason?: "superseded";
+  supersededBy?: string;
+  supersedingImageDigest?: string;
   error?: string;
+  deploymentId?: string;
+  imageDigest?: string;
+  verified?: true;
 }
 
 export interface RunRedeploySummary {
   exitCode: number;
   attempted: number;
   succeeded: number;
+  skipped?: number;
   failed: number;
   /**
    * Per-service outcomes for EVERY service the run attempted (post-expansion),
@@ -432,16 +642,20 @@ export async function runRedeploy(
   // Per-service structured records — cross-workstream contract consumed
   // by showcase_deploy.yml's `enforce-redeploy-gate` (A.7) via the
   // REDEPLOY_SUMMARY_JSON artifact. Shape:
-  //   Array<{ service: string; status: "ok" | "error"; error?: string }>
-  // Built in parallel with the existing `failures`/`succeeded` tallies so
-  // PR #5093's exit-code computation below is untouched.
+  //   Array<RedeployServiceRecord>
+  // Built in parallel with the existing `failures`/`succeeded` tallies.
   const records: RedeployServiceRecord[] = [];
   let succeeded = 0;
 
   appendSummary(`## Railway redeploy — env=${env}`);
   appendSummary("");
 
-  for (const name of names) {
+  const concurrency = opts.concurrency ?? (env === "staging" ? 6 : 1);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 6) {
+    throw new Error("redeploy concurrency must be an integer from 1 to 6");
+  }
+  let cursor = 0;
+  const attempt = async (name: string): Promise<void> => {
     // Defensive own-property lookup. Currently unreachable: every name here
     // came through resolveTargetServices (which rejects non-SSOT names,
     // including inherited Object.prototype keys) and expandImageConsumers
@@ -455,17 +669,24 @@ export async function runRedeploy(
         `Unknown service "${name}" — not an SSOT key in railway-envs.ts. Add it to SERVICES or fix the caller.`,
       );
     }
-    process.stdout.write(`  ${name.padEnd(36)} `);
     try {
       const outcome = await redeploy(entry.serviceId, envId);
-      if (outcome.ok) {
+      if ("skipped" in outcome) {
+        const { ok: _ok, skipped: _skipped, ...proof } = outcome;
+        records.push({ service: name, status: "skipped", ...proof });
+        process.stdout.write(
+          `  ${name.padEnd(36)} SKIP: superseded by ${outcome.supersededBy}\n`,
+        );
+      } else if (outcome.ok) {
         succeeded++;
-        records.push({ service: name, status: "ok" });
-        process.stdout.write("OK\n");
+        const { ok: _ok, ...receipt } = outcome;
+        records.push({ service: name, status: "ok", ...receipt });
+        process.stdout.write(`  ${name.padEnd(36)} OK\n`);
       } else {
         failures.push({ service: name, error: outcome.error });
-        records.push({ service: name, status: "error", error: outcome.error });
-        process.stdout.write(`FAIL: ${outcome.error}\n`);
+        const { ok: _ok, ...receipt } = outcome;
+        records.push({ service: name, status: "error", ...receipt });
+        process.stdout.write(`  ${name.padEnd(36)} FAIL: ${outcome.error}\n`);
       }
     } catch (e: unknown) {
       // Sanitize like the non-throw FAIL path: makeLiveRedeploy pre-sanitizes
@@ -478,17 +699,44 @@ export async function runRedeploy(
       );
       failures.push({ service: name, error });
       records.push({ service: name, status: "error", error });
-      process.stdout.write(`FAIL (threw): ${error}\n`);
+      process.stdout.write(`  ${name.padEnd(36)} FAIL (threw): ${error}\n`);
     }
-  }
+  };
+  // Submit and verify a bounded number of independent services at a time.
+  // Each task's outcome retains its exact deployment ID, never "latest".
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, names.length) }, async () => {
+      while (cursor < names.length) {
+        const name = names[cursor++];
+        await attempt(name);
+      }
+    }),
+  );
+  records.sort((a, b) => a.service.localeCompare(b.service));
+  failures.sort((a, b) => a.service.localeCompare(b.service));
 
   const attempted = names.length;
   const failed = failures.length;
+  const skips = records.filter((record) => record.status === "skipped");
+  const skipped = skips.length;
 
   appendSummary(`- attempted: **${attempted}**`);
   appendSummary(`- succeeded: **${succeeded}**`);
+  appendSummary(`- skipped: **${skipped}**`);
   appendSummary(`- failed: **${failed}**`);
   appendSummary("");
+
+  if (skipped > 0) {
+    appendSummary("### Skipped superseded builds");
+    appendSummary("");
+    appendSummary("| service | status | newer build | image digest |");
+    appendSummary("| --- | --- | --- | --- |");
+    for (const record of skips)
+      appendSummary(
+        `| \`${record.service}\` | SKIP | \`${record.supersededBy}\` | \`${record.supersedingImageDigest}\` |`,
+      );
+    appendSummary("");
+  }
 
   if (failures.length > 0) {
     appendSummary("### Failures");
@@ -502,11 +750,9 @@ export async function runRedeploy(
       appendSummary(`| \`${f.service}\` | FAIL | ${safeErr} |`);
     }
     appendSummary("");
-    if (env === "staging") {
-      appendSummary(
-        "Staging redeploys are non-fatal — the verify-deploy workflow is the gate.",
-      );
-    }
+    appendSummary(
+      "Deployment verification failed; independent services were still attempted.",
+    );
   }
 
   // A.4: optional per-service JSON summary for showcase_deploy.yml's
@@ -542,14 +788,9 @@ export async function runRedeploy(
     }
   }
 
-  // Fail-loud DEFAULT: per-service failures yield a non-zero exit in
-  // every env. Staging is the single documented carve-out (non-fatal —
-  // the verify-deploy workflow is its real release gate). Inverted from
-  // the historic `env === "prod"` allowlist so a future env (preview,
-  // canary, …) inherits fatal semantics instead of silently swallowing
-  // failures the way only staging is meant to.
-  const exitCode = env !== "staging" && failed > 0 ? 1 : 0;
-  return { exitCode, attempted, succeeded, failed, records };
+  // A healthy old snapshot is a release failure, including in staging.
+  const exitCode = failed > 0 ? 1 : 0;
+  return { exitCode, attempted, succeeded, skipped, failed, records };
 }
 
 async function main(): Promise<void> {
@@ -588,7 +829,10 @@ async function main(): Promise<void> {
   // through to liveRedeploy. Missing/malformed creds exit non-zero from
   // getToken() before we ever enter the per-service loop.
   const token = getToken();
-  const redeploy = makeLiveRedeploy(token);
+  const redeploy = makeLiveRedeploy(token, {
+    docsExpectedImage: process.env.DOCS_EXPECTED_IMAGE,
+    expectedImageTag: process.env.STAGING_EXPECTED_IMAGE_TAG,
+  });
 
   const result = await runRedeploy({
     env,
@@ -597,7 +841,7 @@ async function main(): Promise<void> {
     services,
   });
   console.log(
-    `\n${result.succeeded}/${result.attempted} redeploys triggered (${result.failed} failed)`,
+    `\n${result.succeeded}/${result.attempted} deployments verified/triggered (${result.skipped ?? 0} skipped, ${result.failed} failed)`,
   );
   process.exit(result.exitCode);
 }

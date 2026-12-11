@@ -12,6 +12,7 @@ import type {
   ChannelsHandle,
 } from "../core/channel-manager";
 import type { ChannelActivationConfig } from "../core/channel-activation-config";
+import { telemetry } from "../telemetry";
 
 /* ------------------------------------------------------------------------------------------------
  * This suite proves handler-owned Channel activation end-to-end: a real
@@ -45,21 +46,27 @@ function fakeIntelligence(): CopilotKitIntelligence {
 /**
  * A fake activation engine that captures every `(config, channel)` call it
  * receives and returns a controllable fake {@link ChannelsHandle}: a counting
- * `stop`, and an `onClose` seam that stashes the callback the manager
- * registers so the test can simulate a dropped session.
+ * `stop`, and an `onStateChange` seam that stashes the callback the manager
+ * registers so the test can simulate a dropped session (manager health is
+ * driven by onStateChange, not onClose).
  */
 function capturingEngine(): {
   engine: ActivateChannelEngine;
   calls: { config: ChannelActivationConfig; channelName: string | undefined }[];
   stopCalls: number;
-  triggerClose: () => void;
+  triggerDrop: () => void;
 } {
   const calls: {
     config: ChannelActivationConfig;
     channelName: string | undefined;
   }[] = [];
   let stopCalls = 0;
-  let capturedOnClose: (() => void) | undefined;
+  let capturedOnStateChange:
+    | ((
+        state: "online" | "reconnecting" | "gave_up",
+        detail?: { reason?: string; code?: string },
+      ) => void)
+    | undefined;
 
   const engine: ActivateChannelEngine = async (config, channel) => {
     calls.push({ config, channelName: channel.name });
@@ -68,8 +75,8 @@ function capturingEngine(): {
       stop: async () => {
         stopCalls += 1;
       },
-      onClose: (cb) => {
-        capturedOnClose = cb;
+      onStateChange: (cb) => {
+        capturedOnStateChange = cb;
       },
     };
     return handle;
@@ -81,8 +88,8 @@ function capturingEngine(): {
     get stopCalls() {
       return stopCalls;
     },
-    triggerClose: () => {
-      capturedOnClose?.();
+    triggerDrop: () => {
+      capturedOnStateChange?.("reconnecting", { reason: "socket dropped" });
     },
   };
 }
@@ -100,7 +107,14 @@ describe("createCopilotRuntimeHandler — channel activation (integration)", () 
       agents: {},
       intelligence,
       identifyUser,
-      channels: [createChannel({ name: "support", agent })],
+      channels: [
+        createChannel({
+          identifyUser: "platform",
+          name: "support",
+          agent,
+          showToolStatus: true,
+        }),
+      ],
     });
 
     const state = capturingEngine();
@@ -129,8 +143,10 @@ describe("createCopilotRuntimeHandler — channel activation (integration)", () 
     expect(config.projectId).toBe(77);
     expect(config.channelName).toBe("support");
     expect(state.calls[0]!.channelName).toBe("support");
-    expect(config.adapter).toBe("slack");
-    expect(config.wsUrl).toBe(intelligence.ɵgetRunnerWsUrl());
+    expect(config).not.toHaveProperty("adapter");
+    expect(config.showToolStatus).toBe(true);
+    expect(config.wsUrl).toBe(intelligence.ɵgetChannelsWsUrl());
+    expect(config.apiUrl).toBe(intelligence.ɵgetApiUrl());
     expect(config.apiKey).toBe(intelligence.ɵgetRunnerAuthToken());
     expect(config.runtimeInstanceId).toMatch(/^rti_/);
 
@@ -142,17 +158,58 @@ describe("createCopilotRuntimeHandler — channel activation (integration)", () 
     // 5. status is online after ready().
     expect(handler.channels!.status().overall).toBe("online");
 
-    // 6. Drop: simulate a dropped managed session via the captured onClose
-    // callback. Reconnection is delegated to the Phoenix connection layer (the
-    // launcher's socket auto-rejoins under the persistent adapter), so the
-    // manager does NOT re-activate on a drop — it stays `online` and makes no
-    // further engine call. See `core/__tests__/channel-manager-reconnect.test.ts`.
-    state.triggerClose();
-    expect(handler.channels!.status().overall).toBe("online");
+    // 6. Drop: simulate reconnecting via onStateChange (the real manager
+    // health path). Status becomes reconnecting; manager does NOT re-activate
+    // (engine still called once). See channel-manager-reconnect.test.ts.
+    state.triggerDrop();
+    expect(handler.channels!.status().overall).toBe("reconnecting");
     expect(state.calls.length).toBe(1);
 
-    // 7. stop() resolves and the fake handle's stop was invoked.
+    // 7. stop() resolves, the fake handle's stop was invoked, and overall is stopped.
     await handler.channels!.stop();
     expect(state.stopCalls).toBe(1);
+    expect(handler.channels!.status().overall).toBe("stopped");
+  });
+
+  it("routes Channel drop telemetry through the Runtime capture scope", async () => {
+    const runtime = new CopilotRuntime({
+      agents: {},
+      intelligence: fakeIntelligence(),
+      identifyUser: vi.fn().mockResolvedValue({ id: "u", name: "U" }),
+      channels: [
+        createChannel({
+          identifyUser: "platform",
+          name: "support",
+          agent: new FakeAgent(),
+        }),
+      ],
+    });
+    const runtimeCaptureSpy = vi
+      .spyOn(runtime.telemetry, "capture")
+      .mockResolvedValue(undefined);
+    const defaultCaptureSpy = vi
+      .spyOn(telemetry, "capture")
+      .mockResolvedValue(undefined);
+    const state = capturingEngine();
+
+    try {
+      const handler = createCopilotRuntimeHandler({
+        runtime,
+        __channelEngine: state.engine,
+      });
+      await handler.channels!.ready({ timeoutMs: 1000 });
+
+      state.triggerDrop();
+
+      expect(runtimeCaptureSpy).toHaveBeenCalledWith(
+        "oss.runtime.channel_session_dropped",
+        { reason: "socket dropped" },
+      );
+      expect(defaultCaptureSpy).not.toHaveBeenCalled();
+      await handler.channels!.stop();
+    } finally {
+      runtimeCaptureSpy.mockRestore();
+      defaultCaptureSpy.mockRestore();
+    }
   });
 });

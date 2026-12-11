@@ -11,11 +11,19 @@
       "feature_support_required": true
     },
     {
+      "id": "react-spa",
+      "name": "React SPA",
+      "icon": "react-spa",
+      "summary": "Vite or CRA React apps with no server of their own.",
+      "runnable": false,
+      "feature_support_required": false
+    },
+    {
       "id": "vue",
       "name": "Vue",
       "icon": "vue",
       "summary": "Vue 3 provider, composables, and chat primitives.",
-      "runnable": false,
+      "runnable": true,
       "feature_support_required": false
     },
     {
@@ -38,7 +46,7 @@
       "id": "slack",
       "name": "Slack",
       "icon": "slack",
-      "summary": "Slack bot quickstart with streaming agent replies.",
+      "summary": "Production-ready managed Slack channel through CopilotKit Intelligence.",
       "runnable": false,
       "feature_support_required": false
     },
@@ -46,7 +54,7 @@
       "id": "teams",
       "name": "Teams",
       "icon": "teams",
-      "summary": "Microsoft Teams bot quickstart with the M365 Agents Playground.",
+      "summary": "Production-ready managed Teams channel through CopilotKit Intelligence.",
       "runnable": false,
       "feature_support_required": false
     }
@@ -67,6 +75,7 @@
     },
     "agentic-chat": {
       "react": { "state": "supported" },
+      "vue": { "state": "supported" },
       "angular": {
         "state": "supported",
         "docs": {

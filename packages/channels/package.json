@@ -1,6 +1,6 @@
 {
   "name": "@copilotkit/channels",
-  "version": "0.2.1",
+  "version": "0.13.0",
   "description": "Batteries-included CopilotKit Channels package with the core engine, JSX UI, and every supported platform adapter.",
   "license": "MIT",
   "repository": {
@@ -20,7 +20,6 @@
     "teams",
     "intelligence",
     "discord",
-    "telegram",
     "whatsapp",
     "copilotkit",
     "ag-ui"
@@ -52,6 +51,10 @@
       "types": "./dist/ui.d.ts",
       "import": "./dist/ui.js"
     },
+    "./takumi": {
+      "types": "./dist/takumi.d.ts",
+      "import": "./dist/takumi.js"
+    },
     "./slack": {
       "types": "./dist/slack.d.ts",
       "import": "./dist/slack.js"
@@ -72,17 +75,9 @@
       "types": "./dist/teams/render.d.ts",
       "import": "./dist/teams/render.js"
     },
-    "./intelligence": {
-      "types": "./dist/intelligence.d.ts",
-      "import": "./dist/intelligence.js"
-    },
     "./discord": {
       "types": "./dist/discord.d.ts",
       "import": "./dist/discord.js"
-    },
-    "./telegram": {
-      "types": "./dist/telegram.d.ts",
-      "import": "./dist/telegram.js"
     },
     "./whatsapp": {
       "types": "./dist/whatsapp.d.ts",
@@ -105,22 +100,39 @@
     "@copilotkit/channels-ui": "workspace:*",
     "@copilotkit/channels-slack": "workspace:*",
     "@copilotkit/channels-teams": "workspace:*",
-    "@copilotkit/channels-intelligence": "workspace:*",
     "@copilotkit/channels-discord": "workspace:*",
-    "@copilotkit/channels-telegram": "workspace:*",
     "@copilotkit/channels-whatsapp": "workspace:*"
   },
   "devDependencies": {
     "@copilotkit/typescript-config": "workspace:^",
+    "@microsoft/agents-activity": "^1.5.3",
+    "@microsoft/agents-hosting": "^1.5.3",
     "@types/node": "^22.10.0",
+    "express": "^4.18.0 || ^5.0.0",
     "typescript": "^5.6.3",
     "vitest": "^4.1.3"
   },
   "peerDependencies": {
-    "vitest": "^4.0.0"
+    "@microsoft/agents-activity": "^1.5.3",
+    "@microsoft/agents-hosting": "^1.5.3",
+    "express": "^4.18.0 || ^5.0.0",
+    "react": ">=18",
+    "takumi-js": "^2.7.3"
   },
   "peerDependenciesMeta": {
-    "vitest": {
+    "@microsoft/agents-activity": {
+      "optional": true
+    },
+    "@microsoft/agents-hosting": {
+      "optional": true
+    },
+    "express": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "takumi-js": {
       "optional": true
     }
   },

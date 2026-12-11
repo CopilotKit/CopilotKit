@@ -1,9 +1,7 @@
-import express from "express";
 import type {
   Request as ExpressRequest,
   Response as ExpressResponse,
   NextFunction,
-  Router,
 } from "express";
 import cors from "cors";
 import type { CorsOptions } from "cors";
@@ -13,19 +11,64 @@ import type {
   ActivateChannelEngine,
   ChannelsControl,
 } from "../core/channel-manager";
-import { createExpressNodeHandler } from "./express-fetch-bridge";
+import { createCopilotNodeHandler } from "./node-fetch-handler";
+import { loadExpress } from "./load-express";
+import { autoStartChannels } from "./auto-start-channels";
 import type { CopilotRuntimeHooks } from "../core/hooks";
 
 /**
- * An Express {@link Router} that may also carry an optional
- * {@link ChannelsControl} surface. Express's Router is a request-scoped
- * middleware object, not a long-running process owner — Node
- * (`createCopilotNodeListener`) is the lifecycle-owning surface for
- * `.channels`. It is attached here too, best-effort, for callers that mount
- * the router directly and want to observe/stop managed Channel activation
- * without also standing up a Node listener.
+ * The middleware `createCopilotExpressHandler` returns: an Express router that
+ * may also carry an optional {@link ChannelsControl} surface. The router object
+ * itself is request-scoped middleware, but an Express app can only run inside a
+ * long-running `http.Server` — so this wrapper is a lifecycle-owning host like
+ * `createCopilotNodeListener`: it STARTS activation of the runtime's declared
+ * managed Channels at creation, and `.channels` is here to observe (`ready()`)
+ * or tear down (`stop()`) that activation.
+ *
+ * Deliberately NOT typed as Express's own `Router`. Pinning that type binds our
+ * public surface to a single Express major: `@types/express@4` declares
+ * `Request.param()` and `@types/express@5` does not, so a v4-typed router is not
+ * assignable to a v5 `app.use()` and an Express 5 app cannot compile against us
+ * at all (#7276). The call signature below is what `use()` accepts in both
+ * majors, and the methods beside it are the router surface both majors share.
+ *
+ * The runtime value is still a real `express.Router()`; only the declared type
+ * is widened.
  */
-export type CopilotExpressRouter = Router & { channels?: ChannelsControl };
+export type CopilotExpressRouter = ((
+  req: any,
+  res: any,
+  next: (err?: unknown) => void,
+) => void) & {
+  channels?: ChannelsControl;
+
+  // The common router-configuration surface, declared structurally so that
+  // consumers who add their own middleware or routes to the returned value keep
+  // compiling. These are NOT taken from either Express major's `Router`, because
+  // that is exactly what makes the type un-mountable across majors.
+  use(...handlers: any[]): CopilotExpressRouter;
+  get(...handlers: any[]): CopilotExpressRouter;
+  post(...handlers: any[]): CopilotExpressRouter;
+  put(...handlers: any[]): CopilotExpressRouter;
+  patch(...handlers: any[]): CopilotExpressRouter;
+  delete(...handlers: any[]): CopilotExpressRouter;
+  options(...handlers: any[]): CopilotExpressRouter;
+  all(...handlers: any[]): CopilotExpressRouter;
+
+  // `route()` and `param()` are the remaining Router-configuration methods
+  // consumers reach for, and dropping them would break
+  // `router.route("/x").get(...)` and `router.param(...)` callers for no gain: a
+  // re-pin to either Express major is caught by
+  // `scripts/validate-dts-imports.ts`, which fails on any published declaration
+  // that names `express` at all.
+  //
+  // `stack` is deliberately absent. It is Express's own internal middleware
+  // array, not a configuration surface, and it is what
+  // `express-major-compat.test-d.ts` asserts against to keep this type from
+  // quietly becoming a `Router` again.
+  route(path: any): any;
+  param(...handlers: any[]): CopilotExpressRouter;
+};
 
 export interface CopilotExpressEndpointParams {
   runtime: CopilotRuntimeLike;
@@ -52,8 +95,10 @@ export interface CopilotExpressEndpointParams {
   hooks?: CopilotRuntimeHooks;
 
   /**
-   * Whether the underlying handler activates the runtime's declared managed
-   * Channels at creation time. Defaults to `true`. See
+   * Whether the underlying handler builds the control surface for the runtime's
+   * declared managed Channels — and, because Express is a long-running host,
+   * starts their activation at creation. Defaults to `true`. Set `false` to
+   * build no surface and open no socket (tests, short-lived scripts). See
    * `CopilotRuntimeHandlerOptions.activateChannels`.
    */
   activateChannels?: boolean;
@@ -85,7 +130,7 @@ export interface CopilotExpressEndpointParams {
  * import { createCopilotExpressHandler } from "@copilotkit/runtime/v2/express";
  *
  * const runtime = new CopilotRuntime({
- *   agents: { default: new BuiltInAgent({ model: "openai/gpt-4o-mini" }) },
+ *   agents: { default: new BuiltInAgent({ model: "openai/gpt-6-luna" }) },
  * });
  *
  * const app = express();
@@ -137,7 +182,7 @@ export function createCopilotExpressHandler({
     __channelEngine,
   });
 
-  const nodeHandler = createExpressNodeHandler(handler);
+  const nodeHandler = createCopilotNodeHandler(handler);
 
   const expressHandler = async (
     req: ExpressRequest,
@@ -151,7 +196,7 @@ export function createCopilotExpressHandler({
     }
   };
 
-  const router = express.Router();
+  const router = loadExpress().Router();
 
   // CORS middleware
   if (corsOption) {
@@ -189,6 +234,7 @@ export function createCopilotExpressHandler({
 
   const exposedRouter: CopilotExpressRouter = router;
   exposedRouter.channels = handler.channels;
+  autoStartChannels(exposedRouter.channels);
   return exposedRouter;
 }
 

@@ -5,30 +5,32 @@ icon: "lucide/Play"
 hideTOC: true
 ---
 
-<OpsPlatformCTA
-  variant="card"
-  title="Ship AWS Strands to production"
-  body="Add persistent threads and the inspector with the Enterprise Intelligence Platform."
-  ctaLabel="Create a free account"
-  surface="docs_aws_strands_quickstart"
-/>
+import OpenInspectorStep from "@/snippets/shared/inspector/open-inspector-step.mdx";
+
+
+## Start with your coding agent
+
+Use this prompt to connect your AWS Strands agent to CopilotKit and verify a working conversation. Your coding agent will follow this guide in your project, or you can work through the manual steps below.
+
+<PageAgentPrompt />
 
 ## Prerequisites
 
 Before you begin, you'll need the following:
 
-- An OpenAI API key
+- An OpenAI or Anthropic API key
 - Node.js 20+
-- Python 3.12+
+- Python 3.12+ (Python agents only)
+- [uv](https://docs.astral.sh/uv/) (Python agents only)
 - Your favorite package manager
 
 ## Getting started
 
 <Steps>
     <Step>
-        ### Create a free account
+        ### Set up CopilotKit Intelligence
 
-        <SignupLink surface="docs_aws_strands_quickstart_step1">Sign up for a free developer account</SignupLink> on our Enterprise Intelligence Platform to get a license key. You'll use it later to enable persistent threads and the inspector.
+        <SignupLink surface="docs_aws_strands_quickstart_step1">Sign in to cloud-hosted Intelligence</SignupLink>. Cloud-hosted setup uses a server-side project API key and does not issue `COPILOTKIT_LICENSE_TOKEN`. You will connect the app after you create it below.
     </Step>
 
     <Step>
@@ -48,15 +50,24 @@ Before you begin, you'll need the following:
             <Step>
                 ### Run our CLI
 
-                ```bash
-                npx copilotkit@latest create
-                ```
+                <Tabs groupId="language_strands_agent" items={['Python', 'TypeScript']} persist>
+                    <Tab value="Python">
+                        ```bash
+                        npx copilotkit@latest create --framework aws-strands-py
+                        ```
+                    </Tab>
+                    <Tab value="TypeScript">
+                        ```bash
+                        npx copilotkit@latest create --framework aws-strands-ts
+                        ```
+                    </Tab>
+                </Tabs>
 
                 The CLI walks you through:
 
                 - **Project name**
-                - **Enterprise Intelligence Platform** — persistent threads and the inspector. Choose **Yes** to scaffold a project pre-wired for the platform (the CLI walks you through sign-up, or you can [create an account](https://dashboard.operations.copilotkit.ai/?utm_source=docs&utm_medium=cta&utm_campaign=intelligence&utm_content=docs_cli_prompt) first), or **No** for a standard AWS Strands setup.
-                - **Framework** — pick **AWS Strands (Python)** when prompted.
+                - **CopilotKit Intelligence**: persistent threads and the inspector. Choose **Yes** to scaffold a project pre-wired for the platform (the CLI walks you through sign-up, or you can [create an account](https://dashboard.operations.copilotkit.ai/?utm_source=docs&utm_medium=cta&utm_campaign=intelligence&utm_content=docs_cli_prompt) first), or **No** for a standard AWS Strands setup.
+                - **Framework**: the command selects the AWS Strands template for this page.
             </Step>
             <Step>
                 ### Install dependencies
@@ -74,8 +85,17 @@ Before you begin, you'll need the following:
                 OPENAI_API_KEY=your_openai_api_key
                 ```
 
-                <Callout type="info" title="What about other models?">
-                  The starter template is configured to use OpenAI's GPT-4o by default, but you can modify it to use any language model supported by Strands.
+                <ApiKeyHint provider="openai" />
+
+                <Callout type="info" title="Using Anthropic instead">
+                  The starter reads its model from `COPILOTKIT_AGENT_MODEL`. Add these lines to `agent/.env`:
+
+                  ```plaintext title="agent/.env"
+                  ANTHROPIC_API_KEY=your_anthropic_api_key
+                  COPILOTKIT_AGENT_MODEL=anthropic:claude-sonnet-4-6
+                  ```
+
+                  Every model call in the agent then uses Claude. This includes the A2UI tool.
                 </Callout>
             </Step>
             <Step>
@@ -130,6 +150,7 @@ Before you begin, you'll need the following:
                         ```bash
                         mkdir my-agent && cd my-agent
                         npm init -y
+                        npm pkg set type=module
                         npm install -D typescript @types/node tsx
                         npx tsc --init
                         ```
@@ -151,8 +172,8 @@ Before you begin, you'll need the following:
                         Add the Strands SDK, the AG-UI integration, and the Express helpers:
 
                         ```bash
-                        npm install @ag-ui/aws-strands @strands-agents/sdk express cors
-                        npm install -D @types/express @types/cors
+                        npm install @ag-ui/aws-strands @strands-agents/sdk express
+                        npm install -D @types/express
                         # `@modelcontextprotocol/sdk` is loaded unconditionally by `@strands-agents/sdk`
                         # and is required at runtime even when your agent doesn't use MCP.
                         npm install @modelcontextprotocol/sdk
@@ -169,8 +190,43 @@ Before you begin, you'll need the following:
                 export OPENAI_API_KEY=your_openai_api_key
                 ```
 
-                <Callout type="info" title="What about other models?">
-                  This example uses OpenAI's GPT-4o, but you can modify it to use any language model supported by Strands.
+                <ApiKeyHint provider="openai" />
+
+                <Callout type="info" title="Using Anthropic instead">
+                  Set `ANTHROPIC_API_KEY`, then use this model in the next step:
+
+                  <Tabs groupId="language_strands_agent" items={['Python', 'TypeScript']} persist>
+                      <Tab value="Python">
+                          ```bash
+                          uv add "strands-agents[anthropic]"
+                          ```
+
+                          ```python title="main.py"
+                          from strands.models.anthropic import AnthropicModel
+
+                          model = AnthropicModel(
+                              client_args={"api_key": os.getenv("ANTHROPIC_API_KEY", "")},
+                              model_id="claude-sonnet-4-6",
+                              max_tokens=8192,  # required
+                          )
+                          ```
+                      </Tab>
+                      <Tab value="TypeScript">
+                          ```bash
+                          npm install @anthropic-ai/sdk
+                          ```
+
+                          ```typescript title="main.ts"
+                          import { AnthropicModel } from "@strands-agents/sdk/models/anthropic";
+
+                          const model = new AnthropicModel({
+                            apiKey: process.env.ANTHROPIC_API_KEY,
+                            modelId: "claude-sonnet-4-6",
+                            maxTokens: 8192,
+                          });
+                          ```
+                      </Tab>
+                  </Tabs>
                 </Callout>
             </Step>
             <Step>
@@ -191,7 +247,7 @@ Before you begin, you'll need the following:
                         api_key = os.getenv("OPENAI_API_KEY", "")
                         model = OpenAIModel(
                             client_args={"api_key": api_key},
-                            model_id="gpt-5.4",
+                            model_id="gpt-6-luna",
                         )
 
                         agent = Agent(
@@ -231,7 +287,7 @@ Before you begin, you'll need the following:
                         // Setup your Strands agent
                         const model = new OpenAIModel({
                           apiKey: process.env.OPENAI_API_KEY ?? "",
-                          modelId: "gpt-5.4",
+                          modelId: "gpt-6-luna",
                         });
 
                         const agent = new Agent({
@@ -275,7 +331,7 @@ Before you begin, you'll need the following:
                 ### Install CopilotKit packages
 
                 ```npm
-                npm install @copilotkit/react-ui @copilotkit/react-core @copilotkit/runtime @ag-ui/client
+                npm install @copilotkit/react-ui @copilotkit/react-core @copilotkit/runtime @ag-ui/client@1.0.5
                 ```
             </Step>
             <Step>
@@ -283,41 +339,81 @@ Before you begin, you'll need the following:
 
                 Create an API route to connect CopilotKit to your Strands agent:
 
-                ```tsx title="app/api/copilotkit/route.ts"
+                ```tsx title="app/api/copilotkit/[[...slug]]/route.ts" doctest="component"
                 import {
+                  CopilotKitIntelligence,
                   CopilotRuntime,
-                  ExperimentalEmptyAdapter,
-                  copilotRuntimeNextJSAppRouterEndpoint,
-                } from "@copilotkit/runtime";
+                  createCopilotRuntimeHandler,
+                } from "@copilotkit/runtime/v2";
                 import { HttpAgent } from "@ag-ui/client";
-                import { NextRequest } from "next/server";
-
-                const serviceAdapter = new ExperimentalEmptyAdapter();
 
                 const runtime = new CopilotRuntime({
                   agents: {
                     strands_agent: new HttpAgent({ url: "http://localhost:8000" }),
-                  }
+                  },
+                  // [!code highlight:8]
+                  intelligence: new CopilotKitIntelligence({
+                    apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+                  }),
+                  // Threads are per-user. Without this, every visitor shares one history.
+                  identifyUser: (request) => ({
+                    id: request.headers.get("x-user-id") ?? "anonymous",
+                    name: request.headers.get("x-user-name") ?? "Anonymous",
+                  }),
                 });
 
-                export const POST = async (req: NextRequest) => {
-                  const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-                    runtime,
-                    serviceAdapter,
-                    endpoint: "/api/copilotkit",
-                  });
+                const handler = createCopilotRuntimeHandler({
+                  runtime,
+                  basePath: "/api/copilotkit",
+                });
 
-                  return handleRequest(req);
-                };
+                export const GET = handler;
+                export const POST = handler;
                ```
+
+                From this frontend app directory, connect the runtime to an Intelligence project:
+
+                ```bash title="Terminal"
+                npx copilotkit@latest project select
+                ```
+
+                The command writes the server-side project API key to `.env`. The runtime reads it here:
+
+                ```plaintext title=".env"
+                CPK_INTELLIGENCE_API_KEY=cpk-...
+                ```
+
+                <Callout type="info" title="Running without the Intelligence Platform?">
+                  Drop the `intelligence` and `identifyUser` options and the runtime falls back
+                  to SSE mode with an in-memory runner. Chat and the Inspector still work, but
+                  Rich Threads stay locked and the key is never read. See
+                  [Connect your runtime to Intelligence](/intelligence/quickstart) for the
+                  full constructor and how to confirm the key is in use.
+                </Callout>
             </Step>
             <Step>
                 ### Configure CopilotKit Provider
 
                 Wrap your application with the CopilotKit provider:
 
+                ```tsx title="app/providers.tsx"
+                "use client";
+
+                import { CopilotKit } from "@copilotkit/react-core/v2";
+
+                export function Providers({ children }: { children: React.ReactNode }) {
+                  return (
+                    <CopilotKit runtimeUrl="/api/copilotkit" agent="strands_agent" useSingleEndpoint={false}>
+                      {children}
+                    </CopilotKit>
+                  );
+                }
+                ```
+
+                Render `Providers` in `app/layout.tsx`:
+
                 ```tsx title="app/layout.tsx"
-                import { CopilotKit } from "@copilotkit/react-core/v2"; // [!code highlight]
+                import { Providers } from "./providers"; // [!code highlight]
                 import "@copilotkit/react-core/v2/styles.css";
                 import './globals.css';
 
@@ -328,9 +424,9 @@ Before you begin, you'll need the following:
                     <html lang="en">
                       <body>
                         {/* [!code highlight:3] */}
-                        <CopilotKit runtimeUrl="/api/copilotkit" agent="strands_agent">
+                        <Providers>
                           {children}
-                        </CopilotKit>
+                        </Providers>
                       </body>
                     </html>
                   );
@@ -343,6 +439,8 @@ Before you begin, you'll need the following:
               Add the CopilotSidebar component to your page:
 
               ```tsx title="app/page.tsx"
+              "use client"; // [!code highlight]
+
               import { CopilotSidebar } from "@copilotkit/react-core/v2"; // [!code highlight:1]
 
               export default function Page() {
@@ -359,7 +457,7 @@ Before you begin, you'll need the following:
             <Step>
                 ### Start your agent
 
-                From your agent directory, start the agent server:
+                From the `frontend` directory, go back to the agent directory and start the agent server:
 
                 <Tabs groupId="language_strands_agent" items={['Python', 'TypeScript']} persist>
                     <Tab value="Python">
@@ -414,9 +512,9 @@ Before you begin, you'll need the following:
     </TailoredContent>
     </Step>
     <Step>
-        ### 🎉 Start chatting!
+        ### Start chatting
 
-        Your AI agent is now ready to use! Navigate to `localhost:3000` and try asking it some questions:
+        Your AI agent is now ready to use. Navigate to `localhost:3000` and try asking it some questions:
 
         ```
         What can you do?
@@ -440,11 +538,16 @@ Before you begin, you'll need the following:
         </Accordions>
 
     </Step>
+
+    <Step>
+        <OpenInspectorStep components={props.components} />
+    </Step>
+
 </Steps>
 
 ## Deploying to AWS?
 
-If you're planning to deploy your Strands agent to AWS Bedrock AgentCore, see the [AgentCore deploy guide](/deploy-agentcore).
+If you're planning to deploy your Strands agent to AWS Bedrock AgentCore, see the [AgentCore deploy guide](/deploy/agentcore).
 
 ## What's next?
 
@@ -464,13 +567,3 @@ Now that you have your basic agent setup, explore these advanced features:
     icon={<WrenchIcon />}
   />
 </Cards>
-
-<video
-  src="https://cdn.copilotkit.ai/docs/copilotkit/images/coagents/chat-example.mp4"
-  className="rounded-lg shadow-xl"
-  loop
-  playsInline
-  controls
-  autoPlay
-  muted
-/>

@@ -2,9 +2,8 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
   CopilotRuntime,
-  ExperimentalEmptyAdapter,
-  copilotRuntimeNextJSAppRouterEndpoint,
-} from "@copilotkit/runtime";
+  createCopilotRuntimeHandler,
+} from "@copilotkit/runtime/v2";
 import type { AbstractAgent, BaseEvent } from "@ag-ui/client";
 import { EventType, FunctionMiddleware, HttpAgent } from "@ag-ui/client";
 import { Observable } from "rxjs";
@@ -743,7 +742,7 @@ agents["default"] = createAgent();
 // renders tool calls.
 // Reasoning cells (`reasoning-default` + `reasoning-custom`) share a
 // dedicated backend mounted at `/reasoning` that uses the OpenAI Responses
-// API (gpt-5/o-series) — the only chat client that emits AG-UI
+// API (gpt-6-luna/o-series) — the only chat client that emits AG-UI
 // `REASONING_MESSAGE_*` events. See `src/agents/reasoning_agent.py`.
 agents["reasoning-default"] = createReasoningAgent("/reasoning");
 agents["reasoning-custom"] = createReasoningAgent("/reasoning");
@@ -776,16 +775,16 @@ export const POST = async (req: NextRequest) => {
   }
 
   try {
-    const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-      endpoint: "/api/copilotkit",
-      serviceAdapter: new ExperimentalEmptyAdapter(),
+    const copilotHandler = createCopilotRuntimeHandler({
       runtime: new CopilotRuntime({
         // @ts-ignore -- Published CopilotRuntime agents type wraps Record in MaybePromise<NonEmptyRecord<...>> which rejects plain Records; fixed in source, pending release
         agents,
       }),
+      basePath: "/api/copilotkit",
+      mode: "single-route",
     });
 
-    const response = await handleRequest(req);
+    const response = await copilotHandler(req);
     if (!response.ok) {
       console.log(`[copilotkit/route] Response status: ${response.status}`);
     } else if (ROUTE_DEBUG) {

@@ -34,10 +34,15 @@ export {
   buildCatalogContextValue,
   extractCatalogComponentSchemas,
 } from "./catalog-utils";
-export type { InlineCatalogSchema } from "./catalog-utils";
+export type {
+  InlineCatalogSchema,
+  NativeInlineCatalogSchema,
+  A2UICatalogSchema,
+} from "./catalog-utils";
 
 // Catalog creation — new API (definitions + renderers)
 export { createCatalog, extractSchema } from "./create-catalog";
+export { filterCatalog } from "./filter-catalog";
 export type {
   CatalogComponentDefinition,
   CatalogDefinitions,
@@ -83,8 +88,42 @@ export type {
 // Low-level a2ui-react primitives (vendored from @a2ui/react)
 export { createReactComponent } from "./a2ui-react/adapter";
 export type { ReactComponentImplementation } from "./a2ui-react/adapter";
-export { basicCatalog } from "./a2ui-react/catalog/basic";
+export { basicCatalog, basicCatalogV1 } from "./a2ui-react/catalog/basic";
 export { Catalog } from "@a2ui/web_core/v0_9";
+
+// Prop schemas for catalog definitions. A prop the A2UI schema binds to the
+// data model (`{ path: "/origin" }`) must use one of these unions rather than a
+// plain literal type: the binder classifies a prop as dynamic by inspecting its
+// Zod type, so a plain type leaves the raw `{ path }` object unresolved. These
+// live in `@a2ui/web_core`, a transitive dependency here that app code cannot
+// rely on importing — hence the re-export.
+export {
+  DynamicStringSchema,
+  DynamicNumberSchema,
+  DynamicBooleanSchema,
+  DynamicStringListSchema,
+  DataBindingSchema,
+} from "@a2ui/web_core/v0_9";
+
+/** Native 1.0 prop schemas for explicitly versioned custom catalogs. */
+export {
+  DynamicStringSchema as DynamicStringSchemaV1,
+  DynamicNumberSchema as DynamicNumberSchemaV1,
+  DynamicBooleanSchema as DynamicBooleanSchemaV1,
+  DynamicStringListSchema as DynamicStringListSchemaV1,
+  DataBindingSchema as DataBindingSchemaV1,
+  ChildListSchema as ChildListSchemaV1,
+  ActionSchema as ActionSchemaV1,
+  CheckRuleSchema as CheckRuleSchemaV1,
+  CreateSurfaceMessageSchema as CreateSurfaceMessageSchemaV1,
+} from "@a2ui/web_core/v1_0";
+export type {
+  DynamicString,
+  DynamicNumber,
+  DynamicBoolean,
+  DynamicStringList,
+  DataBinding,
+} from "@a2ui/web_core/v0_9";
 
 // Backward compat: no-op functions for initializeDefaultCatalog
 export function registerDefaultCatalog() {

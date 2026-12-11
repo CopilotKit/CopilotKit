@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "service": "docs",
+  "image": "ghcr.io/copilotkit/showcase-shell-docs@sha256:039a365cee6f22b8d2ad86a2952c6c96e56143082a0564f21b915a79d62a3b72",
+  "digest": "sha256:039a365cee6f22b8d2ad86a2952c6c96e56143082a0564f21b915a79d62a3b72",
+  "git_sha": "03c6138141fd708cef53ef541fba90a12e1b0894",
+  "staging_url": "https://docs.staging.copilotkit.ai",
+  "verified_at": "2026-12-09T17:47:59.848Z"
+}

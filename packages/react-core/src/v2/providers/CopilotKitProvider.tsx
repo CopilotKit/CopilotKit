@@ -1,10 +1,21 @@
 "use client";
 
+import {
+  GENERATE_SANDBOXED_UI_DESCRIPTION,
+  randomUUID,
+} from "@copilotkit/shared";
 import type { AbstractAgent } from "@ag-ui/client";
-import type { FrontendTool } from "@copilotkit/core";
+import type {
+  CopilotKitMessageFilter,
+  FrontendTool,
+  LearningConfig,
+} from "@copilotkit/core";
+import { ToolCallStatus } from "@copilotkit/core";
 import type React from "react";
 import {
+  createElement,
   useMemo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -13,26 +24,37 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 // Context extracted to ../context.ts for cross-platform reuse (React Native)
-import { CopilotKitContext, LicenseContext } from "../context";
+import {
+  CopilotKitAgentIdContext,
+  CopilotKitContext,
+  LicenseContext,
+} from "../context";
 import type { CopilotKitContextValue } from "../context";
 export type { CopilotKitContextValue } from "../context";
 export { CopilotKitContext, useLicenseContext } from "../context";
 import { z } from "zod";
 import { CopilotKitInspector } from "../components/CopilotKitInspector";
-import type { Anchor } from "@copilotkit/web-inspector";
+import { CopilotKitInspectorContextProvider } from "../components/CopilotKitInspectorContext";
+import type { CopilotKitInspectorOpenRequest } from "../components/CopilotKitInspectorContext";
 import { LicenseWarningBanner } from "../components/license-warning-banner";
 import { createLicenseContextValue } from "@copilotkit/shared";
 import type {
   LicenseContextValue,
   DebugConfig,
+  RuntimeEntitlementResponse,
   RuntimeLicenseStatus,
 } from "@copilotkit/shared";
-import type { CopilotKitCoreErrorCode } from "@copilotkit/core";
+import type {
+  CopilotKitCoreErrorCode,
+  CopilotKitHeadersSource,
+} from "@copilotkit/core";
+import { ɵwithHeaderDefaults } from "@copilotkit/core";
 import {
   MCPAppsActivityContentSchema,
   MCPAppsActivityRenderer,
   MCPAppsActivityType,
 } from "../components/MCPAppsActivityRenderer";
+import type { MCPAppsOptions } from "../components/MCPAppsActivityRenderer";
 import {
   OpenGenerativeUIActivityType,
   OpenGenerativeUIContentSchema,
@@ -44,7 +66,15 @@ import { createA2UIMessageRenderer } from "../a2ui/A2UIMessageRenderer";
 import type { A2UIRecoveryRendererOptions } from "../a2ui/A2UIRecoveryStates";
 import { A2UIBuiltInToolCallRenderer } from "../a2ui/A2UIToolCallRenderer";
 import { A2UICatalogContext } from "../a2ui/A2UICatalogContext";
-import { viewerTheme } from "@copilotkit/a2ui-renderer";
+import { useGenerativeUIRoot } from "../generative-ui/use-generative-ui-root";
+import type { GenerativeUIConfig } from "../generative-ui/runtime-context";
+import {
+  createGenerativeUIActivityRenderer,
+  createGenerativeUIFunctionCallActivityRenderer,
+  GenerativeUIToolCallRenderer,
+} from "../generative-ui/chat";
+import { GenerativeUIRuntimeContext } from "../generative-ui/runtime-context";
+import { viewerTheme, filterCatalog, Catalog } from "@copilotkit/a2ui-renderer";
 import type { Theme as A2UITheme } from "@copilotkit/a2ui-renderer";
 import { CopilotKitCoreReact } from "../lib/react-core";
 import type {
@@ -56,7 +86,7 @@ import type { ReactHumanInTheLoop } from "../types/human-in-the-loop";
 import type { ReactCustomMessageRenderer } from "../types/react-custom-message-renderer";
 import type { SandboxFunction } from "../types/sandbox-function";
 import { SandboxFunctionsContext } from "./SandboxFunctionsContext";
-import { schemaToJsonSchema } from "@copilotkit/shared";
+import { schemaToJsonSchema, shouldEnableInspector } from "@copilotkit/shared";
 import { zodToJsonSchema } from "zod-to-json-schema";
 
 // Adapts zod-to-json-schema's zod-specific signature to the injectable
@@ -85,7 +115,12 @@ const COPILOT_CLOUD_CHAT_URL = "https://api.cloud.copilotkit.ai/copilotkit/v1";
 const EMPTY_HEADERS: Readonly<Record<string, string>> = Object.freeze({});
 const EMPTY_PROPERTIES: Readonly<Record<string, unknown>> = Object.freeze({});
 const EMPTY_AGENTS: Readonly<Record<string, AbstractAgent>> = Object.freeze({});
-
+/** Registration name of a catch-all tool: handles any otherwise-unhandled call. */
+const WILDCARD_TOOL_NAME = "*";
+// Same message `useHumanInTheLoop` rejects with, so an aborted interrupt reads
+// identically whichever registration path declared the tool (see #5554).
+const HUMAN_IN_THE_LOOP_ABORTED_MESSAGE =
+  "Human-in-the-loop interaction aborted";
 const DEFAULT_DESIGN_SKILL = `When generating UI with generateSandboxedUi, follow these design principles inspired by shadcn/ui:
 
 - Use a minimal, flat aesthetic. Avoid drop shadows and gradients — rely on subtle borders (1px solid, light gray like #e5e7eb) to define surfaces.
@@ -97,38 +132,66 @@ const DEFAULT_DESIGN_SKILL = `When generating UI with generateSandboxedUi, follo
 - Minimal transitions (150ms) for hover/focus states only. No decorative animations.
 - Keep the UI focused and dense — avoid excessive padding. Use compact spacing (8–12px gaps, 10–14px padding in controls).`;
 
-const GENERATE_SANDBOXED_UI_DESCRIPTION =
-  "Generate sandboxed UI. " +
-  "IMPORTANT: The generated code runs in a sandboxed iframe WITHOUT same-origin access. " +
-  "Do NOT use localStorage, sessionStorage, document.cookie, IndexedDB, or fetch/XMLHttpRequest to same-origin URLs. " +
-  "To communicate with the host application, use Websandbox.connection.remote.<functionName>(args) which returns a Promise.\n\n" +
-  "You CAN use external libraries from CDNs by including <script> or <link> tags in the HTML <head> (e.g., Chart.js, D3, Three.js, x-data-spreadsheet, etc.). " +
-  "CDN resources load normally inside the sandbox.\n\n" +
-  "PARAMETER ORDER IS CRITICAL — generate parameters in exactly this order:\n" +
-  "1. initialHeight + placeholderMessages (shown to user while generating)\n" +
-  "2. css (all styles FIRST — the user sees a placeholder until CSS is complete)\n" +
-  "3. html (streams in live — the user watches the UI build as HTML is generated)\n" +
-  "4. jsFunctions (reusable helper functions)\n" +
-  "5. jsExpressions (applied one-by-one — the user sees each expression take effect)";
 // Provider props interface
 export interface CopilotKitProviderProps {
   children: ReactNode;
   runtimeUrl?: string;
-  headers?: Record<string, string> | (() => Record<string, string>);
+  /**
+   * Headers sent with every request. A record, or a sync or async builder
+   * that runs when each request is sent. An inline arrow is fine. The builder
+   * should be cheap; cache tokens in it (Clerk's `getToken()` already does).
+   */
+  headers?: CopilotKitHeadersSource;
   /**
    * Credentials mode for fetch requests (e.g., "include" for HTTP-only cookies in cross-origin requests).
    */
   credentials?: RequestCredentials;
+  /**
+   * Rewrites the message list sent to runtime agents on every run.
+   *
+   * CopilotKit sends the whole thread each time. When your agent already
+   * stores the conversation, most of that payload is waste, and an agent that
+   * merges the inbound list with its own store can show the model every turn
+   * twice. Return the messages to send:
+   *
+   * ```tsx
+   * <CopilotKit
+   *   runtimeUrl="/api/copilotkit"
+   *   messageFilter={(messages) => messages.slice(-1)}
+   * />
+   * ```
+   *
+   * The filter changes the request body only. The transcript the UI renders is
+   * untouched. Broken tool-call pairs are repaired before the request is sent,
+   * so a filter this blunt cannot strand a tool result mid-HITL.
+   *
+   * Agents reached through your CopilotRuntime honor this. An agent your app
+   * passes in directly does not, and neither Intelligence runs nor suggestion
+   * runs are ever filtered.
+   *
+   * Prefer a stable reference (`useCallback`). An inline arrow re-registers the
+   * filter on every render, which is harmless but needless.
+   */
+  messageFilter?: CopilotKitMessageFilter;
   /** Your CopilotKit public license key. */
   publicApiKey?: string;
-  /** Your public license key for accessing Enterprise Intelligence Platform features. */
+  /** Your public license key for accessing CopilotKit Intelligence features. */
   publicLicenseKey?: string;
   /**
-   * Signed license token for offline verification of Enterprise Intelligence Platform features.
+   * Signed license token for offline verification of CopilotKit Intelligence features.
    * Obtain from https://dashboard.operations.copilotkit.ai.
    */
   licenseToken?: string;
   properties?: Record<string, unknown>;
+  /**
+   * The id of the agent every `<CopilotChat>` under this provider talks to,
+   * unless a chat names its own with the `agentId` prop.
+   *
+   * This is the v2 replacement for the v1 `<CopilotKit agent="...">` prop. Set
+   * it here and you never need the v1 compatibility provider just to name an
+   * agent. Defaults to `"default"`.
+   */
+  agentId?: string;
   useSingleEndpoint?: boolean;
   agents__unsafe_dev_only?: Record<string, AbstractAgent>;
   selfManagedAgents?: Record<string, AbstractAgent>;
@@ -137,6 +200,25 @@ export interface CopilotKitProviderProps {
   renderCustomMessages?: ReactCustomMessageRenderer[];
   frontendTools?: ReactFrontendTool[];
   humanInTheLoop?: ReactHumanInTheLoop[];
+  /**
+   * Expose your frontend tools to browser agents through WebMCP
+   * (`document.modelContext`), not only to your own agent. Defaults to `false`.
+   *
+   * When `true`, every frontend tool that has a `handler` and a `description`
+   * is registered with WebMCP, unless the tool sets `webmcp: false`.
+   * Human-in-the-loop tools and render-only tools are not included. When
+   * `false`, only tools that set `webmcp: true` or `webmcp: { annotations }`
+   * are registered. Does nothing in browsers without WebMCP support. Turn it
+   * on only when every handler checks its own authorization: any browser
+   * agent on the page can call an exposed tool.
+   *
+   * @example
+   * ```tsx
+   * // Every tool with a handler and a description is exposed to browser agents.
+   * <CopilotKitProvider runtimeUrl="/api/copilotkit" defaultWebMCPTools>
+   * ```
+   */
+  defaultWebMCPTools?: boolean;
   /**
    * Configuration for OpenGenerativeUI — sandboxed UI generated by the LLM.
    *
@@ -170,7 +252,26 @@ export interface CopilotKitProviderProps {
      */
     designSkill?: string;
   };
+  /**
+   * @deprecated This prop no longer controls the Inspector. Use
+   * `enableInspector` instead.
+   */
   showDevConsole?: boolean | "auto";
+  /**
+   * Disable the CopilotKit Inspector in development.
+   * The Inspector is enabled by default in development browser builds on
+   * localhost/loopback. It is always disabled on remote hosts, in production,
+   * and during server rendering. Temporary Inspector hides also hide its
+   * message shortcuts.
+   * An explicit value takes priority over CopilotChat's inspectorTools prop.
+   */
+  enableInspector?: boolean;
+  /**
+   * Whether to automatically mount the Intelligence indicator in chat.
+   *
+   * @default true
+   */
+  showIntelligenceIndicator?: boolean;
   /**
    * Error handler called when CopilotKit encounters an error.
    * Fires for all error types (runtime connection failures, agent errors, tool errors).
@@ -213,7 +314,16 @@ export interface CopilotKitProviderProps {
      * When true (the default), the full component schemas from the catalog are
      * sent as agent context so the agent knows what components and props are
      * available. The A2UI middleware can overwrite this with a server-side
-     * schema if configured. Set to false to disable.
+     * schema if configured.
+     *
+     * When false, the agent context still describes the catalog, but only by its
+     * catalog ID and the names of its custom components, without their JSON
+     * schemas. The component schema entry and the A2UI generation and design
+     * guidelines are not sent. With the CopilotKit LangGraph middleware's
+     * injected A2UI tool, the A2UI subagent then gets the component names only;
+     * a host can still give it a composition guide through the middleware's
+     * guidelines (`a2uiParams.guidelines.compositionGuide` in TypeScript,
+     * `a2ui_params["guidelines"]["composition_guide"]` in Python).
      */
     includeSchema?: boolean;
     /**
@@ -224,6 +334,32 @@ export interface CopilotKitProviderProps {
     recovery?: A2UIRecoveryRendererOptions;
   };
   /**
+   * Experimental. Native generative UI: `generativeUI={{ ui }}`, where `ui`
+   * comes from `createGenerativeUI`. The agent renders your React components
+   * into chat or into `<GenerativeUISurface id>` mounts. Props that match
+   * the declared state and events that match the declared functions are
+   * bound by the library, and the model does not see them.
+   */
+  generativeUI?: GenerativeUIConfig;
+  /**
+   * Host-side options for MCP Apps widgets: the host identity, capabilities
+   * and UI context announced to widgets, the two timeouts, the sandbox
+   * origin, and whether widgets may report state to the model
+   * (`modelContext`). Optional; use it to narrow what widgets may obtain, for
+   * example to keep them inline.
+   *
+   * @example
+   * ```tsx
+   * <CopilotKit
+   *   runtimeUrl="/api/copilotkit"
+   *   mcpApps={{ hostContext: { availableDisplayModes: ["inline"] } }}
+   * >
+   *   {children}
+   * </CopilotKit>
+   * ```
+   */
+  mcpApps?: MCPAppsOptions;
+  /**
    * Default throttle interval (in milliseconds) for `useAgent` re-renders
    * triggered by `OnMessagesChanged` notifications. This value is used as
    * a fallback when neither the `useAgent()` hook nor `<CopilotChat>` /
@@ -233,15 +369,60 @@ export interface CopilotKitProviderProps {
    */
   defaultThrottleMs?: number;
   /**
-   * Default anchor corner for the inspector button and window.
-   * Only used on first load before the user drags to a custom position.
-   * Defaults to `{ horizontal: "right", vertical: "top" }`.
-   */
-  inspectorDefaultAnchor?: Anchor;
-  /**
    * Enable debug logging for the client-side event pipeline.
    */
   debug?: DebugConfig;
+  /**
+   * Turns on interaction capture (`@copilotkit/learning`). `learning` (short
+   * for `learning={true}`) records with the default options; pass an object
+   * for options. `false` or omitting the prop turns capture off and cancels
+   * startup. Without a sink, Core authenticates with the runtime and sends
+   * browser events to Intelligence; a custom sink keeps the standalone
+   * collector behavior. Updated settings apply to the next Trajectory.
+   *
+   * Capture starts after mount. Set `trajectoryId` to use your own ID;
+   * otherwise the provider generates one. The generated ID stays the same
+   * across rerenders, reconnects and option changes; turning capture off,
+   * setting `autoStart: false` or supplying a `trajectoryId` ends it, and the
+   * next generated Trajectory gets a new ID. Read the active ID from
+   * `copilotkit.trajectoryId`.
+   *
+   * Set `autoStart: false` to start capture yourself with `startTrajectory()`.
+   * Capture stops on unmount, including manually started Trajectories.
+   *
+   * @example
+   * <CopilotKitProvider runtimeUrl="/api/copilotkit" learning>
+   */
+  learning?: boolean | LearningProp;
+}
+
+type LearningProp = LearningConfig & {
+  /**
+   * Starts a Trajectory after mount. Defaults to `true`; set `false` to call
+   * `startTrajectory()` yourself.
+   */
+  autoStart?: boolean;
+  trajectoryId?: string;
+  /**
+   * Used only by explicit custom sinks. Authenticated capture warns and ignores
+   * this option; assign Learning Spaces on the server with
+   * `getTrajectoryLearningContainerIds` on `CopilotKitIntelligence`.
+   */
+  learningContainerIds?: string[];
+};
+
+// `learning={true}` uses the default authenticated capture options. One shared
+// object keeps the config stable across renders.
+const DEFAULT_LEARNING: LearningProp = Object.freeze({});
+
+function toLearningConfig(
+  learning: boolean | LearningProp | undefined,
+): LearningProp | undefined {
+  if (learning === true) return DEFAULT_LEARNING;
+  if (learning === false || learning === undefined) return undefined;
+  // `autoStart` only controls the provider; Core never receives it.
+  const { autoStart: _autoStart, ...config } = learning;
+  return config;
 }
 
 // Small helper to normalize array props to a stable reference and warn
@@ -267,12 +448,13 @@ function useStableArrayProp<T>(
   return value;
 }
 
-// Provider component
+/** Provide a shared core instance and synchronize runtime, tool, and UI configuration. */
 export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   children,
   runtimeUrl,
   headers: headersProp = EMPTY_HEADERS,
   credentials,
+  messageFilter,
   publicApiKey,
   publicLicenseKey,
   licenseToken,
@@ -284,49 +466,84 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   renderCustomMessages,
   frontendTools,
   humanInTheLoop,
+  defaultWebMCPTools = false,
   openGenerativeUI,
-  showDevConsole = false,
+  enableInspector,
+  agentId,
+  showIntelligenceIndicator = true,
   useSingleEndpoint,
   onError,
   a2ui,
+  generativeUI,
+  mcpApps,
   defaultThrottleMs,
-  inspectorDefaultAnchor,
   debug,
+  learning,
 }) => {
+  // Memoized so a stable `learning` object keeps a stable config after
+  // `autoStart` is removed.
+  const learningConfig = useMemo(() => toLearningConfig(learning), [learning]);
+
+  // Keep the server render and the first client render identical. The
+  // Inspector only runs in local development. Resolve its host and build
+  // policy after hydration instead of branching on `window` during render.
   const [shouldRenderInspector, setShouldRenderInspector] = useState(false);
+  const [inspectorVisible, setInspectorVisible] = useState(false);
+
+  useEffect(() => {
+    setShouldRenderInspector(
+      shouldEnableInspector({
+        enableInspector,
+        isBrowser: true,
+        isDevelopment: process.env.NODE_ENV === "development",
+      }) &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname),
+    );
+  }, [enableInspector]);
+
+  const [inspectorOpenRequest, setInspectorOpenRequest] =
+    useState<CopilotKitInspectorOpenRequest | null>(null);
   const [runtimeA2UIEnabled, setRuntimeA2UIEnabled] = useState(false);
   const [runtimeOpenGenUIEnabled, setRuntimeOpenGenUIEnabled] = useState(false);
+  // Bumped by onCatalogComponentsChanged so the filtered catalog re-derives
+  // when a component is enabled/disabled after mount.
+  const [catalogToggleVersion, setCatalogToggleVersion] = useState(0);
   const openGenUIActive = runtimeOpenGenUIEnabled || !!openGenerativeUI;
   // A catalog passed to the provider is enough to turn A2UI on: render the
   // surfaces locally and forward the catalog signal so the runtime injects the
   // render tool — no runtime-side `a2ui` config required.
   const a2uiCatalogProvided = !!a2ui?.catalog;
   const a2uiActive = runtimeA2UIEnabled || a2uiCatalogProvided;
+  const generativeUIActive = !!generativeUI?.ui;
   const [runtimeLicenseStatus, setRuntimeLicenseStatus] = useState<
     RuntimeLicenseStatus | undefined
   >(undefined);
+  const [runtimeEntitlements, setRuntimeEntitlements] = useState<
+    RuntimeEntitlementResponse | undefined
+  >(undefined);
+  const [runtimeEntitlementRetryPending, setRuntimeEntitlementRetryPending] =
+    useState(false);
 
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
+  const requestInspectorOpen = useCallback(
+    (request: CopilotKitInspectorOpenRequest) => {
+      setInspectorOpenRequest({ ...request });
+    },
+    [],
+  );
 
-    if (showDevConsole === true) {
-      // Explicitly show the inspector
-      setShouldRenderInspector(true);
-    } else if (showDevConsole === "auto") {
-      // Show on localhost or 127.0.0.1 only
-      const localhostHosts = new Set(["localhost", "127.0.0.1"]);
-      if (localhostHosts.has(window.location.hostname)) {
-        setShouldRenderInspector(true);
-      } else {
-        setShouldRenderInspector(false);
-      }
-    } else {
-      // showDevConsole is false or undefined (default false)
-      setShouldRenderInspector(false);
-    }
-  }, [showDevConsole]);
+  const inspectorContextValue = useMemo(
+    () => ({
+      providerEnableInspector: enableInspector,
+      isInspectorEnabled: shouldRenderInspector && inspectorVisible,
+      openInspector: requestInspectorOpen,
+    }),
+    [
+      enableInspector,
+      shouldRenderInspector,
+      inspectorVisible,
+      requestInspectorOpen,
+    ],
+  );
 
   // Normalize array props to stable references with clear dev warnings
   const renderToolCallsList = useStableArrayProp<ReactToolCallRenderer<any>>(
@@ -357,6 +574,34 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     ReactActivityMessageRenderer<any>
   >(renderActivityMessages, "renderActivityMessages must be a stable array.");
 
+  // Stable core instance ref, declared here (before the activity-renderer memo)
+  // so the filtered-catalog memo can read enablement off the current instance.
+  // The instance itself is created in the ref-init block below; on the very
+  // first render `current` is still null (nothing is disabled yet), so the
+  // filtered catalog correctly equals the full catalog.
+  const copilotkitRef = useRef<CopilotKitCoreReact | null>(null);
+
+  // Raw catalog provided by the caller (typed loosely to match `a2ui.catalog?: any`).
+  const rawCatalog = a2ui?.catalog as Catalog<any> | undefined;
+
+  // Derive the FILTERED catalog: only components currently enabled on core.
+  // Re-derives when enablement changes (catalogToggleVersion bump from the
+  // onCatalogComponentsChanged subscription below). Passed to BOTH the render
+  // path (createA2UIMessageRenderer) and the advertisement path (A2UICatalogContext)
+  // so a disabled component vanishes from what the model sees AND what can paint.
+  const filteredCatalog = useMemo(() => {
+    if (!rawCatalog) return rawCatalog;
+    // `filterCatalog` rebuilds a real `Catalog` (reads `.functions`). Callers may
+    // also pass a minimal catalog-shaped object; only filter genuine instances.
+    if (!(rawCatalog instanceof Catalog)) return rawCatalog;
+    const core = copilotkitRef.current;
+    return filterCatalog(rawCatalog, (name) =>
+      core ? core.isCatalogComponentEnabled(name) : true,
+    );
+    // catalogToggleVersion forces re-derivation when enablement changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawCatalog, catalogToggleVersion]);
+
   // Built-in activity renderers that are always included
   const builtInActivityRenderers = useMemo<
     ReactActivityMessageRenderer<any>[]
@@ -385,15 +630,22 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
       renderers.unshift(
         createA2UIMessageRenderer({
           theme: a2ui?.theme ?? viewerTheme,
-          catalog: a2ui?.catalog,
+          catalog: filteredCatalog,
           loadingComponent: a2ui?.loadingComponent,
           recovery: a2ui?.recovery,
         }),
       );
     }
 
+    if (generativeUIActive) {
+      renderers.push(
+        createGenerativeUIActivityRenderer(),
+        createGenerativeUIFunctionCallActivityRenderer(),
+      );
+    }
+
     return renderers;
-  }, [a2uiActive, openGenUIActive, a2ui]);
+  }, [a2uiActive, openGenUIActive, generativeUIActive, a2ui, filteredCatalog]);
 
   // Combine user-provided activity renderers with built-in ones
   // User-provided renderers take precedence (come first) so they can override built-ins
@@ -408,7 +660,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   );
   const hasLocalAgents = mergedAgents && Object.keys(mergedAgents).length > 0;
 
-  // `selfManagedAgents` is part of CopilotKit's Enterprise Intelligence offering.
+  // `selfManagedAgents` is part of CopilotKit's Enterprise Intelligence tier.
   // The signal is advisory and client-side only (not enforced): warn — in both
   // development and production — when it is used without a license key so
   // production usage is surfaced. `agents__unsafe_dev_only` is the free local-dev
@@ -418,25 +670,39 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     if (hasSelfManagedAgents && !resolvedPublicKey) {
       console.warn(
         "[CopilotKit] `selfManagedAgents` is part of CopilotKit's Enterprise " +
-          "Intelligence offering. Provide a `publicLicenseKey` for production " +
+          "Intelligence tier. Provide a `publicLicenseKey` for production " +
           "use — contact the CopilotKit team about licensing.",
       );
     }
   }, [hasSelfManagedAgents, resolvedPublicKey]);
 
-  // Resolve headers from function or static object
-  const headers =
-    typeof headersProp === "function" ? headersProp() : headersProp;
-
-  // Merge a provided publicApiKey into headers (without overwriting an explicit header).
-  const mergedHeaders = useMemo(() => {
-    if (!resolvedPublicKey) return headers;
-    if (headers[HEADER_NAME]) return headers;
-    return {
-      ...headers,
-      [HEADER_NAME]: resolvedPublicKey,
-    };
-  }, [headers, resolvedPublicKey]);
+  // The latest builder, read when a request is sent (never during render).
+  // Assigned during render itself (not in a `useEffect`) so a child effect
+  // that fires in the SAME commit as a new builder closure — e.g. a run
+  // kicked off from an effect right after a token changed — reads the new
+  // closure rather than the previous commit's.
+  const headersRef = useRef(headersProp);
+  headersRef.current = headersProp;
+  const isHeadersBuilder = typeof headersProp === "function";
+  // The read below can return a sync record or an async promise depending on
+  // what `headersRef.current` happens to be at call time, which
+  // `CopilotKitHeadersSource`'s shape can't express in one function
+  // signature (sync-only OR async-only) — same rationale as the cast inside
+  // `ɵwithHeaderDefaults`.
+  const stableHeadersBuilder = useCallback(() => {
+    const current = headersRef.current;
+    return typeof current === "function" ? current() : current;
+  }, []) as () => Record<string, string>;
+  // A record keeps today's identity semantics; a builder is stable.
+  const headersInput = isHeadersBuilder ? stableHeadersBuilder : headersProp;
+  const headersSource = useMemo(
+    () =>
+      ɵwithHeaderDefaults(
+        headersInput,
+        resolvedPublicKey ? { [HEADER_NAME]: resolvedPublicKey } : {},
+      ),
+    [headersInput, resolvedPublicKey],
+  );
 
   if (!runtimeUrl && !resolvedPublicKey && !hasLocalAgents) {
     const message =
@@ -456,6 +722,17 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     frontendTools,
     "frontendTools must be a stable array. If you want to dynamically add or remove tools, use `useFrontendTool` instead.",
   );
+  /**
+   * A `humanInTheLoop` prop tool call that is parked, waiting on the user.
+   * Keyed by tool call id, so parallel calls of one tool stay independent.
+   */
+  const pendingHumanInTheLoopRef = useRef<
+    Map<
+      string,
+      { resolve: (result: unknown) => void; detachAbort?: () => void }
+    >
+  >(new Map());
+
   const humanInTheLoopList = useStableArrayProp<ReactHumanInTheLoop>(
     humanInTheLoop,
     "humanInTheLoop must be a stable array. If you want to dynamically add or remove human-in-the-loop tools, use `useHumanInTheLoop` instead.",
@@ -475,32 +752,81 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     humanInTheLoopList.forEach((tool) => {
       // Create a promise-based handler for each human-in-the-loop tool
       const frontendTool: FrontendTool = {
+        type: "human-in-the-loop",
         name: tool.name,
         description: tool.description,
         parameters: tool.parameters,
         followUp: tool.followUp,
         ...(tool.agentId && { agentId: tool.agentId }),
-        handler: async () => {
-          // This handler will be replaced by the hook when it runs
-          // For provider-level tools, we create a basic handler that waits for user interaction
-          return new Promise((resolve) => {
-            // The actual implementation will be handled by the render component
-            // This is a placeholder that the hook will override
-            console.warn(
-              `Human-in-the-loop tool '${tool.name}' called but no interactive handler is set up.`,
-            );
-            resolve(undefined);
+        // Park the tool call until the render calls `respond`, matching
+        // `useHumanInTheLoop`. Resolving here would hand the agent an empty
+        // result and leave the render stranded at `Complete`.
+        handler: async (_args, context) => {
+          const signal = context?.signal;
+          const key = context?.toolCall?.id ?? tool.name;
+
+          return new Promise((resolve, reject) => {
+            // Aborted before the handler ran: reject so core records an
+            // explicit error tool result instead of an empty success.
+            if (signal?.aborted) {
+              reject(new Error(HUMAN_IN_THE_LOOP_ABORTED_MESSAGE));
+              return;
+            }
+
+            const pending: {
+              resolve: (result: unknown) => void;
+              detachAbort?: () => void;
+            } = { resolve };
+            pendingHumanInTheLoopRef.current.set(key, pending);
+
+            if (signal) {
+              const onAbort = () => {
+                pendingHumanInTheLoopRef.current.delete(key);
+                reject(new Error(HUMAN_IN_THE_LOOP_ABORTED_MESSAGE));
+              };
+              signal.addEventListener("abort", onAbort, { once: true });
+              pending.detachAbort = () => {
+                signal.removeEventListener("abort", onAbort);
+              };
+            }
           });
         },
       };
       processedTools.push(frontendTool);
 
-      // Add the render component to renderToolCalls
+      // Add the render component to renderToolCalls, wrapped so it receives the
+      // full human-in-the-loop prop contract the hook path also provides.
       if (tool.render) {
+        const ToolComponent = tool.render as React.ComponentType<any>;
+        const RenderComponent: React.ComponentType<any> = (props) =>
+          createElement(ToolComponent, {
+            ...props,
+            // `props.name` is the tool actually invoked. It equals `tool.name`
+            // for a named registration; for a catch-all it is the only place
+            // the real name exists, which is what lets one render serve N tools.
+            name: tool.name === WILDCARD_TOOL_NAME ? props.name : tool.name,
+            description: tool.description || "",
+            agentId: tool.agentId,
+            // `respond` is live only while the call is executing — the one
+            // phase with a promise waiting on the user.
+            respond:
+              props.status === ToolCallStatus.Executing
+                ? async (result: unknown) => {
+                    const pending = pendingHumanInTheLoopRef.current.get(
+                      props.toolCallId,
+                    );
+                    if (!pending) return;
+                    pending.detachAbort?.();
+                    pendingHumanInTheLoopRef.current.delete(props.toolCallId);
+                    pending.resolve(result);
+                  }
+                : undefined,
+          });
+
         processedRenderToolCalls.push({
           name: tool.name,
           args: tool.parameters,
-          render: tool.render as React.ComponentType<any>,
+          render: RenderComponent,
           ...(tool.agentId && { agentId: tool.agentId }),
         });
       }
@@ -518,6 +844,10 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
         description: GENERATE_SANDBOXED_UI_DESCRIPTION,
         parameters: GenerateSandboxedUiArgsSchema,
         handler: async () => "UI generated",
+        // This acknowledgement has no side effects and is safe to reconstruct.
+        reconnectBehavior: "resume-pending",
+        // Renders in the chat only, so it is never offered to browser agents.
+        webmcp: false,
         followUp: true,
         render: OpenGenerativeUIToolRenderer,
       },
@@ -569,9 +899,9 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     processedHumanInTheLoopTools,
   ]);
 
-  // Stable instance: created once for the provider lifetime.
+  // Stable instance: created once for the provider lifetime (ref declared above
+  // so the filtered-catalog memo can read enablement off it).
   // Updates are applied via setter effects below rather than recreating the instance.
-  const copilotkitRef = useRef<CopilotKitCoreReact | null>(null);
   if (copilotkitRef.current === null) {
     copilotkitRef.current = new CopilotKitCoreReact({
       runtimeUrl: chatApiEndpoint,
@@ -587,15 +917,22 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
           : useSingleEndpoint === false
             ? "rest"
             : "auto",
-      headers: mergedHeaders,
+      headers: headersSource,
       credentials,
+      messageFilter,
       properties,
       agents__unsafe_dev_only: mergedAgents,
       tools: allTools,
+      defaultWebMCPTools,
+      // Same reason as `deferInitialConnection`: a discarded render must not
+      // leave callable tools on `document.modelContext`. The effect below
+      // registers them once the provider commits.
+      deferWebMCP: true,
       renderToolCalls: allRenderToolCalls,
       renderActivityMessages: allActivityRenderers,
       renderCustomMessages: renderCustomMessagesList,
       debug,
+      learning: learningConfig,
     });
     // Set initial defaultThrottleMs synchronously so child hooks see the
     // correct value on their first render (before useEffect fires).
@@ -604,6 +941,38 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     }
   }
   const copilotkit = copilotkitRef.current;
+  const generativeUIRuntime = useGenerativeUIRoot(copilotkit, generativeUI);
+
+  // Register the full A2UI catalog component list onto core so the inspector can
+  // read `core.catalogComponents`, and re-derive the filtered catalog whenever
+  // enablement changes. Descriptions are undefined here because the built
+  // ComponentApi does not carry them (see plan A2 rationale).
+  useEffect(() => {
+    if (!rawCatalog) return;
+    // Only register components for genuine `Catalog` instances, mirroring the
+    // `filteredCatalog` guard above. A non-`Catalog` catalog-shaped object is
+    // passed through UNFILTERED by `filteredCatalog`, so registering its
+    // components here would make them toggleable in the inspector while
+    // disabling never actually removes them from what the model sees — a silent
+    // enforcement divergence. Guarding here keeps registration and filtering
+    // consistent (nothing registered → nothing to toggle → nothing to filter)
+    // and also avoids a mount-time throw when `.components` isn't a Map.
+    if (!(rawCatalog instanceof Catalog)) return;
+    const components = Array.from(rawCatalog.components.values()).map(
+      (comp: { name: string; schema: unknown }) => ({
+        name: comp.name,
+        description: undefined as string | undefined,
+        schema: comp.schema,
+      }),
+    );
+    copilotkit.setCatalogComponents(components);
+    const subscription = copilotkit.subscribe({
+      onCatalogComponentsChanged: () => {
+        setCatalogToggleVersion((v) => v + 1);
+      },
+    });
+    return () => subscription.unsubscribe();
+  }, [copilotkit, rawCatalog]);
 
   // Sync runtime feature flags from the core once runtime info is fetched.
   //
@@ -614,7 +983,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   // past the `/info` resolution. If that happens, the settled values would be
   // lost forever. To close the race we read the CURRENT values immediately, so a
   // status that already resolved is captured whether or not we caught its event.
-  // This MUST mirror the subscriber below (all three values), otherwise a missed
+  // This MUST mirror the subscriber below (all five values), otherwise a missed
   // event leaves e.g. `licenseStatus` null indefinitely — which pins the threads
   // drawer to its "Loading threads…" state (licensePending never clears).
   useEffect(() => {
@@ -622,6 +991,10 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
       setRuntimeA2UIEnabled(copilotkit.a2uiEnabled);
       setRuntimeOpenGenUIEnabled(copilotkit.openGenerativeUIEnabled);
       setRuntimeLicenseStatus(copilotkit.licenseStatus);
+      setRuntimeEntitlements(copilotkit.runtimeEntitlements);
+      setRuntimeEntitlementRetryPending(
+        copilotkit.runtimeEntitlementRetryPending,
+      );
     };
     const subscription = copilotkit.subscribe({
       onRuntimeConnectionStatusChanged: syncRuntimeInfo,
@@ -709,6 +1082,24 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     };
   }, [copilotkit]);
 
+  // Declared before the effect that calls `connect()` so React runs it first:
+  // an agent discovered by that connection is then constructed with the filter
+  // already in place, rather than making its first run with the full thread.
+  useEffect(() => {
+    copilotkit.setMessageFilter(messageFilter);
+  }, [copilotkit, messageFilter]);
+
+  useEffect(() => {
+    copilotkit.setDefaultWebMCPTools(defaultWebMCPTools);
+  }, [copilotkit, defaultWebMCPTools]);
+
+  // Expose the tools to WebMCP only while the provider is mounted, so a
+  // browser agent cannot call a handler after its provider is gone.
+  useEffect(() => {
+    copilotkit.startWebMCP();
+    return () => copilotkit.stopWebMCP();
+  }, [copilotkit]);
+
   useEffect(() => {
     copilotkit.setRuntimeUrl(chatApiEndpoint);
     copilotkit.setRuntimeTransport(
@@ -718,11 +1109,14 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
           ? "rest"
           : "auto",
     );
-    copilotkit.setHeaders(mergedHeaders);
+    copilotkit.setHeaders(headersSource);
     copilotkit.setCredentials(credentials);
     // Forward a per-run signal when the provider has an A2UI catalog so the
     // runtime can turn A2UI on (and inject the render tool) without a separate
     // `a2ui.injectA2UITool` flag on the runtime.
+    //
+    // The generative UI envelope is not in these properties: useGenerativeUIRoot
+    // adds it as scoped properties, so this call does not replace it.
     copilotkit.setProperties(
       a2uiCatalogProvided
         ? { ...properties, a2uiCatalogAvailable: true }
@@ -740,13 +1134,91 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   }, [
     copilotkit,
     chatApiEndpoint,
-    mergedHeaders,
+    headersSource,
     credentials,
     properties,
     a2uiCatalogProvided,
     mergedAgents,
     useSingleEndpoint,
     debug,
+  ]);
+
+  // Start the Trajectory in the commit phase, after the runtime URL is set, so
+  // CopilotKit's own runtime traffic is never captured. Under StrictMode the
+  // start/stop/start sequence installs the capture hooks once.
+  const learningEnabled = learningConfig !== undefined;
+  // `true` is the options-free form, so only an object can opt out.
+  const autoStart =
+    learningEnabled &&
+    (typeof learning !== "object" || learning.autoStart !== false);
+  const suppliedTrajectoryId = autoStart
+    ? learningConfig?.trajectoryId
+    : undefined;
+  const generatesTrajectoryId = autoStart && suppliedTrajectoryId === undefined;
+  const learningContainerIdsRef = useRef(learningConfig?.learningContainerIds);
+  // Kept outside the effect so StrictMode replays and dependency changes that
+  // keep generating restart the same Trajectory.
+  const generatedTrajectoryIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    copilotkit.setLearningConfig(learningConfig);
+    learningContainerIdsRef.current = learningConfig?.learningContainerIds;
+    // Automatic starts report unsupported options in Core. With manual starts,
+    // the provider's container option is not part of startTrajectory() options.
+    if (
+      learningConfig?.sink === undefined &&
+      !autoStart &&
+      learningConfig?.learningContainerIds !== undefined
+    ) {
+      console.warn(
+        "[CopilotKit] learningContainerIds is supported only with a custom sink. Authenticated Trajectory capture ignores it; assign Learning Spaces on the server with getTrajectoryLearningContainerIds on CopilotKitIntelligence, and remove learningContainerIds from the capture options.",
+      );
+    }
+  }, [copilotkit, learningConfig, autoStart]);
+
+  // Keyed on a boolean so an inline `learning` object warns once, not per render.
+  const ignoresTrajectoryId =
+    !autoStart && learningConfig?.trajectoryId !== undefined;
+  useEffect(() => {
+    if (!ignoresTrajectoryId) return;
+    console.warn(
+      "[CopilotKit] learning.trajectoryId is ignored when autoStart is false; pass the ID to startTrajectory() instead.",
+    );
+  }, [ignoresTrajectoryId]);
+
+  useEffect(() => {
+    // Leaving generation ends its Trajectory; generating again starts a new one.
+    if (!generatesTrajectoryId) generatedTrajectoryIdRef.current = undefined;
+    if (!learningEnabled) return;
+    let disposed = false;
+    const trajectoryId = generatesTrajectoryId
+      ? (generatedTrajectoryIdRef.current ??= randomUUID())
+      : suppliedTrajectoryId;
+    if (trajectoryId !== undefined) {
+      void copilotkit
+        .startTrajectory({
+          trajectoryId,
+          learningContainerIds: learningContainerIdsRef.current,
+          ...(generatesTrajectoryId ? { ɵreplaceWhenClosed: true } : {}),
+        })
+        .catch(() => {
+          // Expected authentication/connection failures resolve with an error
+          // result; Core reports them to LearningConfig.onError or warns once.
+          // Consume unexpected rejections without logging credentials or errors from
+          // a previous effect after a new Trajectory has already started.
+          if (!disposed) {
+            console.warn("[CopilotKit] Failed to start interaction capture.");
+          }
+        });
+    }
+    return () => {
+      disposed = true;
+      copilotkit.stopTrajectory();
+    };
+  }, [
+    copilotkit,
+    learningEnabled,
+    generatesTrajectoryId,
+    suppliedTrajectoryId,
   ]);
 
   // Sync render/tool arrays to the stable instance via setters.
@@ -836,45 +1308,103 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   }, [copilotkit, sandboxFunctionsDescriptors, openGenUIActive]);
 
   const contextValue = useMemo<CopilotKitContextValue>(
-    () => ({ copilotkit, executingToolCallIds }),
-    [copilotkit, executingToolCallIds],
+    () => ({
+      copilotkit,
+      executingToolCallIds,
+      showIntelligenceIndicator,
+      mcpApps,
+    }),
+    [copilotkit, executingToolCallIds, showIntelligenceIndicator, mcpApps],
   );
 
-  // License context — driven by server-reported status via /info endpoint
-  const licenseContextValue = useMemo(
-    () => createLicenseContextValue(runtimeLicenseStatus),
-    [runtimeLicenseStatus],
-  );
+  // License context — driven by server-reported authority via /info endpoint
+  const retryableRuntimeEntitlementFailure =
+    runtimeEntitlements?.status !== "ready" &&
+    runtimeEntitlements?.error.retryable === true;
+  const hasNonReadyRuntimeEntitlement =
+    runtimeEntitlements !== undefined && runtimeEntitlements.status !== "ready";
+  const hasLegacyRuntimeEntitlementFallback =
+    runtimeLicenseStatus === "valid" || runtimeLicenseStatus === "expiring";
+  const runtimeEntitlementRetryInProgress =
+    retryableRuntimeEntitlementFailure &&
+    runtimeEntitlementRetryPending &&
+    !hasLegacyRuntimeEntitlementFallback;
+  // Only a terminal failure denies features. A retryable failure (a timeout,
+  // a network error, a 5xx) says nothing about what the project may use.
+  const terminalRuntimeEntitlementFailure =
+    hasNonReadyRuntimeEntitlement &&
+    !retryableRuntimeEntitlementFailure &&
+    !hasLegacyRuntimeEntitlementFallback;
+  const licenseContextValue = useMemo<LicenseContextValue>(() => {
+    const runtimeLicenseContext = createLicenseContextValue(
+      runtimeEntitlementRetryInProgress ? undefined : runtimeLicenseStatus,
+      runtimeEntitlements,
+    );
+    if (!terminalRuntimeEntitlementFailure) {
+      return runtimeLicenseContext;
+    }
+
+    // The Runtime reported a terminal failure and has no usable legacy fallback.
+    // Keep its truthful status, but deny feature-only consumers.
+    return {
+      ...runtimeLicenseContext,
+      checkFeature: () => false,
+      getLimit: () => null,
+    };
+  }, [
+    terminalRuntimeEntitlementFailure,
+    runtimeEntitlementRetryInProgress,
+    runtimeEntitlements,
+    runtimeLicenseStatus,
+  ]);
+  const runtimeLicenseWarningStatus = runtimeEntitlementRetryInProgress
+    ? undefined
+    : (licenseContextValue.status ?? undefined);
 
   return (
     <SandboxFunctionsContext.Provider value={sandboxFunctionsList}>
       <CopilotKitContext.Provider value={contextValue}>
         <LicenseContext.Provider value={licenseContextValue}>
           {a2uiActive && <A2UIBuiltInToolCallRenderer />}
+          {generativeUIActive && <GenerativeUIToolCallRenderer />}
           {a2uiActive && (
             <A2UICatalogContext
-              catalog={a2ui?.catalog}
+              catalog={filteredCatalog}
               includeSchema={a2ui?.includeSchema}
             />
           )}
-          {children}
-          {shouldRenderInspector ? (
-            <CopilotKitInspector
-              core={copilotkit}
-              defaultAnchor={inspectorDefaultAnchor}
-            />
-          ) : null}
+          <CopilotKitInspectorContextProvider value={inspectorContextValue}>
+            {/*
+              Publish the provider-level agent default. This is a bare string
+              context, NOT a `CopilotChatConfigurationProvider`: that provider
+              also owns a thread, so wrapping the application in one would give
+              every descendant chat the same inherited threadId. See the
+              `CopilotKitAgentIdContext` comment in `../context`.
+            */}
+            <CopilotKitAgentIdContext.Provider value={agentId}>
+              <GenerativeUIRuntimeContext.Provider value={generativeUIRuntime}>
+                {children}
+              </GenerativeUIRuntimeContext.Provider>
+            </CopilotKitAgentIdContext.Provider>
+            {shouldRenderInspector ? (
+              <CopilotKitInspector
+                core={copilotkit}
+                openRequest={inspectorOpenRequest}
+                onVisibilityChange={setInspectorVisible}
+              />
+            ) : null}
+          </CopilotKitInspectorContextProvider>
           {/* License warnings — driven by server-reported status */}
-          {runtimeLicenseStatus === "none" && !resolvedPublicKey && (
+          {runtimeLicenseWarningStatus === "none" && !resolvedPublicKey && (
             <LicenseWarningBanner type="no_license" />
           )}
-          {runtimeLicenseStatus === "expired" && (
+          {runtimeLicenseWarningStatus === "expired" && (
             <LicenseWarningBanner type="expired" />
           )}
-          {runtimeLicenseStatus === "invalid" && (
+          {runtimeLicenseWarningStatus === "invalid" && (
             <LicenseWarningBanner type="invalid" />
           )}
-          {runtimeLicenseStatus === "expiring" && (
+          {runtimeLicenseWarningStatus === "expiring" && (
             <LicenseWarningBanner type="expiring" />
           )}
         </LicenseContext.Provider>

@@ -188,6 +188,108 @@ describe("handleConnectAgent", () => {
     expect(recordedRequests[0].headers).toEqual({});
   });
 
+  it("forwards lastSeenEventId from the connect request body to runner.connect()", async () => {
+    const recordedRequests: AgentRunnerConnectRequest[] = [];
+    let resolveConnect: (() => void) | undefined;
+    const connectInvoked = new Promise<void>((resolve) => {
+      resolveConnect = resolve;
+    });
+
+    const runtime = createMockRuntime(
+      { "test-agent": { clone: () => ({}) } },
+      (request: AgentRunnerConnectRequest) =>
+        new Observable<BaseEvent>((subscriber) => {
+          recordedRequests.push(request);
+          resolveConnect?.();
+          subscriber.complete();
+        }),
+    );
+
+    const request = new Request(
+      "https://example.com/agent/test-agent/connect",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          threadId: "thread-1",
+          runId: "run-1",
+          state: {},
+          messages: [],
+          tools: [],
+          context: [],
+          forwardedProps: {},
+          lastSeenEventId: "event-42",
+        }),
+      },
+    );
+
+    const response = await handleConnectAgent({
+      runtime,
+      request,
+      agentId: "test-agent",
+    });
+
+    expect(response.status).toBe(200);
+    await connectInvoked;
+
+    expect(recordedRequests).toHaveLength(1);
+    expect(recordedRequests[0].lastSeenEventId).toBe("event-42");
+  });
+
+  it.each([
+    ["explicit null", { lastSeenEventId: null }],
+    ["omitted field", {}],
+  ])(
+    "forwards lastSeenEventId as null when connect request has %s",
+    async (_label, extraBody) => {
+      const recordedRequests: AgentRunnerConnectRequest[] = [];
+      let resolveConnect: (() => void) | undefined;
+      const connectInvoked = new Promise<void>((resolve) => {
+        resolveConnect = resolve;
+      });
+
+      const runtime = createMockRuntime(
+        { "test-agent": { clone: () => ({}) } },
+        (request: AgentRunnerConnectRequest) =>
+          new Observable<BaseEvent>((subscriber) => {
+            recordedRequests.push(request);
+            resolveConnect?.();
+            subscriber.complete();
+          }),
+      );
+
+      const request = new Request(
+        "https://example.com/agent/test-agent/connect",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            threadId: "thread-1",
+            runId: "run-1",
+            state: {},
+            messages: [],
+            tools: [],
+            context: [],
+            forwardedProps: {},
+            ...extraBody,
+          }),
+        },
+      );
+
+      const response = await handleConnectAgent({
+        runtime,
+        request,
+        agentId: "test-agent",
+      });
+
+      expect(response.status).toBe(200);
+      await connectInvoked;
+
+      expect(recordedRequests).toHaveLength(1);
+      expect(recordedRequests[0].lastSeenEventId).toBeNull();
+    },
+  );
+
   describe("IntelligenceAgentRunner connect planning path", () => {
     const createConnectRequest = (
       headers?: Record<string, string>,
@@ -323,11 +425,85 @@ describe("handleConnectAgent", () => {
       });
     });
 
-    it("returns 404 when connect planning is not available", async () => {
+    it("reports an unreachable platform as 502, not 404", async () => {
+      // A thrown error with no status never reached the platform: a socket
+      // timeout, DNS failure, or connection reset. 404 would assert the thread
+      // does not exist and send the caller to investigate the wrong thing.
       const platform = {
         ɵconnectThread: vi
           .fn()
-          .mockRejectedValue(new Error("No active connect plan")),
+          .mockRejectedValue(new Error("connect ECONNREFUSED 10.0.0.1:4201")),
+      };
+      const runtime = createIntelligenceRuntime(platform);
+
+      const response = await handleConnectAgent({
+        runtime,
+        request: createConnectRequest(),
+        agentId: "my-agent",
+      });
+
+      expect(response.status).toBe(502);
+      const body = await response.json();
+      expect(body.error).toBe("Connect request failed");
+      // The real cause reaches the caller instead of only server-side stderr.
+      expect(body.message).toBe("connect ECONNREFUSED 10.0.0.1:4201");
+    });
+
+    it("passes a platform 500 through instead of relabelling it 404", async () => {
+      // Regression from a production incident. Redis filled, app-api returned
+      // 500 on the join-code write, and the browser was told the connect plan
+      // was not available with a 404. The platform was up and the request was
+      // retryable; the reported status said neither.
+      const platform = {
+        ɵconnectThread: vi.fn().mockRejectedValue(
+          Object.assign(new Error("Intelligence platform error 500"), {
+            status: 500,
+          }),
+        ),
+      };
+      const runtime = createIntelligenceRuntime(platform);
+
+      const response = await handleConnectAgent({
+        runtime,
+        request: createConnectRequest(),
+        agentId: "my-agent",
+      });
+
+      expect(response.status).toBe(500);
+      const body = await response.json();
+      expect(body.error).toBe("Connect request failed");
+      expect(body.message).toBe("Intelligence platform error 500");
+    });
+
+    it("passes a platform 503 through so the caller knows to retry", async () => {
+      const platform = {
+        ɵconnectThread: vi.fn().mockRejectedValue(
+          Object.assign(new Error("Service Unavailable"), {
+            status: 503,
+          }),
+        ),
+      };
+      const runtime = createIntelligenceRuntime(platform);
+
+      const response = await handleConnectAgent({
+        runtime,
+        request: createConnectRequest(),
+        agentId: "my-agent",
+      });
+
+      expect(response.status).toBe(503);
+    });
+
+    it("still reports a genuine platform 404 as 404", async () => {
+      // The rejection branch must keep working: a real not-found is not the same
+      // as an unreachable platform, and widening the pass-through must not blur
+      // the two.
+      const platform = {
+        ɵconnectThread: vi.fn().mockRejectedValue(
+          Object.assign(new Error("thread not found"), {
+            status: 404,
+          }),
+        ),
       };
       const runtime = createIntelligenceRuntime(platform);
 
@@ -339,7 +515,8 @@ describe("handleConnectAgent", () => {
 
       expect(response.status).toBe(404);
       const body = await response.json();
-      expect(body.error).toBe("Connect plan not available");
+      expect(body.error).toBe("Connect request rejected");
+      expect(body.message).toBe("thread not found");
     });
 
     it("preserves platform not found errors when connect fails with 404", async () => {
@@ -408,7 +585,7 @@ describe("handleConnectAgent", () => {
       expect(body.error).toBe("Connect request rejected");
     });
 
-    it("does not forward replay cursors to the credentials-only intelligence platform connect", async () => {
+    it("does not forward replay cursors to the credentials-only CopilotKit Intelligence connect", async () => {
       const platform = {
         ɵconnectThread: vi.fn().mockResolvedValue(null),
       };
@@ -529,14 +706,18 @@ describe("handleConnectAgent", () => {
         .mockResolvedValue(undefined);
 
       try {
-        const runtime = createMockRuntime({});
+        // A registered agent: the event is captured only once the agent id
+        // has been validated, so an unknown id emits nothing at all.
+        const runtime = createMockRuntime({
+          "test-agent": { clone: () => ({}) },
+        });
         const request = new Request("https://example.com/agent/test/connect", {
           method: "POST",
         });
         await handleConnectAgent({
           runtime,
           request,
-          agentId: "nonexistent-agent",
+          agentId: "test-agent",
         });
 
         expect(captureSpy).toHaveBeenCalledWith(
@@ -551,7 +732,9 @@ describe("handleConnectAgent", () => {
       }
     });
 
-    it("includes cloud.public_api_key when x-copilotcloud-public-api-key header is set", async () => {
+    it("captures nothing when the agent does not exist", async () => {
+      // A client retry-looping against an unknown agent used to bill one
+      // event per attempt, indefinitely: the capture ran before the 404.
       const { telemetry } = await import("../telemetry");
       const captureSpy = vi
         .spyOn(telemetry, "capture")
@@ -559,6 +742,36 @@ describe("handleConnectAgent", () => {
 
       try {
         const runtime = createMockRuntime({});
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const response = await handleConnectAgent({
+            runtime,
+            request: new Request("https://example.com/agent/test/connect", {
+              method: "POST",
+            }),
+            agentId: "nonexistent-agent",
+          });
+          expect(response.status).toBe(404);
+        }
+
+        expect(captureSpy).not.toHaveBeenCalledWith(
+          "oss.runtime.copilot_request_created",
+          expect.anything(),
+        );
+      } finally {
+        captureSpy.mockRestore();
+      }
+    });
+
+    it("includes cloud.public_api_key when x-copilotcloud-public-api-key header is set", async () => {
+      const { telemetry } = await import("../telemetry");
+      const captureSpy = vi
+        .spyOn(telemetry, "capture")
+        .mockResolvedValue(undefined);
+
+      try {
+        const runtime = createMockRuntime({
+          "test-agent": { clone: () => ({}) },
+        });
         const request = new Request("https://example.com/agent/test/connect", {
           method: "POST",
           headers: {
@@ -569,7 +782,7 @@ describe("handleConnectAgent", () => {
         await handleConnectAgent({
           runtime,
           request,
-          agentId: "nonexistent-agent",
+          agentId: "test-agent",
         });
 
         expect(captureSpy).toHaveBeenCalledWith(

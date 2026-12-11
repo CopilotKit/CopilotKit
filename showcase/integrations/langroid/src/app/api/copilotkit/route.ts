@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import {
   CopilotRuntime,
-  ExperimentalEmptyAdapter,
-  copilotRuntimeNextJSAppRouterEndpoint,
-} from "@copilotkit/runtime";
-import { AbstractAgent, HttpAgent } from "@ag-ui/client";
+  createCopilotRuntimeHandler,
+} from "@copilotkit/runtime/v2";
+import type { AbstractAgent } from "@ag-ui/client";
+import { HttpAgent } from "@ag-ui/client";
 
 // The agent backend runs as a separate process on port 8000.
 // This runtime proxies CopilotKit requests to it via AG-UI protocol.
@@ -73,14 +74,7 @@ const agentNames = [
   "interrupt-headless",
 ];
 
-// Reasoning agent names — backed by the reasoning-enabled sub-app at
-// /reasoning. Langroid's stock unified agent calls OpenAI non-streaming and
-// drops the model's reasoning_content channel, so reasoning cells route here
-// instead. Emits AG-UI REASONING_MESSAGE_* events that the frontend renders
-// via the `reasoningMessage` slot (built-in card for `reasoning-default`,
-// custom amber ReasoningBlock for `reasoning-custom`). `agentic-chat-reasoning`
-// and `reasoning-default-render` are legacy aliases kept for any cell that
-// still references them.
+// Reasoning demos use the Responses endpoint and public summary events.
 const reasoningAgentNames = [
   "reasoning-default",
   "reasoning-custom",
@@ -95,6 +89,7 @@ for (const name of agentNames) {
 for (const name of reasoningAgentNames) {
   agents[name] = createAgent("/reasoning/");
 }
+agents["tool-rendering-reasoning-chain"] = createAgent("/reasoning/tools/");
 agents["default"] = createAgent();
 
 // gen-ui-agent owns a typed `steps` slice of shared state that the
@@ -118,16 +113,16 @@ export const POST = async (req: NextRequest) => {
   }
 
   try {
-    const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-      endpoint: "/api/copilotkit",
-      serviceAdapter: new ExperimentalEmptyAdapter(),
+    const copilotHandler = createCopilotRuntimeHandler({
       runtime: new CopilotRuntime({
         // @ts-ignore -- Published CopilotRuntime agents type wraps Record in MaybePromise<NonEmptyRecord<...>> which rejects plain Records; fixed in source, pending release
         agents,
       }),
+      basePath: "/api/copilotkit",
+      mode: "single-route",
     });
 
-    const response = await handleRequest(req);
+    const response = await copilotHandler(req);
     if (!response.ok) {
       console.log(`[copilotkit/route] Response status: ${response.status}`);
     } else if (ROUTE_DEBUG) {

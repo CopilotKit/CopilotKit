@@ -29,7 +29,12 @@ import {
 } from "../verify-deploy.drivers.baseline";
 import type { FetchLike } from "../verify-deploy.drivers.baseline";
 import { probeShell } from "../verify-deploy.drivers.shell";
-import { probeDocs } from "../verify-deploy.drivers.docs";
+import {
+  checkProductionDocsCanonicalHost,
+  DOCS_RUNTIME_CONFIG_PATH,
+  probeDocs,
+  validateDocsRuntimeConfig,
+} from "../verify-deploy.drivers.docs";
 import { probeDashboard } from "../verify-deploy.drivers.dashboard";
 import { probeDojo } from "../verify-deploy.drivers.dojo";
 import { probeHarness } from "../verify-deploy.drivers.harness";
@@ -59,6 +64,20 @@ function mkResponse(body: {
     async json() {
       return body.json ?? {};
     },
+  };
+}
+
+/** What the docs app serves at DOCS_RUNTIME_CONFIG_PATH. */
+function docsRuntimeConfig(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    posthogKey: "phc_shared",
+    scarfPixelId: "",
+    googleAnalyticsTrackingId: "",
+    reb2bKey: "",
+    reoKey: "",
+    ...overrides,
   };
 }
 
@@ -721,7 +740,15 @@ describe.each(DRIVER_CASES)(
       const fetchImpl = makeFetch((url) => {
         if (url.includes("/graphql/v2"))
           return gqlDeploymentResponse("SUCCESS");
-        return Promise.resolve(mkResponse({ status: 200 }));
+        return Promise.resolve(
+          mkResponse({
+            status: 200,
+            json:
+              label === "docs" && url.endsWith(DOCS_RUNTIME_CONFIG_PATH)
+                ? docsRuntimeConfig()
+                : undefined,
+          }),
+        );
       });
       await withGlobalSeam(fetchImpl, TOKEN, async () => {
         const out = await driver({
@@ -760,13 +787,35 @@ describe.each(DRIVER_CASES)(
       // healthcheck to fetch + sentinel-check the injected
       // `__SHOWCASE_CONFIG__` (see verify-deploy.drivers.dashboard.ts). That
       // extra GET targets the same `/` path, so both non-graphql fetches go
-      // to `https://<host>/`. Every other driver makes exactly one.
-      const expectedHealthCount = label === "dashboard" ? 2 : 1;
+      // to `https://<host>/`. The production docs driver additionally probes
+      // two representative pages, all four crawler surfaces and its runtime
+      // config.
+      const expectedHealthCount =
+        label === "dashboard" ? 2 : label === "docs" ? 8 : 1;
       expect(healthUrls).toHaveLength(expectedHealthCount);
-      for (const u of healthUrls) {
-        expect(u).toBe(
-          `https://${domainFor(service, "prod")}${expectedHealthPath}`,
+      if (label === "docs") {
+        expect(healthUrls).toEqual(
+          expect.arrayContaining(
+            [
+              expectedHealthPath,
+              "/",
+              "/quickstart",
+              "/robots.txt",
+              "/sitemap.xml",
+              "/llms.txt",
+              "/llms-full.txt",
+              DOCS_RUNTIME_CONFIG_PATH,
+            ].map(
+              (urlPath) => `https://${domainFor(service, "prod")}${urlPath}`,
+            ),
+          ),
         );
+      } else {
+        for (const u of healthUrls) {
+          expect(u).toBe(
+            `https://${domainFor(service, "prod")}${expectedHealthPath}`,
+          );
+        }
       }
     });
 
@@ -830,6 +879,210 @@ describe.each(DRIVER_CASES)(
     });
   },
 );
+
+describe("probeDocs production canonical-host guard", () => {
+  const canonicalOrigin = "https://docs.copilotkit.ai";
+  const leakedOrigin = "https://docs.showcase.copilotkit.ai";
+  const target: ProbeTarget = {
+    name: "docs",
+    host: asHost(domainFor("docs", "prod")),
+    driver: "docs",
+  };
+
+  type MachineSurface =
+    | "canonical"
+    | "open-graph"
+    | "robots"
+    | "sitemap"
+    | "llms"
+    | "llms-full";
+
+  function docsSurfaceFetch(
+    leak?: MachineSurface,
+    onboardingUrl = "https://copilotkit.ai/onboarding-prompts",
+    runtimeConfig: Record<string, unknown> = docsRuntimeConfig(),
+  ): FetchLike {
+    return makeFetch((url) => {
+      if (url.includes("/graphql/v2")) return gqlDeploymentResponse("SUCCESS");
+      if (url.endsWith(DOCS_RUNTIME_CONFIG_PATH)) {
+        return Promise.resolve(mkResponse({ json: runtimeConfig }));
+      }
+      if (url.endsWith("/robots.txt")) {
+        const origin = leak === "robots" ? leakedOrigin : canonicalOrigin;
+        return Promise.resolve(
+          mkResponse({
+            text: `User-Agent: *\nSitemap: ${origin}/sitemap.xml\n`,
+          }),
+        );
+      }
+      if (url.endsWith("/sitemap.xml")) {
+        const origin = leak === "sitemap" ? leakedOrigin : canonicalOrigin;
+        return Promise.resolve(
+          mkResponse({
+            text: `<urlset><url><loc>${origin}/</loc></url></urlset>`,
+          }),
+        );
+      }
+      if (url.endsWith("/llms.txt")) {
+        const origin = leak === "llms" ? leakedOrigin : canonicalOrigin;
+        return Promise.resolve(
+          mkResponse({
+            text: `- [Quickstart](${origin}/quickstart)\n- [Onboarding](${onboardingUrl})`,
+          }),
+        );
+      }
+      if (url.endsWith("/llms-full.txt")) {
+        const origin = leak === "llms-full" ? leakedOrigin : canonicalOrigin;
+        return Promise.resolve(
+          mkResponse({ text: `## Source: ${origin}/quickstart` }),
+        );
+      }
+      const urlPath = new URL(url).pathname;
+      const canonical = leak === "canonical" ? leakedOrigin : canonicalOrigin;
+      const openGraph = leak === "open-graph" ? leakedOrigin : canonicalOrigin;
+      return Promise.resolve(
+        mkResponse({
+          text:
+            `<link rel="canonical" href="${canonical}${urlPath}">` +
+            `<meta property="og:url" content="${openGraph}${urlPath}">`,
+        }),
+      );
+    });
+  }
+
+  it("passes when every production machine surface uses the canonical host", async () => {
+    await withGlobalSeam(docsSurfaceFetch(), TOKEN, async () => {
+      expect(await probeDocs(target)).toEqual({ ok: true });
+    });
+  });
+
+  it("fails when production serves no PostHog key", async () => {
+    const error = await checkProductionDocsCanonicalHost(
+      target.host,
+      docsSurfaceFetch(
+        undefined,
+        undefined,
+        docsRuntimeConfig({ posthogKey: "" }),
+      ),
+    );
+    expect(error).toContain("posthogKey");
+  });
+
+  it.each<MachineSurface>([
+    "canonical",
+    "open-graph",
+    "robots",
+    "sitemap",
+    "llms",
+    "llms-full",
+  ])("fails when %s leaks an alternate docs host", async (surface) => {
+    const error = await checkProductionDocsCanonicalHost(
+      target.host,
+      docsSurfaceFetch(surface),
+    );
+    expect(error).toContain("docs.showcase.copilotkit.ai");
+    expect(error).toContain("docs.copilotkit.ai");
+  });
+
+  it.each([
+    ["https://www.copilotkit.ai/onboarding-prompts", true],
+    ["https://preview.up.railway.app/onboarding-prompts", false],
+    ["https://copilotkit.ai/quickstart", false],
+  ])(
+    "validates the onboarding exception narrowly: %s",
+    async (url, allowed) => {
+      const error = await checkProductionDocsCanonicalHost(
+        target.host,
+        docsSurfaceFetch(undefined, url),
+      );
+      expect(error === undefined).toBe(allowed);
+    },
+  );
+
+  it.each([
+    ["https://open.bot", true],
+    ["https://open.bot/builders", true],
+    ["https://github.com/CopilotKit/OpenBot", true],
+    ["https://open.bot/pricing", false],
+    ["https://www.open.bot", false],
+    // openbot.co redirects to open.bot, so the index should name open.bot instead.
+    ["https://openbot.co", false],
+    ["https://github.com/CopilotKit/CopilotKit", false],
+  ])(
+    "allows only the exact OpenBot links the index names: %s",
+    async (url, allowed) => {
+      const error = await checkProductionDocsCanonicalHost(
+        target.host,
+        docsSurfaceFetch(undefined, url),
+      );
+      expect(error === undefined).toBe(allowed);
+    },
+  );
+});
+
+describe("docs deployed runtime-config guard", () => {
+  const body = (overrides: Record<string, unknown> = {}) =>
+    JSON.stringify(docsRuntimeConfig(overrides));
+
+  it("accepts the config with analytics off outside production", () => {
+    expect(
+      validateDocsRuntimeConfig(
+        body({
+          posthogKey: "",
+          scarfPixelId: "",
+          googleAnalyticsTrackingId: "",
+          reb2bKey: "",
+          reoKey: "",
+        }),
+        false,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("accepts the production config with its PostHog project key", () => {
+    expect(validateDocsRuntimeConfig(body(), true)).toBeUndefined();
+  });
+
+  it("rejects an empty PostHog key in production", () => {
+    expect(validateDocsRuntimeConfig(body({ posthogKey: "" }), true)).toContain(
+      "posthogKey",
+    );
+  });
+
+  it("rejects a config missing a key", () => {
+    expect(
+      validateDocsRuntimeConfig(body({ reoKey: undefined }), false),
+    ).toContain("reoKey");
+  });
+
+  it("rejects a body that isn't a JSON object", () => {
+    expect(validateDocsRuntimeConfig("<!doctype html>", false)).toContain(
+      "not valid JSON",
+    );
+    expect(validateDocsRuntimeConfig("[]", false)).toContain("JSON object");
+  });
+
+  it("fails a non-production probe whose config route is missing", async () => {
+    const fetchImpl = makeFetch((url) => {
+      if (url.includes("/graphql/v2")) return gqlDeploymentResponse("SUCCESS");
+      if (url.endsWith(DOCS_RUNTIME_CONFIG_PATH))
+        return Promise.resolve(mkResponse({ status: 404 }));
+      return Promise.resolve(mkResponse({ status: 200 }));
+    });
+    await withGlobalSeam(fetchImpl, TOKEN, async () => {
+      const out = await probeDocs({
+        name: "docs",
+        host: asHost(domainFor("docs", "staging")),
+        driver: "docs",
+      });
+      expect(out.ok).toBe(false);
+      if (out.ok === false) {
+        expect(out.error).toContain(DOCS_RUNTIME_CONFIG_PATH);
+        expect(out.error).toContain("404");
+      }
+    });
+  });
+});
 
 describe("runDriver dispatch: starter is a real baseline driver, not a fail-loud stub", () => {
   it("routes a driver:'starter' target through the baseline probe (ok on a healthy starter)", async () => {

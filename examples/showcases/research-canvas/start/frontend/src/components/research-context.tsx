@@ -27,8 +27,8 @@ const ResearchContext = createContext<ResearchContextType | undefined>(
 export function ResearchProvider({ children }: { children: ReactNode }) {
   const [sourcesModalOpen, setSourcesModalOpen] = useState<boolean>(false);
   const [state, setState] = useState<ResearchState>({} as ResearchState);
-  // @ts-expect-error -- force null
   const [localStorageState, setLocalStorageState] =
+    // @ts-expect-error -- force null
     useLocalStorage<ResearchState>("research", null);
 
   useEffect(() => {

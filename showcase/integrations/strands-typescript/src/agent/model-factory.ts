@@ -37,6 +37,14 @@ export interface CreateModelOptions {
    */
   reasoning?: boolean;
   /**
+   * Override the OpenAI model id. Takes precedence over `MODEL_ID` so a demo
+   * that needs a specific class of model (a reasoning model, say) is not
+   * silently downgraded by the deployment-wide default. OpenAI-only on purpose:
+   * an OpenAI reasoning model id means nothing to Anthropic or Bedrock, and
+   * forwarding it there would fail the request instead of falling back.
+   */
+  openaiModelId?: string;
+  /**
    * OpenAI API mode. Defaults to `"chat"` for the showcase so tool-call
    * arguments stream incrementally. Pass `"responses"` to use the Responses
    * API.
@@ -61,14 +69,25 @@ export async function createModel(
     const { OpenAIModel } = await import("@strands-agents/sdk/models/openai");
     // OPENAI_BASE_URL routes through aimock during showcase record/replay.
     const baseURL = process.env.OPENAI_BASE_URL;
+    const modelId =
+      options.openaiModelId ?? process.env.MODEL_ID ?? "gpt-6-luna";
+    const api = options.openaiApi ?? "chat";
     return new OpenAIModel({
       apiKey,
-      modelId: process.env.MODEL_ID ?? "gpt-4o",
+      modelId,
       // Default to chat completions (incremental tool-arg streaming).
-      api: options.openaiApi ?? "chat",
-      ...(reasoning
-        ? { params: { reasoning: { effort: "medium", summary: "auto" } } }
-        : {}),
+      api,
+      // `summary: "detailed"` rather than `"auto"`: with `"auto"` the model
+      // decides, and with tools in play it routinely skips the summary, which
+      // leaves the frontend's reasoning slot unmounted. Responses-API only:
+      // chat completions rejects the `reasoning` param, so asking for
+      // reasoning without switching API mode would break the request rather
+      // than quietly do nothing.
+      ...(reasoning && api === "responses"
+        ? { params: { reasoning: { effort: "medium", summary: "detailed" } } }
+        : api === "chat" && modelId === "gpt-6-luna"
+          ? { params: { reasoning_effort: "none" } }
+          : {}),
       clientConfig: {
         ...(baseURL ? { baseURL } : {}),
         // Identify this integration to aimock so it matches the right fixtures.
@@ -96,19 +115,18 @@ export async function createModel(
       await import("@strands-agents/sdk/models/anthropic");
     return new AnthropicModel({
       apiKey,
-      modelId: process.env.MODEL_ID ?? "claude-sonnet-4-6",
+      modelId: process.env.MODEL_ID ?? "claude-opus-4-8",
     });
   }
 
   if (provider === "bedrock") {
     const { BedrockModel } = await import("@strands-agents/sdk");
     return new BedrockModel({
-      modelId: process.env.MODEL_ID ?? "global.anthropic.claude-sonnet-4-6",
+      modelId: process.env.MODEL_ID ?? "global.anthropic.claude-opus-4-8",
       ...(reasoning
         ? {
-            temperature: 1,
             additionalRequestFields: {
-              thinking: { type: "enabled", budget_tokens: 2000 },
+              thinking: { type: "adaptive" },
             },
           }
         : {}),

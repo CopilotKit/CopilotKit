@@ -6,6 +6,8 @@
         "@copilotkit/a2ui-renderer",
         "@copilotkit/agentcore-runner",
         "@copilotkit/core",
+        "@copilotkit/learning",
+        "@copilotkit/mcp-apps-renderer",
         "@copilotkit/react-core",
         "@copilotkit/react-native",
         "@copilotkit/react-textarea",
@@ -36,12 +38,28 @@
         "@copilotkit/channels-teams",
         "@copilotkit/channels-intelligence",
         "@copilotkit/channels-discord",
-        "@copilotkit/channels-telegram",
         "@copilotkit/channels-whatsapp",
         "@copilotkit/channels"
       ],
       "versionSource": "@copilotkit/channels",
       "sharedVersion": true
+    },
+    "intelligence-langgraph": {
+      "packages": ["@copilotkit/intelligence-langgraph"],
+      "sourcePaths": ["packages/intelligence-delivery-core"],
+      "versionSource": "@copilotkit/intelligence-langgraph",
+      "sharedVersion": false
+    },
+    "intelligence-mastra": {
+      "packages": ["@copilotkit/intelligence-mastra"],
+      "sourcePaths": ["packages/intelligence-delivery-core"],
+      "versionSource": "@copilotkit/intelligence-mastra",
+      "sharedVersion": false
+    },
+    "svelte": {
+      "packages": ["@copilotkit/svelte"],
+      "versionSource": "@copilotkit/svelte",
+      "sharedVersion": false
     }
   }
 }

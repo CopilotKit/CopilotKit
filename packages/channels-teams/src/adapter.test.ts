@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ActivityTypes } from "@microsoft/agents-activity";
 import type { TurnContext } from "@microsoft/agents-hosting";
 import { TeamsAdapter } from "./adapter.js";
+import type { FileDeliveryConfig } from "./download-files.js";
 
 /**
  * Regression coverage for the card-interaction auth fix.
@@ -23,7 +24,7 @@ function cardClickContext(): TurnContext {
     replyToId: "card-activity-1",
     getConversationReference: () => ({
       conversation: { id: "conv-1" },
-      serviceUrl: "https://smba.example/",
+      serviceUrl: "https://smba.trafficmanager.net/amer/",
     }),
   };
   return { activity } as unknown as TurnContext;
@@ -38,6 +39,25 @@ function mockSink() {
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("TeamsAdapter file-limit configuration", () => {
+  describe.each([
+    "maxBytesPerFile",
+    "maxFiles",
+    "maxBytesPerMessage",
+    "downloadTimeoutMs",
+    "maxDownloadTimeMs",
+  ] as const)("files.%s", (option) => {
+    it.each([Infinity, -Infinity, NaN, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(
+      "rejects %s at construction with the option name",
+      (value) => {
+        expect(() => new TeamsAdapter({ files: { [option]: value } })).toThrow(
+          `files.${option} must be a nonnegative safe integer`,
+        );
+      },
+    );
+  });
+});
 
 describe("TeamsAdapter card interactions", () => {
   let prevClientId: string | undefined;
@@ -115,12 +135,14 @@ function messageContext(
     type: ActivityTypes.Message,
     text,
     attachments,
-    conversation: { id: "conv-1" },
-    from: { id: "user-1", name: "Sam" },
+    id: "event-1",
+    timestamp: new Date("2026-07-31T12:00:00.000Z"),
+    conversation: { id: "conv-1", tenantId: "tenant-1" },
+    from: { id: "user-1", name: "Sam", role: "user" },
     removeRecipientMention: () => text,
     getConversationReference: () => ({
       conversation: { id: "conv-1" },
-      serviceUrl: "https://smba.example/",
+      serviceUrl: "https://smba.trafficmanager.net/amer/",
     }),
   };
   return { activity } as unknown as TurnContext;
@@ -131,6 +153,50 @@ describe("TeamsAdapter inbound files", () => {
   beforeEach(() => delete process.env.clientId);
   afterEach(() => {
     if (prevClientId !== undefined) process.env.clientId = prevClientId;
+  });
+
+  it("starts fresh file, byte, and time budgets for each message after construction", async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const adapter = new TeamsAdapter({
+        files: {
+          maxFiles: 1,
+          maxBytesPerFile: 3,
+          maxBytesPerMessage: 3,
+          downloadTimeoutMs: 10,
+          maxDownloadTimeMs: 10,
+        },
+      });
+      const sink = mockSink();
+      const handler = adapter as unknown as {
+        handleActivity(
+          context: TurnContext,
+          ingress: ReturnType<typeof mockSink>,
+        ): Promise<void>;
+      };
+      for (const payload of ["one", "two"]) {
+        now += 100; // Exceeds both the construction time and the previous message's deadline.
+        await handler.handleActivity(
+          messageContext("hi", [
+            {
+              contentType: "text/plain",
+              name: "file.txt",
+              contentUrl: `data:text/plain,${payload}`,
+            },
+          ]),
+          sink,
+        );
+        await flush();
+        expect(sink.onTurn.mock.calls.at(-1)![0].contentParts).toContainEqual({
+          type: "text",
+          text: expect.stringContaining(payload),
+        });
+      }
+      expect(sink.onTurn).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("delivers an uploaded CSV to the agent as a content part on the turn", async () => {
@@ -152,6 +218,22 @@ describe("TeamsAdapter inbound files", () => {
     expect(sink.onTurn).toHaveBeenCalledTimes(1);
     const turn = sink.onTurn.mock.calls[0]![0];
     expect(turn.userText).toBe("chart this");
+    expect(turn.actor).toEqual({
+      id: "user-1",
+      kind: "human",
+      name: "Sam",
+    });
+    expect(turn.identityContext).toEqual(
+      expect.objectContaining({
+        tenant: { id: "tenant-1" },
+        conversation: { id: "conv-1", kind: "conversation" },
+        trigger: "message",
+        event: {
+          id: "event-1",
+          occurredAt: "2026-07-31T12:00:00.000Z",
+        },
+      }),
+    );
     expect(turn.contentParts).toBeDefined();
     // Leads with the user's text, then the decoded CSV as a text part.
     expect(turn.contentParts[0]).toEqual({ type: "text", text: "chart this" });
@@ -160,8 +242,69 @@ describe("TeamsAdapter inbound files", () => {
     expect(csvPart.text).toContain("month,sev1");
   });
 
-  it("leaves contentParts undefined when there are no attachments", async () => {
-    const adapter = new TeamsAdapter({});
+  it.each([
+    {
+      files: { maxFiles: 1 },
+      url: "https://attacker.example/file",
+      reason: "file limit",
+    },
+    {
+      files: { maxBytesPerMessage: 3 },
+      url: "data:application/octet-stream,abc",
+      reason: "byte cap",
+    },
+  ])(
+    "shares the $reason with Graph fallback",
+    async ({ files, url, reason }) => {
+      const adapter = new TeamsAdapter({
+        clientId: "app",
+        clientSecret: "secret",
+        tenantId: "tenant",
+        files: files as FileDeliveryConfig,
+      });
+      const fetchSpy = vi.fn(() => {
+        throw new Error("Graph must not run after budget exhaustion");
+      });
+      vi.stubGlobal("fetch", fetchSpy);
+      const ctx = messageContext("hi", [
+        { contentType: "application/octet-stream", contentUrl: url },
+      ]);
+      Object.assign(ctx.activity.conversation!, {
+        conversationType: "channel",
+      });
+      Object.assign(ctx.activity, {
+        channelData: {
+          team: { aadGroupId: "team" },
+          teamsChannelId: "channel",
+        },
+      });
+      try {
+        const collect = adapter as unknown as {
+          collectInboundFileParts(
+            activity: TurnContext["activity"],
+          ): Promise<{ parts: unknown[]; notes: string[] }>;
+        };
+        const result = await collect.collectInboundFileParts(ctx.activity);
+        expect(fetchSpy).not.toHaveBeenCalled();
+        expect(result.parts).toEqual([]);
+        expect(result.notes.join(" ")).toContain(reason);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    undefined,
+    {
+      maxFiles: 0,
+      maxBytesPerFile: 0,
+      maxBytesPerMessage: 0,
+      downloadTimeoutMs: 0,
+      maxDownloadTimeMs: 0,
+    },
+  ])("delivers text-only turns with file limits %j", async (files) => {
+    const adapter = new TeamsAdapter({ files });
     const sink = mockSink();
     const ctx = messageContext("hi");
 
@@ -169,7 +312,9 @@ describe("TeamsAdapter inbound files", () => {
     await (adapter as any).handleActivity(ctx, sink);
     await flush();
 
+    expect(sink.onTurn).toHaveBeenCalledTimes(1);
     const turn = sink.onTurn.mock.calls[0]![0];
+    expect(turn.userText).toBe("hi");
     expect(turn.contentParts).toBeUndefined();
   });
 });
@@ -241,5 +386,67 @@ describe("TeamsAdapter typing heartbeat", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("TeamsAdapter.postEphemeral", () => {
+  it.each([
+    ["a known participant", "u", { id: "u" }],
+    ["an unknown participant", "u", undefined],
+    ["a participant without an id", "u", {}],
+    ["an unknown participant's actor", { id: "u", kind: "human" }, undefined],
+  ])(
+    "replies privately to %s in a personal chat",
+    async (_label, user, who) => {
+      const adapter = new TeamsAdapter({});
+      const ref = { id: "m1", conversationKey: "k" };
+      vi.spyOn(adapter, "post").mockResolvedValue(ref as never);
+      const target = {
+        conversationKey: "k",
+        reference: {
+          conversation: { conversationType: "personal" },
+          user: who,
+        },
+      };
+      await expect(
+        adapter.postEphemeral(target as never, user as never, []),
+      ).resolves.toEqual({ ok: true, usedFallback: false, ref });
+    },
+  );
+
+  it.each([
+    ["someone else", "other", { id: "u" }],
+    ["someone else's actor", { id: "other", kind: "human" }, { id: "u" }],
+    ["a missing participant and actor id", { kind: "human" }, undefined],
+    ["an empty participant and recipient id", "", { id: "" }],
+  ])("declines to reach %s in a personal chat", async (_label, user, who) => {
+    const adapter = new TeamsAdapter({});
+    const post = vi
+      .spyOn(adapter, "post")
+      .mockResolvedValue({ id: "m1", conversationKey: "k" });
+    const target = {
+      conversationKey: "k",
+      reference: {
+        conversation: { conversationType: "personal" },
+        user: who,
+      },
+    };
+    await expect(
+      adapter.postEphemeral(target as never, user as never, []),
+    ).resolves.toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each(["groupChat", "channel"])("declines in a %s", async (type) => {
+    const adapter = new TeamsAdapter({});
+    const post = vi.spyOn(adapter, "post");
+    const target = {
+      conversationKey: "k",
+      reference: { conversation: { conversationType: type } },
+    };
+    await expect(
+      adapter.postEphemeral(target as never, "u", []),
+    ).resolves.toBeNull();
+    expect(post).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="548" viewBox="0 0 880 548" fill="none" role="img" aria-labelledby="t d">
+  <title id="t">The agentic product stack</title>
+  <desc id="d">Four layers, each building on the one below. 01 Connect: AG-UI Protocol, the open protocol between agents and users (open protocol). 02 Build: CopilotKit SDKs for React, Angular, Vue, React Native and Channels, with chat, generative UI, shared state and human-in-the-loop (MIT, open source). 03 Improve: CopilotKit Intelligence, with AG-UI Streams, User Memories, Continual Learning and Product Analytics (cloud-hosted or self-hosted). 04 Deploy to your team: OpenBot, open-source AI coworkers that each get their own computer (MIT), and OpenBot for Business, AI coworkers your company owns (commercial).</desc>
+  <defs>
+    <linearGradient id="spine" x1="0" y1="477.0" x2="0" y2="90.0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8a8cff"/>
+      <stop offset="0.55" stop-color="#8a8cff" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#5ae4bb"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4a4c9a" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#4a4c9a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <style>
+    .flow { stroke-dasharray: 3 13; animation: flow 2.4s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: 32; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <ellipse cx="458.0" cy="222.0" rx="430" ry="78" fill="url(#glow)"/>
+  <path d="M34 477.0V90.0" stroke="url(#spine)" stroke-width="2" stroke-linecap="round"/>
+  <path class="flow" d="M34 477.0V90.0" stroke="#0d1117" stroke-width="2.4" stroke-opacity="0.9"/>
+  <path d="M40 477.0H60" stroke="#8a8cff" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.6"/>
+  <circle cx="34" cy="477.0" r="9" fill="#8a8cff" fill-opacity="0.16"/>
+  <circle cx="34" cy="477.0" r="4.5" fill="#8a8cff"/>
+  <path d="M40 348.0H60" stroke="#8a8cff" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.6"/>
+  <circle cx="34" cy="348.0" r="9" fill="#8a8cff" fill-opacity="0.16"/>
+  <circle cx="34" cy="348.0" r="4.5" fill="#8a8cff"/>
+  <path d="M40 219.0H60" stroke="#8a8cff" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.6"/>
+  <circle cx="34" cy="219.0" r="9" fill="#8a8cff" fill-opacity="0.16"/>
+  <circle cx="34" cy="219.0" r="4.5" fill="#8a8cff"/>
+  <path d="M40 90.0H60" stroke="#5ae4bb" stroke-width="1.5" stroke-linecap="round" stroke-opacity="0.6"/>
+  <circle cx="34" cy="90.0" r="9" fill="#5ae4bb" fill-opacity="0.16"/>
+  <circle cx="34" cy="90.0" r="4.5" fill="#5ae4bb"/>
+  <text x="62" y="35" font-family="'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="0.08em"><tspan fill="#b4b6ff" font-weight="600">04</tspan><tspan fill="#a1a1ad" font-weight="500"> / DEPLOY TO YOUR TEAM</tspan></text>
+  <text x="62" y="164" font-family="'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="0.08em"><tspan fill="#b4b6ff" font-weight="600">03</tspan><tspan fill="#a1a1ad" font-weight="500"> / IMPROVE</tspan></text>
+  <text x="62" y="293" font-family="'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="0.08em"><tspan fill="#b4b6ff" font-weight="600">02</tspan><tspan fill="#a1a1ad" font-weight="500"> / BUILD</tspan></text>
+  <text x="62" y="422" font-family="'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="0.08em"><tspan fill="#b4b6ff" font-weight="600">01</tspan><tspan fill="#a1a1ad" font-weight="500"> / CONNECT</tspan></text>
+  <rect x="60" y="53" width="362.0" height="84" rx="14" fill="#22222e"/>
+  <rect x="60.5" y="48.5" width="361.0" height="83" rx="14" fill="#1a1a24" stroke="#2c2c3a"/>
+  <text x="84" y="84" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="23" font-weight="600" letter-spacing="-0.02em" fill="#f2f2f6">OpenBot</text>
+  <text x="84" y="111" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#a1a1ad">AI coworkers, each with its own computer</text>
+  <rect x="237.0" y="63.0" width="165" height="28" rx="14" fill="#10342b" fill-opacity="1"/><circle cx="252.0" cy="77" r="3" fill="#5ae4bb"/><text x="263.0" y="81.5" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#5ae4bb">MIT · Open source</text>
+  <rect x="446.0" y="53" width="410.0" height="84" rx="14" fill="#22222e"/>
+  <rect x="446.5" y="48.5" width="409.0" height="83" rx="14" fill="#1a1a24" stroke="#2c2c3a"/>
+  <text x="470.0" y="84" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="23" font-weight="600" letter-spacing="-0.02em" fill="#f2f2f6">OpenBot for Business</text>
+  <text x="470.0" y="111" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#a1a1ad">AI coworkers your company owns</text>
+  <rect x="721.0" y="63.0" width="115" height="28" rx="14" fill="#3a2610" fill-opacity="1"/><circle cx="736.0" cy="77" r="3" fill="#ffac4d"/><text x="747.0" y="81.5" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#ffac4d">Commercial</text>
+  <circle cx="434.0" cy="90.0" r="11" fill="#1a1a24" stroke="#2c2c3a"/>
+  <path d="M429.5 90.0H438.0M434.5 86.5L438.0 90.0L434.5 93.5" stroke="#8a8cff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="60" y="182" width="796" height="84" rx="14" fill="#4a4c9a"/>
+  <rect x="60" y="177" width="796" height="84" rx="14" fill="#24234a" stroke="#8a8cff" stroke-width="1.5"/>
+  <text x="84" y="213" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="23" font-weight="600" letter-spacing="-0.02em" fill="#f2f2f6">CopilotKit Intelligence</text>
+  <text x="84" y="240" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#a1a1ad">AG-UI Streams, User Memories, Continual Learning, Product Analytics</text>
+  <rect x="600" y="192.0" width="236" height="28" rx="14" fill="#16162a" fill-opacity="1" stroke="#4a4c9a"/><circle cx="615" cy="206" r="3" fill="#b4b6ff"/><text x="626" y="210.5" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#b4b6ff">Cloud-hosted or self-hosted</text>
+  <rect x="60" y="311" width="796" height="84" rx="14" fill="#22222e"/>
+  <rect x="60.5" y="306.5" width="795" height="83" rx="14" fill="#1a1a24" stroke="#2c2c3a"/>
+  <text x="84" y="342" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="23" font-weight="600" letter-spacing="-0.02em" fill="#f2f2f6">CopilotKit SDKs</text>
+  <text x="288" y="341" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#a1a1ad">React · Angular · Vue · React Native · Channels</text>
+  <text x="84" y="369" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#a1a1ad">Chat, generative UI, shared state, human-in-the-loop</text>
+  <rect x="671" y="321.0" width="165" height="28" rx="14" fill="#10342b" fill-opacity="1"/><circle cx="686" cy="335" r="3" fill="#5ae4bb"/><text x="697" y="339.5" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#5ae4bb">MIT · Open source</text>
+  <rect x="60" y="440" width="796" height="84" rx="14" fill="#22222e"/>
+  <rect x="60.5" y="435.5" width="795" height="83" rx="14" fill="#1a1a24" stroke="#2c2c3a"/>
+  <text x="84" y="471" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="23" font-weight="600" letter-spacing="-0.02em" fill="#f2f2f6">AG-UI Protocol</text>
+  <text x="84" y="498" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="16" font-weight="500" fill="#a1a1ad">The open protocol between agents and users</text>
+  <rect x="700" y="450.0" width="136" height="28" rx="14" fill="#10342b" fill-opacity="1"/><circle cx="715" cy="464" r="3" fill="#5ae4bb"/><text x="726" y="468.5" font-family="'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#5ae4bb">Open protocol</text>
+</svg>

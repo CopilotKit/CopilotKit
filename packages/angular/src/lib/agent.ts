@@ -8,6 +8,7 @@ import {
   untracked,
 } from "@angular/core";
 import { CopilotKit } from "./copilotkit";
+import { InterruptController, type InterruptRunner } from "./interrupt";
 import type { AbstractAgent } from "@ag-ui/client";
 import type { AgentSubscriber, Message, State } from "@ag-ui/client";
 import { DEFAULT_AGENT_ID } from "@copilotkit/shared";
@@ -21,10 +22,20 @@ import {
  *  CopilotKitCore so the types stay in sync automatically. Injected
  *  by the factory so that AgentStore stays decoupled from the concrete class. */
 type SubscribeToAgentFn = CopilotKitCore["subscribeToAgentWithOptions"];
-type AgentWithHeaders = AbstractAgent & { headers?: Record<string, string> };
+type AgentWithCredentials = AbstractAgent & {
+  credentials?: RequestCredentials;
+};
 
-function hasAgentHeaders(agent: AbstractAgent): agent is AgentWithHeaders {
-  return "headers" in agent;
+const missingInterruptRunner: InterruptRunner = async () => {
+  throw new Error(
+    "AgentStore.interruptController requires a store created by injectAgentStore().",
+  );
+};
+
+function hasAgentCredentials(
+  agent: AbstractAgent,
+): agent is AgentWithCredentials {
+  return "credentials" in agent;
 }
 
 export class AgentStore {
@@ -34,18 +45,24 @@ export class AgentStore {
   readonly #isRunning: WritableSignal<boolean>;
   readonly #messages: WritableSignal<Message[]>;
   readonly #state: WritableSignal<unknown>;
+  #unregisterDestroy?: () => void;
+  #tornDown = false;
 
   readonly agent: AbstractAgent;
   readonly isRunning: Signal<boolean>;
   readonly messages: Signal<Message[]>;
   readonly state: Signal<unknown>;
+  /** Unfiltered interrupt controller bound to this store's agent. */
+  readonly interruptController: InterruptController;
 
   constructor(
     abstractAgent: AbstractAgent,
     destroyRef: DestroyRef,
     subscribeToAgent: SubscribeToAgentFn,
+    interruptRunner: InterruptRunner = missingInterruptRunner,
   ) {
     this.agent = abstractAgent;
+    this.interruptController = new InterruptController(interruptRunner);
     // A connected agent can already carry restored thread data before this
     // store subscribes. Seed the signals synchronously so the first render is
     // complete instead of waiting for a future mutation that may never occur.
@@ -68,6 +85,9 @@ export class AgentStore {
       onRunInitialized: () => {
         this.#isRunning.set(true);
       },
+      onRunStartedEvent: () => {
+        this.#isRunning.set(abstractAgent.isRunning);
+      },
       onRunFinalized: () => {
         this.#isRunning.set(false);
       },
@@ -77,19 +97,29 @@ export class AgentStore {
       // Protocol-level RUN_ERROR event (distinct from onRunFailed which
       // handles local exceptions like network errors).
       onRunErrorEvent: () => {
-        this.#isRunning.set(false);
+        // A replayed error does not end the connection restoring history.
+        this.#isRunning.set(abstractAgent.isRunning);
       },
     });
+    // Preserve the store projection as the agent's first subscriber so its
+    // synchronous message/state updates keep their existing timing.
+    untracked(() => this.interruptController.connect(abstractAgent));
 
-    destroyRef.onDestroy(() => {
+    this.#unregisterDestroy = destroyRef.onDestroy(() => {
       this.teardown();
     });
   }
 
   teardown(): void {
+    if (this.#tornDown) return;
+    this.#tornDown = true;
+    this.#unregisterDestroy?.();
+    this.#unregisterDestroy = undefined;
     if (this.#subscription) {
       this.#subscription.unsubscribe();
     }
+    // Agent swaps can tear down a store while the factory computed is running.
+    untracked(() => this.interruptController.destroy());
   }
 }
 
@@ -114,6 +144,8 @@ export class CopilotkitAgentFactory {
       this.#copilotkit.core.subscribeToAgentWithOptions.bind(
         this.#copilotkit.core,
       );
+    const interruptRunner: InterruptRunner = (agent, runOptions) =>
+      this.#copilotkit.core.runAgent({ agent, ...runOptions });
 
     const resolveAgent = (): AbstractAgent => {
       const resolvedAgentId = agentId() || DEFAULT_AGENT_ID;
@@ -143,11 +175,15 @@ export class CopilotkitAgentFactory {
           runtimeConnectionStatus ===
             CopilotKitCoreRuntimeConnectionStatus.Error)
       ) {
-        const headers = this.#copilotkit.headers();
+        const credentials = this.#copilotkit.credentials();
         const cached = this.#provisionalCache.get(resolvedAgentId);
         if (cached) {
-          if (hasAgentHeaders(cached.provisional)) {
-            cached.provisional.headers = { ...headers };
+          // Void, never invokes the builder: installs `ɵruntimeFetch` on a
+          // `ProxiedCopilotRuntimeAgent`, which resolves headers fresh at
+          // send time (#1937) rather than baking in a snapshot here.
+          this.#copilotkit.core.applyHeadersToAgent(cached.provisional);
+          if (hasAgentCredentials(cached.provisional)) {
+            cached.provisional.credentials = credentials;
           }
           return cached.provisional;
         }
@@ -156,10 +192,9 @@ export class CopilotkitAgentFactory {
           runtimeUrl,
           agentId: resolvedAgentId,
           transport: this.#copilotkit.runtimeTransport(),
+          credentials,
         });
-        if (hasAgentHeaders(provisional)) {
-          provisional.headers = { ...headers };
-        }
+        this.#copilotkit.core.applyHeadersToAgent(provisional);
         const handoff = new AgentHandoffBridge(provisional);
         this.#provisionalCache.set(resolvedAgentId, handoff);
         return provisional;
@@ -183,7 +218,11 @@ export class CopilotkitAgentFactory {
       this.#copilotkit.runtimeConnectionStatus();
       this.#copilotkit.runtimeUrl();
       this.#copilotkit.runtimeTransport();
-      this.#copilotkit.headers();
+      // Keyed on the generation, not header VALUES: a builder's returned
+      // token can change on every resolution without a new source ever being
+      // set, and this must not re-run `resolveAgent` on that (#1937).
+      this.#copilotkit.ɵheadersGeneration();
+      this.#copilotkit.credentials();
 
       const agent = resolveAgent();
 
@@ -193,7 +232,12 @@ export class CopilotkitAgentFactory {
 
       lastAgentStore?.teardown();
       lastAgent = agent;
-      lastAgentStore = new AgentStore(agent, destroyRef, subscribeToAgent);
+      lastAgentStore = new AgentStore(
+        agent,
+        destroyRef,
+        subscribeToAgent,
+        interruptRunner,
+      );
       const resolvedAgentId = agentId() || DEFAULT_AGENT_ID;
       const handoff = this.#provisionalCache.get(resolvedAgentId);
       if (handoff?.provisional === agent) {

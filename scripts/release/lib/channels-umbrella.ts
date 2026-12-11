@@ -22,9 +22,7 @@ export const FOUNDATION = [
 export const ADAPTERS = [
   "@copilotkit/channels-slack",
   "@copilotkit/channels-teams",
-  "@copilotkit/channels-intelligence",
   "@copilotkit/channels-discord",
-  "@copilotkit/channels-telegram",
   "@copilotkit/channels-whatsapp",
 ] as const;
 
@@ -52,8 +50,11 @@ export const RELEASE_AGE_EXCLUDE = [
   "@ag-ui/encoder",
   "@ag-ui/proto",
   "@ag-ui/langgraph",
+  "@ag-ui/mcp-apps-middleware",
   "@ag-ui/a2ui-middleware",
   "@ag-ui/a2ui-toolkit",
+  "@ag-ui/mcp-middleware",
+  "@ag-ui/mcp-apps-middleware",
 ] as const;
 
 export function createConsumerWorkspaceYaml(): string {

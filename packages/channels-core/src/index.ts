@@ -2,11 +2,22 @@
 
 // Channel orchestration
 export { createChannel } from "./create-channel.js";
+export {
+  isolateAgentInstance,
+  resolveChannelConcurrency,
+} from "./create-channel.js";
+// Applied to every Channel agent by default; exported for the adapter packages
+// and for anyone driving an agent outside a Channel.
+export { sanitizeAgentEventStream } from "./sanitize-agent-events.js";
+// The usual `agent` for a Channel is an AG-UI agent over HTTP. Re-exported so
+// wiring one up needs no second import (any `AbstractAgent` still works).
+export { HttpAgent } from "@ag-ui/client";
 export type {
   Channel,
   CreateChannelOptions,
-  ManagedChannelProvider,
+  ReplyContinuationOptions,
   ChannelHandler,
+  WelcomeHandler,
   ThreadStartHandler,
   ReactionEvent,
   ReactionHandler,
@@ -16,13 +27,50 @@ export type {
   ModalCloseHandler,
   StoreConfig,
   LockConflictDecision,
+  ChannelConcurrency,
   StatefulThread,
   ChannelComponent,
+  ChannelComponentRegistration,
 } from "./create-channel.js";
+export { defineChannelComponent } from "./channel-component.js";
+export type {
+  ChannelComponentDefinition,
+  ChannelComponentPlatform,
+  ChannelComponentRenderContext,
+} from "./channel-component.js";
+export {
+  channelActorIdentity,
+  ChannelIdentityResolutionError,
+  ChannelIdentityResultError,
+  resolveChannelUser,
+} from "./identity.js";
+export type {
+  ChannelActorIdentity,
+  ChannelConversation,
+  ChannelEvent,
+  ChannelIdentifyUser,
+  ChannelIdentityContext,
+  ChannelInstallation,
+  ChannelTenant,
+  IngressIdentityContext,
+} from "./identity.js";
 
 // Thread
-export { Thread } from "./thread.js";
-export type { ThreadDeps } from "./thread.js";
+export {
+  ChannelChoiceAbortedError,
+  ChannelChoiceInitiatorUnknownError,
+  ChannelChoiceSupersededError,
+  ChannelChoiceTimeoutError,
+  DEFAULT_AWAIT_CHOICE_ANSWERABLE_BY,
+  DEFAULT_AWAIT_CHOICE_TIMEOUT_MS,
+  Thread,
+} from "./thread.js";
+export type {
+  ChoiceControl,
+  ChoiceWaiter,
+  ResumeOptions,
+  ThreadDeps,
+} from "./thread.js";
 
 // Platform adapter boundary
 export type {
@@ -34,6 +82,7 @@ export type {
   InteractionEvent,
   IncomingCommand,
   IncomingThreadStart,
+  IncomingWelcome,
   IncomingReaction,
   IncomingModalSubmit,
   IncomingModalClose,
@@ -44,8 +93,13 @@ export type {
   AgentSession,
   CapturedToolCall,
   CapturedInterrupt,
+  ChannelAgentLifecycleArgs,
+  ChannelAgentLoopResult,
+  CanonicalRunIdentity,
   UserQuery,
   NativePayload,
+  StagedFile,
+  StageFileArgs,
 } from "./platform-adapter.js";
 
 // Slash commands
@@ -62,10 +116,27 @@ export type {
 
 // Action store
 export { InMemoryActionStore } from "./action-store.js";
-export type { ActionStore, ActionSnapshot } from "./action-store.js";
+export type {
+  ActionStore,
+  ActionSnapshot,
+  ActionContinuationContext,
+  ActionContinuationBinding,
+  ActionContinuationInitiator,
+  ActionContinuationSnapshot,
+} from "./action-store.js";
 
 // Action registry
-export { ActionRegistry, ActionExpiredError } from "./action-registry.js";
+export {
+  ActionRegistry,
+  ActionAlreadyClaimedError,
+  ActionContinuationMismatchError,
+  ActionExpiredError,
+  ActionInitiatorMismatchError,
+  ActionScopeMismatchError,
+  DEFAULT_ACTION_RETENTION_MS,
+  DEFAULT_MAX_HOT_ACTIONS,
+} from "./action-registry.js";
+export type { ActionDispatchScope } from "./action-registry.js";
 
 // State store
 export type { StateStore } from "./state/state-store.js";
@@ -80,11 +151,7 @@ export { createStateBackedConversationStore } from "./state/state-conversation-s
 
 // Transcripts
 export { Transcripts } from "./transcripts.js";
-export type {
-  TranscriptEntry,
-  Identity,
-  TranscriptsConfig,
-} from "./transcripts.js";
+export type { TranscriptEntry, TranscriptsConfig } from "./transcripts.js";
 
 // Tools & context
 export {
@@ -100,6 +167,11 @@ export type {
   ContextEntry,
   AgentToolDescriptor,
 } from "./tools.js";
+// Parameter-schema builder for the `lookup_<platform>_user` tool every
+// adapter ships. Lets an adapter describe a one-string parameter without
+// declaring `zod` (PE-30) — see `standard-schema.ts` for why that matters.
+export { singleStringParameterSchema } from "./standard-schema.js";
+export type { SingleStringParameterSchema } from "./standard-schema.js";
 
 // Id / serialization helpers
 export { mintId, stableStringify } from "./mint-id.js";
@@ -107,11 +179,38 @@ export { mintId, stableStringify } from "./mint-id.js";
 // Run loop
 export { runAgentLoop } from "./run-loop.js";
 export type { RunLoopArgs } from "./run-loop.js";
+export {
+  ChannelContinuationRequiredError,
+  ChannelMemorySubjectRequiredError,
+  ChannelMemoryUnavailableError,
+  ChannelMemoryUserRequiredError,
+} from "./thread.js";
+export {
+  channelDeliveryErrorDetails,
+  ChannelDeliveryTerminatedError,
+  isChannelDeliveryTerminatedError,
+} from "./delivery-error.js";
+export type {
+  ChannelDeliveryErrorDetails,
+  ChannelDeliveryTerminatedErrorOptions,
+} from "./delivery-error.js";
 
-// Pure, per-platform codec seam (shared with the Channel/Connector-Outbox path).
+// Pure per-platform codec seam shared with managed Intelligence delivery.
 // The Intelligence Channel adapter itself lives in
 // `@copilotkit/channels-intelligence`.
 export type { PlatformCodec } from "./codec.js";
+
+// Per-run Intelligence Memory grants.
+export {
+  ChannelMemoryGrantInvalidError,
+  hasMemoryAccess,
+  resolveMemoryGrant,
+} from "./memory.js";
+export type {
+  MemoryAccess,
+  MemoryGrant,
+  ResolvedChannelMemory,
+} from "./memory.js";
 
 // Test utilities (also surfaces them for downstream adapter packages' tests).
 export { FakeAdapter, makeFakeRunRenderer } from "./testing/fake-adapter.js";
@@ -119,3 +218,7 @@ export { FakeAgent } from "./testing/fake-agent.js";
 
 // Re-export the channels-ui component vocabulary + types for convenience.
 export * from "@copilotkit/channels-ui";
+
+// Image-render config + arbitrary-JSX detection
+export * from "./render/config.js";
+export * from "./render/detect.js";

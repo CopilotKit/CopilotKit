@@ -2,7 +2,10 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import { z } from "zod";
 import { vi } from "vitest";
-import { CopilotKitProvider } from "../../../providers/CopilotKitProvider";
+import {
+  CopilotKitProvider,
+  useCopilotKit,
+} from "../../../providers/CopilotKitProvider";
 import { CopilotChatConfigurationProvider } from "../../../providers/CopilotChatConfigurationProvider";
 import CopilotChatMessageView, {
   deduplicateMessages,
@@ -157,10 +160,13 @@ describe("CopilotChatMessageView duplicate message deduplication", () => {
     const userMessages = screen.getAllByTestId("copilot-user-message");
     expect(userMessages).toHaveLength(1);
 
-    // Should NOT produce React duplicate key warnings
+    // Should NOT produce React duplicate key warnings. React's wording is
+    // "two children with the same key" — matching "duplicate key" never fired,
+    // so this assertion passed vacuously.
     const duplicateKeyWarnings = consoleSpy.mock.calls.filter(
       (call) =>
-        typeof call[0] === "string" && call[0].includes("duplicate key"),
+        typeof call[0] === "string" &&
+        call[0].includes("two children with the same key"),
     );
     expect(duplicateKeyWarnings).toHaveLength(0);
 
@@ -275,5 +281,257 @@ describe("deduplicateMessages", () => {
 
     expect(result).toHaveLength(1);
     expect((result[0] as UserMessage).content).toBe("Hello (updated)");
+  });
+});
+
+describe("deduplicateMessages duplicate tool-call ids", () => {
+  // AG-UI's TOOL_CALL_START handler appends to `toolCalls` without checking for
+  // an existing entry with that id, so re-applying a start event (which the HITL
+  // flow does when the run syncs after respond()) leaves a second copy carrying
+  // EMPTY arguments. Rendering both showed a phantom blank approval card and
+  // triggered React's "two children with the same key" warning.
+  it("collapses a duplicated tool-call id on a message that was never itself duplicated", () => {
+    const messages: Message[] = [
+      assistantMsg("a-1", "", [
+        toolCall("call_1", "openPolicyException", '{"transactionId":"t-2"}'),
+        toolCall("call_1", "openPolicyException", ""),
+      ]),
+    ];
+
+    const result = deduplicateMessages(messages);
+
+    expect(result).toHaveLength(1);
+    const toolCalls = (result[0] as AssistantMessage).toolCalls!;
+    expect(toolCalls).toHaveLength(1);
+    expect(toolCalls[0]!.id).toBe("call_1");
+    // The populated copy must win — the empty one is the redundant re-announce.
+    expect(toolCalls[0]!.function.arguments).toBe('{"transactionId":"t-2"}');
+  });
+
+  it("prefers the populated copy regardless of which order it arrives in", () => {
+    const messages: Message[] = [
+      assistantMsg("a-1", "", [
+        toolCall("call_1", "approveTransaction", ""),
+        toolCall("call_1", "approveTransaction", '{"transactionId":"t-2"}'),
+      ]),
+    ];
+
+    const toolCalls = (deduplicateMessages(messages)[0] as AssistantMessage)
+      .toolCalls!;
+
+    expect(toolCalls).toHaveLength(1);
+    expect(toolCalls[0]!.function.arguments).toBe('{"transactionId":"t-2"}');
+  });
+
+  it("keeps the first populated copy when both copies in one message carry arguments", () => {
+    // TOOL_CALL_ARGS deltas go to the first copy with that id, so a later copy
+    // in the same message can be left holding stale partial arguments.
+    const messages: Message[] = [
+      assistantMsg("a-1", "", [
+        toolCall("call_1", "captureData", '{"symptom":"headache"}'),
+        toolCall("call_1", "captureData", '{"symptom":'),
+      ]),
+    ];
+
+    const toolCalls = (deduplicateMessages(messages)[0] as AssistantMessage)
+      .toolCalls!;
+
+    expect(toolCalls).toHaveLength(1);
+    expect(toolCalls[0]!.function.arguments).toBe('{"symptom":"headache"}');
+  });
+
+  it("keeps distinct tool calls and their order", () => {
+    const messages: Message[] = [
+      assistantMsg("a-1", "", [
+        toolCall("call_1", "first", '{"a":1}'),
+        toolCall("call_2", "second", '{"b":2}'),
+      ]),
+    ];
+
+    const toolCalls = (deduplicateMessages(messages)[0] as AssistantMessage)
+      .toolCalls!;
+
+    expect(toolCalls.map((t) => t.id)).toEqual(["call_1", "call_2"]);
+  });
+
+  it("collapses duplicate tool-call ids when the message is ALSO duplicated", () => {
+    const messages: Message[] = [
+      assistantMsg("a-1", "Working", [
+        toolCall("call_1", "openPolicyException", '{"transactionId":"t-2"}'),
+      ]),
+      assistantMsg("a-1", "", [
+        toolCall("call_1", "openPolicyException", '{"transactionId":"t-2"}'),
+        toolCall("call_1", "openPolicyException", ""),
+      ]),
+    ];
+
+    const result = deduplicateMessages(messages);
+
+    expect(result).toHaveLength(1);
+    expect((result[0] as AssistantMessage).toolCalls).toHaveLength(1);
+    expect((result[0] as AssistantMessage).content).toBe("Working");
+  });
+
+  it("returns the original toolCalls array when there is nothing to collapse", () => {
+    const original = [toolCall("call_1", "only", "{}")];
+    const messages: Message[] = [assistantMsg("a-1", "", original)];
+
+    // Reference equality keeps memoized consumers from re-rendering needlessly.
+    expect(
+      (deduplicateMessages(messages)[0] as AssistantMessage).toolCalls,
+    ).toBe(original);
+  });
+});
+
+describe("deduplicateMessages interleaved tool calls", () => {
+  // A TOOL_CALL_RESULT between two TOOL_CALL_STARTs for the same parent used to
+  // leave the parent no longer last, so older @ag-ui/client versions created a
+  // second assistant message with the same id. Each copy then holds only some
+  // of the tool calls, so merging the copies must keep the calls from both.
+  it("keeps the tool calls from every copy of a duplicated assistant message", () => {
+    const messages: Message[] = [
+      assistantMsg("assistant-1", "Let me record that...", [
+        toolCall("tc-1", "captureData"),
+        toolCall("tc-2", "updateMemory"),
+      ]),
+      {
+        id: "tool-result-1",
+        role: "tool",
+        toolCallId: "tc-1",
+        content: "Recorded.",
+      },
+      assistantMsg("assistant-1", "", [toolCall("tc-3", "searchDocs")]),
+    ];
+
+    const result = deduplicateMessages(messages);
+
+    expect(result.map((m) => m.id)).toEqual(["assistant-1", "tool-result-1"]);
+    const merged = result[0] as AssistantMessage;
+    expect(merged.content).toBe("Let me record that...");
+    expect(merged.toolCalls?.map((tc) => tc.id)).toEqual([
+      "tc-1",
+      "tc-2",
+      "tc-3",
+    ]);
+  });
+
+  it("does not let a blank later copy of a tool call replace a populated one", () => {
+    const messages: Message[] = [
+      assistantMsg("assistant-1", "", [
+        toolCall("tc-1", "captureData", '{"symptom":"headache"}'),
+      ]),
+      assistantMsg("assistant-1", "", [
+        toolCall("tc-1", "captureData", ""),
+        toolCall("tc-2", "updateMemory"),
+      ]),
+    ];
+
+    const toolCalls = (deduplicateMessages(messages)[0] as AssistantMessage)
+      .toolCalls!;
+
+    expect(toolCalls.map((tc) => tc.id)).toEqual(["tc-1", "tc-2"]);
+    expect(toolCalls[0]!.function.arguments).toBe('{"symptom":"headache"}');
+  });
+
+  it("uses the later copy's arguments when both copies are populated", () => {
+    // Streaming updates grow the arguments, so the later copy is the freshest.
+    const messages: Message[] = [
+      assistantMsg("assistant-1", "", [
+        toolCall("tc-1", "captureData", '{"symptom":'),
+      ]),
+      assistantMsg("assistant-1", "", [
+        toolCall("tc-1", "captureData", '{"symptom":"headache"}'),
+      ]),
+    ];
+
+    const toolCalls = (deduplicateMessages(messages)[0] as AssistantMessage)
+      .toolCalls!;
+
+    expect(toolCalls).toHaveLength(1);
+    expect(toolCalls[0]!.function.arguments).toBe('{"symptom":"headache"}');
+  });
+});
+
+const follows = (earlier: Element, later: Element) =>
+  !!(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+describe("CopilotChatMessageView queued messages", () => {
+  const sent = userMsg("u1", "Book a call");
+  const queued: UserMessage[] = [
+    userMsg("q1", "First queued"),
+    userMsg("q2", "Second queued"),
+  ];
+
+  // Shows a card the way a pending interrupt does.
+  function InterruptCard() {
+    const { copilotkit } = useCopilotKit();
+    React.useEffect(() => {
+      copilotkit.setInterruptElement(<div data-testid="interrupt-card" />);
+      return () => copilotkit.setInterruptElement(null);
+    }, [copilotkit]);
+    return null;
+  }
+
+  it("renders them in order after the interrupt card and the cursor", () => {
+    render(
+      <CopilotKitProvider>
+        <CopilotChatConfigurationProvider
+          agentId={AGENT_ID}
+          threadId={THREAD_ID}
+        >
+          <InterruptCard />
+          <CopilotChatMessageView
+            messages={[sent]}
+            queuedMessages={queued}
+            isRunning
+          />
+        </CopilotChatConfigurationProvider>
+      </CopilotKitProvider>,
+    );
+
+    const first = screen.getByText("First queued");
+    const second = screen.getByText("Second queued");
+    expect(follows(screen.getByText("Book a call"), first)).toBe(true);
+    expect(follows(screen.getByTestId("interrupt-card"), first)).toBe(true);
+    expect(follows(screen.getByTestId("copilot-loading-cursor"), first)).toBe(
+      true,
+    );
+    expect(follows(first, second)).toBe(true);
+  });
+
+  it("hands them to a children render prop as queuedMessageElements", () => {
+    const children = vi.fn(
+      ({
+        messageElements,
+        queuedMessageElements,
+      }: {
+        messageElements: React.ReactElement[];
+        queuedMessageElements: React.ReactElement[];
+      }) => (
+        <div>
+          {messageElements}
+          <div data-testid="queued-slot">{queuedMessageElements}</div>
+        </div>
+      ),
+    );
+    render(
+      <CopilotKitProvider>
+        <CopilotChatConfigurationProvider
+          agentId={AGENT_ID}
+          threadId={THREAD_ID}
+        >
+          <CopilotChatMessageView messages={[sent]} queuedMessages={queued}>
+            {children}
+          </CopilotChatMessageView>
+        </CopilotChatConfigurationProvider>
+      </CopilotKitProvider>,
+    );
+
+    const lastCall = children.mock.calls[children.mock.calls.length - 1]![0];
+    // `messages` and `messageElements` stay the agent's list alone.
+    expect(lastCall.messageElements).toHaveLength(1);
+    const slot = screen.getByTestId("queued-slot");
+    expect(slot.textContent).toContain("First queued");
+    expect(slot.textContent).toContain("Second queued");
   });
 });

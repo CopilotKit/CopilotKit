@@ -1,14 +1,3 @@
-import { CodeShowcase, CodePanel } from "@/components/react/code-showcase";
-import {
-  MessageSquare,
-  Layers,
-  Code,
-  Bot,
-  Server,
-  BookOpen,
-  Play,
-  Book,
-} from "lucide-react";
 
 <CodeShowcase tabs={[
   { label: "Chat", icon: <MessageSquare />, filename: "app.tsx" },
@@ -24,7 +13,7 @@ import {
 
     export default function App() {
       return (
-        <CopilotKit runtimeUrl="/api/copilotkit">
+        <CopilotKit runtimeUrl="/api/copilotkit" useSingleEndpoint={false}>
           <YourApp />
           <CopilotSidebar/>
         </CopilotKit>
@@ -35,18 +24,24 @@ import {
   </CodePanel>
   <CodePanel>
     ```tsx title="chat.tsx"
-    import { useAgent } from "@copilotkit/react-core/v2";
+    import { useAgent, useCopilotKit } from "@copilotkit/react-core/v2";
 
     export default function Chat() {
-      const { run, messages, isRunning } = useAgent();
+      const { agent } = useAgent();
+      const { copilotkit } = useCopilotKit();
+
+      const send = () => {
+        agent.addMessage({ id: crypto.randomUUID(), role: "user", content: "Hello!" });
+        void copilotkit.runAgent({ agent });
+      };
 
       return (
         <div>
-          {messages.map((m) => (
+          {agent.messages.map((m) => (
             <p key={m.id}>{m.content}</p>
           ))}
-          <button onClick={() => run("Hello!")}>
-            {isRunning ? "Thinking..." : "Send"}
+          <button onClick={send}>
+            {agent.isRunning ? "Thinking..." : "Send"}
           </button>
         </div>
       );
@@ -59,42 +54,52 @@ import {
     import { z } from "zod";
     import { useComponent } from "@copilotkit/react-core/v2";
 
-    useComponent({
-      name: "showWeather",
-      description: "Display a weather card.",
-      parameters: z.object({
-        city: z.string(),
-        temp: z.number(),
-      }),
-      render: ({ city, temp }) => (
-        <div className="rounded border p-3">
-          <div className="font-medium">{city}</div>
-          <div className="text-2xl">{temp}°F</div>
-        </div>
-      ),
-    });
+    // Render <WeatherCardTool /> inside <CopilotKit>.
+    export function WeatherCardTool() {
+      useComponent({
+        name: "showWeather",
+        description: "Display a weather card.",
+        parameters: z.object({
+          city: z.string(),
+          temp: z.number(),
+        }),
+        render: ({ city, temp }) => (
+          <div className="rounded border p-3">
+            <div className="font-medium">{city}</div>
+            <div className="text-2xl">{temp}°F</div>
+          </div>
+        ),
+      });
+      return null;
+    }
     ```
 
   </CodePanel>
   <CodePanel>
-    ```ts title="api/copilotkit/route.ts" linenumbers
-    import { NextRequest } from "next/server";
+    ```ts title="app/api/copilotkit/[[...slug]]/route.ts" linenumbers doctest="component"
     import { HttpAgent } from "@ag-ui/client";
-    import { CopilotRuntime, copilotRuntimeNextJSAppRouterEndpoint } from "@copilotkit/runtime";
+    import {
+      CopilotRuntime,
+      createCopilotRuntimeHandler,
+      InMemoryAgentRunner,
+    } from "@copilotkit/runtime/v2";
 
     const runtime = new CopilotRuntime({
       agents: {
         default: new HttpAgent({ url: "https://your-agent.example.com" }),
       },
+      runner: new InMemoryAgentRunner(),
     });
 
-    export const POST = async (req: NextRequest) => {
-      const { handleRequest } = copilotRuntimeNextJSAppRouterEndpoint({
-        runtime,
-        endpoint: "/api/copilotkit",
-      });
-      return handleRequest(req);
-    };
+    const handler = createCopilotRuntimeHandler({
+      runtime,
+      basePath: "/api/copilotkit",
+    });
+
+    export const GET = handler;
+    export const POST = handler;
+    export const PATCH = handler;
+    export const DELETE = handler;
     ```
 
   </CodePanel>

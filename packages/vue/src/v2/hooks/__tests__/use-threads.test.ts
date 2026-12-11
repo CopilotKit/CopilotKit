@@ -44,6 +44,8 @@ const mockUseCopilotKit = useCopilotKit as ReturnType<typeof vi.fn>;
 const threadMocks = vi.hoisted(() => ({
   sockets: [] as any[],
   dispatchedContexts: [] as Array<ThreadState["context"]>,
+  /** Every environment `ɵcreateThreadStore` was constructed with. */
+  storeEnvironments: [] as Array<{ fetch?: unknown }>,
 }));
 
 function compareThreadsByActivity(left: ThreadRecord, right: ThreadRecord) {
@@ -344,7 +346,10 @@ vi.mock("@copilotkit/core", () => {
       Connected: "connected",
       Error: "error",
     },
-    ɵcreateThreadStore: () => new MockThreadStore(),
+    ɵcreateThreadStore: (environment: { fetch?: unknown }) => {
+      threadMocks.storeEnvironments.push(environment);
+      return new MockThreadStore();
+    },
     ɵselectThreads: select((state) => state.threads),
     ɵselectThreadsIsLoading: select((state) => state.isLoading),
     ɵselectThreadsError: select((state) => state.error),
@@ -357,6 +362,10 @@ vi.mock("@copilotkit/core", () => {
 
 const fetchMock = vi.fn();
 globalThis.fetch = fetchMock;
+
+const runtimeFetchMock = vi.fn((...args: unknown[]) =>
+  (fetchMock as (...a: unknown[]) => unknown)(...args),
+);
 
 const { CopilotKitCoreRuntimeConnectionStatus } =
   await import("@copilotkit/core");
@@ -387,10 +396,16 @@ type MockCopilotKit = {
   runtimeUrl: string | undefined;
   runtimeConnectionStatus: CopilotKitCoreRuntimeConnectionStatus;
   headers: Record<string, string>;
+  /**
+   * Bumped only by a real `setHeaders()` call (a new source). #1937: this —
+   * not header VALUES — is what the composable keys re-dispatch on.
+   */
+  ɵheadersGeneration: number;
   intelligence: { wsUrl?: string } | undefined;
   threadEndpoints: ThreadEndpointRuntimeInfo | undefined;
   registerThreadStore: ReturnType<typeof vi.fn>;
   unregisterThreadStore: ReturnType<typeof vi.fn>;
+  ɵruntimeFetch: typeof fetch;
 };
 
 function setupCopilotKit(
@@ -404,12 +419,14 @@ function setupCopilotKit(
     runtimeUrl,
     runtimeConnectionStatus,
     headers: { Authorization: "Bearer test-token" },
+    ɵheadersGeneration: 0,
     intelligence: {
       wsUrl: "ws://localhost:4000/client",
     },
     threadEndpoints: supportedThreadEndpoints,
     registerThreadStore: vi.fn(),
     unregisterThreadStore: vi.fn(),
+    ɵruntimeFetch: runtimeFetchMock as unknown as typeof fetch,
     ...overrides,
   });
   mockUseCopilotKit.mockReturnValue({ copilotkit });
@@ -487,8 +504,20 @@ describe("useThreads", () => {
   beforeEach(() => {
     threadMocks.sockets.splice(0);
     threadMocks.dispatchedContexts.splice(0);
+    threadMocks.storeEnvironments.splice(0);
     fetchMock.mockReset();
     setupCopilotKit();
+  });
+
+  it("builds the thread store with the core's instrumented fetch", () => {
+    const copilotkit = setupCopilotKit();
+    mountHook();
+
+    expect(threadMocks.storeEnvironments).toHaveLength(1);
+    expect(threadMocks.storeEnvironments[0]!.fetch).toBe(
+      copilotkit.value.ɵruntimeFetch,
+    );
+    expect(threadMocks.storeEnvironments[0]!.fetch).not.toBe(globalThis.fetch);
   });
 
   it("fetches threads and subscribes to the user metadata channel", async () => {
@@ -811,7 +840,7 @@ describe("useThreads", () => {
       });
     });
 
-    it("reacts to in-place header mutations", async () => {
+    it("ignores an in-place header mutation, but re-dispatches when ɵheadersGeneration changes (#1937)", async () => {
       const copilotkit = setupCopilotKit();
 
       fetchMock
@@ -835,19 +864,34 @@ describe("useThreads", () => {
         expect(getResult().isLoading.value).toBe(false);
       });
 
+      const callsBeforeMutation = fetchMock.mock.calls.length;
+
+      // A raw mutation of the headers object — no `setHeaders()`, no
+      // generation bump — must NOT re-dispatch the context or refetch. A
+      // header builder's returned token can change on every resolution
+      // without ever calling `setHeaders`, so this must never be the trigger.
       copilotkit.value.headers.Authorization = "Bearer mutated";
+      await nextTick();
+      await nextTick();
+      expect(fetchMock.mock.calls.length).toBe(callsBeforeMutation);
+
+      // A real `setHeaders()` bumps `ɵheadersGeneration` — THAT is the
+      // trigger to re-dispatch and refetch.
+      copilotkit.value = {
+        ...copilotkit.value,
+        ɵheadersGeneration: copilotkit.value.ɵheadersGeneration + 1,
+      };
 
       await vi.waitFor(() => {
         expect(fetchMock).toHaveBeenCalledWith(
           expect.stringContaining("/threads?agentId=agent-1"),
-          expect.objectContaining({
-            method: "GET",
-            headers: { Authorization: "Bearer mutated" },
-          }),
+          expect.objectContaining({ method: "GET" }),
         );
       });
 
-      expect(getResult().threads.value[0].id).toBe("t-4");
+      await vi.waitFor(() => {
+        expect(getResult().threads.value[0]?.id).toBe("t-4");
+      });
     });
 
     it("reacts to includeArchived and limit changes", async () => {

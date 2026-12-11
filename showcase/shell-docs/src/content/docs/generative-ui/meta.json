@@ -6,19 +6,31 @@
       "title": "Controlled",
       "icon": "lucide/Component",
       "defaultOpen": true,
-      "pages": ["tool-based", "tool-rendering", "state-rendering"]
+      "pages": [
+        "tool-based",
+        "tool-rendering",
+        "state-rendering"
+      ]
     },
     {
       "title": "Declarative",
       "icon": "lucide/FileJson",
       "defaultOpen": true,
-      "pages": ["...a2ui"]
+      "pages": [
+        "components",
+        "...a2ui",
+        "json-render",
+        "hashbrown"
+      ]
     },
     {
       "title": "Open-Ended",
       "icon": "lucide/Globe",
       "defaultOpen": true,
-      "pages": ["mcp-apps"]
+      "pages": [
+        "mcp-apps",
+        "open-generative-ui"
+      ]
     }
   ]
 }

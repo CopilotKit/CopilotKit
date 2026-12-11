@@ -1,4 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
+import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   e2eChatToolsDriver,
   createE2eSmokeDriver,
@@ -8,6 +12,7 @@ import {
   CvdiagProbeSession,
   wirePlaywrightPage,
   FIRST_TOKEN_GRACE_MS,
+  SEND_ENABLED_SELECTOR,
 } from "./d4-chat-roundtrip.js";
 import { filterEdgeHeaders } from "../../cvdiag/index.js";
 import { computeAbReport } from "../../cvdiag/ab-report.js";
@@ -24,6 +29,16 @@ import type { BrowserPool } from "../helpers/browser-pool.js";
 import type { Browser } from "playwright";
 import { logger } from "../../logger.js";
 import type { ProbeContext, ProbeResult } from "../../types/index.js";
+
+beforeEach(() => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(null, { status: 204 }),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 // Driver-level tests for the Playwright-in-process e2e-smoke driver. The
 // real chromium launch path is never exercised here — tests inject a
@@ -134,6 +149,44 @@ function baseCtx(extra: Partial<ProbeContext> = {}): ProbeContext {
   };
 }
 
+function delivery(expectedCount = 1) {
+  const events: {
+    url: string;
+    errorClass: string;
+    responseStatus: number | null;
+  }[] = [];
+  let delivered!: () => void;
+  const done = new Promise<void>((resolve) => {
+    delivered = resolve;
+  });
+  return {
+    events,
+    handler(event: (typeof events)[number]) {
+      events.push(event);
+      if (events.length === expectedCount) delivered();
+    },
+    async wait() {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          done,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () =>
+                reject(
+                  new Error("failed-request diagnostic was not delivered"),
+                ),
+              250,
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
+
 class CapturingWriter {
   results: ProbeResult<unknown>[] = [];
   async write(r: ProbeResult<unknown>): Promise<unknown> {
@@ -203,6 +256,51 @@ describe("e2eChatToolsDriver L3 (chat)", () => {
     expect(chat?.state).toBe("green");
     // Browser must always be torn down.
     expect(state.closed).toBe(true);
+  });
+
+  it("clears backend thread state once without changing a green result when cleanup rejects", async () => {
+    const { browser, state } = makeBrowser([{ assistantText: "Hi there!" }]);
+    const driver = createE2eSmokeDriver({ launcher: async () => browser });
+    const writer = new CapturingWriter();
+    const fetchSpy = vi.mocked(globalThis.fetch);
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    fetchSpy.mockImplementationOnce(async () => {
+      expect(state.closed).toBe(true);
+      throw new Error("thread clear rejected");
+    });
+
+    const result = await driver.run(baseCtx({ writer }), {
+      key: "e2e-smoke:foo",
+      backendUrl: "https://backend.example.com",
+      publicUrl: "https://public.example.com",
+      demos: [],
+    });
+
+    expect(result).toEqual({
+      key: "e2e-smoke:foo",
+      state: "green",
+      signal: {
+        shape: "package",
+        slug: "foo",
+        backendUrl: "https://backend.example.com",
+        l3: "green",
+        l4: "skipped",
+        failureSummary: "",
+      },
+      observedAt: "2026-04-21T00:00:00.000Z",
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://backend.example.com/api/copilotkit-voice/threads/clear",
+      {
+        method: "POST",
+        signal: expect.any(AbortSignal),
+      },
+    );
+    expect(warnSpy).toHaveBeenCalledWith(
+      "probe.e2e.threads-clear-failed",
+      expect.objectContaining({ slug: "foo", err: "thread clear rejected" }),
+    );
   });
 
   it("red when chat yields an empty assistant response", async () => {
@@ -1348,6 +1446,253 @@ describe("d4 CVDIAG probe instrumentation (L1-A)", () => {
   });
 });
 
+describe("wirePlaywrightPage failed-request diagnostics", () => {
+  function pageEvents() {
+    const handlers = new Map<string, ((arg: unknown) => void)[]>();
+    const page = wirePlaywrightPage({
+      goto: async () => null,
+      type: async () => {},
+      press: async () => {},
+      waitForSelector: async () => {},
+      textContent: async () => null,
+      evaluate: async <R>() => "" as unknown as R,
+      close: async () => {},
+      on(event, handler) {
+        const list = handlers.get(event) ?? [];
+        list.push(handler);
+        handlers.set(event, list);
+      },
+    });
+    return {
+      page,
+      fire(event: string, arg: unknown) {
+        for (const handler of handlers.get(event) ?? []) handler(arg);
+      },
+    };
+  }
+
+  it("delivers one diagnostic when the Playwright response Promise resolves null", async () => {
+    const { page, fire } = pageEvents();
+    const observed = delivery();
+    page.onRequestFailed?.(observed.handler);
+    fire("requestfailed", {
+      url: () => "https://x.example.com/api/copilotkit",
+      failure: () => ({ errorText: "net::ERR_ABORTED" }),
+      response: () => Promise.resolve(null),
+    });
+    await observed.wait();
+    expect(observed.events).toEqual([
+      {
+        url: "https://x.example.com/api/copilotkit",
+        errorClass: "net::ERR_ABORTED",
+        responseStatus: null,
+      },
+    ]);
+  });
+
+  it.each([
+    ["resolved status", () => Promise.resolve({ status: () => 503 }), 503],
+    [
+      "synchronous response throw",
+      () => {
+        throw new Error("closed");
+      },
+      null,
+    ],
+    [
+      "status accessor throw",
+      () =>
+        Promise.resolve({
+          status: () => {
+            throw new Error("closed");
+          },
+        }),
+      null,
+    ],
+  ] as const)(
+    "retains the request diagnostic for %s",
+    async (_, response, responseStatus) => {
+      const { page, fire } = pageEvents();
+      const observed = delivery();
+      page.onRequestFailed?.(observed.handler);
+      expect(() =>
+        fire("requestfailed", {
+          url: () => "https://x.example.com/failed",
+          failure: () => ({ errorText: "net::ERR_ABORTED" }),
+          response,
+        }),
+      ).not.toThrow();
+      await observed.wait();
+      expect(observed.events).toEqual([
+        {
+          url: "https://x.example.com/failed",
+          errorClass: "net::ERR_ABORTED",
+          responseStatus,
+        },
+      ]);
+    },
+  );
+
+  it.each([null, undefined])(
+    "uses unknown when failure is %s",
+    async (failure) => {
+      const { page, fire } = pageEvents();
+      const observed = delivery();
+      page.onRequestFailed?.(observed.handler);
+      fire("requestfailed", {
+        url: () => "https://x.example.com/failed",
+        failure: failure === undefined ? undefined : () => failure,
+        response: () => Promise.resolve(null),
+      });
+      await observed.wait();
+      expect(observed.events).toEqual([
+        {
+          url: "https://x.example.com/failed",
+          errorClass: "unknown",
+          responseStatus: null,
+        },
+      ]);
+    },
+  );
+
+  it("retains captured URL and error when response lookup rejects after dispatch", async () => {
+    const { page, fire } = pageEvents();
+    const observed = delivery();
+    page.onRequestFailed?.(observed.handler);
+    let rejectResponse!: (error: Error) => void;
+    const response = new Promise<null>((_, reject) => {
+      rejectResponse = reject;
+    });
+    let url = "https://x.example.com/failed";
+    let errorText = "net::ERR_ABORTED";
+    fire("requestfailed", {
+      url: () => url,
+      failure: () => ({ errorText }),
+      response: () => response,
+    });
+    expect(observed.events).toEqual([]);
+    url = "https://x.example.com/changed";
+    errorText = "changed";
+    rejectResponse(
+      new Error("Target page, context or browser has been closed"),
+    );
+    await observed.wait();
+    expect(observed.events).toEqual([
+      {
+        url: "https://x.example.com/failed",
+        errorClass: "net::ERR_ABORTED",
+        responseStatus: null,
+      },
+    ]);
+  });
+
+  it("keeps independent requests associated when responses settle in reverse order", async () => {
+    const { page, fire } = pageEvents();
+    const observed = delivery(2);
+    page.onRequestFailed?.(observed.handler);
+    let resolveFirst!: (response: { status(): number }) => void;
+    let rejectSecond!: (error: Error) => void;
+    const first = new Promise<{ status(): number }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    const second = new Promise<null>((_, reject) => {
+      rejectSecond = reject;
+    });
+    fire("requestfailed", {
+      url: () => "https://x.example.com/first",
+      failure: () => ({ errorText: "first error" }),
+      response: () => first,
+    });
+    fire("requestfailed", {
+      url: () => "https://x.example.com/second",
+      failure: () => ({ errorText: "second error" }),
+      response: () => second,
+    });
+    rejectSecond(new Error("closed"));
+    resolveFirst({ status: () => 502 });
+    await observed.wait();
+    expect(observed.events).toHaveLength(2);
+    expect(observed.events).toEqual(
+      expect.arrayContaining([
+        {
+          url: "https://x.example.com/first",
+          errorClass: "first error",
+          responseStatus: 502,
+        },
+        {
+          url: "https://x.example.com/second",
+          errorClass: "second error",
+          responseStatus: null,
+        },
+      ]),
+    );
+  });
+
+  it("contains a throwing diagnostic consumer", async () => {
+    const { page, fire } = pageEvents();
+    const observed = delivery();
+    page.onRequestFailed?.((event) => {
+      observed.handler(event);
+      throw new Error("consumer failed");
+    });
+    expect(() =>
+      fire("requestfailed", {
+        url: () => "https://x.example.com/failed",
+        failure: () => ({ errorText: "net::ERR_ABORTED" }),
+        response: () => Promise.resolve(null),
+      }),
+    ).not.toThrow();
+    await observed.wait();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(observed.events).toHaveLength(1);
+  });
+
+  it("does not crash on malformed event accessors", async () => {
+    const { page, fire } = pageEvents();
+    const handler = vi.fn();
+    page.onRequestFailed?.(handler);
+    for (const request of [
+      null,
+      {},
+      {
+        url: () => {
+          throw new Error("invalid URL");
+        },
+      },
+      {
+        url: () => "https://x.example.com/failed",
+        failure: () => {
+          throw new Error("invalid failure");
+        },
+      },
+    ]) {
+      expect(() => fire("requestfailed", request)).not.toThrow();
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("survives delayed rejection and a throwing consumer under strict Node rejection handling", async () => {
+    const { stdout, stderr } = await promisify(execFile)(
+      process.execPath,
+      [
+        "--unhandled-rejections=strict",
+        "--import",
+        createRequire(import.meta.url).resolve("tsx"),
+        fileURLToPath(
+          new URL(
+            "../../../test/fixtures/d4-request-failed/strict.ts",
+            import.meta.url,
+          ),
+        ),
+      ],
+      { timeout: 5000 },
+    );
+    expect(stdout.trim()).toBe("D4_REQUEST_FAILED_DIAGNOSTIC_OK");
+    expect(stderr).toBe("");
+  }, 10000);
+});
+
 // ── Follow-up item 4: additional coverage (no production change) ─────────────
 //
 // These tests widen coverage over paths the #5882 CR deferred as bucket-(b):
@@ -1716,7 +2061,7 @@ describe("d4 CVDIAG observability fixes (M3 CR R3)", () => {
   }
 
   // ── FIX A: timing queue evicts on requestfailed / abort (no leak/stale) ────
-  it("FIX A: a responseless request that ABORTS does not leak a queue entry that mis-pairs a later same-URL response", () => {
+  it("FIX A: a responseless request that ABORTS does not leak a queue entry that mis-pairs a later same-URL response", async () => {
     // RED (pre-fix): the per-URL FIFO start-time queue only dequeued on a
     // `response`. A request that ABORTED / FAILED (e.g. a persistent SSE
     // stream, or a cancelled nav) left its start in the queue forever, so a
@@ -1752,7 +2097,12 @@ describe("d4 CVDIAG observability fixes (M3 CR R3)", () => {
     adapted.onResponse?.((r) => durations.push(r.durationMs));
     // Also wire the emission seam so the production listener topology (two
     // `requestfailed` listeners) is faithfully reproduced.
-    adapted.onRequestFailed?.(() => {});
+    const failed = vi.fn();
+    adapted.onRequestFailed?.(failed);
+    let rejectResponse!: (error: Error) => void;
+    const pendingResponse = new Promise<null>((_, reject) => {
+      rejectResponse = reject;
+    });
 
     const reqHandler = (a: unknown) => fire("request", a);
     const failHandler = (a: unknown) => fire("requestfailed", a);
@@ -1764,7 +2114,7 @@ describe("d4 CVDIAG observability fixes (M3 CR R3)", () => {
     const mkFail = () => ({
       url: () => URL,
       failure: () => ({ errorText: "net::ERR_ABORTED" }),
-      response: () => null,
+      response: () => pendingResponse,
     });
     const mkResp = () => ({
       url: () => URL,
@@ -1773,30 +2123,39 @@ describe("d4 CVDIAG observability fixes (M3 CR R3)", () => {
       request: () => ({ method: () => "POST" }),
     });
 
+    // Use the producer's monotonic clock seam so scheduler pauses cannot
+    // inflate the second request's duration. afterEach restores the spy.
+    let now = 100;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
     // First request issued, then ABORTS (no response ever arrives for it).
     reqHandler(mkReq());
     failHandler(mkFail());
-    // Burn a measurable gap so a stale-pairing would yield a LARGE duration,
-    // while a correct pairing (to the SECOND request below) stays tiny.
-    const gapUntil = performance.now() + 15;
-    while (performance.now() < gapUntil) {
-      /* spin */
-    }
+    // A stale first start yields 16 ms; a correct second start yields 1 ms.
+    now = 115;
     // A SECOND same-URL request issued, then responds quickly.
     reqHandler(mkReq());
-    const respUntil = performance.now() + 1;
-    while (performance.now() < respUntil) {
-      /* tiny spin */
-    }
+    now = 116;
     respHandler(mkResp());
 
     // Exactly one response observed.
     expect(durations.length).toBe(1);
-    // GREEN: duration reflects the SECOND request (a few ms), NOT the aborted
-    // first request (~15 ms+ pre-fix). The aborted start was evicted, so the
+    // GREEN: duration reflects the SECOND request (1 ms), NOT the aborted
+    // first request (16 ms pre-fix). The aborted start was evicted, so the
     // response paired with its own recent start. Pre-fix the stale first start
-    // was shifted → duration ≥ the 15 ms gap.
+    // was shifted → duration 16 ms.
     expect(durations[0]).toBeLessThan(10);
+    // Timing eviction completed even though diagnostic response lookup has
+    // not settled. Closing the browser later still delivers the failure.
+    expect(failed).not.toHaveBeenCalled();
+    rejectResponse(
+      new Error("Target page, context or browser has been closed"),
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(failed).toHaveBeenCalledExactlyOnceWith({
+      url: URL,
+      errorClass: "net::ERR_ABORTED",
+      responseStatus: null,
+    });
   });
 
   // ── FIX C: isMessagePost matches the AGENT-MESSAGE POST, not any POST ───────
@@ -2386,6 +2745,18 @@ function makeLateTokenBrowser(opts: {
    */
   firstTypeDelayMs?: number;
   /**
+   * Model the react-core readiness wait (`waitForSelector(SEND_ENABLED_SELECTOR)`,
+   * item-2/item-3): when set, that wait AWAITS this many ms before resolving
+   * (the send control settling from `disabled` → enabled). Draining wall-clock
+   * DURING the wait — rather than during `type` — is how the press-guard
+   * (`send-budget-exhausted`) path is exercised WITHOUT tripping the earlier
+   * readiness-budget guard (`delayed-readiness`): `type` completes with budget
+   * above `SEND_READY_MIN_BUDGET_MS`, the wait then drains the remaining budget
+   * below `SEND_PRESS_MIN_BUDGET_MS`. Only the readiness selector is delayed; the
+   * nav `waitForSelector("textarea")` is untouched.
+   */
+  sendEnableDelayMs?: number;
+  /**
    * Model an SSE-ONLY completion: the turn completes via the `runsFinished`
    * transport counter bumping past baseline, but NO fresh DOM `true→false`
    * stop-edge fires for THIS turn, so `lastStoppedAtMs` keeps holding a STALE
@@ -2517,7 +2888,32 @@ function makeLateTokenBrowser(opts: {
         const perSend = opts.responsesPerSend?.[sendCount - 1];
         if (perSend !== undefined) respHandler?.(perSend);
       },
-      async waitForSelector() {},
+      async waitForSelector(sel?: string, o?: { timeout?: number }) {
+        // Model the react-core readiness wait. Only the enabled-send selector is
+        // special-cased; the nav `waitForSelector("textarea")` stays a no-op.
+        if (sel === SEND_ENABLED_SELECTOR) {
+          // A doomed ~1ms readiness wait (budget drained before the wait) —
+          // Playwright rejects it, which pre-guard mis-classifies as a generic
+          // level-error. Mirrors the type/press timeout modelling.
+          if (
+            opts.throwWhenTimeoutAtMost !== undefined &&
+            o?.timeout !== undefined &&
+            o.timeout <= opts.throwWhenTimeoutAtMost
+          ) {
+            throw new Error(
+              `page.waitForSelector: Timeout ${o.timeout}ms exceeded waiting for selector "${sel}"`,
+            );
+          }
+          // A healthy wait that CONSUMES wall-clock (send control settling) so a
+          // test can drain the press budget during the wait itself.
+          if (
+            opts.sendEnableDelayMs !== undefined &&
+            opts.sendEnableDelayMs > 0
+          ) {
+            await new Promise((r) => setTimeout(r, opts.sendEnableDelayMs));
+          }
+        }
+      },
       async textContent() {
         return "";
       },
@@ -3109,21 +3505,23 @@ describe("d4 L4 first-token wait hardening (readTurnState-driven)", () => {
     expect(typeAttempts).toBe(1);
   }, 10000);
 
-  it("FIRST-SEND cap: a near-hang first `type` does NOT floor `press` to ~1ms → classified send-budget-exhausted, not a generic level-error", async () => {
-    // Item-1 first-send fold: the FIRST `type` near-hangs (awaits past the whole
-    // 2000ms envelope), so by the time `press` is reached the remaining budget
-    // has fully drained — below `RETRY_MIN_BUDGET_MS` (750ms) AND to the ~1ms
-    // pre-fix floor. `pageTimeoutMs` (2000ms) exceeds `RETRY_MIN_BUDGET_MS` so the
-    // FIRST `type` itself clears the guard (a fresh envelope) — only `press`,
-    // reached after the hang, trips it. The fake rejects any `type`/`press` whose
-    // action timeout is <= 5ms (Playwright's ~1ms rejection).
+  it("PRESS cap: the readiness wait drains the envelope so `press` would floor to ~1ms → classified send-budget-exhausted, not a generic level-error", async () => {
+    // Press-guard fold: `type` completes on a fresh envelope (budget well above
+    // `SEND_READY_MIN_BUDGET_MS`, so the item-2 readiness-budget guard does NOT
+    // fire), then the readiness wait (`waitForSelector(SEND_ENABLED_SELECTOR)`)
+    // CONSUMES nearly the whole 4000ms envelope, so by the time `press` is
+    // reached the remaining budget has drained below `SEND_PRESS_MIN_BUDGET_MS`
+    // (50ms) and to the ~1ms pre-fix floor. Draining during the WAIT (not during
+    // `type`) is what isolates the press guard from the earlier readiness guard.
+    // The fake rejects any `type`/`press` whose action timeout is <= 5ms
+    // (Playwright's ~1ms rejection).
     //
     // RED (pre-fix): `sendTurn` floored `press`'s timeout to `Math.max(1,
     // hardCeiling - now)` ≈ 1ms; the fake threw a page-fault-shaped "Timeout 1ms
     // exceeded…", the driver's outer catch red-classified it as a GENERIC
     // `level-error` — a self-inflicted 1ms floor masquerading as a real page
     // fault (spurious-red flap).
-    // GREEN (post-fix): the first-send min-budget guard throws a distinctly
+    // GREEN (post-fix): the press min-budget guard throws a distinctly
     // classified `SendBudgetExhaustedError` BEFORE issuing the doomed `press`, so
     // the red carries `errorDesc: send-budget-exhausted` (observable + specific),
     // never the catch-all `level-error`.
@@ -3133,8 +3531,55 @@ describe("d4 L4 first-token wait hardening (readTurnState-driven)", () => {
         makeLateTokenBrowser({
           assistantText: "",
           firstTokenDelayMs: 100,
-          // First `type` eats the whole envelope so `press` drains below
-          // RETRY_MIN_BUDGET_MS (750ms) and to the ~1ms pre-fix floor.
+          // `type` is instant (fresh envelope clears the readiness guard); the
+          // readiness wait then eats almost the whole 4000ms envelope so `press`
+          // drains below SEND_PRESS_MIN_BUDGET_MS (50ms) and to the ~1ms floor.
+          sendEnableDelayMs: 3980,
+          throwWhenTimeoutAtMost: 5,
+        }) as unknown as E2eBrowser,
+      textPollTimeoutMs: 4000,
+      pageTimeoutMs: 4000,
+    });
+    const result = await driver.run(baseCtx({ writer }), {
+      key: "e2e-smoke:foo",
+      backendUrl: "https://x.example.com",
+      demos: [],
+    });
+    expect(result.state).toBe("red");
+    const chat = writer.results.find((r) => r.key === "chat:foo");
+    expect(chat?.state).toBe("red");
+    const errorDesc = (chat?.signal as { errorDesc?: string } | undefined)
+      ?.errorDesc;
+    // The discriminator: a distinct, observable classification — NOT the generic
+    // `level-error` a floored-1ms `press` throw produced pre-fix.
+    expect(errorDesc).toBe("send-budget-exhausted");
+  }, 10000);
+
+  // ── ITEM 2: readiness-budget guard (delayed-readiness classification) ────────
+  it("READINESS cap: a near-hang first `type` drains the envelope BEFORE the readiness wait → classified delayed-readiness, not a generic level-error", async () => {
+    // Item-2: react-core gates submission on `isReady`, so `sendTurn` waits for
+    // the send control to become ENABLED between `type` and `press`. When a
+    // near-hang first `type` drains the whole 2000ms envelope, that readiness
+    // wait would floor to `Math.max(1, hardCeiling - now)` ≈ 1ms — a doomed
+    // action Playwright rejects. The fake rejects a `waitForSelector` on the
+    // enabled-send selector whose timeout is <= 5ms (Playwright's ~1ms
+    // rejection), reproducing the exact reported bug.
+    //
+    // RED (pre-fix, no readiness-budget guard): the doomed ~1ms readiness
+    // `waitForSelector` threw a page-fault-shaped "Timeout 1ms exceeded…", which
+    // the driver's outer catch red-classified as a GENERIC `level-error` —
+    // indistinguishable from a real page fault (a spurious-red flap).
+    // GREEN (post-fix): the readiness min-budget guard throws a distinctly
+    // classified `ReadinessBudgetExhaustedError` BEFORE issuing the doomed wait,
+    // so the red carries `errorDesc: delayed-readiness` (observable + specific).
+    const writer = new CapturingWriter();
+    const driver = createE2eSmokeDriver({
+      launcher: async () =>
+        makeLateTokenBrowser({
+          assistantText: "",
+          firstTokenDelayMs: 100,
+          // First `type` eats the whole envelope so the readiness wait budget
+          // drains below SEND_READY_MIN_BUDGET_MS (100ms) and to the ~1ms floor.
           firstTypeDelayMs: 2100,
           throwWhenTimeoutAtMost: 5,
         }) as unknown as E2eBrowser,
@@ -3152,8 +3597,10 @@ describe("d4 L4 first-token wait hardening (readTurnState-driven)", () => {
     const errorDesc = (chat?.signal as { errorDesc?: string } | undefined)
       ?.errorDesc;
     // The discriminator: a distinct, observable classification — NOT the generic
-    // `level-error` a floored-1ms `press` throw produced pre-fix.
-    expect(errorDesc).toBe("send-budget-exhausted");
+    // `level-error` a floored-1ms readiness `waitForSelector` throw produced
+    // pre-fix, and NOT `send-budget-exhausted` (the readiness wait is reached
+    // BEFORE the press guard).
+    expect(errorDesc).toBe("delayed-readiness");
   }, 10000);
 });
 
@@ -3577,4 +4024,252 @@ describe("wirePlaywrightPage attach-fault telemetry (finding 3)", () => {
     const st = await wired.readTurnState!();
     expect(st.sseAttachFailed).toBe(false);
   });
+});
+
+// ── Readiness gate: send-control ordering ────────────────────────────────────
+//
+// react-core now gates chat submission on runtime readiness: while
+// `useAgent().isReady` is false, `CopilotChat` withholds `onSubmitMessage`,
+// which flips `canSend` false, renders `[data-testid="copilot-send-button"]`
+// with the HTML `disabled` attribute, and makes an Enter keypress a SILENT
+// no-op (the composer text is preserved, no turn starts, the assistant
+// response stays empty). A probe that types and immediately presses Enter
+// inside that provisional window sends into the void and the cell FALSELY reds.
+//
+// The driver's `sendTurn` therefore WAITS for the send control to become
+// ENABLED (`SEND_ENABLED_SELECTOR`, i.e. `:not([disabled])`) AFTER typing and
+// BEFORE pressing Enter. These tests pin that ordering with a fake page that
+// models the readiness gate: `press("Enter")` only COMMITS the turn (making the
+// assistant text observable) if the enabled-send wait happened first. Without
+// the wait (pre-fix driver) the Enter no-ops, the turn stays empty, and BOTH
+// the ordering assertion (the enabled-send wait is absent) and the green
+// assertion (empty response → red) fail — the local RED. With the wait the
+// ordering holds and the turn commits — the local GREEN.
+describe("d4 driver — readiness send-control ordering", () => {
+  interface OrderingProbe {
+    page: E2ePage;
+    /** Ordered log of page interactions: `type:*`, `waitForSelector:*`, `press:*`. */
+    calls: string[];
+  }
+
+  /**
+   * Fake page modelling the react-core readiness gate. The send control starts
+   * `disabled`; `waitForSelector(SEND_ENABLED_SELECTOR)` models Playwright
+   * blocking until the button is enabled — resolving it flips the internal
+   * "enabled" latch. `press("Enter")` commits the turn (makes `assistantText`
+   * observable through `evaluate`) ONLY if that latch is set, i.e. only if the
+   * driver waited for the enabled send control before pressing.
+   */
+  function makeOrderingPage(assistantText: string): OrderingProbe {
+    const calls: string[] = [];
+    let sendEnabledWaited = false;
+    let committed = false;
+    const page: E2ePage = {
+      async goto() {},
+      async type(sel, text) {
+        calls.push(`type:${sel}:${text}`);
+      },
+      async waitForSelector(sel) {
+        calls.push(`waitForSelector:${sel}`);
+        if (sel === SEND_ENABLED_SELECTOR) {
+          sendEnabledWaited = true;
+        }
+      },
+      async press(sel, key) {
+        calls.push(`press:${sel}:${key}`);
+        // Enter is a no-op unless the enabled-send wait happened first — the
+        // exact production behaviour of the readiness gate.
+        if (sendEnabledWaited) {
+          committed = true;
+        }
+      },
+      async textContent() {
+        return "";
+      },
+      async evaluate<R>(): Promise<R> {
+        return (committed ? assistantText : "") as unknown as R;
+      },
+      async close() {},
+    };
+    return { page, calls };
+  }
+
+  it("waits for the enabled send control BEFORE pressing Enter (type → wait-enabled → Enter)", async () => {
+    const probe = makeOrderingPage("Hello! Nice to meet you.");
+    const browser: E2eBrowser = {
+      async newContext(): Promise<E2eBrowserContext> {
+        return {
+          async newPage(): Promise<E2ePage> {
+            return probe.page;
+          },
+          async close() {},
+        };
+      },
+      async close() {},
+    };
+    const driver = createE2eSmokeDriver({
+      launcher: async () => browser,
+      // Keep the empty-response poll short so the pre-fix RED path fails fast
+      // (empty assistant text) instead of spinning the full page timeout.
+      textPollTimeoutMs: 100,
+    });
+    const writer = new CapturingWriter();
+
+    const result = await driver.run(baseCtx({ writer }), {
+      key: "e2e-smoke:foo",
+      backendUrl: "https://x.example.com",
+    });
+
+    // Ordering: the enabled-send wait must exist AND precede the Enter press.
+    const enabledWaitIdx = probe.calls.findIndex(
+      (c) => c === `waitForSelector:${SEND_ENABLED_SELECTOR}`,
+    );
+    const enterPressIdx = probe.calls.findIndex(
+      (c) => c === "press:textarea:Enter",
+    );
+    expect(enabledWaitIdx).toBeGreaterThanOrEqual(0);
+    expect(enterPressIdx).toBeGreaterThanOrEqual(0);
+    expect(enabledWaitIdx).toBeLessThan(enterPressIdx);
+
+    // And the readiness-gated turn actually commits → green (an early Enter
+    // would no-op, leaving an empty response → red).
+    expect(result.state).toBe("green");
+    const sig = result.signal as E2eSmokeSignal;
+    expect(sig.l3).toBe("green");
+  });
+});
+
+// ── ITEM 3: per-attempt baseline taken AFTER the readiness wait ──────────────
+// The driver captures the turn-lifecycle BASELINE (the page-global monotonic
+// `runsFinished` / `runStartCount` edge counters) that scopes "did THIS turn
+// complete?" to strictly-new edges past it. Taking that snapshot too early —
+// before the readiness wait — lets a DIFFERENT run that completes DURING the
+// wait (an auto-greeting / initial-mount run that finishes while the send
+// control is still settling) land its finished/started edge AFTER the snapshot.
+// The poll's `> baseline` gate then mistakes that unrelated completion for THIS
+// submitted turn finishing; with the assistant text not yet rendered the poll
+// fast-fails "empty assistant response" — a FALSE red on a turn that was about
+// to render correctly. Capturing the baseline AFTER `type` + the enabled-send
+// wait and immediately before Enter folds the during-wait edge into the
+// baseline, so only an edge that lands AFTER Enter counts.
+describe("d4 driver — per-attempt baseline captured after the readiness wait", () => {
+  /**
+   * Fake page modelling a run that completes DURING the readiness wait. A prior
+   * run has already finished (`prior = 1`). When the driver issues the readiness
+   * `waitForSelector(SEND_ENABLED_SELECTOR)`, a PHANTOM run (an auto/greeting run
+   * kicked off as the runtime becomes ready) both STARTS and FINISHES — bumping
+   * `runStartCount` and `runsFinished` past `prior` and settling `runningNow`
+   * false. The user's SUBMITTED turn then starts ~`submittedStartDelayMs` after
+   * Enter and finishes (rendering `assistantText`) at `submittedCompleteDelayMs`.
+   *
+   * With the baseline taken BEFORE the wait (pre-fix), it misses the phantom's
+   * edges, so the very first poll after Enter sees `runStartCount`/`runsFinished`
+   * already past baseline with `runningNow === false` → reads THIS turn as
+   * complete-and-empty and fast-fails RED before the real content lands. With the
+   * baseline taken AFTER the wait (post-fix) the phantom is folded in, so the
+   * poll waits for the submitted turn's OWN new edge and reads its content →
+   * GREEN.
+   */
+  function makeCounterAdvancesDuringWaitBrowser(opts: {
+    assistantText: string;
+    submittedStartDelayMs: number;
+    submittedCompleteDelayMs: number;
+  }): E2eBrowser {
+    const prior = 1;
+    const makeContaminatedPage = (): E2ePage => {
+      let phantomDone = false;
+      let pressed = false;
+      let pressAtMs = 0;
+      const page: E2ePage = {
+        async goto() {
+          return null;
+        },
+        async type() {},
+        async waitForSelector(sel?: string) {
+          // The phantom run starts+finishes DURING the readiness wait.
+          if (sel === SEND_ENABLED_SELECTOR) {
+            phantomDone = true;
+          }
+        },
+        async press(_sel, _key) {
+          pressed = true;
+          pressAtMs = Date.now();
+        },
+        async textContent() {
+          return "";
+        },
+        async evaluate<R>(): Promise<R> {
+          const submittedFinished =
+            pressed && Date.now() - pressAtMs >= opts.submittedCompleteDelayMs;
+          return (submittedFinished ? opts.assistantText : "") as unknown as R;
+        },
+        async readTurnState() {
+          const elapsed = pressed ? Date.now() - pressAtMs : 0;
+          const submittedStarted =
+            pressed && elapsed >= opts.submittedStartDelayMs;
+          const submittedFinished =
+            pressed && elapsed >= opts.submittedCompleteDelayMs;
+          const phantom = phantomDone ? 1 : 0;
+          return {
+            runsFinished: prior + phantom + (submittedFinished ? 1 : 0),
+            attrPresent: true,
+            sawRunningTrue: true,
+            runningNow: submittedStarted && !submittedFinished,
+            runStartCount: prior + phantom + (submittedStarted ? 1 : 0),
+            lastStoppedAtMs: 0,
+            sseAttachFailed: false,
+          };
+        },
+        async close() {},
+      };
+      return page;
+    };
+    return {
+      async newContext(): Promise<E2eBrowserContext> {
+        return {
+          async newPage(): Promise<E2ePage> {
+            return makeContaminatedPage();
+          },
+          async close() {},
+        };
+      },
+      async close() {},
+    };
+  }
+
+  it("does not false-red when a run completes during the readiness wait (baseline taken after the wait)", async () => {
+    // Content lands at 3000ms after Enter — PAST the 2000ms completed-empty grace
+    // window a pre-fix (contaminated-baseline) poll fast-fails within, so a
+    // pre-fix baseline reds before the content; the post-fix baseline waits for
+    // the submitted turn's own edge and reads the content → GREEN. Margins are
+    // deliberately wide (start 300ms « base floor 2000ms; content 3000ms « ceiling
+    // ~5000ms) so the wall-clock assertions are robust under machine load.
+    const writer = new CapturingWriter();
+    const driver = createE2eSmokeDriver({
+      launcher: async () =>
+        makeCounterAdvancesDuringWaitBrowser({
+          assistantText: "Hello! Nice to meet you.",
+          submittedStartDelayMs: 300,
+          submittedCompleteDelayMs: 3000,
+        }),
+      // Wide enough that the pre-start gap (300ms) does not fast-fail as a
+      // "never observed" run before the submitted turn's start edge appears, and
+      // that (pre-fix) the completed-empty grace deadline (2000ms) elapses with
+      // the DOM still empty (content at 3000ms).
+      textPollTimeoutMs: 2000,
+      // Attempt-0 ceiling ≈ pageTimeoutMs/2 ≈ 5000ms > 3000ms content arrival.
+      pageTimeoutMs: 10000,
+    });
+
+    const result = await driver.run(baseCtx({ writer }), {
+      key: "e2e-smoke:foo",
+      backendUrl: "https://x.example.com",
+    });
+
+    expect(result.state).toBe("green");
+    const sig = result.signal as E2eSmokeSignal;
+    expect(sig.l3).toBe("green");
+    const chat = writer.results.find((r) => r.key === "chat:foo");
+    expect(chat?.state).toBe("green");
+  }, 15000);
 });

@@ -2,8 +2,8 @@
 
 Mirrors `langgraph-python/src/agents/shared_state_read_write.py` but
 implemented as a `crewai.flow.Flow` so we own the LLM call, the tool
-schema, and state mutations directly. The shared `LatestAiDevelopment`
-crew on "/" cannot host this demo: `ChatWithCrewFlow` does not surface
+schema, and state mutations directly. A crew endpoint cannot host
+this demo: `ChatWithCrewFlow` does not surface
 per-tool state mutations to the AG-UI bridge — its only state mutation
 is appending `result.raw` to `state["outputs"]` when the model invokes
 the special `<crew_name>` tool.
@@ -33,7 +33,12 @@ from crewai.flow.flow import Flow, start
 from litellm import acompletion
 from pydantic import BaseModel, Field
 
-from ag_ui_crewai import CopilotKitState, copilotkit_emit_state, copilotkit_stream
+from ag_ui_crewai import (
+    CopilotKitState,
+    copilotkit_emit_state,
+    copilotkit_emit_tool_result,
+    copilotkit_stream,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +191,9 @@ class SharedStateReadWriteFlow(Flow[AgentState]):
 
             response = await copilotkit_stream(
                 await acompletion(
-                    model="openai/gpt-4o-mini",
+                    allowed_openai_params=["reasoning_effort"],
+                    reasoning_effort="none",
+                    model="openai/gpt-6-luna",
                     messages=messages,
                     tools=tools,
                     parallel_tool_calls=False,
@@ -248,6 +255,7 @@ class SharedStateReadWriteFlow(Flow[AgentState]):
                         "tool_call_id": tool_call_id,
                     }
                 )
+                await copilotkit_emit_tool_result(tool_call_id, "Notes updated.")
 
             # Emit a state snapshot so the UI's
             # `useAgent({updates: [OnStateChanged]})` subscription fires

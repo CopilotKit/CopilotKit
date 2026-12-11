@@ -1,5 +1,4 @@
 import type { AfterViewInit, ComponentRef, Type } from "@angular/core";
-import type { AttachmentsConfig } from "@copilotkit/angular";
 import {
   ChangeDetectionStrategy,
   Component,
@@ -9,15 +8,22 @@ import {
   ViewContainerRef,
   inject,
   input,
+  inputBinding,
+  viewChild,
 } from "@angular/core";
-import { ActivatedRoute } from "@angular/router";
+import type { AttachmentsConfig } from "@copilotkit/angular";
 import {
   CopilotChat,
   CopilotKit,
+  provideCopilotChatConfiguration,
   provideCopilotChatLabels,
 } from "@copilotkit/angular";
+import { ActivatedRoute } from "@angular/router";
 
-import { agentIdForRoute, threadIdForFeature } from "../feature-agent";
+import {
+  agentIdForCurrentIntegration,
+  threadIdForFeature,
+} from "../feature-agent";
 import {
   createDynamicComponent,
   renderDynamicComponent,
@@ -28,7 +34,8 @@ import { populateChatInput } from "./showcase-chat-host-model";
   selector: "showcase-chat-host",
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: "showcase-chat-host" },
-  template: "",
+  // The chat renders inside the host, so it fills the host's box.
+  template: "<ng-container #chatOutlet />",
 })
 export class ShowcaseChatHostComponent implements AfterViewInit {
   readonly agentId = input<string | undefined>();
@@ -37,7 +44,9 @@ export class ShowcaseChatHostComponent implements AfterViewInit {
   readonly messageViewChildrenComponent = input<Type<unknown> | undefined>();
   readonly headers = input<Record<string, string> | undefined>();
   readonly attachments = input<AttachmentsConfig | undefined>();
-  private readonly viewContainer = inject(ViewContainerRef);
+  private readonly outlet = viewChild.required("chatOutlet", {
+    read: ViewContainerRef,
+  });
   private readonly route = inject(ActivatedRoute);
   private readonly injector = inject(Injector);
   private readonly destroyRef = inject(DestroyRef);
@@ -49,39 +58,42 @@ export class ShowcaseChatHostComponent implements AfterViewInit {
     if (headers) {
       this.injector.get(CopilotKit).updateRuntime({ headers });
     }
-    const placeholder = this.chatPlaceholder();
-    const childInjector = placeholder
-      ? Injector.create({
-          parent: this.injector,
-          providers: [
-            provideCopilotChatLabels({ chatInputPlaceholder: placeholder }),
-          ],
-        })
-      : undefined;
-    if (childInjector) {
-      this.destroyRef.onDestroy(() => childInjector.destroy());
-    }
-    const chat = createDynamicComponent(this.viewContainer, CopilotChat, {
-      injector: childInjector,
-    });
-    this.chat = chat;
     const feature =
       (this.route.snapshot.data["feature"] as string | undefined) ?? "default";
-    chat.setInput(
-      "agentId",
-      this.agentId() ?? agentIdForRoute(feature, this.route),
-    );
+    const agentId = this.agentId() ?? agentIdForCurrentIntegration(feature);
     const threadId = threadIdForFeature(feature);
-    if (threadId !== undefined) chat.setInput("threadId", threadId);
-    chat.setInput(
-      "reasoningMessageComponent",
-      this.reasoningMessageComponent(),
-    );
-    chat.setInput(
-      "messageViewChildrenComponent",
-      this.messageViewChildrenComponent(),
-    );
-    chat.setInput("attachments", this.attachments());
+    const placeholder = this.chatPlaceholder();
+    const childInjector = Injector.create({
+      parent: this.injector,
+      providers: [
+        ...provideCopilotChatConfiguration({
+          agentId,
+          ...(threadId !== undefined ? { threadId } : {}),
+        }),
+        ...(placeholder
+          ? [provideCopilotChatLabels({ chatInputPlaceholder: placeholder })]
+          : []),
+      ],
+    });
+    this.destroyRef.onDestroy(() => childInjector.destroy());
+    const bindings = [
+      inputBinding("agentId", () => agentId),
+      inputBinding("reasoningMessageComponent", () =>
+        this.reasoningMessageComponent(),
+      ),
+      inputBinding("messageViewChildrenComponent", () =>
+        this.messageViewChildrenComponent(),
+      ),
+      inputBinding("attachments", () => this.attachments()),
+    ];
+    if (threadId !== undefined) {
+      bindings.push(inputBinding("threadId", () => threadId));
+    }
+    const chat = createDynamicComponent(this.outlet(), CopilotChat, {
+      injector: childInjector,
+      bindings,
+    });
+    this.chat = chat;
     renderDynamicComponent(chat);
   }
 

@@ -81,4 +81,4 @@ pnpm run dev
 ## Documentation 📚
 
 - [CopilotKit Docs](https://docs.copilotkit.ai/coagents)
-- [LangGraph Platform Docs](https://langchain-ai.github.io/langgraph/cloud/deployment/cloud/)
+- [LangSmith Deployment docs](https://langchain-ai.github.io/langgraph/cloud/deployment/cloud/)

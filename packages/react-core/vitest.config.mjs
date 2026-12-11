@@ -5,11 +5,15 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     include: [
+      "a11y/__tests__/**/*.test.{ts,tsx}",
       "src/**/__tests__/**/*.{test,spec}.{ts,tsx}",
       "src/**/*.{test,spec}.{ts,tsx}",
     ],
     globalSetup: ["./src/v2/__tests__/globalSetup.ts"],
-    setupFiles: ["./src/setupTests.ts", "./src/v2/__tests__/setup.ts"],
+    setupFiles: [
+      "./src/v1-deprecated/setupTests.ts",
+      "./src/v2/__tests__/setup.ts",
+    ],
     reporters: [["default", { summary: false }]],
     silent: true,
     server: {

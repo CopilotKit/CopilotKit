@@ -13,6 +13,38 @@ export type Step = {
   status: "pending" | "in_progress" | "completed";
 };
 
+/**
+ * Derive what the card says from the STEP DATA, never from `status` alone.
+ *
+ * `status === "complete"` only means the run ended — it does not mean the agent
+ * finished its plan. Treating the two as equivalent made the card announce
+ * "All 3 steps complete" over a list whose last step still rendered as pending,
+ * which is how a truncated agent run (the loop budget cutting the walk short)
+ * read as a UI glitch rather than as the agent stopping early.
+ *
+ * Exported as a pure function so the wording is unit-testable without a DOM.
+ */
+export function describeProgress(
+  steps: Step[],
+  status: "inProgress" | "complete",
+): { headline: string; allDone: boolean; stalled: boolean } {
+  const total = steps.length;
+  const done = steps.filter((s) => s.status === "completed").length;
+  const allDone = total > 0 && done === total;
+  // Run over, plan unfinished — its own state, distinct from both "running" and
+  // "done". An empty plan is never "complete".
+  const stalled = status === "complete" && !allDone;
+  const headline =
+    total === 0
+      ? "Planning…"
+      : allDone
+        ? `All ${total} steps complete`
+        : stalled
+          ? `Stopped at step ${Math.min(done + 1, total)} of ${total}`
+          : `Step ${Math.min(done + 1, total)} of ${total}`;
+  return { headline, allDone, stalled };
+}
+
 export function InlineAgentStateCard({
   steps,
   status,
@@ -20,27 +52,23 @@ export function InlineAgentStateCard({
   steps: Step[];
   status: "inProgress" | "complete";
 }) {
-  const total = steps.length;
-  const done = steps.filter((s) => s.status === "completed").length;
-  const headline =
-    status === "complete" || (total > 0 && done === total)
-      ? `All ${total} steps complete`
-      : total > 0
-        ? `Step ${Math.min(done + 1, total)} of ${total}`
-        : "Planning…";
+  const { headline, allDone, stalled } = describeProgress(steps, status);
 
   return (
     <div
       data-testid="agent-state-card"
-      className="my-3 mx-4 rounded-2xl border border-[#DBDBE5] bg-white p-4 shadow-sm"
+      data-complete={allDone ? "true" : "false"}
+      data-stalled={stalled ? "true" : "false"}
+      className="my-3 mx-4 rounded-2xl border border-[#DBDBE5] dark:border-border bg-white dark:bg-card p-4 shadow-sm"
     >
       <div className="flex items-center gap-2">
-        {status === "inProgress" && done < total ? (
-          <SpinnerIcon />
-        ) : (
-          <CheckIcon />
-        )}
-        <span className="text-sm font-semibold text-[#010507]">{headline}</span>
+        {/* A check mark asserts completion, so it is gated on the data too. A
+            stalled run gets neither icon: it is not running, and it is not
+            done. */}
+        {allDone ? <CheckIcon /> : stalled ? null : <SpinnerIcon />}
+        <span className="text-sm font-semibold text-[#010507] dark:text-foreground">
+          {headline}
+        </span>
       </div>
 
       {steps.length > 0 && (
@@ -57,10 +85,10 @@ export function InlineAgentStateCard({
                 className={
                   "text-xs leading-5 " +
                   (step.status === "completed"
-                    ? "text-[#838389] line-through"
+                    ? "text-[#838389] dark:text-muted-foreground line-through"
                     : step.status === "in_progress"
-                      ? "text-[#010507] font-medium"
-                      : "text-[#57575B]")
+                      ? "text-[#010507] dark:text-foreground font-medium"
+                      : "text-[#57575B] dark:text-muted-foreground")
                 }
               >
                 {step.title}
@@ -126,7 +154,7 @@ function StepMarker({
     );
   }
   return (
-    <span className="mt-0.5 inline-flex h-5 w-5 flex-none items-center justify-center rounded-full border border-[#DBDBE5] bg-white text-[10px] font-semibold text-[#838389]">
+    <span className="mt-0.5 inline-flex h-5 w-5 flex-none items-center justify-center rounded-full border border-[#DBDBE5] dark:border-border bg-white dark:bg-card text-[10px] font-semibold text-[#838389] dark:text-muted-foreground">
       {index + 1}
     </span>
   );
@@ -135,7 +163,7 @@ function StepMarker({
 function SpinnerIcon() {
   return (
     <svg
-      className="w-4 h-4 animate-spin text-[#010507]"
+      className="w-4 h-4 animate-spin text-[#010507] dark:text-foreground"
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
       viewBox="0 0 24 24"
@@ -160,7 +188,7 @@ function SpinnerIcon() {
 function CheckIcon() {
   return (
     <svg
-      className="w-4 h-4 text-[#189370]"
+      className="w-4 h-4 text-[#189370] dark:text-[#85ECCE]"
       fill="none"
       stroke="currentColor"
       viewBox="0 0 24 24"

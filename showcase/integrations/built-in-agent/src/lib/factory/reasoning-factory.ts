@@ -2,13 +2,14 @@ import { BuiltInAgent, convertInputToTanStackAI } from "@copilotkit/runtime/v2";
 import { EventType } from "@ag-ui/client";
 import type { BaseEvent } from "@ag-ui/client";
 import { chat } from "@tanstack/ai";
-import { openaiText } from "@tanstack/ai-openai";
+import { openaiText } from "../openai-text";
 import { baseServerTools } from "./server-tools";
 // Custom fetch that injects ALS-bound inbound x-* headers (e.g.
 // x-aimock-context) onto every outbound OpenAI call. Required so aimock
 // can match fixtures by integration context. See ../header-forwarding.ts
 // for the full rationale; mirrors the Mastra precedent.
 import { forwardingFetch } from "../header-forwarding";
+import { DEMO_AGENT_LOOP_STRATEGY, throwOnRunError } from "./demo-stream";
 
 /**
  * Reasoning model used by all three reasoning demos.
@@ -16,10 +17,10 @@ import { forwardingFetch } from "../header-forwarding";
  * GPT-5.2 is a reasoning-capable model exposed through OpenAI's *Responses*
  * API, which streams a natural-language reasoning summary when asked with
  * `reasoning: { effort, summary }`. Swap via the `REASONING_MODEL` env var to
- * another Responses-API reasoning model (e.g. `o3`, `gpt-5-thinking`) if
+ * another Responses-API reasoning model if
  * GPT-5.2 isn't accessible in your environment.
  */
-const REASONING_MODEL = process.env.REASONING_MODEL ?? "gpt-5.2";
+const REASONING_MODEL = process.env.REASONING_MODEL ?? "gpt-6-luna";
 
 /**
  * Reasoning effort for the summary. Must be `high`: at `low`/`medium`, real
@@ -98,11 +99,7 @@ async function* convertReasoningStream(
 
     if (type === "RUN_STARTED" || type === "RUN_FINISHED") continue;
 
-    if (type === "RUN_ERROR") {
-      throw new Error(
-        typeof raw.message === "string" ? raw.message : "TanStack AI run error",
-      );
-    }
+    throwOnRunError(raw);
 
     // Reasoning summary: STEP_STARTED(stepType:"thinking") begins the trace;
     // subsequent STEP_STARTED/STEP_FINISHED chunks carry summary text on
@@ -195,7 +192,7 @@ export function createAgenticChatReasoningAgent() {
     factory: ({ input, abortController }) => {
       const { messages, systemPrompts } = convertInputToTanStackAI(input);
       const stream = chat({
-        adapter: openaiText(REASONING_MODEL as "gpt-5.2", {
+        adapter: openaiText(REASONING_MODEL, {
           fetch: forwardingFetch,
         }),
         messages,
@@ -205,6 +202,7 @@ export function createAgenticChatReasoningAgent() {
           reasoning: { effort: REASONING_EFFORT, summary: "auto" },
         },
         abortController,
+        agentLoopStrategy: DEMO_AGENT_LOOP_STRATEGY,
       });
       return convertReasoningStream(stream, abortController.signal);
     },

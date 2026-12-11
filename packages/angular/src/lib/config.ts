@@ -1,4 +1,4 @@
-import { inject, InjectionToken, Provider } from "@angular/core";
+import { Provider, Type, inject, InjectionToken } from "@angular/core";
 import { AbstractAgent } from "@ag-ui/client";
 import {
   ClientTool,
@@ -7,20 +7,45 @@ import {
   RenderToolCallConfig,
 } from "./tools";
 import { LICENSE_WATERMARK_ENABLED } from "./license-watermark";
-import type { RenderActivityMessageConfig } from "./activity-renderer";
-import type { SuggestionsConfig } from "@copilotkit/core";
-import type { OpenGenerativeUIConfig } from "./open-generative-ui";
+import { RenderActivityMessageConfig } from "./activity-renderer";
+// Type-only: a VALUE import here would pull the whole `@copilotkit/core`
+// dist into the app's startup graph, since `config.ts` sits on it
+// (`provideCopilotKit` runs at bootstrap). The public-key header default is
+// wrapped in `copilotkit.ts` instead, which already imports core at runtime
+// (see `ɵresolvePublicKeyHeaderDefaults` below and #1937's bundle-size fix).
 import type {
-  Catalog,
-  LitComponentImplementation,
-  LitRenderable,
-  Theme as A2UITheme,
-} from "@copilotkit/a2ui-renderer/web-components";
+  CopilotKitHeadersSource,
+  CopilotKitMessageFilter,
+  SuggestionsConfig,
+} from "@copilotkit/core";
+import { OpenGenerativeUIConfig } from "./open-generative-ui";
+import { A2UICatalog } from "./components/a2ui/a2ui-types";
 
 export interface A2UIConfig {
-  theme?: A2UITheme;
-  catalog?: Catalog<LitComponentImplementation>;
-  loadingComponent?: () => LitRenderable;
+  theme?: Record<string, unknown>;
+  /**
+   * The catalog surfaces render with: `basicCatalog`, or one from
+   * `createAngularCatalog`, both in `@copilotkit/angular/a2ui`. Without one,
+   * A2UI stays off, even when the runtime enables it.
+   */
+  catalog?: A2UICatalog;
+  /** Shown until the first surface renders. */
+  loadingComponent?: Type<unknown>;
+  /**
+   * When true (the default), the full component schemas from the catalog are
+   * sent as agent context so the agent knows what components and props are
+   * available. The A2UI middleware can overwrite this with a server-side
+   * schema if configured.
+   *
+   * When false, the agent context still describes the catalog, but only by its
+   * catalog ID and the names of its custom components, without their JSON
+   * schemas. The component schema entry and the A2UI generation and design
+   * guidelines are not sent. With the CopilotKit LangGraph middleware's
+   * injected A2UI tool, the A2UI subagent then gets the component names only;
+   * a host can still give it a composition guide through the middleware's
+   * guidelines (`a2uiParams.guidelines.compositionGuide` in TypeScript,
+   * `a2ui_params["guidelines"]["composition_guide"]` in Python).
+   */
   includeSchema?: boolean;
   recovery?: A2UIRecoveryOptions;
 }
@@ -36,7 +61,37 @@ export interface A2UIRecoveryOptions {
 
 export interface CopilotKitConfig {
   runtimeUrl?: string;
-  headers?: Record<string, string>;
+  /**
+   * Headers sent with every runtime request: a record, or a sync or async
+   * builder evaluated when each request is sent. See #1937.
+   */
+  headers?: CopilotKitHeadersSource;
+  /** Fetch credentials mode used for CopilotKit runtime requests. */
+  credentials?: RequestCredentials;
+  /**
+   * Rewrites the message list sent to runtime agents on every run.
+   *
+   * CopilotKit sends the whole thread each time. When your agent already
+   * stores the conversation, most of that payload is waste, and an agent that
+   * merges the inbound list with its own store can show the model every turn
+   * twice. Return the messages to send:
+   *
+   * ```ts
+   * provideCopilotKit({
+   *   runtimeUrl: "/api/copilotkit",
+   *   messageFilter: (messages) => messages.slice(-1),
+   * });
+   * ```
+   *
+   * The filter changes the request body only. The transcript the UI renders is
+   * untouched. Broken tool-call pairs are repaired before the request is sent,
+   * so a filter this blunt cannot strand a tool result mid-HITL.
+   *
+   * Agents reached through your CopilotRuntime honor this. An agent your app
+   * passes in directly does not, and neither Intelligence runs nor suggestion
+   * runs are ever filtered.
+   */
+  messageFilter?: CopilotKitMessageFilter;
   licenseKey?: string;
   properties?: Record<string, unknown>;
   agents?: Record<string, AbstractAgent>;
@@ -47,10 +102,36 @@ export interface CopilotKitConfig {
   suggestionsConfig?: SuggestionsConfig[];
   frontendTools?: FrontendToolConfig[];
   humanInTheLoop?: HumanInTheLoopConfig[];
+  /**
+   * Expose your frontend tools to browser agents through WebMCP
+   * (`document.modelContext`), not only to your own agent. Defaults to `false`.
+   *
+   * When `true`, every frontend tool that has a `handler` and a `description`
+   * is registered with WebMCP, unless the tool sets `webmcp: false`.
+   * Human-in-the-loop tools and render-only tools are not included. When
+   * `false`, only tools that set `webmcp: true` or `webmcp: { annotations }`
+   * are registered. Does nothing in browsers without WebMCP support. Turn it
+   * on only when every handler checks its own authorization: any browser
+   * agent on the page can call an exposed tool.
+   *
+   * ```ts
+   * provideCopilotKit({
+   *   runtimeUrl: "/api/copilotkit",
+   *   defaultWebMCPTools: true,
+   * });
+   * ```
+   */
+  defaultWebMCPTools?: boolean;
   /** Opt in to a text-only renderer for otherwise unknown tool calls. */
   defaultToolRendering?: boolean;
   a2ui?: A2UIConfig;
   openGenerativeUI?: OpenGenerativeUIConfig;
+  /**
+   * Disable the CopilotKit Inspector in development.
+   * The Inspector is enabled by default in development browser builds and is
+   * always disabled in production and during server rendering.
+   */
+  enableInspector?: boolean;
 }
 
 const COPILOT_CLOUD_PUBLIC_API_KEY_HEADER = "X-CopilotCloud-Public-Api-Key";
@@ -84,7 +165,12 @@ function logLicenseWatermarkWarning(message: string): void {
 }
 
 function resolveLicense(config: CopilotKitConfig): ResolvedLicense {
-  const headerKey = config.headers?.[COPILOT_CLOUD_PUBLIC_API_KEY_HEADER];
+  // A builder is only evaluated at send time, so it can't be read here. Rely
+  // on `licenseKey` in that case (same fallback the record branch already has).
+  const headerKey =
+    typeof config.headers === "function"
+      ? undefined
+      : config.headers?.[COPILOT_CLOUD_PUBLIC_API_KEY_HEADER];
   const key = config.licenseKey ?? headerKey;
 
   if (!key) {
@@ -115,9 +201,28 @@ export function injectCopilotKitConfig(): CopilotKitConfig {
   return inject(COPILOT_KIT_CONFIG);
 }
 
-export function provideCopilotKit(config: CopilotKitConfig): Provider {
+/**
+ * The public-key header default `provideCopilotKit` used to merge directly
+ * into `config.headers` (main's behavior, record-only). Now that `headers`
+ * can be a builder (#1937), the merge can't happen here — a builder is only
+ * evaluated at send time — so `copilotkit.ts` applies these defaults itself,
+ * via `ɵwithHeaderDefaults`, where `CopilotKitCore` is constructed and
+ * wherever `setHeaders` is called. Kept in this file (rather than
+ * `copilotkit.ts`) so the license-key condition has one definition, shared
+ * with `resolveLicense`'s watermark check below; this function itself stays
+ * a plain computation with no `@copilotkit/core` value import.
+ */
+export function ɵresolvePublicKeyHeaderDefaults(
+  config: CopilotKitConfig,
+): Record<string, string> {
   const resolvedLicense = resolveLicense(config);
-  const headers = config.headers ?? {};
+  return !resolvedLicense.valid || !resolvedLicense.key
+    ? {}
+    : { [COPILOT_CLOUD_PUBLIC_API_KEY_HEADER]: resolvedLicense.key };
+}
+
+export function provideCopilotKit(config: CopilotKitConfig = {}): Provider {
+  const resolvedLicense = resolveLicense(config);
   if (
     LICENSE_WATERMARK_ENABLED &&
     !resolvedLicense.valid &&
@@ -126,20 +231,8 @@ export function provideCopilotKit(config: CopilotKitConfig): Provider {
     logLicenseWatermarkWarning(resolvedLicense.warning);
   }
 
-  const mergedHeaders = headers[COPILOT_CLOUD_PUBLIC_API_KEY_HEADER]
-    ? headers
-    : !resolvedLicense.valid || !resolvedLicense.key
-      ? headers
-      : {
-          ...headers,
-          [COPILOT_CLOUD_PUBLIC_API_KEY_HEADER]: resolvedLicense.key,
-        };
-
   return {
     provide: COPILOT_KIT_CONFIG,
-    useValue: {
-      ...config,
-      headers: mergedHeaders,
-    },
+    useValue: config,
   };
 }

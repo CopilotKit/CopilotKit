@@ -3,8 +3,8 @@
 Mirrors `langgraph-python/src/agents/gen_ui_agent.py` and
 `ms-agent-python/src/agents/gen_ui_agent.py`, implemented as a
 `crewai.flow.Flow` so we own the LLM call, tool schema, and state
-mutations directly. The shared `LatestAiDevelopment` crew on "/" cannot
-host this demo: `ChatWithCrewFlow` does not surface per-tool state
+mutations directly. A crew endpoint cannot host this
+demo: `ChatWithCrewFlow` does not surface per-tool state
 mutations to the AG-UI bridge — its only state mutation is appending
 `result.raw` to `state["outputs"]` when the model invokes the special
 `<crew_name>` tool.
@@ -35,7 +35,12 @@ from crewai.flow.flow import Flow, start
 from litellm import acompletion
 from pydantic import BaseModel, Field
 
-from ag_ui_crewai import CopilotKitState, copilotkit_emit_state, copilotkit_stream
+from ag_ui_crewai import (
+    CopilotKitState,
+    copilotkit_emit_state,
+    copilotkit_emit_tool_result,
+    copilotkit_stream,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -118,8 +123,8 @@ SET_STEPS_TOOL = {
 
 
 SYSTEM_PROMPT = (
-    "You are an agentic planner. For each user request, follow this exact "
-    "sequence:\n"
+    "You are an agentic planner. CRITICAL: For each user request, follow this "
+    "exact sequence:\n"
     "1. Plan exactly 3 concrete steps and call `set_steps` ONCE with all "
     'three steps at status="pending".\n'
     '2. Step 1: call `set_steps` with step 1 at status="in_progress", '
@@ -138,6 +143,10 @@ SYSTEM_PROMPT = (
     "`id` MUST stay stable across the lifetime of the plan. After all "
     "three steps are completed you MUST send a final assistant message "
     "and terminate."
+    "\n\nStep-title semantics: preserve the user's concrete scenario words in "
+    "the three visible titles. A product launch plan must include `launch` "
+    "and `marketing`; a team offsite plan must include `venue` and `agenda`; "
+    "competitor research must include `competitor` and `weakness`."
 )
 
 
@@ -165,6 +174,21 @@ def _coerce_steps(raw: object) -> List[Step]:
             continue
         out.append(Step(id=step_id, title=title, status=status))
     return out
+
+
+def _active_turn_messages(messages: List[dict]) -> List[dict]:
+    """Return the latest user turn and messages produced after it.
+
+    AIMock's deterministic multi-step fixtures key each transition on the
+    most recent tool result. Carrying a completed prior pill into a new Flow
+    run lets that older tool id compete with the new pill's chain and can
+    repaint stale steps. A plan is self-contained per user request, so older
+    turns add no useful model context here.
+    """
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "user":
+            return messages[index:]
+    return messages
 
 
 class GenUiAgentFlow(Flow[AgentState]):
@@ -202,11 +226,13 @@ class GenUiAgentFlow(Flow[AgentState]):
         ]
 
         for _iteration in range(self._MAX_ITERATIONS):
-            messages = [system_message, *self.state.messages]
+            messages = [system_message, *_active_turn_messages(self.state.messages)]
 
             response = await copilotkit_stream(
                 await acompletion(
-                    model="openai/gpt-4o-mini",
+                    allowed_openai_params=["reasoning_effort"],
+                    reasoning_effort="none",
+                    model="openai/gpt-6-luna",
                     messages=messages,
                     tools=tools,
                     # Mirror the LangGraph reference's "never parallel"
@@ -265,13 +291,15 @@ class GenUiAgentFlow(Flow[AgentState]):
                 self.state.steps = new_steps
                 steps_changed = True
 
+                result_content = f"Published {len(new_steps)} step(s)."
                 self.state.messages.append(
                     {
                         "role": "tool",
-                        "content": f"Published {len(new_steps)} step(s).",
+                        "content": result_content,
                         "tool_call_id": tool_call_id,
                     }
                 )
+                await copilotkit_emit_tool_result(tool_call_id, result_content)
 
             # Emit a state snapshot so the UI's
             # `useAgent({updates: [OnStateChanged]})` subscription fires

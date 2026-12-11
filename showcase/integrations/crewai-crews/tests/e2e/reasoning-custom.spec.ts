@@ -8,7 +8,7 @@ import { test, expect } from "@playwright/test";
 // inside the banner reads "Thinking…" while the agent is streaming, then
 // flips to "Agent reasoning" once streaming settles. The backend uses
 // `deepagents.create_deep_agent` with a reasoning-capable OpenAI model
-// (`gpt-5-mini` by default, override via `OPENAI_REASONING_MODEL`) routed
+// (`gpt-5.4` by default, override via `OPENAI_REASONING_MODEL`) routed
 // through the Responses API so the model's chain of thought streams as
 // AG-UI REASONING_MESSAGE_* events.
 //

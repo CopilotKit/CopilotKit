@@ -1,6 +1,6 @@
-# CopilotKit <> LangGraph Starter
+# CopilotKit <> LangChain (JavaScript) Starter
 
-This is a starter template for building AI agents using [LangGraph](https://www.langchain.com/langgraph) and [CopilotKit](https://copilotkit.ai). It provides a modern Next.js application with an integrated LangGraph agent (TypeScript) to be built on top of.
+This is a starter template for building AI agents using [LangChain](https://www.langchain.com/langchain) and [CopilotKit](https://copilotkit.ai). The agent runs on the LangGraph runtime. It provides a modern Next.js application with an integrated LangChain agent (TypeScript) to be built on top of.
 
 https://github.com/user-attachments/assets/47761912-d46a-4fb3-b9bd-cb41ddd02e34
 
@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/47761912-d46a-4fb3-b9bd-cb41ddd02e34
   - [pnpm](https://pnpm.io/installation)
   - [yarn](https://classic.yarnpkg.com/lang/en/docs/install/)
   - [bun](https://bun.sh/)
-- OpenAI API Key (for the LangGraph agent)
+- OpenAI API Key (for the LangChain agent)
 
 ## Getting Started
 
@@ -64,6 +64,39 @@ bun run dev
 
 This will start both the UI and agent servers concurrently.
 
+## Running a Channel
+
+`channel-host.mts` mounts the same agent as an Intelligence Channel
+(Slack, Teams). It requires `CPK_INTELLIGENCE_API_KEY` and a declared Channel in
+`.copilotkit/channels.json` — set both up with `copilotkit init` or
+`copilotkit channels add`, which write that file and the credentials your
+`.env` needs, then:
+
+```bash
+npm run channel
+```
+
+The host reads which Channel to hold from `.copilotkit/channels.json`. If a
+project declares more than one, set `INTELLIGENCE_CHANNEL_NAME` to pick one.
+
+The host holds no provider credentials and exposes no provider endpoint —
+Intelligence owns the provider edge — so the same file works for every provider.
+
+The Channel itself is declared in `channels.mts` — that is where to add commands,
+reactions, or an `onMention` handler. `channel-host.mts` only owns the process
+lifetime, and is byte-identical in every starter.
+
+Once startup finishes, the log reports the truth per Channel:
+
+- `Channel "<name>" is online.` — the session is up and can send.
+- `Channel "<name>" is declared but no provider is attached yet.` —
+  a normal waiting state, not a failure. Run `copilotkit channels status` to
+  see what setup remains.
+
+Neither message proves the provider app is installed, reachable, or that
+anyone can message it — verify that separately (invite the bot, then message
+it) before treating the Channel as working.
+
 ## Available Scripts
 
 The following scripts can also be run using your preferred package manager:
@@ -75,6 +108,8 @@ The following scripts can also be run using your preferred package manager:
 - `build` - Builds the Next.js application for production
 - `start` - Starts the production server
 - `install:agent` - Installs agent (Node) dependencies
+- `channel` - Holds an Intelligence Channel open (see "Running a Channel" above)
+- `typecheck:channel` - Type-checks the channel host on its own `tsconfig.channel.json`
 
 ## Project Structure
 

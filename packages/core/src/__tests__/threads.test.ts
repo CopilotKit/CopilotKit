@@ -272,6 +272,84 @@ describe("thread store", () => {
     expect(ɵselectThreads(store.getState())).toHaveLength(1);
   });
 
+  it("ignores realtime upserts whose agentId does not match the store", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          threads: sampleThreads,
+          joinCode: "jc-1",
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          joinToken: "jt-1",
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const store = ɵcreateThreadStore(createEnvironment(fetchMock));
+    stores.push(store);
+    store.start();
+    store.setContext({
+      runtimeUrl: "https://runtime.example.com",
+      headers: {},
+      wsUrl: "ws://localhost:4000/client",
+      agentId: "agent-1",
+    });
+
+    await flushEffects();
+    expect(ɵselectThreads(store.getState())).toHaveLength(2);
+
+    getChannel().serverPush("thread_metadata", {
+      operation: "created",
+      threadId: "thread-other",
+      userId: "user-1",
+      organizationId: "org-1",
+      occurredAt: "2026-01-04T00:00:00Z",
+      thread: {
+        id: "thread-other",
+        organizationId: "org-1",
+        agentId: "agent-2",
+        createdById: "user-1",
+        name: "Other agent",
+        archived: false,
+        createdAt: "2026-01-04T00:00:00Z",
+        updatedAt: "2026-01-04T00:00:00Z",
+      },
+    });
+
+    await flushEffects();
+    expect(ɵselectThreads(store.getState()).map((thread) => thread.id)).toEqual(
+      ["thread-2", "thread-1"],
+    );
+
+    getChannel().serverPush("thread_metadata", {
+      operation: "created",
+      threadId: "thread-same",
+      userId: "user-1",
+      organizationId: "org-1",
+      occurredAt: "2026-01-04T00:00:01Z",
+      thread: {
+        id: "thread-same",
+        organizationId: "org-1",
+        agentId: "agent-1",
+        createdById: "user-1",
+        name: "Same agent",
+        archived: false,
+        createdAt: "2026-01-04T00:00:01Z",
+        updatedAt: "2026-01-04T00:00:01Z",
+      },
+    });
+
+    await flushEffects();
+    expect(ɵselectThreads(store.getState()).map((thread) => thread.id)).toEqual(
+      ["thread-same", "thread-2", "thread-1"],
+    );
+  });
+
   it("notifies run-activity subscribers without mutating the thread list", async () => {
     const fetchMock = vi
       .fn()
@@ -1006,6 +1084,100 @@ describe("thread store", () => {
       ["thread-2"],
     );
     expect(ɵselectIsMutating(store.getState())).toBe(false);
+  });
+
+  describe("subscribeToThreadDeletions", () => {
+    const listFetch = () =>
+      vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ threads: sampleThreads, joinCode: "jc-1" }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ joinToken: "jt-1" }),
+        });
+
+    async function startStore(fetchMock: Mock) {
+      vi.stubGlobal("fetch", fetchMock);
+      const store = ɵcreateThreadStore(createEnvironment(fetchMock));
+      stores.push(store);
+      store.start();
+      store.setContext({
+        runtimeUrl: "https://runtime.example.com",
+        headers: {},
+        wsUrl: "ws://localhost:4000/client",
+        agentId: "agent-1",
+      });
+      await flushEffects();
+      return store;
+    }
+
+    it("reports a deletion once the server confirmed it", async () => {
+      const fetchMock = listFetch().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({}),
+      });
+      const store = await startStore(fetchMock);
+      const deleted: string[] = [];
+      const subscription = store.subscribeToThreadDeletions!((id) =>
+        deleted.push(id),
+      );
+
+      await store.deleteThread("thread-1");
+      await flushEffects();
+
+      expect(deleted).toEqual(["thread-1"]);
+      subscription.unsubscribe();
+    });
+
+    it("does not report a deletion the server rejected", async () => {
+      const fetchMock = listFetch().mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+      });
+      const store = await startStore(fetchMock);
+      const deleted: string[] = [];
+      const subscription = store.subscribeToThreadDeletions!((id) =>
+        deleted.push(id),
+      );
+
+      await expect(store.deleteThread("thread-1")).rejects.toThrow();
+      await flushEffects();
+
+      expect(deleted).toEqual([]);
+      subscription.unsubscribe();
+    });
+
+    it("reports a realtime deletion but not a realtime archive", async () => {
+      const store = await startStore(listFetch());
+      const deleted: string[] = [];
+      const subscription = store.subscribeToThreadDeletions!((id) =>
+        deleted.push(id),
+      );
+
+      getChannel().serverPush("thread_metadata", {
+        operation: "archived",
+        threadId: "thread-1",
+        userId: "user-1",
+        organizationId: "org-1",
+        occurredAt: "2026-01-03T00:00:00Z",
+        thread: { ...sampleThreads[0], archived: true },
+      });
+      getChannel().serverPush("thread_metadata", {
+        operation: "deleted",
+        threadId: "thread-2",
+        userId: "user-2",
+        organizationId: "org-1",
+        occurredAt: "2026-01-03T00:00:00Z",
+        deleted: { id: "thread-2" },
+      });
+      await flushEffects();
+
+      expect(deleted).toEqual(["thread-2"]);
+      subscription.unsubscribe();
+    });
   });
 
   it("rolls back an optimistically-deleted thread when the server rejects", async () => {

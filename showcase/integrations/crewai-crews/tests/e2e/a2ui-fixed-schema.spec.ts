@@ -86,7 +86,7 @@ test.describe("A2UI Fixed Schema (flight card)", () => {
     );
 
     // Regression guard (#4734): on Railway the deployed agent used to loop
-    // `display_flight` indefinitely because the LLM (gpt-4o-mini) couldn't
+    // `display_flight` indefinitely because the LLM (gpt-5.4) couldn't
     // tell the opaque `a2ui.render(...)` JSON return value was a success
     // signal. The fix tightened the docstring + system prompt to spell out
     // "card is rendered, do not call again". Assert that exactly ONE flight
