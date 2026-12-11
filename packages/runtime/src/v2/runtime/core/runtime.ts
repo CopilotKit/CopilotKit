@@ -817,13 +817,17 @@ export class CopilotIntelligenceRuntime
     // here we only need the token for feature gating. Reuse the base-resolved
     // value so gating and attribution can never disagree.
     this.licenseChecker = createLicenseChecker(this.resolvedLicenseToken ?? "");
-    this.lockTtlSeconds = Math.min(
-      options.lockTtlSeconds ?? 20,
+    this.lockTtlSeconds = resolvePositiveLockDuration(
+      "lockTtlSeconds",
+      options.lockTtlSeconds,
+      20,
       CopilotIntelligenceRuntime.MAX_LOCK_TTL_SECONDS,
     );
     this.lockKeyPrefix = options.lockKeyPrefix;
-    this.lockHeartbeatIntervalSeconds = Math.min(
-      options.lockHeartbeatIntervalSeconds ?? 15,
+    this.lockHeartbeatIntervalSeconds = resolvePositiveLockDuration(
+      "lockHeartbeatIntervalSeconds",
+      options.lockHeartbeatIntervalSeconds,
+      15,
       CopilotIntelligenceRuntime.MAX_HEARTBEAT_INTERVAL_SECONDS,
     );
     // Declared Intelligence Channels. Lowercase kebab-case name-shape validation
@@ -846,6 +850,21 @@ export class CopilotIntelligenceRuntime
       }
     }
   }
+}
+
+function resolvePositiveLockDuration(
+  name: string,
+  value: number | undefined,
+  defaultSeconds: number,
+  maxSeconds: number,
+): number {
+  const seconds = value ?? defaultSeconds;
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new RangeError(
+      `${name} must be a positive finite number, got ${String(value)}`,
+    );
+  }
+  return Math.min(seconds, maxSeconds);
 }
 
 function hasIntelligenceOptions(

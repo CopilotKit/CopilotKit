@@ -278,4 +278,47 @@ describe("runtime construction", () => {
         .lockHeartbeatIntervalSeconds,
     ).toBeUndefined();
   });
+
+  it.each([
+    0,
+    -1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])("rejects non-positive or non-finite lockTtlSeconds (%s)", (badValue) => {
+    const sdk = createMockIntelligence();
+
+    expect(
+      () =>
+        new CopilotIntelligenceRuntime({
+          agents,
+          intelligence: sdk,
+          identifyUser,
+          lockTtlSeconds: badValue,
+        }),
+    ).toThrow(RangeError);
+  });
+
+  it.each([
+    0,
+    -1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ])(
+    "rejects non-positive or non-finite lockHeartbeatIntervalSeconds (%s)",
+    (badValue) => {
+      const sdk = createMockIntelligence();
+
+      expect(
+        () =>
+          new CopilotIntelligenceRuntime({
+            agents,
+            intelligence: sdk,
+            identifyUser,
+            lockHeartbeatIntervalSeconds: badValue,
+          }),
+      ).toThrow(RangeError);
+    },
+  );
 });
