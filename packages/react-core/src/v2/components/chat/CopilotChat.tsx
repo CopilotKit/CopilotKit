@@ -673,7 +673,8 @@ export function CopilotChat({
               onError: (event) => {
                 if (detached) return;
                 if (
-                  event.code !== CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED &&
+                  event.code !==
+                    CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED &&
                   event.code !== CopilotKitCoreErrorCode.AGENT_CONNECT_FAILED
                 ) {
                   return;
