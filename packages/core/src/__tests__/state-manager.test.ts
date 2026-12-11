@@ -8,6 +8,7 @@ import type {
   RunAgentInput,
 } from "@ag-ui/client";
 import { AbstractAgent, EventType } from "@ag-ui/client";
+import jsonpatch from "fast-json-patch";
 import { randomUUID } from "@copilotkit/shared";
 import type { Observable } from "rxjs";
 import { defer } from "rxjs";
@@ -165,6 +166,16 @@ class EventEmittingMockAgent extends AbstractAgent {
       }
     }
     this.state = snapshot;
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateChanged) {
+        await sub.onStateChanged({
+          state: this.state,
+          messages: this.messages,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
   }
 
   // Helper to emit state delta event. `currentState` is the PRE-patch state,
@@ -183,6 +194,53 @@ class EventEmittingMockAgent extends AbstractAgent {
             type: EventType.STATE_DELTA,
             delta,
           },
+          messages: this.messages,
+          state: this.state,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
+    this.state = jsonpatch.applyPatch(
+      this.state,
+      JSON.parse(JSON.stringify(delta)),
+      true,
+      false,
+    ).newDocument;
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateChanged) {
+        await sub.onStateChanged({
+          state: this.state,
+          messages: this.messages,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
+  }
+
+  // Emit a state event without committing it. A later subscriber can return
+  // `stopPropagation`, in which case upstream never applies the mutation and
+  // never fires `onStateChanged`.
+  public async emitUncommittedStateSnapshot(runId: string, snapshot: State) {
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateSnapshotEvent) {
+        await sub.onStateSnapshotEvent({
+          event: { type: EventType.STATE_SNAPSHOT, snapshot },
+          messages: this.messages,
+          state: this.state,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
+  }
+
+  public async emitUncommittedStateDelta(runId: string, delta: any[]) {
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateDeltaEvent) {
+        await sub.onStateDeltaEvent({
+          event: { type: EventType.STATE_DELTA, delta },
           messages: this.messages,
           state: this.state,
           agent: this,
@@ -359,9 +417,9 @@ describe("StateManager - Basic State Tracking", () => {
     await agent.emitStateSnapshot(runId, { count: 1 });
     // Upstream replaces the whole state — a merged snapshot would leave the
     // deleted `cart` behind as a ghost here.
-    expect(
-      copilotKitCore.getStateByRun("agent1", "thread1", runId),
-    ).toEqual({ count: 1 });
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toEqual({
+      count: 1,
+    });
     const deltaValue = { nested: [1] };
     await agent.emitStateDelta(
       runId,
@@ -382,6 +440,30 @@ describe("StateManager - Basic State Tracking", () => {
     // One-delta lag would leave { count: 1, cart: { items: [1] } } here.
     expect(storedState).toEqual({ count: 2, meta: { nested: [1] } });
     expect(storedState).not.toHaveProperty("cart");
+  });
+
+  it("does not persist an uncommitted state snapshot (#8193)", async () => {
+    const runId = "run-uncommitted-snapshot";
+    await agent.emitRunStarted(runId, { count: 0 });
+
+    await agent.emitUncommittedStateSnapshot(runId, { count: 99 });
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toEqual({
+      count: 0,
+    });
+  });
+
+  it("does not persist an uncommitted state delta (#8193)", async () => {
+    const runId = "run-uncommitted-delta";
+    await agent.emitRunStarted(runId, { count: 0 });
+
+    await agent.emitUncommittedStateDelta(runId, [
+      { op: "replace", path: "/count", value: 99 },
+    ]);
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toEqual({
+      count: 0,
+    });
   });
 
   it("should return undefined for non-existent run", () => {

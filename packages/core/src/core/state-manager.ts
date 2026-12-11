@@ -3,15 +3,12 @@ import type {
   Message,
   State,
   RunAgentInput,
-  StateSnapshotEvent,
-  StateDeltaEvent,
   MessagesSnapshotEvent,
   TextMessageStartEvent,
   ToolCallResultEvent,
   ToolMessage,
 } from "@ag-ui/client";
 import { mergeMetadata, randomUUID, structuredClone_ } from "@ag-ui/client";
-import jsonpatch from "fast-json-patch";
 import type { CopilotKitCore } from "./core";
 import { isForwardedToClientPlaceholder } from "./tool-result-content";
 
@@ -385,13 +382,13 @@ export class StateManager {
         }
         events.set(event.toolCallId, event);
       },
-      onStateSnapshotEvent: ({ event, input, state }) => {
+      onStateChanged: ({ state, input }) => {
         if (revoked) return;
-        this.handleStateSnapshot(agent, event, effectiveInput(input), state);
-      },
-      onStateDeltaEvent: ({ event, input, state }) => {
-        if (revoked) return;
-        this.handleStateDelta(agent, event, effectiveInput(input), state);
+        this.handleStateChanged(
+          agent,
+          input ? effectiveInput(input) : undefined,
+          state,
+        );
       },
       onTextMessageStartEvent: ({ event, input }) => {
         if (revoked) return;
@@ -546,46 +543,26 @@ export class StateManager {
   }
 
   /**
-   * Handle state snapshot event
+   * Handle a committed state change.
+   *
+   * Subscribers receive STATE_SNAPSHOT / STATE_DELTA before the upstream
+   * pipeline applies them. Persisting there would save state that a later
+   * subscriber can still reject with `stopPropagation` (#8193). The
+   * `onStateChanged` notification fires only after the state is committed.
    */
-  private handleStateSnapshot(
+  private handleStateChanged(
     agent: AbstractAgent,
-    event: StateSnapshotEvent,
-    input: RunAgentInput,
+    input: RunAgentInput | undefined,
     state: State,
   ): void {
     if (!agent.agentId) return;
 
-    const { threadId, runId } = input;
-    // Upstream STATE_SNAPSHOT replaces the whole state (default.ts: "Replace
-    // state with the literal snapshot"). Store it verbatim — merging here
-    // would keep keys the agent deliberately deleted as ghosts (#8193).
-    this.saveState(agent.agentId, threadId, runId, event.snapshot);
-  }
+    const threadId = input?.threadId ?? agent.threadId;
+    const runId =
+      input?.runId ?? this.activeRun.get(`${agent.agentId}:${threadId}`);
+    if (!runId) return;
 
-  /**
-   * Handle state delta event
-   */
-  private handleStateDelta(
-    agent: AbstractAgent,
-    event: StateDeltaEvent,
-    input: RunAgentInput,
-    state: State,
-  ): void {
-    if (!agent.agentId) return;
-
-    const { threadId, runId } = input;
-    // The upstream subscriber callback receives the state BEFORE the delta is
-    // applied (default.ts notifies subscribers, then runs jsonpatch
-    // .applyPatch). Clone the patch first because fast-json-patch inserts
-    // patch values by reference (#8193).
-    const { newDocument: patchedState } = jsonpatch.applyPatch(
-      state,
-      structuredClone_(event.delta),
-      true,
-      false,
-    );
-    this.saveState(agent.agentId, threadId, runId, patchedState);
+    this.saveState(agent.agentId, threadId, runId, state);
   }
 
   /**
