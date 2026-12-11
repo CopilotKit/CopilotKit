@@ -15,8 +15,10 @@ import {
   runStartedEvent,
   runFinishedEvent,
   toolCallChunkEvent,
+  textChunkEvent,
   testId,
 } from "../../__tests__/utils/test-helpers";
+import type { AgentSubscriber, RunAgentParameters } from "@ag-ui/client";
 
 describe("useHumanInTheLoop E2E - HITL Tool Rendering", () => {
   describe("HITL Renderer with Status Transitions", () => {
@@ -1565,5 +1567,278 @@ describe("HITL Run Abort", () => {
       expect(last.error).toBeDefined();
       expect(last.error).not.toBe("");
     });
+  });
+});
+
+describe("useHumanInTheLoop per-call followUp (#3206)", () => {
+  /** Counts runAgent invocations; the counter is shared with the per-thread clone. */
+  class CountingMockAgent extends MockStepwiseAgent {
+    private _counter = { runs: 0 };
+
+    get runCount(): number {
+      return this._counter.runs;
+    }
+
+    clone(): this {
+      const cloned = super.clone();
+      (cloned as unknown as CountingMockAgent)._counter = this._counter;
+      return cloned;
+    }
+
+    async runAgent(
+      parameters?: RunAgentParameters,
+      subscriber?: AgentSubscriber,
+    ) {
+      this._counter.runs++;
+      return super.runAgent(parameters, subscriber);
+    }
+  }
+
+  /** Submit a message and drive one tool call to the Executing state. */
+  async function driveToExecuting(
+    agent: MockStepwiseAgent,
+    toolCallName: string,
+    args: Record<string, unknown>,
+  ) {
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "Request approval" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => {
+      expect(screen.getByText("Request approval")).toBeDefined();
+    });
+
+    agent.emit(runStartedEvent());
+    agent.emit(
+      toolCallChunkEvent({
+        toolCallId: testId("tc"),
+        toolCallName,
+        parentMessageId: testId("msg"),
+        delta: JSON.stringify(args),
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("hitl-status").textContent).toBe(
+        ToolCallStatus.InProgress,
+      );
+    });
+
+    agent.emit(runFinishedEvent());
+
+    await waitFor(() => {
+      expect(screen.getByTestId("hitl-status").textContent).toBe(
+        ToolCallStatus.Executing,
+      );
+    });
+  }
+
+  function PerCallFollowUpHITL({
+    toolName,
+    followUp,
+    respondArgs,
+  }: {
+    toolName: string;
+    followUp?: boolean | string;
+    respondArgs: {
+      result: unknown;
+      followUp?: boolean | string;
+    };
+  }) {
+    const hitlTool: ReactHumanInTheLoop<{ action: string }> = {
+      name: toolName,
+      description: "Requires human approval",
+      parameters: z.object({ action: z.string() }),
+      ...(followUp !== undefined ? { followUp } : {}),
+      render: ({ status, args, result, respond }) => (
+        <div data-testid="hitl-tool">
+          <div data-testid="hitl-status">{status}</div>
+          <div data-testid="hitl-action">{args.action ?? ""}</div>
+          {respond && (
+            <button
+              data-testid="hitl-respond"
+              onClick={() =>
+                void respond(respondArgs.result, {
+                  followUp: respondArgs.followUp,
+                })
+              }
+            >
+              Respond
+            </button>
+          )}
+          {result && <div data-testid="hitl-result">{result}</div>}
+        </div>
+      ),
+    };
+
+    useHumanInTheLoop(hitlTool);
+    return null;
+  }
+
+  it("respond(result, { followUp: false }) overrides a registered followUp: true", async () => {
+    const agent = new CountingMockAgent();
+
+    renderWithCopilotKit({
+      agent,
+      children: (
+        <>
+          <PerCallFollowUpHITL
+            toolName="overrideFollowUpTool"
+            followUp={true}
+            respondArgs={{ result: "rejected", followUp: false }}
+          />
+          <div style={{ height: 400 }}>
+            <CopilotChat welcomeScreen={false} />
+          </div>
+        </>
+      ),
+    });
+
+    await driveToExecuting(agent, "overrideFollowUpTool", {
+      action: "delete",
+    });
+    expect(agent.runCount).toBe(1);
+
+    fireEvent.click(screen.getByTestId("hitl-respond"));
+
+    // The tool result is the bare result: the wrapper never lands in the
+    // transcript.
+    await waitFor(() => {
+      expect(screen.getByTestId("hitl-status").textContent).toBe(
+        ToolCallStatus.Complete,
+      );
+      expect(screen.getByTestId("hitl-result").textContent).toBe("rejected");
+    });
+
+    // No follow-up run starts: give the (suppressed) follow-up time to fire.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(agent.runCount).toBe(1);
+
+    agent.complete();
+  });
+
+  it("respond(result, { followUp: 'text' }) injects a user message and re-runs once", async () => {
+    const agent = new CountingMockAgent();
+
+    renderWithCopilotKit({
+      agent,
+      children: (
+        <>
+          <PerCallFollowUpHITL
+            toolName="stringFollowUpTool"
+            followUp={false}
+            respondArgs={{
+              result: "rejected",
+              followUp: "please try a different approach",
+            }}
+          />
+          <div style={{ height: 400 }}>
+            <CopilotChat welcomeScreen={false} />
+          </div>
+        </>
+      ),
+    });
+
+    await driveToExecuting(agent, "stringFollowUpTool", {
+      action: "delete",
+    });
+
+    fireEvent.click(screen.getByTestId("hitl-respond"));
+
+    // The per-call string triggers exactly one follow-up run.
+    await waitFor(() => {
+      expect(agent.runCount).toBe(2);
+    });
+
+    // The injected user message reaches the chat, then the agent answers it.
+    await waitFor(() => {
+      expect(screen.getByText("please try a different approach")).toBeDefined();
+    });
+
+    agent.emit(runStartedEvent());
+    agent.emit(
+      textChunkEvent(testId("followup"), "Trying a different approach"),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Trying a different approach")).toBeDefined();
+      expect(screen.getByTestId("hitl-result").textContent).toBe("rejected");
+    });
+
+    agent.emit(runFinishedEvent());
+    agent.complete();
+  });
+
+  it("unmounting between respond() and core's read keeps the bare result", async () => {
+    const agent = new CountingMockAgent();
+    const toolExecutionEnds: Array<{ result: string; error?: string }> = [];
+
+    const Probe: React.FC = () => {
+      const { copilotkit } = useCopilotKit();
+      useEffect(() => {
+        const subscription = copilotkit.subscribe({
+          onToolExecutionEnd: ({ result, error }) => {
+            toolExecutionEnds.push({ result, error });
+          },
+        });
+        return () => subscription.unsubscribe();
+      }, [copilotkit]);
+      return null;
+    };
+
+    // The HITL registration can be hidden without touching the provider, so
+    // unmounting it mid-flight exercises the hook teardown specifically.
+    const ToggleableHITL: React.FC = () => {
+      const [show, setShow] = useState(true);
+      return (
+        <>
+          {show && (
+            <PerCallFollowUpHITL
+              toolName="unmountFollowUpTool"
+              followUp={true}
+              respondArgs={{ result: "rejected", followUp: false }}
+            />
+          )}
+          <button data-testid="hide-hitl" onClick={() => setShow(false)}>
+            Hide
+          </button>
+        </>
+      );
+    };
+
+    renderWithCopilotKit({
+      agent,
+      children: (
+        <>
+          <Probe />
+          <ToggleableHITL />
+          <div style={{ height: 400 }}>
+            <CopilotChat welcomeScreen={false} />
+          </div>
+        </>
+      ),
+    });
+
+    await driveToExecuting(agent, "unmountFollowUpTool", {
+      action: "delete",
+    });
+
+    fireEvent.click(screen.getByTestId("hitl-respond"));
+
+    // Unmount the hook immediately: the per-call value already travels with
+    // the resolved promise, so core must not need the registration any more.
+    fireEvent.click(screen.getByTestId("hide-hitl"));
+
+    await waitFor(() => {
+      expect(toolExecutionEnds.length).toBeGreaterThan(0);
+      const last = toolExecutionEnds[toolExecutionEnds.length - 1];
+      expect(last.error).toBeUndefined();
+      expect(last.result).toBe("rejected");
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(agent.runCount).toBe(1);
+
+    agent.complete();
   });
 });
