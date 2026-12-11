@@ -35,6 +35,10 @@ vi.mock("../lib/notification-loader.js", () => ({
   loadNotificationFeed: vi.fn(async () => feed),
 }));
 import { loadNotificationFeed } from "../lib/notification-loader.js";
+// This suite never stubs fetch, so keep the HUD feed off the network too.
+vi.mock("../lib/hud-loader.js", () => ({
+  loadHudFeed: vi.fn(async () => null),
+}));
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -117,7 +121,7 @@ test("uses the existing New bubble without a second preview and X suppresses bac
 test("reading the preview opens its Markdown and leaves both notices browseable", async () => {
   const inspector = await mount();
   await openHud(inspector);
-  button(inspector, "Open new notification: Update CopilotKit").click();
+  button(inspector, "New Update CopilotKit").click();
   await inspector.updateComplete;
   expect(
     inspector.shadowRoot?.querySelector(".announcement-content strong")

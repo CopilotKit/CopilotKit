@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AbstractAgent } from "@ag-ui/client";
 import { bindMcpApp } from "../session";
+import {
+  HOST_GESTURE_WINDOW_MS,
+  ɵresetFullscreenGate,
+} from "../fullscreen-gate";
 import type { McpAppSession } from "../session";
 import type { MCPAppsActivityContent } from "../content-schema";
 
@@ -104,6 +108,10 @@ function captureOutgoing(iframe: HTMLIFrameElement) {
   return captured;
 }
 
+/** The sandbox-resource-ready notification the host sent to the proxy. */
+const resourceReady = (captured: any[]) =>
+  captured.find((m) => m?.method === "ui/notifications/sandbox-resource-ready");
+
 let sessions: McpAppSession[] = [];
 let iframes: HTMLIFrameElement[] = [];
 
@@ -123,6 +131,7 @@ async function bindAndConnect(
   agent: AbstractAgent,
   content = makeContent(),
   hooks?: Parameters<typeof bindMcpApp>[0]["hooks"],
+  options?: Parameters<typeof bindMcpApp>[0]["options"],
 ) {
   const session = bindMcpApp({
     iframe,
@@ -130,13 +139,17 @@ async function bindAndConnect(
     getAgent: () => agent,
     host: { runAgent: async () => ({ result: undefined, newMessages: [] }) },
     hooks,
+    options,
   });
   sessions.push(session);
   await tick(60); // let fetchResource + bridge.connect settle
   const captured = captureOutgoing(iframe);
+  // Same shape the real proxy sends (sandbox.ts); the bridge rejects a
+  // notification without params.
   fromIframe(iframe, {
     jsonrpc: "2.0",
     method: "ui/notifications/sandbox-proxy-ready",
+    params: {},
   });
   await tick(30);
   return { session, captured };
@@ -163,6 +176,32 @@ describe("bindMcpApp", () => {
     expect(readCall).toBeDefined();
     expect(iframe.getAttribute("data-testid")).toBe("mcp-app-iframe");
     expect(iframe.srcdoc).toContain("sandbox-proxy-ready");
+  });
+
+  it("uses the isolated resource path when the agent provides one", async () => {
+    const agent = makeAgent();
+    const ordinaryRun = vi.spyOn(agent, "runAgent");
+    const read = vi.fn(async (input: Parameters<typeof agent.runAgent>[0]) => ({
+      result: {
+        contents: [
+          {
+            uri: input?.forwardedProps?.__proxiedMCPRequest?.params?.uri,
+            mimeType: "text/html",
+            text: "<html>isolated</html>",
+          },
+        ],
+      },
+      newMessages: [],
+    }));
+    (
+      agent as typeof agent & { ɵrunMcpResourceRead: typeof read }
+    ).ɵrunMcpResourceRead = read;
+    await bindAndConnect(mount(), agent);
+    expect(read).toHaveBeenCalledOnce();
+    expect(
+      read.mock.calls[0]?.[0]?.forwardedProps?.__proxiedMCPRequest?.method,
+    ).toBe("resources/read");
+    expect(ordinaryRun).not.toHaveBeenCalled();
   });
 
   it("proxies tools/call through the agent and returns the result to the iframe", async () => {
@@ -276,6 +315,45 @@ describe("bindMcpApp", () => {
 // - the host context seeded at AppBridge construction is advertised at
 //   initialize (deterministic, not a post-connect race).
 // ---------------------------------------------------------------------------
+describe("bindMcpApp sandbox isolation", () => {
+  // SEP-1865: allow-same-origin is only safe when the Sandbox has a different
+  // origin from the Host. The srcdoc proxy inherits the host origin (#6910).
+  it("gives both frames an opaque origin by default", async () => {
+    const onSandboxReady = vi.fn();
+    const iframe = mount();
+    const { captured } = await bindAndConnect(
+      iframe,
+      makeAgent(),
+      makeContent(),
+      { onSandboxReady },
+    );
+
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+    expect(resourceReady(captured)?.params).toEqual({
+      html: "<html><body>Widget</body></html>",
+      sandbox: "allow-scripts allow-forms",
+    });
+    expect(iframe.srcdoc).not.toContain("allow-same-origin");
+    // The handshake still completes without allow-same-origin.
+    expect(onSandboxReady).toHaveBeenCalledOnce();
+  });
+
+  it("restores allow-same-origin on both frames with allowSameOriginFallback", async () => {
+    const iframe = mount();
+    const { captured } = await bindAndConnect(
+      iframe,
+      makeAgent(),
+      makeContent(),
+      undefined,
+      { allowSameOriginFallback: true },
+    );
+
+    const sameOrigin = "allow-scripts allow-same-origin allow-forms";
+    expect(iframe.getAttribute("sandbox")).toBe(sameOrigin);
+    expect(resourceReady(captured)?.params.sandbox).toBe(sameOrigin);
+  });
+});
+
 describe("bindMcpApp ui/initialize negotiation", () => {
   const LATEST_PROTOCOL_VERSION = "2026-01-26";
 
@@ -1265,5 +1343,506 @@ describe("bindMcpApp content and identity validation", () => {
     expect(
       captured.filter((m) => m?.method === "ui/notifications/tool-result"),
     ).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ui/request-display-mode: the host renders inline and fullscreen, never pip,
+// and tells the widget the mode and the modes on offer through host context.
+// ---------------------------------------------------------------------------
+const responseTo = (captured: any[], id: string) =>
+  captured.find((m) => m && m.id === id && "result" in m);
+const contextChanges = (captured: any[]) =>
+  captured
+    .filter((m) => m && m.method === "ui/notifications/host-context-changed")
+    .map((m) => m.params);
+
+/** Simulate the browser's transient user activation state. */
+const setActivation = (value: { isActive: boolean } | undefined) => {
+  Object.defineProperty(navigator, "userActivation", {
+    value,
+    configurable: true,
+  });
+};
+
+describe("bindMcpApp ui/request-display-mode", () => {
+  // The fullscreen gate is page-wide: one test's host gesture or exit must not
+  // decide the next one.
+  afterEach(() => {
+    ɵresetFullscreenGate();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  });
+
+  /** ui/initialize, so the bridge records what the app declared. */
+  async function initialize(
+    iframe: HTMLIFrameElement,
+    appCapabilities: Record<string, unknown> = {},
+  ) {
+    fromIframe(iframe, {
+      jsonrpc: "2.0",
+      id: "init",
+      method: "ui/initialize",
+      params: {
+        appInfo: { name: "widget", version: "1.0.0" },
+        appCapabilities,
+        protocolVersion: "2026-01-26",
+      },
+    });
+    await tick(20);
+  }
+
+  /**
+   * The widget asks for `mode`. By default the request follows a user action
+   * in the widget, which gives its iframe the focus; `fromWidgetGesture:
+   * false` leaves the focus where it is.
+   */
+  async function requestMode(
+    iframe: HTMLIFrameElement,
+    id: string,
+    mode: string,
+    { fromWidgetGesture = true }: { fromWidgetGesture?: boolean } = {},
+  ) {
+    if (fromWidgetGesture) iframe.focus();
+    fromIframe(iframe, {
+      jsonrpc: "2.0",
+      id,
+      method: "ui/request-display-mode",
+      params: { mode },
+    });
+    await tick(30);
+  }
+
+  it("advertises the current mode and the modes on offer at initialize", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const { captured } = await bindAndConnect(iframe, agent);
+
+    await initialize(iframe);
+
+    const { hostContext } = responseTo(captured, "init").result;
+    expect(hostContext.displayMode).toBe("inline");
+    expect(hostContext.availableDisplayModes).toEqual(["inline", "fullscreen"]);
+    // The display fields are added to the configured context, not in its place.
+    expect(hostContext.platform).toBe("web");
+  });
+
+  it("grants fullscreen, then tells the widget and the adapter", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const onDisplayModeChange = vi.fn();
+    const { session, captured } = await bindAndConnect(
+      iframe,
+      agent,
+      makeContent(),
+      { onDisplayModeChange },
+    );
+    await initialize(iframe, {
+      availableDisplayModes: ["inline", "fullscreen"],
+    });
+
+    await requestMode(iframe, "fs", "fullscreen");
+
+    expect(responseTo(captured, "fs").result).toEqual({ mode: "fullscreen" });
+    expect(session.getDisplayMode()).toBe("fullscreen");
+    expect(onDisplayModeChange).toHaveBeenCalledWith("fullscreen");
+    // The app SDK learns the mode from the notification, not from the
+    // response; entering fullscreen also advertises the surface it gets.
+    const changes = contextChanges(captured);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].displayMode).toBe("fullscreen");
+    expect(changes[0].containerDimensions).toEqual({
+      width: expect.any(Number),
+      height: expect.any(Number),
+    });
+  });
+
+  it("keeps the current mode for pip, which no frontend renders", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const onDisplayModeChange = vi.fn();
+    const { session, captured } = await bindAndConnect(
+      iframe,
+      agent,
+      makeContent(),
+      { onDisplayModeChange },
+    );
+    await initialize(iframe);
+    await requestMode(iframe, "fs", "fullscreen");
+
+    await requestMode(iframe, "pip", "pip");
+
+    // The answer is the mode still applied, not a hardcoded inline.
+    expect(responseTo(captured, "pip").result).toEqual({ mode: "fullscreen" });
+    expect(session.getDisplayMode()).toBe("fullscreen");
+    expect(onDisplayModeChange).not.toHaveBeenCalledWith("pip");
+    expect(contextChanges(captured)).toHaveLength(1);
+  });
+
+  it("refuses a mode the app did not declare at initialize", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const onDisplayModeChange = vi.fn();
+    const { session, captured } = await bindAndConnect(
+      iframe,
+      agent,
+      makeContent(),
+      { onDisplayModeChange },
+    );
+    await initialize(iframe, { availableDisplayModes: ["inline"] });
+
+    await requestMode(iframe, "fs", "fullscreen");
+
+    expect(responseTo(captured, "fs").result).toEqual({ mode: "inline" });
+    expect(session.getDisplayMode()).toBe("inline");
+    expect(onDisplayModeChange).not.toHaveBeenCalled();
+    expect(contextChanges(captured)).toHaveLength(0);
+  });
+
+  it("narrows the modes on offer to the configured availableDisplayModes", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const { session, captured } = await bindAndConnect(
+      iframe,
+      agent,
+      makeContent(),
+      undefined,
+      { hostContext: { platform: "web", availableDisplayModes: ["inline"] } },
+    );
+    await initialize(iframe);
+
+    expect(
+      responseTo(captured, "init").result.hostContext.availableDisplayModes,
+    ).toEqual(["inline"]);
+    await requestMode(iframe, "fs", "fullscreen");
+    expect(responseTo(captured, "fs").result).toEqual({ mode: "inline" });
+    expect(session.getDisplayMode()).toBe("inline");
+  });
+
+  it("ignores a host-initiated change to a mode the host does not offer", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const onDisplayModeChange = vi.fn();
+    const { session, captured } = await bindAndConnect(
+      iframe,
+      agent,
+      makeContent(),
+      { onDisplayModeChange },
+      { hostContext: { platform: "web", availableDisplayModes: ["inline"] } },
+    );
+
+    session.setDisplayMode("fullscreen");
+    await tick(20);
+
+    expect(session.getDisplayMode()).toBe("inline");
+    expect(onDisplayModeChange).not.toHaveBeenCalled();
+    expect(contextChanges(captured)).toHaveLength(0);
+  });
+
+  it("advertises the inline surface when leaving fullscreen, replacing the viewport", async () => {
+    const agent = makeAgent();
+    const column = document.createElement("div");
+    document.body.appendChild(column);
+    const iframe = document.createElement("iframe");
+    column.appendChild(iframe);
+    iframes.push(iframe);
+    column.getBoundingClientRect = () => ({ width: 400 }) as DOMRect;
+    const { captured } = await bindAndConnect(iframe, agent);
+    await initialize(iframe);
+
+    await requestMode(iframe, "fs", "fullscreen");
+    await requestMode(iframe, "back", "inline");
+
+    // The app SDK merges each notification into its cached context, so the
+    // inline surface must be sent, not merely omitted after the viewport. It
+    // carries a width only: the inline container grows with the content.
+    expect(contextChanges(captured)).toEqual([
+      {
+        displayMode: "fullscreen",
+        containerDimensions: {
+          width: expect.any(Number),
+          height: expect.any(Number),
+        },
+      },
+      { displayMode: "inline", containerDimensions: { width: 400 } },
+    ]);
+    column.remove();
+  });
+
+  it("measures the inline width on the nearest laid-out ancestor of the dialog", async () => {
+    const agent = makeAgent();
+    // The dialog's own holder collapses to zero width while the dialog is in
+    // the top layer (an inline-level custom element does); the ancestor that
+    // still has a width is the one to report.
+    const column = document.createElement("div");
+    const holder = document.createElement("span");
+    const dialog = document.createElement("dialog");
+    column.appendChild(holder);
+    holder.appendChild(dialog);
+    document.body.appendChild(column);
+    const iframe = document.createElement("iframe");
+    dialog.appendChild(iframe);
+    iframes.push(iframe);
+    column.getBoundingClientRect = () => ({ width: 640 }) as DOMRect;
+    const { captured } = await bindAndConnect(iframe, agent);
+    await initialize(iframe);
+
+    await requestMode(iframe, "fs", "fullscreen");
+    await requestMode(iframe, "back", "inline");
+
+    const changes = contextChanges(captured);
+    expect(changes[changes.length - 1]).toEqual({
+      displayMode: "inline",
+      containerDimensions: { width: 640 },
+    });
+    column.remove();
+  });
+
+  describe("user activation", () => {
+    afterEach(() => {
+      delete (navigator as { userActivation?: unknown }).userActivation;
+    });
+
+    it("refuses fullscreen without a recent user action", async () => {
+      setActivation({ isActive: false });
+      const agent = makeAgent();
+      const iframe = mount();
+      const onDisplayModeChange = vi.fn();
+      const { session, captured } = await bindAndConnect(
+        iframe,
+        agent,
+        makeContent(),
+        { onDisplayModeChange },
+      );
+      await initialize(iframe);
+
+      // A widget re-asking from its own handler, with no click behind it.
+      await requestMode(iframe, "fs", "fullscreen");
+
+      expect(responseTo(captured, "fs").result).toEqual({ mode: "inline" });
+      expect(session.getDisplayMode()).toBe("inline");
+      expect(onDisplayModeChange).not.toHaveBeenCalled();
+      expect(contextChanges(captured)).toHaveLength(0);
+    });
+
+    it("grants fullscreen while the user's action is still fresh", async () => {
+      setActivation({ isActive: true });
+      const agent = makeAgent();
+      const iframe = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe);
+
+      await requestMode(iframe, "fs", "fullscreen");
+
+      expect(responseTo(captured, "fs").result).toEqual({ mode: "fullscreen" });
+      expect(session.getDisplayMode()).toBe("fullscreen");
+    });
+
+    it("refuses fullscreen after the host exited it, until the activation has been seen inactive", async () => {
+      // Transient activation outlives the click on the exit button, so a
+      // widget re-asking from its own handler still sees it active. Focus is
+      // no proof either: a widget can take it by script.
+      const activation = { isActive: true };
+      setActivation(activation);
+      const agent = makeAgent();
+      const iframe = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe);
+      await requestMode(iframe, "fs", "fullscreen");
+      expect(session.getDisplayMode()).toBe("fullscreen");
+
+      session.setDisplayMode("inline");
+      iframe.focus();
+      iframe.dispatchEvent(new Event("focus"));
+      await requestMode(iframe, "again", "fullscreen");
+      expect(responseTo(captured, "again").result).toEqual({ mode: "inline" });
+      expect(session.getDisplayMode()).toBe("inline");
+
+      // The closing click's activation expires; the host notices on its own.
+      activation.isActive = false;
+      await tick(450);
+      // A newer gesture, then the request.
+      activation.isActive = true;
+      await requestMode(iframe, "after", "fullscreen");
+      expect(responseTo(captured, "after").result).toEqual({
+        mode: "fullscreen",
+      });
+      expect(session.getDisplayMode()).toBe("fullscreen");
+    });
+
+    it("keeps fullscreen refused after a host exit when the activation API is missing", async () => {
+      setActivation(undefined);
+      delete (navigator as { userActivation?: unknown }).userActivation;
+      const agent = makeAgent();
+      const iframe = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe);
+      await requestMode(iframe, "fs", "fullscreen");
+      expect(session.getDisplayMode()).toBe("fullscreen");
+
+      session.setDisplayMode("inline");
+      await tick(450);
+      await requestMode(iframe, "again", "fullscreen");
+
+      // Nothing can tell a gesture from a script here, so the block stays.
+      expect(responseTo(captured, "again").result).toEqual({ mode: "inline" });
+      expect(session.getDisplayMode()).toBe("inline");
+    });
+
+    it("refuses fullscreen when the activation may come from the host page", async () => {
+      // A key press in the chat composer activates the whole page. A widget
+      // asking in a loop must not get fullscreen from it, even with the focus.
+      setActivation({ isActive: true });
+      const agent = makeAgent();
+      const iframe = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe);
+      const composer = document.createElement("textarea");
+      document.body.appendChild(composer);
+      composer.focus();
+      composer.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "a", bubbles: true }),
+      );
+
+      await requestMode(iframe, "unfocused", "fullscreen", {
+        fromWidgetGesture: false,
+      });
+      // Even once the widget took the focus by script.
+      await requestMode(iframe, "focused", "fullscreen");
+
+      expect(responseTo(captured, "unfocused").result).toEqual({
+        mode: "inline",
+      });
+      expect(responseTo(captured, "focused").result).toEqual({
+        mode: "inline",
+      });
+      expect(session.getDisplayMode()).toBe("inline");
+      composer.remove();
+    });
+
+    it("grants fullscreen once the host gesture is older than the activation window", async () => {
+      vi.useFakeTimers({ toFake: ["performance"] });
+      try {
+        setActivation({ isActive: true });
+        const agent = makeAgent();
+        const iframe = mount();
+        const { session, captured } = await bindAndConnect(iframe, agent);
+        await initialize(iframe);
+        document.body.dispatchEvent(
+          new Event("pointerdown", { bubbles: true }),
+        );
+
+        vi.advanceTimersByTime(HOST_GESTURE_WINDOW_MS + 1);
+        await requestMode(iframe, "fs", "fullscreen");
+
+        expect(responseTo(captured, "fs").result).toEqual({
+          mode: "fullscreen",
+        });
+        expect(session.getDisplayMode()).toBe("fullscreen");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("refuses fullscreen to a widget that does not hold the focus", async () => {
+      setActivation({ isActive: true });
+      const agent = makeAgent();
+      const iframe = mount();
+      const other = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe);
+      // The user acted in another widget.
+      other.focus();
+
+      await requestMode(iframe, "fs", "fullscreen", {
+        fromWidgetGesture: false,
+      });
+
+      expect(responseTo(captured, "fs").result).toEqual({ mode: "inline" });
+      expect(session.getDisplayMode()).toBe("inline");
+    });
+
+    it("blocks every widget on the page after the host exited one, until the activation has been seen inactive", async () => {
+      const activation = { isActive: true };
+      setActivation(activation);
+      const first = mount();
+      const second = mount();
+      const a = await bindAndConnect(first, makeAgent());
+      const b = await bindAndConnect(second, makeAgent());
+      await initialize(first);
+      await initialize(second);
+      await requestMode(first, "fs", "fullscreen");
+      expect(a.session.getDisplayMode()).toBe("fullscreen");
+
+      a.session.setDisplayMode("inline");
+      await requestMode(second, "other", "fullscreen");
+
+      expect(responseTo(b.captured, "other").result).toEqual({
+        mode: "inline",
+      });
+      expect(b.session.getDisplayMode()).toBe("inline");
+    });
+
+    it("lets a widget that returned inline by itself ask for fullscreen again", async () => {
+      setActivation({ isActive: true });
+      const agent = makeAgent();
+      const iframe = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe);
+      await requestMode(iframe, "fs", "fullscreen");
+      await requestMode(iframe, "back", "inline");
+
+      await requestMode(iframe, "again", "fullscreen");
+
+      expect(responseTo(captured, "again").result).toEqual({
+        mode: "fullscreen",
+      });
+      expect(session.getDisplayMode()).toBe("fullscreen");
+    });
+
+    it("still answers inline requests without a user action", async () => {
+      setActivation({ isActive: true });
+      const agent = makeAgent();
+      const iframe = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe);
+      await requestMode(iframe, "fs", "fullscreen");
+      setActivation({ isActive: false });
+
+      await requestMode(iframe, "back", "inline");
+
+      expect(responseTo(captured, "back").result).toEqual({ mode: "inline" });
+      expect(session.getDisplayMode()).toBe("inline");
+    });
+  });
+
+  it("applies a host-initiated change through setDisplayMode", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const onDisplayModeChange = vi.fn();
+    const { session, captured } = await bindAndConnect(
+      iframe,
+      agent,
+      makeContent(),
+      { onDisplayModeChange },
+    );
+
+    session.setDisplayMode("fullscreen", { width: 800, height: 600 });
+    await tick(20);
+    expect(session.getDisplayMode()).toBe("fullscreen");
+    expect(onDisplayModeChange).toHaveBeenLastCalledWith("fullscreen");
+
+    session.setDisplayMode("inline");
+    await tick(20);
+    expect(session.getDisplayMode()).toBe("inline");
+    expect(onDisplayModeChange).toHaveBeenLastCalledWith("inline");
+    // The adapter's surface is advertised as given; leaving fullscreen only
+    // reports the mode (the bridge notifies changed fields).
+    expect(contextChanges(captured)).toEqual([
+      {
+        displayMode: "fullscreen",
+        containerDimensions: { width: 800, height: 600 },
+      },
+      { displayMode: "inline" },
+    ]);
   });
 });

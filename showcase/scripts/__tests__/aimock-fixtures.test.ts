@@ -447,7 +447,26 @@ describe("fixture collision detection", () => {
     // role:"tool" messages, so turnIndex is the only staging signal). The
     // aliases are disambiguated by the probe's fixtureFile, like the other
     // slugs' headless-complete pairs; main already sat 18 under the ceiling.
-    const KNOWN_DUPLICATE_CEILING = 378;
+    // Bumped 378 → 393 for openai-agents-python. Its fixtures start from
+    // ms-agent-python's and inherit the same 15 intentional aliases
+    // (headless-complete ×8, shared-state-streaming/tool-rendering ×3,
+    // gen-ui-custom/render-a2ui ×2, custom-catchall/tool-rendering ×2), each
+    // disambiguated at runtime by the probe's route or fixtureFile.
+    // Bumped 393 → 395 for openai-agents-python's interrupt demos: as in
+    // strands, interrupt-headless.json repeats gen-ui-interrupt.json's two
+    // first legs (both demos share one backend agent and the same prompts).
+    // Bumped 395 → 400 for cloudflare-agents. Its fixtures start from
+    // strands-typescript's and inherit the same 5 intentional aliases
+    // (headless-complete revenue chart ×1, the schedule_meeting first legs
+    // shared by gen-ui-interrupt, interrupt-headless and hitl-in-chat ×4),
+    // each disambiguated at runtime by the probe's route or fixtureFile.
+    // Bumped 400 → 401 when cloudflare-agents/a2ui-recovery.json stopped
+    // keying the heal pill's render_a2ui retry on `sequenceIndex` (browser
+    // clicks carry no x-test-id, so every click shares the counters). The
+    // retry now matches on `systemMessage` ("## Previous attempt was
+    // invalid"), which `matchKey` does not encode, so it shares a key with the
+    // first attempt; aimock tells them apart at runtime, as for agno above.
+    const KNOWN_DUPLICATE_CEILING = 401;
 
     const collisions: string[] = [];
 
