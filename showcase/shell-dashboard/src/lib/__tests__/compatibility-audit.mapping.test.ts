@@ -1,8 +1,16 @@
 // @vitest-environment node
 
-import { existsSync, readdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { fileURLToPath } from "node:url";
 import {
   assertMappingCoverage,
   assessedLibraryRoster,
@@ -127,8 +135,23 @@ describe("Showcase compatibility mapping", () => {
   });
 
   it("reads undeployed integrations from manifest deployed flags", () => {
-    const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
-    expect([...readUndeployedSlugs(repo)]).toEqual(["omnara"]);
+    const repo = mkdtempSync(join(tmpdir(), "compatibility-deployed-"));
+    try {
+      for (const [slug, deployed] of [
+        ["public-demo", true],
+        ["preview-demo", false],
+      ] as const) {
+        const directory = join(repo, "showcase", "integrations", slug);
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(
+          join(directory, "manifest.yaml"),
+          `deployed: ${deployed}\n`,
+        );
+      }
+      expect([...readUndeployedSlugs(repo)]).toEqual(["preview-demo"]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it("leaves excluded and undeployed variants out of the assessed roster", () => {
