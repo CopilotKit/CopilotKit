@@ -131,6 +131,7 @@ export function matchesAcceptFilter(file: File, accept: string): boolean {
     if (filter.startsWith(".")) {
       return (file.name ?? "").toLowerCase().endsWith(filter.toLowerCase());
     }
+    if (filter === "*/*") return true;
     if (filter.endsWith("/*")) {
       const prefix = filter.slice(0, -2);
       return file.type.startsWith(prefix + "/");
