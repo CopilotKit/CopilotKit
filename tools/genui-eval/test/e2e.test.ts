@@ -1,15 +1,17 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { main } from "../src/cli";
 
-const root = mkdtempSync(join(tmpdir(), "genui-eval-e2e-"));
-let main: (argv: string[]) => Promise<void>;
-
-beforeAll(async () => {
-  process.env.GENUI_EVAL_RESULTS = root;
+// The results folder is read when the CLI loads, so it is set before the imports.
+const root = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "genui-eval-e2e-"));
+  process.env.GENUI_EVAL_RESULTS = dir;
   delete process.env.OPENROUTER_API_KEY;
-  ({ main } = await import("../src/cli"));
+  return dir;
 });
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
@@ -40,7 +42,7 @@ async function cli(...argv: string[]) {
 }
 
 describe("the CLI, offline with no key", () => {
-  it("runs, reports, lists failures, prints prompts, labels and calibrates", async () => {
+  it("runs, reports as text and HTML, lists failures, prints prompts, labels and calibrates", async () => {
     const report = await cli(
       "run",
       "--preset",
@@ -54,6 +56,39 @@ describe("the CLI, offline with no key", () => {
 
     const again = await cli("report", "latest", "--json");
     expect(again.run.id).toBe(report.run.id);
+
+    // --html writes both files to the run's folder and prints only their paths.
+    const folder = join(root, report.run.id);
+    const printed = await cli("report", "latest", "--html");
+    expect(printed).toBe(
+      `${join(folder, "report.json")}\n${join(folder, "report.html")}\n`,
+    );
+    const evidence = JSON.parse(
+      readFileSync(join(folder, "report.json"), "utf8"),
+    );
+    expect(evidence.schema).toBe("genui-eval/report@1");
+    expect(evidence.run.id).toBe(report.run.id);
+    expect(evidence.setups.length).toBeGreaterThan(0);
+    expect(evidence.cases.length).toBeGreaterThan(0);
+    expect(readFileSync(join(folder, "report.html"), "utf8")).toMatch(
+      /^<!doctype html>/,
+    );
+
+    // --out picks another folder, made when missing; --json prints the paths.
+    const out = join(root, "shared", "report");
+    const paths = await cli(
+      "report",
+      "latest",
+      "--html",
+      "--out",
+      out,
+      "--json",
+    );
+    expect(paths).toEqual({
+      json: join(out, "report.json"),
+      html: join(out, "report.html"),
+    });
+    expect(readFileSync(paths.html, "utf8")).toMatch(/^<!doctype html>/);
 
     const rows = await cli(
       "failures",
@@ -114,6 +149,9 @@ describe("the CLI, offline with no key", () => {
     ).rejects.toThrow("run does not take --transport");
     await expect(cli("report", "latest", "--limit", "3")).rejects.toThrow(
       "report does not take --limit",
+    );
+    await expect(cli("report", "latest", "--out", root)).rejects.toThrow(
+      "--out goes with --html",
     );
   });
 

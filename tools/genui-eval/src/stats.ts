@@ -31,6 +31,18 @@ export function wilson(passes: number, total: number, z = 1.96): Rate {
   };
 }
 
+/**
+ * The `p`th percentile (0..100) of `values` by nearest rank: the smallest
+ * value with at least `p`% of the values at or below it. `p` 50 is the
+ * median. `null` for an empty list. The input is not changed.
+ */
+export function percentile(values: readonly number[], p: number) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.max(1, Math.ceil((p / 100) * sorted.length));
+  return sorted[rank - 1];
+}
+
 /** True when the intervals of two rates do not overlap: a difference that is not luck. */
 export function clearlyDifferent(a: Rate, b: Rate) {
   if (a.rate === null || b.rate === null) return false;

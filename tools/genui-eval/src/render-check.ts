@@ -1,11 +1,20 @@
 import { Worker } from "node:worker_threads";
 import type { GenerativeUISurfaceContent } from "@copilotkit/shared";
+import { STANDARD_SOURCE } from "./catalog";
+import type { CatalogSource } from "./catalog";
 
 /** What rendering one surface showed. */
 export interface SurfaceCheck {
   surfaceId: string;
   /** The surface has a root and rendered without crashing. */
   rendered: boolean;
+  /**
+   * The HTML the surface rendered in jsdom (the container's innerHTML).
+   * jsdom has no layout and no stylesheet, so this is markup only. Capped
+   * in length; a cut ends with `<!-- truncated -->`. Absent when the
+   * surface did not render.
+   */
+  html?: string;
   /** Components that showed the error fallback (invalid props and the like). */
   errors: Array<{ componentId: string; message: string }>;
   /** Operations the client rejected when it ingested them. */
@@ -52,9 +61,11 @@ export class RenderChecker {
   private next = 0;
   private pending = new Map<number, (result: RenderResult) => void>();
 
-  constructor() {
+  /** @param catalog - The catalog to render with. Defaults to the standard one. */
+  constructor(catalog: CatalogSource = STANDARD_SOURCE) {
     this.worker = new Worker(
       new URL("./render-worker-boot.mjs", import.meta.url),
+      { workerData: { catalog } },
     );
     this.ready = new Promise((resolve, reject) => {
       this.worker.once("error", reject);
