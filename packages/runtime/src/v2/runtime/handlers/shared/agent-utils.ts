@@ -18,10 +18,7 @@ import {
   INTELLIGENCE_MEMORY_GRANT_HEADER,
   INTELLIGENCE_USER_ID_HEADER,
 } from "../../intelligence-platform/client";
-import {
-  mergeForwardableHeaders,
-  resolveForwardHeadersPolicy,
-} from "../header-utils";
+import { mergeForwardableHeaders, policyFor } from "../header-utils";
 import { resolveMcpAppsServers } from "./mcp-apps-servers";
 import { resolveIntelligenceUser } from "./resolve-intelligence-user";
 import { grantAllowsMemory, resolveWebMemory } from "./memory-policy";
@@ -199,12 +196,7 @@ export function configureAgentForRequest(params: {
   agent.headers = mergeForwardableHeaders(
     agent.headers,
     request,
-    // `forwardHeadersPolicy` is optional on the published `CopilotRuntimeLike`
-    // interface (non-breaking minor release). Concrete runtimes always set it;
-    // a policy-less external implementor falls back to the default resolved
-    // policy (default-on denylist) so behavior stays identical and never derefs
-    // undefined.
-    runtime.forwardHeadersPolicy ?? resolveForwardHeadersPolicy(undefined),
+    policyFor(runtime),
   );
 }
 
