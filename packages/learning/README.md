@@ -15,6 +15,24 @@ Redaction runs on the first 16 KiB of a body, before the 4 KiB limit applies. Ev
 
 Use `capture`, `beforeSend`, `ignoreUrls`, and `data-copilotkit-ignore` for your app's exclusions. The deprecated `routes` option no longer masks or transforms paths.
 
+Click events also include `target.label`, a short, cleaned name of the clicked control. Automatic Learning shows this name to the model. It comes from the first of `aria-labelledby`, `aria-label`, the caption of a submit, button, reset, or image input, `title` (controls only), and the text of a control named by its content: buttons, links with `href`, `summary`, and roles such as `tab`, `menuitem`, or `option`. Images inside a control count with their `alt`, `aria-label`, or `<title>`, and a clicked icon without its own name takes the name of the control around it. Control text is not used when it looks like separate fields, as cards do: longer than 80 characters, containing headings, lists, tables, fields, or more than one paragraph, or split across two `div`s that hold text, directly or through inline elements, or three text-carrying siblings. ARIA autocomplete suggestions, and anything inside them, get no label from any source: `aria-labelledby`, `aria-label`, `title`, and text are all ignored, and `aria-labelledby` elsewhere that points into a suggestion list gives no name. Use `data-copilotkit-action` to name a suggestion. Containers, editable content, text slotted into web components, and the `<label>` of a native checkbox or radio button (use `aria-label` or `data-copilotkit-action` there) never contribute their text; script, style, template, and hidden content is skipped. Invisible characters are removed, passwords and credentials become `[redacted]`, URLs `[url]`, emails `[email]`, and JWT or other token-like strings `[redacted]`. Other names are cut at 80 characters with `…`, and `label` is omitted when no name remains. Raw `text`, `attributes`, and values are unchanged. `data-copilotkit-action` gives a control an explicit name in `target.action`. To exclude a control or a suggestion list without ARIA roles, add `data-copilotkit-ignore`, or remove the label in `beforeSend`:
+
+```ts
+beforeSend: (event) => {
+  if (event.name === "click" || event.name === "input")
+    delete (event.value.target as { label?: string }).label;
+  return event;
+},
+```
+
+See [Click labels](https://docs.copilotkit.ai/intelligence/captured-data#click-labels) for the full rules.
+
+Input events also include `target.label`, a cleaned name of the edited field. It comes from the first of `aria-labelledby`, `aria-label`, and the field's `<label>` elements. Fields inside a `<label>`, and their values and options, are left out. The name never comes from the value, the placeholder, `title`, or the field's own text, and a `<label>` inside `data-copilotkit-ignore` is not used. For a select, the visible text of the chosen options follows the name, as in `Deal stage: Negotiation`. Cleaning follows the click label rules. See [Field labels](https://docs.copilotkit.ai/intelligence/captured-data#field-labels).
+
+Text edits are combined per field and recorded after a 300 ms pause. Committing or leaving the field, pressing Enter outside input-method composition, clicking, navigating, emitting a developer event, or stopping capture records the pending edit first. Paired `input` and `change` notifications for the same edit produce one record; a later user edit can record the same value again. Checkbox and select changes remain immediate. See [Form edit timing](https://docs.copilotkit.ai/intelligence/captured-data#form-edit-timing) for composition and delivery behavior.
+
+Error capture records `page.error` events with a `kind`: `uncaught` (errors that nothing catches), `rejection` (unhandled promise rejections), `resource` (failed image, script, stylesheet, media, or frame loads), `invalid` (native form validation failures, with the field label and the failed validity checks, never the value), and `alert` (text in `role="alert"` or `aria-live="assertive"` regions, only with `capture: { alerts: true }`, because alert text can contain names). Messages, validation messages, and alert text are cleaned like labels and capped. The cleanup removes emails, URLs, and credentials, not names, so keep personal data out of error messages or remove it in `beforeSend`. Stacks hold the cleaned message, have URL and credential redaction, and are capped at 1,000 characters. Each distinct error is sent at its 1st, 10th, 100th, … occurrence, with `count`, and a session sends at most 50. Set `capture: { errors: false }` to turn it off. See [Page errors](https://docs.copilotkit.ai/intelligence/captured-data#page-errors).
+
 ## Authenticated Trajectories
 
 Use Core to connect capture to CopilotKit Intelligence. This experimental integration targets the join and batch APIs in [Intelligence #1569](https://github.com/CopilotKit/Intelligence/pull/1569).
@@ -39,9 +57,25 @@ if (result.status === "started") {
 copilotkit.stopTrajectory();
 ```
 
-An omitted `trajectoryId` generates a UUID. Start succeeds after Runtime authentication and the Phoenix channel join. The Runtime resolves the user on the server and sends only their ID to Intelligence. Browser-supplied identity and container IDs are ignored; container assignment is deferred. Setting `learningContainerIds` for authenticated capture produces a warning. That option applies only to custom sinks.
+An omitted `trajectoryId` generates a UUID. Start succeeds after Runtime authentication and the Phoenix channel join. The Runtime resolves the user on the server. Browser-supplied identity and container IDs are ignored. Setting `learningContainerIds` in browser capture configuration produces a warning; that option applies only to custom sinks.
 
-Capture includes page context, navigation, clicks, form edits, network requests, and developer events. Paths remain unchanged. When Runtime starts an agent run, Core sends `thread.linked` with the run's `threadId`, once for each Thread. Runtime creates the Thread before the run starts, so Intelligence can store the link. Click Thread context and agent events are deferred for this connection path.
+To assign authenticated capture to an existing Learning Space, configure the Runtime on the server:
+
+```ts
+const intelligence = new CopilotKitIntelligence({
+  apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+  getTrajectoryLearningContainerIds: ({ trajectoryId, user }) => {
+    // Use the verified application user to choose existing Spaces.
+    return ["expense-review"];
+  },
+});
+```
+
+The selector accepts synchronous or asynchronous results. Return `[]` to request no new assignments explicitly. Return `null` or `undefined` to omit assignments from the connect request. Each connect adds memberships; none of these results removes existing memberships, and a membership removed in Intelligence stays removed. Keep the result stable across reconnects. The selector needs no agent run or Thread, and a linked Thread's Space does not add the Trajectory. The browser chooses the Trajectory ID; the user comes from the Runtime. Intelligence validates that the selected Spaces belong to the API key's project.
+
+Assignment problems never stop capture. If a selected Space does not exist, the Runtime logs a warning with the Trajectory and Space IDs and connects without any assignments, including the Spaces that exist. The selector has a five-second deadline and receives an optional second `AbortSignal` argument for cancelling its work when the request ends or the deadline expires. A callback error, invalid result, or deadline expiry logs a server error, and the Trajectory connects without assignments. Processing assigned events requires an Intelligence backend with Trajectory inputs enabled for Automatic Learning.
+
+Capture includes page context, navigation, clicks, form edits, network requests, and developer events. Paths remain unchanged. The `page` event at start carries this package's version in `sdkVersion`, and your app's version in `appVersion` when you set the `appVersion` option. When Runtime starts an agent run, Core sends `thread.linked` with the run's `threadId`, once for each Thread. Runtime creates the Thread before the run starts, so Intelligence can store the link. Click Thread context and agent events are deferred for this connection path.
 
 Core sends Phoenix `events` messages with `{ events, dropped }`. It flushes after two seconds, at 50 events, or before the batch exceeds 64 KiB. Each event must fit within 16 KiB, including sequence metadata. Sizes use serialized UTF-8 JSON. The Gateway replies with `{ highestSeq, accepted, rejected }`. This receipt confirms Redis acceptance, not a Postgres commit. Postgres projection follows asynchronously. The receipt does not identify individual rejected events.
 
@@ -67,7 +101,7 @@ Capture needs a Runtime configured with `intelligence` and `identifyUser`, and a
 
 `learning` turns capture on. For options, pass an object, such as `learning={{ onError }}`. `learning={false}` or removing the prop turns capture off, which suits a consent switch: `learning={hasConsent}`.
 
-Capture starts after mount. Without `learning.trajectoryId`, the provider generates the Trajectory ID. The ID stays the same across rerenders, React StrictMode effect replays, reconnects, and option changes. Turning capture off and on again starts a new Trajectory with a new ID. Unmounting the provider stops capture. Read the active ID from `copilotkit.trajectoryId`, or subscribe with `onTrajectoryChanged`.
+Capture starts after mount. Without `learning.trajectoryId`, the provider generates the Trajectory ID. The ID stays the same across rerenders, React StrictMode effect replays, reconnects, and option changes. Turning capture off and on again starts a new Trajectory with a new ID. If the browser stays disconnected longer than Intelligence's reconnect window (120 seconds by default), Intelligence seals the Trajectory. Capture then continues on a new Trajectory with a new ID and notifies `onTrajectoryChanged`. The sealed Trajectory keeps its losses. With your own `learning.trajectoryId`, or an ID you pass to `startTrajectory()`, capture ends with `TRAJECTORY_CLOSED` instead, and you choose the next ID. Unmounting the provider stops capture. Read the active ID from `copilotkit.trajectoryId`, or subscribe with `onTrajectoryChanged`.
 
 Set `learning.trajectoryId` to use your own ID instead.
 

@@ -7,6 +7,12 @@ import type {
 import type { Integration } from "./registry";
 
 export { COMPATIBILITY_SNAPSHOT };
+export interface CompatibilitySnapshot {
+  date: string;
+  assessedAt: string;
+  methodology: string;
+  rows: CompatibilitySnapshotRow[];
+}
 
 export interface SdkAssessment extends CompatibilitySnapshotPackage {}
 
@@ -30,18 +36,14 @@ export interface CompatibilityPlatform {
   variants: CompatibilityVariant[];
 }
 
-const assessments = new Map<string, CompatibilitySnapshotRow>(
-  COMPATIBILITY_SNAPSHOT.rows.map((row) => [row.slug, row]),
-);
-
 const families: Record<string, { id: string; name: string; label: string }> = {
-  "langgraph-python": { id: "langgraph", name: "LangGraph", label: "Python" },
+  "langgraph-python": { id: "langgraph", name: "LangChain", label: "Python" },
   "langgraph-typescript": {
     id: "langgraph",
-    name: "LangGraph",
+    name: "LangChain",
     label: "TypeScript",
   },
-  "langgraph-fastapi": { id: "langgraph", name: "LangGraph", label: "FastAPI" },
+  "langgraph-fastapi": { id: "langgraph", name: "LangChain", label: "FastAPI" },
   "ms-agent-python": {
     id: "ms-agent-python",
     name: "MAF Python",
@@ -110,7 +112,9 @@ function toAssessment(row: CompatibilitySnapshotRow): CompatibilityAssessment {
 
 export function getCompatibilityPlatforms(
   integrations: Integration[],
+  snapshot: CompatibilitySnapshot = COMPATIBILITY_SNAPSHOT,
 ): CompatibilityPlatform[] {
+  const assessments = new Map(snapshot.rows.map((row) => [row.slug, row]));
   const platforms = new Map<string, CompatibilityPlatform>();
   for (const integration of integrations) {
     const row = assessments.get(integration.slug);

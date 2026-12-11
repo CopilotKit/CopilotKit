@@ -3,6 +3,7 @@ import { GENERATE_SANDBOXED_UI_DESCRIPTION } from "@copilotkit/shared";
 import {
   computed,
   h,
+  onBeforeUnmount,
   onMounted,
   provide,
   ref,
@@ -16,8 +17,10 @@ import { ToolCallStatus } from "@copilotkit/core";
 import type {
   CopilotKitCoreErrorCode,
   CopilotKitCoreSubscriber,
+  CopilotKitHeadersSource,
   FrontendTool,
 } from "@copilotkit/core";
+import { ɵwithHeaderDefaults } from "@copilotkit/core";
 import { schemaToJsonSchema, shouldEnableInspector } from "@copilotkit/shared";
 import type {
   RuntimeEntitlementResponse,
@@ -40,6 +43,13 @@ import {
   MCPAppsActivityRenderer,
   MCPAppsActivityType,
 } from "../components/MCPAppsActivityRenderer";
+import {
+  createGenerativeUIActivityRenderer,
+  createGenerativeUIFunctionCallActivityRenderer,
+  registerGenerativeUIToolCallRenderer,
+} from "../generative-ui/chat";
+import { GenerativeUIRuntimeKey } from "../generative-ui/runtime-context";
+import { useGenerativeUIRoot } from "../generative-ui/use-generative-ui-root";
 import { CopilotKitKey, InspectorKey, SandboxFunctionsKey } from "./keys";
 import type { VueInspectorOpenRequest } from "./keys";
 import {
@@ -101,6 +111,8 @@ const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   openGenerativeUI: undefined,
   useSingleEndpoint: undefined,
   a2ui: undefined,
+  generativeUI: undefined,
+  mcpApps: undefined,
   enableInspector: undefined,
 });
 
@@ -191,16 +203,36 @@ const hasLocalAgents = computed(
   () => Object.keys(mergedAgents.value).length > 0,
 );
 
-const resolvedHeaders = computed(() =>
-  typeof props.headers === "function" ? props.headers() : props.headers,
-);
+// Whether `headers` is a builder, as its own computed so that a re-render
+// merely passing a NEW function of the same kind (e.g. a fresh inline arrow)
+// doesn't propagate: this computed's VALUE doesn't change, so Vue never marks
+// `headersSource` below dirty on that account. Reading `props.headers`
+// directly inside `headersSource` would defeat this — its exact identity
+// would then be tracked there instead.
+const isHeadersBuilder = computed(() => typeof props.headers === "function");
 
-const mergedHeaders = computed(() => {
-  const headers = resolvedHeaders.value;
-  if (!resolvedPublicKey.value) return headers;
-  if (headers[HEADER_NAME]) return headers;
-  return { ...headers, [HEADER_NAME]: resolvedPublicKey.value };
-});
+// Stable for the component's lifetime: reads `props.headers` fresh on every
+// call, so it is always current at send time (#1937), never during render.
+// The read below can return a sync record or an async promise depending on
+// what `props.headers` happens to be at call time, which
+// `CopilotKitHeadersSource`'s shape can't express in one function signature
+// (sync-only OR async-only) — same rationale as the cast inside
+// `ɵwithHeaderDefaults`.
+const latestHeaders = (() =>
+  typeof props.headers === "function"
+    ? props.headers()
+    : props.headers) as () => Record<string, string>;
+
+// The source handed to core. A record keeps today's identity semantics (its
+// own reference changes propagate); a builder is represented by the stable
+// `latestHeaders` above, so only `isHeadersBuilder` and `resolvedPublicKey`
+// actually drive recomputation.
+const headersSource = computed<CopilotKitHeadersSource>(() =>
+  ɵwithHeaderDefaults(
+    isHeadersBuilder.value ? latestHeaders : props.headers,
+    resolvedPublicKey.value ? { [HEADER_NAME]: resolvedPublicKey.value } : {},
+  ),
+);
 
 const chatApiEndpoint = computed(
   () =>
@@ -374,6 +406,7 @@ const a2uiCatalogProvided = computed(() => !!props.a2ui?.catalog);
 const a2uiActive = computed(
   () => runtimeA2UIEnabled.value || a2uiCatalogProvided.value,
 );
+const generativeUIActive = computed(() => !!props.generativeUI?.ui);
 // Forward a per-run signal when the provider has an A2UI catalog so the
 // runtime can turn A2UI on (and inject the render tool) without a separate
 // `a2ui.injectA2UITool` flag on the runtime.
@@ -402,6 +435,10 @@ const builtInFrontendTools = computed<VueFrontendTool[]>(() => {
       description: GENERATE_SANDBOXED_UI_DESCRIPTION,
       parameters: GenerateSandboxedUiArgsSchema,
       handler: async () => "UI generated",
+      // This acknowledgement has no side effects and is safe to reconstruct.
+      reconnectBehavior: "resume-pending",
+      // Renders in the chat only, so it is never offered to browser agents.
+      webmcp: false,
       followUp: true,
       render:
         OpenGenerativeUIToolRenderer as unknown as VueFrontendTool["render"],
@@ -440,6 +477,13 @@ const builtInActivityRenderers = computed<
     );
   }
 
+  if (generativeUIActive.value) {
+    renderers.push(
+      createGenerativeUIActivityRenderer(),
+      createGenerativeUIFunctionCallActivityRenderer(),
+    );
+  }
+
   return renderers;
 });
 
@@ -469,12 +513,13 @@ const createCopilotKit = () => {
         : props.useSingleEndpoint === false
           ? "rest"
           : "auto",
-    headers: mergedHeaders.value,
+    headers: headersSource.value,
     credentials: props.credentials,
     messageFilter: props.messageFilter,
     properties: resolvedProperties.value,
     agents__unsafe_dev_only: mergedAgents.value,
     tools: allTools.value,
+    defaultWebMCPTools: props.defaultWebMCPTools,
     renderToolCalls: allRenderToolCalls.value,
     renderActivityMessages: allRenderActivityMessages.value,
     renderCustomMessages: allRenderCustomMessages.value,
@@ -546,12 +591,25 @@ watch(
         });
       },
     });
+    // `onHeadersChanged` fires only from a real `setHeaders()` call (a new
+    // source), never from a builder resolving a new token — same generation
+    // core bumps. Without this, nothing pokes Vue's reactivity when a source
+    // change lands: `ɵheadersGeneration` is a plain property read, not a
+    // ref/reactive value, so `headersKey` (use-threads.ts) and the
+    // HttpAgent watcher (use-agent.ts) only re-read it when SOME OTHER
+    // trigger happens to fire around the same time (#1937).
+    const sub6 = core.subscribe({
+      onHeadersChanged: () => {
+        triggerRef(copilotkit);
+      },
+    });
     onCleanup(() => {
       sub1.unsubscribe();
       sub2.unsubscribe();
       sub3.unsubscribe();
       sub4.unsubscribe();
       sub5.unsubscribe();
+      sub6.unsubscribe();
     });
   },
   { immediate: true },
@@ -579,6 +637,18 @@ watch([allRenderActivityMessages], ([renderActivityMessages]) => {
   triggerRef(copilotkit);
 });
 
+// The last `headersSource` reference actually handed to `core.setHeaders`.
+// `syncRuntimeConfig` runs once (unconditionally) from `onMounted` in
+// addition to the constructor already having applied this same value.
+// `HeaderSourceResolver.setSource` itself is a no-op both for an identical
+// function reference and for a record whose normalized values equal the
+// currently applied record's (see #1937), so this reference
+// check is now a cheap pre-filter rather than the only thing preventing a
+// spurious `onHeadersChanged`. It still avoids the `setHeaders` call (and
+// its normalize + shallow-equal work) entirely on the common path where
+// nothing changed.
+let lastAppliedHeadersSource: CopilotKitHeadersSource = headersSource.value;
+
 function syncRuntimeConfig() {
   copilotkit.value.setRuntimeUrl(chatApiEndpoint.value);
   copilotkit.value.setRuntimeTransport(
@@ -588,7 +658,10 @@ function syncRuntimeConfig() {
         ? "rest"
         : "auto",
   );
-  copilotkit.value.setHeaders(mergedHeaders.value);
+  if (headersSource.value !== lastAppliedHeadersSource) {
+    lastAppliedHeadersSource = headersSource.value;
+    copilotkit.value.setHeaders(headersSource.value);
+  }
   copilotkit.value.setCredentials(props.credentials);
   copilotkit.value.setMessageFilter(props.messageFilter);
   copilotkit.value.setProperties(resolvedProperties.value);
@@ -600,7 +673,7 @@ function syncRuntimeConfig() {
 watch(
   [
     () => chatApiEndpoint.value,
-    () => mergedHeaders.value,
+    () => headersSource.value,
     () => props.credentials,
     () => props.messageFilter,
     () => resolvedProperties.value,
@@ -613,6 +686,21 @@ watch(
     syncRuntimeConfig();
   },
 );
+
+watch(
+  () => props.defaultWebMCPTools,
+  (enabled) => {
+    copilotkit.value.setDefaultWebMCPTools(enabled);
+  },
+);
+
+// Remove the WebMCP registrations when the provider unmounts, so a browser
+// agent cannot call a handler after its provider is gone. `onBeforeUnmount`,
+// not `onUnmounted`: Vue runs unmounted hooks after a replacement provider's
+// setup, which would make the replacement's same-named tools collide.
+onBeforeUnmount(() => {
+  copilotkit.value.stopWebMCP();
+});
 
 watch(
   () => props.defaultThrottleMs,
@@ -649,6 +737,20 @@ registerA2UICatalogContext(copilotkit, {
   catalog: () => props.a2ui?.catalog,
   includeSchema: () => props.a2ui?.includeSchema ?? true,
 });
+
+// Native generative UI: the surface manager, the envelope of each run, and
+// the `render_ui` renderer that keeps a wildcard tool renderer from showing
+// the raw arguments. The envelope goes in as scoped properties, so
+// `setProperties` in `syncRuntimeConfig` does not replace it.
+const generativeUIRuntime = useGenerativeUIRoot(
+  copilotkit,
+  () => props.generativeUI,
+);
+provide(GenerativeUIRuntimeKey, generativeUIRuntime);
+registerGenerativeUIToolCallRenderer(
+  copilotkit,
+  () => generativeUIActive.value,
+);
 
 const providerContextIds = ref<string[]>([]);
 watch(
@@ -705,6 +807,7 @@ provide(CopilotKitKey, {
   a2uiCatalog,
   a2uiLoadingComponent,
   a2uiIncludeSchema,
+  mcpApps: computed(() => props.mcpApps),
 });
 provide(SandboxFunctionsKey, sandboxFunctions);
 

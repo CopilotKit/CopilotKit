@@ -22,12 +22,19 @@ interface HandleSseConnectParams {
   agentId: string;
   threadId: string;
   /**
+   * Client-supplied cursor of the last event received on this thread, forwarded
+   * to `runner.connect` for runners that support resuming streams.
+   */
+  lastSeenEventId?: string | null;
+  /**
    * The per-request agent clone, carrying any server-configured `agent.headers`
    * (e.g. service-to-service auth). Used only to compute the merged header set
    * threaded into `runner.connect` below — see the note there for why that
    * merge is forward-looking plumbing rather than active outbound auth today.
    */
   agent?: AgentWithHeaders;
+  /** Caller identity; the runner hides threads owned by anyone else. */
+  ownerId?: string;
 }
 
 export function handleSseConnect({
@@ -35,7 +42,9 @@ export function handleSseConnect({
   request,
   agentId,
   threadId,
+  lastSeenEventId,
   agent,
+  ownerId,
 }: HandleSseConnectParams): Response {
   return createSseEventResponse({
     request,
@@ -49,12 +58,14 @@ export function handleSseConnect({
       runtime.runner.connect({
         threadId,
         agentId,
+        ...(ownerId === undefined ? {} : { ownerId }),
+        ...(lastSeenEventId === undefined ? {} : { lastSeenEventId }),
         // Forward-looking plumbing: we compute the merged header set (server
         // `agent.headers` win on collision, case-insensitively; non-colliding
         // inbound headers still forward — see `mergeForwardableHeaders`, #5712)
         // and thread it into `runner.connect`. NO shipped runner consumes the
         // `headers` field of `AgentRunnerConnectRequest` today — every runner
-        // (in-memory, intelligence, telemetry, sqlite) reads only `threadId`.
+        // (in-memory, intelligence, telemetry, sqlite) ignores it.
         // The real outbound header forwarding is the /run path, where
         // `cloneAgentForRequest` mutates `agent.headers` directly
         // (agent-utils.ts). This wiring exists so a future outbound-connecting

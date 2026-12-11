@@ -19,15 +19,15 @@
   "dependencies": {
     "@a2a-js/sdk": "^0.2.2",
     "@ag-ui/a2a-middleware": "0.0.2",
-    "@ag-ui/client": "0.0.59",
-    "@ag-ui/core": "0.0.59",
-    "@copilotkit/channels": "0.11.0",
-    "@copilotkit/react-core": "1.73.2",
-    "@copilotkit/runtime": "1.73.2",
+    "@ag-ui/client": "1.0.5",
+    "@ag-ui/core": "1.0.5",
+    "@copilotkit/channels": "0.13.0",
+    "@copilotkit/react-core": "1.92.0",
+    "@copilotkit/runtime": "1.92.0",
     "dotenv": "^16.4.7",
     "hono": "^4",
     "lucide-react": "^0.577.0",
-    "next": "15.5.15",
+    "next": "15.5.29",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zod": "^3.24.4"
@@ -46,13 +46,13 @@
     "typescript": "^5"
   },
   "overrides": {
-    "@ag-ui/client": "0.0.59",
-    "@ag-ui/core": "0.0.59",
-    "@ag-ui/mcp-apps-middleware": "0.1.1"
+    "@ag-ui/client": "1.0.5",
+    "@ag-ui/core": "1.0.5"
   },
   "pnpm": {
     "overrides": {
-      "@ag-ui/mcp-apps-middleware": "0.1.1"
+      "@ag-ui/client": "1.0.5",
+      "@ag-ui/core": "1.0.5"
     }
   }
 }

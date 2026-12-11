@@ -1,35 +1,25 @@
+import { installFixtureSessionAuth } from "./fixture-session-auth.js";
+import type { ProbeBrowserPage } from "./fixture-session-auth.js";
+
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-type RequestRoute = {
-  continue(options?: { postData?: string }): Promise<void>;
-};
-
-type RunRequest = {
-  url(): string;
-  method(): string;
-  postData(): string | null;
-};
-
-type RouteablePage = {
-  route?(
-    pattern: RegExp,
-    handler: (route: RequestRoute, request: RunRequest) => Promise<void>,
-  ): Promise<unknown>;
-};
 
 type ProbeLogger = {
   warn(event: string, meta?: Record<string, unknown>): void;
 };
 
-/** Mark fresh probe threads in LangGraph and retain their exact IDs for cleanup. */
+/**
+ * Prepare D4–D6 probe pages for fixture session authentication and LangGraph
+ * thread cleanup. Call this before navigating so the session bootstrap can
+ * use the auth route. The returned set tracks the exact thread IDs for cleanup.
+ */
 export async function captureProbeThreads(
-  page: RouteablePage,
+  page: ProbeBrowserPage,
   testId: string,
 ): Promise<Set<string>> {
   const threadIds = new Set<string>();
   await page.route?.(
-    /\/api\/copilotkit(?:\/|-|$|\?)/,
+    /\/api\/copilotkit(?:-[a-z0-9-]+)?(?:\/agent\/[^/?]+\/run)?(?:\?.*)?$/,
     async (route, request) => {
       let postData: string | null = null;
       try {
@@ -90,6 +80,7 @@ export async function captureProbeThreads(
       }
     },
   );
+  await installFixtureSessionAuth(page);
   return threadIds;
 }
 
@@ -108,8 +99,8 @@ export async function cleanupProbeThreads(
       body: JSON.stringify({ testId, threadIds: [...threadIds] }),
       signal: AbortSignal.timeout(5_000),
     });
-    // Only LangGraph Python services expose this endpoint. Other integrations
-    // run the same shared probe and return 404.
+    // Only the LangGraph services (python, fastapi, typescript) expose this
+    // endpoint. Other integrations run the same shared probe and return 404.
     if (!response.ok && response.status !== 404) {
       logger.warn("probe.e2e.langgraph-cleanup-failed", {
         status: response.status,

@@ -12,6 +12,7 @@ import type {
 } from "@copilotkit/learning";
 import type { CopilotKitCore } from "./core";
 import type { CopilotRuntimeTransport } from "../types";
+import { abortable, isPromiseLike } from "./header-source";
 
 const TIMEOUT_MS = 10_000;
 const BATCH_INTERVAL_MS = 2_000;
@@ -38,6 +39,8 @@ const SETUP_HINTS: Record<string, string> = {
     "Check that the CopilotRuntime is configured with `intelligence` and valid Intelligence credentials, and check the runtime logs.",
   IDENTITY_REQUIRED:
     "The runtime could not identify the user. Configure `identifyUser` on the CopilotRuntime and send the app's session with runtime requests.",
+  TRAJECTORY_CLOSED:
+    "This Trajectory was sealed after a long disconnect. Start capture with a new trajectoryId.",
   TRAJECTORIES_NOT_ENABLED:
     "Trajectories are not enabled for this Intelligence project.",
   TRAJECTORIES_UNAVAILABLE:
@@ -65,6 +68,10 @@ interface Connection {
 
 interface Session {
   trajectoryId: string;
+  /** Capture generated the ID, so a sealed Trajectory may be replaced by a new one. */
+  replaceable: boolean;
+  /** The current ID replaced a sealed one and has not joined yet. */
+  replaced: boolean;
   config: TrajectoryCaptureOptions;
   promise: Promise<StartResult>;
   resolve(result: StartResult): void;
@@ -177,6 +184,7 @@ export class TrajectoryConnection {
   start(
     trajectoryId: string | undefined,
     config: TrajectoryCaptureOptions,
+    replaceWhenClosed = false,
   ): Promise<StartResult> {
     if (
       this.session &&
@@ -192,6 +200,8 @@ export class TrajectoryConnection {
     });
     const session: Session = {
       trajectoryId: id,
+      replaceable: trajectoryId === undefined || replaceWhenClosed,
+      replaced: false,
       config,
       promise,
       resolve: resolveStart,
@@ -246,7 +256,11 @@ export class TrajectoryConnection {
   stop(): void {
     const session = this.session;
     if (!session) return;
-    // Best effort only: stop stays synchronous and never waits for an ACK.
+    // Drain settled input while this session can still enqueue it, before the
+    // best-effort transport flush. Stop stays synchronous and never waits for ACK.
+    const collector = session.collector;
+    session.collector = undefined;
+    collector?.stop();
     if (session.ready && session.connection)
       this.flush(session, session.connection);
     this.end(session, { status: "error", code: "CANCELLED" });
@@ -387,8 +401,9 @@ export class TrajectoryConnection {
     } finally {
       if (socket) {
         socket.off(connection.socketRefs);
-        // A token is consumed on socket connection. Never let Phoenix reconnect
-        // this socket; a new attempt must first obtain a new Runtime grant.
+        // Phoenix's heartbeat timeout can schedule a reconnect after disconnect
+        // returns. Retire this one-use socket; recovery needs a fresh grant.
+        socket.connect = () => undefined;
         socket.disconnect();
       }
     }
@@ -401,15 +416,17 @@ export class TrajectoryConnection {
     retryable = true,
   ): void {
     if (!this.current(session, connection)) return;
-    session.collector?.stop();
-    session.collector = undefined;
     if (session.ready && session.started) {
       // A new start during recovery must await a fresh join, not an old success.
       session.promise = new Promise((resolve) => {
         session.resolve = resolve;
       });
     }
+    // Closing capture may drain a pending edit; it must not reach a failed
+    // connection or fill a batch while recovery is discarding queued events.
     session.ready = false;
+    session.collector?.stop();
+    session.collector = undefined;
     this.discardQueue(session);
     // A discarded or unconfirmed link is sent again on the next run.
     session.linkedThreads.clear();
@@ -464,6 +481,15 @@ export class TrajectoryConnection {
         if (!this.current(session, connection)) return;
       }
       const rest = transport === "rest";
+      // Resolved fresh, not the last snapshot: with a builder, `core.headers`
+      // is `{}` before the first request and an old token after that (#1937).
+      // Only an async builder is awaited, so a sync source still sends in the
+      // same tick.
+      const resolved = this.core.resolveHeaders();
+      const coreHeaders = isPromiseLike(resolved)
+        ? await abortable(resolved, connection.abort.signal)
+        : resolved;
+      if (!this.current(session, connection)) return;
       const response = await fetch(
         rest
           ? `${runtimeUrl}/trajectory/${encodeURIComponent(session.trajectoryId)}/connect`
@@ -472,7 +498,7 @@ export class TrajectoryConnection {
           method: "POST",
           redirect: "error",
           signal: connection.abort.signal,
-          headers: { ...this.core.headers, "Content-Type": "application/json" },
+          headers: { ...coreHeaders, "Content-Type": "application/json" },
           credentials: this.core.credentials,
           body: JSON.stringify(
             rest
@@ -489,10 +515,17 @@ export class TrajectoryConnection {
       const payload: unknown = await response.json().catch(() => undefined);
       if (!this.current(session, connection)) return;
       if (!response.ok) {
+        const code = errorCode(payload, "CONNECTION_FAILED");
+        if (
+          response.status === 409 &&
+          code === "TRAJECTORY_CLOSED" &&
+          this.replace(session, connection)
+        )
+          return;
         this.fail(
           session,
           connection,
-          errorCode(payload, "CONNECTION_FAILED"),
+          code,
           response.status >= 500 ||
             response.status === 408 ||
             response.status === 429,
@@ -526,6 +559,7 @@ export class TrajectoryConnection {
             clearTimeout(connection.timer);
             session.ready = true;
             session.retries = 0;
+            session.replaced = false;
             session.collector = createTrajectoryCollector({
               ...session.config,
               // Exclude SDK transport traffic so capture cannot record its own
@@ -575,6 +609,22 @@ export class TrajectoryConnection {
     } catch {
       this.fail(session, connection, "CONNECTION_FAILED");
     }
+  }
+
+  /**
+   * Intelligence seals a Trajectory after its reconnect window. When capture
+   * generated the ID, it continues on a new Trajectory instead of ending. The
+   * sealed one keeps its losses. A second closure in a row ends capture.
+   */
+  private replace(session: Session, connection: Connection): boolean {
+    if (!session.replaceable || session.replaced) return false;
+    this.cleanup(session, connection);
+    session.trajectoryId = crypto.randomUUID();
+    session.replaced = true;
+    session.dropped = 0;
+    session.linkedThreads.clear();
+    void this.connect(session);
+    return true;
   }
 
   /** Resolves once auto-detection picks a transport, or with "auto" when the attempt is aborted. */
@@ -631,7 +681,11 @@ export class TrajectoryConnection {
     connection: Connection,
     event: TrajectoryEvent,
   ): void {
-    if (!this.current(session, connection) || !session.ready) return;
+    if (!this.current(session, connection)) return;
+    if (!session.ready) {
+      this.addDropped(session, 1, false);
+      return;
+    }
     if (!this.connected(connection)) {
       this.addDropped(session, 1);
       this.fail(session, connection, "CONNECTION_LOST");

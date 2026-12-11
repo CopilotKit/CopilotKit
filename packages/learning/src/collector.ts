@@ -1,10 +1,12 @@
 import { installClickCapture } from "./clicks";
+import { installErrorCapture } from "./errors";
 import { installInputCapture } from "./inputs";
 import { installNavigationCapture } from "./navigation";
 import { installNetworkCapture } from "./network";
 import { createRedactor } from "./redact";
 import { toRoute } from "./routes";
 import { BUILT_IN_EVENT_NAMES } from "./types";
+import { appContext } from "./version";
 import type {
   BuiltInEventName,
   Collector,
@@ -27,6 +29,7 @@ interface Session {
   dropped: number;
   uninstalls: (() => void)[];
   timer: ReturnType<typeof setInterval> | undefined;
+  flushInputs?: () => void;
 }
 
 /**
@@ -45,6 +48,8 @@ export function createCollector(options: CollectorOptions) {
     navigation: true,
     network: true,
     inputs: true,
+    errors: true,
+    alerts: false,
     ...options.capture,
   };
   let session: Session | null = null;
@@ -79,6 +84,8 @@ export function createCollector(options: CollectorOptions) {
   const record = (name: string, value: Record<string, unknown>) => {
     const current = session;
     if (current === null) return;
+    if (name !== "input" && name !== "network") current.flushInputs?.();
+    if (session !== current) return;
     try {
       seq += 1;
       const event: LearningEvent = {
@@ -88,7 +95,7 @@ export function createCollector(options: CollectorOptions) {
         timestamp: Date.now(),
       };
       const kept = beforeSend === undefined ? event : beforeSend(event);
-      if (kept === null) return;
+      if (kept === null || session !== current) return;
       current.queue.push(kept);
       if (current.queue.length >= FLUSH_SIZE) flush();
     } catch {
@@ -146,9 +153,18 @@ export function createCollector(options: CollectorOptions) {
           redact,
         }),
       );
-    if (capture.inputs)
+    if (capture.inputs) {
+      const inputs = installInputCapture({ emit: recordCurrent, redact });
+      current.flushInputs = inputs.flush;
+      current.uninstalls.push(inputs);
+    }
+    if (capture.errors)
       current.uninstalls.push(
-        installInputCapture({ emit: recordCurrent, redact }),
+        installErrorCapture({
+          emit: recordCurrent,
+          redact,
+          alerts: capture.alerts,
+        }),
       );
     const onPageHide = () => flush({ beacon: true });
     window.addEventListener("pagehide", onPageHide);
@@ -161,12 +177,15 @@ export function createCollector(options: CollectorOptions) {
       url: redact.url(location.href),
       title: document.title,
       referrer: redact.url(document.referrer),
+      ...appContext(options.appVersion),
     });
   };
 
   const stop = () => {
     const current = session;
     if (current === null) return;
+    current.flushInputs?.();
+    if (session !== current) return;
     clearInterval(current.timer);
     for (const uninstall of current.uninstalls) uninstall();
     flush();

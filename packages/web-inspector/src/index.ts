@@ -60,6 +60,16 @@ import type { AbstractAgent, AgentSubscriber, Message } from "@ag-ui/client";
 import type { InspectorLearningSnapshotV1 } from "@copilotkit/shared";
 import { deriveLearningViewState } from "./components/learning-view.js";
 import type { LearningViewState } from "./components/learning-view.js";
+import "./components/generative-ui-view.js";
+import {
+  CpkJsonBlock,
+  JSON_BLOCK_TAG,
+  coerceJsonValue,
+  escapeHtml,
+  renderHighlightedJsonBlock,
+} from "./lib/json-block.js";
+export { setInspectorJsonRenderer } from "./lib/json-block.js";
+export type { InspectorJsonRenderer } from "./lib/json-block.js";
 import type {
   Anchor,
   ContextKey,
@@ -104,6 +114,9 @@ import type { LearningSetupMarker } from "./lib/learning-setup.js";
 import {
   fetchInspectorLearning,
   InspectorLearningUnsupportedError,
+  LEARNING_NOT_OFFERED_STATUS,
+  LEARNING_PUBLISHED_SKILLS_NOTE,
+  LEARNING_SETUP_PROMPT_RESULT,
 } from "./lib/inspector-learning.js";
 import {
   buildPopOutFeatures,
@@ -227,6 +240,19 @@ export type InspectorOpenOptions = {
   /** Scroll the selected thread timeline to this message when available. */
   messageId?: string;
 };
+
+/**
+ * Resolve the attached core's request headers at send time. A core released
+ * before `resolveHeaders()` existed has only the static `headers` map, so an
+ * inspector attached to it falls back to a copy of that map.
+ */
+function resolveAttachedCoreHeaders(
+  core: CopilotKitCore,
+): Record<string, string> | Promise<Record<string, string>> {
+  return typeof core.resolveHeaders === "function"
+    ? core.resolveHeaders()
+    : { ...core.headers };
+}
 
 export const WEB_INSPECTOR_TAG = "cpk-web-inspector" as const;
 export const THREAD_INSPECTOR_TAG = "cpk-thread-inspector" as const;
@@ -405,8 +431,11 @@ const EVENT_ERROR_GUIDANCE: Readonly<
     advice:
       "Confirm CopilotKit Intelligence is connected, then retry Learning.",
   },
+  headers: {
+    title: "Header resolution failed",
+    advice: "Check the configured request headers, then retry the connection.",
+  },
 };
-
 /**
  * The pill's second line, shared by every subject that carries a pill.
  *
@@ -509,6 +538,15 @@ const LAUNCHER_SIGNALS: Readonly<
     accessibleLabel: "learning error",
     pillLabel: MEMORY_LOAD_ERROR_LABEL,
   },
+  headers: {
+    tone: "error",
+    markerTarget: "ag-ui-events",
+    landingTarget: "ag-ui-events",
+    cadence: ERROR_GESTURE_MS.beat,
+    priority: 3,
+    accessibleLabel: "header resolution failed",
+    pillLabel: "Header resolution failed",
+  },
 };
 
 /** Highest priority first, so the winner of the single dot is the head. */
@@ -527,6 +565,7 @@ const EVENT_ERROR_KEYS = [
   "run",
   "tool",
   "memory",
+  "headers",
 ] as const satisfies ReadonlyArray<InspectorEventErrorSource>;
 
 type InspectorEventErrorDetails = Readonly<{
@@ -593,6 +632,8 @@ function eventErrorKeyForCode(
     case CopilotKitCoreErrorCode.AGENT_RUN_FAILED_EVENT:
     case CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT:
       return "run";
+    case CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED:
+      return "headers";
     default:
       return null;
   }
@@ -774,8 +815,7 @@ const INTELLIGENCE_STORY_BEATS = [
     // is the credibility hook for a sceptical developer: a claim you can open,
     // not a model's opinion. Learning's own onboarding leads with "46 evidence
     // refs" across "12 Threads" for exactly this reason.
-    support:
-      "Automatic Learning reads the runs behind those threads and finds the patterns — every Insight linked to the messages that back it.",
+    support: `Automatic Learning finds these patterns in your threads, each linked to the messages that back it. ${LEARNING_NOT_OFFERED_STATUS}`,
   },
   {
     id: "skill",
@@ -799,14 +839,14 @@ const INTELLIGENCE_STORY_BEATS = [
     // unites them. "Reuse" named neither a surface nor an outcome.
     label: "Intelligence",
     duration: 6_000,
-    lead: "Every round of real use leaves your agent better.",
+    lead: "Skills carry what worked into the next run.",
     // Deliberately NOT "Skills apply it for you". The platform does not apply
     // skills at run time — there is no run-time read of published skills, only
     // a bundle the developer pulls down with `copilotkit skills download`.
     // Claiming automatic application would be a promise the product does not
     // keep, and the first developer to check would stop believing the rest.
     support:
-      "Approve a skill, pull it into your project, and the next run starts from what already worked.",
+      "Pull a published skill into your project, and the next run starts from what already worked.",
   },
 ] as const;
 
@@ -912,30 +952,32 @@ const THREADS_LOCKED_FEATURE_OUTLINE = [
       "CopilotKit handles durable event storage, replay, synchronization, lifecycle APIs, and thread locks on one portable AG-UI history model. Use CopilotKit Cloud or deploy Intelligence in your own Kubernetes environment.",
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;
+// Describes Automatic Learning itself. User Memory (facts, recall by meaning)
+// is a separate feature and does not belong on this screen.
 const LEARNING_LOCKED_FEATURE_OUTLINE = [
   {
-    icon: "History",
-    title: "Memory across sessions",
+    icon: "Lightbulb",
+    title: "Insights backed by evidence",
     description:
-      "Keep useful facts, preferences, and decisions after the thread closes. Learning gives future conversations the context they need without asking users to repeat themselves.",
+      "Automatic Learning reads Rich Threads and finds patterns. Each Insight links to the messages that back it.",
   },
   {
-    icon: "Search",
-    title: "Recall by meaning",
+    icon: "FileText",
+    title: "Skills you review",
     description:
-      "Surface relevant memories by what they mean, not by an exact phrase. Your agent can bring the right context into a new interaction even when the user asks in a completely different way.",
+      "Automatic Learning turns an Insight into a Skill candidate. A person reviews each candidate before it is published.",
   },
   {
-    icon: "Layers",
-    title: "Built-in structure",
+    icon: "Wand2",
+    title: "Published Skills keep working",
     description:
-      "Turn raw interactions into organized topical, episodic, and operational knowledge. Learning separates enduring facts from individual experiences and useful instructions automatically.",
+      "Skills you already published keep reaching your agent, also when Automatic Learning is not offered.",
   },
   {
     icon: "Eye",
     title: "Full visibility",
     description:
-      "Inspect exactly what your agent learned and trace each memory back to the threads that shaped it. Review the stored context instead of treating memory like a black box.",
+      "Inspect each Insight and Skill, and trace it back to the Threads that shaped it.",
   },
 ] as const satisfies ReadonlyArray<LockedFeatureOutlineItem>;
 const THREADS_EXAMPLE_TOUR_STORAGE_KEY =
@@ -1630,208 +1672,6 @@ function getMetadataActionPlacement(
   return placement === "threads-footer" ? "threads_footer" : "threads_locked";
 }
 
-// ─── JSON syntax highlighter ─────────────────────────────────────────────────
-// Inline-styled so shadow DOM encapsulation preserves colors when the output
-// is injected via unsafeHTML. Only for structured data — never raw user HTML.
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-// Memoize highlight output by payload reference. Tab switches cause Lit to
-// re-render the active panel from scratch, and the JSON.stringify + regex
-// pass below is by far the most expensive thing in the events / state
-// panels (potentially MB of agent state). Caching by object reference
-// turns subsequent renders of an unchanged event list into near-zero JS work.
-const highlightedJsonCache = new WeakMap<object, string>();
-
-function highlightedJson(obj: unknown): string {
-  if (typeof obj === "object" && obj !== null) {
-    const cached = highlightedJsonCache.get(obj);
-    if (cached !== undefined) return cached;
-  }
-  const json = JSON.stringify(obj, null, 2);
-  if (!json) return "";
-  const parts: string[] = [];
-  let lastIndex = 0;
-  const re =
-    /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(json)) !== null) {
-    parts.push(escapeHtml(json.slice(lastIndex, match.index)));
-    const m = match[0];
-    let token = "num";
-    if (m.startsWith('"')) {
-      token = m.trimEnd().endsWith(":") ? "key" : "str";
-    } else if (m === "true" || m === "false") {
-      token = "bool";
-    } else if (m === "null") {
-      token = "nil";
-    }
-    parts.push(
-      `<span class="cpk-json-token cpk-json-token--${token}">${escapeHtml(m)}</span>`,
-    );
-    lastIndex = match.index + m.length;
-  }
-  parts.push(escapeHtml(json.slice(lastIndex)));
-  const result = parts.join("");
-  if (typeof obj === "object" && obj !== null) {
-    highlightedJsonCache.set(obj, result);
-  }
-  return result;
-}
-
-function coerceJsonValue(value: unknown): unknown {
-  if (typeof value !== "string") {
-    return value;
-  }
-
-  const trimmed = value.trim();
-  if (trimmed.length === 0) {
-    return value;
-  }
-
-  const looksJson =
-    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-    (trimmed.startsWith("[") && trimmed.endsWith("]"));
-  if (!looksJson) {
-    return value;
-  }
-
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return value;
-  }
-}
-
-/**
- * Draws one JSON value of the inspector into a container that the host page
- * owns. `value` is the raw value: a JSON string or an already-parsed value.
- * Return a function to run when the inspector removes or replaces the value.
- */
-export type InspectorJsonRenderer = (
-  container: HTMLElement,
-  value: unknown,
-) => (() => void) | void;
-
-let inspectorJsonRenderer: InspectorJsonRenderer | null = null;
-let inspectorJsonSlotCount = 0;
-
-const JSON_BLOCK_TAG = "cpk-json-block";
-
-/**
- * Replaces the inspector's built-in JSON blocks (tool arguments and results,
- * state, events, and context) with a host renderer. Pass `null` to restore the
- * built-in blocks. Set it before the inspector renders: a block that is
- * already on screen changes at the inspector's next render.
- *
- * @example
- * ```ts
- * setInspectorJsonRenderer((container, value) => {
- *   const root = createRoot(container);
- *   root.render(<JsonView value={value} />);
- *   return () => root.unmount();
- * });
- * ```
- */
-export function setInspectorJsonRenderer(
-  renderer: InspectorJsonRenderer | null,
-): void {
-  inspectorJsonRenderer = renderer;
-}
-
-/**
- * Hosts one value drawn by the host renderer. Inside a shadow root, the
- * container lives in the shadow host's light DOM and shows here through a
- * named slot, so the host page's own styles apply to what the renderer draws.
- */
-// The fallback keeps module import safe where no DOM exists (server render).
-class CpkJsonBlock extends ((globalThis.HTMLElement ??
-  class {}) as typeof HTMLElement) {
-  #value: unknown = undefined;
-  #hasValue = false;
-  #cleanup: (() => void) | undefined;
-  #container: HTMLElement | undefined;
-
-  get value(): unknown {
-    return this.#value;
-  }
-
-  set value(next: unknown) {
-    if (this.#hasValue && Object.is(next, this.#value)) return;
-    this.#value = next;
-    this.#hasValue = true;
-    if (this.isConnected) this.#render();
-  }
-
-  connectedCallback(): void {
-    this.style.display = "block";
-    this.#render();
-  }
-
-  disconnectedCallback(): void {
-    this.#teardown();
-  }
-
-  #render(): void {
-    this.#teardown();
-    const renderer = inspectorJsonRenderer;
-    if (!renderer) return;
-    const root = this.getRootNode();
-    const container = this.ownerDocument.createElement("div");
-    // `instanceof ShadowRoot` fails across realms (the pop-out window).
-    if (root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "host" in root) {
-      inspectorJsonSlotCount += 1;
-      const name = `cpk-json-${inspectorJsonSlotCount}`;
-      const slot = this.ownerDocument.createElement("slot");
-      slot.name = name;
-      this.replaceChildren(slot);
-      container.slot = name;
-      (root as ShadowRoot).host.append(container);
-    } else {
-      this.replaceChildren(container);
-    }
-    this.#container = container;
-    const cleanup = renderer(container, this.#value);
-    this.#cleanup = typeof cleanup === "function" ? cleanup : undefined;
-  }
-
-  #teardown(): void {
-    const cleanup = this.#cleanup;
-    this.#cleanup = undefined;
-    cleanup?.();
-    this.#container?.remove();
-    this.#container = undefined;
-    this.replaceChildren();
-  }
-}
-
-function renderHighlightedJsonBlock(
-  value: unknown,
-  options: { maxHeight?: string } = {},
-) {
-  if (inspectorJsonRenderer) {
-    // The raw value keeps its identity across renders, so an unchanged
-    // value does not draw again.
-    return html`<cpk-json-block
-      .value=${value}
-      style=${
-        options.maxHeight
-          ? `overflow:auto;max-height:${options.maxHeight}`
-          : nothing
-      }
-    ></cpk-json-block>`;
-  }
-  const parsed = coerceJsonValue(value);
-  const style = options.maxHeight
-    ? `max-height:${options.maxHeight}`
-    : undefined;
-  return html`<pre class="cpk-json-block" style=${style || nothing}>
-${unsafeHTML(highlightedJson(parsed))}</pre
-  >`;
-}
-
 function humanizeEventType(type: string): string {
   const words = type
     .trim()
@@ -2330,6 +2170,8 @@ export class CpkThreadInspector extends PortableLitElement {
     thread: { attribute: false },
     runtimeUrl: { attribute: false },
     headers: { attribute: false },
+    resolveHeaders: { attribute: false },
+    headersGeneration: { attribute: false },
     threadInspectionAvailable: { attribute: false },
     agentStateInput: { attribute: false },
     agentEventsInput: { attribute: false },
@@ -2372,7 +2214,27 @@ export class CpkThreadInspector extends PortableLitElement {
   provider: ThreadDebuggerProvider | null = null;
   thread: ThreadDebuggerMetadata | ɵThread | null = null;
   runtimeUrl = "";
+  /**
+   * @deprecated Set `resolveHeaders` instead — it resolves fresh headers at
+   * send time (#1937), so a rotated token is never stale. This is a
+   * fallback used only when `resolveHeaders` is left unset (its default
+   * no-op); when both are set, `resolveHeaders` wins. Never part of the
+   * load key — see `headersGeneration`.
+   */
   headers: Record<string, string> = {};
+  // Resolved at send time (#1937): a builder can return a fresh token on every
+  // call, so this must be invoked per-request rather than snapshotted once.
+  // The default value is a sentinel: `ɵresolveInspectorHeaders` compares
+  // against it to know whether a host actually set `resolveHeaders`, so it
+  // can fall back to the deprecated `headers` field when not.
+  resolveHeaders: () =>
+    | Record<string, string>
+    | Promise<Record<string, string>> =
+    CpkThreadInspector.ɵdefaultResolveHeaders;
+  // Bumped only by an actual header-source change (never by a builder
+  // returning a new value). Never key the load signature on header VALUES —
+  // that would reload thread inspection on every token rotation.
+  headersGeneration = 0;
   threadInspectionAvailable = false;
   agentStateInput: Record<string, unknown> | null = null;
   agentEventsInput: ApiAgentEvent[] = [];
@@ -2384,8 +2246,8 @@ export class CpkThreadInspector extends PortableLitElement {
   /**
    * Monotonic per-thread counter the parent inspector ticks every time the
    * agent currently running on this thread emits a message change. When this
-   * prop changes for the same `threadId`, we re-fetch `/threads/:id/messages`
-   * so the conversation view reflects live streaming output.
+   * prop changes for the same `threadId`, we queue a bounded refresh of
+   * `/threads/:id/messages` so the conversation reflects streaming output.
    */
   liveMessageVersion = 0;
   viewInAppMode: "hidden" | "view" | "stop" = "hidden";
@@ -2479,6 +2341,9 @@ export class CpkThreadInspector extends PortableLitElement {
   private _lastSeenLiveMessageVersion = 0;
   private _metadataAbort: AbortController | null = null;
   private _messagesAbort: AbortController | null = null;
+  private _messagesRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private _messagesRefreshPending = false;
+  private _lastMessagesFetchAt = 0;
   private _eventsAbort: AbortController | null = null;
   private _stateAbort: AbortController | null = null;
   private _hasConnectedOnce = false;
@@ -2488,8 +2353,14 @@ export class CpkThreadInspector extends PortableLitElement {
   private _dividerStartWidth = 0;
   private static nextDomId = 1;
   private readonly domIdPrefix = `cpk-thread-detail-${CpkThreadInspector.nextDomId++}`;
+  /** Sentinel identity for `resolveHeaders`'s default value; see its field doc. */
+  private static readonly ɵdefaultResolveHeaders = (): Record<
+    string,
+    string
+  > => ({});
 
   static readonly COLLAPSE_THRESHOLD = 800;
+  private static readonly MESSAGE_REFRESH_INTERVAL_MS = 1_000;
   static readonly TAB_LIST: ReadonlyArray<{
     id: ThreadDetailsTab;
     label: string;
@@ -2519,19 +2390,6 @@ export class CpkThreadInspector extends PortableLitElement {
       provider.getEvents ? "events:1" : "events:0",
       provider.getState ? "state:1" : "state:0",
     ].join("|");
-  }
-
-  /**
-   * Build a deterministic signature for runtime fetch headers so auth/CSRF
-   * changes invalidate cached thread data even when the selected thread is
-   * otherwise unchanged.
-   */
-  private static headersLoadKey(headers: Record<string, string>): string {
-    return JSON.stringify(
-      Object.entries(headers).sort(([leftKey], [rightKey]) =>
-        leftKey.localeCompare(rightKey),
-      ),
-    );
   }
 
   private renderConversationActions() {
@@ -4039,17 +3897,12 @@ export class CpkThreadInspector extends PortableLitElement {
       this.threadId &&
       this.liveMessageVersion !== this._lastSeenLiveMessageVersion
     ) {
-      // Same thread, but the parent inspector signalled new agent-emitted
-      // messages on this thread (via `liveMessageVersion`). Re-fetch the
-      // canonical conversation from the runtime so streaming output flows
-      // into the view without us reimplementing AG-UI → ConversationItem
-      // mapping in the parent. `silent: true` so the loading-state indicator
-      // doesn't flash between every streaming chunk and we keep the
-      // last-good view on transient fetch errors.
+      // Streaming chunks can arrive faster than a transcript can load.
+      // Keep one pending refresh instead of aborting and replacing every
+      // request: browser aborts need not cancel work already on the server.
       this._lastSeenLiveMessageVersion = this.liveMessageVersion;
-      this._messagesAbort?.abort();
-      this._messagesAbort = null;
-      void this.fetchMessages(this.threadId, true);
+      this._messagesRefreshPending = true;
+      this.scheduleMessagesRefresh();
     }
 
     const focusedContentChanged =
@@ -4137,12 +3990,18 @@ export class CpkThreadInspector extends PortableLitElement {
       this.threadId ?? "thread:none",
       CpkThreadInspector.providerLoadKey(this.provider),
       `runtime:${this.runtimeUrl}`,
-      `headers:${CpkThreadInspector.headersLoadKey(this.headers)}`,
+      `headersGen:${this.headersGeneration}`,
       `inspect:${this.threadInspectionAvailable ? "1" : "0"}`,
     ].join("||");
   }
 
   private resetLoadedThreadData(): void {
+    if (this._messagesRefreshTimer !== null) {
+      clearTimeout(this._messagesRefreshTimer);
+      this._messagesRefreshTimer = null;
+    }
+    this._messagesRefreshPending = false;
+    this._lastMessagesFetchAt = 0;
     this._tab = "timeline";
     this._activatedTabs = new Set(["timeline"]);
     this._panelTplCache = new Map();
@@ -4198,6 +4057,40 @@ export class CpkThreadInspector extends PortableLitElement {
     }
   }
 
+  /** Coalesces live updates without overlapping requests or starving the final update. */
+  private scheduleMessagesRefresh(): void {
+    if (
+      !this._messagesRefreshPending ||
+      this._messagesRefreshTimer !== null ||
+      this._messagesAbort ||
+      !this.isConnected ||
+      !this.threadId ||
+      !this.canFetchMessages()
+    ) {
+      return;
+    }
+    const threadId = this.threadId;
+    const loadKey = this.currentLoadKey();
+    if (loadKey !== this._lastLoadKey) return;
+    const delay = Math.max(
+      0,
+      CpkThreadInspector.MESSAGE_REFRESH_INTERVAL_MS -
+        (Date.now() - this._lastMessagesFetchAt),
+    );
+    this._messagesRefreshTimer = setTimeout(() => {
+      this._messagesRefreshTimer = null;
+      if (
+        !this.isConnected ||
+        this.currentLoadKey() !== loadKey ||
+        this._lastLoadKey !== loadKey ||
+        this._messagesAbort
+      ) {
+        return;
+      }
+      void this.fetchMessages(threadId, true);
+    }, delay);
+  }
+
   /**
    * Fetch the canonical conversation for `threadId` from the runtime.
    *
@@ -4216,8 +4109,15 @@ export class CpkThreadInspector extends PortableLitElement {
       if (!silent) this._conversation = [];
       return;
     }
+    if (this._messagesRefreshTimer !== null) {
+      clearTimeout(this._messagesRefreshTimer);
+      this._messagesRefreshTimer = null;
+    }
+    this._messagesRefreshPending = false;
+    this._lastMessagesFetchAt = Date.now();
     this._messagesAbort?.abort();
     const controller = new AbortController();
+    const loadKey = this.currentLoadKey();
     this._messagesAbort = controller;
     if (!silent) {
       this._loadingMessages = true;
@@ -4230,12 +4130,14 @@ export class CpkThreadInspector extends PortableLitElement {
             signal: controller.signal,
           })
         : await this.fetchRuntimeMessages(threadId, controller.signal);
-      if (controller.signal.aborted || this.threadId !== threadId) return;
+      if (controller.signal.aborted || this.currentLoadKey() !== loadKey)
+        return;
       this._conversation = this.mapMessages(messages);
       this._messagesError = null;
       this._messageRefreshError = null;
     } catch (err) {
-      if (controller.signal.aborted || this.threadId !== threadId) return;
+      if (controller.signal.aborted || this.currentLoadKey() !== loadKey)
+        return;
       if (err instanceof Error && err.name === "AbortError") return;
       if (!silent || this._conversation.length === 0) {
         this._messagesError =
@@ -4246,9 +4148,13 @@ export class CpkThreadInspector extends PortableLitElement {
           "Could not refresh messages. Showing the last loaded conversation.";
       }
     } finally {
-      // A live refresh can replace the initial request before it finishes.
-      if (!controller.signal.aborted && this.threadId === threadId) {
-        this._loadingMessages = false;
+      // A stale provider may ignore abort and settle after a new source loads.
+      if (this._messagesAbort === controller) {
+        this._messagesAbort = null;
+        if (!controller.signal.aborted && this.currentLoadKey() === loadKey) {
+          this._loadingMessages = false;
+          this.scheduleMessagesRefresh();
+        }
       }
     }
   }
@@ -4336,12 +4242,24 @@ export class CpkThreadInspector extends PortableLitElement {
     }
   }
 
+  /**
+   * `resolveHeaders` when a host actually set it; otherwise the deprecated
+   * `headers` fallback. Never both — see the `headers` field's doc.
+   */
+  private ɵresolveInspectorHeaders():
+    | Record<string, string>
+    | Promise<Record<string, string>> {
+    return this.resolveHeaders === CpkThreadInspector.ɵdefaultResolveHeaders
+      ? this.headers
+      : this.resolveHeaders();
+  }
+
   private async fetchRuntimeMessages(
     threadId: string,
     signal: AbortSignal,
   ): Promise<ThreadDebuggerMessage[]> {
     const res = await fetch(this.getThreadInspectionUrl(threadId, "messages"), {
-      headers: { ...this.headers },
+      headers: { ...(await this.ɵresolveInspectorHeaders()) },
       signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -4354,7 +4272,7 @@ export class CpkThreadInspector extends PortableLitElement {
     signal: AbortSignal,
   ): Promise<RuntimeEventsFetchResult> {
     const res = await fetch(this.getThreadInspectionUrl(threadId, "events"), {
-      headers: { ...this.headers },
+      headers: { ...(await this.ɵresolveInspectorHeaders()) },
       signal,
     });
     if (res.status === 501) {
@@ -4372,7 +4290,7 @@ export class CpkThreadInspector extends PortableLitElement {
     signal: AbortSignal,
   ): Promise<RuntimeStateFetchResult> {
     const res = await fetch(this.getThreadInspectionUrl(threadId, "state"), {
-      headers: { ...this.headers },
+      headers: { ...(await this.ɵresolveInspectorHeaders()) },
       signal,
     });
     if (res.status === 501) {
@@ -6798,6 +6716,17 @@ export class WebInspectorElement extends LitElement {
   } as const;
 
   private _core: CopilotKitCore | null = null;
+  // Memoized so `<cpk-thread-details>`'s `.resolveHeaders=` binding gets a
+  // STABLE function reference across renders. A fresh closure every render
+  // (e.g. an inline arrow in the template) would look like a changed
+  // reactive property on every host update and force a full
+  // `CpkThreadInspector` update cycle each time, regardless of whether
+  // headers actually changed. Reads `this._core` at CALL time, so it always
+  // resolves against whichever core is currently attached.
+  private readonly resolveCoreHeaders = ():
+    | Record<string, string>
+    | Promise<Record<string, string>> =>
+    this._core ? resolveAttachedCoreHeaders(this._core) : {};
   private coreSubscriber: CopilotKitCoreSubscriber | null = null;
   private coreUnsubscribe: (() => void) | null = null;
   private _memories: Memory[] = [];
@@ -6808,6 +6737,7 @@ export class WebInspectorElement extends LitElement {
   // list route). Drives the "live" indicator: only "connected" shows "live".
   private _memoriesRealtimeStatus: MemoryRealtimeStatus = "connecting";
   private _memoryUnsub: (() => void) | null = null;
+  private _generativeUIUnsub: (() => void) | null = null;
   // Lazy-subscription guard. The memory store is created + started + opens
   // realtime the first time `core.getMemoryStore()` is called, so we defer
   // that call until the user actually activates the Memories tab (see
@@ -6825,6 +6755,12 @@ export class WebInspectorElement extends LitElement {
   private learningLoading = false;
   private learningRefreshing = false;
   private learningError: string | null = null;
+  /**
+   * True after the Runtime answered 404 for the Learning snapshot. That is
+   * permanent for this Runtime (no current plan includes Learning), so the
+   * Inspector shows the plan status instead of a Retry.
+   */
+  private learningNotOffered = false;
   private learningSupported = false;
   private learningRequestGeneration = 0;
   private learningAbortController: AbortController | null = null;
@@ -7058,12 +6994,12 @@ export class WebInspectorElement extends LitElement {
   > = { connection: false, threads: false };
   /** Unread app errors. Cleared when the landing view is read. */
   private readonly eventErrorArmed: Record<InspectorEventErrorSource, boolean> =
-    { run: false, tool: false, memory: false };
+    { run: false, tool: false, memory: false, headers: false };
   /** Latest detail for each event source, retained after that source is read. */
   private readonly eventErrorDetails: Record<
     InspectorEventErrorSource,
     InspectorEventErrorDetails | null
-  > = { run: null, tool: null, memory: null };
+  > = { run: null, tool: null, memory: null, headers: null };
   private pendingScrollToEventId: string | null = null;
   private pendingScrollToToolCallId: string | null = null;
   /** Last time an inspector-owned /threads refresh left this host, per agent. */
@@ -7308,6 +7244,15 @@ export class WebInspectorElement extends LitElement {
         label: "Context",
         icon: "FileText" as LucideIconName,
       },
+      ...(this._core?.ɵgenerativeUIDebugSource
+        ? [
+            {
+              key: "generative-ui" as const,
+              label: "Generative UI",
+              icon: "LayoutTemplate" as LucideIconName,
+            },
+          ]
+        : []),
       {
         key: "threads",
         label: "Rich Threads",
@@ -7774,15 +7719,19 @@ export class WebInspectorElement extends LitElement {
     const core = this.core;
     if (!core?.runtimeUrl) return;
 
-    const runtimeFetch =
-      typeof core.ɵruntimeFetch === "function"
-        ? core.ɵruntimeFetch
-        : globalThis.fetch;
-    const store = ɵcreateThreadStore({ fetch: runtimeFetch });
+    // `ɵruntimeFetch` already resolves and overlays the current core headers
+    // at send time (#1937), so the context below must NOT also carry a
+    // `headers` snapshot — that would let a header the source no longer
+    // returns keep riding along. Only the defensive fallback for a core
+    // without `ɵruntimeFetch` needs a static snapshot here.
+    const hasRuntimeFetch = typeof core.ɵruntimeFetch === "function";
+    const store = ɵcreateThreadStore({
+      fetch: hasRuntimeFetch ? core.ɵruntimeFetch : globalThis.fetch,
+    });
     store.start();
     store.setContext({
       runtimeUrl: core.runtimeUrl,
-      headers: { ...core.headers },
+      ...(hasRuntimeFetch ? {} : { headers: { ...core.headers } }),
       wsUrl: core.intelligence?.wsUrl,
       agentId,
     });
@@ -7838,18 +7787,24 @@ export class WebInspectorElement extends LitElement {
 
   // Keep inspector-owned thread stores in sync when the host updates headers
   // at runtime (e.g. a refreshed auth/CSRF token via core.setHeaders). Mirrors
-  // useThreads(), which re-dispatches the context whenever core.headers change,
-  // so the owned stores' /threads requests stay authorized.
+  // useThreads(), which re-dispatches the context whenever `onHeadersChanged`
+  // fires, so the owned stores' /threads requests stay authorized. The
+  // re-dispatched context omits `headers` (see `ensureOwnedThreadStore`) —
+  // `ɵruntimeFetch` resolves the current headers at send time, so this only
+  // needs to trigger the store's refetch, not carry a snapshot. A token
+  // rotation alone doesn't call `onHeadersChanged`/this method, so it doesn't
+  // trigger a refetch either.
   private updateOwnedThreadStoreHeaders(
     headers: Readonly<Record<string, string>>,
   ): void {
     if (!this.areThreadEndpointsAvailable()) return;
     const core = this.core;
     if (!core?.runtimeUrl) return;
+    const hasRuntimeFetch = typeof core.ɵruntimeFetch === "function";
     for (const [agentId, store] of this._ownedThreadStores) {
       store.setContext({
         runtimeUrl: core.runtimeUrl,
-        headers: { ...headers },
+        ...(hasRuntimeFetch ? {} : { headers: { ...headers } }),
         wsUrl: core.intelligence?.wsUrl,
         agentId,
       });
@@ -8039,6 +7994,12 @@ export class WebInspectorElement extends LitElement {
     } satisfies CopilotKitCoreSubscriber;
 
     this.coreUnsubscribe = core.subscribe(this.coreSubscriber).unsubscribe;
+    // The Generative UI leaf shows only while a provider sets a debug source.
+    this._generativeUIUnsub =
+      core.ɵsubscribeToGenerativeUIDebugSource?.(() => {
+        this.reconcileSelectedMenuVisibility();
+        this.requestUpdate();
+      }) ?? null;
     this.processAgentsChanged(core.agents);
 
     if (core.runtimeConnectionStatus === "connected") {
@@ -8271,7 +8232,8 @@ export class WebInspectorElement extends LitElement {
       !this.isOpen ||
       this.selectedMenu !== "memories" ||
       document.visibilityState !== "visible" ||
-      !this.learningSupported
+      !this.learningSupported ||
+      this.learningNotOffered
     ) {
       return false;
     }
@@ -8310,6 +8272,7 @@ export class WebInspectorElement extends LitElement {
     this.learningSnapshot = null;
     this.learningSnapshotScope = null;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.learningLoading = false;
     this.learningRefreshing = false;
     this.cancelLearningPoll();
@@ -8363,6 +8326,7 @@ export class WebInspectorElement extends LitElement {
     this.learningLoading = !preserve;
     this.learningRefreshing = preserve;
     this.learningError = null;
+    this.learningNotOffered = false;
     this.requestUpdate();
     try {
       const snapshot = await fetchInspectorLearning({
@@ -8377,8 +8341,11 @@ export class WebInspectorElement extends LitElement {
             this.learningSnapshot?.insightsPage.page ??
             1,
         },
+        // `ɵruntimeFetch` already resolves and overlays the current core
+        // headers at send time (#1937). Passing a separately resolved
+        // `headers` snapshot here would call the builder twice per request
+        // and could let a header the source no longer returns ride along.
         fetch: core.ɵruntimeFetch,
-        headers: core.headers,
         credentials: core.credentials,
         signal: controller.signal,
       });
@@ -8459,15 +8426,12 @@ export class WebInspectorElement extends LitElement {
         return;
       if (error instanceof InspectorLearningUnsupportedError) {
         loadOutcome = "unsupported";
-        this.learningSupported = false;
-        this.learningSnapshot = null;
+        this.learningNotOffered = true;
+        this.learningError = LEARNING_NOT_OFFERED_STATUS;
       } else {
-        this.learningError =
-          error instanceof Error
-            ? error.message
-            : "Learning data is unavailable.";
-        this.learningPollFailureCount += 1;
+        this.learningError = "Learning status unavailable";
       }
+      this.learningPollFailureCount += 1;
     } finally {
       if (generation === this.learningRequestGeneration) {
         this.learningLoading = false;
@@ -8645,6 +8609,8 @@ export class WebInspectorElement extends LitElement {
     }
     this._memoryUnsub?.();
     this._memoryUnsub = null;
+    this._generativeUIUnsub?.();
+    this._generativeUIUnsub = null;
     this._memories = [];
     this._memoriesLoading = false;
     this._memoriesError = null;
@@ -12507,6 +12473,30 @@ export class WebInspectorElement extends LitElement {
       : title;
   }
 
+  /** A failed or pending read must never imply that Learning is disabled. */
+  private getLearningStatus():
+    | "configured"
+    | "not_configured"
+    | "not_offered"
+    | "unavailable"
+    | "checking" {
+    if (this.learningNotOffered) return "not_offered";
+    if (this.learningError) return "unavailable";
+    if (this.learningSupported && !this.learningSnapshot) return "checking";
+    return this.learningSnapshot?.configuration.state === "configured"
+      ? "configured"
+      : "not_configured";
+  }
+
+  private retryLearningStatus = (event: Event): void => {
+    event.stopPropagation();
+    // refreshLearningSnapshot owns errors and cancellation for this request.
+    this.refreshLearningSnapshot().catch(() => {
+      this.learningError = "Learning status unavailable";
+      this.requestUpdate();
+    });
+  };
+
   private renderHudRow(args: {
     id: LauncherHudRowId;
     icon: LucideIconName;
@@ -12514,6 +12504,23 @@ export class WebInspectorElement extends LitElement {
     introIndex: number;
   }): TemplateResult | typeof nothing {
     if (args.connected) return nothing;
+    const learningStatus =
+      args.id === "learning" ? this.getLearningStatus() : null;
+    if (learningStatus === "not_offered") {
+      return html`
+        <li class="cpk-launcher-hud__row" data-cpk-hud-row="learning">
+          <span class="cpk-launcher-hud__label" role="status" title=${LEARNING_NOT_OFFERED_STATUS}>Learning not offered on current plans</span>
+        </li>`;
+    }
+    if (learningStatus === "unavailable" || learningStatus === "checking") {
+      return html`
+        <li class="cpk-launcher-hud__row" data-cpk-hud-row="learning">
+          <span class="cpk-launcher-hud__label" role="status">${learningStatus === "unavailable" ? "Learning status unavailable" : "Checking Learning status"}</span>
+          <button type="button" class="cpk-launcher-hud__action" aria-label="Retry Learning status"
+            ?disabled=${this.learningLoading || this.learningRefreshing}
+            @click=${this.retryLearningStatus}>Retry</button>
+        </li>`;
+    }
     const detailId = `cpk-hud-detail-${args.id}`;
     // Feed text is bound as text, never as markup.
     const { label, description } = this.hudContent[args.id];
@@ -12644,7 +12651,7 @@ export class WebInspectorElement extends LitElement {
                         type="button"
                         class="cpk-launcher-hud__news"
                         data-cpk-hud-news
-                        aria-label=${`Open new notification: ${announcementTitle}`}
+                        aria-label=${`New ${announcementTitle}`}
                         @click=${this.handleHudNewsClick}
                         @pointerdown=${(event: Event) => event.stopPropagation()}
                       >
@@ -12948,7 +12955,7 @@ export class WebInspectorElement extends LitElement {
           href=${action.url}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="${action.label} to enable Rich Threads and Automatic Learning (opens in a new tab)"
+          aria-label="${action.label} to enable Rich Threads (opens in a new tab)"
           title=${action.label}
           style=${INTERACTIVE_FOCUS_BASE_STYLE}
           @click=${() => this.handleHomeHeroCta(action)}
@@ -12971,7 +12978,7 @@ export class WebInspectorElement extends LitElement {
       ? planLabel
         ? `${planLabel} plan`
         : "Connected"
-      : "Rich Threads and Automatic Learning are off";
+      : "Rich Threads are off";
     const label = connected
       ? `${primaryLabel}, ${secondaryLabel}, Intelligence connected`
       : "Connect Intelligence";
@@ -13715,19 +13722,38 @@ export class WebInspectorElement extends LitElement {
 
   private renderHomeFeatures(model: HomeModel) {
     const enabledServices = model.services.filter((service) => service.enabled);
+    const learningStatus = this.getLearningStatus();
+    const unavailableServices = model.services.filter(
+      (service) =>
+        service.id === "memory" &&
+        (learningStatus === "unavailable" || learningStatus === "checking"),
+    );
     const disabledServices = model.services.filter(
-      (service) => !service.enabled,
+      (service) => !service.enabled && !unavailableServices.includes(service),
     );
     const renderService = (service: HomeModel["services"][number]) => {
       const copyState =
         this.homeFeaturePromptCopyState?.serviceId === service.id
           ? this.homeFeaturePromptCopyState.state
           : "idle";
-      const stateDescription = `${service.label} is ${
-        service.enabled
-          ? "enabled in your runtime"
-          : "not enabled in your runtime"
-      }`;
+      const learningStatus =
+        service.id === "memory" ? this.getLearningStatus() : null;
+      const learningUnavailable =
+        learningStatus === "unavailable" || learningStatus === "checking";
+      const stateDescription = learningStatus
+        ? {
+            configured: "Learning configured",
+            not_configured: "Learning not configured",
+            // Short like its siblings; the tile truncates long labels.
+            not_offered: "Learning not offered",
+            unavailable: "Learning status unavailable",
+            checking: "Checking Learning status",
+          }[learningStatus]
+        : `${service.label} is ${
+            service.enabled
+              ? "enabled in your runtime"
+              : "not enabled in your runtime"
+          }`;
       const copyLabel =
         copyState === "copied"
           ? "Copied"
@@ -13739,7 +13765,7 @@ export class WebInspectorElement extends LitElement {
       <div
         class="inspector-home-feature"
         data-inspector-service=${service.id}
-        data-state=${service.enabled ? "on" : "off"}
+        data-state=${learningUnavailable ? "unavailable" : service.enabled ? "on" : "off"}
         role="listitem"
       >
         <span
@@ -13758,14 +13784,21 @@ export class WebInspectorElement extends LitElement {
           rel="noopener noreferrer"
           aria-label="Open ${service.label} documentation in a new tab"
         >
-          <span>${service.label}</span>
+          <span>${learningStatus ? stateDescription : service.label}</span>
           <span class="inspector-home-feature-label-icon" aria-hidden="true"
             >${this.renderIcon("ArrowUpRight")}</span
           >
         </a>
         <span class="inspector-home-feature-actions">
           ${
-            service.enabled
+            learningUnavailable
+              ? html`<button type="button" class="inspector-home-feature-action" aria-label="Retry Learning status"
+            ?disabled=${this.learningLoading || this.learningRefreshing}
+            @click=${this.retryLearningStatus}>Retry</button>`
+              : nothing
+          }
+          ${
+            service.enabled || learningUnavailable
               ? nothing
               : html`
                   <button
@@ -13826,6 +13859,14 @@ export class WebInspectorElement extends LitElement {
               `
             : html`
               <div class="inspector-home-feature-groups">
+                ${
+                  unavailableServices.length
+                    ? html`
+                  <section class="inspector-home-feature-group" data-feature-state-group="unavailable" aria-label="Feature status unavailable">
+                    <div class="inspector-home-feature-list" role="list">${unavailableServices.map(renderService)}</div>
+                  </section>`
+                    : nothing
+                }
                 <section
                   class="inspector-home-feature-group"
                   data-feature-state-group="active"
@@ -16582,12 +16623,13 @@ export class WebInspectorElement extends LitElement {
     }
     const baseUrl = core.runtimeUrl.replace(/\/+$/, "");
     const encodedThreadId = encodeURIComponent(thread.id);
+    const headers = { ...(await resolveAttachedCoreHeaders(core)) };
     const [messagesResponse, stateResponse] = await Promise.all([
       fetch(`${baseUrl}/threads/${encodedThreadId}/messages`, {
-        headers: { ...core.headers },
+        headers,
       }),
       fetch(`${baseUrl}/threads/${encodedThreadId}/state`, {
-        headers: { ...core.headers },
+        headers,
       }),
     ]);
     if (!messagesResponse.ok) {
@@ -16919,6 +16961,7 @@ export class WebInspectorElement extends LitElement {
       return html`
         <div class="flex h-full min-h-0 flex-col">
           ${this.renderEventErrorBanner("run")}
+          ${this.renderEventErrorBanner("headers")}
           <div class="min-h-0 flex-1 overflow-hidden">
             ${this.renderEventsTable()}
           </div>
@@ -16944,6 +16987,13 @@ export class WebInspectorElement extends LitElement {
 
     if (this.selectedMenu === "agent-context") {
       return this.renderContextView();
+    }
+
+    if (this.selectedMenu === "generative-ui") {
+      return html`<cpk-generative-ui-view
+        data-color-scheme=${this.colorScheme}
+        .source=${this._core?.ɵgenerativeUIDebugSource}
+      ></cpk-generative-ui-view>`;
     }
 
     if (this.selectedMenu === "threads") {
@@ -18881,9 +18931,8 @@ export class WebInspectorElement extends LitElement {
       return this.renderLockedFeatureOverview({
         serviceId: "memory",
         featureName: "Automatic Learning",
-        heading: "Turn every interaction into reusable context.",
-        description:
-          "Learning captures durable information from agent interactions and brings it back when it matters, so your product gets more useful over time.",
+        heading: LEARNING_NOT_OFFERED_STATUS,
+        description: `When it runs, Automatic Learning finds patterns in Rich Threads and proposes Skills you review. ${LEARNING_PUBLISHED_SKILLS_NOTE} ${LEARNING_SETUP_PROMPT_RESULT}`,
         videoUrl: LEARNING_LOCKED_VIDEO_URL,
         videoTitle: "CopilotKit Learning overview",
         outlineItems: LEARNING_LOCKED_FEATURE_OUTLINE,
@@ -18901,6 +18950,7 @@ export class WebInspectorElement extends LitElement {
         .loading=${this.learningLoading}
         .refreshing=${this.learningRefreshing}
         .error=${this.learningError}
+        .notOffered=${this.learningNotOffered}
         .snapshot=${this.learningSnapshot}
         .setupActive=${this.isLearningSetupActive()}
         .copyState=${this.learningPromptCopyState}
@@ -18944,7 +18994,7 @@ export class WebInspectorElement extends LitElement {
         }}
         @learning-web-link=${(
           event: CustomEvent<{
-            category: "learning" | "runs" | "candidates";
+            category: "learning" | "runs" | "candidates" | "trajectory";
           }>,
         ) => {
           if (!this.core?.telemetryDisabled) {
@@ -19451,7 +19501,10 @@ export class WebInspectorElement extends LitElement {
                             ? ""
                             : (this._core?.runtimeUrl ?? "")
                         }
-                        .headers=${this._core?.headers ?? {}}
+                        .resolveHeaders=${this.resolveCoreHeaders}
+                        .headersGeneration=${
+                          this._core?.ɵheadersGeneration ?? 0
+                        }
                         .threadInspectionAvailable=${
                           selectedThreadIsLocalExample ||
                           (this.areThreadEndpointsAvailable() &&

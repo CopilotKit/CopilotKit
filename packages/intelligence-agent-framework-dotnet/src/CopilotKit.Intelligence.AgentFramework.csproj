@@ -1,13 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AgentFrameworkVersion Condition="'$(AgentFrameworkVersion)' == ''">[1.0.0,2.0.0)</AgentFrameworkVersion>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework Condition="'$(AgentFrameworkTargetFramework)' == ''">net9.0</TargetFramework>
+    <TargetFramework Condition="'$(AgentFrameworkTargetFramework)' != ''">$(AgentFrameworkTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageId>CopilotKit.Intelligence.AgentFramework</PackageId>
-    <Version>0.1.0-rc.1</Version>
+    <Version>0.1.0-rc.2</Version>
     <Description>Learned skill delivery for Microsoft Agent Framework through CopilotKit Intelligence.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/CopilotKit/CopilotKit</RepositoryUrl>

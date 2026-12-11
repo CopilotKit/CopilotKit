@@ -1,0 +1,35 @@
+ADK JS has no live demo on this page yet, so the backend excerpt above does
+not show for it. In ADK JS, `get_weather` is a `FunctionTool`. Its return
+value reaches the renderer as `result`, so return the fields the card reads:
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+import { Agent, FunctionTool } from "@google/adk";
+import { z } from "zod";
+
+const getWeather = new FunctionTool({
+  name: "get_weather",
+  description: "Get the current weather for a location.",
+  parameters: z.object({
+    location: z.string().describe("The city or place to look up."),
+  }),
+  execute: ({ location }) => ({
+    city: location,
+    temperature: 22,
+    humidity: 45,
+    wind_speed: 12,
+    conditions: "Sunny",
+  }),
+});
+
+const agent = new Agent({
+  name: "assistant",
+  model: "gemini-3.8-flash",
+  instruction: "Use get_weather for weather questions, then answer in one sentence.",
+  tools: [getWeather],
+});
+```
+
+Register `agent` with `ADKJSAgent`, as in the
+[quickstart](/google-adk-js/quickstart). `@ag-ui/adk-js` sends the call and
+its arguments when the model makes it, and the returned object, as JSON, when
+the tool finishes.

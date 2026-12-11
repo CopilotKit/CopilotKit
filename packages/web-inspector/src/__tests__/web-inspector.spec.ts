@@ -556,7 +556,10 @@ describe("WebInspectorElement", () => {
 type ThreadDetailsInternals = {
   threadId: string | null;
   runtimeUrl: string;
-  headers: Record<string, string>;
+  resolveHeaders: () =>
+    | Record<string, string>
+    | Promise<Record<string, string>>;
+  headersGeneration: number;
   threadInspectionAvailable: boolean;
   liveMessageVersion: number;
   provider: ThreadDebuggerProvider | null;
@@ -698,7 +701,7 @@ describe("ɵCpkThreadDetails caching", () => {
       const { el, internals } = createThreadDetails();
 
       internals.runtimeUrl = "http://localhost:4000";
-      internals.headers = { Authorization: "Bearer test-token" };
+      internals.resolveHeaders = () => ({ Authorization: "Bearer test-token" });
       internals.threadId = "t1";
       await el.updateComplete;
 
@@ -1314,7 +1317,8 @@ describe("CpkThreadInspector provider contract", () => {
     });
   });
 
-  it("refetches runtime thread data when headers change for the same thread", async () => {
+  it("resolves headers at send time but only reloads thread inspection on a headersGeneration change", async () => {
+    let token = "first";
     const fetchMock = vi.fn(
       (_url: string, init?: { headers?: Record<string, string> }) =>
         Promise.resolve(
@@ -1349,7 +1353,7 @@ describe("CpkThreadInspector provider contract", () => {
 
     internals.runtimeUrl = "http://runtime";
     internals.threadInspectionAvailable = true;
-    internals.headers = { Authorization: "Bearer first" };
+    internals.resolveHeaders = () => ({ Authorization: `Bearer ${token}` });
     internals.threadId = "thread-1";
     await flushProviderWork(el);
 
@@ -1360,7 +1364,18 @@ describe("CpkThreadInspector provider contract", () => {
       });
     });
 
-    internals.headers = { Authorization: "Bearer second" };
+    // Discriminating assertion first: a token rotation through the SAME
+    // builder identity, with no `headersGeneration` bump, must not reload
+    // (re-fetch) the already-loaded thread.
+    token = "second";
+    internals.resolveHeaders = () => ({ Authorization: `Bearer ${token}` });
+    await flushProviderWork(el);
+    expect(eventFetches()).toHaveLength(1);
+
+    // A `headersGeneration` bump (mirroring a real `core.setHeaders` source
+    // change) does reload, exactly once, and the reload's request resolves
+    // headers at send time (the current, rotated token).
+    internals.headersGeneration = 1;
     await flushProviderWork(el);
 
     await vi.waitFor(() => {
@@ -1372,6 +1387,10 @@ describe("CpkThreadInspector provider contract", () => {
     expect(headersOf(eventFetches().at(-1)!)).toMatchObject({
       Authorization: "Bearer second",
     });
+
+    // Settles: no extra reload trails behind.
+    await flushProviderWork(el);
+    expect(eventFetches()).toHaveLength(2);
   });
 
   it("loads runtime messages when event history is empty so timeline fallback and counts work", async () => {
@@ -2311,6 +2330,8 @@ type HeaderMockCore = {
   runtimeConnectionStatus: CopilotKitCoreRuntimeConnectionStatus;
   runtimeUrl: string;
   headers: Record<string, string>;
+  resolveHeaders: () => Record<string, string>;
+  ɵheadersGeneration: number;
   ɵruntimeFetch: typeof fetch;
   threadEndpoints: {
     list: boolean;
@@ -2341,9 +2362,17 @@ function createHeaderMockCore(
   const subscribers = new Set<CopilotKitCoreSubscriber>();
   // Delegates to the live `globalThis.fetch` so every existing assertion on the
   // fetch stub keeps working, while a regression back to the global leaves this
-  // spy uncalled.
-  const runtimeFetch = vi.fn<typeof fetch>((...args) =>
-    globalThis.fetch(...args),
+  // spy uncalled. Mirrors the real `ɵruntimeFetch`'s contract (#1937): it
+  // overlays the CURRENT core headers onto the request at send time, so a
+  // caller routing through it must not also bake in a headers snapshot.
+  const runtimeFetch = vi.fn<typeof fetch>((input, init) =>
+    globalThis.fetch(input, {
+      ...init,
+      headers: {
+        ...(init?.headers as Record<string, string> | undefined),
+        ...core.headers,
+      },
+    }),
   );
   const core: HeaderMockCore = {
     intelligence: { wsUrl: "" },
@@ -2355,6 +2384,8 @@ function createHeaderMockCore(
     runtimeConnectionStatus: CopilotKitCoreRuntimeConnectionStatus.Connected,
     runtimeUrl: "http://localhost/api",
     headers,
+    resolveHeaders: () => core.headers,
+    ɵheadersGeneration: 0,
     ɵruntimeFetch: runtimeFetch,
     threadEndpoints: {
       list: true,
@@ -2391,6 +2422,7 @@ function createHeaderMockCore(
     },
     emitHeadersChanged(nextHeaders: Record<string, string>) {
       core.headers = nextHeaders;
+      core.ɵheadersGeneration += 1;
       subscribers.forEach((s) =>
         s.onHeadersChanged?.({ copilotkit: asCore(), headers: nextHeaders }),
       );
@@ -3561,6 +3593,7 @@ type MemoryMockCore = {
   runtimeConnectionStatus: CopilotKitCoreRuntimeConnectionStatus;
   intelligence: { wsUrl: string } | undefined;
   licenseStatus?: "valid" | "none" | "expired" | "unknown";
+  resolveHeaders?: () => Record<string, string>;
   subscribe: (subscriber: CopilotKitCoreSubscriber) => {
     unsubscribe: () => void;
   };
@@ -3867,7 +3900,72 @@ describe("WebInspectorElement memories — view states", () => {
       runtimeTransport: "rest" as const,
       inspectorLearning: true,
       ɵruntimeFetch: fetch,
+      resolveHeaders: () => ({}),
     });
+
+  // #1937: the Learning request used to ALSO pass a separately
+  // resolved `headers:` snapshot alongside `fetch: core.ɵruntimeFetch`,
+  // which already resolves and overlays current headers at send time. That
+  // called the header builder twice per request and could let a header the
+  // builder stopped returning ride along on the (never-overlaid-again)
+  // static snapshot. `ɵruntimeFetch` is the ONLY thing that should resolve
+  // headers for this request.
+  it("resolves headers once per Learning request through ɵruntimeFetch, and drops a header the builder stopped returning", async () => {
+    const state = { includeStaleKey: true };
+    const resolveHeadersSpy = vi.fn(() => ({
+      Authorization: "Bearer constant",
+      ...(state.includeStaleKey ? { "X-Old-Key": "stale" } : {}),
+    }));
+    const requests: Array<Record<string, string>> = [];
+    // Mirrors the real `ɵruntimeFetch` contract: resolve the current headers
+    // once, overlay them onto the request, then send it.
+    const runtimeFetch = vi.fn(
+      async (
+        _input: RequestInfo | URL,
+        init?: RequestInit,
+      ): Promise<Response> => {
+        const resolved = await resolveHeadersSpy();
+        const headers = {
+          ...(init?.headers as Record<string, string> | undefined),
+          ...resolved,
+        };
+        requests.push(headers);
+        return new Response(JSON.stringify(resultsSnapshot()), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    );
+    const core = Object.assign(learningCore(runtimeFetch), {
+      resolveHeaders: resolveHeadersSpy,
+    });
+
+    const el = await mountMemories(core);
+    const view = await learningSurface(el);
+    await vi.waitFor(() => {
+      expect(
+        view.shadowRoot?.querySelector("[data-learning-state='results']"),
+      ).not.toBeNull();
+    });
+
+    // Discriminating assertion first: exactly one resolve for this one
+    // Learning request. A separately `await`-ed `headers:` snapshot on top
+    // of `ɵruntimeFetch`'s own resolve would call the builder twice.
+    expect(resolveHeadersSpy).toHaveBeenCalledTimes(1);
+    expect(requests[0]?.["X-Old-Key"]).toBe("stale");
+    expect(requests[0]?.Authorization).toBe("Bearer constant");
+
+    state.includeStaleKey = false;
+    await (
+      el as unknown as { refreshLearningSnapshot: () => Promise<void> }
+    ).refreshLearningSnapshot();
+
+    await vi.waitFor(() => {
+      expect(resolveHeadersSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(requests.at(-1)?.["X-Old-Key"]).toBeUndefined();
+    expect(requests.at(-1)?.Authorization).toBe("Bearer constant");
+  });
 
   it("advances the Learning preview copy action into setup progress before capability is available", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -3891,11 +3989,11 @@ describe("WebInspectorElement memories — view states", () => {
     };
     const landing = learningPreview(el);
     expect(landing?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     // The Learning pane asks for Learning. It used to borrow the Threads
     // target, so this button copied a Threads prompt and announced itself as
-    // one, on a page headed "Turn every interaction into reusable context"
+    // one, on the Learning landing page
     // (OSS-1151).
     const copy = landing?.querySelector<HTMLButtonElement>(
       '[data-inspector-feature-setup-prompt="memory"]',
@@ -3926,12 +4024,11 @@ describe("WebInspectorElement memories — view states", () => {
       view?.shadowRoot?.querySelector('[data-learning-state="setup"]'),
     ).not.toBeNull();
     expect(view?.shadowRoot?.textContent).toContain(
-      "Waiting for Automatic Learning setup",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(view?.shadowRoot?.textContent).toContain("Copy the setup prompt");
-    expect(view?.shadowRoot?.textContent).toContain(
-      "Set up Automatic Learning",
-    );
+    expect(view?.shadowRoot?.textContent).toContain("Run the setup prompt");
+    expect(view?.shadowRoot?.textContent).not.toContain("will continue");
     expect(
       view?.shadowRoot?.querySelector(".step")?.classList.contains("complete"),
     ).toBe(true);
@@ -3970,7 +4067,7 @@ describe("WebInspectorElement memories — view states", () => {
     await el.updateComplete;
     expect(internals.learningSetupMarker).toBeNull();
     expect(learningPreview(el)?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
   });
 
@@ -4176,7 +4273,7 @@ describe("WebInspectorElement memories — view states", () => {
       ).not.toBeNull();
     });
     expect(view.shadowRoot?.textContent).toContain(
-      "Learning snapshot response is invalid.",
+      "Learning status unavailable",
     );
     expect(
       Array.from(
@@ -4187,6 +4284,37 @@ describe("WebInspectorElement memories — view states", () => {
     el.remove();
   });
 
+  it("shows the plan status without Retry or polling when the Runtime answers 404", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    const el = await mountMemories(learningCore(fetch));
+    const view = await learningSurface(el);
+
+    await vi.waitFor(() => {
+      expect(
+        view.shadowRoot?.querySelector('[data-learning-state="error"]'),
+      ).not.toBeNull();
+      expect(view.shadowRoot?.textContent).toContain(
+        "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+      );
+    });
+    expect(view.shadowRoot?.textContent).toContain(
+      "Skills you already published keep reaching your agent.",
+    );
+    expect(view.shadowRoot?.textContent).not.toContain(
+      "Learning status unavailable",
+    );
+    expect(
+      Array.from(
+        view.shadowRoot?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+      ).some((button) => button.textContent?.trim() === "Retry"),
+    ).toBe(false);
+    // A 404 is permanent for this Runtime, so the setup poll does not run.
+    expect(
+      (el as unknown as { learningPollTimer: unknown }).learningPollTimer,
+    ).toBeNull();
+    el.remove();
+  });
+
   it("renders the Learning preview when the capability is absent", async () => {
     const core = makeCoreNoIntelligence();
     const el = await mountMemories(core);
@@ -4194,7 +4322,9 @@ describe("WebInspectorElement memories — view states", () => {
     const preview = learningPreview(el);
     const text = preview.textContent ?? "";
     expect(text).toContain("Learning");
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(preview.querySelector("iframe")).not.toBeNull();
     const memoryList = el.shadowRoot?.querySelector("cpk-memory-list");
     expect(
@@ -4208,7 +4338,7 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     expect(learningPreview(el).textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(el.shadowRoot?.querySelector("cpk-memory-list")).toBeNull();
   });
@@ -4242,7 +4372,7 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     expect(learningPreview(el).textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(el.shadowRoot?.querySelector("cpk-memory-list")).toBeNull();
   });
@@ -4270,7 +4400,9 @@ describe("WebInspectorElement memories — view states", () => {
     await el.updateComplete;
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("could not delete memory");
     expect(el.shadowRoot?.querySelector("cpk-memory-list")).toBeNull();
   });
@@ -4287,7 +4419,9 @@ describe("WebInspectorElement memories — view states", () => {
     await el.updateComplete;
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("network down");
     const memoryList = el.shadowRoot?.querySelector("cpk-memory-list");
     expect(memoryList).toBeNull();
@@ -4314,7 +4448,9 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("reconnecting");
   });
 
@@ -4326,7 +4462,9 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("offline");
   });
 
@@ -4774,7 +4912,7 @@ describe("WebInspectorElement memories — older-core compat (no getMemoryStore)
       '[data-inspector-locked-feature="memory"]',
     );
     expect(preview?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(preview?.textContent).not.toContain("@copilotkit SDK");
   });
@@ -4789,7 +4927,7 @@ describe("WebInspectorElement memories — older-core compat (no getMemoryStore)
       '[data-inspector-locked-feature="memory"]',
     );
     expect(preview?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(preview?.textContent).not.toContain("@copilotkit SDK");
   });

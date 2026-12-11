@@ -46,7 +46,7 @@ type Options = Readonly<{
   intelligence?: boolean;
   licenseStatus?: RuntimeLicenseStatus;
   learningSnapshot?: InspectorLearningSnapshotV1;
-  learningStatus?: number;
+  learningStatus?: number | (() => number);
   notificationContext?: NotificationContext;
   hudFeed?: unknown;
 }>;
@@ -187,7 +187,10 @@ async function setup(options: Options = {}): Promise<{
         ).href;
         if (href.startsWith(`${RUNTIME_URL}/inspector-learning`)) {
           return new Response(JSON.stringify(options.learningSnapshot), {
-            status: options.learningStatus ?? 200,
+            status:
+              typeof options.learningStatus === "function"
+                ? options.learningStatus()
+                : (options.learningStatus ?? 200),
           });
         }
         if (href === ANNOUNCEMENT_URL) {
@@ -495,7 +498,7 @@ test("disabled feature rows open their landing pages, where setup prompts can be
       ),
     );
     expect(learningPreview.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(root(inspector).querySelector(".inspector-window")).not.toBeNull();
@@ -612,20 +615,53 @@ test.each(["not_configured", "selection_required"] as const)(
   },
 );
 
-test("launcher does not treat an advertised endpoint with a failed Learning read as enabled", async () => {
+test("launcher shows the Learning plan status without Retry after HTTP 404", async () => {
   const { inspector, openHud } = await setup({
     intelligence: true,
     learningSnapshot: configuredLearning,
-    learningStatus: 503,
+    learningStatus: 404,
   });
   await openHud();
   await settle(inspector);
-  expect(
-    root(inspector)
-      .querySelector('[data-cpk-hud-row="learning"] [data-cpk-hud-toggle]')
-      ?.getAttribute("data-enabled"),
-  ).toBe("false");
+  const row = requireElement(
+    root(inspector).querySelector('[data-cpk-hud-row="learning"]'),
+  );
+  expect(row.textContent).toContain("Learning not offered on current plans");
+  expect(row.textContent).not.toContain("Learning status unavailable");
+  expect(row.querySelector("button")).toBeNull();
 });
+
+test.each([503])(
+  "launcher shows unavailable Learning after HTTP %s and retries",
+  async (initialStatus) => {
+    let status = initialStatus;
+    const { inspector, openHud } = await setup({
+      intelligence: true,
+      learningSnapshot: configuredLearning,
+      learningStatus: () => status,
+    });
+    await openHud();
+    await settle(inspector);
+    const row = requireElement(
+      root(inspector).querySelector('[data-cpk-hud-row="learning"]'),
+    );
+    expect(row.textContent).toContain("Learning status unavailable");
+    expect(row.querySelector("[data-cpk-hud-toggle]")).toBeNull();
+    const retry = requireElement(
+      row.querySelector<HTMLButtonElement>(
+        'button[aria-label="Retry Learning status"]',
+      ),
+    );
+
+    status = 200;
+    retry.click();
+    await vi.waitFor(() => {
+      expect(
+        root(inspector).querySelector('[data-cpk-hud-row="learning"]'),
+      ).toBeNull();
+    });
+  },
+);
 
 function hudFeed(
   features: Record<string, Record<string, string>>,
@@ -768,4 +804,56 @@ test("a context change re-resolves HUD content from the loaded feed", async () =
   await inspector.updateComplete;
   expect(hudRowLabels(inspector)[0]).toBe("Rich Threads");
   expect(loadHudFeed).toHaveBeenCalledTimes(1);
+});
+
+test("Home keeps unavailable Learning out of features available to add and retries", async () => {
+  let status = 503;
+  const { inspector, pressLauncher } = await setup({
+    intelligence: true,
+    learningSnapshot: configuredLearning,
+    learningStatus: () => status,
+  });
+  await pressLauncher();
+  const learning = requireElement(
+    root(inspector).querySelector('[data-inspector-service="memory"]'),
+  );
+  expect(learning.textContent).toContain("Learning status unavailable");
+  expect(learning.closest('[data-feature-state-group="available"]')).toBeNull();
+  expect(
+    learning.querySelector("[data-inspector-home-feature-prompt]"),
+  ).toBeNull();
+
+  status = 200;
+  requireElement(
+    learning.querySelector<HTMLButtonElement>(
+      'button[aria-label="Retry Learning status"]',
+    ),
+  ).click();
+  await vi.waitFor(() => {
+    expect(
+      root(inspector).querySelector('[data-inspector-service="memory"]')
+        ?.textContent,
+    ).toContain("Learning configured");
+  });
+});
+
+test("Home shows the Learning plan status without Retry after HTTP 404", async () => {
+  const { inspector, pressLauncher } = await setup({
+    intelligence: true,
+    learningSnapshot: configuredLearning,
+    learningStatus: 404,
+  });
+  await pressLauncher();
+  await vi.waitFor(() => {
+    expect(
+      root(inspector).querySelector('[data-inspector-service="memory"]')
+        ?.textContent,
+    ).toContain("Learning not offered");
+  });
+  const learning = requireElement(
+    root(inspector).querySelector('[data-inspector-service="memory"]'),
+  );
+  expect(
+    learning.querySelector('button[aria-label="Retry Learning status"]'),
+  ).toBeNull();
 });
