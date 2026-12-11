@@ -303,33 +303,19 @@ your Next.js app is the only server you start. Using ADK in Python? See the
     </Step>
 </Steps>
 
-## What's next?
+## Next steps
 
-Now that you have your basic agent setup, explore these advanced features:
+ADK JS runs your agent in TypeScript, with its tools and sessions. CopilotKit puts that agent in your app, where your users can see the run, step in and steer it.
 
-<Cards>
-  <Card
-    title="Implement Human in the Loop"
-    description="Allow your users and agents to collaborate together on tasks."
-    href="/google-adk-js/human-in-the-loop"
-    icon={<UserIcon />}
-  />
-  <Card
-    title="Utilize the Shared State"
-    description="Learn how to synchronize your agent's state with your UI's state, and vice versa."
-    href="/google-adk-js/shared-state"
-    icon={<RepeatIcon />}
-  />
-  <Card
-    title="Add some generative UI"
-    description="Render your agent's progress and output in the UI."
-    href="/google-adk-js/generative-ui/tool-rendering"
-    icon={<PaintbrushIcon />}
-  />
-  <Card
-    title="Setup frontend actions"
-    description="Give your agent the ability to call frontend tools, directly updating your application."
-    href="/google-adk-js/frontend-tools"
-    icon={<WrenchIcon />}
-  />
-</Cards>
+Add a capability:
+
+- [Generative UI](/google-adk-js/generative-ui/tool-rendering): show the agent's tool calls and session state as components that update while it runs.
+- [Human-in-the-loop](/google-adk-js/human-in-the-loop): `requestInputTool` and `requireConfirmation` pause the run until the user answers, then resume it with the answer.
+- [Shared state](/google-adk-js/shared-state): keep ADK session state and your app's state in sync, in both directions.
+- [Frontend tools](/google-adk-js/frontend-tools): let the agent call tools that update your app directly.
+- [And more](/google-adk-js/build-with-agents): chat surfaces, headless UI and multi-agent flows work with ADK JS too. Give your AI coding agent current CopilotKit knowledge, so it can help you build them.
+
+Go further:
+
+- Using ADK in Python? See the [ADK quickstart](/adk/quickstart).
+- Using Vue, Angular, or React Native? Pick it in the sidebar's **Frontend** menu. Its quickstart connects this agent.

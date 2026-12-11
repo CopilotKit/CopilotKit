@@ -1,0 +1,34 @@
+Follow the [Agent Spec quickstart](/agent-spec/quickstart) to configure your
+agent. Both of its paths serve the agent over AG-UI at the server root, on port
+8000. For the **Use an existing agent** path, start `main.py`:
+
+```bash title="Agent application"
+python main.py
+```
+
+If you chose the starter instead, keep its `npm run dev` process running.
+
+Point the Channels process at the agent:
+
+```dotenv title=".env"
+AGENT_URL=http://localhost:8000/
+```
+
+Install the HTTP adapter in the Channels process. Use the `@ag-ui/client`
+version that `@copilotkit/runtime` 1.88.0 uses, so only one copy is installed:
+
+```bash title="Terminal"
+npm install --save-exact @copilotkit/runtime@1.88.0 @ag-ui/client@1.0.2
+```
+
+Create a new HTTP adapter for every channel thread:
+
+```ts title="agent.ts"
+import { HttpAgent } from "@ag-ui/client";
+
+export function makeAgent(threadId: string) {
+  const agent = new HttpAgent({ url: process.env.AGENT_URL! });
+  agent.threadId = threadId;
+  return agent;
+}
+```

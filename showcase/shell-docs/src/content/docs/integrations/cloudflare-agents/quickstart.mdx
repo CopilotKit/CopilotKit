@@ -279,3 +279,19 @@ Running the Worker locally needs no Cloudflare account: `wrangler dev` runs it o
   </Step>
 
 </Steps>
+
+## Next steps
+
+The Cloudflare Agents SDK runs your agent in a Worker, with its state in a Durable Object. CopilotKit puts it in your app, where your users can see the run, interrupt it and steer it.
+
+Add a capability:
+
+- [Generative UI](/cloudflare-agents/generative-ui/tool-rendering): AI SDK tools run in the Worker. Their calls stream to the browser and show as components.
+- [Human-in-the-loop](/cloudflare-agents/human-in-the-loop): AI SDK tool approval stops the run before a tool runs. The user decides in your app. The Durable Object makes sure that an approved call runs one time only.
+- [Shared state](/cloudflare-agents/shared-state): the agent's state lives in its Durable Object. Each `this.setState()` streams to the page, and the page's edits are saved back.
+- [Frontend tools](/cloudflare-agents/frontend-tools): let the agent call tools that update your app directly.
+- [And more](/cloudflare-agents/build-with-agents): app context, reasoning, attachments, A2UI and sub-agents work with the Cloudflare Agents SDK too. Give your AI coding agent current CopilotKit knowledge, so it can help you build them.
+
+Go further:
+
+- Using Vue, Angular, or React Native? Pick it in the sidebar's **Frontend** menu. Its quickstart connects this agent.

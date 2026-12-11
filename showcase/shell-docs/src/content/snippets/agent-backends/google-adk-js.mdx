@@ -1,0 +1,80 @@
+{/*
+  The ADK JS backend for the Vue, Angular and React Native
+  quickstarts (`/vue/google-adk-js` and so on), picked by `index.mdx`.
+  The page around it already created the app and installed
+  `@copilotkit/runtime` and `tsx`. Its next steps start `npx tsx server.ts`
+  from the app folder. ADK JS runs inside that process, so there is no
+  separate agent to start here.
+*/}
+
+<Step>
+  ### Install ADK JS
+
+  You need Node.js 20.19 or later (`@ag-ui/adk-js` requires it) and a Google Gemini API key. ADK JS runs your agent inside Copilot Runtime, so there is no separate agent server. In your app folder:
+
+  ```bash
+  npm install @ag-ui/adk-js @google/adk
+  ```
+
+  `@google/adk` is ADK in TypeScript. `@ag-ui/adk-js` runs an ADK agent as an AG-UI agent, the protocol that Copilot Runtime speaks.
+
+  Add `.env` to your `.gitignore`, then put your key in `.env` in the app folder:
+
+  ```plaintext title=".env"
+  GOOGLE_API_KEY=your_google_api_key
+  ```
+</Step>
+
+<Step>
+  ### Create the Copilot Runtime
+
+  Add `server.ts`, a small Node server that hosts Copilot Runtime at `/api/copilotkit`. It defines your ADK agent and registers it as the `default` agent. If you already have an ADK agent, pass it to `ADKJSAgent` and use this as a reference:
+
+  ```ts title="server.ts"
+  import { createServer } from "node:http";
+  import { ADKJSAgent } from "@ag-ui/adk-js";
+  import { CopilotRuntime } from "@copilotkit/runtime/v2";
+  import { createCopilotNodeListener } from "@copilotkit/runtime/v2/node";
+  import { Agent, InMemorySessionService } from "@google/adk";
+
+  // The agent runs in this process, so load its GOOGLE_API_KEY here.
+  process.loadEnvFile();
+
+  const agent = new Agent({
+    name: "assistant",
+    model: "gemini-3.8-flash",
+    instruction: "You are a helpful AI assistant.",
+  });
+
+  const runtime = new CopilotRuntime({
+    agents: {
+      // [!code highlight:7]
+      default: new ADKJSAgent({
+        appName: "my_app",
+        agent,
+        sessionService: new InMemorySessionService(),
+        // Local demo only. Use your signed-in user's ID in a multi-user app.
+        userId: "local-demo-user",
+      }),
+    },
+  });
+
+  const port = Number(process.env.PORT ?? 8200);
+
+  createServer(
+    createCopilotNodeListener({
+      runtime,
+      basePath: "/api/copilotkit",
+      cors: true,
+    }),
+  ).listen(port, () => {
+    console.log(
+      `Copilot Runtime listening at http://localhost:${port}/api/copilotkit`,
+    );
+  });
+  ```
+
+  `process.loadEnvFile()` reads `.env` from the folder you start the server in, and the server stops at once if that file is missing. Without the key in it, the first message fails with `API key must be provided`. ADK keeps each conversation as a session. `InMemorySessionService` forgets them when the server stops. `userId` scopes those sessions to one user. `cors: true` lets the app's dev server, on another port, call the runtime.
+
+  There is no separate agent to start. When **Run the runtime and app** below starts `server.ts`, it starts your agent too.
+</Step>
