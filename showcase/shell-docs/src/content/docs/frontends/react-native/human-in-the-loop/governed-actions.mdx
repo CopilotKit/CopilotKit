@@ -111,8 +111,14 @@ import { useInterrupt } from "@copilotkit/react-native/headless";
 import { GovernedActionCard, type GovernedAction } from "./GovernedActionCard";
 
 // A custom-event interrupt can send its value as a JSON string.
-function parseInterruptValue(value: unknown): { action?: unknown } | undefined {
-  if (typeof value !== "string") return value as { action?: unknown } | undefined;
+type ApprovalPayload = {
+  action?: unknown;
+  suspendPayload?: { action?: unknown };
+  mastra?: { suspendPayload?: { action?: unknown } };
+};
+
+function parseInterruptValue(value: unknown): ApprovalPayload | undefined {
+  if (typeof value !== "string") return value as ApprovalPayload | undefined;
   try {
     return JSON.parse(value);
   } catch {
@@ -124,8 +130,12 @@ export function useGovernedActionApproval(agentId: string) {
   useInterrupt({
     agentId, // the same agent as your chat
     render: ({ event, interrupt, resolve, cancel }) => {
-      const action = (interrupt?.metadata?.action ??
-        parseInterruptValue(event.value)?.action) as GovernedAction | undefined;
+      const metadata = interrupt?.metadata as ApprovalPayload | undefined;
+      const eventPayload = interrupt ? undefined : parseInterruptValue(event.value);
+      const action = (metadata?.mastra?.suspendPayload?.action ??
+        metadata?.action ??
+        eventPayload?.suspendPayload?.action ??
+        eventPayload?.action) as GovernedAction | undefined;
 
       if (!action) {
         return <Text>The agent is waiting for an approval it didn't describe.</Text>;
@@ -150,46 +160,10 @@ export function useGovernedActionApproval(agentId: string) {
 
 The sample reads the action from either interrupt shape:
 
-- A standard AG-UI interrupt: the agent puts the action in `interrupt.metadata.action`.
-- A custom `on_interrupt` event: `interrupt` is `null`, and `event.value` holds the value from the agent. A LangGraph agent sends this event by default, with the value that the graph passed to `interrupt()` as JSON.
+- For Mastra, the bridge wraps the action inside `suspendPayload`: in `interrupt.metadata.mastra` for a standard interrupt, or in the parsed `event.value` for a custom event.
+- For an agent that sends the action directly, read `interrupt.metadata.action` or the custom event's parsed `action`.
 
-On resume, the agent runs the action only when it receives an approved answer for the same action id and reference. In a LangChain Python agent, the tool calls `interrupt()` with the action and checks the resume value:
-
-```python title="agent.py"
-import hashlib
-import json
-
-from langchain_core.tools import tool
-from langgraph.types import interrupt
-
-
-@tool
-def send_email(to: str, subject: str, body: str) -> str:
-    """Send an email. The user must approve it first."""
-    arguments = {"to": to, "subject": subject, "body": body}
-    action = {
-        # Derive the id from the arguments: LangGraph runs the tool again on resume.
-        "id": hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()[:16],
-        "summary": f"Send an email to {to}",
-        "tool": "send_email",
-        "reference": "policy:outbound-email",
-        "verdict": "require_approval",
-        "arguments": arguments,
-    }
-
-    response = interrupt({"action": action})
-
-    if (
-        isinstance(response, dict)
-        and response.get("approved")
-        and response.get("actionId") == action["id"]
-        and response.get("reference") == action["reference"]
-    ):
-        deliver_email(to, subject, body)  # your own email client
-        return f"Email sent to {to}."
-
-    return "The user did not approve this action. The email was not sent."
-```
+<FrameworkSetup concept="governed-action-approval" />
 
 For other agent frameworks, see [Pausing the Agent for Input](/human-in-the-loop/useInterrupt) for how each one emits an interrupt. On the Built-in Agent, interrupts are temporarily unavailable, so use the tool-call pattern below.
 
