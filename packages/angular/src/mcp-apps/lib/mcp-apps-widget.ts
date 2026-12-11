@@ -1,9 +1,9 @@
 import { isPlatformBrowser } from "@angular/common";
 import type { AbstractAgent } from "@ag-ui/client";
+import type { ElementRef } from "@angular/core";
 import {
   ChangeDetectionStrategy,
   Component,
-  ElementRef,
   PLATFORM_ID,
   afterRenderEffect,
   computed,
@@ -19,11 +19,12 @@ import type { McpAppSession } from "@copilotkit/mcp-apps-renderer";
 import {
   ɵdialogRoleForMode,
   ɵlockBodyScroll,
+  ɵmcpToolResultText,
   ɵshowDialogForMode,
   ɵwatchViewportResize,
 } from "@copilotkit/mcp-apps-renderer/activity";
 import type { McpAppsDisplayMode } from "@copilotkit/mcp-apps-renderer/activity";
-import { type MCPAppsSnapshotContent } from "./mcp-apps-content";
+import type { MCPAppsSnapshotContent } from "./mcp-apps-content";
 import { MCP_APPS_CONFIG } from "./mcp-apps-config";
 
 /**
@@ -227,27 +228,27 @@ export class CopilotMCPAppsWidget {
 
   /**
    * The tool call that produced this snapshot can itself have failed
-   * (`isError: true` from the MCP server, e.g. rejected arguments). The result is
-   * still forwarded to the app, but an app that has no data to draw typically
-   * renders nothing for it — leaving an empty frame that reads as success.
-   * Surface the failure host-side so it is visible.
+   * (`isError: true` from the MCP server, e.g. rejected arguments). The result
+   * is still forwarded to the app, but an app that has no data to draw
+   * typically renders nothing for it, leaving an empty frame that reads as
+   * success. Surface the failure host-side so it is visible.
    *
-   * Deliberately separate from `error()`: that one reports a host-side failure to
-   * load the app at all and tears the frame down, whereas a failed tool call
+   * Deliberately separate from `error()`: that one reports a host-side failure
+   * to load the app at all and tears the frame down, whereas a failed tool call
    * still gets a live app.
    */
   protected readonly toolFailureMessage = computed(() => {
     const result = this.data().result;
-    if (!result || result.isError !== true) return "";
+    if (result?.isError !== true) return "";
     return (
-      mcpToolResultText(result) ||
+      ɵmcpToolResultText(result) ||
       "The tool call reported an error but returned no message."
     );
   });
 
   constructor() {
-    // Logged from its own effect so a failure is reported even if the app frame
-    // never becomes ready.
+    // Logged from its own effect so a failure is reported even if the app
+    // never finishes loading.
     effect(() => {
       const message = this.toolFailureMessage();
       if (message) {

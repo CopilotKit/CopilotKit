@@ -30,6 +30,7 @@ export type {
 import {
   ɵdialogRoleForMode,
   ɵlockBodyScroll,
+  ɵmcpToolResultText,
   ɵshowDialogForMode,
   ɵwatchViewportResize,
 } from "@copilotkit/mcp-apps-renderer/activity";
@@ -355,6 +356,31 @@ export const MCPAppsActivityRenderer = defineComponent({
       { deep: true },
     );
 
+    // The tool call that produced this activity can itself have failed
+    // (`isError: true` from the MCP server, e.g. rejected arguments). The
+    // result is still forwarded to the app, but an app that has no data to
+    // draw typically renders nothing for it, leaving an empty box that reads
+    // as success. Surface the failure host-side so it is visible.
+    const toolFailed = computed(() => props.content.result?.isError === true);
+    const toolFailureMessage = computed(() =>
+      toolFailed.value
+        ? ɵmcpToolResultText(props.content.result) ||
+          "The tool call reported an error but returned no message."
+        : null,
+    );
+
+    // Logged from its own watcher so a failure is reported even if the app
+    // never finishes loading.
+    watch(
+      toolFailureMessage,
+      (message) => {
+        if (message) {
+          console.error("[MCPAppsRenderer] Tool call failed:", message);
+        }
+      },
+      { immediate: true },
+    );
+
     // Determine border styling based on prefersBorder metadata from fetched
     // resource: true = show border/background, false = none, undefined = host
     // decides (we default to none).
@@ -417,8 +443,11 @@ export const MCPAppsActivityRenderer = defineComponent({
                 maxWidth: "none",
                 maxHeight: "none",
                 width: "100%",
+                // A failure notice is stacked above the app iframe, so the
+                // container must grow to fit both instead of being pinned to
+                // the app's height (overflow is hidden).
                 height:
-                  iframeSize.value.height !== undefined
+                  iframeSize.value.height !== undefined && !toolFailed.value
                     ? `${iframeSize.value.height}px`
                     : "auto",
                 minHeight: "100px",
