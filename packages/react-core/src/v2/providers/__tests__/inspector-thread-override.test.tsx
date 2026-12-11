@@ -61,7 +61,7 @@ class TrackingAgent extends MockStepwiseAgent {
       failHeaders: {
         get: () => registry.failHeaders,
         set: (value: boolean) => {
-            registry.failHeaders = value;
+          registry.failHeaders = value;
         },
         configurable: true,
       },

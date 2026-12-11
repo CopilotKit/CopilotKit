@@ -591,9 +591,8 @@ describe("installStreamingFetch", () => {
       };
       try {
         const { fetchPromise, xhr } = await fetchAndCapture();
-        const rejection = expect(fetchPromise).rejects.toThrow(
-          "invalid header",
-        );
+        const rejection =
+          expect(fetchPromise).rejects.toThrow("invalid header");
         xhr.readyState = 2;
         xhr.status = 200;
         xhr.statusText = "OK";
