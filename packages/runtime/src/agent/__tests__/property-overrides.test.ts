@@ -99,7 +99,7 @@ describe("Property Overrides - Edge Cases", () => {
       expect(callArgs.model).toBe(customModel);
     });
 
-    it("should ignore invalid model override types", async () => {
+    it.each([123, null])("ignores invalid model override %s", async (model) => {
       const agent = new BasicAgent({
         model: "openai/gpt-4o",
         overridableProperties: ["model"],
@@ -116,7 +116,7 @@ describe("Property Overrides - Edge Cases", () => {
         tools: [],
         context: [],
         state: {},
-        forwardedProps: { model: 123 }, // Invalid type
+        forwardedProps: { model },
       };
 
       await collectEvents(agent["run"](input));
