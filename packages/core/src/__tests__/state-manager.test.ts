@@ -478,6 +478,23 @@ describe("StateManager - Basic State Tracking", () => {
     });
   });
 
+  it("stores and returns a valid falsy state value (#8193)", async () => {
+    const runId = "run-falsy-state";
+    await agent.emitStateChanged(runId, false as unknown as State);
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toBe(
+      false,
+    );
+
+    const finishedRunId = "run-falsy-finish";
+    await agent.emitRunStarted(finishedRunId, { count: 0 });
+    await agent.emitRunFinished(finishedRunId, false as unknown as State);
+
+    expect(
+      copilotKitCore.getStateByRun("agent1", "thread1", finishedRunId),
+    ).toBe(false);
+  });
+
   it("does not persist an uncommitted state snapshot (#8193)", async () => {
     const runId = "run-uncommitted-snapshot";
     await agent.emitRunStarted(runId, { count: 0 });
