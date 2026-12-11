@@ -4,7 +4,7 @@
  * which needs a live `matchMedia` change-listener and so can't call
  * `isMobileViewport()` directly).
  */
-export const MOBILE_MAX_WIDTH_QUERY = "(max-width: 768px)";
+export const MOBILE_MAX_WIDTH_QUERY = "(max-width: 767px)";
 
 /**
  * Reports whether the viewport is in the mobile range (`<768px`), where the
