@@ -78,7 +78,7 @@ Use this prompt to connect your Angular app to Copilot Runtime with the selected
       <Step>
         ### Create the Copilot Runtime
 
-        Add a small Node server that hosts Copilot Runtime at `/api/copilotkit` and registers a `default` built-in agent:
+        Add a small Node server that hosts Copilot Runtime at `/api/copilotkit` and registers a `default` Built-in Agent:
 
         ```ts title="server.ts"
         import { createServer } from "node:http";
@@ -206,7 +206,7 @@ Use this prompt to connect your Angular app to Copilot Runtime with the selected
                 - **CORS errors**: Keep `cors: true` in `createCopilotNodeListener` for local development, or configure CORS to allow your Angular app's origin in production.
                 - **Model auth errors**: Confirm `OPENAI_API_KEY` is set in the terminal running `npx tsx server.ts`.
                 - **Peer-dependency error on install**: `@angular/cdk` must match your Angular major version. Install the matching major, for example `@angular/cdk@^22` on Angular 22.
-                - **Production build exceeds the bundle budget**: CopilotKit pulls in markdown and syntax-highlighting dependencies, so a fresh app can exceed Angular's default 1 MB budget. Raise `budgets` in `angular.json` if your production build fails on size.
+                - **Production build exceeds the bundle budget**: CopilotKit pulls in markdown and syntax-highlighting dependencies. With 0.7.0, a fresh app's initial bundle is about 3.6 MB, so `ng build` fails Angular's default 1 MB error budget. `npm start` is not affected. In `angular.json`, raise the `initial` budget, for example to `"maximumWarning": "4MB"` and `"maximumError": "5MB"`.
             </Accordion>
         </Accordions>
       </Step>
@@ -227,6 +227,11 @@ Use this prompt to connect your Angular app to Copilot Runtime with the selected
         Open the Angular CLI URL (usually `http://localhost:4200`) and send a
         message. The request now follows the selected path end to end:
         Angular → Copilot Runtime → your selected agent backend.
+
+        Before a production `ng build`, raise the `initial` bundle budget in
+        `angular.json`, for example to `"maximumWarning": "4MB"` and
+        `"maximumError": "5MB"`. With 0.7.0, a fresh app's initial bundle is
+        about 3.6 MB, above Angular's default 1 MB error budget.
       </Step>
     </WhenAngularBackend>
     <Step>
