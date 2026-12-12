@@ -410,3 +410,26 @@ describe("clone isolation – registered agent is never mutated by a request (#5
     expect(cloneHeaders).not.toBe(registeredHeaders);
   });
 });
+
+describe("cloneAgentForRequest – inherited agent ids", () => {
+  it("returns 404 for Object.prototype keys instead of throwing", async () => {
+    const runtime = {
+      agents: Promise.resolve({ default: createMockAgent() }),
+      forwardHeadersPolicy: resolveForwardHeadersPolicy(undefined),
+    } as unknown as CopilotRuntimeLike;
+
+    const result = await cloneAgentForRequest(
+      runtime,
+      "toString",
+      createRequest({}),
+    );
+
+    expect(result).toBeInstanceOf(Response);
+    const response = result as Response;
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: "Agent not found",
+      message: "Agent 'toString' does not exist",
+    });
+  });
+});
