@@ -28,14 +28,15 @@ class TestAgent extends AbstractAgent {
 const threadId = "550e8400-e29b-41d4-a716-446655440000";
 
 function platformAnswersConnect() {
-  return vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(async (url, init) => {
-      const path = new URL(String(url)).pathname;
-      if (path.endsWith(`/threads/${threadId}/connect`) && init?.method === "POST")
-        return Response.json({ threadId, joinToken: "join-1" });
-      throw new Error("Unexpected request: " + String(url));
-    });
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (
+      path.endsWith(`/threads/${threadId}/connect`) &&
+      init?.method === "POST"
+    )
+      return Response.json({ threadId, joinToken: "join-1" });
+    throw new Error("Unexpected request: " + String(url));
+  });
 }
 
 function connectRequest() {
@@ -111,7 +112,7 @@ describe("connect replay run limit", () => {
           new CopilotIntelligenceRuntime({
             agents: {},
             intelligence: new CopilotKitIntelligence({ apiKey: "test-key" }),
-            identifyUser: () => ({ id: "user-1" }),
+            identifyUser: () => ({ id: "user-1", name: "User One" }),
             connectReplayRunLimit: limit,
           }),
       ).toThrow(/connectReplayRunLimit/);
