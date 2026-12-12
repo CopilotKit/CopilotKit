@@ -8,6 +8,7 @@ import type {
   RunAgentInput,
 } from "@ag-ui/client";
 import { AbstractAgent, EventType } from "@ag-ui/client";
+import jsonpatch from "fast-json-patch";
 import { randomUUID } from "@copilotkit/shared";
 import type { Observable } from "rxjs";
 import { defer } from "rxjs";
@@ -94,6 +95,26 @@ class EventEmittingMockAgent extends AbstractAgent {
     }
   }
 
+  // Helper for a committed state change without a preceding RUN_STARTED,
+  // matching AG-UI's onRunInitialized -> onStateChanged order.
+  public async emitStateChanged(
+    runId: string,
+    state: State,
+    inputRunId: string = runId,
+  ) {
+    this.state = state;
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateChanged) {
+        await sub.onStateChanged({
+          state: this.state,
+          messages: this.messages,
+          agent: this,
+          input: this.createRunInput(inputRunId),
+        });
+      }
+    }
+  }
+
   // Helper to emit run finished event
   public async emitRunFinished(
     runId: string,
@@ -146,7 +167,9 @@ class EventEmittingMockAgent extends AbstractAgent {
     }
   }
 
-  // Helper to emit state snapshot event
+  // Helper to emit state snapshot event. Subscribers receive the pre-snapshot
+  // state, then the agent replaces `this.state` with the snapshot (matching
+  // upstream ag-ui default.ts).
   public async emitStateSnapshot(runId: string, snapshot: State) {
     for (const sub of this.testSubscribers) {
       if (sub.onStateSnapshotEvent) {
@@ -162,9 +185,22 @@ class EventEmittingMockAgent extends AbstractAgent {
         });
       }
     }
+    this.state = snapshot;
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateChanged) {
+        await sub.onStateChanged({
+          state: this.state,
+          messages: this.messages,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
   }
 
-  // Helper to emit state delta event
+  // Helper to emit state delta event. `currentState` is the PRE-patch state,
+  // matching the upstream contract: subscribers receive the state before
+  // jsonpatch.applyPatch mutates the pipeline state.
   public async emitStateDelta(
     runId: string,
     delta: any[],
@@ -178,6 +214,53 @@ class EventEmittingMockAgent extends AbstractAgent {
             type: EventType.STATE_DELTA,
             delta,
           },
+          messages: this.messages,
+          state: this.state,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
+    this.state = jsonpatch.applyPatch(
+      this.state,
+      JSON.parse(JSON.stringify(delta)),
+      true,
+      false,
+    ).newDocument;
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateChanged) {
+        await sub.onStateChanged({
+          state: this.state,
+          messages: this.messages,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
+  }
+
+  // Emit a state event without committing it. A later subscriber can return
+  // `stopPropagation`, in which case upstream never applies the mutation and
+  // never fires `onStateChanged`.
+  public async emitUncommittedStateSnapshot(runId: string, snapshot: State) {
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateSnapshotEvent) {
+        await sub.onStateSnapshotEvent({
+          event: { type: EventType.STATE_SNAPSHOT, snapshot },
+          messages: this.messages,
+          state: this.state,
+          agent: this,
+          input: this.createRunInput(runId),
+        });
+      }
+    }
+  }
+
+  public async emitUncommittedStateDelta(runId: string, delta: any[]) {
+    for (const sub of this.testSubscribers) {
+      if (sub.onStateDeltaEvent) {
+        await sub.onStateDeltaEvent({
+          event: { type: EventType.STATE_DELTA, delta },
           messages: this.messages,
           state: this.state,
           agent: this,
@@ -330,10 +413,11 @@ describe("StateManager - Basic State Tracking", () => {
     const deltaState = { count: 2, user: "alice" };
 
     await agent.emitRunStarted(runId, initialState);
+    // The subscriber receives the PRE-patch state (upstream contract).
     await agent.emitStateDelta(
       runId,
       [{ op: "replace", path: "/count", value: 2 }],
-      deltaState,
+      initialState,
     );
 
     const storedState = copilotKitCore.getStateByRun(
@@ -342,6 +426,97 @@ describe("StateManager - Basic State Tracking", () => {
       runId,
     );
     expect(storedState).toEqual(deltaState);
+  });
+
+  it("stores the post-patch state and drops keys removed by a shrinking snapshot (#8193)", async () => {
+    const runId = "run2";
+
+    await agent.emitRunStarted(runId, { count: 0 });
+    await agent.emitStateSnapshot(runId, { count: 0, cart: { items: [1] } });
+    // The agent deletes `cart` via a full-state snapshot replacement.
+    await agent.emitStateSnapshot(runId, { count: 1 });
+    // Upstream replaces the whole state — a merged snapshot would leave the
+    // deleted `cart` behind as a ghost here.
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toEqual({
+      count: 1,
+    });
+    const deltaValue = { nested: [1] };
+    await agent.emitStateDelta(
+      runId,
+      [
+        { op: "replace", path: "/count", value: 2 },
+        { op: "add", path: "/meta", value: deltaValue },
+      ],
+      { count: 1 }, // pre-patch state, as the upstream subscriber receives it
+    );
+    // Mutating the original patch payload must not leak into saved state.
+    deltaValue.nested.push(999);
+
+    const storedState = copilotKitCore.getStateByRun(
+      "agent1",
+      "thread1",
+      runId,
+    );
+    // One-delta lag would leave { count: 1, cart: { items: [1] } } here.
+    expect(storedState).toEqual({ count: 2, meta: { nested: [1] } });
+    expect(storedState).not.toHaveProperty("cart");
+  });
+
+  it("does not overwrite a finished run with initialization state (#8193)", async () => {
+    await agent.emitRunStarted("run-a", { count: 1 });
+    await agent.emitRunFinished("run-a", { count: 1 });
+
+    // AG-UI commits initialization state for run B and fires onStateChanged
+    // before run B's RUN_STARTED has replaced subRunId.
+    await agent.emitStateChanged("run-b", { count: 99 });
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", "run-a")).toEqual({
+      count: 1,
+    });
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", "run-b")).toEqual({
+      count: 99,
+    });
+  });
+
+  it("stores and returns a valid falsy state value (#8193)", async () => {
+    const runId = "run-falsy-state";
+    await agent.emitStateChanged(runId, false as unknown as State);
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toBe(
+      false,
+    );
+
+    const finishedRunId = "run-falsy-finish";
+    await agent.emitRunStarted(finishedRunId, { count: 0 });
+    await agent.emitRunFinished(finishedRunId, false as unknown as State);
+
+    expect(
+      copilotKitCore.getStateByRun("agent1", "thread1", finishedRunId),
+    ).toBe(false);
+  });
+
+  it("does not persist an uncommitted state snapshot (#8193)", async () => {
+    const runId = "run-uncommitted-snapshot";
+    await agent.emitRunStarted(runId, { count: 0 });
+
+    await agent.emitUncommittedStateSnapshot(runId, { count: 99 });
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toEqual({
+      count: 0,
+    });
+  });
+
+  it("does not persist an uncommitted state delta (#8193)", async () => {
+    const runId = "run-uncommitted-delta";
+    await agent.emitRunStarted(runId, { count: 0 });
+
+    await agent.emitUncommittedStateDelta(runId, [
+      { op: "replace", path: "/count", value: 99 },
+    ]);
+
+    expect(copilotKitCore.getStateByRun("agent1", "thread1", runId)).toEqual({
+      count: 0,
+    });
   });
 
   it("should return undefined for non-existent run", () => {
