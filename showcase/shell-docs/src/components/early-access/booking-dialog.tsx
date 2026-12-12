@@ -43,6 +43,13 @@ export interface BookingDetails {
   kt_hp: string;
 }
 
+/** Joins the hosts' names: "Ana, Ben, and Cy". */
+const HOSTS_FORMAT = new Intl.ListFormat("en-US", {
+  style: "long",
+  type: "conjunction",
+});
+
+// react-doctor-disable-next-line react-doctor/only-export-components -- the empty form sits next to the form that it resets; the booker reads it too
 export const EMPTY_DETAILS: BookingDetails = {
   name: "",
   email: "",
@@ -89,6 +96,7 @@ export type OpenedBy = "touch" | "mouse" | "pen" | "keyboard";
  * its answer must be seen. The booker mounts one per opening (its `key`), so
  * every opening starts clean, with the details already typed.
  */
+// react-doctor-disable-next-line react-doctor/no-giant-component -- one dialog with its form and confirmation steps, which share the focus handling
 export function BookingDialog({
   channel,
   time,
@@ -198,18 +206,22 @@ export function BookingDialog({
     setSubmitting(true);
     trackEvent("docs.channel_demo_submitted", { channel });
     const sentEmail = details.email.trim();
-    const answer = await postBooking({
-      channel,
-      startTime: time.startTime,
-      name: details.name,
-      email: sentEmail,
-      company: details.company,
-      ...(details.building.trim() ? { building: details.building } : {}),
-      timeZone,
-      kt_hp: details.kt_hp,
-    });
-    submittingRef.current = false;
-    setSubmitting(false);
+    let answer: Awaited<ReturnType<typeof postBooking>>;
+    try {
+      answer = await postBooking({
+        channel,
+        startTime: time.startTime,
+        name: details.name,
+        email: sentEmail,
+        company: details.company,
+        ...(details.building.trim() ? { building: details.building } : {}),
+        timeZone,
+        kt_hp: details.kt_hp,
+      });
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
 
     if (answer.ok) {
       trackEvent("docs.channel_demo_booked", { channel });
@@ -554,10 +566,7 @@ function BookedView({
   chosenHeading: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
-  const hosts = new Intl.ListFormat("en-US", {
-    style: "long",
-    type: "conjunction",
-  }).format(booking.hosts);
+  const hosts = HOSTS_FORMAT.format(booking.hosts);
   const rows: { label: string; value: string; note?: string }[] = [
     {
       label: TEXT.booked.when,

@@ -46,6 +46,7 @@ export interface SampleSpec {
   readonly autoPrompt: string;
 }
 
+// react-doctor-disable-next-line react-doctor/only-export-components -- the sample list is shared with the empty states and stays next to the buttons that send it
 export const SAMPLES: readonly SampleSpec[] = [
   {
     buttonLabel: "Try with sample image",
@@ -197,7 +198,7 @@ type SampleSender = Pick<
  * since dropped, and the reply would land where nothing renders it
  * (PNI-575).
  */
-export async function submitSample(
+async function submitSample(
   copilotkit: SampleSender,
   agentId: string,
   spec: SampleSpec,

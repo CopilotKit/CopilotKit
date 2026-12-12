@@ -43,6 +43,7 @@ const fill = (text: string, name: string) => text.replaceAll("{channel}", name);
 function Linked({ text, links }: { text: string; links?: TextLink[] }) {
   return linkSegments(text, links).map((segment, index) =>
     segment.href ? (
+      // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- segments of one fixed line of copy, never reordered; the same text can repeat
       <Link key={index} href={segment.href} className={inlineLink}>
         {segment.text}
       </Link>
@@ -188,6 +189,7 @@ export function ChannelLanding({ id }: { id: EarlyAccessChannelId }) {
         </div>
         {/* Every agent framework's mark, small, each opening its docs on the
             reader's frontend. A click reports as the home's Integrations do. */}
+        {/* react-doctor-disable-next-line react-doctor/click-events-have-key-events, react-doctor/no-noninteractive-element-interactions -- delegated analytics for the links in the list; the links themselves take the keyboard */}
         <ul className="flex flex-wrap gap-2.5" onClick={trackAgentClick}>
           {AGENT_FRAMEWORKS.map((f) => (
             <li key={f.id}>
