@@ -318,7 +318,17 @@ function loadSchema() {
 }
 
 function loadFeatureRegistry() {
-  return readJsonOrExit(FEATURE_REGISTRY_PATH, "feature registry");
+  const registry = readJsonOrExit(FEATURE_REGISTRY_PATH, "feature registry");
+  // keyFor() reserves these delimiters for <dimension>:<slug>/<featureId>.
+  for (const { id } of registry.features) {
+    if (/[:/]/.test(id)) {
+      console.error(
+        `ERROR: ${FEATURE_REGISTRY_PATH}: feature ID ${JSON.stringify(id)} must not contain ':' or '/' (reserved for status keys)`,
+      );
+      process.exit(1);
+    }
+  }
+  return registry;
 }
 
 function loadFrontendRegistry(
