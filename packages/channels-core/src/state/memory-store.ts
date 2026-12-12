@@ -48,7 +48,9 @@ export class MemoryStore implements StateStore {
       }
       this.kvMap.set(key, {
         value,
-        expiresAt: ttlMs ? Date.now() + ttlMs : undefined,
+        // `!== undefined` (not truthiness) so an explicit ttlMs of 0
+        // expires immediately instead of being kept forever.
+        expiresAt: ttlMs !== undefined ? Date.now() + ttlMs : undefined,
       });
     },
     delete: async (key: string): Promise<void> => {
@@ -78,7 +80,8 @@ export class MemoryStore implements StateStore {
         arr.splice(0, arr.length - opts.maxLen);
       this.lists.set(key, {
         value: arr,
-        expiresAt: opts?.ttlMs ? Date.now() + opts.ttlMs : e?.expiresAt,
+        expiresAt:
+          opts?.ttlMs !== undefined ? Date.now() + opts.ttlMs : e?.expiresAt,
       });
       return arr.length;
     },
