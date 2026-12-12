@@ -1,13 +1,18 @@
-import { Component, input, signal, Type } from "@angular/core";
-import { TestBed, ComponentFixture } from "@angular/core/testing";
+import type { Type } from "@angular/core";
+import { Component, input, signal } from "@angular/core";
+import type { ComponentFixture } from "@angular/core/testing";
+import { TestBed } from "@angular/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { A2UIClientEventMessage, A2UISurfaceError } from "@copilotkit/angular";
+import type {
+  A2UIClientEventMessage,
+  A2UISurfaceError,
+} from "@copilotkit/angular";
 import { CopilotA2UIChild } from "../child";
 import { injectA2UIComponentContext } from "../component-context";
 import { createAngularCatalog } from "../create-catalog";
 import { CopilotA2UISurface } from "../surface";
-import { A2UICatalogDefinitions, A2UIProps } from "../types";
+import type { A2UICatalogDefinitions, A2UIProps } from "../types";
 import {
   ActionSchema,
   ChildListSchema,
