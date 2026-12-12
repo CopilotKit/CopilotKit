@@ -402,6 +402,19 @@ interface CopilotIntelligenceRuntimeBaseOptions extends BaseCopilotRuntimeOption
    * acknowledge them; past it the run fails. @default 50_000
    */
   maxPendingEvents?: IntelligenceAgentRunnerOptions["maxPendingEvents"];
+  /**
+   * How many of a thread's newest runs a client replays when it opens the
+   * thread with no cursor (a page loaded again, or a client that dropped its
+   * cached agent). Set it when your app draws older messages itself, from a
+   * paged read of the thread, so opening a long thread costs what the screen
+   * shows rather than the whole history. A client that resumes from a cursor
+   * still gets everything after it.
+   *
+   * Leave it unset to replay every run, which a chat that builds its history
+   * from the replay alone needs. Must be a positive integer.
+   * @default undefined (every run)
+   */
+  connectReplayRunLimit?: number;
   /** Lock TTL in seconds. Clamped to a maximum of 3600 (1 hour). @default 20 */
   lockTtlSeconds?: number;
   /** Custom Redis key prefix for the thread lock. */
@@ -511,6 +524,12 @@ export interface CopilotIntelligenceRuntimeLike extends CopilotRuntimeLike {
   lockTtlSeconds: number;
   lockKeyPrefix?: string;
   lockHeartbeatIntervalSeconds: number;
+  /**
+   * See {@link CopilotIntelligenceRuntimeOptions.connectReplayRunLimit}.
+   * Optional so an external implementor predating it stays source-compatible;
+   * missing means every run.
+   */
+  connectReplayRunLimit?: number;
   channels: Channel[];
   learning?: CopilotRuntimeLearningConfig;
   mode: typeof RUNTIME_MODE_INTELLIGENCE;
@@ -689,6 +708,7 @@ export class CopilotIntelligenceRuntime
   readonly lockTtlSeconds: number;
   readonly lockKeyPrefix?: string;
   readonly lockHeartbeatIntervalSeconds: number;
+  readonly connectReplayRunLimit?: number;
   readonly channels: Channel[];
   readonly learning?: CopilotRuntimeLearningConfig;
   readonly mode = RUNTIME_MODE_INTELLIGENCE;
@@ -727,6 +747,17 @@ export class CopilotIntelligenceRuntime
       typeof rawOptions.identifyUser !== "function"
     ) {
       throw new Error("Intelligence Runtime `identifyUser` must be a callback");
+    }
+    if (
+      options.connectReplayRunLimit !== undefined &&
+      !(
+        Number.isInteger(options.connectReplayRunLimit) &&
+        options.connectReplayRunLimit > 0
+      )
+    ) {
+      throw new Error(
+        "Intelligence Runtime `connectReplayRunLimit` must be a positive integer",
+      );
     }
     if (rawOptions.threads !== undefined) {
       console.warn(
@@ -822,6 +853,7 @@ export class CopilotIntelligenceRuntime
       CopilotIntelligenceRuntime.MAX_LOCK_TTL_SECONDS,
     );
     this.lockKeyPrefix = options.lockKeyPrefix;
+    this.connectReplayRunLimit = options.connectReplayRunLimit;
     this.lockHeartbeatIntervalSeconds = Math.min(
       options.lockHeartbeatIntervalSeconds ?? 15,
       CopilotIntelligenceRuntime.MAX_HEARTBEAT_INTERVAL_SECONDS,
@@ -907,6 +939,8 @@ export interface CopilotRuntime extends CopilotRuntimeLike {
   lockKeyPrefix?: string;
   /** Thread lock heartbeat interval in seconds; `undefined` in SSE mode. */
   lockHeartbeatIntervalSeconds?: number;
+  /** Newest runs a connect with no cursor replays; `undefined` for every run, and in SSE mode. */
+  connectReplayRunLimit?: number;
   /** Declared Intelligence Channels; `undefined` in SSE mode. */
   channels?: Channel[];
   /** Learning Container selector; `undefined` in SSE mode. */
@@ -1037,6 +1071,12 @@ class CopilotRuntimeShim implements CopilotRuntime {
   get lockHeartbeatIntervalSeconds(): number | undefined {
     return isIntelligenceRuntime(this.delegate)
       ? this.delegate.lockHeartbeatIntervalSeconds
+      : undefined;
+  }
+
+  get connectReplayRunLimit(): number | undefined {
+    return isIntelligenceRuntime(this.delegate)
+      ? this.delegate.connectReplayRunLimit
       : undefined;
   }
 

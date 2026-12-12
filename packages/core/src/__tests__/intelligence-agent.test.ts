@@ -1576,6 +1576,58 @@ describe("IntelligenceAgent", () => {
       expect(channel.pushLog).toHaveLength(0);
     });
 
+    // Opening a long thread must cost what the screen shows: a runtime with
+    // `connectReplayRunLimit` hands the limit over with the join credentials,
+    // and the join asks the gateway for only the thread's newest runs.
+    it("asks the gateway for only the runtime's newest runs when the credentials carry a limit", async () => {
+      const credentials = runtimeCredentials();
+      mockFetch.mockResolvedValueOnce(
+        await jsonResponse({
+          ...credentials,
+          realtime: { ...credentials.realtime, replayRunLimit: 3 },
+        }),
+      );
+
+      const agent = createAgent();
+      connectWithTestAccess(agent, defaultInput).subscribe({
+        next: () => {},
+        error: () => {},
+      });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      expect(channel.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: null,
+        replay_run_limit: 3,
+      });
+    });
+
+    it.each([0, -2, 1.5, "3", null])(
+      "joins as before when the credentials' limit is not a positive integer (%s)",
+      async (replayRunLimit) => {
+        const credentials = runtimeCredentials();
+        mockFetch.mockResolvedValueOnce(
+          await jsonResponse({
+            ...credentials,
+            realtime: { ...credentials.realtime, replayRunLimit },
+          }),
+        );
+
+        const agent = createAgent();
+        connectWithTestAccess(agent, defaultInput).subscribe({
+          next: () => {},
+          error: () => {},
+        });
+        await waitForConnection(agent);
+
+        expect(getChannel(agent)!.params).toEqual({
+          stream_mode: "connect",
+          last_seen_event_id: null,
+        });
+      },
+    );
+
     // The reconnect cursor is now controlled explicitly by the caller.
     // `connect()` preserves whatever cursor is in `sharedState.lastSeenEventIds`
     // so churn re-connects can resume from `lastSeenEventId` instead of
