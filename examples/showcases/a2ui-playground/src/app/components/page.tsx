@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
+import { SITE_URL } from "@/lib/site";
 import { definitions } from "@/a2ui/catalog/definitions";
 import { firstSentence } from "@/a2ui/catalog/prompt-trim";
 import { MACROS } from "@/a2ui/macros/macros";
@@ -26,6 +27,11 @@ import {
   standardDescription,
 } from "@/components/docs/standard-index";
 import { cn } from "@/lib/utils";
+
+/** The title and description come from the layout. */
+export const metadata = {
+  alternates: { canonical: `${SITE_URL}/components` },
+};
 
 /** 1 col on phones, 2 cols (w shrinks to one cell) below xl, the full 4-col bento from xl up. */
 const SPAN: Record<TileSize, string> = {
