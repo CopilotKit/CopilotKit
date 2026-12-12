@@ -1,5 +1,5 @@
 import type { Message, ToolCall, ToolMessage } from "@ag-ui/core";
-import { isForwardedToClientPlaceholder } from "@copilotkit/core";
+import { ɵisForwardedToClientPlaceholder } from "@copilotkit/core";
 
 /**
  * How the chat shows tool calls.
@@ -103,8 +103,8 @@ export function getToolResults(messages: Message[]): Map<string, ToolMessage> {
     // saved result may come first, so a later placeholder must not hide it.
     if (
       existing &&
-      !isForwardedToClientPlaceholder(existing.content) &&
-      isForwardedToClientPlaceholder(message.content)
+      !ɵisForwardedToClientPlaceholder(existing.content) &&
+      ɵisForwardedToClientPlaceholder(message.content)
     ) {
       continue;
     }
