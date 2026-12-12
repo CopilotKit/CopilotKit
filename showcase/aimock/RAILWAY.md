@@ -106,9 +106,9 @@ query {
 `showcase-aimock` from the [Dockerfile](./Dockerfile) with `showcase/aimock`
 as the build context. Railway runs this wrapper with the fixtures in section 4.
 
-- The Dockerfile pins [AIMock 1.57.1](https://github.com/CopilotKit/aimock/releases/tag/v1.57.1)
+- The Dockerfile pins [AIMock 1.57.2](https://github.com/CopilotKit/aimock/releases/tag/v1.57.2)
   by its GHCR image index digest,
-  `ghcr.io/copilotkit/aimock@sha256:864fdc07571d78e7320774214c56b0c92db43af316112cc008ab2969971f6e8c`.
+  `ghcr.io/copilotkit/aimock@sha256:e551e2167529120f3417d6aa6c2a92454d734e16d2ab550a8855db9dcca847b1`.
 - The index contains `linux/amd64` and `linux/arm64` images. The workflow publishes
   only the `linux/amd64` wrapper for Railway.
 - The wrapper copies Node from the pinned `node:22.23.4-alpine` stage and
