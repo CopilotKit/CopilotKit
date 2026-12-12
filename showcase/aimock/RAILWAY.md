@@ -21,12 +21,10 @@ Railway — this file is the authoritative backup.
 ## 1. What this service is
 
 `showcase-aimock` is a shared mock LLM server that 14+ CopilotKit showcase
-services route to via `OPENAI_BASE_URL`. It runs the `showcase-aimock` wrapper
-image (built from `showcase/aimock/Dockerfile`, `FROM
-ghcr.io/copilotkit/aimock:latest` with the fixture tree baked in — see §3) in
-proxy-only mode and serves fixture-driven responses so demos work
-deterministically without burning provider tokens. Unmatched requests fall
-through to real upstream providers (OpenAI, Anthropic, Gemini).
+services route to via `OPENAI_BASE_URL`. Railway runs the fixture-baked
+`showcase-aimock` wrapper (see section 3) in proxy-only mode. Matched
+requests use the baked fixtures. Unmatched requests go to real upstream
+providers (OpenAI, Anthropic, Gemini).
 
 ## 2. Railway identity
 
@@ -104,17 +102,17 @@ query {
 
 ## 3. Runtime image
 
-- Image: `showcase-aimock`, built by `.github/workflows/showcase_build.yml`
-  from `showcase/aimock/Dockerfile`. The Dockerfile is `FROM
-ghcr.io/copilotkit/aimock:latest` (the upstream aimock image published from
-  `CopilotKit/aimock`) and **bakes the fixture tree into the image** (see
-  section 4) — that baked image is what Railway deploys, not the bare upstream
-  image.
-- Base aimock version: tracks `ghcr.io/copilotkit/aimock:latest`. Pin the base
-  tag in the Dockerfile if you need to freeze it for showcase stability.
-- Published platform: `linux/amd64` only (`platforms: linux/amd64` in
-  `showcase_build.yml`; arm64 is intentionally not published — arm64-only builds
-  crash). Railway pulls amd64.
+[showcase_build.yml](../../.github/workflows/showcase_build.yml) builds
+`showcase-aimock` from the [Dockerfile](./Dockerfile) with `showcase/aimock`
+as the build context. Railway runs this wrapper with the fixtures in section 4.
+
+- The Dockerfile pins [AIMock 1.57.1](https://github.com/CopilotKit/aimock/releases/tag/v1.57.1)
+  by its GHCR image index digest,
+  `ghcr.io/copilotkit/aimock@sha256:864fdc07571d78e7320774214c56b0c92db43af316112cc008ab2969971f6e8c`.
+- The index contains `linux/amd64` and `linux/arm64` images. The workflow publishes
+  only the `linux/amd64` wrapper for Railway.
+- The wrapper copies Node from the pinned `node:22.23.4-alpine` stage and
+  checks for `v22.23.4` at build time.
 
 ## 4. Fixture sources
 
@@ -289,46 +287,43 @@ GraphQL directly.
    }
    ```
 
-7. Verify (find the current public domain via Railway GraphQL's `domains`
-   field or the service's Railway dashboard):
+7. Check that `GET /health` returns 200. From an authenticated client on the
+   private network (section 6), send `POST /v1/chat/completions` with this body.
 
-   ```sh
-   curl -sS -X POST https://<public-domain>/v1/chat/completions \
-     -H "Content-Type: application/json" \
-     -H "Authorization: Bearer test" \
-     -d '{"model":"gpt-4","messages":[{"role":"user","content":"Respond with exactly: OK"}]}'
+   ```json
+   {
+     "model": "gpt-4",
+     "messages": [{ "role": "user", "content": "Respond with exactly: OK" }]
+   }
    ```
 
-   The payload matches the `shared/smoke.json` fixture (`userMessage:
-"Respond with exactly: OK"`), so expect its `"OK"` response. If
-   proxy-fallthrough to OpenAI fires instead, the smoke fixture did not load —
-   confirm the deployed image is the baked `showcase-aimock` image and that
-   `startCommand` passes `--fixtures /fixtures` (the baked fixture tree).
+   Expect `OK` from `shared/smoke.json`. Confirm the fixture hit in the journal.
+   If the request falls through to OpenAI, check the wrapper image and the
+   `--fixtures /fixtures` flag before continuing.
 
 8. Update any showcase services whose `OPENAI_BASE_URL` points at the old
    URL, if the domain changed during reconstruction.
 
-## 8. The Dockerfile is LIVE
+## 8. Verify and promote the wrapper
 
-The `Dockerfile` in this directory is **not** dead code — it is the image that
-Railway deploys. `.github/workflows/showcase_build.yml` builds it (matrix entry
-`showcase-aimock`, with `dockerfile: showcase/aimock/Dockerfile` and context
-`showcase/aimock`) and publishes the `showcase-aimock` image. The Dockerfile is
-`FROM ghcr.io/copilotkit/aimock:latest` and bakes the fixture tree into the
-image:
-
-```dockerfile
-FROM ghcr.io/copilotkit/aimock:latest
-
-# Depth-organized fixture directories
-COPY shared/ /fixtures/shared/
-COPY d4/ /fixtures/d4/
-COPY d6/ /fixtures/d6/
-```
-
-Do not remove it — deleting it would strip the baked-in fixtures and the
-deployed mock would serve nothing (all requests would fall through to the
-proxy).
+1. Record the current staging and production `showcase-aimock` image digests
+   and deployment IDs before rollout. Keep the known-good wrapper references
+   for rollback.
+2. After the staging build succeeds, verify the running wrapper digest against
+   the build output. Check the section 5 command, fixture count and validation
+   logs, then check `/health`, `/ready` and the section 7 smoke response.
+   Run representative D4 and D6 probes, including streaming and a tool-result
+   follow-up. Confirm authenticated journal entries show the expected fixture
+   hits and no unexpected provider calls.
+3. After approval, recheck the staging digest and run
+   [showcase_promote.yml](../../.github/workflows/showcase_promote.yml) for
+   `showcase-aimock` with the tested wrapper reference
+   `ghcr.io/copilotkit/showcase-aimock@sha256:<digest>`. The upstream base
+   digest in section 3 identifies a different image. Stop if the digest
+   changed or the workflow would promote unapproved services.
+4. Verify the running production digest and repeat the checks. If they fail,
+   restore the affected environment's saved wrapper by exact digest, verify
+   that digest is serving and repeat the same checks.
 
 ## 9. Related references
 
