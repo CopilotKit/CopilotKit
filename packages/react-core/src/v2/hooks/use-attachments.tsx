@@ -299,6 +299,12 @@ export function useAttachments({
     if (!carriesFiles(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
+    // A dragleave from a child also bubbles to the drop zone.
+    const nextTarget = e.relatedTarget;
+    if (nextTarget instanceof Node && e.currentTarget.contains(nextTarget)) {
+      return;
+    }
+
     setDragOver(false);
   }, []);
 
