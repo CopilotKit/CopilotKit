@@ -14,7 +14,7 @@ Vendored from [ayghri/i-have-adhd](https://github.com/ayghri/i-have-adhd) (MIT).
 - **Makes wins visible.** Show what now works, in concrete terms.
 - **Drops preamble and closers.** No "Great question", no "Hope this helps".
 
-`disable-model-invocation: true` so it does not take over every session. Invoke it with `/i-have-adhd`, or let `docs` load it when writing pages.
+The skill carries no `disable-model-invocation` field, so an agent may load it when the text fits its description: documentation pages through `write-cpk-docs`, PR descriptions, handoff notes, long status summaries. Invoke it with `/i-have-adhd` to apply it to a whole session.
 
 When `docs` loads this skill, the rules apply to the documentation pages only. The rest of the session stays in normal mode.
 
