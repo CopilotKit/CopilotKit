@@ -183,9 +183,9 @@ describe("deduplicateMessages", () => {
     ]);
 
     expect(result).toHaveLength(1);
-    expect((result[0] as AssistantMessage).toolCalls?.map((tc) => tc.id)).toEqual(
-      ["tc-1"],
-    );
+    expect(
+      (result[0] as AssistantMessage).toolCalls?.map((tc) => tc.id),
+    ).toEqual(["tc-1"]);
   });
 
   it("keeps an explicit empty toolCalls array from a later occurrence", () => {
