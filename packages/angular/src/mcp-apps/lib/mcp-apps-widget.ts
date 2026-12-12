@@ -1,12 +1,13 @@
 import { isPlatformBrowser } from "@angular/common";
 import type { AbstractAgent } from "@ag-ui/client";
+import type { ElementRef } from "@angular/core";
 import {
   ChangeDetectionStrategy,
   Component,
-  ElementRef,
   PLATFORM_ID,
   afterRenderEffect,
   computed,
+  effect,
   inject,
   input,
   signal,
@@ -18,11 +19,12 @@ import type { McpAppSession } from "@copilotkit/mcp-apps-renderer";
 import {
   ɵdialogRoleForMode,
   ɵlockBodyScroll,
+  ɵmcpToolResultText,
   ɵshowDialogForMode,
   ɵwatchViewportResize,
 } from "@copilotkit/mcp-apps-renderer/activity";
 import type { McpAppsDisplayMode } from "@copilotkit/mcp-apps-renderer/activity";
-import { type MCPAppsSnapshotContent } from "./mcp-apps-content";
+import type { MCPAppsSnapshotContent } from "./mcp-apps-content";
 import { MCP_APPS_CONFIG } from "./mcp-apps-config";
 
 /**
@@ -68,6 +70,15 @@ import { MCP_APPS_CONFIG } from "./mcp-apps-config";
       @if (error() || contentError()) {
         <p class="copilot-mcp-apps-error" role="alert">
           {{ error() || contentError() }}
+        </p>
+      }
+      @if (toolFailureMessage(); as toolFailure) {
+        <p
+          class="copilot-mcp-apps-tool-error"
+          data-testid="copilot-mcp-apps-tool-error"
+          role="alert"
+        >
+          Tool call failed: {{ toolFailure }}
         </p>
       }
       <iframe
@@ -155,6 +166,18 @@ import { MCP_APPS_CONFIG } from "./mcp-apps-config";
     .copilot-mcp-apps-error {
       color: #991b1b;
     }
+
+    .copilot-mcp-apps-tool-error {
+      margin: 0 0 8px;
+      padding: 12px 16px;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 13px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
   `,
 })
 export class CopilotMCPAppsWidget {
@@ -203,7 +226,36 @@ export class CopilotMCPAppsWidget {
     ɵdialogRoleForMode(this.displayMode()),
   );
 
+  /**
+   * The tool call that produced this snapshot can itself have failed
+   * (`isError: true` from the MCP server, e.g. rejected arguments). The result
+   * is still forwarded to the app, but an app that has no data to draw
+   * typically renders nothing for it, leaving an empty frame that reads as
+   * success. Surface the failure host-side so it is visible.
+   *
+   * Deliberately separate from `error()`: that one reports a host-side failure
+   * to load the app at all and tears the frame down, whereas a failed tool call
+   * still gets a live app.
+   */
+  protected readonly toolFailureMessage = computed(() => {
+    const result = this.data().result;
+    if (result?.isError !== true) return "";
+    return (
+      ɵmcpToolResultText(result) ||
+      "The tool call reported an error but returned no message."
+    );
+  });
+
   constructor() {
+    // Logged from its own effect so a failure is reported even if the app
+    // never finishes loading.
+    effect(() => {
+      const message = this.toolFailureMessage();
+      if (message) {
+        console.error("[CopilotKit MCP App] Tool call failed:", message);
+      }
+    });
+
     afterRenderEffect((onCleanup) => {
       this.identity();
       const agent = this.agent();
