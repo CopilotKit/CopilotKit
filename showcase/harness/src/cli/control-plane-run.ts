@@ -292,6 +292,11 @@ interface StatusRow {
   key: string;
   state: string;
   updated: string;
+  signal?: { skipped?: string[] };
+}
+
+function aggregateKey(key: string): string {
+  return key.split("/")[0].replace(/^d5:/, "d5-single-pill-e2e:");
 }
 
 /**
@@ -312,12 +317,15 @@ async function pollStatusUntilTerminal(
   const deadline = Date.now() + timeoutMs;
   const token = await pbAuth(pbUrl, email, password);
   const sinceMs = Date.parse(sinceIso.replace(/^(\d{4}-\d{2}-\d{2}) /, "$1T"));
+  // A skipped feature has no new status row. Consult its service summary
+  // only to detect skips, never as proof that the feature passed.
+  const pollKeys = [...new Set([...keys, ...keys.map(aggregateKey)])];
 
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const rows = await pbFetchStatus(pbUrl, token, keys);
+    const rows = await pbFetchStatus(pbUrl, token, pollKeys);
     const fresh = new Map<string, StatusRow>();
-    for (const key of keys) {
+    for (const key of pollKeys) {
       const row = rows.get(key);
       if (!row) continue;
       const updMs = Date.parse(
@@ -327,19 +335,25 @@ async function pollStatusUntilTerminal(
         fresh.set(key, row);
       }
     }
-    if (fresh.size === keys.length) {
+    const pending = keys.filter((key) => !fresh.has(key));
+    if (pending.length === 0) {
       return fresh;
     }
+    for (const key of pending) {
+      const feature = key.split("/")[1];
+      const skipped = fresh.get(aggregateKey(key))?.signal?.skipped;
+      if (feature && Array.isArray(skipped) && skipped.includes(feature)) {
+        throw new Error(`control-plane skipped ${key}`);
+      }
+    }
     logger.info("cli.control-plane.polling", {
-      have: fresh.size,
+      have: keys.length - pending.length,
       want: keys.length,
       keys,
     });
     if (Date.now() >= deadline) {
       throw new Error(
-        `control-plane run timed out after ${Math.round(timeoutMs / 1000)}s waiting for: ${keys
-          .filter((k) => !fresh.has(k))
-          .join(", ")}`,
+        `control-plane run timed out after ${Math.round(timeoutMs / 1000)}s waiting for: ${pending.join(", ")}`,
       );
     }
     await sleep(pollIntervalMs);
@@ -389,16 +403,12 @@ async function pbFetchStatus(
     throw new Error(`PocketBase status read failed: ${res.status}`);
   }
   const body = (await res.json()) as {
-    items: Array<{ key: string; state: string; updated: string }>;
+    items: StatusRow[];
   };
   const out = new Map<string, StatusRow>();
   for (const item of body.items) {
     if (!out.has(item.key)) {
-      out.set(item.key, {
-        key: item.key,
-        state: item.state,
-        updated: item.updated,
-      });
+      out.set(item.key, item);
     }
   }
   return out;

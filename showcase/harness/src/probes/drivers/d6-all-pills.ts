@@ -76,8 +76,8 @@ import type playwright from "playwright";
  *      the old per-slug constant id caused the staging flap), navigates to
  *      the per-feature route, and runs the conversation through
  *      `runConversation`.
- *   4. Emits one `d6:<slug>/<featureType>` diagnostic side row per
- *      feature (not consumed by dashboard rollup — diagnostic only).
+ *   4. Emits a dashboard row for each feature verdict. Report skips only
+ *      in the aggregate so they cannot clear failures or refresh old evidence.
  *   5. Emits an aggregate `d6:<slug>` primary result that is green ONLY
  *      if ALL features passed.
  *
@@ -110,9 +110,7 @@ const inputSchema = z
     /**
      * Integration's manifest `not_supported_features` set. Features in
      * this list are architecturally incapable on the framework, NOT
-     * regressions. The driver reclassifies them as `skipped-incapable`
-     * (green side-row + `skipped[]` in the aggregate) instead of running
-     * a probe that would always fail and report red.
+     * regressions. The aggregate lists them in `skipped` and `incapable`.
      */
     notSupportedFeatures: z.array(z.string()).optional(),
     shape: showcaseShapeSchema.optional(),
@@ -155,7 +153,6 @@ type E2eFullDriverInput = z.infer<typeof inputSchema>;
 
 /**
  * Per-feature side-emit signal carried on each `d6:<slug>/<featureType>` row.
- * Diagnostic only — not consumed by dashboard rollup.
  */
 export interface E2eFullFeatureSignal {
   slug: string;
@@ -915,10 +912,7 @@ export function createE2eFullDriver(
       // incapable on this framework. Partition them out BEFORE script
       // resolution / runnable filtering so they're never attempted —
       // a stub demo page would fail every assertion and report red,
-      // but the framework gap is the cause, not a regression. Emit
-      // them as green side-rows with `errorClass: "skipped-incapable"`
-      // and surface in the aggregate via `incapable[]` (a subset of
-      // `skipped[]`).
+      // so the aggregate records these skips in `incapable`.
       const incapableSet = new Set<string>(input.notSupportedFeatures ?? []);
       const incapableFeatures: D5FeatureType[] = [];
       const capableRequestedFeatures: D5FeatureType[] = [];
@@ -958,27 +952,12 @@ export function createE2eFullDriver(
           if (ageMs >= 0 && ageMs < DEPLOY_CHURN_GRACE_MS) {
             const ageSec = Math.round(ageMs / 1000);
             const graceSec = Math.round(DEPLOY_CHURN_GRACE_MS / 1000);
-            const skipNote = `skipped: deploy in progress (${ageSec}s ago)`;
             ctx.logger.info("probe.e2e-full.deploy-churn-skip", {
               slug,
               deployedAt: input.deployedAt,
               ageMs,
               graceMs: DEPLOY_CHURN_GRACE_MS,
             });
-
-            for (const ft of requestedFeatures) {
-              await sideEmit(ctx, {
-                key: `${rowPrefix}:${slug}/${ft}`,
-                state: "green",
-                signal: {
-                  slug,
-                  featureType: ft,
-                  backendUrl,
-                  note: skipNote,
-                },
-                observedAt: ctx.now().toISOString(),
-              });
-            }
 
             const aggregateResult: ProbeResult<E2eFullAggregateSignal> = {
               key: input.key,
@@ -1021,8 +1000,7 @@ export function createE2eFullDriver(
       // D6 strict missing-script handling: features without a registered
       // script FAIL with red (unlike D5 which skips with green). Missing
       // scripts in D6 are coverage gaps that must surface immediately.
-      // Incapable features (NSF) are excluded from this check entirely
-      // — they're emitted as green side-rows below.
+      // Incapable features (NSF) are excluded from this check entirely.
       const missingScript: string[] = [];
       let runnable: D5FeatureType[] = [];
       for (const ft of capableRequestedFeatures) {
@@ -1115,41 +1093,6 @@ export function createE2eFullDriver(
               backendUrl,
               errorClass: "missing-script",
               errorDesc: `no script registered for featureType "${ft}"`,
-            },
-            observedAt: ctx.now().toISOString(),
-          });
-        }
-
-        // Emit green side rows for filtered-by-trigger features.
-        for (const ft of filteredByTrigger) {
-          await sideEmit(ctx, {
-            key: `${rowPrefix}:${slug}/${ft}`,
-            state: "green",
-            signal: {
-              slug,
-              featureType: ft,
-              backendUrl,
-              note: "filtered-by-trigger",
-            },
-            observedAt: ctx.now().toISOString(),
-          });
-        }
-
-        // Emit green side rows for NSF-incapable features. Distinct
-        // `errorClass: "skipped-incapable"` so log scrapers can
-        // distinguish manifest-declared framework gaps from operational
-        // skips. State is green so the dashboard does NOT count these
-        // as red, but the side-row carries the reason for auditability.
-        for (const ft of incapableFeatures) {
-          await sideEmit(ctx, {
-            key: `${rowPrefix}:${slug}/${ft}`,
-            state: "green",
-            signal: {
-              slug,
-              featureType: ft,
-              backendUrl,
-              errorClass: "skipped-incapable",
-              note: "skipped: not supported by integration (manifest.not_supported_features)",
             },
             observedAt: ctx.now().toISOString(),
           });
