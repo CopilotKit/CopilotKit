@@ -1,8 +1,17 @@
 import { phoenixExponentialBackoff } from "@copilotkit/shared";
 import type { Subscription } from "rxjs";
-import { defer, firstValueFrom, merge, Observable, of } from "rxjs";
+import {
+  defer,
+  EMPTY,
+  firstValueFrom,
+  merge,
+  Observable,
+  of,
+  timer,
+} from "rxjs";
 import {
   catchError,
+  concatWith,
   filter,
   map,
   mergeMap,
@@ -35,15 +44,19 @@ import {
   ɵphoenixSocket$,
   ɵobservePhoenixEvent$,
   ɵobservePhoenixJoinOutcome$,
-  ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixSocketSignals$,
 } from "./utils/phoenix-observable";
 import type { ɵPhoenixChannelSession } from "./utils/phoenix-observable";
+import {
+  ɵisRealtimeAuthFailureStatus,
+  ɵobservePhoenixSocketDrop$,
+  ɵRealtimeAuthError,
+  ɵrealtimeReconnectDelayMs,
+} from "./utils/realtime-reconnect";
 
 const THREADS_CHANNEL_EVENT = "thread_metadata";
 const THREAD_RUN_ACTIVITY_CHANNEL_EVENT = "thread_run_activity";
 const THREAD_SUBSCRIBE_PATH = "/threads/subscribe";
-const MAX_SOCKET_RETRIES = 5;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 interface ThreadRecord {
@@ -242,7 +255,9 @@ const threadRestEvents = createActionGroup("Thread REST", {
 
 const threadSocketEvents = createActionGroup("Thread Socket", {
   opened: props<{ sessionId: number }>(),
-  errored: props<{ sessionId: number }>(),
+  /** The socket connection ended; its join token is spent. */
+  disconnected: props<{ sessionId: number }>(),
+  joined: props<{ sessionId: number }>(),
   joinFailed: props<{ sessionId: number }>(),
   joinTimedOut: props<{ sessionId: number }>(),
   metadataReceived: props<{
@@ -927,9 +942,10 @@ function createThreadMetadataCredentialsObservable(
     return threadFromFetch(`${context.runtimeUrl}${THREAD_SUBSCRIBE_PATH}`, {
       selector: async (response) => {
         if (!response.ok) {
-          throw new Error(
-            `Failed to fetch thread metadata credentials: ${response.status}`,
-          );
+          const message = `Failed to fetch thread metadata credentials: ${response.status}`;
+          throw ɵisRealtimeAuthFailureStatus(response.status)
+            ? new ɵRealtimeAuthError(message, response.status)
+            : new Error(message);
         }
 
         return response.json() as Promise<ThreadMetadataCredentialsResponse>;
@@ -1155,23 +1171,16 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
             }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
             const socketSignals$ =
               ɵobservePhoenixSocketSignals$(socket$).pipe(share());
-            const fatalSocketShutdown$ = ɵobservePhoenixSocketHealth$(
-              socketSignals$,
-              MAX_SOCKET_RETRIES,
-            ).pipe(
-              catchError(() => {
-                console.warn(
-                  `[threads] WebSocket failed after ${MAX_SOCKET_RETRIES} attempts, giving up`,
-                );
-                return of(undefined);
-              }),
-              share(),
-            );
+            // The join token is single-use: the gateway deletes it on first
+            // use, so phoenix.js reconnecting with it would be refused (403)
+            // every time. When the connection ends, this session ends and its
+            // socket disconnects; realtimeReconnectEffect then fetches a new
+            // token, and its success opens a new socket.
+            const dropped$ = ɵobservePhoenixSocketDrop$(socketSignals$);
             const socketLifecycle$ = socketSignals$.pipe(
-              map((signal) =>
-                signal.type === "open"
-                  ? threadSocketEvents.opened({ sessionId: action.sessionId })
-                  : threadSocketEvents.errored({ sessionId: action.sessionId }),
+              filter((signal) => signal.type === "open"),
+              map(() =>
+                threadSocketEvents.opened({ sessionId: action.sessionId }),
               ),
             );
             const metadata$ = channel$.pipe(
@@ -1208,15 +1217,16 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
               ),
             );
             const joinOutcome$ = ɵobservePhoenixJoinOutcome$(channel$).pipe(
-              filter((outcome) => outcome.type !== "joined"),
               map((outcome) =>
-                outcome.type === "timeout"
-                  ? threadSocketEvents.joinTimedOut({
-                      sessionId: action.sessionId,
-                    })
-                  : threadSocketEvents.joinFailed({
-                      sessionId: action.sessionId,
-                    }),
+                outcome.type === "joined"
+                  ? threadSocketEvents.joined({ sessionId: action.sessionId })
+                  : outcome.type === "timeout"
+                    ? threadSocketEvents.joinTimedOut({
+                        sessionId: action.sessionId,
+                      })
+                    : threadSocketEvents.joinFailed({
+                        sessionId: action.sessionId,
+                      }),
               ),
             );
 
@@ -1225,7 +1235,19 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
               metadata$,
               runActivity$,
               joinOutcome$,
-            ).pipe(takeUntil(merge(shutdown$, fatalSocketShutdown$)));
+            ).pipe(
+              takeUntil(dropped$),
+              concatWith(
+                defer(() =>
+                  of(
+                    threadSocketEvents.disconnected({
+                      sessionId: action.sessionId,
+                    }),
+                  ),
+                ),
+              ),
+              takeUntil(shutdown$),
+            );
           });
         }),
       ),
@@ -1270,12 +1292,12 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
   );
 
   // Observability-only effect for realtime-join health. The socket effect
-  // dispatches `joinFailed`/`joinTimedOut`/`errored` but the reducer has no
+  // dispatches `joinFailed`/`joinTimedOut`/`disconnected` but the reducer has no
   // handler for them by design: a transient WS drop while the (already
   // fetched) list is present must NOT become a hard list error — the user
   // keeps the stale list. Previously these actions were silently swallowed,
   // leaving a realtime-join failure with zero signal. This effect emits a
-  // non-fatal warning (mirroring the MAX_SOCKET_RETRIES warn) so the failure
+  // non-fatal warning so the failure
   // is diagnosable. Session-guarded so a superseded session stays quiet.
   const socketDiagnosticsEffect = createEffect(
     (actions$, state$: Observable<ThreadState>) =>
@@ -1283,7 +1305,7 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
         ofType(
           threadSocketEvents.joinFailed,
           threadSocketEvents.joinTimedOut,
-          threadSocketEvents.errored,
+          threadSocketEvents.disconnected,
           threadRestEvents.metadataCredentialsFailed,
         ),
         withLatestFrom(state$),
@@ -1295,13 +1317,68 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
               ? "channel join was rejected"
               : threadRestEvents.metadataCredentialsFailed.match(action)
                 ? "metadata credentials fetch failed"
-                : "socket errored";
+                : "socket disconnected";
           console.warn(
             `[threads] realtime ${reason}; the thread list may be stale until reconnect`,
           );
         }),
       ),
     { dispatch: false },
+  );
+
+  // Keeps realtime alive while the store runs. A dropped socket, or a failed
+  // join-token fetch, asks for a new join token after a capped exponential
+  // backoff with jitter. The new token opens a new socket (socketEffect). The
+  // backoff resets once a channel joins. Retries stop only when the token
+  // endpoint refuses the user (401/403): a retry gets the same answer.
+  // switchMap cancels a pending retry on a context change or stop.
+  const realtimeReconnectEffect = createEffect(
+    (actions$, state$: Observable<ThreadState>) => {
+      let attempt = 0;
+      return actions$.pipe(
+        ofType(
+          threadSocketEvents.disconnected,
+          threadRestEvents.metadataCredentialsFailed,
+          threadSocketEvents.joined,
+          threadAdapterEvents.contextChanged,
+          threadAdapterEvents.stopped,
+        ),
+        withLatestFrom(state$),
+        switchMap(([action, state]) => {
+          if (
+            !threadSocketEvents.disconnected.match(action) &&
+            !threadRestEvents.metadataCredentialsFailed.match(action)
+          ) {
+            attempt = 0;
+            return EMPTY;
+          }
+          if (action.sessionId !== state.sessionId || !state.context) {
+            return EMPTY;
+          }
+          if (
+            threadRestEvents.metadataCredentialsFailed.match(action) &&
+            action.error instanceof ɵRealtimeAuthError
+          ) {
+            console.error(
+              `[threads] realtime stopped: the join-token endpoint refused the user (${action.error.status}). The thread list will not update live until the context changes or the page reloads.`,
+            );
+            return EMPTY;
+          }
+          attempt += 1;
+          const delayMs = ɵrealtimeReconnectDelayMs(attempt);
+          console.warn(
+            `[threads] realtime reconnecting with a new join token in ${delayMs} ms (attempt ${attempt})`,
+          );
+          return timer(delayMs).pipe(
+            map(() =>
+              threadRestEvents.metadataCredentialsRequested({
+                sessionId: action.sessionId,
+              }),
+            ),
+          );
+        }),
+      );
+    },
   );
 
   const fetchNextPageEffect = createEffect(
@@ -1460,6 +1537,7 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
       socketEffect,
       realtimeMappingEffect,
       socketDiagnosticsEffect,
+      realtimeReconnectEffect,
       fetchNextPageEffect,
       mutationEffect,
     ],
@@ -1681,15 +1759,8 @@ export const ɵselectIsFetchingNextPage = selectIsFetchingNextPage;
 export const ɵselectIsMutating = selectIsMutating;
 export { createThreadStore as ɵcreateThreadStore };
 /**
- * Number of consecutive WebSocket connection failures after which the
- * threads channel tears itself down rather than retrying indefinitely.
- * Exposed for tests so they can assert teardown semantics without
- * hardcoding the threshold separately from production.
- */
-export const ɵMAX_SOCKET_RETRIES = MAX_SOCKET_RETRIES;
-/**
  * How long a thread REST request is given before the store gives up on it.
- * Exposed for tests for the same reason as {@link ɵMAX_SOCKET_RETRIES}: a
- * separately hardcoded copy silently drifts away from this one.
+ * Exposed for tests: a separately hardcoded copy silently drifts away from
+ * this one.
  */
 export const ɵTHREAD_REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_MS;

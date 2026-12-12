@@ -64,7 +64,6 @@ export {
   splitA2UIMarkdown,
   ɵCOPILOTKIT_FEATURES,
   ɵInterruptState,
-  ɵMAX_SOCKET_RETRIES,
   ɵRUNTIME_PROBE_TIMEOUT_MS,
   ɵTHREAD_REQUEST_TIMEOUT_MS,
   ɵclearAgentInterruptState,
