@@ -370,11 +370,13 @@ export class RunHandler {
     }
   }
 
-  /** Signal of the agent's most recently started in-flight run, if any. */
+  /** Signal of the agent's most recently started non-aborted in-flight run, if any. */
   private latestRunSignal(agent: AbstractAgent): AbortSignal | undefined {
     let latest: AbortController | undefined;
     for (const controller of this._runAbortControllers.get(agent) ?? []) {
-      latest = controller;
+      if (!controller.signal.aborted) {
+        latest = controller;
+      }
     }
     return latest?.signal;
   }
@@ -1578,32 +1580,36 @@ export class RunHandler {
     );
 
     if (!errorMessage) {
-      try {
-        const result = await tool.handler!(parsedArgs as any, {
-          toolCall: toolCall as any,
-          agent,
-          signal,
-          ...(isReplay ? { isReplay } : {}),
-        });
-        ({ content: toolCallResult, text: toolCallText } =
-          toToolResultContent(result));
-      } catch (error) {
-        const handlerError =
-          error instanceof Error ? error : new Error(String(error));
-        errorMessage = toolFailureMessage(handlerError);
-        if (!discardAbortedResult(signal, discardOnAbort, errorMessage)) {
-          await this._internal.emitError({
-            error: handlerError,
-            code: CopilotKitCoreErrorCode.TOOL_HANDLER_FAILED,
-            context: {
-              agentId,
-              toolCallId: toolCall.id,
-              toolName: toolCall.function.name,
-              parsedArgs,
-              toolType,
-              ...(messageId ? { messageId } : {}),
-            },
+      if (signal?.aborted) {
+        errorMessage = "Tool execution aborted";
+      } else {
+        try {
+          const result = await tool.handler!(parsedArgs as any, {
+            toolCall: toolCall as any,
+            agent,
+            signal,
+            ...(isReplay ? { isReplay } : {}),
           });
+          ({ content: toolCallResult, text: toolCallText } =
+            toToolResultContent(result));
+        } catch (error) {
+          const handlerError =
+            error instanceof Error ? error : new Error(String(error));
+          errorMessage = toolFailureMessage(handlerError);
+          if (!discardAbortedResult(signal, discardOnAbort, errorMessage)) {
+            await this._internal.emitError({
+              error: handlerError,
+              code: CopilotKitCoreErrorCode.TOOL_HANDLER_FAILED,
+              context: {
+                agentId,
+                toolCallId: toolCall.id,
+                toolName: toolCall.function.name,
+                parsedArgs,
+                toolType,
+                ...(messageId ? { messageId } : {}),
+              },
+            });
+          }
         }
       }
     }
@@ -1787,34 +1793,38 @@ export class RunHandler {
       );
 
       if (!errorMessage) {
-        try {
-          const result = await wildcardTool.handler(wildcardArgs as any, {
-            toolCall,
-            agent,
-            // Use the same execution signal as named tools, including the
-            // replay-specific signal when restoring a wildcard HITL handler.
-            signal,
-            ...(isReplay ? { isReplay } : {}),
-          });
-          ({ content: toolCallResult, text: toolCallText } =
-            toToolResultContent(result));
-        } catch (error) {
-          const handlerError =
-            error instanceof Error ? error : new Error(String(error));
-          errorMessage = toolFailureMessage(handlerError);
-          if (!discardAbortedResult(signal, discardOnAbort, errorMessage)) {
-            await this._internal.emitError({
-              error: handlerError,
-              code: CopilotKitCoreErrorCode.TOOL_HANDLER_FAILED,
-              context: {
-                agentId: agentId,
-                toolCallId: toolCall.id,
-                toolName: toolCall.function.name,
-                parsedArgs: wildcardArgs,
-                toolType: "wildcard",
-                messageId: message.id,
-              },
+        if (signal?.aborted) {
+          errorMessage = "Tool execution aborted";
+        } else {
+          try {
+            const result = await wildcardTool.handler(wildcardArgs as any, {
+              toolCall,
+              agent,
+              // Use the same execution signal as named tools, including the
+              // replay-specific signal when restoring a wildcard HITL handler.
+              signal,
+              ...(isReplay ? { isReplay } : {}),
             });
+            ({ content: toolCallResult, text: toolCallText } =
+              toToolResultContent(result));
+          } catch (error) {
+            const handlerError =
+              error instanceof Error ? error : new Error(String(error));
+            errorMessage = toolFailureMessage(handlerError);
+            if (!discardAbortedResult(signal, discardOnAbort, errorMessage)) {
+              await this._internal.emitError({
+                error: handlerError,
+                code: CopilotKitCoreErrorCode.TOOL_HANDLER_FAILED,
+                context: {
+                  agentId: agentId,
+                  toolCallId: toolCall.id,
+                  toolName: toolCall.function.name,
+                  parsedArgs: wildcardArgs,
+                  toolType: "wildcard",
+                  messageId: message.id,
+                },
+              });
+            }
           }
         }
       }
@@ -1992,55 +2002,76 @@ export class RunHandler {
       isArgumentError: false,
     };
 
-    if (tool.handler) {
-      handlerResult = await this.executeToolHandler({
-        tool,
-        toolCall: assistantToolCall,
-        agent,
-        agentId: resolvedAgentId,
-        handlerArgs: parameters,
-        toolType: "runTool",
-      });
-    }
+    const controller = new AbortController();
+    const controllers =
+      this._runAbortControllers.get(agent) ?? new Set<AbortController>();
+    controllers.add(controller);
+    this._runAbortControllers.set(agent, controllers);
 
-    // 6. Create and insert tool result message
-    const toolResultMessage: Message = {
-      id: randomUUID(),
-      role: "tool",
-      toolCallId,
-      content: handlerResult.content,
-      ...(handlerResult.error ? { error: handlerResult.error } : {}),
-    };
-
-    const assistantIndex = agent.messages.findIndex(
-      (m) => m.id === assistantMessage.id,
-    );
-    if (assistantIndex !== -1) {
-      editAgentMessages(agent, (messages) =>
-        messages.splice(assistantIndex + 1, 0, toolResultMessage),
-      );
-    } else {
-      // Fallback: push to end if assistant message was removed
-      editAgentMessages(agent, (messages) => messages.push(toolResultMessage));
-    }
-
-    // 7. Handle followUp (only if no error)
-    if (!handlerResult.error && followUp !== false) {
-      if (typeof followUp === "string" && followUp !== "generate") {
-        // Custom text: add a user message first
-        const userMessage: Message = {
-          id: randomUUID(),
-          role: "user",
-          content: followUp,
-        };
-        editAgentMessages(agent, (messages) => messages.push(userMessage));
+    try {
+      if (tool.handler) {
+        handlerResult = await this.executeToolHandler({
+          tool,
+          toolCall: assistantToolCall,
+          agent,
+          agentId: resolvedAgentId,
+          handlerArgs: parameters,
+          toolType: "runTool",
+          signal: controller.signal,
+        });
       }
-      // Yield to the framework scheduler so deferred state updates (e.g. React
-      // useEffect in useAgentContext) can complete before the follow-up run reads
-      // the context store. Mirrors the same yield in processAgentResult.
-      await this._internal.waitForPendingFrameworkUpdates();
-      // Trigger agent run for both "generate" and custom text
-      await this.runAgent({ agent });
+
+      // 6. Create and insert tool result message
+      const toolResultMessage: Message = {
+        id: randomUUID(),
+        role: "tool",
+        toolCallId,
+        content: handlerResult.content,
+        ...(handlerResult.error ? { error: handlerResult.error } : {}),
+      };
+
+      const assistantIndex = agent.messages.findIndex(
+        (m) => m.id === assistantMessage.id,
+      );
+      if (assistantIndex !== -1) {
+        editAgentMessages(agent, (messages) =>
+          messages.splice(assistantIndex + 1, 0, toolResultMessage),
+        );
+      } else {
+        // Fallback: push to end if assistant message was removed
+        editAgentMessages(agent, (messages) =>
+          messages.push(toolResultMessage),
+        );
+      }
+
+      // 7. Handle followUp (only if no error)
+      if (
+        !handlerResult.error &&
+        followUp !== false &&
+        !controller.signal.aborted
+      ) {
+        if (typeof followUp === "string" && followUp !== "generate") {
+          // Custom text: add a user message first
+          const userMessage: Message = {
+            id: randomUUID(),
+            role: "user",
+            content: followUp,
+          };
+          editAgentMessages(agent, (messages) => messages.push(userMessage));
+        }
+        // Yield to the framework scheduler so deferred state updates (e.g. React
+        // useEffect in useAgentContext) can complete before the follow-up run reads
+        // the context store. Mirrors the same yield in processAgentResult.
+        await this._internal.waitForPendingFrameworkUpdates();
+        if (!controller.signal.aborted) {
+          // Trigger agent run for both "generate" and custom text
+          await this.runAgent({ agent });
+        }
+      }
+    } finally {
+      const registered = this._runAbortControllers.get(agent);
+      registered?.delete(controller);
+      if (registered?.size === 0) this._runAbortControllers.delete(agent);
     }
 
     // 8. Return result
