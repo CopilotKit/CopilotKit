@@ -58,6 +58,8 @@ import type { Experimental_DownloadFunction } from "ai";
 import { logModelCallError, resolveUrlDownloadSetting } from "./url-download";
 import type { SafeUrlDownloadOptions } from "./url-download";
 import {
+  aisdkModelIdentity,
+  collectAISDKStepUsage,
   convertAISDKStream,
   formatToolError,
   getAISDKRunFinishedDetails,
@@ -66,9 +68,8 @@ import {
 } from "./converters/aisdk";
 import { convertTanStackStream } from "./converters/tanstack";
 import {
+  accruedUsage,
   collectStandardRunFinishedDetails,
-  getNonEmptyString,
-  isRecord,
 } from "./converters/usage";
 import type { AgentRunFinishedDetails } from "./converters/usage";
 import { createStateEventNormalizer } from "./state-delta";
@@ -1709,6 +1710,8 @@ export class BuiltInAgent extends AbstractAgent {
 
       (async () => {
         let terminalEventEmitted = false;
+        // Usage of every finished model step, for a RUN_ERROR mid-loop.
+        const stepUsage: AgentRunFinishedDetails = {};
         let messageId = randomUUID();
         let reasoningMessageId = randomUUID();
         let isInReasoning = false;
@@ -2279,23 +2282,24 @@ export class BuiltInAgent extends AbstractAgent {
                 break;
               }
 
+              case "finish-step": {
+                collectAISDKStepUsage(
+                  part as unknown as Record<string, unknown>,
+                  stepUsage,
+                  aisdkModelIdentity(streamTextParams.model),
+                );
+                break;
+              }
+
               case "finish": {
                 // Emit run finished event
-                const model = streamTextParams.model as unknown;
                 const finishedEvent = {
                   type: EventType.RUN_FINISHED,
                   threadId: input.threadId,
                   runId: input.runId,
                   ...getAISDKRunFinishedDetails(
                     part as unknown as Record<string, unknown>,
-                    {
-                      provider: isRecord(model)
-                        ? getNonEmptyString(model.provider)
-                        : undefined,
-                      model: isRecord(model)
-                        ? getNonEmptyString(model.modelId)
-                        : undefined,
-                    },
+                    aisdkModelIdentity(streamTextParams.model),
                   ),
                   ...(pendingInterrupts.length > 0
                     ? {
@@ -2334,6 +2338,7 @@ export class BuiltInAgent extends AbstractAgent {
                         : `AI SDK stream error: ${JSON.stringify(part)}`,
                   threadId: input.threadId,
                   runId: input.runId,
+                  ...accruedUsage(stepUsage),
                 } as RunErrorEvent;
                 subscriber.next(runErrorEvent);
                 terminalEventEmitted = true;
@@ -2355,7 +2360,6 @@ export class BuiltInAgent extends AbstractAgent {
               // this path never set `needsApproval`.
               case "start":
               case "start-step":
-              case "finish-step":
               case "text-end":
               case "source":
               case "file":
@@ -2393,6 +2397,7 @@ export class BuiltInAgent extends AbstractAgent {
                 type: EventType.RUN_FINISHED,
                 threadId: input.threadId,
                 runId: input.runId,
+                ...accruedUsage(stepUsage),
                 ...(pendingInterrupts.length > 0
                   ? {
                       outcome: {
@@ -2418,6 +2423,7 @@ export class BuiltInAgent extends AbstractAgent {
               message: error instanceof Error ? error.message : String(error),
               threadId: input.threadId,
               runId: input.runId,
+              ...accruedUsage(stepUsage),
             } as RunErrorEvent;
             subscriber.next(runErrorEvent);
             terminalEventEmitted = true;
@@ -2684,6 +2690,7 @@ export class BuiltInAgent extends AbstractAgent {
               message: error instanceof Error ? error.message : String(error),
               threadId: input.threadId,
               runId: input.runId,
+              ...accruedUsage(runFinishedDetails),
             } as RunErrorEvent;
             subscriber.next(runErrorEvent);
             subscriber.error(error);
