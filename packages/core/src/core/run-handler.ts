@@ -352,7 +352,21 @@ export class RunHandler {
    * so follow-ups never deadlock and a new run after Stop is never blocked on
    * a lingering tool handler.
    */
-  private _runQueueTails = new WeakMap<AbstractAgent, Promise<void>>();
+  private _runQueueTails = new WeakMap<
+    AbstractAgent,
+    {
+      promise: Promise<void>;
+      releaseIfIdle: () => void;
+    }
+  >();
+
+  /**
+   * Release hook for an agent currently executing `onAgentRunStarted`
+   * subscribers. If an async subscriber re-enters `runAgent` for the same
+   * agent and awaits it, invoking this hook releases the outer run's queue
+   * slot so the nested run can complete instead of deadlocking.
+   */
+  private _runStartedNotifiers = new WeakMap<AbstractAgent, () => void>();
 
   /**
    * Tracks the active underlying `agent.runAgent` / `agent.connectAgent`
@@ -364,6 +378,7 @@ export class RunHandler {
     AbstractAgent,
     {
       isSettled: () => boolean;
+      isIdleAfterInitialize: () => boolean;
       waitForDetachOrSettle: () => Promise<void>;
     }
   >();
@@ -643,12 +658,18 @@ export class RunHandler {
    * `activeRunDetach$` and `activeRunCompletionPromise` are assigned.
    */
   private async detachActivePipeline(agent: AbstractAgent): Promise<void> {
+    const wasRunningBeforeDetach = Boolean(agent.isRunning);
     if (typeof agent.detachActiveRun === "function") {
       await agent.detachActiveRun();
     }
     const active = this._activePipelines.get(agent);
     if (active && !active.isSettled()) {
       await active.waitForDetachOrSettle();
+      if (wasRunningBeforeDetach && !active.isSettled() && !agent.isRunning) {
+        // Let the detached invoke() microtask run its finally block so
+        // `_activePipelines` is cleared before the next invocation starts.
+        await Promise.resolve();
+      }
     }
   }
 
@@ -667,6 +688,9 @@ export class RunHandler {
     agent: AbstractAgent,
     publishCompletion: boolean,
     invoke: () => Promise<T>,
+    onPipelineCreated?: (pipeline: {
+      isIdleAfterInitialize: () => boolean;
+    }) => void,
   ): Promise<T> {
     let settled = false;
     let resolveSettled!: () => void;
@@ -675,6 +699,7 @@ export class RunHandler {
     });
 
     let enteredOnInitialize = false;
+    let observedRunning = false;
     let initialized = false;
     let resolveInitialized!: () => void;
     const initializedPromise = new Promise<void>((resolve) => {
@@ -706,6 +731,9 @@ export class RunHandler {
     if (typeof originalOnInitialize === "function") {
       wrappedOnInitialize = async (...args: unknown[]) => {
         enteredOnInitialize = true;
+        if (agent.isRunning) {
+          observedRunning = true;
+        }
         try {
           return await originalOnInitialize.apply(agent, args);
         } finally {
@@ -741,6 +769,12 @@ export class RunHandler {
 
     const pipeline = {
       isSettled: () => settled,
+      isIdleAfterInitialize: () =>
+        !settled &&
+        enteredOnInitialize &&
+        initialized &&
+        observedRunning &&
+        !agent.isRunning,
       waitForDetachOrSettle: async () => {
         if (settled) return;
         // If this pipeline is suspended inside `await onInitialize(...)`,
@@ -748,10 +782,9 @@ export class RunHandler {
         // `activeRunDetach$` does not exist yet. Wait for `onInitialize` to
         // finish (or the pipeline to settle), yield until `AbstractAgent`
         // publishes `activeRunDetach$`, then detach it cleanly.
-        if (enteredOnInitialize) {
-          if (!initialized) {
-            await Promise.race([settledPromise, initializedPromise]);
-          }
+        let detachedAfterInit = false;
+        if (enteredOnInitialize && !initialized) {
+          await Promise.race([settledPromise, initializedPromise]);
           if (settled) return;
           for (let tick = 0; tick < 5; tick++) {
             if (settled || agentInternals.activeRunDetach$ !== undefined) {
@@ -764,18 +797,21 @@ export class RunHandler {
             agentInternals.activeRunDetach$ !== undefined &&
             typeof agent.detachActiveRun === "function"
           ) {
+            detachedAfterInit = true;
             await agent.detachActiveRun();
           }
         }
-        if (
-          !settled &&
-          (agentInternals.activeRunDetach$ !== undefined || agent.isRunning)
-        ) {
+        if (!settled && agent.isRunning) {
           await settledPromise;
+        } else if (!settled && detachedAfterInit) {
+          // Allow the just-detached invoke() microtask to run its finally
+          // block and clear `_activePipelines` before the next invocation.
+          await Promise.resolve();
         }
       },
     };
     this._activePipelines.set(agent, pipeline);
+    onPipelineCreated?.(pipeline);
 
     try {
       return await invoke();
@@ -914,14 +950,24 @@ export class RunHandler {
         return { result: undefined, newMessages: [] };
       }
 
-      if (this._activePipelines.has(agent)) {
-        await this.detachActivePipeline(agent);
+      const seenPipelines = new Set<object>();
+      while (true) {
         if (
           this._connectionGenerations.get(agent) !== connection ||
           (agent.threadId ?? null) !== incomingThreadId
         ) {
           return { result: undefined, newMessages: [] };
         }
+        const activePipeline = this._activePipelines.get(agent);
+        if (
+          !activePipeline ||
+          activePipeline.isSettled() ||
+          seenPipelines.has(activePipeline)
+        ) {
+          break;
+        }
+        seenPipelines.add(activePipeline);
+        await this.detachActivePipeline(agent);
       }
 
       const runAgentResult = await this.trackAgentPipeline(agent, false, () =>
@@ -1012,25 +1058,92 @@ export class RunHandler {
      */
     followUpOf?: AbortController,
   ): Promise<RunAgentResult> {
-    const previousRun = this._runQueueTails.get(agent);
-    let resolveRunSlot!: () => void;
-    const currentRunSlot = new Promise<void>((resolve) => {
-      resolveRunSlot = resolve;
-    });
-    this._runQueueTails.set(agent, currentRunSlot);
-    let runSlotReleased = false;
-    const releaseRunSlot = () => {
-      if (runSlotReleased) return;
-      runSlotReleased = true;
-      if (this._runQueueTails.get(agent) === currentRunSlot) {
-        this._runQueueTails.delete(agent);
-      }
-      resolveRunSlot();
+    // Capture the thread this run was requested for before waiting in the
+    // queue so a thread switch during the wait cancels the stale queued run
+    // instead of dispatching its arguments against the new thread.
+    const queuedThreadId = agent.threadId ?? null;
+
+    // Every run that is not a recursive follow-up gets its own controller upon
+    // entering the queue; follow-ups share the controller of the run they
+    // continue. Whether a call is a follow-up is passed explicitly rather than
+    // inferred from the depth, because a run started after Stop, while the
+    // stopped run's tool handlers are still settling, must not inherit the
+    // aborted controller. Registering the controller before awaiting
+    // `previousRun` ensures `stopAgent()` cancels already-queued runs while
+    // requests submitted after Stop receive a fresh controller.
+    const isFollowUp = followUpOf !== undefined;
+    const controller = followUpOf ?? new AbortController();
+    let controllerReleased = false;
+    const releaseController = () => {
+      if (controllerReleased || isFollowUp) return;
+      controllerReleased = true;
+      const controllers = this._runAbortControllers.get(agent);
+      controllers?.delete(controller);
+      if (controllers?.size === 0) this._runAbortControllers.delete(agent);
     };
+
+    if (isFollowUp && controller.signal.aborted) {
+      continuationHandoff?.cancel();
+      return { result: undefined, newMessages: [] };
+    }
+
+    if (!isFollowUp) {
+      const controllers =
+        this._runAbortControllers.get(agent) ?? new Set<AbortController>();
+      controllers.add(controller);
+      this._runAbortControllers.set(agent, controllers);
+    }
+
+    // If an outer `runAgent` on the same agent is currently awaiting an async
+    // `onAgentRunStarted` subscriber, release its queue slot so a reentrant
+    // `await core.runAgent({ agent })` inside that subscriber can proceed
+    // instead of deadlocking on the outer run's slot.
+    this._runStartedNotifiers.get(agent)?.();
+
+    let activeRunPipeline: { isIdleAfterInitialize: () => boolean } | undefined;
+    let releaseRunSlot!: () => void;
+    const acquireRunSlot = (): Promise<void> | undefined => {
+      const previousRun = this._runQueueTails.get(agent);
+      previousRun?.releaseIfIdle();
+      let resolveSlot!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        resolveSlot = resolve;
+      });
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        if (this._runQueueTails.get(agent) === slotEntry) {
+          this._runQueueTails.delete(agent);
+        }
+        resolveSlot();
+      };
+      const slotEntry = {
+        promise,
+        releaseIfIdle: () => {
+          if (activeRunPipeline?.isIdleAfterInitialize()) {
+            release();
+          }
+        },
+      };
+      this._runQueueTails.set(agent, slotEntry);
+      releaseRunSlot = release;
+      return previousRun?.promise;
+    };
+
+    const previousRun = acquireRunSlot();
 
     try {
       if (previousRun) {
         await previousRun;
+      }
+
+      if (
+        controller.signal.aborted ||
+        (agent.threadId ?? null) !== queuedThreadId
+      ) {
+        continuationHandoff?.cancel();
+        return { result: undefined, newMessages: [] };
       }
 
       this._connectionGenerations.set(agent, {});
@@ -1053,6 +1166,8 @@ export class RunHandler {
         if (headersApplied) await headersApplied;
       } catch (error) {
         continuationHandoff?.cancel();
+        releaseController();
+        releaseRunSlot();
         await this._internal.emitError({
           error: error instanceof Error ? error : new Error(String(error)),
           code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
@@ -1061,6 +1176,14 @@ export class RunHandler {
             threadId: originatingThreadId,
           },
         });
+        return { result: undefined, newMessages: [] };
+      }
+
+      if (
+        controller.signal.aborted ||
+        (agent.threadId ?? null) !== queuedThreadId
+      ) {
+        continuationHandoff?.cancel();
         return { result: undefined, newMessages: [] };
       }
 
@@ -1090,6 +1213,14 @@ export class RunHandler {
         }
       }
 
+      if (
+        controller.signal.aborted ||
+        (agent.threadId ?? null) !== queuedThreadId
+      ) {
+        continuationHandoff?.cancel();
+        return { result: undefined, newMessages: [] };
+      }
+
       const resumedRunId = this._internal.stateManager.getContinuationRunId(
         agent,
         {
@@ -1107,13 +1238,6 @@ export class RunHandler {
             )
           : undefined);
 
-      // Every run that is not a recursive follow-up gets its own controller;
-      // follow-ups share the controller of the run they continue. Whether a
-      // call is a follow-up is passed explicitly rather than inferred from the
-      // depth, because a run started after Stop, while the stopped run's tool
-      // handlers are still settling, must not inherit the aborted controller.
-      const isFollowUp = followUpOf !== undefined;
-      const controller = followUpOf ?? new AbortController();
       // The depth is claimed in the same synchronous step as the intercept
       // decision, so two runs started in one tick cannot both see depth 0.
       const depth = this._runDepths.get(agent) ?? 0;
@@ -1130,13 +1254,6 @@ export class RunHandler {
           : undefined) ??
         randomUUID();
 
-      if (!isFollowUp) {
-        const controllers =
-          this._runAbortControllers.get(agent) ?? new Set<AbortController>();
-        controllers.add(controller);
-        this._runAbortControllers.set(agent, controllers);
-      }
-
       if (depth === 0) {
         // Intercept agent.abortRun() so that calling it directly (not via
         // stopAgent) also aborts in-flight tool execution and prevents
@@ -1152,6 +1269,31 @@ export class RunHandler {
       const previousRequestId = this._activeRequestIds.get(agent);
       this._activeRequestIds.set(agent, requestId);
 
+      let runStateCleanedUp = false;
+      const cleanupRunState = () => {
+        if (runStateCleanedUp) return;
+        runStateCleanedUp = true;
+        const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;
+        this._runDepths.set(agent, remainingDepth);
+        // Drop this chain's controller once the chain ends, so a finished,
+        // aborted run does not mark later errors as user-aborted.
+        releaseController();
+        // Restore the original abortRun only once none of the agent's runs is
+        // in flight: an overlapping run on the same agent still needs it.
+        if (remainingDepth === 0) {
+          const originalAbortRun = this._originalAbortRuns.get(agent);
+          if (originalAbortRun) {
+            agent.abortRun = originalAbortRun;
+            this._originalAbortRuns.delete(agent);
+          }
+        }
+        if (previousRequestId === undefined) {
+          this._activeRequestIds.delete(agent);
+        } else {
+          this._activeRequestIds.set(agent, previousRequestId);
+        }
+      };
+
       try {
         if (depth === 0) {
           // Notify subscribers (e.g. the inspector) about the agent that is
@@ -1160,17 +1302,102 @@ export class RunHandler {
           // invisible to subscribers. Fired once while the agent has runs in
           // flight; follow-ups and overlapping runs reuse the same instance and
           // need no re-notification.
-          await this._internal.notifySubscribers(
-            (subscriber) =>
-              subscriber.onAgentRunStarted?.({
-                copilotkit: this.core,
-                agent,
-              }),
-            "Subscriber onAgentRunStarted error:",
-          );
+          //
+          // If an async subscriber re-enters `core.runAgent({ agent })` and
+          // awaits it, `releaseForReentry` frees this run's queue slot so the
+          // nested run can complete instead of deadlocking, and we re-acquire
+          // a queue slot once notification finishes.
+          let releasedForRunStarted = false;
+          const releaseForReentry = () => {
+            releasedForRunStarted = true;
+            releaseRunSlot();
+          };
+          let activeStartCallbacks = 0;
+          const enterStartCallback = () => {
+            activeStartCallbacks += 1;
+            this._runStartedNotifiers.set(agent, releaseForReentry);
+          };
+          const leaveStartCallback = () => {
+            activeStartCallbacks -= 1;
+            if (
+              activeStartCallbacks === 0 &&
+              this._runStartedNotifiers.get(agent) === releaseForReentry
+            ) {
+              this._runStartedNotifiers.delete(agent);
+            }
+          };
+          try {
+            await this._internal.notifySubscribers((subscriber) => {
+              if (!subscriber.onAgentRunStarted) return;
+              enterStartCallback();
+              let result: void | Promise<void>;
+              try {
+                result = subscriber.onAgentRunStarted({
+                  copilotkit: this.core,
+                  agent,
+                });
+              } catch (error) {
+                leaveStartCallback();
+                throw error;
+              }
+              if (
+                result &&
+                typeof (result as PromiseLike<void>).then === "function"
+              ) {
+                return Promise.resolve(result).finally(leaveStartCallback);
+              }
+              leaveStartCallback();
+              return result;
+            }, "Subscriber onAgentRunStarted error:");
+          } finally {
+            if (this._runStartedNotifiers.get(agent) === releaseForReentry) {
+              this._runStartedNotifiers.delete(agent);
+            }
+          }
+
+          if (
+            controller.signal.aborted ||
+            (agent.threadId ?? null) !== queuedThreadId
+          ) {
+            logicalHandoff?.cancel();
+            return { result: undefined, newMessages: [] };
+          }
+
+          if (releasedForRunStarted) {
+            const previousBeforeResume = acquireRunSlot();
+            if (previousBeforeResume) {
+              await previousBeforeResume;
+            }
+            if (
+              controller.signal.aborted ||
+              (agent.threadId ?? null) !== queuedThreadId
+            ) {
+              logicalHandoff?.cancel();
+              return { result: undefined, newMessages: [] };
+            }
+            this._connectionGenerations.set(agent, {});
+            this._runGenerations.set(agent, {});
+          }
         }
 
-        if (this._activePipelines.has(agent)) {
+        const seenPipelines = new Set<object>();
+        while (true) {
+          if (
+            controller.signal.aborted ||
+            (agent.threadId ?? null) !== queuedThreadId
+          ) {
+            logicalHandoff?.cancel();
+            return { result: undefined, newMessages: [] };
+          }
+          const activePipeline = this._activePipelines.get(agent);
+          if (
+            !activePipeline ||
+            activePipeline.isSettled() ||
+            seenPipelines.has(activePipeline)
+          ) {
+            break;
+          }
+          seenPipelines.add(activePipeline);
           await this.detachActivePipeline(agent);
         }
 
@@ -1259,9 +1486,15 @@ export class RunHandler {
             agent.threadId,
           ),
         };
-        const runAgentResult = await this.trackAgentPipeline(agent, true, () =>
-          agent.runAgent(agentRunInput, agentSubscriber),
+        const runAgentResult = await this.trackAgentPipeline(
+          agent,
+          true,
+          () => agent.runAgent(agentRunInput, agentSubscriber),
+          (pipeline) => {
+            activeRunPipeline = pipeline;
+          },
         );
+        activeRunPipeline = undefined;
         if (!started) {
           logicalHandoff?.cancel();
         }
@@ -1281,6 +1514,8 @@ export class RunHandler {
         });
       } catch (error) {
         logicalHandoff?.cancel();
+        cleanupRunState();
+        releaseRunSlot();
         const runError =
           error instanceof Error ? error : new Error(String(error));
         const context: Record<string, any> = {};
@@ -1294,31 +1529,10 @@ export class RunHandler {
         });
         return { result: undefined, newMessages: [] };
       } finally {
-        const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;
-        this._runDepths.set(agent, remainingDepth);
-        // Drop this chain's controller once the chain ends, so a finished,
-        // aborted run does not mark later errors as user-aborted.
-        if (!isFollowUp) {
-          const controllers = this._runAbortControllers.get(agent);
-          controllers?.delete(controller);
-          if (controllers?.size === 0) this._runAbortControllers.delete(agent);
-        }
-        // Restore the original abortRun only once none of the agent's runs is
-        // in flight: an overlapping run on the same agent still needs it.
-        if (remainingDepth === 0) {
-          const originalAbortRun = this._originalAbortRuns.get(agent);
-          if (originalAbortRun) {
-            agent.abortRun = originalAbortRun;
-            this._originalAbortRuns.delete(agent);
-          }
-        }
-        if (previousRequestId === undefined) {
-          this._activeRequestIds.delete(agent);
-        } else {
-          this._activeRequestIds.set(agent, previousRequestId);
-        }
+        cleanupRunState();
       }
     } finally {
+      releaseController();
       releaseRunSlot();
     }
   }
