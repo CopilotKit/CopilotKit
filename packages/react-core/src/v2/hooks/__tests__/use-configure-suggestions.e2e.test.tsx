@@ -1,5 +1,11 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import {
   renderWithCopilotKit,
   MockStepwiseAgent,
@@ -9,15 +15,18 @@ import {
 import { useConfigureSuggestions } from "../use-configure-suggestions";
 import { useSuggestions } from "../use-suggestions";
 import { DEFAULT_AGENT_ID, randomUUID } from "@copilotkit/shared";
-import { Suggestion } from "@copilotkit/core";
-import {
-  AbstractAgent,
+import type { Suggestion } from "@copilotkit/core";
+import type {
   AgentSubscriber,
   Message,
   RunAgentParameters,
   RunAgentResult,
 } from "@ag-ui/client";
-import { useCopilotKit } from "../../providers/CopilotKitProvider";
+import { AbstractAgent } from "@ag-ui/client";
+import {
+  CopilotKitProvider,
+  useCopilotKit,
+} from "../../providers/CopilotKitProvider";
 
 class ImmediateSuggestionsProviderAgent extends AbstractAgent {
   constructor(private responses: Suggestion[]) {
@@ -691,6 +700,45 @@ describe("useConfigureSuggestions dependencies", () => {
       expect(screen.getByTestId("suggestions-json").textContent).toContain(
         "Deferred",
       );
+    });
+  });
+});
+
+describe("provider agentId", () => {
+  it("loads dynamic suggestions for the provider's agent when it registers late", async () => {
+    let copilotkitRef: ReturnType<typeof useCopilotKit>["copilotkit"] | null =
+      null;
+
+    const Harness: React.FC = () => {
+      copilotkitRef = useCopilotKit().copilotkit;
+      useConfigureSuggestions({
+        instructions: "Return deterministic suggestions",
+        providerAgentId: "chat",
+        available: "always",
+      });
+      const { suggestions } = useSuggestions();
+      return <div data-testid="provider-count">{suggestions.length}</div>;
+    };
+
+    // No chat around the hook, so it must use the provider's agentId.
+    render(
+      <CopilotKitProvider agentId="chat">
+        <Harness />
+      </CopilotKitProvider>,
+    );
+
+    const agent = new ImmediateSuggestionsProviderAgent([
+      { title: "Hello", message: "Say hello", isLoading: false },
+    ]);
+    agent.agentId = "chat";
+
+    // The agent shows up after the first render, like when runtime info loads.
+    await act(async () => {
+      copilotkitRef!.addAgent__unsafe_dev_only({ id: "chat", agent });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("provider-count").textContent).toBe("1");
     });
   });
 });
