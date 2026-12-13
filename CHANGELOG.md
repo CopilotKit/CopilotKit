@@ -16,6 +16,49 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.92.1 - 2026-12-13
+
+This release improves streaming reliability and run handling in the runtime, adds accessibility and production polish to the A2UI and Inspector surfaces, and fixes several chat input and message-queueing issues in React. It also includes a security fix — upgrading is recommended.
+
+### Features
+
+#### Runtime
+- `/connect` requests now forward `lastSeenEventId` to `AgentRunner.connect`, allowing compatible self-hosted runtimes to resume a stream from the last event a client received. Explicitly empty and omitted cursors are handled distinctly. (#8581)
+- Added `connectReplayRunLimit` to cap how much history a cursorless `/connect` replays. (#8781)
+
+### Fixes
+
+#### Runtime
+- Preserve a run's ending when Intelligence stops acknowledging events. (#8789)
+- Validate non-Zod tool arguments (Valibot, ArkType, and other Standard Schema libraries) in `BuiltInAgent` before they reach a tool's `execute`. Invalid arguments are now rejected with the offending field path in the error message, and validated values — including schema defaults and transforms — are forwarded. Zod validation is unchanged. (#8072)
+- Drop state-delta operations whose `path` or `from` references unsafe prototype pointer segments (`__proto__`, or `constructor` immediately followed by `prototype`), so they neither mutate tracked state nor appear in normalized deltas. Ordinary `constructor` and `prototype` field names are still supported. (#8073)
+- Report `status: "error"` when a `render_ui` call has every operation rejected and nothing is drawn, with the rejection details retained so the model can correct the call. Calls with at least one accepted operation still report `"rendered"`. (#8273)
+
+#### React
+- Fixed `CopilotChatInput` throwing "Maximum update depth exceeded" and dropping characters during rapid input bursts by skipping no-op slash-command query updates. (#8048)
+- Messages submitted while a send is waiting — behind a human-in-the-loop confirmation card, an in-flight run, or a pending connection — now appear the moment the composer clears, stay visible without duplication, keep their order, and are sent once the block resolves. New optional `queuedMessages` props on `CopilotChatView` and `CopilotChatMessageView` expose these in custom layouts. (#8266)
+
+#### React Native
+- Resolve successful responses on Android when OkHttp reports only the final `readyState === 4` event. A `200` with a body no longer fails with a spurious network error; the safety net now only fires on genuine transport failures (`status === 0`). (#8110)
+
+#### runtime-client-gql
+- Close the GraphQL stream after a handled error so consumers awaiting the next chunk no longer hang. With no handler configured, the error is surfaced through the generic error path instead of being dropped. (#7743)
+
+#### A2UI
+- Choice chips now expose their selected state via `aria-pressed` to assistive technology across React and Vue, and Vue chips are marked `type="button"` so they don't submit forms. (#7744)
+- Unknown-component diagnostics are now hidden from end users in production builds across React and Vue, while development builds keep the `Unknown component: <type>` message. Sibling nodes continue to render. (#8265)
+
+#### Web Inspector
+- Header resolution failures are now surfaced in the Inspector: they are classified as run errors so they appear in the error UI, and failed thread overrides restore the pinned thread. (#8271, #4e71083)
+- Aligned the news launcher's accessible name with its visible "New" + title text (WCAG 2.5.3) and verified the badge contrast. (#8240)
+
+#### Shared
+- `stripIntelligenceRoutingFields` now also removes the `organization_id` and `project_id` fields the Intelligence gateway adds to relayed events, eliminating repeated AG-UI enforcement warnings per event. (#8252)
+
+### Security
+
+This release includes a security fix. Upgrading is recommended.
+
 ## 1.92.0 - 2026-12-08
 
 This release includes an important security fix for credentialed CORS handling, along with several reliability and layout fixes across the runtime and React packages. Upgrading is recommended.
