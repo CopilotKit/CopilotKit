@@ -337,6 +337,37 @@ export class RunHandler {
   private _connectionGenerations = new WeakMap<AbstractAgent, object>();
   private _runGenerations = new WeakMap<AbstractAgent, object>();
 
+  /**
+   * FIFO serialization tail for in-flight `runAgent` calls per agent.
+   *
+   * `@ag-ui/client`'s `AbstractAgent.runAgent` sets `isRunning = true`
+   * synchronously and then yields at `await this.onInitialize(...)` before
+   * creating `activeRunDetach$` and `activeRunCompletionPromise`. Serializing
+   * `runAgent` per agent prevents a second send during that window (or before
+   * `agent.runAgent` starts) from seeing a no-op `detachActiveRun()` and
+   * overlapping or pre-empting the in-flight run.
+   *
+   * Each slot releases as soon as `agent.runAgent(...)` settles — before
+   * `processAgentResult` runs frontend tool handlers or recursive follow-ups —
+   * so follow-ups never deadlock and a new run after Stop is never blocked on
+   * a lingering tool handler.
+   */
+  private _runQueueTails = new WeakMap<AbstractAgent, Promise<void>>();
+
+  /**
+   * Tracks the active underlying `agent.runAgent` / `agent.connectAgent`
+   * pipeline on each agent across `@ag-ui/client`'s `await this.onInitialize`
+   * window so `detachActivePipeline` can wait for `activeRunDetach$` to be
+   * published and tear it down before starting a replacement pipeline.
+   */
+  private _activePipelines = new WeakMap<
+    AbstractAgent,
+    {
+      isSettled: () => boolean;
+      waitForDetachOrSettle: () => Promise<void>;
+    }
+  >();
+
   private _interactionAbortControllers = new WeakMap<
     AbstractAgent,
     {
@@ -607,6 +638,182 @@ export class RunHandler {
   }
 
   /**
+   * Detach any active pipeline on `agent`, including one suspended inside
+   * `@ag-ui/client`'s `await this.onInitialize(...)` window before
+   * `activeRunDetach$` and `activeRunCompletionPromise` are assigned.
+   */
+  private async detachActivePipeline(agent: AbstractAgent): Promise<void> {
+    if (typeof agent.detachActiveRun === "function") {
+      await agent.detachActiveRun();
+    }
+    const active = this._activePipelines.get(agent);
+    if (active && !active.isSettled()) {
+      await active.waitForDetachOrSettle();
+    }
+  }
+
+  /**
+   * Executes `invoke` (`agent.runAgent` or `agent.connectAgent`) while tracking
+   * its initialization and settlement lifecycle in `_activePipelines`.
+   *
+   * When `publishCompletion` is true (`runAgent`), also publishes a provisional
+   * `activeRunCompletionPromise` on `agent` before `invoke` begins so external
+   * serialization guards (`isRunCompletionAware`, e.g. React and Angular chat
+   * composers) observe the in-flight run during `@ag-ui/client`'s
+   * `await this.onInitialize(...)` window before `AbstractAgent` assigns its
+   * own completion promise.
+   */
+  private async trackAgentPipeline<T>(
+    agent: AbstractAgent,
+    publishCompletion: boolean,
+    invoke: () => Promise<T>,
+  ): Promise<T> {
+    let settled = false;
+    let resolveSettled!: () => void;
+    const settledPromise = new Promise<void>((resolve) => {
+      resolveSettled = resolve;
+    });
+
+    let enteredOnInitialize = false;
+    let initialized = false;
+    let resolveInitialized!: () => void;
+    const initializedPromise = new Promise<void>((resolve) => {
+      resolveInitialized = resolve;
+    });
+
+    const markInitialized = () => {
+      if (initialized) return;
+      initialized = true;
+      resolveInitialized();
+    };
+
+    // Intercept `onInitialize` for the duration of this call so we observe the
+    // end of `@ag-ui/client`'s `await this.onInitialize(...)` even when a
+    // subscriber returns `{ stopPropagation: true }` or throws.
+    const agentInternals = agent as unknown as {
+      onInitialize?: (...args: unknown[]) => Promise<unknown>;
+      activeRunDetach$?: unknown;
+      activeRunCompletionPromise?: Promise<void>;
+    };
+    const hadOwnOnInitialize = Object.prototype.hasOwnProperty.call(
+      agent,
+      "onInitialize",
+    );
+    const originalOnInitialize = agentInternals.onInitialize;
+    let wrappedOnInitialize:
+      | ((...args: unknown[]) => Promise<unknown>)
+      | undefined;
+    if (typeof originalOnInitialize === "function") {
+      wrappedOnInitialize = async (...args: unknown[]) => {
+        enteredOnInitialize = true;
+        try {
+          return await originalOnInitialize.apply(agent, args);
+        } finally {
+          markInitialized();
+        }
+      };
+      try {
+        agentInternals.onInitialize = wrappedOnInitialize;
+      } catch {
+        wrappedOnInitialize = undefined;
+        markInitialized();
+      }
+    } else {
+      markInitialized();
+    }
+
+    const hadOwnCompletion = Object.prototype.hasOwnProperty.call(
+      agent,
+      "activeRunCompletionPromise",
+    );
+    let publishedProvisionalCompletion = false;
+    if (
+      publishCompletion &&
+      agentInternals.activeRunCompletionPromise === undefined
+    ) {
+      try {
+        agentInternals.activeRunCompletionPromise = settledPromise;
+        publishedProvisionalCompletion = true;
+      } catch {
+        // Non-writable property on a custom or mocked agent — degrade safely.
+      }
+    }
+
+    const pipeline = {
+      isSettled: () => settled,
+      waitForDetachOrSettle: async () => {
+        if (settled) return;
+        // If this pipeline is suspended inside `await onInitialize(...)`,
+        // `detachActiveRun()` above returned early as a no-op because
+        // `activeRunDetach$` does not exist yet. Wait for `onInitialize` to
+        // finish (or the pipeline to settle), yield until `AbstractAgent`
+        // publishes `activeRunDetach$`, then detach it cleanly.
+        if (enteredOnInitialize) {
+          if (!initialized) {
+            await Promise.race([settledPromise, initializedPromise]);
+          }
+          if (settled) return;
+          for (let tick = 0; tick < 5; tick++) {
+            if (settled || agentInternals.activeRunDetach$ !== undefined) {
+              break;
+            }
+            await Promise.resolve();
+          }
+          if (settled) return;
+          if (
+            agentInternals.activeRunDetach$ !== undefined &&
+            typeof agent.detachActiveRun === "function"
+          ) {
+            await agent.detachActiveRun();
+          }
+        }
+        if (
+          !settled &&
+          (agentInternals.activeRunDetach$ !== undefined || agent.isRunning)
+        ) {
+          await settledPromise;
+        }
+      },
+    };
+    this._activePipelines.set(agent, pipeline);
+
+    try {
+      return await invoke();
+    } finally {
+      settled = true;
+      markInitialized();
+      if (
+        wrappedOnInitialize !== undefined &&
+        agentInternals.onInitialize === wrappedOnInitialize
+      ) {
+        if (hadOwnOnInitialize) {
+          agentInternals.onInitialize = originalOnInitialize;
+        } else {
+          delete agentInternals.onInitialize;
+        }
+      }
+      if (
+        publishedProvisionalCompletion &&
+        agentInternals.activeRunCompletionPromise === settledPromise
+      ) {
+        try {
+          if (hadOwnCompletion) {
+            agentInternals.activeRunCompletionPromise = undefined;
+          } else {
+            delete agentInternals.activeRunCompletionPromise;
+          }
+        } catch {
+          // Non-configurable or non-writable property — ignore.
+        }
+      }
+      if (this._activePipelines.get(agent) === pipeline) {
+        this._activePipelines.delete(agent);
+      }
+      resolveSettled();
+    }
+  }
+
+  /**
    * Connect an agent (establish initial connection)
    */
   async connectAgent({
@@ -641,7 +848,7 @@ export class RunHandler {
       // interfering. This stays unconditional — both fresh restores and
       // churn re-connects need the previous socket torn down before a new
       // one can open.
-      await agent.detachActiveRun();
+      await this.detachActivePipeline(agent);
       if (
         this._connectionGenerations.get(agent) !== connection ||
         (agent.threadId ?? null) !== incomingThreadId
@@ -707,16 +914,28 @@ export class RunHandler {
         return { result: undefined, newMessages: [] };
       }
 
-      const runAgentResult = await agent.connectAgent(
-        {
-          forwardedProps: this._internal.getPropertiesForAgent(agent.agentId),
-          tools: this.buildFrontendTools(agent.agentId),
-          context: this._internal.getContextForAgent(
-            agent.agentId,
-            agent.threadId,
-          ),
-        },
-        this.createAgentErrorSubscriber(agent, "connect"),
+      if (this._activePipelines.has(agent)) {
+        await this.detachActivePipeline(agent);
+        if (
+          this._connectionGenerations.get(agent) !== connection ||
+          (agent.threadId ?? null) !== incomingThreadId
+        ) {
+          return { result: undefined, newMessages: [] };
+        }
+      }
+
+      const runAgentResult = await this.trackAgentPipeline(agent, false, () =>
+        agent.connectAgent(
+          {
+            forwardedProps: this._internal.getPropertiesForAgent(agent.agentId),
+            tools: this.buildFrontendTools(agent.agentId),
+            context: this._internal.getContextForAgent(
+              agent.agentId,
+              agent.threadId,
+            ),
+          },
+          this.createAgentErrorSubscriber(agent, "connect"),
+        ),
       );
 
       // Connecting ends when history is restored, not when a human answers.
@@ -793,283 +1012,314 @@ export class RunHandler {
      */
     followUpOf?: AbortController,
   ): Promise<RunAgentResult> {
-    this._connectionGenerations.set(agent, {});
-    this._runGenerations.set(agent, {});
-    ɵclearAgentInterruptState(agent);
-    // Agent ID is guaranteed to be set by validateAndAssignAgentId
-    if (agent.agentId) {
-      void this._internal.suggestionEngine.clearSuggestions(agent.agentId);
-    }
+    const previousRun = this._runQueueTails.get(agent);
+    let resolveRunSlot!: () => void;
+    const currentRunSlot = new Promise<void>((resolve) => {
+      resolveRunSlot = resolve;
+    });
+    this._runQueueTails.set(agent, currentRunSlot);
+    let runSlotReleased = false;
+    const releaseRunSlot = () => {
+      if (runSlotReleased) return;
+      runSlotReleased = true;
+      if (this._runQueueTails.get(agent) === currentRunSlot) {
+        this._runQueueTails.delete(agent);
+      }
+      resolveRunSlot();
+    };
 
-    // Re-apply current headers (merged on top of the agent's own headers) so
-    // the token in effect right now is what this run carries — not a value
-    // resolved earlier (#1937).
-    const originatingThreadId = agent.threadId;
     try {
-      const headersApplied = this._internal.prepareAgentHeadersForRun(
-        agent,
-        !(agent.agentId && originatingThreadId),
-      );
-      if (headersApplied) await headersApplied;
-    } catch (error) {
-      continuationHandoff?.cancel();
-      await this._internal.emitError({
-        error: error instanceof Error ? error : new Error(String(error)),
-        code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
-        context: {
-          agentId: agent.agentId,
-          threadId: originatingThreadId,
-        },
-      });
-      return { result: undefined, newMessages: [] };
-    }
+      if (previousRun) {
+        await previousRun;
+      }
 
-    // Detach any active run (e.g. a long-lived connectAgent pipeline) before
-    // starting a new run.  We await the detach to ensure the previous pipeline
-    // has fully finalized — its activeRunCompletionPromise resolves once the
-    // observable finalize block runs, which happens synchronously after the
-    // takeUntil signal completes the chain.  This prevents a race where the new
-    // runAgent() overwrites activeRunDetach$ / activeRunCompletionPromise before
-    // the old pipeline can clean up, causing dropped runs.
-    //
-    // Historical note: an earlier version used fire-and-forget (`void`) here
-    // because awaiting caused a deadlock when connectAgent's
-    // ConnectNotImplementedError cleanup was still in-flight.  That deadlock
-    // was resolved in @ag-ui/client ≥0.0.42 where the catchError path
-    // (ConnectNotImplementedError → EMPTY) always runs the finalize block,
-    // so the completion promise now resolves reliably.
-    if (agent.detachActiveRun) {
+      this._connectionGenerations.set(agent, {});
+      this._runGenerations.set(agent, {});
+      ɵclearAgentInterruptState(agent);
+      // Agent ID is guaranteed to be set by validateAndAssignAgentId
+      if (agent.agentId) {
+        void this._internal.suggestionEngine.clearSuggestions(agent.agentId);
+      }
+
+      // Re-apply current headers (merged on top of the agent's own headers) so
+      // the token in effect right now is what this run carries — not a value
+      // resolved earlier (#1937).
+      const originatingThreadId = agent.threadId;
       try {
-        await agent.detachActiveRun();
+        const headersApplied = this._internal.prepareAgentHeadersForRun(
+          agent,
+          !(agent.agentId && originatingThreadId),
+        );
+        if (headersApplied) await headersApplied;
       } catch (error) {
         continuationHandoff?.cancel();
-        throw error;
-      }
-    }
-
-    const resumedRunId = this._internal.stateManager.getContinuationRunId(
-      agent,
-      {
-        threadId: agent.threadId,
-        resume,
-        forwardedProps,
-      },
-    );
-    const logicalHandoff =
-      continuationHandoff ??
-      (resumedRunId
-        ? this._internal.stateManager.markNextRunAsContinuation(
-            agent,
-            resumedRunId,
-          )
-        : undefined);
-
-    // Every run that is not a recursive follow-up gets its own controller;
-    // follow-ups share the controller of the run they continue. Whether a
-    // call is a follow-up is passed explicitly rather than inferred from the
-    // depth, because a run started after Stop, while the stopped run's tool
-    // handlers are still settling, must not inherit the aborted controller.
-    const isFollowUp = followUpOf !== undefined;
-    const controller = followUpOf ?? new AbortController();
-    // The depth is claimed in the same synchronous step as the intercept
-    // decision, so two runs started in one tick cannot both see depth 0.
-    const depth = this._runDepths.get(agent) ?? 0;
-    this._runDepths.set(agent, depth + 1);
-
-    // A follow-up or a resume continues the request that started it. Anything
-    // else is a new request.
-    const continuedRunId =
-      resumedRunId ?? (continuationHandoff ? runId : undefined);
-    const requestId =
-      (continuationHandoff ? this._activeRequestIds.get(agent) : undefined) ??
-      (continuedRunId !== undefined
-        ? this._requestIdByRun.get(continuedRunId)
-        : undefined) ??
-      randomUUID();
-
-    if (!isFollowUp) {
-      const controllers =
-        this._runAbortControllers.get(agent) ?? new Set<AbortController>();
-      controllers.add(controller);
-      this._runAbortControllers.set(agent, controllers);
-    }
-
-    if (depth === 0) {
-      // Intercept agent.abortRun() so that calling it directly (not via
-      // stopAgent) also aborts in-flight tool execution and prevents
-      // follow-up runs.
-      const originalAbortRun = agent.abortRun;
-      this._originalAbortRuns.set(agent, originalAbortRun);
-      agent.abortRun = () => {
-        this.abortAgentRuns(agent);
-        originalAbortRun.call(agent);
-      };
-    }
-
-    const previousRequestId = this._activeRequestIds.get(agent);
-    this._activeRequestIds.set(agent, requestId);
-
-    try {
-      if (depth === 0) {
-        // Notify subscribers (e.g. the inspector) about the agent that is
-        // about to run. Per-thread clones are not in the agent registry, so
-        // onAgentsChanged never fires for them and they would otherwise be
-        // invisible to subscribers. Fired once while the agent has runs in
-        // flight; follow-ups and overlapping runs reuse the same instance and
-        // need no re-notification.
-        await this._internal.notifySubscribers(
-          (subscriber) =>
-            subscriber.onAgentRunStarted?.({
-              copilotkit: this.core,
-              agent,
-            }),
-          "Subscriber onAgentRunStarted error:",
-        );
+        await this._internal.emitError({
+          error: error instanceof Error ? error : new Error(String(error)),
+          code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
+          context: {
+            agentId: agent.agentId,
+            threadId: originatingThreadId,
+          },
+        });
+        return { result: undefined, newMessages: [] };
       }
 
-      let logicalRunId = resumedRunId ?? runId;
-      const agentSubscriber = this.createAgentErrorSubscriber(
-        agent,
-        "run",
-        controller.signal,
-      );
-      let started = false;
-      const onRunStartedEvent = agentSubscriber.onRunStartedEvent;
-      const onRunInitialized = agentSubscriber.onRunInitialized;
-      agentSubscriber.onRunInitialized = async (params) => {
-        this._lastActiveThreadIdsByAgent.set(
-          this.getConnectRestoreKey(agent),
-          params.input.threadId,
-        );
-        logicalHandoff?.bind(params.input);
-        return onRunInitialized?.(params);
-      };
-      agentSubscriber.onRunStartedEvent = async (params) => {
-        started = true;
-        // A continuation keeps reporting under the run it continues; only an
-        // ordinary run adopts the id the transport assigned it.
-        if (!logicalHandoff) {
-          logicalRunId = params.input.runId;
-        }
-        return onRunStartedEvent?.(params);
-      };
-      // Only a run that finished cleanly can leave an advertised call open by
-      // mistake. An interrupted run leaves its calls for the interrupt's
-      // answer, a stopped run ends with a `cancelled` outcome, and a failed
-      // run never finished. The state manager tracks interrupts too, but only
-      // for registered agents, not the per-thread clones that runs use. A
-      // stream can carry more than one run, so one that ends any other way
-      // keeps every call open, even if a later run finishes cleanly.
-      let finishedCleanly = false;
-      let leftCallsOpen = false;
-      const onRunFinishedEvent = agentSubscriber.onRunFinishedEvent;
-      const onRunErrorEvent = agentSubscriber.onRunErrorEvent;
-      const onCustomEvent = agentSubscriber.onCustomEvent;
-      agentSubscriber.onRunFinishedEvent = (params) => {
-        const outcome = params.event.outcome?.type;
-        if (outcome === undefined || outcome === "success") {
-          finishedCleanly = true;
-        } else {
-          leftCallsOpen = true;
-        }
-        return onRunFinishedEvent?.(params);
-      };
-      agentSubscriber.onRunErrorEvent = (params) => {
-        leftCallsOpen = true;
-        return onRunErrorEvent?.(params);
-      };
-      agentSubscriber.onCustomEvent = (params) => {
-        if (params.event.name === "on_interrupt") leftCallsOpen = true;
-        return onCustomEvent?.(params);
-      };
-      // An internal continuation (a human-in-the-loop tool resolved and this is
-      // the recursive follow-up) deliberately does NOT pin the originating run
-      // id on the wire. Pinning it made the transport treat the follow-up as a
-      // resumption of a run it had already completed: it re-delivered that
-      // run's applied half — duplicating every tool call already on the
-      // message, each duplicate carrying empty arguments — and the follow-up's
-      // own tool call never reached client state, so its card never rendered.
+      // Detach any active run (e.g. a long-lived connectAgent pipeline) before
+      // starting a new run.  We await the detach to ensure the previous pipeline
+      // has fully finalized — its activeRunCompletionPromise resolves once the
+      // observable finalize block runs, which happens synchronously after the
+      // takeUntil signal completes the chain.  This prevents a race where the new
+      // runAgent() overwrites activeRunDetach$ / activeRunCompletionPromise before
+      // the old pipeline can clean up, causing dropped runs.
       //
-      // One logical run is still what everything downstream sees: the state
-      // manager re-stamps the continuation's events onto `runId` (passed to
-      // markNextRunAsContinuation), and `logicalRunId` below keeps the result
-      // reported under it. So external tracing still gets a single run without
-      // the wire having to lie about which invocation this is.
-      const pinRunIdOnWire = runId !== undefined && !continuationHandoff;
-      const tools = this.buildFrontendTools(agent.agentId);
-      const agentRunInput = {
-        forwardedProps: {
-          ...this._internal.getPropertiesForAgent(agent.agentId),
-          ...forwardedProps,
-          __copilotkitRequestId: requestId,
-        },
-        ...(resume !== undefined ? { resume } : {}),
-        ...(pinRunIdOnWire ? { runId } : {}),
-        tools,
-        // The thread actually run: a per-thread clone carries its own.
-        context: this._internal.getContextForAgent(
-          agent.agentId,
-          agent.threadId,
-        ),
-      };
-      const runAgentResult = await agent.runAgent(
-        agentRunInput,
-        agentSubscriber,
-      );
-      if (!started) {
-        logicalHandoff?.cancel();
-      }
-      if (logicalRunId !== undefined) {
-        this.rememberRequestId(logicalRunId, requestId);
-      }
-      return await this.processAgentResult({
-        runAgentResult,
-        agent,
-        runId: logicalRunId,
-        runController: controller,
-        advertisedToolNames:
-          finishedCleanly && !leftCallsOpen
-            ? new Set(tools.map((tool) => tool.name))
-            : undefined,
-      });
-    } catch (error) {
-      logicalHandoff?.cancel();
-      const runError =
-        error instanceof Error ? error : new Error(String(error));
-      const context: Record<string, any> = {};
-      if (agent.agentId) {
-        context.agentId = agent.agentId;
-      }
-      await this._internal.emitError({
-        error: runError,
-        code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
-        context,
-      });
-      return { result: undefined, newMessages: [] };
-    } finally {
-      const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;
-      this._runDepths.set(agent, remainingDepth);
-      // Drop this chain's controller once the chain ends, so a finished,
-      // aborted run does not mark later errors as user-aborted.
-      if (!isFollowUp) {
-        const controllers = this._runAbortControllers.get(agent);
-        controllers?.delete(controller);
-        if (controllers?.size === 0) this._runAbortControllers.delete(agent);
-      }
-      // Restore the original abortRun only once none of the agent's runs is
-      // in flight: an overlapping run on the same agent still needs it.
-      if (remainingDepth === 0) {
-        const originalAbortRun = this._originalAbortRuns.get(agent);
-        if (originalAbortRun) {
-          agent.abortRun = originalAbortRun;
-          this._originalAbortRuns.delete(agent);
+      // Historical note: an earlier version used fire-and-forget (`void`) here
+      // because awaiting caused a deadlock when connectAgent's
+      // ConnectNotImplementedError cleanup was still in-flight.  That deadlock
+      // was resolved in @ag-ui/client ≥0.0.42 where the catchError path
+      // (ConnectNotImplementedError → EMPTY) always runs the finalize block,
+      // so the completion promise now resolves reliably.
+      if (
+        typeof agent.detachActiveRun === "function" ||
+        this._activePipelines.has(agent)
+      ) {
+        try {
+          await this.detachActivePipeline(agent);
+        } catch (error) {
+          continuationHandoff?.cancel();
+          throw error;
         }
       }
-      if (previousRequestId === undefined) {
-        this._activeRequestIds.delete(agent);
-      } else {
-        this._activeRequestIds.set(agent, previousRequestId);
+
+      const resumedRunId = this._internal.stateManager.getContinuationRunId(
+        agent,
+        {
+          threadId: agent.threadId,
+          resume,
+          forwardedProps,
+        },
+      );
+      const logicalHandoff =
+        continuationHandoff ??
+        (resumedRunId
+          ? this._internal.stateManager.markNextRunAsContinuation(
+              agent,
+              resumedRunId,
+            )
+          : undefined);
+
+      // Every run that is not a recursive follow-up gets its own controller;
+      // follow-ups share the controller of the run they continue. Whether a
+      // call is a follow-up is passed explicitly rather than inferred from the
+      // depth, because a run started after Stop, while the stopped run's tool
+      // handlers are still settling, must not inherit the aborted controller.
+      const isFollowUp = followUpOf !== undefined;
+      const controller = followUpOf ?? new AbortController();
+      // The depth is claimed in the same synchronous step as the intercept
+      // decision, so two runs started in one tick cannot both see depth 0.
+      const depth = this._runDepths.get(agent) ?? 0;
+      this._runDepths.set(agent, depth + 1);
+
+      // A follow-up or a resume continues the request that started it. Anything
+      // else is a new request.
+      const continuedRunId =
+        resumedRunId ?? (continuationHandoff ? runId : undefined);
+      const requestId =
+        (continuationHandoff ? this._activeRequestIds.get(agent) : undefined) ??
+        (continuedRunId !== undefined
+          ? this._requestIdByRun.get(continuedRunId)
+          : undefined) ??
+        randomUUID();
+
+      if (!isFollowUp) {
+        const controllers =
+          this._runAbortControllers.get(agent) ?? new Set<AbortController>();
+        controllers.add(controller);
+        this._runAbortControllers.set(agent, controllers);
       }
+
+      if (depth === 0) {
+        // Intercept agent.abortRun() so that calling it directly (not via
+        // stopAgent) also aborts in-flight tool execution and prevents
+        // follow-up runs.
+        const originalAbortRun = agent.abortRun;
+        this._originalAbortRuns.set(agent, originalAbortRun);
+        agent.abortRun = () => {
+          this.abortAgentRuns(agent);
+          originalAbortRun.call(agent);
+        };
+      }
+
+      const previousRequestId = this._activeRequestIds.get(agent);
+      this._activeRequestIds.set(agent, requestId);
+
+      try {
+        if (depth === 0) {
+          // Notify subscribers (e.g. the inspector) about the agent that is
+          // about to run. Per-thread clones are not in the agent registry, so
+          // onAgentsChanged never fires for them and they would otherwise be
+          // invisible to subscribers. Fired once while the agent has runs in
+          // flight; follow-ups and overlapping runs reuse the same instance and
+          // need no re-notification.
+          await this._internal.notifySubscribers(
+            (subscriber) =>
+              subscriber.onAgentRunStarted?.({
+                copilotkit: this.core,
+                agent,
+              }),
+            "Subscriber onAgentRunStarted error:",
+          );
+        }
+
+        if (this._activePipelines.has(agent)) {
+          await this.detachActivePipeline(agent);
+        }
+
+        let logicalRunId = resumedRunId ?? runId;
+        const agentSubscriber = this.createAgentErrorSubscriber(
+          agent,
+          "run",
+          controller.signal,
+        );
+        let started = false;
+        const onRunStartedEvent = agentSubscriber.onRunStartedEvent;
+        const onRunInitialized = agentSubscriber.onRunInitialized;
+        agentSubscriber.onRunInitialized = async (params) => {
+          this._lastActiveThreadIdsByAgent.set(
+            this.getConnectRestoreKey(agent),
+            params.input.threadId,
+          );
+          logicalHandoff?.bind(params.input);
+          return onRunInitialized?.(params);
+        };
+        agentSubscriber.onRunStartedEvent = async (params) => {
+          started = true;
+          // A continuation keeps reporting under the run it continues; only an
+          // ordinary run adopts the id the transport assigned it.
+          if (!logicalHandoff) {
+            logicalRunId = params.input.runId;
+          }
+          return onRunStartedEvent?.(params);
+        };
+        // Only a run that finished cleanly can leave an advertised call open by
+        // mistake. An interrupted run leaves its calls for the interrupt's
+        // answer, a stopped run ends with a `cancelled` outcome, and a failed
+        // run never finished. The state manager tracks interrupts too, but only
+        // for registered agents, not the per-thread clones that runs use. A
+        // stream can carry more than one run, so one that ends any other way
+        // keeps every call open, even if a later run finishes cleanly.
+        let finishedCleanly = false;
+        let leftCallsOpen = false;
+        const onRunFinishedEvent = agentSubscriber.onRunFinishedEvent;
+        const onRunErrorEvent = agentSubscriber.onRunErrorEvent;
+        const onCustomEvent = agentSubscriber.onCustomEvent;
+        agentSubscriber.onRunFinishedEvent = (params) => {
+          const outcome = params.event.outcome?.type;
+          if (outcome === undefined || outcome === "success") {
+            finishedCleanly = true;
+          } else {
+            leftCallsOpen = true;
+          }
+          return onRunFinishedEvent?.(params);
+        };
+        agentSubscriber.onRunErrorEvent = (params) => {
+          leftCallsOpen = true;
+          return onRunErrorEvent?.(params);
+        };
+        agentSubscriber.onCustomEvent = (params) => {
+          if (params.event.name === "on_interrupt") leftCallsOpen = true;
+          return onCustomEvent?.(params);
+        };
+        // An internal continuation (a human-in-the-loop tool resolved and this is
+        // the recursive follow-up) deliberately does NOT pin the originating run
+        // id on the wire. Pinning it made the transport treat the follow-up as a
+        // resumption of a run it had already completed: it re-delivered that
+        // run's applied half — duplicating every tool call already on the
+        // message, each duplicate carrying empty arguments — and the follow-up's
+        // own tool call never reached client state, so its card never rendered.
+        //
+        // One logical run is still what everything downstream sees: the state
+        // manager re-stamps the continuation's events onto `runId` (passed to
+        // markNextRunAsContinuation), and `logicalRunId` below keeps the result
+        // reported under it. So external tracing still gets a single run without
+        // the wire having to lie about which invocation this is.
+        const pinRunIdOnWire = runId !== undefined && !continuationHandoff;
+        const tools = this.buildFrontendTools(agent.agentId);
+        const agentRunInput = {
+          forwardedProps: {
+            ...this._internal.getPropertiesForAgent(agent.agentId),
+            ...forwardedProps,
+            __copilotkitRequestId: requestId,
+          },
+          ...(resume !== undefined ? { resume } : {}),
+          ...(pinRunIdOnWire ? { runId } : {}),
+          tools,
+          // The thread actually run: a per-thread clone carries its own.
+          context: this._internal.getContextForAgent(
+            agent.agentId,
+            agent.threadId,
+          ),
+        };
+        const runAgentResult = await this.trackAgentPipeline(agent, true, () =>
+          agent.runAgent(agentRunInput, agentSubscriber),
+        );
+        if (!started) {
+          logicalHandoff?.cancel();
+        }
+        if (logicalRunId !== undefined) {
+          this.rememberRequestId(logicalRunId, requestId);
+        }
+        releaseRunSlot();
+        return await this.processAgentResult({
+          runAgentResult,
+          agent,
+          runId: logicalRunId,
+          runController: controller,
+          advertisedToolNames:
+            finishedCleanly && !leftCallsOpen
+              ? new Set(tools.map((tool) => tool.name))
+              : undefined,
+        });
+      } catch (error) {
+        logicalHandoff?.cancel();
+        const runError =
+          error instanceof Error ? error : new Error(String(error));
+        const context: Record<string, any> = {};
+        if (agent.agentId) {
+          context.agentId = agent.agentId;
+        }
+        await this._internal.emitError({
+          error: runError,
+          code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
+          context,
+        });
+        return { result: undefined, newMessages: [] };
+      } finally {
+        const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;
+        this._runDepths.set(agent, remainingDepth);
+        // Drop this chain's controller once the chain ends, so a finished,
+        // aborted run does not mark later errors as user-aborted.
+        if (!isFollowUp) {
+          const controllers = this._runAbortControllers.get(agent);
+          controllers?.delete(controller);
+          if (controllers?.size === 0) this._runAbortControllers.delete(agent);
+        }
+        // Restore the original abortRun only once none of the agent's runs is
+        // in flight: an overlapping run on the same agent still needs it.
+        if (remainingDepth === 0) {
+          const originalAbortRun = this._originalAbortRuns.get(agent);
+          if (originalAbortRun) {
+            agent.abortRun = originalAbortRun;
+            this._originalAbortRuns.delete(agent);
+          }
+        }
+        if (previousRequestId === undefined) {
+          this._activeRequestIds.delete(agent);
+        } else {
+          this._activeRequestIds.set(agent, previousRequestId);
+        }
+      }
+    } finally {
+      releaseRunSlot();
     }
   }
 
