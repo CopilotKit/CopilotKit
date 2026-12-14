@@ -181,12 +181,80 @@ export async function downloadChart(chart, directory, request = fetch) {
   return path;
 }
 
-/** Reuse the CLI local-evaluation chart contract with generated test credentials. */
+const hookPhases = (manifest) =>
+  manifest?.metadata?.annotations?.["helm.sh/hook"]?.split(",") ?? [];
+
+const countJobs = (list, prefix) =>
+  list.filter(
+    (manifest) =>
+      manifest.kind === "Job" && manifest.metadata.name.startsWith(prefix),
+  ).length;
+
+/**
+ * Read what one rendered release contains. A scale render has Redis, the
+ * bundled object storage, the Learning Deployments and the queue migration as
+ * an install hook; a basic render has PostgreSQL only and runs the queue
+ * migration as an ordinary Job. The stack waits for exactly what is here.
+ */
+export function renderedRelease(manifests) {
+  const present = manifests.filter(Boolean);
+  const hooks = present
+    .filter((manifest) =>
+      hookPhases(manifest).some((phase) =>
+        ["pre-install", "post-install"].includes(phase),
+      ),
+    )
+    .sort(
+      (a, b) =>
+        Number(a.metadata.annotations["helm.sh/hook-weight"] ?? 0) -
+        Number(b.metadata.annotations["helm.sh/hook-weight"] ?? 0),
+    );
+  // `helm --no-hooks` installs these; it skips every hook manifest.
+  const resources = present.filter(
+    (manifest) => hookPhases(manifest).length === 0,
+  );
+  const jobs = resources.filter((manifest) => manifest.kind === "Job");
+  for (const prefix of ["cpki-migrations-", "cpki-bootstrap-"]) {
+    if (countJobs(hooks, prefix) !== 1)
+      throw new Error(`Published chart is missing one required ${prefix} hook`);
+  }
+  // The queue migration is a hook in a scale render and a Job in a basic one.
+  const queue = "cpki-learning-queue-migration-";
+  if (countJobs(hooks, queue) + countJobs(jobs, queue) !== 1)
+    throw new Error(
+      `Published chart is missing one required ${queue} hook or Job`,
+    );
+  const statefulSets = resources
+    .filter((manifest) => manifest.kind === "StatefulSet")
+    .map((manifest) => manifest.metadata.name);
+  return {
+    hooks,
+    statefulSets,
+    jobs: jobs.map((manifest) => manifest.metadata.name),
+    components: new Set(
+      resources
+        .filter((manifest) => manifest.kind === "Deployment")
+        .map(
+          (manifest) =>
+            manifest.metadata.labels?.["app.kubernetes.io/component"],
+        ),
+    ),
+    redis: statefulSets.includes("cpki-redis-subchart-master"),
+    objectStorage: statefulSets.includes("cpki-local-object-storage"),
+  };
+}
+
+/**
+ * Reuse the CLI local-evaluation chart contract with generated test credentials.
+ * Without `release` the configuration covers every scale component; with a
+ * rendered release it leaves out Redis and object storage the release lacks.
+ */
 export function stackConfiguration({
   pins,
   credentials: c,
   modelPort,
   apiPort,
+  release = { redis: true, objectStorage: true },
 }) {
   const images = pins.images;
   return {
@@ -206,6 +274,9 @@ export function stackConfiguration({
         publicAppOrigin: `http://localhost:${apiPort}`,
       },
       appFrontend: { enabled: false },
+      // Charts with this setting read it; older charts read the matching
+      // FF_MANAGED_CHANNELS entries below.
+      managedChannels: { enabled: false },
       appApi: {
         image: images.appApi,
         licenseSecret: {
@@ -240,14 +311,18 @@ export function stackConfiguration({
         image: dependency(images.postgresql),
         auth: { password: c.database, postgresPassword: c.databaseAdmin },
       },
-      "redis-subchart": {
-        image: dependency(images.redis),
-        auth: { password: c.redis },
-      },
-      localObjectStorage: {
-        image: images.objectStorage,
-        initImage: images.objectStorageInit,
-      },
+      ...(release.redis && {
+        "redis-subchart": {
+          image: dependency(images.redis),
+          auth: { password: c.redis },
+        },
+      }),
+      ...(release.objectStorage && {
+        localObjectStorage: {
+          image: images.objectStorage,
+          initImage: images.objectStorageInit,
+        },
+      }),
       bootstrap: {
         enabled: true,
         image: images.migrations,
@@ -303,10 +378,14 @@ export function stackConfiguration({
       secret("cpki-local-learning", {
         "learning-agent-token": c.learningToken,
       }),
-      secret("cpki-local-object-storage", {
-        "s3-access-key": c.objectAccess,
-        "s3-secret-key": c.objectSecret,
-      }),
+      ...(release.objectStorage
+        ? [
+            secret("cpki-local-object-storage", {
+              "s3-access-key": c.objectAccess,
+              "s3-secret-key": c.objectSecret,
+            }),
+          ]
+        : []),
       secret("cpki-local-gateway", {
         "runner-auth-secret": c.gatewayRunner,
         "secret-key-base": c.gatewaySession,
@@ -363,6 +442,7 @@ export function createStack({
   let candidate;
   let candidateImages = [];
   let effectivePins = pins;
+  let installed;
   const candidateEvidence = () =>
     candidate
       ? {
@@ -456,49 +536,34 @@ export function createStack({
       });
       const chart = join(directory, "intelligence");
       const profile = join(chart, "values-local-evaluation.yaml");
-      const overlay = stackConfiguration({
-        pins: effectivePins,
-        credentials,
-        modelPort,
-        apiPort,
-      });
+      const configuration = (input) =>
+        stackConfiguration({
+          pins: effectivePins,
+          credentials,
+          modelPort,
+          apiPort,
+          ...input,
+        });
       const valuesPath = join(directory, "values.yaml");
-      await writeFile(valuesPath, yaml.stringify(overlay.values), {
+      await writeFile(valuesPath, yaml.stringify(configuration().values), {
         mode: 0o600,
       });
       const chartArgs = [chart, "-f", profile, "-f", valuesPath];
+      // The one render decides what is installed and awaited. The values it
+      // ran with differ from the install values only in Redis and object
+      // storage settings, which a release without those stores never reads.
       const rendered = await run(helm, ["template", "cpki", ...chartArgs], {
         step: "chart-render",
         sensitive: true,
       });
-      const hooks = yaml
-        .parseAllDocuments(rendered)
-        .map((doc) => doc.toJS())
-        .filter((doc) =>
-          doc?.metadata?.annotations?.["helm.sh/hook"]
-            ?.split(",")
-            .some((hook) => ["pre-install", "post-install"].includes(hook)),
-        )
-        .sort(
-          (a, b) =>
-            Number(a.metadata.annotations["helm.sh/hook-weight"] ?? 0) -
-            Number(b.metadata.annotations["helm.sh/hook-weight"] ?? 0),
-        );
-      for (const prefix of [
-        "cpki-migrations-",
-        "cpki-bootstrap-",
-        "cpki-learning-queue-migration-",
-      ]) {
-        if (
-          hooks.filter(
-            (hook) =>
-              hook.kind === "Job" && hook.metadata.name.startsWith(prefix),
-          ).length !== 1
-        )
-          throw new Error(
-            `Published chart is missing one required ${prefix} hook`,
-          );
-      }
+      installed = renderedRelease(
+        yaml.parseAllDocuments(rendered).map((doc) => doc.toJS()),
+      );
+      const { hooks } = installed;
+      const overlay = configuration({ release: installed });
+      await writeFile(valuesPath, yaml.stringify(overlay.values), {
+        mode: 0o600,
+      });
       const existingClusters = JSON.parse(
         await run(k3d, ["cluster", "list", "--output", "json"], {
           step: "cluster-discovery",
@@ -599,8 +664,12 @@ export function createStack({
       await writeFile(
         stoppedPath,
         yaml.stringify({
-          appApi: { replicaCount: 0 },
-          realtimeGateway: { replicaCount: 0 },
+          // No API pod reads the schema while the hooks run. Charts refuse a
+          // stopped API in the basic socket form and a gateway count of 0, so
+          // the stopped release drops sockets and leaves the gateway, which
+          // holds no database connection, at its count.
+          appApi: { replicaCount: 0, sockets: { enabled: false } },
+          managedChannels: { enabled: false },
           learning: { enabled: false, globalEnabled: false },
         }),
         { mode: 0o600 },
@@ -622,14 +691,17 @@ export function createStack({
         ],
         { step: "dependencies-install" },
       );
-      for (const name of [
-        "cpki-postgresql",
-        "cpki-redis-subchart-master",
-        "cpki-local-object-storage",
-      ])
+      for (const name of installed.statefulSets)
         await kube(
           ["rollout", "status", `statefulset/${name}`, "--timeout=600s"],
           "dependencies-wait",
+        );
+      // Ordinary Jobs (a basic release's queue migration) start with the
+      // dependencies; app-api waits for its queues, so finish them first.
+      for (const name of installed.jobs)
+        await kube(
+          ["wait", "--for=condition=complete", `job/${name}`, "--timeout=600s"],
+          "job-wait",
         );
       for (const hook of hooks) {
         await kube(["apply", "-f", "-"], "hook-apply", yaml.stringify(hook));
@@ -700,13 +772,26 @@ export function createStack({
           "stack-pod-logs",
         ).catch(() => {});
       }
-      const expected = {
-        "app-api": effectivePins.images.appApi,
-        "realtime-gateway": effectivePins.images.realtimeGateway,
-        "learning-agent": effectivePins.images.appApi,
-        "learning-reconciler": effectivePins.images.appApi,
-        ...(candidate ? { migrations: effectivePins.images.migrations } : {}),
-      };
+      // A basic release runs Learning inside app-api and may serve sockets
+      // without a gateway; expect only the Deployments the release rendered.
+      // Before any render, expect the scale workloads.
+      const rendered =
+        installed?.components ??
+        new Set(["realtime-gateway", "learning-agent", "learning-reconciler"]);
+      const rendersComponent = (component) => rendered.has(component);
+      const expected = Object.fromEntries(
+        Object.entries({
+          "app-api": effectivePins.images.appApi,
+          "realtime-gateway": effectivePins.images.realtimeGateway,
+          "learning-agent": effectivePins.images.appApi,
+          "learning-reconciler": effectivePins.images.appApi,
+          channels: effectivePins.images.realtimeGateway,
+        }).filter(
+          ([component]) =>
+            component === "app-api" || rendersComponent(component),
+        ),
+      );
+      if (candidate) expected.migrations = effectivePins.images.migrations;
       const evidence = pods.flatMap((pod) =>
         (pod.spec?.containers ?? []).map((container) => {
           const status = pod.status?.containerStatuses?.find(

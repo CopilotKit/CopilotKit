@@ -2,6 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 import { captureProbeThreads } from "./probe-langgraph-threads.js";
 
 describe("captureProbeThreads", () => {
+  it("keeps session bootstrap available to its own route handler", async () => {
+    const route = vi.fn();
+    await captureProbeThreads({ route }, "d6-probe-run");
+    const [pattern] = route.mock.calls[0]!;
+    expect(pattern.test("https://example.com/api/copilotkit/session")).toBe(
+      false,
+    );
+    expect(
+      pattern.test("https://example.com/api/copilotkit?format=basic"),
+    ).toBe(true);
+    expect(
+      pattern.test(
+        "https://example.com/api/copilotkit-voice/agent/default/run",
+      ),
+    ).toBe(true);
+  });
+
   it("marks and records only thread IDs from CopilotKit run requests", async () => {
     let handler:
       | ((

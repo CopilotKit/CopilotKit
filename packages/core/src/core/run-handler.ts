@@ -682,7 +682,10 @@ export class RunHandler {
       // Re-apply current headers (merged on top of the agent's own headers)
       // so the token in effect right now is what this connect carries — not
       // a value resolved earlier (#1937).
-      const headersApplied = this._internal.prepareAgentHeadersForRun(agent);
+      const headersApplied = this._internal.prepareAgentHeadersForRun(
+        agent,
+        !(agent.agentId && incomingThreadId),
+      );
       if (headersApplied) await headersApplied;
 
       // Notify subscribers (e.g. the inspector) about the agent that is about
@@ -801,12 +804,23 @@ export class RunHandler {
     // Re-apply current headers (merged on top of the agent's own headers) so
     // the token in effect right now is what this run carries — not a value
     // resolved earlier (#1937).
+    const originatingThreadId = agent.threadId;
     try {
-      const headersApplied = this._internal.prepareAgentHeadersForRun(agent);
+      const headersApplied = this._internal.prepareAgentHeadersForRun(
+        agent,
+        !(agent.agentId && originatingThreadId),
+      );
       if (headersApplied) await headersApplied;
-    } catch {
-      // Already reported as HEADER_RESOLUTION_FAILED by the resolver.
+    } catch (error) {
       continuationHandoff?.cancel();
+      await this._internal.emitError({
+        error: error instanceof Error ? error : new Error(String(error)),
+        code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
+        context: {
+          agentId: agent.agentId,
+          threadId: originatingThreadId,
+        },
+      });
       return { result: undefined, newMessages: [] };
     }
 

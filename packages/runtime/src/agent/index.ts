@@ -58,6 +58,8 @@ import type { Experimental_DownloadFunction } from "ai";
 import { logModelCallError, resolveUrlDownloadSetting } from "./url-download";
 import type { SafeUrlDownloadOptions } from "./url-download";
 import {
+  aisdkModelIdentity,
+  collectAISDKStepUsage,
   convertAISDKStream,
   formatToolError,
   getAISDKRunFinishedDetails,
@@ -66,9 +68,8 @@ import {
 } from "./converters/aisdk";
 import { convertTanStackStream } from "./converters/tanstack";
 import {
+  accruedUsage,
   collectStandardRunFinishedDetails,
-  getNonEmptyString,
-  isRecord,
 } from "./converters/usage";
 import type { AgentRunFinishedDetails } from "./converters/usage";
 import { createStateEventNormalizer } from "./state-delta";
@@ -990,7 +991,10 @@ function isZodSchema(schema: StandardSchemaV1): boolean {
  *
  * For Zod schemas, passes them directly to the AI SDK (Zod satisfies FlexibleSchema).
  * For non-Zod schemas, converts to JSON Schema via schemaToJsonSchema() and wraps
- * with the AI SDK's jsonSchema() helper.
+ * with the AI SDK's jsonSchema() helper, wiring the original schema's Standard
+ * Schema `validate` so tool-call arguments are validated (and any defaults or
+ * transforms applied) before `execute` runs — the same guarantee the Zod branch
+ * gets from the AI SDK.
  */
 export function convertToolDefinitionsToVercelAITools(
   tools: ToolDefinition[],
@@ -1007,11 +1011,53 @@ export function convertToolDefinitionsToVercelAITools(
         execute: tool.execute,
       });
     } else {
-      // Non-Zod: convert to JSON Schema and wrap with AI SDK's jsonSchema()
+      // Non-Zod: convert to JSON Schema and wrap with AI SDK's jsonSchema().
+      // jsonSchema() alone performs no validation, so attach the original
+      // schema's Standard Schema validate. Success is keyed on the absence
+      // of `issues` per the Standard Schema spec: some libraries (e.g.
+      // Valibot) return a partial `value` alongside `issues` on failure,
+      // so the presence of `value` is not a success signal. On success the
+      // validated value is forwarded, preserving defaults/transforms.
+      const standard = tool.parameters["~standard"];
       const jsonSchemaObj = schemaToJsonSchema(tool.parameters);
       result[tool.name] = createVercelAISDKTool({
         description: tool.description,
-        inputSchema: aiJsonSchema(jsonSchemaObj),
+        inputSchema: aiJsonSchema(jsonSchemaObj, {
+          validate: async (value) => {
+            const validation = await standard.validate(value);
+            if (validation.issues) {
+              return {
+                success: false,
+                error: new Error(
+                  `Invalid arguments for tool ${tool.name}: ${validation.issues
+                    .map((issue) => {
+                      // Prefix the field path when the schema library
+                      // reports one: Valibot/ArkType messages alone do not
+                      // name the offending argument, and this error is
+                      // returned to the model as the tool error. Path
+                      // segments are PropertyKeys (possibly wrapped in
+                      // `{ key }` objects), so stringify each segment —
+                      // a bare join would throw on symbol keys.
+                      const path = issue.path
+                        ?.map((segment) =>
+                          String(
+                            typeof segment === "object" ? segment.key : segment,
+                          ),
+                        )
+                        .join(".");
+                      return path ? `${path}: ${issue.message}` : issue.message;
+                    })
+                    .join("; ")}`,
+                ),
+              };
+            }
+            return {
+              success: true,
+              value: (validation as StandardSchemaV1.SuccessResult<unknown>)
+                .value,
+            };
+          },
+        }),
         execute: tool.execute,
       });
     }
@@ -1664,6 +1710,8 @@ export class BuiltInAgent extends AbstractAgent {
 
       (async () => {
         let terminalEventEmitted = false;
+        // Usage of every finished model step, for a RUN_ERROR mid-loop.
+        const stepUsage: AgentRunFinishedDetails = {};
         let messageId = randomUUID();
         let reasoningMessageId = randomUUID();
         let isInReasoning = false;
@@ -2234,23 +2282,24 @@ export class BuiltInAgent extends AbstractAgent {
                 break;
               }
 
+              case "finish-step": {
+                collectAISDKStepUsage(
+                  part as unknown as Record<string, unknown>,
+                  stepUsage,
+                  aisdkModelIdentity(streamTextParams.model),
+                );
+                break;
+              }
+
               case "finish": {
                 // Emit run finished event
-                const model = streamTextParams.model as unknown;
                 const finishedEvent = {
                   type: EventType.RUN_FINISHED,
                   threadId: input.threadId,
                   runId: input.runId,
                   ...getAISDKRunFinishedDetails(
                     part as unknown as Record<string, unknown>,
-                    {
-                      provider: isRecord(model)
-                        ? getNonEmptyString(model.provider)
-                        : undefined,
-                      model: isRecord(model)
-                        ? getNonEmptyString(model.modelId)
-                        : undefined,
-                    },
+                    aisdkModelIdentity(streamTextParams.model),
                   ),
                   ...(pendingInterrupts.length > 0
                     ? {
@@ -2289,6 +2338,7 @@ export class BuiltInAgent extends AbstractAgent {
                         : `AI SDK stream error: ${JSON.stringify(part)}`,
                   threadId: input.threadId,
                   runId: input.runId,
+                  ...accruedUsage(stepUsage),
                 } as RunErrorEvent;
                 subscriber.next(runErrorEvent);
                 terminalEventEmitted = true;
@@ -2310,7 +2360,6 @@ export class BuiltInAgent extends AbstractAgent {
               // this path never set `needsApproval`.
               case "start":
               case "start-step":
-              case "finish-step":
               case "text-end":
               case "source":
               case "file":
@@ -2348,6 +2397,7 @@ export class BuiltInAgent extends AbstractAgent {
                 type: EventType.RUN_FINISHED,
                 threadId: input.threadId,
                 runId: input.runId,
+                ...accruedUsage(stepUsage),
                 ...(pendingInterrupts.length > 0
                   ? {
                       outcome: {
@@ -2373,6 +2423,7 @@ export class BuiltInAgent extends AbstractAgent {
               message: error instanceof Error ? error.message : String(error),
               threadId: input.threadId,
               runId: input.runId,
+              ...accruedUsage(stepUsage),
             } as RunErrorEvent;
             subscriber.next(runErrorEvent);
             terminalEventEmitted = true;
@@ -2639,6 +2690,7 @@ export class BuiltInAgent extends AbstractAgent {
               message: error instanceof Error ? error.message : String(error),
               threadId: input.threadId,
               runId: input.runId,
+              ...accruedUsage(runFinishedDetails),
             } as RunErrorEvent;
             subscriber.next(runErrorEvent);
             subscriber.error(error);

@@ -355,9 +355,10 @@ jobs:
           python-version: "3.12"
           # Cache pip to avoid reinstalling CrewAI's heavy transitive dep
           # tree on every PR run. Key scopes to the selected slug so each
-          # package gets its own cache bucket keyed on its requirements.txt.
+          # package gets its own cache bucket keyed on its requirements.txt
+          # (and requirements.lock, where the package has one).
           cache: "pip"
-          cache-dependency-path: showcase/integrations/${{ steps.slug.outputs.slug }}/requirements.txt
+          cache-dependency-path: showcase/integrations/${{ steps.slug.outputs.slug }}/requirements.*
 
       - name: Start Python agent
         if: steps.pkg-type.outputs.has_python == 'true'
@@ -382,7 +383,16 @@ jobs:
           # linux-x86_64/py3.12. The `author_association` gate at the job
           # level still restricts WHO can trigger this workflow, so the
           # residual source-build-hook risk is bounded to a trusted commenter.
-          pip install --prefer-binary -r requirements.txt
+          #
+          # A package with a hashed requirements.lock installs exactly that
+          # lock, wheels only, as its Dockerfile does (see
+          # showcase/scripts/lock-python-deps.sh).
+          if [ -f requirements.lock ]; then
+            pip install --only-binary :all: --require-hashes --no-deps -r requirements.lock
+            pip check
+          else
+            pip install --prefer-binary -r requirements.txt
+          fi
 
           if [ "$AGENT_TYPE" = "langgraph" ]; then
             # langgraph-python: start via langgraph_cli dev on port 8123.

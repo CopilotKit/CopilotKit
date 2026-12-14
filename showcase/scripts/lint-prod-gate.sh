@@ -1,29 +1,8 @@
 #!/usr/bin/env bash
-# lint-prod-gate.sh — post-promote gate: assert EVERY prod service is pinned to
-# an immutable `@sha256:` digest.
-#
-# Extracted from .github/workflows/showcase_promote.yml (UNIT U12, spec §8.2) so
-# the gate is unit-testable (see __tests__/lint-prod-gate.bats), mirroring how
-# promote-fleet.sh / verify-prod-display.sh / resolve-promote-targets.sh were
-# pulled out of this same workflow.
-#
-# Why a SEPARATE gate (it complements, not duplicates, the equivalence gate):
-#   * verify-prod's per-service probe (verify-deploy.ts) asserts the prod service
-#     is HEALTHY.
-#   * U10's equivalence re-sweep asserts prod is FUNCTIONALLY EQUIVALENT to
-#     staging.
-#   * Neither asserts PINNED-NESS. A born-on-`:latest` prod service
-#     (deploy-to-railway.ts provisions an unpinned source.image, spec R-E) can be
-#     healthy AND functionally equivalent while still floating on a mutable tag —
-#     a latent rollback/repro hazard. This gate asserts every prod service is on
-#     an immutable digest, catching such a service LOUD post-promote.
-#
-# It is a thin wrapper around `bin/railway lint-prod`, whose exit-code contract
-# IS the gate: exit 0 = all prod services digest-pinned, exit 1 = at least one
-# unpinned (findings), exit 2 = hard error (auth/GraphQL). Any non-zero fails the
-# step (and the run) — we deliberately do NOT pass --exit-zero (advisory mode):
-# an unpinned prod service must red the run, not just print a warning.
-#
+# Verify production image pins and the branch-backed docs-v2 deployment after
+# promotion. Health and equivalence checks alone do not catch mutable image tags.
+# Any finding (exit 1) or CLI error (exit 2) fails the run.
+
 # Usage:
 #   RAILWAY_TOKEN=... scripts/lint-prod-gate.sh
 #
@@ -57,10 +36,7 @@ echo "==> $RAILWAY_BIN lint-prod"
 "$RAILWAY_BIN" lint-prod
 rc=$?
 
-if [ "$rc" -eq 0 ]; then
-  echo "OK: every production service is digest-pinned (@sha256:)."
-  exit 0
+if [ "$rc" -ne 0 ]; then
+  echo "::error::lint-prod-gate: production deployment source verification failed (bin/railway lint-prod exit $rc). See the findings above." >&2
 fi
-
-echo "::error::lint-prod-gate: production is NOT fully digest-pinned (bin/railway lint-prod exit $rc). A born-on-:latest prod service (spec R-E) floats on a mutable tag — re-pin it via 'bin/railway promote <svc>' or 'bin/railway pin <svc> <digest>'." >&2
 exit "$rc"

@@ -19,6 +19,7 @@
   "dependencies": {
     "@ai-sdk/mcp": "^1.0.99",
     "@base-ui/react": "^1.9.0",
+    "@bprogress/next": "^3.2.12",
     "@copilotkit/react-core": "^1.84.1",
     "@copilotkit/runtime": "^1.84.1",
     "@floating-ui/react-dom": "^2.1.9",
@@ -59,5 +60,10 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "yaml": "^2.9.1"
+  },
+  "overrides": {
+    "@ai-sdk/provider-utils@3": {
+      "undici": "^6.29.1"
+    }
   }
 }

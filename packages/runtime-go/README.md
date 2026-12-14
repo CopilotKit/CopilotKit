@@ -1,6 +1,6 @@
 # CopilotKit Intelligence runtime for Go
 
-Use Go 1.22 or newer. Point your application at the module in your local
+Use Go 1.26 or newer. Point your application at the module in your local
 CopilotKit checkout:
 
 ```sh

@@ -624,6 +624,11 @@ jobs:
         # shellcheck is preinstalled on ubuntu-latest.
         run: shellcheck showcase/scripts/promote-fleet.sh showcase/scripts/verify-prod-display.sh showcase/scripts/reconcile-prod-gate.sh
 
+      - name: Shellcheck Python lock script
+        # The python-unit-tests job below runs it to check every
+        # committed requirements.lock.
+        run: shellcheck showcase/scripts/lock-python-deps.sh
+
       - name: Shellcheck starter shell scripts
         # The starters under examples/integrations/ ship `entrypoint.sh` as the
         # production container's CMD, plus dev helper scripts under scripts/.
@@ -711,6 +716,7 @@ jobs:
           cache: "pip"
           cache-dependency-path: |
             showcase/integrations/*/requirements.txt
+            showcase/integrations/*/requirements.lock
 
       # Node is required so the langgraph-typescript behavioral proof
       # (test_real_package_writes_are_suppressed_behavioral +
@@ -730,8 +736,9 @@ jobs:
         # the pkg dir so those apply.
         #
         # Each package runs in its own virtual environment, which holds the
-        # test deps plus that package's own `requirements.txt` (if present), so
-        # runtime-dep imports in test modules resolve. Conftest-based stub
+        # test deps plus that package's own `requirements.lock`, or else its
+        # `requirements.txt` (if present), so runtime-dep imports in test
+        # modules resolve. Conftest-based stub
         # finders cannot help, because test_*.py imports the target deps
         # BEFORE conftest runs.
         #
@@ -774,7 +781,7 @@ jobs:
             # langroid: tests import `typing.Self` (3.11+); on 3.10 the import fails
             # at collection time. typing_extensions.Self would fix it but the tests
             # are tightly coupled to the modern typing module.
-            # google-adk: the pinned google-adk==2.12.0 declares `requires-python >=3.11`;
+            # google-adk: the pinned google-adk==2.14.0 declares `requires-python >=3.11`;
             # the package Dockerfile uses Python 3.12.
             # Revisit when ag_ui_strands relaxes its floor or when 3.10 is dropped.
             # llamaindex, openai-agents-python, google-antigravity: they pin
@@ -787,8 +794,19 @@ jobs:
             echo "--- pytest: $pkg ---"
             venv="${RUNNER_TEMP}/showcase-venv-${pkg}"
             pkg_python="${venv}/bin/python"
+            # A package with a hashed `requirements.lock` (see
+            # showcase/scripts/lock-python-deps.sh) installs its runtime deps
+            # from that lock, as its Dockerfile does. Hash mode needs every
+            # requirement in the pip call hashed, so the unpinned test deps go
+            # in first and the lock second. Where they share a package, the
+            # lock's version wins; one already installed at that version is
+            # not hash-checked again. Locks are resolved for Python 3.12 and
+            # newer, so other Pythons fall back to requirements.txt.
             requirements=()
-            if [ -f "${pkg_dir}requirements.txt" ]; then
+            lock=""
+            if [ -f "${pkg_dir}requirements.lock" ] && [ "$py_mm" = "3.12" ]; then
+              lock="${pkg_dir}requirements.lock"
+            elif [ -f "${pkg_dir}requirements.txt" ]; then
               echo "Installing ${pkg_dir}requirements.txt"
               requirements=(-r "${pkg_dir}requirements.txt")
             fi
@@ -801,6 +819,15 @@ jobs:
               echo "::error::pip install failed for $pkg"
               failed=1
               continue
+            fi
+            if [ -n "$lock" ]; then
+              echo "Installing $lock"
+              if ! "$pkg_python" -m pip install --quiet --require-hashes --no-deps -r "$lock" \
+                || ! "$pkg_python" -m pip check; then
+                echo "::error::installing $lock failed for $pkg"
+                failed=1
+                continue
+              fi
             fi
             # langgraph-typescript's persistence-disable fix has a REAL-PACKAGE
             # behavioral proof that drives @langchain/langgraph-api's actual
@@ -880,6 +907,42 @@ jobs:
           "$venv/bin/python" -m pip install --quiet pytest -r "$venv/requirements.txt"
           "$venv/bin/python" -m pytest showcase/integrations/langgraph-python/tests/test_model_overrides.py -v
           "$venv/bin/python" -m pytest showcase/shared/python/tests/test_reasoning_chain_requests.py -k langgraph-python -v
+
+      # A committed `requirements.lock` must match its `requirements.txt` and
+      # the index's hashes, so dependency changes land as reviewed lock diffs.
+      # It runs last, after the tests, and checks every lock before failing.
+      # The uv version is pinned because the lock's formatting is uv's; bump
+      # it together with a regenerated lock.
+      - name: Install uv
+        if: ${{ !cancelled() && matrix.python-version == '3.12' }}
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.1"
+          enable-cache: false
+
+      - name: Check Python locks match requirements
+        if: ${{ !cancelled() && matrix.python-version == '3.12' }}
+        run: |
+          set -uo pipefail
+          failed=0
+          for lock in showcase/integrations/*/requirements.lock; do
+            [ -e "$lock" ] || continue
+            slug=$(basename "$(dirname "$lock")")
+            rc=0
+            showcase/scripts/lock-python-deps.sh --check "$slug" || rc=$?
+            case "$rc" in
+              0) ;;
+              1)
+                echo "::error file=$lock::$lock is out of date; run showcase/scripts/lock-python-deps.sh $slug"
+                failed=1
+                ;;
+              *)
+                echo "::error file=$lock::checking $lock failed (exit $rc); see the log above"
+                failed=1
+                ;;
+            esac
+          done
+          exit "$failed"
 
   notify:
     # Slack #oss-alerts on any red. Never #engr (engr is sacred — release alerts only).

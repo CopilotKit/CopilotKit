@@ -23,5 +23,11 @@
     "svelte-check": "^4.0.0",
     "typescript": "5.8.2",
     "vite": "^6.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "@ai-sdk/provider-utils@3>undici": "^6.29.1",
+      "cross-spawn@7": "^7.1.0"
+    }
   }
 }

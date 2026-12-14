@@ -1127,7 +1127,7 @@ jobs:
           && needs.aggregate-build-results.outputs.any_success == 'true'
           && needs.verify-image-refs.result == 'success'
           && vars.SHOWCASE_AUTO_REDEPLOY != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     # Allow exact image/SUCCESS verification of a full fleet in six bounded
     # slots, in addition to registry retagging. This job no longer just POSTs to Railway: the
     # "Advance :latest" guard below walks EVERY successfully-built slot

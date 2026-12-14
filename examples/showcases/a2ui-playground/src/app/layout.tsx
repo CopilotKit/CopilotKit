@@ -15,6 +15,10 @@ export const metadata = {
   title: "A2UI Playground: Live A2UI Examples by CopilotKit",
   description:
     "Try A2UI in your browser: ask an agent for an interface, watch it write A2UI 1.0, and explore A2UI examples drawn with CopilotKit, shadcn/ui or your own UI.",
+  // Lets Bing Webmaster Tools verify a2ui.open.bot; renders one meta tag in <head>.
+  verification: {
+    other: { "msvalidate.01": "F0558C81F502623D5320A7273E2E4D86" },
+  },
 };
 
 export default function RootLayout({

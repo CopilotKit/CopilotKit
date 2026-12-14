@@ -50,5 +50,8 @@
     "postcss": "^8.5.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0"
+  },
+  "overrides": {
+    "@copilotkit/channels-teams": "0.12.0"
   }
 }

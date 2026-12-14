@@ -12,7 +12,7 @@
 #   pin                Pin a service to a specific image digest.
 #   env-diff           Diff two environments and exit non-zero on drift.
 #   resolve-digest     Resolve an image reference to its content digest via GHCR.
-#   lint-prod          Verify production is fully digest-pinned (CI gate).
+#   lint-prod          Verify production image pins and the docs-v2 Git revision.
 #
 # Ruby dependencies: stdlib only — no Bundler, no Gemfile. Ruby 3.x.
 # With SHOWCASE_DISPOSABLE_RUN_RECORDS_FILE set, lifecycle validation invokes
@@ -2827,8 +2827,22 @@ module Railway
         end
     end
 
-    # lint-prod — verify every prod service is pinned to a digest.
+    # lint-prod — verify production image pins and the docs-v2 Git revision.
     class LintProdCommand < BaseCommand
+        # The public /v2 docs are intentionally deployed from the 2.0.0 branch
+        # (CopilotKit/CopilotKit#8502). Scope the exception to this Railway service.
+        DOCS_V2_SERVICE_ID = "d7d0c78b-7eee-479a-9a82-a05b02895a61"
+        DOCS_V2_REPO = "CopilotKit/CopilotKit"
+        DOCS_V2_BRANCH = "2.0.0"
+        DOCS_V2_DEPLOYMENTS_QUERY = <<~GQL
+            query DocsV2Deployments($serviceId: String!, $envId: String!) {
+                serviceInstance(serviceId: $serviceId, environmentId: $envId) {
+                    source { repo image }
+                    activeDeployments { createdAt status meta }
+                }
+            }
+        GQL
+
         def initialize(argv)
             super
             @exit_zero = false
@@ -2840,9 +2854,9 @@ module Railway
                 o.banner = <<~BANNER
                     Usage: bin/railway lint-prod [--exit-zero] [--format text|json]
 
-                      Fails (exit 1) if any production service is NOT pinned to
-                      an immutable image digest (must be ghcr.io/...@sha256:...).
-                      Intended as a CI gate on every PR touching showcase/.
+                      Requires a digest pin for production services. For the
+                      branch-backed docs-v2 service, checks the active Git deployment.
+                      Exits 1 on any finding.
 
                       --exit-zero      Always exit 0 even on findings (advisory mode).
                                        Findings still print to stdout.
@@ -2850,8 +2864,10 @@ module Railway
                                        JSON shape:
                                          {services:[{name,source,status}],
                                           findings:N, timestamp:"ISO8601"}
-                                       'source' is the raw Source.image / image-ref
-                                       string. 'status' is 'pinned' or 'mutable-tag'.
+                                       'source' is the raw image reference. Image statuses
+                                       are 'pinned' and 'mutable-tag'. For docs-v2, status is
+                                       'git-revision' or 'unverified-git-revision',
+                                       and 'revision' is the serving commit when verified.
                 BANNER
                 o.on("--exit-zero", "Advisory: exit 0 even when findings exist") { @exit_zero = true }
                 o.on("--format FORMAT", %w[text json], "Output format (text|json)") { |v| @format = v }
@@ -2867,17 +2883,16 @@ module Railway
 
             services = (prod["services"] || []).map do |svc|
                 image = svc["image"].to_s
-                status =
-                    if image.empty?
-                        "mutable-tag"
-                    elsif !image.include?("@sha256:")
-                        "mutable-tag"
-                    else
-                        "pinned"
-                    end
-                { "name" => svc["name"], "source" => image, "status" => status }
+                result = { "name" => svc["name"], "source" => image }
+                if image.empty? && svc["service_id"] == DOCS_V2_SERVICE_ID
+                    revision = docs_v2_revision
+                    result.merge("revision" => revision,
+                        "status" => revision ? "git-revision" : "unverified-git-revision")
+                else
+                    result.merge("status" => image.include?("@sha256:") ? "pinned" : "mutable-tag")
+                end
             end
-            findings = services.reject { |s| s["status"] == "pinned" }
+            findings = services.reject { |s| %w[pinned git-revision].include?(s["status"]) }
 
             if @format == "json"
                 payload = {
@@ -2891,25 +2906,52 @@ module Railway
                 return 1
             end
 
+            git_services = services.select { |s| s["status"] == "git-revision" }
+            git_services.each do |svc|
+                puts "#{svc['name']}: serving #{DOCS_V2_REPO}@#{svc['revision']} (#{DOCS_V2_BRANCH})"
+            end
             if findings.empty?
-                puts "OK: all production services digest-pinned."
+                puts git_services.empty? ? "OK: all production services digest-pinned." :
+                    "OK: production image pins and docs-v2 Git revision verified."
                 return 0
             end
 
             findings.each do |f|
                 src = f["source"]
-                if src.empty?
+                if f["status"] == "unverified-git-revision"
+                    puts "#{f['name']}: no verified active deployment from #{DOCS_V2_REPO} (#{DOCS_V2_BRANCH})"
+                elsif src.empty?
                     puts "#{f['name']}: no image set"
                 else
                     puts "#{f['name']}: not digest-pinned (image=#{src})"
                 end
             end
-            puts "DRIFT: #{findings.size} production service(s) not digest-pinned."
+            puts "DRIFT: #{findings.size} production service(s) failed deployment source verification."
             if @exit_zero
                 puts "(advisory mode: --exit-zero set; exiting 0)"
                 return 0
             end
             1
+        end
+
+        private
+
+        def docs_v2_revision
+            data = gql.query(DOCS_V2_DEPLOYMENTS_QUERY,
+                serviceId: DOCS_V2_SERVICE_ID, envId: PRODUCTION_ENV_ID)
+            instance = data["serviceInstance"]
+            source = instance&.fetch("source", nil)
+            return unless source && source["repo"] == DOCS_V2_REPO && source["image"].to_s.empty?
+
+            # A build in progress does not replace the newest serving deployment.
+            deployment = Array(instance["activeDeployments"])
+                .select { |active| active["status"] == "SUCCESS" }
+                .max_by { |active| active["createdAt"].to_s }
+            meta = deployment&.fetch("meta", nil)
+            return unless meta.is_a?(Hash) && meta["repo"] == DOCS_V2_REPO && meta["branch"] == DOCS_V2_BRANCH
+
+            revision = meta["commitHash"].to_s
+            revision if revision.match?(/\A[0-9a-f]{40}\z/)
         end
     end
 
@@ -3148,7 +3190,7 @@ module Railway
               pin               Pin a service to a specific image digest.
               env-diff          Diff two envs; exit 1 if drift.
               resolve-digest    Resolve an image tag to its GHCR digest.
-              lint-prod         CI gate: fail if any prod service is not digest-pinned.
+              lint-prod         Verify production image pins and the docs-v2 Git revision.
               reconcile-prod    Drift gate: fail if any prod service is stale vs staging.
 
             Run any subcommand with --help for full flag list.

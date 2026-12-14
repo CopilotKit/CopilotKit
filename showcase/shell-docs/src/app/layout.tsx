@@ -1,10 +1,12 @@
 import { RootProvider } from "fumadocs-ui/provider/next";
 import "./global.css";
+import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Spline_Sans_Mono } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Telemetry } from "@/components/telemetry";
 import { DemoThemeBridge } from "@/components/demo-theme-bridge";
 import { DocsSearchDialog } from "@/components/search";
+import { NavigationProgress } from "@/components/navigation-progress";
 
 // Brand type system: Plus Jakarta Sans for reading and UI, Spline Sans Mono
 // for code and technical labels. Consumed by --font-sans / --font-mono in
@@ -21,6 +23,14 @@ const splineSansMono = Spline_Sans_Mono({
   display: "swap",
 });
 
+// Proves to Yandex Webmaster and Seznam Webmaster that we own docs.copilotkit.ai.
+export const metadata: Metadata = {
+  verification: {
+    yandex: "06a3e0811089939b",
+    other: { "seznam-wmt": "7C3zsWQWm7ATjOy8LOhqLJgyf3Vck627" },
+  },
+};
+
 export default function Layout({ children }: LayoutProps<"/">) {
   return (
     <html
@@ -33,6 +43,7 @@ export default function Layout({ children }: LayoutProps<"/">) {
         <RootProvider search={{ SearchDialog: DocsSearchDialog }}>
           <TooltipProvider>{children}</TooltipProvider>
         </RootProvider>
+        <NavigationProgress />
         <Telemetry />
         <DemoThemeBridge />
       </body>

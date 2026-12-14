@@ -182,6 +182,11 @@ interface ControlCursorState {
 interface RealtimeConnectionInfo {
   clientUrl: string;
   topic: string;
+  /**
+   * How many of the thread's newest runs a connect with no cursor replays,
+   * when the runtime caps it (`connectReplayRunLimit`). Absent: every run.
+   */
+  replayRunLimit?: number;
 }
 
 interface ThreadJoinCredentials {
@@ -196,6 +201,10 @@ interface McpResourceReadResponse {
   threadId: string;
   runId: string;
   result: unknown;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
 }
 
 function isMcpResourceRead(input: RunAgentInput): boolean {
@@ -732,6 +741,9 @@ export class IntelligenceAgent extends AbstractAgent {
       realtime: {
         clientUrl: realtime.clientUrl,
         topic: realtime.topic,
+        ...(isPositiveInteger(realtime.replayRunLimit)
+          ? { replayRunLimit: realtime.replayRunLimit }
+          : {}),
       },
     };
   }
@@ -932,6 +944,7 @@ export class IntelligenceAgent extends AbstractAgent {
         input,
         options.channelMode ?? options.streamMode,
         options.replayCursor,
+        credentials.realtime.replayRunLimit,
       );
       // phoenix.js calls this on the first join and again on every rejoin of
       // the same channel (after `phx_error`, or after the socket reconnects on
@@ -951,6 +964,7 @@ export class IntelligenceAgent extends AbstractAgent {
           input,
           "connect",
           sessionCursor.latest,
+          credentials.realtime.replayRunLimit,
         );
       };
       const channel$ = ɵphoenixChannel$({
@@ -1337,10 +1351,17 @@ export class IntelligenceAgent extends AbstractAgent {
     return new URL(path, new URL(this.config.runtimeUrl, origin)).toString();
   }
 
+  /**
+   * The thread channel's join params. A connect carries the runtime's
+   * `replayRunLimit` when it has one, so a join with no cursor replays only the
+   * thread's newest runs; a gateway that predates it ignores the key and a join
+   * with a cursor replays what follows the cursor either way.
+   */
   private createThreadChannelParams(
     input: RunAgentInput,
     streamMode: "run" | "connect",
     replayCursor?: string | null,
+    replayRunLimit?: number,
   ): Record<string, unknown> {
     return streamMode === "run"
       ? {
@@ -1353,6 +1374,9 @@ export class IntelligenceAgent extends AbstractAgent {
             replayCursor === undefined
               ? this.getReconnectCursor(input)
               : replayCursor,
+          ...(replayRunLimit === undefined
+            ? {}
+            : { replay_run_limit: replayRunLimit }),
         };
   }
 

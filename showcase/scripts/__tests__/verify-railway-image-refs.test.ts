@@ -280,7 +280,7 @@ describe("WS-C: all gate-managed services gateValidated, with correct overrides"
     ["harness", "showcase-harness"],
   ] as const;
 
-  it("has 45 dual-environment services and nine staging-only services", () => {
+  it("has 54 registered services", () => {
     expect(Object.keys(SERVICES)).toHaveLength(54);
   });
 
@@ -306,16 +306,14 @@ describe("WS-C: all gate-managed services gateValidated, with correct overrides"
 
   it("findMissingServices treats every gateValidated service as a target, per the envs it declares", () => {
     // With nothing "present", every gateValidated service should appear in
-    // the missing set for each env it DECLARES. The dual-env gateValidated
-    // services (33 showcase/infra + 12 starters) carry both prod and staging
-    // and are demanded in BOTH envs; the staging-only omnara is demanded in
-    // staging alone.
+    // the missing set for each env it declares. Omnara is required in both
+    // environments even while its production probes are disabled.
     const missingProd = findMissingServices("prod", new Set<string>());
     const missingStaging = findMissingServices("staging", new Set<string>());
-    expect(missingProd).toHaveLength(45);
+    expect(missingProd).toHaveLength(46);
     expect(missingStaging).toHaveLength(46);
     expect(missingStaging).toContain("showcase-omnara");
-    expect(missingProd).not.toContain("showcase-omnara");
+    expect(missingProd).toContain("showcase-omnara");
     expect(missingStaging).toContain("showcase-cloudflare-agents");
     expect(missingProd).toContain("showcase-cloudflare-agents");
     expect(missingStaging).toContain("showcase-openai-agents-python");
