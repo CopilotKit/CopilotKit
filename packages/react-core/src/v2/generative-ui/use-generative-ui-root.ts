@@ -334,6 +334,10 @@ export function useGenerativeUIRoot(
       copilotkit.removeScopedProperties(envelopeId);
       envelopeId = undefined;
     };
+    const isAgentInScope = (
+      agent: AbstractAgent,
+      agentIds: string[] | undefined,
+    ) => !agentIds || agentIds.includes(agent.agentId ?? "");
     /**
      * Sets the shared envelope of the run. The action entries of the agents
      * with a user event under way (see `forwardEvent`) are set again after
@@ -353,9 +357,7 @@ export function useGenerativeUIRoot(
         agentIds: latest.agentIds,
       });
       core.refreshActions();
-      const isForAgent =
-        !latest.agentIds || latest.agentIds.includes(agent.agentId ?? "");
-      if (isForAgent) {
+      if (isAgentInScope(agent, latest.agentIds)) {
         debug.recordRun({
           ...run,
           agentId: agent.agentId,
@@ -393,7 +395,32 @@ export function useGenerativeUIRoot(
       }
       core.functionCalls.run(agent, requests, messages, running);
     };
+    const watchAgent = (agent: AbstractAgent, syncExisting = true) => {
+      if (watched.has(agent)) return;
+      watched.add(agent);
+      agentSubscriptions.push(
+        agent.subscribe({
+          onMessagesChanged: ({ messages }) =>
+            readMessages(agent, messages, agent.isRunning),
+          // The last message is final now. An open fence in it is final
+          // too, so its surface is no longer "streaming". The function
+          // calls of the run get their answers now.
+          onRunFinalized: () => readMessages(agent, agent.messages, false),
+          onRunFailed: () => readMessages(agent, agent.messages, false),
+        }),
+      );
+      if (syncExisting && agent.messages.length > 0) {
+        readMessages(agent, agent.messages, agent.isRunning);
+      }
+    };
     const subscription = copilotkit.subscribe({
+      onAgentsChanged: ({ agents }) => {
+        for (const agent of Object.values(agents)) {
+          if (isAgentInScope(agent, configRef.current?.agentIds)) {
+            watchAgent(agent);
+          }
+        }
+      },
       // Core awaits this before it reads the properties for the run, so the
       // envelope set here goes with this run. Tool-call follow-up runs do not
       // fire it. The scoped entry stays until the next run start replaces it,
@@ -402,24 +429,17 @@ export function useGenerativeUIRoot(
         core.manager.setActiveThread(agent.threadId);
         const latest = configRef.current;
         if (latest) setEnvelope(agent, latest);
-        if (!watched.has(agent)) {
-          watched.add(agent);
-          agentSubscriptions.push(
-            agent.subscribe({
-              onMessagesChanged: ({ messages }) =>
-                readMessages(agent, messages, agent.isRunning),
-              // The last message is final now. An open fence in it is final
-              // too, so its surface is no longer "streaming". The function
-              // calls of the run get their answers now.
-              onRunFinalized: () => readMessages(agent, agent.messages, false),
-              onRunFailed: () => readMessages(agent, agent.messages, false),
-            }),
-          );
-        }
+        // Per-thread clones are not in `copilotkit.agents`; watch the running
+        // instance too. Its existing messages are read once, below, as
+        // running, so an unwatched clone is never read as idle first.
+        watchAgent(agent, false);
         // The run starts now, but the agent is not marked as running yet.
         readMessages(agent, agent.messages, true);
       },
     });
+    for (const agent of Object.values(copilotkit.agents)) {
+      if (isAgentInScope(agent, configRef.current?.agentIds)) watchAgent(agent);
+    }
     return () => {
       subscription.unsubscribe();
       for (const s of agentSubscriptions) s.unsubscribe();
