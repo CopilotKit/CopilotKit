@@ -1316,13 +1316,13 @@ export function createE2eFullDriver(
                 once: true,
               });
 
-            // Retry logic — same as e2e-deep: retry once on transient
-            // failures (goto-error, conversation-error) that lasted at
-            // least 2s.
-            const RETRY_ELIGIBLE_ERROR_CLASSES = new Set<string>([
-              "goto-error",
-              "conversation-error",
-            ]);
+            // Navigation can fail before a button is exercised. Once a public
+            // action fails, a fresh page must not erase that failure (#8786).
+            const RETRY_ELIGIBLE_ERROR_CLASSES = new Set<string>(
+              script.canonical
+                ? ["goto-error"]
+                : ["goto-error", "conversation-error"],
+            );
             const RETRY_MIN_DURATION_MS = 2_000;
             const runOnce = async (): Promise<
               Awaited<ReturnType<typeof runFeature>>
@@ -1410,7 +1410,6 @@ export function createE2eFullDriver(
               const attempt1Duration = Date.now() - attempt1Start;
 
               if (
-                !script.canonical &&
                 !featureResult.ok &&
                 !abort.signal.aborted &&
                 !featureAbort.signal.aborted &&

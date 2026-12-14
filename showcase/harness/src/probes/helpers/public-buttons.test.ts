@@ -9,7 +9,10 @@ const start =
 const finish =
   'data: {"type":"RUN_FINISHED","runId":"run","threadId":"thread"}\n\n';
 
-async function observeResponse(body: string, duplicate = false) {
+async function observeResponse(
+  body: string,
+  { duplicate = false, restPath = "" } = {},
+) {
   const listeners = new Map<string, (...args: unknown[]) => void>();
   const frame = {};
   const page = {
@@ -17,18 +20,18 @@ async function observeResponse(body: string, duplicate = false) {
       listeners.set(name, callback),
   };
   const observe = observePublicTransport(page as never, () => frame as never);
+  const input = {
+    runId: "run",
+    threadId: "thread",
+    messages: [{ id: "user", role: "user", content: "prompt" }],
+  };
+  const payload = restPath ? input : { method: "agent/run", body: input };
   const request = {
+    url: () => `https://demo.test/api/copilotkit${restPath}`,
     method: () => "POST",
-    postData: () => '{"method":"agent/run"}',
+    postData: () => JSON.stringify(payload),
     frame: () => frame,
-    postDataJSON: () => ({
-      method: "agent/run",
-      body: {
-        runId: "run",
-        threadId: "thread",
-        messages: [{ id: "user", role: "user", content: "prompt" }],
-      },
-    }),
+    postDataJSON: () => payload,
   };
   listeners.get("request")!(request);
   if (duplicate) listeners.get("request")!(request);
@@ -51,6 +54,10 @@ it.each([
   ],
   ["wrong thread", start + finish.replace('"thread"', '"another"')],
   ["wrong request", start.replace('"run"', '"another"') + finish],
+  [
+    "unrelated server IDs",
+    start.replace('"run"', '"one"') + finish.replace('"run"', '"two"'),
+  ],
   ["duplicate completion", start + finish + finish],
 ])("rejects %s", async (_, body) => {
   const observation = await observeResponse(body);
@@ -58,22 +65,63 @@ it.each([
   expect(observation.runsFinished).toBe(0);
 });
 
-it("accepts a server-assigned terminal ID on the same request and thread", async () => {
-  const observation = await observeResponse(
-    start + finish.replace('"run"', '"server"'),
-  );
-  expect(observation.error).toBeUndefined();
-  expect(observation.runsFinished).toBe(1);
-  expect(observation.terminal).toEqual({
-    messageId: "user",
-    threadId: "thread",
-    runId: "server",
-  });
+it.each(["run", "server"])(
+  "accepts a server-assigned terminal ID after a %s start on the same stream and thread",
+  async (startId) => {
+    const observation = await observeResponse(
+      start.replace('"run"', JSON.stringify(startId)) +
+        finish.replace('"run"', '"server"'),
+    );
+    expect(observation.error).toBeUndefined();
+    expect(observation.runsFinished).toBe(1);
+    expect(observation.terminal).toEqual({
+      messageId: "user",
+      threadId: "thread",
+      runId: "server",
+    });
+  },
+);
+
+it("observes a plain RunAgentInput on the REST run route", async () => {
+  const restPath = "/agent/frontend_tools/run?version=2";
+  const result = await observeResponse(start + finish, { restPath });
+  expect(result.userMessages).toEqual([{ id: "user", content: "prompt" }]);
+  expect(result.runsFinished).toBe(1);
+  expect(result.terminal?.messageId).toBe("user");
+  expect((await observeResponse(start, { restPath })).error).toBeDefined();
 });
 
-it("rejects a second dispatch even with a reused user message ID", async () => {
-  expect((await observeResponse(start + finish, true)).error).toBeDefined();
+it.each([
+  "/agent/frontend_tools/connect",
+  "/agent/frontend_tools/run/stop",
+  "/session?path=/agent/frontend_tools/run",
+])("ignores non-run POSTs to %s", async (restPath) => {
+  const result = await observeResponse(start + finish, { restPath });
+  expect(result.userMessages).toEqual([]);
+  expect(result.running.runStartCount).toBe(0);
+  expect(result.error).toBeUndefined();
 });
+
+it.each(["", "/agent/frontend_tools/run"])(
+  "rejects a second dispatch with a reused user message ID on %s",
+  async (restPath) => {
+    expect(
+      (await observeResponse(start + finish, { duplicate: true, restPath }))
+        .error,
+    ).toBeDefined();
+  },
+);
+
+it.each(["production", "staging"])(
+  "selects the %s shell without an override",
+  (environment) => {
+    const demo = `https://showcase-omnara-${environment}.up.railway.app/demos/frontend-tools`;
+    const domain = environment === "staging" ? "showcase.staging" : "showcase";
+    expect(publicProbeUrl(demo, "react", "omnara")).toBe(
+      `https://${domain}.copilotkit.ai/react/omnara/frontend-tools/preview`,
+    );
+  },
+);
 
 it("checks the exact preview iframe and does not fall back to a local demo", async () => {
   const demo = "http://localhost:3100/demos/frontend-tools";

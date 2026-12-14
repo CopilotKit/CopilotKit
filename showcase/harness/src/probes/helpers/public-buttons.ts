@@ -56,15 +56,21 @@ export function observePublicTransport(
   const fail = () => {
     error ??= "public pill transport or page error";
   };
+  // An uncaught error in either the preview shell or the demo breaks the
+  // public experience. Only the demo frame can supply dispatch evidence.
   page.on("pageerror", fail);
   page.on("request", (request) => {
     if (request.method() !== "POST" || !targetFrame()) return;
     try {
       if (request.frame() !== targetFrame()) return;
-      if (!request.postData()?.includes("agent/run")) return;
+      // REST posts RunAgentInput directly. Single-endpoint runtimes wrap it.
+      const rest = /\/agent\/[^/]+\/run\/?$/.test(
+        new URL(request.url()).pathname,
+      );
+      if (!rest && !request.postData()?.includes("agent/run")) return;
       const input = request.postDataJSON();
-      if (input?.method !== "agent/run") return;
-      const body = input.body;
+      if (!rest && input?.method !== "agent/run") return;
+      const body = rest ? input : input.body;
       if (
         !body ||
         !Array.isArray(body.messages) ||
@@ -159,8 +165,8 @@ export function observePublicTransport(
         );
         if (lifecycle.at(-1) !== terminals[0])
           throw new Error("run lifecycle did not end at terminal");
-        // Some agents assign a server run ID at completion. Correlate the
-        // start with the request and require the same thread on this stream.
+        // Agents may assign an ID at start or at completion. On this request's
+        // response stream, a server-assigned start ID must persist to the end.
         const start = lifecycle[0];
         const terminal = terminals[0]!;
         if (
@@ -168,7 +174,8 @@ export function observePublicTransport(
           lifecycle.length !== 2 ||
           start?.kind !== "json" ||
           start.payload.type !== "RUN_STARTED" ||
-          start.payload.runId !== identity.runId ||
+          (start.payload.runId !== identity.runId &&
+            start.payload.runId !== terminal.payload.runId) ||
           start.payload.threadId !== identity.threadId ||
           typeof terminal.payload.runId !== "string" ||
           !terminal.payload.runId ||
