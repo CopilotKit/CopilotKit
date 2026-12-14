@@ -66,10 +66,11 @@ Ask the agent to use a tool from your MCP server. The tool's UI appears in the c
 Each MCP App runs in a sandboxed iframe with an opaque origin. A widget can't
 read your page's cookies, storage or DOM. It can't read responses from your
 APIs either, unless an API allows cross-origin requests, for example with
-`Access-Control-Allow-Origin: *`. It can still send requests, so protect
-state-changing endpoints against cross-site request forgery as you would for
-any other site. The trade-off is that the widget can't use `localStorage`,
-`sessionStorage`, `IndexedDB` or cookies of its own either.
+`Access-Control-Allow-Origin: *`. It can still send requests to your page's
+origin and to the hosts it declares, so protect state-changing endpoints
+against cross-site request forgery as you would for any other site. It can't
+submit forms (`form-action 'none'`). The trade-off is that the widget can't use
+`localStorage`, `sessionStorage`, `IndexedDB` or cookies of its own either.
 
 Requests a widget makes that need CORS, such as `<script type="module">` and
 `fetch`, are sent with `Origin: null`. Serve public widget assets with
@@ -77,6 +78,39 @@ Requests a widget makes that need CORS, such as `<script type="module">` and
 To avoid CORS entirely, bundle the widget into a single HTML file, as the
 [ext-apps examples](https://github.com/modelcontextprotocol/ext-apps/tree/main/examples)
 do with `vite-plugin-singlefile`.
+
+### Declare remote hosts
+
+A widget loads images, styles, fonts, and media only from your page's origin
+and from the hosts in its resource's `_meta.ui.csp.resourceDomains`. The
+browser blocks every other host. List each remote host the widget uses. For
+example, a widget that uses Google Fonts declares both Google Fonts hosts:
+
+```ts title="MCP server resource"
+{
+  uri: "ui://my-server/app.html",
+  mimeType: "text/html;profile=mcp-app",
+  text: appHtml,
+  _meta: {
+    ui: {
+      csp: {
+        resourceDomains: [
+          "https://fonts.googleapis.com",
+          "https://fonts.gstatic.com",
+        ],
+      },
+    },
+  },
+}
+```
+
+<Callout type="warn" title="Migrating existing widgets">
+Earlier versions let a widget load images, styles, fonts, and media from any
+host, and submit forms. Now, a widget that uses an undeclared host shows
+missing images, styles, or fonts. Add each of those hosts to
+`resourceDomains`. Replace form submissions with calls over the MCP Apps
+bridge.
+</Callout>
 
 The MCP Apps spec pairs `allow-same-origin` with a sandbox served from a
 separate origin. CopilotKit loads the sandbox inline, so it leaves

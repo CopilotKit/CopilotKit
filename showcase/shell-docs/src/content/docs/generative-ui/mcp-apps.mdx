@@ -132,8 +132,10 @@ sandbox, a widget:
 - cannot read the cookies, storage, or DOM of your page.
 - cannot read responses from your APIs, unless an API allows cross-origin
   requests (for example with `Access-Control-Allow-Origin: *`).
-- can still send requests. Protect state-changing endpoints against
-  cross-site request forgery, as you do for any other site.
+- can still send requests to your page's origin and to the hosts it declares.
+  Protect state-changing endpoints against cross-site request forgery, as you
+  do for any other site.
+- cannot submit forms (`form-action 'none'`).
 - cannot use `localStorage`, `sessionStorage`, `IndexedDB`, or cookies of its
   own.
 
@@ -143,6 +145,39 @@ Requests a widget makes that need CORS, such as `<script type="module">` and
 To avoid CORS entirely, bundle the widget into a single HTML file, as the
 [ext-apps examples](https://github.com/modelcontextprotocol/ext-apps/tree/main/examples)
 do with `vite-plugin-singlefile`.
+
+### Declare remote hosts
+
+A widget loads images, styles, fonts, and media only from your page's origin
+and from the hosts in its resource's `_meta.ui.csp.resourceDomains`. The
+browser blocks every other host. List each remote host the widget uses. For
+example, a widget that uses Google Fonts declares both Google Fonts hosts:
+
+```ts title="MCP server resource"
+{
+  uri: "ui://my-server/app.html",
+  mimeType: "text/html;profile=mcp-app",
+  text: appHtml,
+  _meta: {
+    ui: {
+      csp: {
+        resourceDomains: [
+          "https://fonts.googleapis.com",
+          "https://fonts.gstatic.com",
+        ],
+      },
+    },
+  },
+}
+```
+
+<Callout type="warn" title="Migrating existing widgets">
+Earlier versions let a widget load images, styles, fonts, and media from any
+host, and submit forms. Now, a widget that uses an undeclared host shows
+missing images, styles, or fonts. Add each of those hosts to
+`resourceDomains`. Replace form submissions with calls over the MCP Apps
+bridge.
+</Callout>
 
 The MCP Apps spec pairs `allow-same-origin` with a sandbox served from a
 separate origin. CopilotKit loads the sandbox inline, so it leaves
@@ -245,7 +280,7 @@ A widget can share its state with the model through
 appears in the chat and no run starts; the latest state rides along with the
 next turns of the conversation.
 
-```ts
+```ts title="MCP server resource"
 await app.updateModelContext({
   content: [{ type: "text", text: "The user is looking at the Lyon station." }],
   structuredContent: { stationId: "lyon", filter: "available" },
