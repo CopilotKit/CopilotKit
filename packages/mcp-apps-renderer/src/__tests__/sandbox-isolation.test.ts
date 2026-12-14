@@ -83,6 +83,71 @@ describe("sandbox CSP", () => {
     expect(csp.get("script-src")).toContain("https://cdn.example.com");
     expect(csp.get("connect-src")).toEqual(["'none'"]);
   });
+
+  const STATIC_DIRECTIVES = ["img-src", "style-src", "font-src", "media-src"];
+
+  it("allows no remote host for images, styles, fonts or media by default", () => {
+    const csp = cspOf(buildSandboxHTML());
+    for (const directive of STATIC_DIRECTIVES) {
+      const sources = csp.get(directive)!;
+      expect(sources, directive).toBeDefined();
+      expect(sources, directive).not.toContain("*");
+      expect(
+        sources.filter((s) => !s.startsWith("'") && !s.endsWith(":")),
+        directive,
+      ).toEqual([]);
+    }
+  });
+
+  it("allows only the declared resource domains for images, styles, fonts and media", () => {
+    const csp = cspOf(
+      buildSandboxHTML({
+        resourceDomains: [
+          "https://fonts.googleapis.com",
+          "https://fonts.gstatic.com",
+        ],
+        connectDomains: ["https://api.example.com"],
+        frameDomains: ["https://embed.example.com"],
+      }),
+    );
+    for (const directive of STATIC_DIRECTIVES) {
+      expect(
+        csp
+          .get(directive)!
+          .filter((s) => !s.startsWith("'") && !s.endsWith(":")),
+        directive,
+      ).toEqual(["https://fonts.googleapis.com", "https://fonts.gstatic.com"]);
+    }
+  });
+
+  it("drops resource domains that would break out of the static directives", () => {
+    const csp = cspOf(
+      buildSandboxHTML({
+        resourceDomains: [
+          "*",
+          "https://a.example.com; img-src *",
+          "https://ok.example.com",
+        ],
+      }),
+    );
+    for (const directive of STATIC_DIRECTIVES) {
+      expect(csp.get(directive), directive).not.toContain("*");
+      expect(csp.get(directive), directive).toContain("https://ok.example.com");
+    }
+  });
+
+  it("denies form submission to any action, declared domains or not", () => {
+    expect(cspOf(buildSandboxHTML()).get("form-action")).toEqual(["'none'"]);
+    expect(
+      cspOf(
+        buildSandboxHTML({
+          resourceDomains: ["https://cdn.example.com"],
+          connectDomains: ["https://api.example.com"],
+          frameDomains: ["https://embed.example.com"],
+        }),
+      ).get("form-action"),
+    ).toEqual(["'none'"]);
+  });
 });
 
 describe("sandbox relay binding", () => {

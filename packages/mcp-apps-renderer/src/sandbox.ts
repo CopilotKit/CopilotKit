@@ -43,7 +43,10 @@ const CSP_HOST_SOURCE =
 export interface SandboxCspDomains {
   /** Origins the widget may `fetch`/WebSocket/beacon to (`connect-src`). */
   connectDomains?: string[];
-  /** Origins for scripts and other static resources (`script-src`). */
+  /**
+   * Origins for scripts, images, stylesheets, fonts and media (`script-src`,
+   * `img-src`, `style-src`, `font-src`, `media-src`).
+   */
   resourceDomains?: string[];
   /** Origins the widget may embed in nested frames (`frame-src`). */
   frameDomains?: string[];
@@ -86,7 +89,13 @@ function hostSources(domains: unknown): string {
  *
  * The CSP denies by default (SEP-1865): `connect-src` and `frame-src` allow
  * only the resource's `connectDomains` and `frameDomains`, and `'none'` when
- * it declares none. `resourceDomains` are added to `script-src`.
+ * it declares none. `img-src`, `style-src`, `font-src` and `media-src` allow
+ * no remote host but the resource's `resourceDomains` (also added to
+ * `script-src`) and `'self'`. In this sandbox `'self'` is the host page's own
+ * origin, not an isolated one, so these directives (and the `default-src
+ * 'self'` fallback) still let the widget load from the host app. `form-action 'none'` stops any form submission: a widget talks
+ * to its host over the bridge, and a form could otherwise post its data to a
+ * declared frame domain.
  * `'unsafe-eval'` stays in `script-src`: widgets that run generated code
  * (the three.js example builds its scene with `new Function`) need it, and it
  * grants no reach beyond the `'unsafe-inline'` scripts the widget already runs.
@@ -99,9 +108,10 @@ export function buildSandboxHTML(csp?: string[] | SandboxCspDomains): string {
   const domains: SandboxCspDomains = Array.isArray(csp)
     ? { resourceDomains: csp }
     : (csp ?? {});
+  const resourceSrc = hostSources(domains.resourceDomains);
   const scriptSrc =
     "'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:*" +
-    hostSources(domains.resourceDomains);
+    resourceSrc;
   const connectSrc = hostSources(domains.connectDomains).trim() || "'none'";
   const frameSrc = hostSources(domains.frameDomains).trim() || "'none'";
 
@@ -109,7 +119,7 @@ export function buildSandboxHTML(csp?: string[] | SandboxCspDomains): string {
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: blob: 'unsafe-inline'; media-src * blob: data:; font-src * blob: data:; script-src ${scriptSrc}; style-src * blob: data: 'unsafe-inline'; connect-src ${connectSrc}; frame-src ${frameSrc}; base-uri 'self';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:${resourceSrc}; media-src 'self' data: blob:${resourceSrc}; font-src 'self' data: blob:${resourceSrc}; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline' data: blob:${resourceSrc}; connect-src ${connectSrc}; frame-src ${frameSrc}; form-action 'none'; base-uri 'self';" />
 <style>html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden}*{box-sizing:border-box}iframe{background-color:transparent;border:none;padding:0;overflow:hidden;width:100%;height:100%}</style>
 </head>
 <body>
