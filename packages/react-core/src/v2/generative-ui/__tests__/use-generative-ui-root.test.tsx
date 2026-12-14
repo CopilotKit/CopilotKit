@@ -1409,6 +1409,47 @@ describe("useGenerativeUIRoot", () => {
       expect(runtime.manager.getSurfaceForTarget("products")).toBeUndefined();
     });
 
+    it("clears the thread that the passive owner selected when its threadId changed with no message event", () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      a.setMessages([
+        activity("a1", targetedSurface("s-a", "products")),
+      ] as unknown as typeof a.messages);
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      const { runtime, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      expect(runtime.manager.getActiveThread()).toBe("t-a");
+
+      a.threadId = "t-mutated";
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getActiveThread()).toBeUndefined();
+      expect(runtime.manager.getSurfaceForTarget("products")).toBeUndefined();
+    });
+
+    it("keeps a thread that an external caller selected when the passive owner leaves agentIds", () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      a.setMessages([
+        activity("a1", targetedSurface("s-a", "products")),
+      ] as unknown as typeof a.messages);
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      const { runtime, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      a.threadId = "t-mutated";
+      runtime.manager.setActiveThread("t-external");
+
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getActiveThread()).toBe("t-external");
+    });
+
     it("keeps the named targets on an agent whose run started when it leaves agentIds", async () => {
       const a = new CapturingAgent();
       a.threadId = "t-a";

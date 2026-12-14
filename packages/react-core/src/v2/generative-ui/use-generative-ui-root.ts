@@ -343,6 +343,8 @@ export function useGenerativeUIRoot(
     >();
     /** The agent whose thread the named targets show, if the root chose one. */
     let activeOwner: AbstractAgent | undefined;
+    /** The thread that `activeOwner` selected, whatever its `threadId` is now. */
+    let activeOwnerThread: string | undefined;
     let envelopeId: string | undefined;
     // The inspector reads the catalog, the surfaces, and the runs from it.
     const debug = createGenerativeUIDebugSource(core, () => {
@@ -423,6 +425,7 @@ export function useGenerativeUIRoot(
       }
       if (authoritative) {
         activeOwner = agent;
+        activeOwnerThread = threadId;
         if (threadId) core.manager.setActiveThread(threadId);
       } else if (threadId) {
         const active = core.manager.getActiveThread();
@@ -432,6 +435,7 @@ export function useGenerativeUIRoot(
         ) {
           core.manager.setActiveThread(threadId);
           activeOwner = agent;
+          activeOwnerThread = threadId;
         }
       }
       core.functionCalls.run(agent, requests, messages, running);
@@ -486,9 +490,14 @@ export function useGenerativeUIRoot(
             entry.subscription.unsubscribe();
             watches.delete(agent);
             if (activeOwner === agent) {
+              const ownedThread = activeOwnerThread;
               activeOwner = undefined;
+              activeOwnerThread = undefined;
               // Never clear a thread that an external caller selected.
-              if (core.manager.getActiveThread() === agent.threadId) {
+              if (
+                ownedThread !== undefined &&
+                core.manager.getActiveThread() === ownedThread
+              ) {
                 releasedOwner = true;
               }
             }
@@ -522,6 +531,7 @@ export function useGenerativeUIRoot(
       onAgentRunStarted: ({ agent }) => {
         core.manager.setActiveThread(agent.threadId);
         activeOwner = agent;
+        activeOwnerThread = agent.threadId;
         const latest = configRef.current;
         if (latest) setEnvelope(agent, latest);
         // Per-thread clones are not in `copilotkit.agents`; watch the running

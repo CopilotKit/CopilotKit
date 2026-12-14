@@ -8,7 +8,7 @@ import {
   MarkdownBuildCache,
   MarkdownSurfaceSource,
 } from "../markdown-source";
-import { GenerativeUISurfaceManager } from "../surface-manager";
+import { GenerativeUISurfaceManager, surfaceKey } from "../surface-manager";
 
 const Noop = () => null;
 const ui = createGenerativeUI({
@@ -984,6 +984,80 @@ describe("MarkdownSurfaceSource", () => {
       expect(source.getFenceBlocks("t1", "m1", 0)).toEqual([
         { kind: "surface", surfaceId: "from-a" },
       ]);
+    });
+
+    it("starts a surface again when another agent writes the same final operation after different earlier ones", () => {
+      const { manager, source } = syncedSource();
+      const writes = (messageId: string, label: string) => [
+        assistant(
+          messageId,
+          fence([
+            create("s1"),
+            components("s1", button("root", label)),
+            data("s1", { count: 0 }),
+          ]),
+        ),
+      ];
+      source.sync("t1", "a", writes("m-a", "From A"), { running: false });
+
+      source.sync("t1", "b", writes("m-b", "From B"), { running: false });
+
+      expect(labelOf(manager, "s1")).toEqual({ label: "From B" });
+    });
+
+    it("does not skip the unchanged content of an agent after another agent overwrote the surface", () => {
+      const { manager, source } = syncedSource();
+      const messagesOfA = surfaceMessages("m-a", "s1", "From A");
+      source.sync("t1", "a", messagesOfA, { running: false });
+      source.sync("t1", "b", surfaceMessages("m-b", "s1", "From B"), {
+        running: false,
+      });
+      expect(labelOf(manager, "s1")).toEqual({ label: "From B" });
+
+      source.sync("t1", "a", messagesOfA, { running: false });
+
+      expect(labelOf(manager, "s1")).toEqual({ label: "From A" });
+      expect(manager.getSurface("t1", "s1")?.agentId).toBe("a");
+    });
+
+    it("restores the links of a split surface when its survivor takes it back", () => {
+      const { manager, source } = syncedSource();
+      source.sync(
+        "t1",
+        "a",
+        [
+          assistant(
+            "m-a",
+            fence([
+              create("plan"),
+              components("plan", ...mixedStack),
+              data("plan", { n: 1 }),
+            ]),
+          ),
+        ],
+        { running: false },
+      );
+      expect(manager.getSurface("t1", "plan#1")).toBeDefined();
+      source.sync(
+        "t1",
+        "b",
+        [
+          assistant(
+            "m-b",
+            fence([create("plan"), components("plan", button("root", "B"))]),
+          ),
+        ],
+        { running: false },
+      );
+
+      source.sync("t1", "b", [assistant("m-b", "Plain text")], {
+        running: false,
+      });
+      manager.setOwnedValue(surfaceKey("t1", "plan"), "/n", 2);
+
+      expect(
+        manager.getSurface("t1", "plan#1")?.model.dataModel.get("/n"),
+      ).toBe(2);
     });
   });
 });

@@ -724,6 +724,16 @@ function startsWith(list: string[], prefix: string[]) {
   );
 }
 
+/** One surface of one agent: what it last wrote, and how it is applied. */
+interface AgentSurfaceEntry {
+  agentId: string | undefined;
+  content: GenerativeUISurfaceContent;
+  /** The operations of `content`, as JSON. */
+  fingerprints: string[];
+  /** The surface ids of the split this surface belongs to, if any. */
+  parts: readonly string[] | undefined;
+}
+
 /**
  * The markdown transport source of one surface manager. It turns the
  * messages of a thread into surfaces in the manager, and keeps the blocks
@@ -739,26 +749,19 @@ export class MarkdownSurfaceSource {
     string,
     Map<string, Map<string, MarkdownFenceBlock[]>>
   >();
-  /** By thread, then agent, then surface: the operations last ingested, as JSON. */
-  private readonly ingested = new Map<
-    string,
-    Map<string, Map<string, string[]>>
-  >();
   /**
-   * By thread, then agent, then surface: the content last ingested, and the
-   * agent id it was ingested for. The agents of a thread are in the order of
-   * their latest sync.
+   * By thread, then agent, then surface: what the agent last wrote. The
+   * agents of a thread are in the order of their latest sync.
    */
   private readonly contents = new Map<
     string,
-    Map<
-      string,
-      Map<
-        string,
-        { agentId: string | undefined; content: GenerativeUISurfaceContent }
-      >
-    >
+    Map<string, Map<string, AgentSurfaceEntry>>
   >();
+  /**
+   * By thread, then surface: the entry that is applied in the shared manager
+   * now. Another agent that writes the surface replaces it.
+   */
+  private readonly applied = new Map<string, Map<string, AgentSurfaceEntry>>();
   /** By thread, then agent: the results of the earlier builds. */
   private readonly caches = new Map<string, Map<string, MarkdownBuildCache>>();
 
@@ -819,86 +822,102 @@ export class MarkdownSurfaceSource {
     }
     // The parts of a split surface share one data model, so an input in one
     // part drives a binding in another.
+    const partsBySurfaceId = new Map<string, readonly string[]>();
     for (const parts of result.parts.values()) {
       this.manager.linkSurfaces(threadId, parts);
+      for (const id of parts) partsBySurfaceId.set(id, parts);
     }
-    const threadIngested = this.ingested.get(threadId);
     const threadContents = this.contents.get(threadId);
-    const previous =
-      threadIngested?.get(agentKey) ?? new Map<string, string[]>();
-    const previousContents =
-      threadContents?.get(agentKey) ??
-      new Map<
-        string,
-        { agentId: string | undefined; content: GenerativeUISurfaceContent }
-      >();
-    const next = new Map<string, string[]>();
-    const nextContents = new Map<
-      string,
-      { agentId: string | undefined; content: GenerativeUISurfaceContent }
-    >();
+    const previous = threadContents?.get(agentKey);
+    const threadApplied = this.applied.get(threadId);
+    const nextContents = new Map<string, AgentSurfaceEntry>();
+    const nextThreadApplied =
+      threadApplied ?? new Map<string, AgentSurfaceEntry>();
     for (const content of result.surfaces) {
-      nextContents.set(content.surfaceId, { agentId, content });
-      const before = previous.get(content.surfaceId);
+      const parts = partsBySurfaceId.get(content.surfaceId);
+      const current = threadApplied?.get(content.surfaceId);
+      const previousEntry = previous?.get(content.surfaceId);
       // The cache gives the same content object for a surface that did not
-      // change, and the manager already has it.
+      // change. The manager already has it, unless another agent wrote the
+      // surface since.
       if (
-        before &&
-        previousContents.get(content.surfaceId)?.content === content
+        current !== undefined &&
+        current.agentId === agentId &&
+        current.content === content
       ) {
-        next.set(content.surfaceId, before);
+        const entry: AgentSurfaceEntry = {
+          agentId,
+          content,
+          fingerprints: current.fingerprints,
+          parts,
+        };
+        nextContents.set(content.surfaceId, entry);
+        nextThreadApplied.set(content.surfaceId, entry);
         continue;
       }
-      const fingerprints = content.operations.map((op) => JSON.stringify(op));
+      const fingerprints =
+        previousEntry?.content === content
+          ? previousEntry.fingerprints
+          : content.operations.map((op) => JSON.stringify(op));
       // The manager checks only the last operation that it applied. When an
-      // earlier one changed (for example, the prose lift moved a split), an
-      // empty content makes it start the surface again.
-      if (before && !startsWith(fingerprints, before)) {
+      // earlier one changed (for example, the prose lift moved a split, or
+      // another agent wrote the surface), an empty content makes it start
+      // the surface again.
+      if (current && !startsWith(fingerprints, current.fingerprints)) {
         this.manager.ingest(threadId, agentId, { ...content, operations: [] });
       }
       this.manager.ingest(threadId, agentId, content);
-      next.set(content.surfaceId, fingerprints);
+      const entry: AgentSurfaceEntry = {
+        agentId,
+        content,
+        fingerprints,
+        parts,
+      };
+      nextContents.set(content.surfaceId, entry);
+      nextThreadApplied.set(content.surfaceId, entry);
     }
     // Delete first, so the agent that synced last is the last one.
-    threadIngested?.delete(agentKey);
     threadContents?.delete(agentKey);
-    for (const surfaceId of previous.keys()) {
-      if (next.has(surfaceId)) continue;
+    for (const surfaceId of previous?.keys() ?? []) {
+      if (nextContents.has(surfaceId)) continue;
       // Another agent of the thread can still write the surface: give it
       // back, as its own agent last wrote it.
-      let survivor:
-        | { agentId: string | undefined; content: GenerativeUISurfaceContent }
-        | undefined;
+      let survivor: AgentSurfaceEntry | undefined;
       for (const agentContents of threadContents?.values() ?? []) {
         const entry = agentContents.get(surfaceId);
         if (entry) survivor = entry;
       }
       if (!survivor) {
         this.manager.forgetSurface(threadId, surfaceId);
+        nextThreadApplied.delete(surfaceId);
         continue;
       }
-      this.manager.ingest(threadId, survivor.agentId, {
-        ...survivor.content,
-        operations: [],
-      });
-      this.manager.ingest(threadId, survivor.agentId, survivor.content);
-    }
-    if (next.size > 0) {
-      let nextThreadIngested = threadIngested;
-      if (!nextThreadIngested) {
-        nextThreadIngested = new Map();
-        this.ingested.set(threadId, nextThreadIngested);
+      // The agent that dropped the surface may have cleared or replaced the
+      // links of its split: restore the ones of the survivor.
+      if (survivor.parts) this.manager.linkSurfaces(threadId, survivor.parts);
+      if (nextThreadApplied.get(surfaceId) !== survivor) {
+        this.manager.ingest(threadId, survivor.agentId, {
+          ...survivor.content,
+          operations: [],
+        });
+        this.manager.ingest(threadId, survivor.agentId, survivor.content);
+        nextThreadApplied.set(surfaceId, survivor);
       }
-      nextThreadIngested.set(agentKey, next);
+    }
+    if (nextContents.size > 0) {
       let nextThreadContents = threadContents;
       if (!nextThreadContents) {
         nextThreadContents = new Map();
         this.contents.set(threadId, nextThreadContents);
       }
       nextThreadContents.set(agentKey, nextContents);
+    } else if (threadContents?.size === 0) {
+      this.contents.delete(threadId);
+    }
+    if (nextThreadApplied.size > 0) {
+      this.applied.set(threadId, nextThreadApplied);
     } else {
-      if (threadIngested?.size === 0) this.ingested.delete(threadId);
-      if (threadContents?.size === 0) this.contents.delete(threadId);
+      this.applied.delete(threadId);
     }
     return result.functionCalls;
   }
@@ -907,7 +926,7 @@ export class MarkdownSurfaceSource {
    * Whether the latest sync of `agentId` on `threadId` made a surface.
    */
   hasSurfaces(threadId: string, agentId: string | undefined): boolean {
-    return (this.ingested.get(threadId)?.get(agentId ?? "")?.size ?? 0) > 0;
+    return (this.contents.get(threadId)?.get(agentId ?? "")?.size ?? 0) > 0;
   }
 
   /**
