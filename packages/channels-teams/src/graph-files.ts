@@ -13,8 +13,12 @@
  *      (`GET /teams/{team}/channels/{channel}/messages/{id}` — app-only via the
  *      RSC permission `ChannelMessage.Read.Group`, declared in the app
  *      manifest; no tenant admin consent or protected-API approval needed).
- *   3. Download each referenced SharePoint file via the `/shares` endpoint
- *      (needs the `Files.Read.All` application permission + admin consent).
+ *   3. Resolve each referenced file via the `/shares` endpoint and download it
+ *      only when it lives in the channel's own files drive (needs the
+ *      `Files.Read.All` application permission + admin consent). The poster
+ *      controls `contentUrl` and the app token can read every file in the
+ *      tenant, so without this check a channel member could make the bot read
+ *      (and the agent repeat) any file in the organisation.
  *
  * Returns nothing (with a note) when Graph isn't configured or a step fails, so
  * the bot degrades to asking the user to paste the data rather than crashing.
@@ -60,9 +64,10 @@ interface GraphFileRef {
   contentUrl: string;
 }
 
-// One cached app token per process; Graph tokens last ~1h. Date.now is fine here
-// (this is ordinary runtime code, not a replay-sensitive workflow script).
-let cachedToken: { token: string; expiresAt: number } | undefined;
+// One cached app token per client/tenant pair; Graph tokens last ~1h. Date.now
+// is fine here (this is ordinary runtime code, not a replay-sensitive workflow
+// script).
+const cachedTokens = new Map<string, { token: string; expiresAt: number }>();
 
 /** Acquire (and cache) an app-only Graph token via the client-credentials grant. */
 async function acquireAppToken(
@@ -70,8 +75,10 @@ async function acquireAppToken(
   budget: DownloadBudget,
 ): Promise<string> {
   const now = Date.now();
-  if (cachedToken && cachedToken.expiresAt > now + 60_000) {
-    return cachedToken.token;
+  const cacheKey = `${creds.clientId}|${creds.tenantId}`;
+  const cached = cachedTokens.get(cacheKey);
+  if (cached && cached.expiresAt > now + 60_000) {
+    return cached.token;
   }
   const body = new URLSearchParams({
     client_id: creds.clientId,
@@ -107,17 +114,82 @@ async function acquireAppToken(
   ) {
     throw new AttachmentDownloadError("invalid Graph token response");
   }
-  cachedToken = {
+  cachedTokens.set(cacheKey, {
     token: json.access_token,
     expiresAt: now + json.expires_in * 1000,
-  };
-  return cachedToken.token;
+  });
+  return json.access_token;
 }
 
 /** Encode a sharing URL into a Graph `/shares` share id (`u!<base64url>`). */
 function shareIdFor(url: string): string {
   const b64 = Buffer.from(url, "utf8").toString("base64");
   return "u!" + b64.replace(/=+$/, "").replace(/\//g, "_").replace(/\+/g, "-");
+}
+
+/** Reject `.`/`..` (which `encodeURIComponent` leaves intact) and encode the rest. */
+function pathSegment(value: string): string {
+  if (value === "." || value === "..")
+    throw new AttachmentDownloadError("invalid channel-message identifier");
+  return encodeURIComponent(value);
+}
+
+/** GET a fixed-origin Graph JSON resource within the message budget. */
+async function graphGetJson<T>(
+  url: string,
+  token: string,
+  budget: DownloadBudget,
+  what: string,
+): Promise<T> {
+  budget.assertAvailable();
+  return budget.run(async (signal) => {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+      redirect: "error",
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new AttachmentDownloadError(`${what} failed (HTTP ${res.status})`);
+    }
+    return readGraphJson<T>(res, budget);
+  });
+}
+
+/** The id of the drive holding the channel's files (standard, private or shared). */
+async function getChannelDriveId(
+  ref: ChannelMessageRef,
+  token: string,
+  budget: DownloadBudget,
+): Promise<string> {
+  const folder = await graphGetJson<{
+    parentReference?: { driveId?: unknown };
+  }>(
+    `${GRAPH}/teams/${pathSegment(ref.teamId)}/channels/${pathSegment(ref.channelId)}/filesFolder?$select=parentReference`,
+    token,
+    budget,
+    "read channel files folder",
+  );
+  const driveId = folder.parentReference?.driveId;
+  if (typeof driveId !== "string" || !driveId)
+    throw new AttachmentDownloadError("channel files folder has no drive");
+  return driveId;
+}
+
+/** The drive a shared file resolves to, or undefined when Graph doesn't say. */
+async function getSharedItemDriveId(
+  contentUrl: string,
+  token: string,
+  budget: DownloadBudget,
+): Promise<string | undefined> {
+  const item = await graphGetJson<{ parentReference?: { driveId?: unknown } }>(
+    `${GRAPH}/shares/${shareIdFor(contentUrl)}/driveItem?$select=id,parentReference`,
+    token,
+    budget,
+    "resolve shared file",
+  );
+  const driveId = item.parentReference?.driveId;
+  return typeof driveId === "string" && driveId ? driveId : undefined;
 }
 
 /** Read a channel message and return its file-reference attachments. */
@@ -128,15 +200,10 @@ async function getMessageFileRefs(
 ): Promise<GraphFileRef[]> {
   // Token acquisition can consume the last bytes of the shared message budget.
   budget.assertAvailable();
-  const segment = (value: string) => {
-    if (value === "." || value === "..")
-      throw new AttachmentDownloadError("invalid channel-message identifier");
-    return encodeURIComponent(value);
-  };
-  const channel = segment(ref.channelId);
-  const team = segment(ref.teamId);
-  const message = segment(ref.messageId);
-  const root = segment(ref.rootId);
+  const channel = pathSegment(ref.channelId);
+  const team = pathSegment(ref.teamId);
+  const message = pathSegment(ref.messageId);
+  const root = pathSegment(ref.rootId);
   const url =
     ref.rootId && ref.rootId !== ref.messageId
       ? `${GRAPH}/teams/${team}/channels/${channel}/messages/${root}/replies/${message}`
@@ -203,10 +270,32 @@ export async function buildChannelFileContentParts(
   }
 
   const maxFiles = budget.maxFiles;
-  for (const f of refs.slice(0, maxFiles)) {
+  const selected = refs.slice(0, maxFiles);
+  if (selected.length === 0) return { parts, notes };
+
+  let channelDriveId: string;
+  try {
+    channelDriveId = await getChannelDriveId(ref, token, budget);
+  } catch (err) {
+    notes.push(
+      `couldn't locate this channel's files via Graph, so no attached file was read (is Files.Read.All granted?): ${downloadErrorMessage(err)}`,
+    );
+    return { parts, notes };
+  }
+
+  for (const f of selected) {
     let bytes: Buffer;
     try {
       parseAttachmentUrl(f.contentUrl);
+      // Only files stored in this channel's drive: the poster controls the
+      // URL, and the app-only token can read any file in the tenant.
+      const driveId = await getSharedItemDriveId(f.contentUrl, token, budget);
+      if (driveId !== channelDriveId) {
+        notes.push(
+          `skipped "${f.name}": only files stored in this channel's files can be read`,
+        );
+        continue;
+      }
       bytes = await downloadAttachment(
         `${GRAPH}/shares/${shareIdFor(f.contentUrl)}/driveItem/content`,
         budget,
