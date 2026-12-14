@@ -37,6 +37,7 @@ pnpm add @copilotkit/channels-slack @copilotkit/channels @copilotkit/channels-ui
 ## Quickstart
 
 ```ts
+import { HttpAgent } from "@ag-ui/client";
 import { createChannel } from "@copilotkit/channels";
 import {
   slack,
@@ -45,6 +46,9 @@ import {
 } from "@copilotkit/channels-slack";
 import { CopilotRuntime, CopilotKitIntelligence } from "@copilotkit/runtime/v2";
 import { createCopilotNodeListener } from "@copilotkit/runtime/v2/node";
+
+// Your AG-UI agent. `thread.runAgent()` runs this one.
+const agent = new HttpAgent({ url: process.env.AGENT_URL! });
 
 const bot = createChannel({
   name: "support-bot", // project-unique Intelligence Channel name
@@ -55,15 +59,20 @@ const bot = createChannel({
       appToken: process.env.SLACK_APP_TOKEN!, // xapp-… (Socket Mode)
     }),
   ],
-  agent: (threadId) => makeAgent(threadId),
+  agent, // or a factory: (threadId) => new HttpAgent({ ... })
   tools: [...defaultSlackTools, ...appTools], // lookup_slack_user + your tools
   context: [...defaultSlackContext, ...appContext], // tagging/mrkdwn/thread guidance
 });
 
-bot.onMention(({ thread }) => thread.runAgent());
+bot.onMention(async ({ thread }) => {
+  await thread.runAgent();
+});
 
 // The runtime owns the channel's lifecycle — there is no `bot.start()`.
 const runtime = new CopilotRuntime({
+  // Optional: the agents your CopilotKit frontends call. The Channel does not
+  // use them; it runs the `agent` passed to `createChannel`.
+  agents: { default: agent },
   intelligence: new CopilotKitIntelligence({
     // apiUrl and wsUrl default to cloud-hosted CopilotKit Intelligence — override
     // both together only for a self-hosted deployment.
@@ -79,8 +88,12 @@ await listener.channels.ready(); // listener.channels.stop() tears it down
 ```
 
 `slack(opts)` returns a `SlackAdapter`. By default it runs in **Socket Mode**
-(`socketMode: true`) — outbound WebSocket only, no public URL needed. HTTP
-mode (`socketMode: false`) needs `signingSecret` and a `port`. The Slack
+(`ingress: "socket"`) — outbound WebSocket only, no public URL needed.
+`ingress: "server"` runs Bolt's own HTTP server on `port` and needs
+`signingSecret`. `ingress: "handler"` gives you a handler to mount on your own
+server (see [Hosting the adapter in your app](#hosting-the-adapter-in-your-app)).
+`socketMode: false` also selects `"server"`. If you pass both
+`ingress` and `socketMode`, they must agree. The Slack
 listener pre-filters ingress to the turns the bot should answer. By default,
 DMs are conversational, app mentions respond in-thread, and plain replies in
 channel/private-channel threads require another app mention.
@@ -502,17 +515,245 @@ features your app uses:
   `reaction_removed` events in the Slack app manifest so that Slack delivers
   the events to your bot.
 
+## Hosting the adapter in your app
+
+By default the adapter uses Socket Mode. To receive events over HTTP on your
+own server, set `ingress: "handler"`. The adapter then starts no listener. It
+exposes `adapter.handler`, a fetch-style function that takes a `Request` and
+returns a `Response`. It needs `signingSecret`. It does not need `appToken`.
+
+Mount it on one route. Slack sends events, interactivity and slash commands to
+the same endpoint, so set the same URL for the Events API Request URL, the
+Interactivity Request URL and each slash command.
+
+```ts
+import { Hono } from "hono";
+import { HttpAgent } from "@ag-ui/client";
+import { createChannel } from "@copilotkit/channels";
+import { slack } from "@copilotkit/channels-slack";
+import { CopilotRuntime, CopilotKitIntelligence } from "@copilotkit/runtime/v2";
+import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
+
+// Your AG-UI agent. `thread.runAgent()` runs this one.
+const agent = new HttpAgent({ url: process.env.AGENT_URL! });
+
+const slackAdapter = slack({
+  ingress: "handler",
+  signingSecret: process.env.SLACK_SIGNING_SECRET!,
+  // Look up the installation of the workspace the event came from.
+  authorize: async ({ teamId, enterpriseId, isEnterpriseInstall }) => {
+    const row = await db.findInstallation({
+      teamId,
+      enterpriseId,
+      isEnterpriseInstall,
+    });
+    if (!row) return null; // not installed: Slack gets a 200, the event is dropped
+    return {
+      botToken: row.botToken,
+      botUserId: row.botUserId,
+      botId: row.botId,
+    };
+  },
+});
+
+const bot = createChannel({
+  name: "support-bot",
+  identifyUser: "platform",
+  adapters: [slackAdapter],
+  managed: false, // keep this Channel direct-only
+  agent, // without it, `runAgent()` throws and mentions get no reply
+});
+
+bot.onMention(async ({ thread }) => {
+  await thread.runAgent();
+});
+
+const runtime = new CopilotRuntime({
+  // Optional: the agents your CopilotKit frontends call. The Channel does not
+  // use them; it runs the `agent` passed to `createChannel`.
+  agents: { default: agent },
+  intelligence: new CopilotKitIntelligence({
+    apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+  }),
+  channels: [bot],
+});
+
+const copilot = createCopilotHonoHandler({
+  runtime,
+  basePath: "/api/copilotkit",
+});
+
+const app = new Hono();
+app.post("/slack/events", (c) => slackAdapter.handler!(c.req.raw));
+app.route("/", copilot);
+
+// The Hono handler starts the Channel's direct adapters on the first `ready()`.
+await copilot.channels?.ready();
+```
+
+`handler` exists only when `ingress` is `"handler"`, so it is optional in the
+type. It verifies the Slack signature on every request. It answers `401` for a
+bad signature and `405` for any method other than `POST`.
+
+Before the adapter starts, the handler answers `503` and Slack delivers the
+event again. It also answers `503` after the adapter stops.
+
+The handler answers Slack as soon as the event is acknowledged, and the work
+goes on after the response. On a serverless or edge host that stops a request
+once it has answered, pass `waitUntil` (for example Vercel's `waitUntil` or a
+Workers `ctx.waitUntil`) so the adapter can hand it that work to keep alive.
+
+Use `createChannel({ managed: false })` when the Channel runs in a
+`CopilotRuntime` with Intelligence. It tells the runtime to start this Channel's
+direct adapters and never to attach a managed adapter. The runtime still owns
+the Channel's lifecycle, so you do not call `bot.start()`.
+
+### Tokens
+
+| Option          | When you need it                                                                                   |
+| --------------- | -------------------------------------------------------------------------------------------------- |
+| `botToken`      | One workspace. Pass `botToken` or `authorize`, not both.                                           |
+| `signingSecret` | `ingress: "handler"` and `ingress: "server"`.                                                      |
+| `appToken`      | Socket Mode. In other modes it is optional. Set it to call `authorizations()` on a platform event. |
+
+### Many workspaces with `authorize`
+
+Pass `authorize` instead of `botToken` to serve many workspaces from one app.
+The adapter calls it with
+`{ teamId, enterpriseId, userId, isEnterpriseInstall }`. It returns a
+`SlackInstallation`: `botToken`, `botUserId`, and optionally `botId` and
+`userToken`.
+
+- Incoming events: Bolt calls `authorize` once for every event. There is no
+  cache. Bolt skips it for `app_uninstalled` and `tokens_revoked`.
+- Sends: the adapter looks up the installation and caches it for 5 minutes per
+  workspace. If you remove a workspace, it can keep receiving sends for up to 5
+  minutes. The adapter drops the cached entry sooner when an `app_uninstalled`
+  event arrives, when a `tokens_revoked` event revokes the bot token, or when
+  a send fails with a revoked-token error. A `tokens_revoked` event for user
+  tokens only drops nothing. A lookup that throws is not cached. You do not need to evict the
+  cache yourself, and there is no option to change the 5 minutes.
+
+What `authorize` returns or throws:
+
+- It returns `null`: the app is not installed in that workspace. An incoming
+  event is acknowledged with `200` and dropped. A send fails.
+- It throws while the adapter handles an incoming event. The result depends on
+  `ingress`:
+  - `"handler"`: the adapter answers `500`, so Slack delivers the event again.
+  - `"server"`: Bolt's HTTP receiver answers `401`. The adapter does not
+    answer `500` here.
+  - Socket Mode: Bolt acknowledges the event and drops it. Slack does not
+    deliver it again.
+- Once the adapter has acknowledged an event, a later failure is never
+  delivered again.
+
+On Enterprise Grid, `enterpriseId` and `isEnterpriseInstall` come from the
+event. The adapter passes both to `authorize`. Addresses carry them too, so a
+send reaches the right installation.
+
+A click or modal from another workspace of the same Grid org needs one more
+thing. The payload names the clicker's enterprise, not the enterprise of the
+workspace that posted the message. The adapter learns that enterprise from
+the turn that posted it, and keeps it in the Channel's `StateStore`. Messages
+that the adapter posts to an address with the enterprise (a turn's own
+address) also carry it in each button's action id, so their clicks do not
+need the store. Modals, older messages and messages posted to an address
+without the enterprise do.
+
+- With a shared, durable `StateStore` (pass it as
+  `createChannel({ store: { adapter } })`), every replica resolves these
+  clicks and modals, also after a restart.
+- With the default in-memory store, or an adapter started without a Channel,
+  only the process that handled the turn knows the enterprise. After a
+  restart, or on another replica, such a click or modal is sent to
+  `authorize` with the team alone. If your `authorize` needs the enterprise to
+  find a Grid installation, it returns `null` and the event is acknowledged
+  and dropped. The same happens after 30 days without a new turn in that
+  workspace, when the stored entry expires. Clicks by users of the posting
+  workspace itself are not affected.
+
+In authorize mode, conversation keys include the workspace
+(`<teamId>:<channelId>::<scope>`). The same channel id in two workspaces never
+shares state.
+
+Only events delivered through the bot's own authorization become turns. An
+event that Slack delivers only because a person's user token can see it never
+becomes a turn. It reaches `onPlatformEvent` only. A DM becomes a turn only
+when it belongs to this bot.
+
+### Platform events
+
+`channel.onPlatformEvent("slack", handler)` receives every verified Events API
+event next to normal routing. It never changes what becomes a turn. A handler
+that throws is logged and does not affect routing. `evt.workspace` is the
+installation that Bolt resolved for the event, the same workspace as the
+event's turn. In a Slack Connect channel this can differ from the payload's
+`team_id`.
+
+```ts
+bot.onPlatformEvent("slack", async (evt) => {
+  // evt.workspace: { id?, enterpriseId?, isEnterpriseInstall? }, evt.type, evt.payload
+  if (evt.type === "member_joined_channel") {
+    // ...
+  }
+  // Set `appToken` to enable this call. It lists every authorization
+  // of the event, including the ones that come from user tokens.
+  const auths = await evt.authorizations?.();
+});
+```
+
+### Posting outside a turn
+
+Store a conversation address, then use it later.
+
+Inside a turn, `thread.address` is the address of the current conversation. It
+is plain JSON, so you can store it.
+
+```ts
+// Open (or find) the DM with a user. Calls conversations.open.
+const address = await bot.openDirect({
+  platform: "slack",
+  teamId: "T123",
+  userId: "U456",
+});
+
+// Get a thread for an address, then post or run the agent.
+const thread = await bot.thread(address);
+await thread.post("Your report is ready.");
+```
+
+For an Enterprise Grid org-wide install, also pass `enterpriseId` and
+`isEnterpriseInstall: true` to `openDirect`. Both are optional.
+
+On Enterprise Grid, an address or `openDirect` call with only `teamId` uses
+the enterprise and org-wide flag the adapter learned for that team from its
+turns (kept in the Channel's `StateStore`, see above). If that installation
+is not accepted, `authorize` is asked with the other org-wide flag (when that
+is accepted, the adapter remembers the new flag), then with the team alone. When nothing was learned, `authorize` gets the team alone.
+An `enterpriseId` you pass always wins.
+
+`openDirect` returns the address of the DM, `{ platform: "slack", teamId,
+channel }`. The address also has `enterpriseId` and `isEnterpriseInstall` when
+you passed them. `openDirect` throws `NotReachableError` when Slack returns no
+channel id. `bot.thread(address)` throws `NotReachableError` when no adapter
+serves the platform.
+
+In authorize mode, `bot.thread(address)` and `bot.openDirect` throw
+`NotInstalledError` when the workspace is no longer installed.
+
+Actions bound by posts on the thread route back to that conversation.
+
 ## What's NOT in v1
 
-- OAuth / multi-workspace install (single bot token only)
-- Durable (Redis/DB) `ActionStore` — in-memory only; actions expire on
-  restart
-- Proactive posting (bot replies only to turns it's part of)
+- Built-in OAuth install flow. You run the install flow and store the
+  installations. The adapter asks you for them through `authorize`.
 
 ## Exports
 
 `slack`, `SlackAdapter`, `SlackAdapterOptions`, `SlackAssistantOptions`,
-`SlackRespondToOptions`;
+`SlackRespondToOptions`, `SlackInstallation`, `SlackAuthorize`,
+`SlackAuthorizeSource`, `SlackWorkspaceRef`;
 `createRunRenderer`; `decodeInteraction`, `conversationKeyOf`; `renderBlockKit`,
 `renderSlackMessage`, `SLACK_LIMITS`; `defaultSlackTools`,
 `lookupSlackUserTool`, `defaultSlackContext` (+ the individual context
