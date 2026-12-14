@@ -116,7 +116,7 @@ npx @microsoft/m365agentsplayground   # opens http://localhost:56150
 The Playground connects to `http://127.0.0.1:3978/api/messages` and gives you a
 Teams-like chat UI to test against. See [`examples/teams`](../../examples/teams)
 for a complete, runnable echo bot, and the
-[Microsoft Teams guide](../../showcase/shell-docs/src/content/docs/frontends/teams.mdx)
+[Microsoft Teams guide](../../showcase/shell-docs/src/content/docs/frontends/teams/connect.mdx)
 for sideloading into real Teams via Azure Bot Service.
 
 ## How it maps onto the `PlatformAdapter` contract
