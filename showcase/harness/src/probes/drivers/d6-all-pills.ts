@@ -1,3 +1,8 @@
+import {
+  publicProbeUrl,
+  publicSurface,
+  observePublicTransport,
+} from "../helpers/public-buttons.js";
 import { withA2uiFormat } from "../helpers/a2ui-format.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -158,6 +163,7 @@ type E2eFullDriverInput = z.infer<typeof inputSchema>;
  * Diagnostic only — not consumed by dashboard rollup.
  */
 export interface E2eFullFeatureSignal {
+  functional?: ConversationResult["functional"];
   slug: string;
   featureType: string;
   backendUrl: string;
@@ -210,6 +216,7 @@ export interface E2eFullAggregateSignal {
  * Minimal page surface the driver depends on. Exported as `E2eFullPage`.
  */
 export interface E2eFullPage extends Page {
+  publicPage?: PlaywrightPage;
   goto(
     url: string,
     opts?: {
@@ -549,6 +556,7 @@ const defaultLauncher: E2eFullBrowserLauncher =
             });
 
             const wrapped: E2eFullPage = {
+              publicPage: page,
               waitForSelector: (s, o) => page.waitForSelector(s, o),
               fill: (s, v, o) => page.fill(s, v, o),
               press: (s, k, o) => page.press(s, k, o),
@@ -688,6 +696,7 @@ export function createPooledE2eFullLauncher(
             });
 
             const wrapped: E2eFullPage = {
+              publicPage: page,
               waitForSelector: (s, o) => page.waitForSelector(s, o),
               fill: (s, v, o) => page.fill(s, v, o),
               press: (s, k, o) => page.press(s, k, o),
@@ -1220,7 +1229,15 @@ export function createE2eFullDriver(
           const route = (script.preNavigateRoute ?? defaultRoute)(ft, {
             demos: input.demos,
           });
-          const url = withA2uiFormat(`${backendUrl}${route}`, input.a2uiFormat);
+          const demoUrl = `${backendUrl}${route}`;
+          const url = script.canonical
+            ? publicProbeUrl(
+                demoUrl,
+                "react",
+                slug,
+                ctx.env.SHOWCASE_PUBLIC_URL,
+              )
+            : withA2uiFormat(demoUrl, input.a2uiFormat);
 
           await sem.acquire();
           const featureStart = Date.now();
@@ -1329,6 +1346,7 @@ export function createE2eFullDriver(
                 );
               const runFeaturePromise = runFeature({
                 browser: browserRef,
+                demoUrl,
                 url,
                 slug,
                 featureType: ft,
@@ -1392,6 +1410,7 @@ export function createE2eFullDriver(
               const attempt1Duration = Date.now() - attempt1Start;
 
               if (
+                !script.canonical &&
                 !featureResult.ok &&
                 !abort.signal.aborted &&
                 !featureAbort.signal.aborted &&
@@ -1455,6 +1474,7 @@ export function createE2eFullDriver(
                   backendUrl,
                   url,
                   fixtureFile: script.fixtureFile,
+                  functional: featureResult.conversation.functional,
                   turns_completed: featureResult.conversation.turns_completed,
                   total_turns: featureResult.conversation.total_turns,
                   turn_durations_ms:
@@ -1484,6 +1504,7 @@ export function createE2eFullDriver(
                   backendUrl,
                   url,
                   fixtureFile: script.fixtureFile,
+                  functional: featureResult.conversation.functional,
                   turns_completed: featureResult.conversation.turns_completed,
                   total_turns: featureResult.conversation.total_turns,
                   turn_durations_ms:
@@ -1523,6 +1544,7 @@ export function createE2eFullDriver(
                     backendUrl,
                     url,
                     fixtureFile: script.fixtureFile,
+                    functional: featureResult.conversation?.functional,
                     turns_completed:
                       featureResult.conversation?.turns_completed,
                     total_turns: featureResult.conversation?.total_turns,
@@ -1698,6 +1720,7 @@ export function createE2eFullDriver(
  * isolation.
  */
 async function runFeature(opts: {
+  demoUrl: string;
   browser: E2eFullBrowser;
   url: string;
   slug: string;
@@ -1841,12 +1864,26 @@ async function runFeature(opts: {
     // CVDIAG probe.start — record entry for THIS cell's test_id.
     cvdiag?.start(url, { width: 1280, height: 720 });
 
+    const raw = script.canonical ? page.publicPage : undefined;
+    if (script.canonical && !raw) throw new Error("public page unavailable");
+    let frame: playwright.Frame | undefined;
+    const observePublic = raw
+      ? observePublicTransport(raw, () => frame)
+      : undefined;
     const navStartMs = nowMonoMs();
     try {
-      await page.goto(url, {
-        waitUntil: "load",
-        timeout: pageTimeoutMs,
-      });
+      if (raw) {
+        const response = await raw.goto(url, {
+          waitUntil: "load",
+          timeout: pageTimeoutMs,
+        });
+        if (!response?.ok()) throw new Error("public navigation failed");
+        frame = await publicSurface(raw, url, opts.demoUrl, pageTimeoutMs);
+      } else
+        await page.goto(url, {
+          waitUntil: "load",
+          timeout: pageTimeoutMs,
+        });
       logger.debug("probe.e2e-full.runFeature.navigation-complete", { url });
       // CVDIAG probe.navigate.complete — nav timing (the d6 launcher's goto
       // resolves void, so HTTP status is unavailable here → null).
@@ -1879,23 +1916,29 @@ async function runFeature(opts: {
     });
     let hydrated = false;
     try {
-      await page.waitForFunction(
-        () => {
-          const win = globalThis as unknown as {
-            document: {
-              querySelector(sel: string): object | null;
+      if (frame)
+        await frame.waitForSelector(
+          '[data-testid="copilot-suggestions"] button',
+          { timeout: 15000 },
+        );
+      else
+        await page.waitForFunction(
+          () => {
+            const win = globalThis as unknown as {
+              document: {
+                querySelector(sel: string): object | null;
+              };
             };
-          };
-          const el = win.document.querySelector(
-            '[data-testid="copilot-chat-textarea"], [data-testid="copilot-chat"] textarea, textarea',
-          );
-          if (!el) return false;
-          return Object.getOwnPropertyNames(el).some((k) =>
-            k.startsWith("__react"),
-          );
-        },
-        { timeout: 15_000 },
-      );
+            const el = win.document.querySelector(
+              '[data-testid="copilot-chat-textarea"], [data-testid="copilot-chat"] textarea, textarea',
+            );
+            if (!el) return false;
+            return Object.getOwnPropertyNames(el).some((k) =>
+              k.startsWith("__react"),
+            );
+          },
+          { timeout: 15_000 },
+        );
       hydrated = true;
       logger.debug("probe.e2e-full.runFeature.hydration-detected", {
         url,
@@ -1936,7 +1979,9 @@ async function runFeature(opts: {
     // default turn sequence with one `{ input: <string> }` per env
     // message so per-scenario test inputs flow through ONE channel
     // rather than scattering test logic across each defect commit.
-    const turnsOverride = messagesOverrideFromEnv();
+    const turnsOverride = script.canonical
+      ? undefined
+      : messagesOverrideFromEnv();
     const turns = turnsOverride ?? defaultTurns;
     logger.debug("probe.e2e-full.runFeature.turns-built", {
       turnCount: turns.length,
@@ -1963,7 +2008,20 @@ async function runFeature(opts: {
       cvdiag.messageSend(0, totalInputChars);
     }
 
-    const conversation = await runConversation(page, turns);
+    const conversation = await runConversation(
+      frame ?? page,
+      turns,
+      script.canonical
+        ? {
+            executionMode: "public-pill",
+            canonical: script.canonical,
+            observePublic,
+          }
+        : {},
+    );
+    if (conversation.functional)
+      conversation.functional.surface =
+        url === opts.demoUrl ? "direct" : "preview";
 
     if (conversation.failure_turn !== undefined) {
       logger.debug("probe.e2e-full.runFeature.conversation-failed", {

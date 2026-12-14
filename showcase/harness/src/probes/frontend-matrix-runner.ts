@@ -1,3 +1,4 @@
+import type { FunctionalProof } from "./helpers/conversation-runner.js";
 import type { D5FeatureType } from "./helpers/d5-registry.js";
 import type {
   FrontendMatrixCell,
@@ -7,6 +8,7 @@ import type {
 export type FrontendProbeStatus = "passed" | "failed";
 
 export interface FrontendProbeResult {
+  functional?: FunctionalProof;
   featureType: D5FeatureType;
   status: FrontendProbeStatus;
   durationMs: number;
@@ -300,6 +302,15 @@ export interface FrontendMatrixArtifactInput {
 }
 
 export interface FrontendMatrixArtifactProbe {
+  functional?: {
+    surface: FunctionalProof["surface"];
+    disposition: FunctionalProof["disposition"];
+    failedActionId?: string;
+    actions: Pick<
+      FunctionalProof["actions"][number],
+      "actionId" | "dispatch" | "terminal" | "result"
+    >[];
+  };
   featureType: D5FeatureType;
   status: FrontendProbeStatus;
   durationMs: number;
@@ -423,6 +434,28 @@ export function createFrontendMatrixArtifact(
           status: probe.status,
           durationMs: probe.durationMs,
           testId: probe.testId,
+          ...(probe.functional
+            ? {
+                functional: {
+                  surface: probe.functional.surface,
+                  disposition: probe.functional.disposition,
+                  failedActionId: probe.functional.firstFailure?.actionId,
+                  actions: probe.functional.actions.map(
+                    ({
+                      actionId,
+                      dispatch,
+                      terminal,
+                      result: actionResult,
+                    }) => ({
+                      actionId,
+                      dispatch,
+                      terminal,
+                      result: actionResult,
+                    }),
+                  ),
+                },
+              }
+            : {}),
           ...(probe.errorClass === undefined
             ? {}
             : { errorClass: probe.errorClass }),
