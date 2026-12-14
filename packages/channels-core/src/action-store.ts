@@ -14,6 +14,13 @@ export interface ActionContinuationContext {
   runChainId: string;
   initiator: ActionContinuationInitiator;
   /**
+   * `"conversation"` when the chain was started on a Thread with no
+   * initiating actor (one from `channel.thread(address)`): `resume` and
+   * `awaitChoice` in the chain then default to `answerableBy:
+   * "conversation"`. Absent otherwise, and the default is `"initiator"`.
+   */
+  defaultAnswerableBy?: "conversation";
+  /**
    * Shared by every action rendered in one leg of a run chain (the run up to
    * its interrupt), so that only one of them can resume it. Absent on
    * snapshots stored before this field existed; those are limited per action.

@@ -188,6 +188,9 @@ picker does not offer is refused.
   `ChannelChoiceInitiatorUnknownError` (`channel_choice_initiator_unknown`).
   `"conversation"` accepts anyone in the conversation the picker was posted
   to, still only through the picker's own controls.
+  A thread from `channel.thread(address)` has no initiator, so there
+  `awaitChoice` and `resume` (for a run chain started on it) default to
+  `"conversation"`; an explicit `"initiator"` rejects as above.
 - `timeoutMs` bounds the wait (default `DEFAULT_AWAIT_CHOICE_TIMEOUT_MS`, one
   hour; `Infinity` for no limit). On timeout the choice rejects with
   `ChannelChoiceTimeoutError` (`channel_choice_timeout`). A finite timeout

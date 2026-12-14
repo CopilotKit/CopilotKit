@@ -249,6 +249,10 @@ approve bot-started runs, pass `answerableBy: "conversation"`. The same applies
 to a run whose starting account has no id: without the option, clicks on its
 cards are refused.
 
+A thread from `channel.thread(address)` was not started by anyone. On it, and
+for runs started on it, `resume` and `awaitChoice` default to
+`answerableBy: "conversation"`, so anyone in the conversation can answer.
+
 ### Migrating to initiator-only approvals
 
 Earlier versions let anyone in the conversation resume. After upgrading:

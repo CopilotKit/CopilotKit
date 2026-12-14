@@ -10,7 +10,11 @@ import type {
   IncomingModalSubmit,
   IncomingModalClose,
   ModalSubmitResult,
+  ConversationAddress,
+  OpenDirectInput,
+  PlatformEvent,
 } from "./platform-adapter.js";
+import { NotInstalledError, NotReachableError } from "./platform-adapter.js";
 import {
   ActionRegistry,
   ActionAlreadyClaimedError,
@@ -470,6 +474,12 @@ export interface CreateChannelOptions<
    */
   showToolStatus?: boolean;
   /**
+   * `false` marks a direct-only Channel: a CopilotRuntime with Intelligence
+   * starts its direct adapters and never attaches a managed adapter.
+   * Default `true`.
+   */
+  managed?: boolean;
+  /**
    * Tuning for splitting a long reply across continuation messages. See
    * {@link ReplyContinuationOptions}. Applies to managed and direct Slack;
    * configure direct Slack with `slack({ replyContinuation })` instead.
@@ -521,6 +531,8 @@ export interface Channel<TState = unknown> {
    * undefined. Ignored for direct-adapter Channels.
    */
   readonly showToolStatus?: boolean;
+  /** `false` for a direct-only Channel; see `createChannel({ managed })`. */
+  readonly managed: boolean;
   /**
    * Continuation-message tuning from `createChannel({ replyContinuation })`.
    * Undefined leaves the provider defaults in place.
@@ -532,6 +544,17 @@ export interface Channel<TState = unknown> {
   onMessage(h: ChannelHandler<TState>): void;
   /** Welcome a newly installed or activated provider conversation. */
   onWelcome(h: WelcomeHandler<TState>): void;
+  /**
+   * Handle raw platform events (e.g. Slack `member_joined_channel`) for one
+   * platform. Events route by their own `PlatformEvent.platform` label, not by
+   * the emitting adapter's `platform`, so a managed adapter carrying several
+   * providers reaches each provider's handlers. Several handlers per platform
+   * are allowed; a throwing handler is logged and never affects turn routing.
+   */
+  onPlatformEvent(
+    platform: string,
+    handler: (evt: PlatformEvent) => void | Promise<void>,
+  ): void;
   /**
    * A conversation surface opened (e.g. the Slack assistant pane). Greet, set
    * suggested prompts, set a title, or run the agent. Adapters without the
@@ -572,6 +595,25 @@ export interface Channel<TState = unknown> {
   /** Handle a modal dismissal for `callbackId` (Slack `view_closed`). */
   onModalClose(callbackId: string, handler: ModalCloseHandler): void;
   tool(t: ChannelTool): void;
+  /**
+   * A thread for a stored conversation address, usable outside any turn.
+   * Actions bound by posts on it route back to that conversation.
+   * Adapters serving the platform are tried in order; one that refuses with
+   * NotReachableError or NotInstalledError passes the address on, and the
+   * last refusal is thrown ({@link NotReachableError} when none serves it).
+   *
+   * No actor started this thread, so its `user` is `null` and nothing can be
+   * limited to an initiator: `awaitChoice` and `resume` (for a run chain
+   * started on it) default to `answerableBy: "conversation"`, letting anyone
+   * in the conversation answer. An explicit `answerableBy: "initiator"` still
+   * rejects with `ChannelChoiceInitiatorUnknownError`.
+   */
+  thread(address: ConversationAddress): Promise<StatefulThread<TState>>;
+  /**
+   * Open a direct conversation with a user and return its address.
+   * Adapters are tried as for {@link Channel.thread}.
+   */
+  openDirect(input: OpenDirectInput): Promise<ConversationAddress>;
   /** Cross-platform transcript store. Append, list, and delete entries per user. */
   transcripts: Transcripts;
   /**
@@ -800,6 +842,36 @@ export function createChannel<
   // `channel.ɵruntime.addAdapter` (before `channel.ɵruntime.start()`). The
   // runtime uses the latter to attach Channel delivery.
   const adapters: PlatformAdapter[] = [...(opts.adapters ?? [])];
+
+  /**
+   * Try every adapter serving `platform`, in order, until one accepts. Several
+   * adapters may serve one platform (one per Slack workspace, say), so an
+   * adapter that refuses with NotReachableError or NotInstalledError hands the
+   * request to the next; the last refusal is rethrown. Other errors propagate.
+   */
+  async function firstServing<T>(
+    platform: string,
+    attempt: (adapter: PlatformAdapter) => Promise<T> | undefined,
+  ): Promise<{ adapter: PlatformAdapter; result: T }> {
+    let refusal: Error = new NotReachableError(platform);
+    for (const adapter of adapters) {
+      if (adapter.platform !== platform) continue;
+      const pending = attempt(adapter);
+      if (!pending) continue;
+      try {
+        return { adapter, result: await pending };
+      } catch (err) {
+        if (
+          !(err instanceof NotReachableError) &&
+          !(err instanceof NotInstalledError)
+        ) {
+          throw err;
+        }
+        refusal = err;
+      }
+    }
+    throw refusal;
+  }
   let started = false;
 
   // Backend, transcripts, telemetry, the action registry, and component
@@ -943,6 +1015,10 @@ export function createChannel<
   const mentionHandlers: ChannelHandler[] = [];
   const messageHandlers: ChannelHandler[] = [];
   const welcomeHandlers: WelcomeHandler[] = [];
+  const platformEventHandlers = new Map<
+    string,
+    Array<(evt: PlatformEvent) => void | Promise<void>>
+  >();
   const threadStartedHandlers: ThreadStartHandler[] = [];
   const interactionHandlers = new Map<
     string,
@@ -1128,6 +1204,7 @@ export function createChannel<
       user?: ApplicationUser | null;
       actor?: ProviderActor;
       interactionActionId?: string;
+      noInitiator?: boolean;
     },
   ): Thread {
     if (!backend || !registry || !telemetry) {
@@ -1161,6 +1238,7 @@ export function createChannel<
       channelName: opts.name ?? adapter.platform,
       threadId: adapter.getCanonicalThreadId?.(replyTarget) ?? conversationKey,
       interactionActionId: extras?.interactionActionId,
+      noInitiator: extras?.noInitiator,
       intelligenceMemoryAvailable,
       telemetry,
       render: opts.render,
@@ -1197,8 +1275,9 @@ export function createChannel<
      */
     async function processTurn(turn: IncomingTurn): Promise<void> {
       const platform = ingressPlatform(adapter, turn);
+      let dupKey: string | undefined;
       if (!adapter.skipIngressDedup) {
-        const dupKey = [
+        const key = [
           "message",
           platform,
           turn.operation.kind,
@@ -1206,12 +1285,32 @@ export function createChannel<
           turn.operation.revisionId,
         ].join(":");
         try {
-          if (await store.dedup.seen(dupKey, cfg.dedupTtl ?? 300_000)) return;
+          if (await store.dedup.seen(key, cfg.dedupTtl ?? 300_000)) return;
+          dupKey = key;
         } catch (err) {
           console.warn(
             `[channel] dedup check failed for ${platform}; processing without dedup`,
             err,
           );
+        }
+      }
+
+      if (turn.onAccepted) {
+        try {
+          await turn.onAccepted();
+        } catch (err) {
+          // The turn did not start: give the delivery id back so a retry runs.
+          if (dupKey) {
+            try {
+              await store.dedup.forget?.(dupKey);
+            } catch (forgetErr) {
+              console.warn(
+                `[channel] could not release a ${platform} turn after a failure`,
+                forgetErr,
+              );
+            }
+          }
+          throw err;
         }
       }
 
@@ -1319,6 +1418,7 @@ export function createChannel<
     }
 
     const sink: IngressSink = {
+      callsOnAccepted: true,
       async onTurn(turn: IncomingTurn) {
         const mode = resolveChannelConcurrency(cfg);
         if (mode === "parallel") {
@@ -1801,11 +1901,37 @@ export function createChannel<
       onInteraction: (evt) => oncePerEvent(evt, () => sink.onInteraction(evt)),
       onCommand: (cmd) => oncePerEvent(cmd, () => sink.onCommand(cmd)),
       onWelcome: (evt) => oncePerEvent(evt, () => sink.onWelcome(evt)),
+      async onPlatformEvent(evt: PlatformEvent) {
+        const handlers = platformEventHandlers.get(evt.platform);
+        if (!handlers?.length) return;
+        if (evt.eventId && !adapter.skipIngressDedup) {
+          const dupKey = `platform-event:${evt.platform}:${evt.eventId}`;
+          try {
+            if (await store.dedup.seen(dupKey, cfg.dedupTtl ?? 300_000)) return;
+          } catch (err) {
+            console.warn(
+              `[channel] dedup check failed for ${evt.platform}; processing without dedup`,
+              err,
+            );
+          }
+        }
+        for (const h of handlers) {
+          try {
+            await h(evt);
+          } catch (err) {
+            console.error(
+              `[channel] platform-event handler for "${evt.platform}" failed:`,
+              err,
+            );
+          }
+        }
+      },
     };
   }
 
   const channel: Channel<ThreadStateOf<TStateSchema>> = {
     name: opts.name,
+    managed: opts.managed !== false,
     ...(opts.showToolStatus !== undefined
       ? { showToolStatus: opts.showToolStatus }
       : {}),
@@ -1909,7 +2035,12 @@ export function createChannel<
         // token, a port already in use) must NOT crash the channel or prevent the
         // other adapters from starting. Log + degrade, never throw.
         const startResults = await Promise.allSettled(
-          adapters.map((a) => a.start(makeSink(a), { channelName: opts.name })),
+          adapters.map((a) =>
+            a.start(makeSink(a), {
+              channelName: opts.name,
+              stateStore: backend,
+            }),
+          ),
         );
         const startedPlatforms: string[] = [];
         const failedPlatforms: string[] = [];
@@ -2092,6 +2223,11 @@ export function createChannel<
     onWelcome(h) {
       welcomeHandlers.push(h as WelcomeHandler);
     },
+    onPlatformEvent(platform, handler) {
+      const list = platformEventHandlers.get(platform);
+      if (list) list.push(handler);
+      else platformEventHandlers.set(platform, [handler]);
+    },
     onThreadStarted(h) {
       threadStartedHandlers.push(h as ThreadStartHandler);
     },
@@ -2163,6 +2299,21 @@ export function createChannel<
     },
     tool(t) {
       toolMap.set(t.name, t);
+    },
+    async thread(address) {
+      const { adapter, result } = await firstServing(address.platform, (a) =>
+        a.targetFor?.(address),
+      );
+      return makeThread(adapter, result.target, result.conversationKey, {
+        platform: address.platform,
+        noInitiator: true,
+      });
+    },
+    async openDirect(input) {
+      const { result } = await firstServing(input.platform, (a) =>
+        a.openDirect?.(input),
+      );
+      return result;
     },
   };
   return channel;
