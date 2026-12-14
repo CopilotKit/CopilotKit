@@ -748,6 +748,11 @@ ${fence([create("s1"), components("s1", ...mixedStack)])}`,
   });
 });
 
+/** The properties of the root component of a surface of `t1`. */
+const labelOf = (manager: GenerativeUISurfaceManager, surfaceId: string) =>
+  manager.getSurface("t1", surfaceId)?.model.componentsModel.get("root")
+    ?.properties;
+
 describe("MarkdownSurfaceSource", () => {
   it("keeps the same surface when a later sync only adds operations", () => {
     const { manager, sync } = syncedSource();
@@ -866,5 +871,119 @@ describe("MarkdownSurfaceSource", () => {
       manager.getSurface("A", "view")?.model.componentsModel.get("root")
         ?.properties,
     ).toEqual({ label: "A" });
+  });
+
+  describe("with two agents on one thread", () => {
+    const surfaceMessages = (
+      messageId: string,
+      surfaceId: string,
+      label: string,
+    ) => [
+      assistant(
+        messageId,
+        fence([
+          create(surfaceId),
+          components(surfaceId, button("root", label)),
+        ]),
+      ),
+    ];
+    it("keeps the surfaces of one agent when another agent of the thread syncs", () => {
+      const { manager, source } = syncedSource();
+      source.sync("t1", "a", surfaceMessages("m-a", "s1", "A"), {
+        running: false,
+      });
+
+      source.sync("t1", "b", [assistant("m-b", "Plain text")], {
+        running: false,
+      });
+
+      expect(manager.getSurface("t1", "s1")).toBeDefined();
+      expect(source.getFenceBlocks("t1", "m-a", 0)).toEqual([
+        { kind: "surface", surfaceId: "s1" },
+      ]);
+      expect(source.hasSurfaces("t1", "a")).toBe(true);
+      expect(source.hasSurfaces("t1", "b")).toBe(false);
+    });
+
+    it("keeps the surfaces of one agent when another agent syncs other surfaces", () => {
+      const { manager, source } = syncedSource();
+      source.sync("t1", "a", surfaceMessages("m-a", "s1", "A"), {
+        running: false,
+      });
+
+      source.sync("t1", "b", surfaceMessages("m-b", "s2", "B"), {
+        running: false,
+      });
+
+      expect(manager.getSurface("t1", "s1")).toBeDefined();
+      expect(manager.getSurface("t1", "s2")).toBeDefined();
+    });
+
+    it("gives a surface back to the agent that still writes it when the other agent drops it", () => {
+      const { manager, source } = syncedSource();
+      source.sync("t1", "a", surfaceMessages("m-a", "s1", "From A"), {
+        running: false,
+      });
+      source.sync("t1", "b", surfaceMessages("m-b", "s1", "From B"), {
+        running: false,
+      });
+      expect(labelOf(manager, "s1")).toEqual({ label: "From B" });
+
+      source.sync("t1", "b", [assistant("m-b", "Plain text")], {
+        running: false,
+      });
+
+      expect(manager.getSurface("t1", "s1")).toBeDefined();
+      expect(labelOf(manager, "s1")).toEqual({ label: "From A" });
+    });
+
+    it("forgets a surface when the last agent that writes it drops it", () => {
+      const { manager, source } = syncedSource();
+      source.sync("t1", "a", surfaceMessages("m-a", "s1", "A"), {
+        running: false,
+      });
+      source.sync("t1", "b", [assistant("m-b", "Plain text")], {
+        running: false,
+      });
+
+      source.sync("t1", "a", [assistant("m-a", "Plain text")], {
+        running: false,
+      });
+
+      expect(manager.getSurface("t1", "s1")).toBeUndefined();
+      expect(source.hasSurfaces("t1", "a")).toBe(false);
+      expect(source.getFenceBlocks("t1", "m-a", 0)).toBeUndefined();
+    });
+
+    it("finds a fence that only the agent that synced second has", () => {
+      const { source } = syncedSource();
+      source.sync("t1", "a", [assistant("m-a", "Plain text")], {
+        running: false,
+      });
+      source.sync("t1", "b", surfaceMessages("m-b", "s2", "B"), {
+        running: false,
+      });
+
+      expect(source.getFenceBlocks("t1", "m-b", 0)).toEqual([
+        { kind: "surface", surfaceId: "s2" },
+      ]);
+    });
+
+    it("gives the blocks of the agent that synced last when both have the fence", () => {
+      const { source } = syncedSource();
+      const messages = (surfaceId: string) =>
+        surfaceMessages("m1", surfaceId, "Shared");
+      source.sync("t1", "a", messages("from-a"), { running: false });
+      source.sync("t1", "b", messages("from-b"), { running: false });
+      expect(source.getFenceBlocks("t1", "m1", 0)).toEqual([
+        { kind: "surface", surfaceId: "from-b" },
+      ]);
+
+      source.sync("t1", "a", messages("from-a"), { running: false });
+
+      expect(source.getFenceBlocks("t1", "m1", 0)).toEqual([
+        { kind: "surface", surfaceId: "from-a" },
+      ]);
+    });
   });
 });
