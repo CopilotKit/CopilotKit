@@ -11,6 +11,7 @@ import { useKatexStyles } from "../../hooks/useKatexStyles";
 import {
   ExternalLink,
   Markdown,
+  renderBlockMarkdown,
   renderInlineMarkdown,
   safeHref,
 } from "./markdown";
@@ -19,6 +20,7 @@ import { useStandardStyles } from "./styles";
 import {
   FONT_WEIGHT,
   ON_ACCENT,
+  hasBlockMarkdown,
   SHADOW_MD,
   backgroundColor,
   borderColor,
@@ -160,7 +162,11 @@ function Text(props: TextProps) {
   ]
     .filter(Boolean)
     .join(" ");
-  const typography = typographyStyle(props);
+  const caption = props.variant === "caption";
+  const typography = typographyStyle({
+    ...props,
+    color: props.color ?? (caption ? "secondary" : undefined),
+  });
   const fontWeight = props.fontWeight
     ? FONT_WEIGHT[props.fontWeight]
     : props.strong
@@ -177,8 +183,13 @@ function Text(props: TextProps) {
         // In a Row, text takes the width of its content, not 100%.
         flex: props.inline ? undefined : `${props.weight ?? 0} 1 auto`,
         minWidth: props.inline ? undefined : 0,
-        // Without a size, text takes the size and line height of the host.
-        ...(props.size ? textFont(props.size) : {}),
+        // Without a size, text takes the size and line height of the host;
+        // a caption variant takes the Caption size instead.
+        ...(props.size
+          ? textFont(props.size)
+          : caption && props.fontSize === undefined
+            ? { fontSize: ".875em" }
+            : {}),
         ...(props.fontSize !== undefined
           ? { fontSize: px(props.fontSize) }
           : {}),
@@ -196,7 +207,12 @@ function Text(props: TextProps) {
         background: highlight,
       }}
     >
-      {renderInlineMarkdown(props.text === undefined ? "" : String(props.text))}
+      {(() => {
+        const source = props.text === undefined ? "" : String(props.text);
+        return hasBlockMarkdown(source)
+          ? renderBlockMarkdown(source)
+          : renderInlineMarkdown(source);
+      })()}
       {hasChildren ? (
         <>
           {props.text ? " " : null}
