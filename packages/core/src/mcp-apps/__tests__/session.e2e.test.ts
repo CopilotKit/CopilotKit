@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { App } from "@modelcontextprotocol/ext-apps";
 import type { AbstractAgent } from "@ag-ui/client";
 import { bindMcpApp } from "../session";
 import {
@@ -260,6 +262,89 @@ describe("bindMcpApp", () => {
     expect(badResp?.result).toMatchObject({ isError: true });
   });
 
+  it("connects an official SDK App and handles its tool, size and chat requests", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const onSizeChanged = vi.fn();
+    const { session } = await bindAndConnect(iframe, agent, makeContent(), {
+      onSizeChanged,
+    });
+
+    // Relay the SDK's actual messages through the host iframe boundary in jsdom.
+    const [view, relay] = InMemoryTransport.createLinkedPair();
+    relay.onmessage = (message) => fromIframe(iframe, message);
+    await relay.start();
+    vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(
+      (message) => {
+        void relay.send(message);
+      },
+    );
+    const app = new App(
+      { name: "Test widget", version: "1.0.0" },
+      {},
+      { autoResize: false },
+    );
+    const onResult = vi.fn();
+    app.addEventListener("toolresult", onResult);
+    try {
+      await app.connect(view);
+      expect(app.getHostContext()?.displayMode).toBe("inline");
+      expect(app.getHostCapabilities()).toMatchObject({
+        serverTools: {},
+        message: { text: {} },
+      });
+      await app.sendSizeChanged({ height: 212 });
+      await vi.waitFor(() =>
+        expect(onSizeChanged).toHaveBeenCalledWith({ height: 212 }),
+      );
+      session.sendToolResult({
+        content: [{ type: "text", text: "From agent" }],
+      });
+      await vi.waitFor(() =>
+        expect(onResult).toHaveBeenCalledWith(
+          expect.objectContaining({
+            content: [{ type: "text", text: "From agent" }],
+          }),
+        ),
+      );
+      const result = await app.callServerTool({
+        name: "lookup",
+        arguments: {},
+      });
+      expect(result.content).toEqual([{ type: "text", text: "tool ok" }]);
+      await app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: "From widget" }],
+      });
+      expect(agent.addMessageCalls).toContainEqual(
+        expect.objectContaining({ role: "user", content: "From widget" }),
+      );
+    } finally {
+      await app.close();
+      await relay.close();
+    }
+  });
+
+  it("rejects invalid message roles and content before adding anything to chat", async () => {
+    const agent = makeAgent();
+    const iframe = mount();
+    const { captured } = await bindAndConnect(iframe, agent);
+    for (const [id, params] of [
+      { role: "system", content: [{ type: "text", text: "Bad role" }] },
+      { role: "user", content: [{ type: "text", text: 42 }] },
+      {
+        content: [{ type: "text", text: "Bad extension" }],
+        _meta: { copilotkit: { role: "system" } },
+      },
+    ].entries()) {
+      fromIframe(iframe, { jsonrpc: "2.0", id, method: "ui/message", params });
+      await vi.waitFor(() =>
+        expect(captured.find((m) => m.id === id)?.error?.code).toBe(-32602),
+      );
+    }
+    expect(agent.addMessageCalls).toEqual([]);
+  });
+
   it("adds a ui/message to the agent (role from _meta.copilotkit)", async () => {
     const agent = makeAgent();
     const iframe = mount();
@@ -310,7 +395,7 @@ describe("bindMcpApp", () => {
 // compile-time tie to the spec the extraction argues for), because the host
 // setup lives here now:
 // - the bridge validates params against the spec schema, so a widget that omits
-//   the required fields (e.g. appCapabilities) fails initialize with -32603;
+//   the required fields (e.g. appCapabilities) fails initialize with -32602;
 // - the host advertises only the latest MCP Apps protocol version, so a widget
 //   declaring a different version string gets the host version back;
 // - the host context seeded at AppBridge construction is advertised at
@@ -419,7 +504,7 @@ describe("bindMcpApp ui/initialize negotiation", () => {
     darkRoot.remove();
   });
 
-  it("rejects an initialize that omits required fields with -32603", async () => {
+  it("rejects an initialize that omits required fields with -32602", async () => {
     const agent = makeAgent();
     const iframe = mount();
     const { captured } = await bindAndConnect(iframe, agent);
@@ -439,7 +524,7 @@ describe("bindMcpApp ui/initialize negotiation", () => {
       (m) => m && m.jsonrpc === "2.0" && m.id === reqId && m.error,
     );
     expect(errorResponse).toBeDefined();
-    expect(errorResponse.error.code).toBe(-32603);
+    expect(errorResponse.error.code).toBe(-32602);
     expect(typeof errorResponse.error.message).toBe("string");
     expect(errorResponse.error.message.length).toBeGreaterThan(0);
   });

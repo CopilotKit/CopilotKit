@@ -82,11 +82,13 @@ export default defineConfig([
     sourcemap: true,
     target: "es2018",
     outDir: "dist",
-    external: ["zod"],
+    noExternal: ["@modelcontextprotocol/core"],
+    inlineOnly: ["@modelcontextprotocol/core"],
+    external: ["zod", "zod/v4"],
     codeSplitting: false,
     outputOptions(options) {
       options.entryFileNames = "[name].umd.js";
-      options.globals = { zod: "Zod" };
+      options.globals = { zod: "Zod", "zod/v4": "Zod" };
       return options;
     },
   },

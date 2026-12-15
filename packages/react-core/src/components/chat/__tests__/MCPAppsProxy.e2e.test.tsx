@@ -454,12 +454,12 @@ describe("MCP Apps Proxy E2E", () => {
       // A ui/open-link without `url` is an invalid request. Since the migration
       // to the ext-apps AppBridge, the bridge validates the request against its
       // schema and rejects the missing required `url` with a JSON-RPC error
-      // (InternalError -32603) before any host handler runs.
+      // (InvalidParams -32602) before any host handler runs.
       const errorResponse = captured.find(
         (m: any) => m && m.jsonrpc === "2.0" && m.id === reqId && m.error,
       ) as any;
       expect(errorResponse).toBeDefined();
-      expect(errorResponse.error.code).toBe(-32603);
+      expect(errorResponse.error.code).toBe(-32602);
       expect(typeof errorResponse.error.message).toBe("string");
       expect(errorResponse.error.message.length).toBeGreaterThan(0);
     });
@@ -700,7 +700,7 @@ describe("MCP Apps Proxy E2E", () => {
       });
     });
 
-    it("rejects an initialize that omits required fields with -32603", async () => {
+    it("rejects an initialize that omits required fields with -32602", async () => {
       const agent = new MockMCPProxyAgent();
       agent.agentId = "proxy-init-bad";
 
@@ -720,7 +720,7 @@ describe("MCP Apps Proxy E2E", () => {
         (m: any) => m && m.jsonrpc === "2.0" && m.id === reqId && m.error,
       ) as any;
       expect(errorResponse).toBeDefined();
-      expect(errorResponse.error.code).toBe(-32603);
+      expect(errorResponse.error.code).toBe(-32602);
       expect(typeof errorResponse.error.message).toBe("string");
       expect(errorResponse.error.message.length).toBeGreaterThan(0);
     });

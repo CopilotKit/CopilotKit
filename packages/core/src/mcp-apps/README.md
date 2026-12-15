@@ -1,12 +1,15 @@
 # @copilotkit/core/mcp-apps
 
-Framework-agnostic MCP Apps host for CopilotKit: the app↔host protocol on top of
+React, Vue, and Angular share the same MCP Apps host. The official
 [`@modelcontextprotocol/ext-apps`](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps)
-(AppBridge + PostMessage transport, sandbox proxy, per-thread request queue,
-`ui/message` / `ui/open-link` / `tools/call` proxy, tool input/result forwarding,
-`ui/update-model-context`,
-`ui/request-display-mode`). The React / Vue / Angular renderers consume it as thin
-adapters. `McpAppHost` manages the sandbox iframe and `bindMcpApp` handles the protocol.
+SDK handles the protocol through `AppBridge` and `PostMessageTransport`.
+CopilotKit manages the sandbox iframe, routes tool calls through the active
+agent, and keeps requests and model context scoped to the conversation.
+
+Activity registration uses the schemas from `@modelcontextprotocol/core`.
+CopilotKit validates content blocks with the SDK and forwards the original
+blocks so widgets keep their custom fields. The client and bridge load only
+when a widget mounts.
 
 ## Entry points
 

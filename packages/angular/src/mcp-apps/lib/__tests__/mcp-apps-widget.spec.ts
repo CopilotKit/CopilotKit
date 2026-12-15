@@ -900,7 +900,7 @@ test("negotiates and returns the host context for a well-formed initialize", asy
   expect(response?.result?.hostContext).toMatchObject({ platform: "web" });
 });
 
-test("rejects an initialize that omits required fields with -32603", async () => {
+test("rejects an initialize that omits required fields with -32602", async () => {
   configureTestingModule();
   const agent = createAgent();
   const { frame, postMessage } = await bootWidget(agent);
@@ -923,7 +923,7 @@ test("rejects an initialize that omits required fields with -32603", async () =>
   const response = postMessage.mock.calls
     .map(([message]) => message as Record<string, any>)
     .find((message) => message?.id === "init-bad");
-  expect(response?.error?.code).toBe(-32603);
+  expect(response?.error?.code).toBe(-32602);
 });
 
 test("returns the host protocol version, not the widget's, when they differ", async () => {
