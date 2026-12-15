@@ -1,11 +1,18 @@
 import React, { useContext, useMemo } from "react";
 import type { ComponentType, ReactNode } from "react";
+import {
+  STANDARD_UI_ACTIVITY_TYPE,
+  StandardUIActivityContentSchema,
+} from "@copilotkit/core/generative-ui";
 import { StyleSheet, Text, View } from "react-native";
 import {
   GENERATIVE_UI_ACTIVITY_TYPE,
   GENERATIVE_UI_CHAT_TARGET,
 } from "@copilotkit/shared";
-import type { GenerativeUIRejectedOperation } from "@copilotkit/shared";
+import type {
+  GenerativeUIRejectedOperation,
+  GenerativeUISurfaceContent,
+} from "@copilotkit/shared";
 import {
   parseGenerativeUISurfaceContent,
   SurfaceView,
@@ -83,11 +90,14 @@ export function isGenerativeUIActivity<M extends GenerativeUIActivityMessage>(
   message: M,
 ): message is M & {
   role: "activity";
-  activityType: typeof GENERATIVE_UI_ACTIVITY_TYPE;
+  activityType:
+    | typeof GENERATIVE_UI_ACTIVITY_TYPE
+    | typeof STANDARD_UI_ACTIVITY_TYPE;
 } {
   return (
     message.role === "activity" &&
-    message.activityType === GENERATIVE_UI_ACTIVITY_TYPE
+    (message.activityType === GENERATIVE_UI_ACTIVITY_TYPE ||
+      message.activityType === STANDARD_UI_ACTIVITY_TYPE)
   );
 }
 
@@ -177,11 +187,20 @@ export function GenerativeUIActivity({
   const hasProvider = useContext(GenerativeUIProviderPresentContext);
   const isSurface = isGenerativeUIActivity(message);
   const rawContent = isSurface ? message.content : undefined;
-  const parsed = useMemo(
-    () => (isSurface ? parseGenerativeUISurfaceContent(rawContent) : undefined),
-    [isSurface, rawContent],
-  );
-  const content = parsed?.content;
+  const { content, standardSurfaceId, issues } = useMemo<{
+    content?: GenerativeUISurfaceContent;
+    standardSurfaceId?: string;
+    issues?: string[];
+  }>(() => {
+    if (!isSurface) return {};
+    if (message.activityType !== STANDARD_UI_ACTIVITY_TYPE) {
+      return parseGenerativeUISurfaceContent(rawContent);
+    }
+    const result = StandardUIActivityContentSchema.safeParse(rawContent);
+    return result.success
+      ? { standardSurfaceId: result.data.surfaceId }
+      : { issues: result.error.issues.map((issue) => issue.message) };
+  }, [isSurface, message.activityType, rawContent]);
   const threadId = agent?.threadId;
   const agentId = agent?.agentId;
   let problem: string | undefined;
@@ -190,8 +209,8 @@ export function GenerativeUIActivity({
       problem = hasProvider
         ? "the <GenerativeUIProvider> above it has no `ui`."
         : "there is no <GenerativeUIProvider> above it.";
-    } else if (parsed?.issues) {
-      problem = `the content of activity message ${JSON.stringify(message.id ?? "")} is malformed: ${parsed.issues.join("; ")}.`;
+    } else if (issues) {
+      problem = `the content of activity message ${JSON.stringify(message.id ?? "")} is malformed: ${issues.join("; ")}.`;
     } else if (!agent) {
       problem = "the agent is undefined.";
     } else if (!threadId) {
@@ -213,14 +232,15 @@ export function GenerativeUIActivity({
     threadId,
     agentId,
     content,
+    standardSurfaceId,
     target,
   });
 
-  if (!content || !surface) return null;
+  if (!surface) return null;
   return (
     <Wrapper
-      surfaceId={content.surfaceId}
-      isStreaming={content.status === "streaming"}
+      surfaceId={surface.surfaceId}
+      isStreaming={surface.status === "streaming"}
       error={error}
       rejected={rejected}
     >

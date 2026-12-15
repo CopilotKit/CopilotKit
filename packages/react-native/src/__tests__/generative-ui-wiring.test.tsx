@@ -27,6 +27,7 @@ import {
   GenerativeUIProvider,
   GenerativeUISurface,
   NativeNodeFallback,
+  isGenerativeUIActivity,
   createGenerativeUI,
   useGenerativeUIRuntime,
 } from "../generative-ui";
@@ -133,6 +134,58 @@ const insights = (
       },
     },
   ],
+});
+
+describe("Standard UI history", () => {
+  it.each(["chat", "insights"])(
+    "restores a %s surface once and filters by target",
+    async (target) => {
+      const message = {
+        id: "standard-ui:balance",
+        role: "activity",
+        activityType: "standard-ui",
+        content: {
+          standardUI: "0.1",
+          surfaceId: "balance",
+          catalog: { id: "bank" },
+          target,
+          status: "ready",
+          rev: 1,
+          data: {},
+          document: {
+            root: "root",
+            components: {
+              root: {
+                type: "Balance",
+                props: { label: "Restored", amount: 42 },
+              },
+            },
+          },
+        },
+      };
+      expect(isGenerativeUIActivity(message)).toBe(true);
+      const h = mount(
+        (agent) => (
+          <>
+            <GenerativeUIActivity agent={agent} message={message} />
+            <GenerativeUIActivity
+              agent={agent}
+              message={message}
+              target="insights"
+            />
+          </>
+        ),
+        { messages: [message], strict: true },
+      );
+      await h.run();
+      expect(screen.getByTestId("balance-Restored").textContent).toContain(
+        "42",
+      );
+      expect(
+        h.manager().getSurface(h.agent().threadId, "balance")?.target,
+      ).toBe(target);
+    },
+  );
 });
 
 describe("the provider's ingest of agent.messages", () => {

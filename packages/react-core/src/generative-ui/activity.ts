@@ -63,6 +63,7 @@ export function useGenerativeUIActivitySurface({
   threadId,
   agentId,
   content,
+  standardSurfaceId,
   target,
 }: {
   runtime: GenerativeUIRuntime | null;
@@ -70,6 +71,8 @@ export function useGenerativeUIActivitySurface({
   agentId: string | undefined;
   /** The parsed content; undefined when it is malformed. */
   content: GenerativeUISurfaceContent | undefined;
+  /** A Standard UI session already ingested this surface. Read it by id. */
+  standardSurfaceId?: string;
   /** The target whose surfaces this renderer shows. */
   target: string;
 }): {
@@ -83,14 +86,16 @@ export function useGenerativeUIActivitySurface({
       runtime.manager.ingest(threadId, agentId, content);
     }
   }, [runtime, threadId, agentId, content]);
-  const surface =
-    runtime && threadId && content && content.target === target
-      ? // A surface whose createSurface was rejected shows only the error.
-        (runtime.manager.getSurface(threadId, content.surfaceId) ??
-        runtime.manager.getFailedSurface(threadId, content.surfaceId))
+  const id = content?.surfaceId ?? standardSurfaceId;
+  const managed =
+    runtime && threadId && id
+      ? (runtime.manager.getSurface(threadId, id) ??
+        runtime.manager.getFailedSurface(threadId, id))
       : undefined;
+  const surface =
+    (content?.target ?? managed?.target) === target ? managed : undefined;
   const { rejected, error } = useGenerativeUIRejected(
-    content?.rejected,
+    content?.rejected ?? surface?.serverRejected,
     surface?.clientRejected,
   );
   return { surface, rejected, error };

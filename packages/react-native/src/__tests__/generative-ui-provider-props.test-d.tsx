@@ -75,9 +75,9 @@ expectTypeOf<GenerativeUIRuntime>().toBeObject();
 declare const messages: Message[];
 const activities = messages.filter(isGenerativeUIActivity);
 expectTypeOf(activities[0]!.role).toEqualTypeOf<"activity">();
-expectTypeOf(
-  activities[0]!.activityType,
-).toEqualTypeOf<"generative-ui-surface">();
+expectTypeOf(activities[0]!.activityType).toEqualTypeOf<
+  "generative-ui-surface" | "standard-ui"
+>();
 
 // ─── GenerativeUISurface: `components` is typed by `ui` ──────────────────────
 

@@ -26,9 +26,7 @@ import type { ReactActivityMessageRenderer } from "../types/react-activity-messa
 import {
   GenerativeUISurfaceContentSchema,
   useGenerativeUIActivitySurface,
-  useGenerativeUIRejected,
 } from "./activity";
-import { useManagerVersion } from "./hooks";
 import { useGenerativeUIRuntime } from "./runtime-context";
 import { SurfaceView } from "./SurfaceView";
 
@@ -134,19 +132,15 @@ function StandardUIChatActivity({
   const threadId = useCopilotChatConfiguration()?.threadId ?? agent?.threadId;
   const Wrapper =
     useContext(GenerativeUIChatSlotContext) ?? DefaultGenerativeUIChatCard;
-  useManagerVersion(runtime);
-  // A surface whose createSurface was rejected shows only the error.
-  const surface =
-    runtime && threadId
-      ? (runtime.manager.getSurface(threadId, content.surfaceId) ??
-        runtime.manager.getFailedSurface(threadId, content.surfaceId))
-      : undefined;
-  const { rejected, error } = useGenerativeUIRejected(
-    surface?.serverRejected,
-    surface?.clientRejected,
-  );
+  const { surface, rejected, error } = useGenerativeUIActivitySurface({
+    runtime,
+    threadId,
+    agentId: agent?.agentId,
+    content: undefined,
+    standardSurfaceId: content.surfaceId,
+    target: GENERATIVE_UI_CHAT_TARGET,
+  });
   if (!runtime || !surface) return null;
-  if (surface.target !== GENERATIVE_UI_CHAT_TARGET) return null;
   const isMarkdownFence =
     runtime.transport === "markdown" &&
     !hasToolCall(content) &&
