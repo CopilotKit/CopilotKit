@@ -211,6 +211,11 @@ function withTargetParameter(
           "Where the UI shows. Write this property first, before the UI.",
       },
       ...properties,
+      surfaceId: {
+        type: "string",
+        description:
+          "To edit an existing surface, write its id immediately after target. Omit for a new surface.",
+      },
     },
     required: [
       "target",
@@ -304,6 +309,7 @@ function planRun(
     adapter,
     name: GENERATIVE_UI_RENDER_TOOL,
     field,
+    edits: true,
   });
   const definition = {
     ...fullDefinition,
@@ -313,7 +319,7 @@ function planRun(
     (target) => target.id !== GENERATIVE_UI_CHAT_TARGET,
   );
   guide.push(
-    `Call ${GENERATIVE_UI_RENDER_TOOL} to show UI to the user. Each ${GENERATIVE_UI_RENDER_TOOL} call shows a new surface.`,
+    `Call ${GENERATIVE_UI_RENDER_TOOL} to show UI to the user. Omit surfaceId for a new surface. To edit a surface, reuse the top-level surfaceId from its tool result and the same component ids. Write surfaceId before the UI, after target if present.`,
   );
   let tool = definition;
   if (hasOtherTargets) {
@@ -334,7 +340,12 @@ function planRun(
   return {
     input: { ...withGuide(input, guide), tools },
     options: {
-      renderTool: { adapter, name: GENERATIVE_UI_RENDER_TOOL, field },
+      renderTool: {
+        adapter,
+        name: GENERATIVE_UI_RENDER_TOOL,
+        field,
+        edits: true,
+      },
       create,
     },
     targetIds,
@@ -506,8 +517,8 @@ function withActivities(
  * Each run reads the generative UI envelope of the client
  * (`forwardedProps.copilotkit.ui`):
  *
- * - Tool transport: the agent gets the `render_ui` tool and a guide. Each
- *   call shows a new surface. When the app has targets other than `chat`,
+ * - Tool transport: the agent gets the `render_ui` tool and a guide. An
+ *   optional surfaceId edits an existing surface. When the app has targets other than `chat`,
  *   the first arg is `target`.
  * - Markdown transport: the agent writes the UI in a code fence. Every
  *   language uses ```` ```ui language="<language>" ````, where the language

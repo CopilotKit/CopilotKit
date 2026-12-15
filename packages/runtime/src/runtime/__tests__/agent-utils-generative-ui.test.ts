@@ -238,10 +238,10 @@ test("keeps the surfaces of a thread from one request to the next", async () => 
 });
 
 describe("the format of an agent", () => {
-  const a2uiTool = { name: "render_ui", args: ["messages"] };
+  const a2uiTool = { name: "render_ui", args: ["surfaceId", "messages"] };
   const jsonRenderTool = {
     name: "render_ui",
-    args: ["root", "elements", "state"],
+    args: ["surfaceId", "root", "elements", "state"],
   };
   const v09Tool = { name: "render_a2ui", args: expect.any(Array) };
 

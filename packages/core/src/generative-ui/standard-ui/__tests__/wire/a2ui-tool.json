@@ -125,6 +125,11 @@
       "delta": "{\"messa"
     },
     {
+      "type": "TOOL_CALL_ARGS",
+      "toolCallId": "call-1",
+      "delta": "ges\":[{"
+    },
+    {
       "type": "ACTIVITY_SNAPSHOT",
       "messageId": "standard-ui:call-1",
       "activityType": "standard-ui",
@@ -147,11 +152,6 @@
           "toolCallId": "call-1"
         }
       }
-    },
-    {
-      "type": "TOOL_CALL_ARGS",
-      "toolCallId": "call-1",
-      "delta": "ges\":[{"
     },
     {
       "type": "TOOL_CALL_ARGS",

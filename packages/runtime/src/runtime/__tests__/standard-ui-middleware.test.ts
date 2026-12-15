@@ -262,6 +262,32 @@ describe.each(libraries)(
       expect(componentsOf(result, "call-1")).toContainEqual(productCard);
     });
 
+    it("edits the same surface across runs with the id from the tool result", async () => {
+      const threads = new StandardUIThreads();
+      const first = await run(library.format, renderCall(library.args), {
+        threads,
+      });
+      const result = first.output.find(
+        (e) => e.type === EventType.TOOL_CALL_RESULT,
+      );
+      const { surfaceId } = JSON.parse(String(result?.content));
+      const edit = JSON.stringify({
+        surfaceId,
+        ...JSON.parse(library.args.replace("Lamp", "Desk")),
+      });
+      const second = await run(library.format, renderCall(edit, "call-2"), {
+        threads,
+      });
+      expect(second.middleware.encoder("t1").content("call-2")).toBeUndefined();
+      expect(componentsOf(second, surfaceId)).toContainEqual(
+        expect.objectContaining({
+          type: "ProductCard",
+          props: expect.objectContaining({ name: "Desk" }),
+        }),
+      );
+      expect(surfaceOf(second, surfaceId).status).toBe("ready");
+    });
+
     it("tells a markdown-transport run to write its fence", async () => {
       const { input } = await run(library.format, [], {
         forwardedProps: markdownProps(),
@@ -325,6 +351,23 @@ describe("StandardUIThreads", () => {
 describe("CopilotKitStandardUIMiddleware", () => {
   const format = a2uiFromCatalog();
 
+  it("reverts a malformed edit instead of replacing the previous document", async () => {
+    const threads = new StandardUIThreads();
+    const first = await run(
+      format,
+      renderCall(JSON.stringify({ messages: a2uiMessages })),
+      { threads },
+    );
+    const original = surfaceOf(first, "call-1").document;
+    const next = await run(
+      format,
+      renderCall('{"surfaceId":"call-1","messages":[', "call-2"),
+      { threads },
+    );
+    expect(surfaceOf(next, "call-1").document).toEqual(original);
+    expect(surfaceOf(next, "call-1").revert).toBe(true);
+  });
+
   it("gives a tool-transport run the render tool and one guide, in place of the client's", async () => {
     const { input } = await run(format, [], {
       tools: [{ name: "render_ui", description: "client", parameters: {} }],
@@ -334,11 +377,10 @@ describe("CopilotKitStandardUIMiddleware", () => {
     expect(renderTools).toHaveLength(1);
     expect(renderTools[0].description).toBe("Shows UI to the user.");
     expect(Object.keys(renderTools[0].parameters.properties)).toEqual([
+      "surfaceId",
       "messages",
     ]);
-    expect(guideOf(input)).toContain(
-      "Each render_ui call shows a new surface.",
-    );
+    expect(guideOf(input)).toContain("To edit a surface");
   });
 
   it("gives the render tool only the top level of the adapter schema", async () => {
@@ -348,7 +390,10 @@ describe("CopilotKitStandardUIMiddleware", () => {
     expect(tool?.parameters).toEqual({
       type: "object",
       description: expect.any(String),
-      properties: { messages: { type: "array", items: {} } },
+      properties: {
+        surfaceId: expect.objectContaining({ type: "string" }),
+        messages: { type: "array", items: {} },
+      },
       required: ["messages"],
     });
   });
@@ -359,6 +404,7 @@ describe("CopilotKitStandardUIMiddleware", () => {
 
     const tool = input.tools.find((t) => t.name === "render_ui");
     expect(tool?.parameters.properties).toEqual({
+      surfaceId: expect.objectContaining({ type: "string" }),
       ui: { type: "string", description: expect.any(String) },
     });
   });
@@ -426,6 +472,7 @@ describe("CopilotKitStandardUIMiddleware", () => {
       const tool = input.tools.find((t) => t.name === "render_ui");
       expect(Object.keys(tool?.parameters.properties)).toEqual([
         "target",
+        "surfaceId",
         "messages",
       ]);
       expect(tool?.parameters.properties.target.enum).toEqual([
@@ -449,6 +496,29 @@ describe("CopilotKitStandardUIMiddleware", () => {
       });
       expect(componentsOf(result, "call-1")).toContainEqual(productCard);
       expect(streamedArgs(result.output, "call-1")).toBe(targeted);
+    });
+
+    it("preserves the original named target when editing", async () => {
+      const options = {
+        threads: new StandardUIThreads(),
+        forwardedProps: sidebarProps(),
+      };
+      await run(
+        format,
+        renderCall(`{"target":"sidebar",${args.slice(1)}`),
+        options,
+      );
+      const edit =
+        `{"target":"sidebar","surfaceId":"call-1",${args.slice(1)}`.replace(
+          "Lamp",
+          "Desk",
+        );
+      const next = await run(format, renderCall(edit, "call-2"), options);
+      expect(surfaceOf(next, "call-1").target).toBe("sidebar");
+      expect(componentsOf(next, "call-1")[0]?.props).toMatchObject({
+        name: "Desk",
+      });
+      expect(streamedArgs(next.output, "call-2")).toBe(edit);
     });
 
     it("shows the surface in chat when the args have no target", async () => {
