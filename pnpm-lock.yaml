@@ -2542,9 +2542,6 @@ importers:
 
   packages/runtime:
     dependencies:
-      '@a2ui/agent':
-        specifier: 0.4.0
-        version: 0.4.0
       '@ag-ui/a2ui-middleware':
         specifier: 0.0.16
         version: 0.0.16(@ag-ui/client@1.0.5(zod@4.6.7))(rxjs@7.8.1)
@@ -3477,12 +3474,6 @@ packages:
         optional: true
       express:
         optional: true
-
-  '@a2ui/agent@0.4.0':
-    resolution: {integrity: sha512-KZ0uPXnsCUwpZpDDxAQIDZI6KnP2RKNogQjgn+jmYiHP8WN+pxgc8IjgxaoQW68pFtGd0Ft4tDVG3bCYkg0MCQ==}
-
-  '@a2ui/web_core@0.18.0':
-    resolution: {integrity: sha512-XI8RDE73v3y2PrIlJBbpwWEoi2tlqgrlsJpK0vt/OkK3YTnymerp42N/N47sXLU9S1nDWO/m02UK8npnr91ibQ==}
 
   '@adobe/css-tools@4.4.4':
     resolution: {integrity: sha512-Elp+iwUx5rN5+Y8xLt5/GRoG20WGoDCQ/1Fb+1LiGtvwbDavuSk0jhD/eZdckHAuzcDzccnkv+rEjyWfRx18gg==}
@@ -8296,9 +8287,6 @@ packages:
   '@lit-labs/ssr-dom-shim@1.5.1':
     resolution: {integrity: sha512-Aou5UdlSpr5whQe8AA/bZG0jMj96CoJIWbGfZ91qieWu5AWUMKw8VR/pAkQkJYvBNhmCcWnZlyyk5oze8JIqYA==}
 
-  '@lit/context@1.1.6':
-    resolution: {integrity: sha512-M26qDE6UkQbZA2mQ3RjJ3Gzd8TxP+/0obMgE5HfkfLhEEyYE3Bui4A5XHiGPjy0MUGAyxB3QgVuw2ciS0kHn6A==}
-
   '@lit/reactive-element@2.1.2':
     resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
 
@@ -11000,9 +10988,6 @@ packages:
 
   '@posthog/types@1.411.1':
     resolution: {integrity: sha512-Gd7tnSYctcSXup3naVlAgavvenByRao6rsSYdMgWgP35KE9jFn+rMHNRJeI5LNjJuLzMXHEVcgzAN7xcATefdw==}
-
-  '@preact/signals-core@1.15.0':
-    resolution: {integrity: sha512-iYhZ8rLdxFjzrBhQol4fKeSgYUJzjVEqeYeIJdT6EbcFSOpbMtA6org/SdJ2mBxVqvRJVdRD67SH+kKGpNTlMg==}
 
   '@prisma/adapter-better-sqlite3@6.19.3':
     resolution: {integrity: sha512-Zz1n2Z9+F0QH/f7k51lL6qQGOokTlKc4pi/s9S8MZl5vjXvhg0n5cgu51TrunVaAoLC15tASL38lSdHAuhbVnQ==}
@@ -14703,9 +14688,6 @@ packages:
   ansis@4.5.0:
     resolution: {integrity: sha512-KwIVkfFfJSSzBmZhDGuTmkhWqTdyB5oNVzzznBJbBZ5bZtHiqSrcugRF0RKJKT4Ss3d7ZrcjnlFVDlQNmtWfWw==}
     engines: {node: '>=14'}
-
-  antlr4ng@3.0.16:
-    resolution: {integrity: sha512-DQuJkC7kX3xunfF4K2KsWTSvoxxslv+FQp/WHQZTJSsH2Ec3QfFmrxC3Nky2ok9yglXn6nHM4zUaVDxcN5f6kA==}
 
   any-promise@1.3.0:
     resolution: {integrity: sha512-7UvmKalWRt1wgjL1RrGxoSJW/0QZFIegpeGvZG9kjp8vrRu55XTHbwnqq2GpXm9uLbcuhxm3IqX9OB4MZR1b2A==}
@@ -18893,9 +18875,6 @@ packages:
 
   lit@3.3.2:
     resolution: {integrity: sha512-NF9zbsP79l4ao2SNrH3NkfmFgN/hBYSQo90saIVI1o5GpjAdCPVstVzO1MrLOakHoEhYkrtRjPK6Ob521aoYWQ==}
-
-  lit@3.3.3:
-    resolution: {integrity: sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==}
 
   lmdb@3.5.1:
     resolution: {integrity: sha512-NYHA0MRPjvNX+vSw8Xxg6FLKxzAG+e7Pt8RqAQA/EehzHVXq9SxDqJIN3JL1hK0dweb884y8kIh6rkWvPyg9Wg==}
@@ -23476,9 +23455,6 @@ packages:
       typescript:
         optional: true
 
-  validate-color@2.2.4:
-    resolution: {integrity: sha512-Znolz+b6CwW6eBXYld7MFM3O7funcdyRfjKC/X9hqYV/0VcC5LB/L45mff7m3dIn9wdGdNOAQ/fybNuD5P/HDw==}
-
   validate-npm-package-name@5.0.1:
     resolution: {integrity: sha512-OljLrQ9SQdOUqTaQxqL5dEfZWrXExyyWsozYlAWFawPVNuD83igl7uJD2RTkNMbniIYgt8l81eCJGIdQF7avLQ==}
     engines: {node: ^14.17.0 || ^16.13.0 || >=18.0.0}
@@ -24393,20 +24369,6 @@ snapshots:
     optionalDependencies:
       '@bufbuild/protobuf': 2.11.0
       express: 5.2.1
-
-  '@a2ui/agent@0.4.0':
-    dependencies:
-      '@a2ui/web_core': 0.18.0
-      antlr4ng: 3.0.16
-
-  '@a2ui/web_core@0.18.0':
-    dependencies:
-      '@lit/context': 1.1.6
-      '@preact/signals-core': 1.15.0
-      lit: 3.3.3
-      validate-color: 2.2.4
-      zod: 3.25.76
-      zod-to-json-schema: 3.25.2(zod@3.25.76)
 
   '@adobe/css-tools@4.4.4': {}
 
@@ -31999,10 +31961,6 @@ snapshots:
 
   '@lit-labs/ssr-dom-shim@1.5.1': {}
 
-  '@lit/context@1.1.6':
-    dependencies:
-      '@lit/reactive-element': 2.1.2
-
   '@lit/reactive-element@2.1.2':
     dependencies:
       '@lit-labs/ssr-dom-shim': 1.5.1
@@ -34358,8 +34316,6 @@ snapshots:
       '@posthog/types': 1.411.1
 
   '@posthog/types@1.411.1': {}
-
-  '@preact/signals-core@1.15.0': {}
 
   '@prisma/adapter-better-sqlite3@6.19.3':
     dependencies:
@@ -39068,8 +39024,6 @@ snapshots:
   ansis@4.2.0: {}
 
   ansis@4.5.0: {}
-
-  antlr4ng@3.0.16: {}
 
   any-promise@1.3.0: {}
 
@@ -44371,12 +44325,6 @@ snapshots:
       '@types/trusted-types': 2.0.7
 
   lit@3.3.2:
-    dependencies:
-      '@lit/reactive-element': 2.1.2
-      lit-element: 4.2.2
-      lit-html: 3.3.2
-
-  lit@3.3.3:
     dependencies:
       '@lit/reactive-element': 2.1.2
       lit-element: 4.2.2
@@ -50653,8 +50601,6 @@ snapshots:
   valibot@1.4.0(typescript@5.8.2):
     optionalDependencies:
       typescript: 5.8.2
-
-  validate-color@2.2.4: {}
 
   validate-npm-package-name@5.0.1: {}
 
