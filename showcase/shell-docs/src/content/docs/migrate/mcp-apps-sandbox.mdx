@@ -1,21 +1,24 @@
 ---
 title: MCP Apps network sandbox
-description: Upgrade MCP App widgets for the default-deny network sandbox in CopilotKit 1.93.0 and 2.0
+description: Configure network access for MCP App widgets in CopilotKit 1.93.0 and 2.0
 icon: "lucide/ShieldCheck"
 ---
 
 ## Overview
 
-Starting in CopilotKit `1.93.0` and in `2.0`, an MCP App widget can reach only
-the hosts its MCP server declares. This keeps widget content from reaching
-hosts that the MCP server did not approve.
+In CopilotKit `1.93.0` and `2.0`, list the hosts your widget connects to in
+`connectDomains`. If your widget uses `fetch` to reach your page's own origin,
+include that origin too. List hosts for nested iframes in `frameDomains`.
 
-**What's changing:**
+Widgets can still load scripts from your page's origin, from `localhost`
+on any port, and from hosts listed in `resourceDomains`.
+
+**What changes**
 
 | Before                                                     | After                                                     |
 | ---------------------------------------------------------- | --------------------------------------------------------- |
 | `fetch`, XHR, and WebSocket to any host                    | Only to hosts in `_meta.ui.csp.connectDomains`            |
-| Scripts, styles, fonts, images, and media from any host    | Only from your page's origin and `resourceDomains` hosts  |
+| Styles, fonts, images, and media from any host              | From your page's origin and hosts in `resourceDomains`     |
 | Nested iframes from any host                               | Only from hosts in `frameDomains`                         |
 | Form submissions allowed                                   | Form submissions blocked (`form-action 'none'`)           |
 | A widget could navigate its frame and keep the host bridge | Navigation removes the widget and closes its bridge       |
@@ -35,7 +38,7 @@ returns. List every remote host by what the widget does with it:
 - `connectDomains`: hosts for `fetch`, `XMLHttpRequest`, WebSocket,
   `EventSource`, and `sendBeacon`. Without it, these requests are blocked,
   also to your page's origin.
-- `resourceDomains`: hosts for scripts, styles, fonts, images, and media.
+- `resourceDomains`: additional hosts for scripts, styles, fonts, images, and media.
 - `frameDomains`: hosts for nested iframes, such as an embedded video.
 
 #### Before

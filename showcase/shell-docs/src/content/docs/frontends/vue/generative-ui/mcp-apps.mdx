@@ -82,14 +82,17 @@ do with `vite-plugin-singlefile`.
 
 ### Network access
 
-A widget has no network access by default. The MCP server declares the hosts a
-widget may reach in the resource's `_meta.ui.csp`, and CopilotKit builds the
-widget's Content Security Policy from these lists:
+By default, the sandbox blocks `fetch` requests and nested iframes.
+Widgets can still load assets from your page's origin. The sandbox also
+allows scripts from `localhost` on any port.
+
+On the MCP server, declare hosts in the UI resource's `_meta.ui.csp`.
+CopilotKit uses these lists to build the widget's Content Security Policy (CSP).
 
 | Field             | What it allows                                                                                   | If you leave it out                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `connectDomains`  | `fetch`, `XMLHttpRequest`, WebSocket, `EventSource`, and `sendBeacon` (`connect-src`)            | All blocked, also to your page's origin                    |
-| `resourceDomains` | Scripts, styles, fonts, images, and media (`script-src`, `style-src`, `font-src`, `img-src`, `media-src`) | Only your page's origin, inline code, `data:`, and `blob:` |
+| `connectDomains`  | `fetch`, `XMLHttpRequest`, WebSocket, `EventSource`, and `sendBeacon` (`connect-src`)            | All blocked, even to your page's origin                    |
+| `resourceDomains` | Scripts, styles, fonts, images, and media (`script-src`, `style-src`, `font-src`, `img-src`, `media-src`) | Your page's origin, inline code, `data:`, `blob:`, and `localhost` (scripts only) |
 | `frameDomains`    | Nested iframes, and navigation of the widget's own frame (`frame-src`)                           | All blocked                                                |
 
 ```ts title="MCP server resource"
@@ -168,11 +171,10 @@ shown above. When the host refuses a link, the console shows
 `[MCPAppsRenderer] ui/open-link rejected by policy:` and the URL.
 
 <Callout type="warn" title="Upgrading to 1.93.0 or 2.0">
-Earlier versions let a widget connect to, load from, and frame any host, and
-submit forms. Now a widget reaches only the hosts its MCP server declares. A
-widget that uses an undeclared host loses those requests, images, styles, or
-fonts. See [MCP Apps network sandbox](/migrate/mcp-apps-sandbox) for the
-upgrade steps.
+Declare hosts for connections and nested iframes. For styles, fonts, images,
+and media from other origins, add their hosts to `resourceDomains`.
+Replace form submissions with MCP Apps bridge calls. See
+[MCP Apps network sandbox](/migrate/mcp-apps-sandbox) for the upgrade steps.
 </Callout>
 
 The MCP Apps spec pairs `allow-same-origin` with a sandbox served from a
