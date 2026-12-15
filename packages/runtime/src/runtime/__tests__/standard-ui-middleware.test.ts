@@ -12,7 +12,11 @@ import { createHashbrownAdapter } from "@standard_ui/hashbrown";
 import { jsonRender } from "@standard_ui/json-render";
 import { createOpenUI } from "@standard_ui/openui";
 import type { StandardUIV1 } from "@standard_ui/ag-ui";
-import { GENERATIVE_UI_CONTEXT_DESCRIPTION } from "@copilotkit/shared";
+import {
+  GENERATIVE_UI_CONTEXT_DESCRIPTION,
+  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
+  GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
+} from "@copilotkit/shared";
 import {
   CopilotKitStandardUIMiddleware,
   StandardUIThreads,
@@ -179,6 +183,7 @@ async function run(
   options: {
     forwardedProps?: Record<string, unknown>;
     tools?: RunAgentInput["tools"];
+    context?: RunAgentInput["context"];
     threads?: StandardUIThreads;
   } = {},
 ) {
@@ -193,7 +198,7 @@ async function run(
     state: {},
     messages: [],
     tools: options.tools ?? [],
-    context: [],
+    context: options.context ?? [],
     forwardedProps: options.forwardedProps ?? uiProps(),
   };
   const middleware = new CopilotKitStandardUIMiddleware({
@@ -357,6 +362,30 @@ describe("StandardUIThreads", () => {
 
 describe("CopilotKitStandardUIMiddleware", () => {
   const format = a2uiFromCatalog();
+
+  it("replaces legacy client Markdown instructions with the Express guide", async () => {
+    const { input } = await run(
+      a2uiFromCatalog({ inferenceFormat: "express" }),
+      [],
+      {
+        forwardedProps: markdownProps(),
+        context: [
+          {
+            description: GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
+            value: "Write a2ui fences",
+          },
+          {
+            description: GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
+            value: "Old schema",
+          },
+          { description: "app", value: "Keep me" },
+        ],
+      },
+    );
+    expect(input.context).toHaveLength(2);
+    expect(input.context[0]).toEqual({ description: "app", value: "Keep me" });
+    expect(guideOf(input)).toContain("ProductCard(name)");
+  });
 
   it("teaches Express signatures and reports compiler errors to the agent", async () => {
     const { input, output } = await run(

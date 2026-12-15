@@ -23,6 +23,8 @@ import { StandardUIMiddleware } from "@standard_ui/ag-ui/middleware";
 import {
   GENERATIVE_UI_CHAT_TARGET,
   GENERATIVE_UI_CONTEXT_DESCRIPTION,
+  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
+  GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
   GENERATIVE_UI_RENDER_TOOL,
   envelopeToManifest,
   readCopilotKitUIEnvelope,
@@ -239,7 +241,10 @@ function targetLines(targets: readonly GenerativeUITarget[]) {
 /** The input with one generative UI guide. A guide of the client is replaced. */
 function withGuide(input: RunAgentInput, parts: (string | undefined)[]) {
   const context = (input.context ?? []).filter(
-    (c) => c.description !== GENERATIVE_UI_CONTEXT_DESCRIPTION,
+    (c) =>
+      c.description !== GENERATIVE_UI_CONTEXT_DESCRIPTION &&
+      c.description !== GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION &&
+      c.description !== GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
   );
   context.push({
     description: GENERATIVE_UI_CONTEXT_DESCRIPTION,

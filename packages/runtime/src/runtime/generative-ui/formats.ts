@@ -66,6 +66,15 @@ export type GenerativeUIRuntimeFormat =
  * });
  * ```
  */
+export function a2uiFromCatalog(options?: {
+  inferenceFormat?: "json";
+}): (manifest: GenerativeUIManifest) => StandardUIV1;
+export function a2uiFromCatalog(options: {
+  inferenceFormat: "express";
+}): (manifest: GenerativeUIManifest) => Promise<StandardUIV1>;
+export function a2uiFromCatalog(options: {
+  inferenceFormat?: "json" | "express";
+}): GenerativeUIAdapterFactory;
 export function a2uiFromCatalog(
   options: { inferenceFormat?: "json" | "express" } = {},
 ): GenerativeUIAdapterFactory {
