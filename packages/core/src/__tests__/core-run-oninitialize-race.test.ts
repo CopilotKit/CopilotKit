@@ -1,5 +1,5 @@
 import { AbstractAgent, EventType, HttpAgent } from "@ag-ui/client";
-import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
+import type { AgentSubscriber, BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { Observable } from "rxjs";
 import { describe, expect, it } from "vitest";
 import { CopilotKitCore } from "../core";
@@ -14,6 +14,28 @@ function deferred<T = void>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timed out after ${ms}ms: ${label}`));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function getActiveRunCompletion(agent: unknown): Promise<void> | undefined {
@@ -1242,18 +1264,57 @@ describe("CopilotKitCore serialization during AbstractAgent await onInitialize (
 
   it("retries detach when replacement resumes after onInitialize finishes but before activeRunDetach$ is published", async () => {
     const core = new CopilotKitCore({});
-    const agent = new ControllableAbstractAgent();
-    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
 
     const initEntered = deferred();
-    const releaseInit = deferred();
+    let resolveRawInit!: () => void;
     let initCalls = 0;
-    agent.subscribe({
-      onRunInitialized: async () => {
+
+    // Override onInitialize without an extra async wrapper so resolving the
+    // raw promise and releaseFirstDetach in the same turn deterministically
+    // schedules:
+    //   1. wrappedOnInitialize's continuation (marks initialized = true and
+    //      enqueues AbstractAgent.runAgent's continuation)
+    //   2. detachTrackedPipeline's continuation (enters waitForDetachOrSettle
+    //      with initialized === true while activeRunDetach$ is still undefined)
+    //   3. AbstractAgent.runAgent's continuation (publishes activeRunDetach$)
+    class PostInitGapAgent extends ControllableAbstractAgent {
+      override onInitialize(
+        input: RunAgentInput,
+        subscribers: AgentSubscriber[],
+      ): Promise<void> {
         initCalls += 1;
         if (initCalls === 1) {
-          initEntered.resolve();
-          await releaseInit.promise;
+          return new Promise<void>((resolve, reject) => {
+            super.onInitialize(input, subscribers).then(() => {
+              initEntered.resolve();
+              resolveRawInit = resolve;
+            }, reject);
+          });
+        }
+        return super.onInitialize(input, subscribers);
+      }
+    }
+
+    const agent = new PostInitGapAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    let activeRunDetachValue: unknown = undefined;
+    let firstPublishObserved = false;
+    let trackingRetryReads = false;
+    const readsBeforeFirstPublish: unknown[] = [];
+    Object.defineProperty(agent, "activeRunDetach$", {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        if (trackingRetryReads && !firstPublishObserved) {
+          readsBeforeFirstPublish.push(activeRunDetachValue);
+        }
+        return activeRunDetachValue;
+      },
+      set: (value: unknown) => {
+        activeRunDetachValue = value;
+        if (value !== undefined && !firstPublishObserved) {
+          firstPublishObserved = true;
         }
       },
     });
@@ -1261,33 +1322,45 @@ describe("CopilotKitCore serialization during AbstractAgent await onInitialize (
     const run1 = core.runAgent({ agent, runId: "run-1" });
     await initEntered.promise;
 
-    // Now run-1 is suspended inside onInitialize (activeRunDetach$ is still
-    // undefined). Intercept conn's initial detachActiveRun() so it performs
-    // the no-op detach before activeRunDetach$ exists, then pauses and resumes
-    // right as onInitialize finishes (initialized=true) before AbstractAgent's
-    // continuation publishes activeRunDetach$.
     const originalDetach = agent.detachActiveRun.bind(agent);
     let connDetachCalls = 0;
     const firstDetachEntered = deferred();
     const releaseFirstDetach = deferred();
-    agent.detachActiveRun = async () => {
+    // Return releaseFirstDetach.promise directly (no extra async wrapper) so
+    // detachTrackedPipeline's continuation runs immediately after
+    // wrappedOnInitialize marks initialized = true and BEFORE runAgent
+    // publishes activeRunDetach$.
+    agent.detachActiveRun = () => {
       connDetachCalls += 1;
       if (connDetachCalls === 1) {
-        await originalDetach();
+        void originalDetach();
         firstDetachEntered.resolve();
-        await releaseFirstDetach.promise;
-        return;
+        return releaseFirstDetach.promise;
       }
-      await originalDetach();
+      return originalDetach();
     };
 
     const conn = core.connectAgent({ agent });
     await firstDetachEntered.promise;
 
-    releaseInit.resolve();
+    expect(firstPublishObserved).toBe(false);
+    trackingRetryReads = true;
+    resolveRawInit();
     releaseFirstDetach.resolve();
 
-    await agent.waitForStreamCount(2);
+    await withTimeout(
+      agent.waitForStreamCount(2),
+      500,
+      "connectAgent should retry detach after post-init gap",
+    );
+    // Because `(!initialized || agentInternals.activeRunDetach$ === undefined)`
+    // short-circuits when `initialized === false`, reading `activeRunDetach$`
+    // as `undefined` before its first publication proves `initialized` was
+    // already `true` while `activeRunDetach$` was still absent at the retry
+    // decision point.
+    expect(readsBeforeFirstPublish.length).toBeGreaterThan(0);
+    expect(readsBeforeFirstPublish[0]).toBeUndefined();
+    expect(connDetachCalls).toBeGreaterThanOrEqual(2);
     expect(agent.maxConcurrentStreams).toBe(1);
     expect(agent.streams[1]?.kind).toBe("connect");
     agent.streams[1]!.finish("replayed-after-retry");
@@ -1352,6 +1425,758 @@ describe("CopilotKitCore serialization during AbstractAgent await onInitialize (
     expect((reentryError as Error).message).toMatch(/onRunInitialized/);
     expect(agent.maxConcurrentStreams).toBe(1);
     expect(agent.startedOrder).toEqual([{ kind: "run", runId: "outer-run" }]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("rejects post-await same-agent core.runAgent reentry from onRunInitialized without deadlocking", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    let reentryError: unknown;
+    agent.subscribe({
+      onRunInitialized: async () => {
+        await Promise.resolve();
+        try {
+          await core.runAgent({ agent, runId: "after-await-reentrant-run" });
+        } catch (error) {
+          reentryError = error;
+        }
+      },
+    });
+
+    const outerRun = core.runAgent({ agent, runId: "outer-run" });
+    await withTimeout(
+      agent.waitForStreamCount(1),
+      500,
+      "outer run should not deadlock on post-await runAgent reentry from onRunInitialized",
+    );
+    expect(agent.streams[0]?.input.runId).toBe("outer-run");
+    agent.streams[0]!.finish("outer-completed");
+    await withTimeout(outerRun, 500, "outerRun settlement");
+
+    expect(reentryError).toBeInstanceOf(Error);
+    expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+    expect(agent.maxConcurrentStreams).toBe(1);
+    expect(agent.startedOrder).toEqual([{ kind: "run", runId: "outer-run" }]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("rejects post-await same-agent core.connectAgent reentry from onRunInitialized without deadlocking", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    let reentryError: unknown;
+    agent.subscribe({
+      onRunInitialized: async () => {
+        await Promise.resolve();
+        try {
+          await core.connectAgent({ agent });
+        } catch (error) {
+          reentryError = error;
+        }
+      },
+    });
+
+    const outerRun = core.runAgent({ agent, runId: "outer-run" });
+    await withTimeout(
+      agent.waitForStreamCount(1),
+      500,
+      "outer run should not deadlock on post-await connectAgent reentry from onRunInitialized",
+    );
+    expect(agent.streams[0]?.input.runId).toBe("outer-run");
+    agent.streams[0]!.finish("outer-completed");
+    await withTimeout(outerRun, 500, "outerRun settlement");
+
+    expect(reentryError).toBeInstanceOf(Error);
+    expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+    expect(agent.maxConcurrentStreams).toBe(1);
+    expect(agent.startedOrder).toEqual([{ kind: "run", runId: "outer-run" }]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("does not deadlock when onAgentRunStarted awaits before reentering core.runAgent for the same agent", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+    const originalAbortRun = agent.abortRun;
+
+    let startNotifications = 0;
+    let nestedResult: unknown;
+    core.subscribe({
+      onAgentRunStarted: async ({ copilotkit, agent: startedAgent }) => {
+        startNotifications += 1;
+        await Promise.resolve();
+        nestedResult = await copilotkit.runAgent({
+          agent: startedAgent,
+          runId: "after-await-nested",
+        });
+      },
+    });
+
+    const outerRun = core.runAgent({ agent, runId: "outer-after-await" });
+
+    await withTimeout(
+      agent.waitForStreamCount(1),
+      500,
+      "nested run after await in onAgentRunStarted should start without deadlocking",
+    );
+    expect(agent.streams[0]?.input.runId).toBe("after-await-nested");
+    agent.streams[0]!.finish("nested-after-await-ok");
+
+    await withTimeout(
+      agent.waitForStreamCount(2),
+      500,
+      "outer run should resume after nested run completes",
+    );
+    expect(agent.streams[1]?.input.runId).toBe("outer-after-await");
+    agent.streams[1]!.finish("outer-after-await-ok");
+
+    await withTimeout(outerRun, 500, "outerRun completion");
+
+    expect(startNotifications).toBe(1);
+    expect(nestedResult).toMatchObject({
+      newMessages: expect.arrayContaining([
+        expect.objectContaining({ content: "nested-after-await-ok" }),
+      ]),
+    });
+    expect(agent.maxConcurrentStreams).toBe(1);
+    expect(agent.startedOrder).toEqual([
+      { kind: "run", runId: "after-await-nested" },
+      { kind: "run", runId: "outer-after-await" },
+    ]);
+    expect(agent.isRunning).toBe(false);
+    expect(agent.abortRun).toBe(originalAbortRun);
+  });
+
+  it("detaches a newer replacement pipeline when the pipeline targeted by detachActiveRun changes during the await", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    const initAEntered = deferred();
+    const releaseInitA = deferred();
+    let initCalls = 0;
+    agent.subscribe({
+      onRunInitialized: async () => {
+        initCalls += 1;
+        if (initCalls === 1) {
+          initAEntered.resolve();
+          await releaseInitA.promise;
+        }
+      },
+    });
+
+    // 1. Connect A suspends inside onInitialize (activeRunDetach$ unpublished).
+    const connA = core.connectAgent({ agent });
+    await initAEntered.promise;
+
+    // 2. Run R enters detachTrackedPipeline targeting Connect A; its first
+    // detachActiveRun misses A's unpublished handle and pauses.
+    const originalDetach = agent.detachActiveRun.bind(agent);
+    let detachCalls = 0;
+    const runRFirstDetachPaused = deferred();
+    const releaseRunRFirstDetach = deferred();
+    agent.detachActiveRun = async () => {
+      detachCalls += 1;
+      if (detachCalls === 1) {
+        await originalDetach();
+        runRFirstDetachPaused.resolve();
+        await releaseRunRFirstDetach.promise;
+        return;
+      }
+      await originalDetach();
+    };
+
+    const runR = core.runAgent({ agent, runId: "run-r" });
+    await runRFirstDetachPaused.promise;
+
+    // 3. While Run R is still paused, Connect B arrives, detaches A once A
+    // finishes init, and starts a live stream that stays open indefinitely.
+    const connB = core.connectAgent({ agent });
+    await Promise.resolve();
+    releaseInitA.resolve();
+
+    await withTimeout(
+      agent.waitForStreamCount(2),
+      500,
+      "Connect B should detach Connect A and start streaming",
+    );
+    expect(agent.streams[1]?.kind).toBe("connect");
+    expect(agent.isRunning).toBe(true);
+
+    // 4. Resume Run R's paused detach. Run R must NOT wait indefinitely on
+    // Connect B without detaching it; it must return to its guarded recheck,
+    // detach Connect B, and start Run R.
+    releaseRunRFirstDetach.resolve();
+
+    await withTimeout(
+      agent.waitForStreamCount(3),
+      500,
+      "Run R should recheck and detach Connect B instead of waiting on B indefinitely",
+    );
+    expect(agent.maxConcurrentStreams).toBe(1);
+    expect(agent.streams[2]?.kind).toBe("run");
+    expect(agent.streams[2]?.input.runId).toBe("run-r");
+
+    agent.streams[2]!.finish("run-r-done");
+    await withTimeout(
+      Promise.all([connA, connB, runR]),
+      500,
+      "all pipelines settle",
+    );
+    expect(agent.maxConcurrentStreams).toBe(1);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("wakes an already-queued run when an open-observable predecessor goes idle even if an onRunFinishedEvent subscriber returns stopPropagation", async () => {
+    const core = new CopilotKitCore({});
+
+    let finishRun1WithoutCompleting!: () => void;
+    let completeRun1Source!: () => void;
+    const run1Started = deferred<void>();
+    const startedRunIds: string[] = [];
+
+    class DetachableOpenStreamAgent extends AbstractAgent {
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        startedRunIds.push(input.runId);
+        const isFirst = startedRunIds.length === 1;
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          if (isFirst) {
+            run1Started.resolve();
+            finishRun1WithoutCompleting = () => {
+              this.isRunning = false;
+              subscriber.next({
+                type: EventType.RUN_FINISHED,
+                threadId: input.threadId,
+                runId: input.runId,
+              });
+            };
+            completeRun1Source = () => {
+              subscriber.complete();
+            };
+            return;
+          }
+          subscriber.next({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          subscriber.complete();
+        });
+      }
+    }
+
+    const agent = new DetachableOpenStreamAgent({
+      agentId: "stop-prop-open-agent",
+      threadId: "thread-1",
+    });
+    core.addAgent__unsafe_dev_only({ id: "stop-prop-open-agent", agent });
+
+    const subscriberOrder: string[] = [];
+    agent.subscribe({
+      onRunFinishedEvent: () => {
+        subscriberOrder.push("app-first");
+        return { stopPropagation: true };
+      },
+    });
+    agent.subscribe({
+      onRunFinishedEvent: () => {
+        subscriberOrder.push("app-second-should-not-run");
+      },
+    });
+
+    const run1 = core.runAgent({ agent, runId: "run-1-open" });
+    await run1Started.promise;
+
+    const run2 = core.runAgent({ agent, runId: "run-2-queued" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(startedRunIds).toEqual(["run-1-open"]);
+
+    // Run 1 emits RUN_FINISHED (intercepted by stopPropagation) and goes idle
+    // without completing its source observable.
+    finishRun1WithoutCompleting();
+
+    await withTimeout(
+      Promise.all([run1, run2]),
+      500,
+      "queued run should wake even when onRunFinishedEvent returns stopPropagation",
+    );
+    completeRun1Source();
+
+    expect(startedRunIds).toEqual(["run-1-open", "run-2-queued"]);
+    // Existing application subscriber order and stopPropagation semantics are preserved.
+    expect(subscriberOrder).toEqual(["app-first", "app-first"]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("retires an idle open-observable predecessor before the successor publishes handles so late predecessor completion cannot clobber the successor", async () => {
+    const core = new CopilotKitCore({});
+
+    let finishRun1WithoutCompleting!: () => void;
+    let completeRun1Source!: () => void;
+    let finishRun2!: () => void;
+    const run1Started = deferred<void>();
+    const run2Started = deferred<void>();
+    const startedRunIds: string[] = [];
+
+    class LateCompletingNoOpDetachAgent extends AbstractAgent {
+      override async detachActiveRun(): Promise<void> {}
+
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        startedRunIds.push(input.runId);
+        const isFirst = startedRunIds.length === 1;
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          if (isFirst) {
+            run1Started.resolve();
+            finishRun1WithoutCompleting = () => {
+              this.isRunning = false;
+              subscriber.next({
+                type: EventType.RUN_FINISHED,
+                threadId: input.threadId,
+                runId: input.runId,
+              });
+            };
+            completeRun1Source = () => {
+              subscriber.complete();
+            };
+            return;
+          }
+          run2Started.resolve();
+          finishRun2 = () => {
+            subscriber.next({
+              type: EventType.RUN_FINISHED,
+              threadId: input.threadId,
+              runId: input.runId,
+            });
+            subscriber.complete();
+          };
+        });
+      }
+    }
+
+    const agent = new LateCompletingNoOpDetachAgent({
+      agentId: "late-complete-agent",
+      threadId: "thread-1",
+    });
+    core.addAgent__unsafe_dev_only({ id: "late-complete-agent", agent });
+
+    const run1 = core.runAgent({ agent, runId: "run-1-open" });
+    await run1Started.promise;
+
+    const run2 = core.runAgent({ agent, runId: "run-2-successor" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(startedRunIds).toEqual(["run-1-open"]);
+
+    finishRun1WithoutCompleting();
+    await withTimeout(run2Started.promise, 500, "run 2 should start");
+
+    const agentInternals = agent as unknown as {
+      activeRunDetach$?: unknown;
+      activeRunCompletionPromise?: Promise<void>;
+    };
+    const run2DetachHandle = agentInternals.activeRunDetach$;
+    const run2CompletionHandle = agentInternals.activeRunCompletionPromise;
+    expect(agent.isRunning).toBe(true);
+    expect(run2DetachHandle).toBeDefined();
+    expect(run2CompletionHandle).toBeDefined();
+
+    // Now complete Run 1's source observable while Run 2 is actively streaming.
+    // Because Run 1 was retired before Run 2 published handles, Run 1's late
+    // completion must NOT run AbstractAgent's finalize() on top of Run 2.
+    completeRun1Source();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(agent.isRunning).toBe(true);
+    expect(agentInternals.activeRunDetach$).toBe(run2DetachHandle);
+    expect(agentInternals.activeRunCompletionPromise).toBe(
+      run2CompletionHandle,
+    );
+
+    finishRun2();
+    await withTimeout(Promise.all([run1, run2]), 500, "both runs settle");
+    expect(agent.isRunning).toBe(false);
+    expect(agentInternals.activeRunDetach$).toBeUndefined();
+  });
+
+  it("does not start a queued successor over an unsettled predecessor whose detach is genuinely non-functional", async () => {
+    const core = new CopilotKitCore({});
+
+    let finishRun1WithoutCompleting!: () => void;
+    let completeRun1Source!: () => void;
+    let finishRun2!: () => void;
+    const run1Started = deferred<void>();
+    const run2Started = deferred<void>();
+    const startedRunIds: string[] = [];
+
+    // Simulates a custom agent whose detachActiveRun is a no-op AND whose
+    // activeRunDetach$ handle cannot retire the pipeline (cleared after start).
+    class TrulyNonDetachableAgent extends AbstractAgent {
+      override async detachActiveRun(): Promise<void> {}
+
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        startedRunIds.push(input.runId);
+        const isFirst = startedRunIds.length === 1;
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          if (isFirst) {
+            // Remove the detach handle so no detach mechanism can retire Run 1
+            // until its source observable genuinely completes.
+            (
+              this as unknown as { activeRunDetach$?: unknown }
+            ).activeRunDetach$ = undefined;
+            run1Started.resolve();
+            finishRun1WithoutCompleting = () => {
+              this.isRunning = false;
+              subscriber.next({
+                type: EventType.RUN_FINISHED,
+                threadId: input.threadId,
+                runId: input.runId,
+              });
+            };
+            completeRun1Source = () => {
+              subscriber.complete();
+            };
+            return;
+          }
+          run2Started.resolve();
+          finishRun2 = () => {
+            subscriber.next({
+              type: EventType.RUN_FINISHED,
+              threadId: input.threadId,
+              runId: input.runId,
+            });
+            subscriber.complete();
+          };
+        });
+      }
+    }
+
+    const agent = new TrulyNonDetachableAgent({
+      agentId: "non-detachable-agent",
+      threadId: "thread-1",
+    });
+    core.addAgent__unsafe_dev_only({ id: "non-detachable-agent", agent });
+
+    const run1 = core.runAgent({ agent, runId: "run-1-undetachable" });
+    await run1Started.promise;
+
+    const run2 = core.runAgent({ agent, runId: "run-2-queued" });
+    finishRun1WithoutCompleting();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Run 1 could not be retired, so Run 2 must wait until Run 1 settles.
+    expect(startedRunIds).toEqual(["run-1-undetachable"]);
+
+    // Once Run 1 actually completes and finalizes, Run 2 starts with intact handles.
+    completeRun1Source();
+    await withTimeout(
+      run2Started.promise,
+      500,
+      "run 2 should start once non-detachable run 1 settles",
+    );
+    const agentInternals = agent as unknown as { activeRunDetach$?: unknown };
+    expect(agent.isRunning).toBe(true);
+    expect(agentInternals.activeRunDetach$).toBeDefined();
+
+    finishRun2();
+    await withTimeout(Promise.all([run1, run2]), 500, "both runs settle");
+    expect(startedRunIds).toEqual(["run-1-undetachable", "run-2-queued"]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("allows deferred same-agent queueMicrotask and cross-agent runs from onRunInitialized without false reentry rejection", async () => {
+    const core = new CopilotKitCore({});
+    const agentA = new ControllableAbstractAgent({
+      agentId: "agent-a",
+      threadId: "thread-a",
+    });
+    const agentB = new ControllableAbstractAgent({
+      agentId: "agent-b",
+      threadId: "thread-b",
+    });
+    core.addAgent__unsafe_dev_only({ id: "agent-a", agent: agentA });
+    core.addAgent__unsafe_dev_only({ id: "agent-b", agent: agentB });
+
+    let deferredRunPromise: Promise<unknown> | undefined;
+    let initACalls = 0;
+    agentA.subscribe({
+      onRunInitialized: () => {
+        initACalls += 1;
+        if (initACalls === 1) {
+          queueMicrotask(() => {
+            deferredRunPromise = core.runAgent({
+              agent: agentA,
+              runId: "deferred-same-agent",
+            });
+          });
+        }
+      },
+    });
+
+    let crossAgentFinished = false;
+    agentA.subscribe({
+      onRunInitialized: async () => {
+        if (initACalls === 1) {
+          const crossRun = core.runAgent({
+            agent: agentB,
+            runId: "cross-agent-from-init",
+          });
+          await agentB.waitForStreamCount(1);
+          agentB.streams[0]!.finish("agent-b-answer");
+          await crossRun;
+          crossAgentFinished = true;
+        }
+      },
+    });
+
+    const runA1 = core.runAgent({ agent: agentA, runId: "run-a-1" });
+    await withTimeout(
+      agentA.waitForStreamCount(1),
+      500,
+      "run-a-1 starts after cross-agent init completes",
+    );
+    expect(crossAgentFinished).toBe(true);
+    expect(agentA.streams[0]?.input.runId).toBe("run-a-1");
+    agentA.streams[0]!.finish("a-1-done");
+    await withTimeout(runA1, 500, "runA1 settles");
+
+    await withTimeout(
+      agentA.waitForStreamCount(2),
+      500,
+      "deferred same-agent run starts after run-a-1",
+    );
+    expect(agentA.streams[1]?.input.runId).toBe("deferred-same-agent");
+    agentA.streams[1]!.finish("a-2-done");
+    await withTimeout(deferredRunPromise!, 500, "deferred same-agent settles");
+
+    expect(agentA.maxConcurrentStreams).toBe(1);
+    expect(agentA.startedOrder).toEqual([
+      { kind: "run", runId: "run-a-1" },
+      { kind: "run", runId: "deferred-same-agent" },
+    ]);
+    expect(agentB.startedOrder).toEqual([
+      { kind: "run", runId: "cross-agent-from-init" },
+    ]);
+  });
+
+  it("wakes an already-queued run when an async onRunFinishedEvent flips isRunning = false and returns stopPropagation", async () => {
+    const core = new CopilotKitCore({});
+
+    let emitRunFinishedWhileStillRunning!: () => void;
+    const run1Started = deferred<void>();
+    const releaseFinishedSub = deferred<void>();
+    const finishedSubEntered = deferred<void>();
+    const startedRunIds: string[] = [];
+
+    class AsyncIdleStopPropAgent extends AbstractAgent {
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        startedRunIds.push(input.runId);
+        const isFirst = startedRunIds.length === 1;
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          if (isFirst) {
+            run1Started.resolve();
+            emitRunFinishedWhileStillRunning = () => {
+              // Keep isRunning true until the async subscriber flips it later.
+              subscriber.next({
+                type: EventType.RUN_FINISHED,
+                threadId: input.threadId,
+                runId: input.runId,
+              });
+            };
+            return;
+          }
+          subscriber.next({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          subscriber.complete();
+        });
+      }
+    }
+
+    const agent = new AsyncIdleStopPropAgent({
+      agentId: "async-idle-stop-prop",
+      threadId: "thread-1",
+    });
+    core.addAgent__unsafe_dev_only({ id: "async-idle-stop-prop", agent });
+
+    let finishedSubCalls = 0;
+    agent.subscribe({
+      onRunFinishedEvent: async () => {
+        finishedSubCalls += 1;
+        if (finishedSubCalls === 1) {
+          finishedSubEntered.resolve();
+          await releaseFinishedSub.promise;
+          agent.isRunning = false;
+          return { stopPropagation: true };
+        }
+        return undefined;
+      },
+    });
+
+    const run1 = core.runAgent({ agent, runId: "run-1-async-idle" });
+    await run1Started.promise;
+
+    const run2 = core.runAgent({ agent, runId: "run-2-queued" });
+    emitRunFinishedWhileStillRunning();
+    await finishedSubEntered.promise;
+    // Still running while subscriber awaits -> run 2 must not have started.
+    expect(startedRunIds).toEqual(["run-1-async-idle"]);
+
+    releaseFinishedSub.resolve();
+    await withTimeout(
+      Promise.all([run1, run2]),
+      500,
+      "run 2 wakes after async onRunFinishedEvent flips isRunning = false and stops propagation",
+    );
+    expect(startedRunIds).toEqual(["run-1-async-idle", "run-2-queued"]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("handles post-await onAgentRunStarted reentry closing over core while an independent run is already queued", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    const startPaused = deferred<void>();
+    const releaseStart = deferred<void>();
+    let startCalls = 0;
+    core.subscribe({
+      onAgentRunStarted: async () => {
+        startCalls += 1;
+        if (startCalls === 1) {
+          startPaused.resolve();
+          await releaseStart.promise;
+          // Uses closed-over `core` and `agent` directly after awaiting.
+          await core.runAgent({ agent, runId: "nested-after-ext" });
+        }
+      },
+    });
+
+    const runA = core.runAgent({ agent, runId: "run-a" });
+    await startPaused.promise;
+
+    // Independent external run arrives while run A's onAgentRunStarted awaits.
+    const runExt = core.runAgent({ agent, runId: "run-ext" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(agent.streams).toHaveLength(0);
+
+    releaseStart.resolve();
+
+    // All three runs must complete serially without deadlock or overlap.
+    await withTimeout(agent.waitForStreamCount(1), 500, "stream 1");
+    agent.streams[0]!.finish("done-1");
+    await withTimeout(agent.waitForStreamCount(2), 500, "stream 2");
+    agent.streams[1]!.finish("done-2");
+    await withTimeout(agent.waitForStreamCount(3), 500, "stream 3");
+    agent.streams[2]!.finish("done-3");
+
+    await withTimeout(
+      Promise.all([runA, runExt]),
+      500,
+      "all runs settle cleanly",
+    );
+    expect(agent.maxConcurrentStreams).toBe(1);
+    expect(agent.startedOrder).toEqual([
+      { kind: "run", runId: "run-ext" },
+      { kind: "run", runId: "nested-after-ext" },
+      { kind: "run", runId: "run-a" },
+    ]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("returns promptly for a stale connectAgent when its targeted pipeline is replaced by a newer live connect during detachActiveRun", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    const initAEntered = deferred();
+    const releaseInitA = deferred();
+    let initCalls = 0;
+    agent.subscribe({
+      onRunInitialized: async () => {
+        initCalls += 1;
+        if (initCalls === 1) {
+          initAEntered.resolve();
+          await releaseInitA.promise;
+        }
+      },
+    });
+
+    const connA = core.connectAgent({ agent });
+    await initAEntered.promise;
+
+    const originalDetach = agent.detachActiveRun.bind(agent);
+    let detachCalls = 0;
+    const staleDetachPaused = deferred();
+    const releaseStaleDetach = deferred();
+    agent.detachActiveRun = async () => {
+      detachCalls += 1;
+      if (detachCalls === 1) {
+        await originalDetach();
+        staleDetachPaused.resolve();
+        await releaseStaleDetach.promise;
+        return;
+      }
+      await originalDetach();
+    };
+
+    const staleConn = core.connectAgent({ agent });
+    await staleDetachPaused.promise;
+
+    // Newer Connect B supersedes staleConn and starts a live stream.
+    const liveConnB = core.connectAgent({ agent });
+    await Promise.resolve();
+    releaseInitA.resolve();
+    await withTimeout(
+      agent.waitForStreamCount(2),
+      500,
+      "Connect B starts live stream",
+    );
+    expect(agent.streams[1]?.kind).toBe("connect");
+    expect(agent.isRunning).toBe(true);
+
+    // Resuming staleConn must discard itself immediately without hanging on or
+    // detaching Connect B's live stream.
+    releaseStaleDetach.resolve();
+    await expect(
+      withTimeout(staleConn, 500, "stale connect should return immediately"),
+    ).resolves.toEqual({
+      result: undefined,
+      newMessages: [],
+    });
+    expect(agent.activeStreams).toBe(1);
+    expect(agent.isRunning).toBe(true);
+
+    agent.streams[1]!.finish("live-b-done");
+    await withTimeout(Promise.all([connA, liveConnB]), 500, "connA & connB");
+    expect(agent.maxConcurrentStreams).toBe(1);
     expect(agent.isRunning).toBe(false);
   });
 });

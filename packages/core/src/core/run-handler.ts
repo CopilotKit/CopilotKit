@@ -1,6 +1,8 @@
+import { EventType } from "@ag-ui/client";
 import type {
   AbstractAgent,
   AgentSubscriber,
+  BaseEvent,
   Message,
   RunAgentResult,
   ResumeEntry,
@@ -8,6 +10,8 @@ import type {
   ToolCall,
   ContentPart,
 } from "@ag-ui/client";
+import type { Observable } from "rxjs";
+import { tap } from "rxjs/operators";
 import {
   randomUUID,
   logger,
@@ -41,6 +45,77 @@ import { WebMCPRegistry } from "./webmcp";
  * takes no reason and whose signals never expose one.
  */
 const liveHITLStops = new WeakMap<AbortSignal, () => boolean>();
+
+interface AsyncContextStore<T> {
+  getStore(): T | undefined;
+  run<R>(store: T, callback: () => R): R;
+}
+
+interface ReentryInitToken {
+  active: boolean;
+}
+
+interface ReentryStartToken {
+  active: boolean;
+  release: () => void;
+}
+
+interface ReentryContext {
+  readonly initTokens: ReadonlyMap<AbstractAgent, ReentryInitToken>;
+  readonly startTokens: ReadonlyMap<AbstractAgent, ReentryStartToken>;
+}
+
+interface DetachSubjectLike {
+  next: () => void;
+  complete: () => void;
+}
+
+interface TrackedAgentPipeline {
+  isSettled: () => boolean;
+  isIdleAfterInitialize: () => boolean;
+  retireIfIdle: () => Promise<void>;
+  waitForDetachOrSettle: () => Promise<void>;
+}
+
+/**
+ * Create a runtime-native async context store without static `node:*` imports
+ * so browser/UMD bundles stay dependency-free while Node/Deno/Bun/TC39
+ * runtimes preserve callback-owned reentry tracking across `await` boundaries.
+ */
+function createAsyncContextStorage<T>(): AsyncContextStore<T> | undefined {
+  const globalObj = globalThis as unknown as {
+    AsyncContext?: {
+      Variable?: new <V>() => {
+        get(): V | undefined;
+        run<R>(value: V, fn: () => R): R;
+      };
+    };
+    process?: {
+      getBuiltinModule?: (id: string) => unknown;
+    };
+  };
+  const AsyncContextVariable = globalObj.AsyncContext?.Variable;
+  if (typeof AsyncContextVariable === "function") {
+    const variable = new AsyncContextVariable<T>();
+    return {
+      getStore: () => variable.get(),
+      run: (store, callback) => variable.run(store, callback),
+    };
+  }
+  try {
+    const asyncHooks = globalObj.process?.getBuiltinModule?.(
+      "node:async_hooks",
+    ) as { AsyncLocalStorage?: new <V>() => AsyncContextStore<V> } | undefined;
+    if (typeof asyncHooks?.AsyncLocalStorage === "function") {
+      return new asyncHooks.AsyncLocalStorage<T>();
+    }
+  } catch {
+    // Ignore runtimes where getBuiltinModule is unavailable or restricted.
+  }
+  return undefined;
+}
+
+const reentryContextStorage = createAsyncContextStorage<ReentryContext>();
 
 /**
  * Edits `agent.messages` by replacing the array instead of changing it in
@@ -356,26 +431,27 @@ export class RunHandler {
     AbstractAgent,
     {
       promise: Promise<void>;
-      releaseIfIdle: () => void;
+      notifySuccessorWaiting: () => void;
     }
   >();
 
   /**
    * Release hook for an agent while a subscriber's `onAgentRunStarted`
-   * callback is synchronously executing on the call stack. Scoped strictly to
-   * the synchronous callback frame so immediate reentrant `core.runAgent`
-   * calls release the outer slot without deadlock while independent
-   * submissions arriving during unrelated async work preserve strict FIFO.
+   * callback is synchronously executing on the call stack. Paired with
+   * `reentryContextStorage` (which tracks callback-owned reentry across
+   * `await` boundaries) so reentrant `core.runAgent` calls release the outer
+   * slot without deadlock while independent submissions arriving during
+   * unrelated async work preserve strict FIFO.
    */
   private _runStartedNotifiers = new WeakMap<AbstractAgent, () => void>();
 
   /**
    * Synchronous call-stack depth of `onInitialize` / `onRunInitialized`
-   * callbacks currently executing for each agent. Used to reject synchronous
-   * same-agent reentry into `runAgent` / `connectAgent` from within
-   * `onRunInitialized` (which would otherwise deadlock waiting on its own
-   * initialization) while still serializing independent callers that arrive
-   * during an async `onRunInitialized` await (#6937).
+   * callbacks currently executing for each agent. Paired with
+   * `reentryContextStorage` to reject same-agent reentry into `runAgent` /
+   * `connectAgent` from within `onRunInitialized` (both synchronously and
+   * across `await` boundaries) while still serializing independent callers
+   * that arrive during an async `onRunInitialized` await (#6937).
    */
   private _onRunInitializedSyncDepth = new WeakMap<AbstractAgent, number>();
 
@@ -385,14 +461,7 @@ export class RunHandler {
    * window so `detachActivePipeline` can wait for `activeRunDetach$` to be
    * published and tear it down before starting a replacement pipeline.
    */
-  private _activePipelines = new WeakMap<
-    AbstractAgent,
-    {
-      isSettled: () => boolean;
-      isIdleAfterInitialize: () => boolean;
-      waitForDetachOrSettle: () => Promise<void>;
-    }
-  >();
+  private _activePipelines = new WeakMap<AbstractAgent, TrackedAgentPipeline>();
 
   private _interactionAbortControllers = new WeakMap<
     AbstractAgent,
@@ -663,6 +732,65 @@ export class RunHandler {
     return !this._disabledCatalogComponents.has(name);
   }
 
+  private runWithInitContext<R>(
+    agent: AbstractAgent,
+    token: ReentryInitToken,
+    fn: () => R,
+  ): R {
+    if (!reentryContextStorage) {
+      return fn();
+    }
+    const current = reentryContextStorage.getStore();
+    const initTokens = new Map(current?.initTokens);
+    initTokens.set(agent, token);
+    return reentryContextStorage.run(
+      {
+        initTokens,
+        startTokens: current?.startTokens ?? new Map(),
+      },
+      fn,
+    );
+  }
+
+  private runWithStartContext<R>(
+    agent: AbstractAgent,
+    token: ReentryStartToken,
+    fn: () => R,
+  ): R {
+    if (!reentryContextStorage) {
+      return fn();
+    }
+    const current = reentryContextStorage.getStore();
+    const startTokens = new Map(current?.startTokens);
+    startTokens.set(agent, token);
+    return reentryContextStorage.run(
+      {
+        initTokens: current?.initTokens ?? new Map(),
+        startTokens,
+      },
+      fn,
+    );
+  }
+
+  private isInOnRunInitialized(agent: AbstractAgent): boolean {
+    if ((this._onRunInitializedSyncDepth.get(agent) ?? 0) > 0) {
+      return true;
+    }
+    return (
+      reentryContextStorage?.getStore()?.initTokens.get(agent)?.active === true
+    );
+  }
+
+  private releaseStartForReentry(agent: AbstractAgent): void {
+    this._runStartedNotifiers.get(agent)?.();
+    const startToken = reentryContextStorage
+      ?.getStore()
+      ?.startTokens.get(agent);
+    if (startToken?.active) {
+      startToken.release();
+    }
+  }
+
   /**
    * Detach any active pipeline on `agent`, including one suspended inside
    * `@ag-ui/client`'s `await this.onInitialize(...)` window before
@@ -680,18 +808,28 @@ export class RunHandler {
       }
       return agent.detachActiveRun();
     }
-    return this.detachTrackedPipeline(agent);
+    return this.detachTrackedPipeline(agent, activeBefore);
   }
 
-  private async detachTrackedPipeline(agent: AbstractAgent): Promise<void> {
+  private async detachTrackedPipeline(
+    agent: AbstractAgent,
+    targetPipeline: TrackedAgentPipeline,
+  ): Promise<void> {
     const wasRunningBeforeDetach = Boolean(agent.isRunning);
     if (typeof agent.detachActiveRun === "function") {
       await agent.detachActiveRun();
     }
-    const active = this._activePipelines.get(agent);
-    if (active && !active.isSettled()) {
-      await active.waitForDetachOrSettle();
-      if (wasRunningBeforeDetach && !active.isSettled() && !agent.isRunning) {
+    if (
+      this._activePipelines.get(agent) === targetPipeline &&
+      !targetPipeline.isSettled()
+    ) {
+      await targetPipeline.waitForDetachOrSettle();
+      if (
+        wasRunningBeforeDetach &&
+        this._activePipelines.get(agent) === targetPipeline &&
+        !targetPipeline.isSettled() &&
+        !agent.isRunning
+      ) {
         // Let the detached invoke() microtask run its finally block so
         // `_activePipelines` is cleared before the next invocation starts.
         await Promise.resolve();
@@ -714,9 +852,7 @@ export class RunHandler {
     agent: AbstractAgent,
     publishCompletion: boolean,
     invoke: () => Promise<T>,
-    onPipelineCreated?: (pipeline: {
-      isIdleAfterInitialize: () => boolean;
-    }) => void,
+    onPipelineCreated?: (pipeline: TrackedAgentPipeline) => void,
     onIdle?: () => void,
   ): Promise<T> {
     let settled = false;
@@ -755,9 +891,16 @@ export class RunHandler {
     // Intercept `onInitialize` for the duration of this call so we observe the
     // end of `@ag-ui/client`'s `await this.onInitialize(...)` even when a
     // subscriber returns `{ stopPropagation: true }` or throws, and detect
-    // synchronous same-agent reentry from inside `onRunInitialized` callbacks.
+    // same-agent reentry from inside `onRunInitialized` callbacks (both
+    // synchronously and across `await` boundaries).
     const agentInternals = agent as unknown as {
       onInitialize?: (...args: unknown[]) => Promise<unknown>;
+      apply?: (
+        input: unknown,
+        events$: Observable<BaseEvent>,
+        subscribers: unknown,
+        options?: unknown,
+      ) => unknown;
       activeRunDetach$?: unknown;
       activeRunCompletionPromise?: Promise<void>;
     };
@@ -775,6 +918,7 @@ export class RunHandler {
         if (agent.isRunning) {
           observedRunning = true;
         }
+        const outerInitToken: ReentryInitToken = { active: true };
         let callArgs = args;
         if (Array.isArray(args[1])) {
           const wrappedSubscribers = args[1].map((sub) => {
@@ -793,11 +937,36 @@ export class RunHandler {
                   NonNullable<AgentSubscriber["onRunInitialized"]>
                 >[0],
               ) => {
-                enterInitSync();
+                const subInitToken: ReentryInitToken = { active: true };
+                let isAsync = false;
                 try {
-                  return original.call(sub, params);
+                  const subResult = this.runWithInitContext(
+                    agent,
+                    subInitToken,
+                    () => {
+                      enterInitSync();
+                      try {
+                        return original.call(sub, params);
+                      } finally {
+                        leaveInitSync();
+                      }
+                    },
+                  );
+                  if (
+                    subResult &&
+                    typeof (subResult as PromiseLike<unknown>).then ===
+                      "function"
+                  ) {
+                    isAsync = true;
+                    return Promise.resolve(subResult).finally(() => {
+                      subInitToken.active = false;
+                    });
+                  }
+                  return subResult;
                 } finally {
-                  leaveInitSync();
+                  if (!isAsync) {
+                    subInitToken.active = false;
+                  }
                 }
               },
               configurable: true,
@@ -812,12 +981,15 @@ export class RunHandler {
           let initResult: unknown;
           enterInitSync();
           try {
-            initResult = originalOnInitialize.apply(agent, callArgs);
+            initResult = this.runWithInitContext(agent, outerInitToken, () =>
+              originalOnInitialize.apply(agent, callArgs),
+            );
           } finally {
             leaveInitSync();
           }
           return await initResult;
         } finally {
+          outerInitToken.active = false;
           markInitialized();
         }
       };
@@ -856,39 +1028,242 @@ export class RunHandler {
       !agent.isRunning;
 
     let idleSubscription: { unsubscribe?: () => void } | undefined;
-    if (onIdle && typeof agent.subscribe === "function") {
-      let idleNotified = false;
-      const triggerIdle = () => {
-        if (idleNotified || !isIdleAfterInitialize()) return;
-        idleNotified = true;
-        idleSubscription?.unsubscribe?.();
-        onIdle();
-      };
-      const notifyIfIdle = () => {
-        if (idleNotified) return;
-        if (isIdleAfterInitialize()) {
-          triggerIdle();
-          return;
+    let idleNotified = false;
+    const triggerIdle = () => {
+      if (idleNotified || !isIdleAfterInitialize()) return;
+      idleNotified = true;
+      idleSubscription?.unsubscribe?.();
+      onIdle?.();
+    };
+    const scheduleIdleCheck = () => {
+      if (idleNotified || !onIdle) return;
+      // Schedule via microtask so `applyInOrder` enqueues the terminal event
+      // synchronously and emitters that flip `isRunning = false` right after
+      // emitting RUN_FINISHED/RUN_ERROR are observed consistently.
+      queueMicrotask(triggerIdle);
+    };
+
+    let ownDetachSubject: DetachSubjectLike | undefined;
+    let ownCompletionPromise: Promise<void> | undefined;
+    let ownCompletionSettled = false;
+
+    // Intercept `apply` for the duration of this call to:
+    //  1. Capture this pipeline's own `AbstractAgent` detach/completion handles
+    //     so we can distinguish them from any later pipeline's handles and tell
+    //     whether `AbstractAgent`'s `finalize()` has already run.
+    //  2. Observe RUN_FINISHED / RUN_ERROR on the internal event stream before
+    //     application subscribers run, so `{ stopPropagation: true }` cannot
+    //     suppress the idle-queue wakeup while preserving exact subscriber order.
+    const hadOwnApply = Object.prototype.hasOwnProperty.call(agent, "apply");
+    const originalApply = agentInternals.apply;
+    let wrappedApply: typeof agentInternals.apply | undefined;
+    if (typeof originalApply === "function") {
+      wrappedApply = (
+        input: unknown,
+        events$: Observable<BaseEvent>,
+        subscribers: unknown,
+        options?: unknown,
+      ) => {
+        if (
+          ownDetachSubject === undefined &&
+          agentInternals.activeRunDetach$ !== undefined
+        ) {
+          ownDetachSubject =
+            agentInternals.activeRunDetach$ as DetachSubjectLike;
         }
-        // Handle emitters that deliver RUN_FINISHED/RUN_ERROR synchronously
-        // right before flipping `this.isRunning = false`.
-        queueMicrotask(triggerIdle);
+        if (
+          ownCompletionPromise === undefined &&
+          agentInternals.activeRunCompletionPromise !== undefined &&
+          agentInternals.activeRunCompletionPromise !== settledPromise
+        ) {
+          ownCompletionPromise = agentInternals.activeRunCompletionPromise;
+          void ownCompletionPromise.then(() => {
+            ownCompletionSettled = true;
+          });
+        }
+        const observedEvents$ =
+          onIdle && events$ && typeof events$.pipe === "function"
+            ? events$.pipe(
+                tap((event) => {
+                  if (
+                    event?.type === EventType.RUN_FINISHED ||
+                    event?.type === EventType.RUN_ERROR
+                  ) {
+                    scheduleIdleCheck();
+                  }
+                }),
+              )
+            : events$;
+        let wrappedSubscribers = subscribers;
+        if (onIdle && Array.isArray(subscribers)) {
+          wrappedSubscribers = subscribers.map((sub) => {
+            if (!sub || typeof sub !== "object") {
+              return sub;
+            }
+            const typedSub = sub as AgentSubscriber;
+            const hasFinished =
+              typeof typedSub.onRunFinishedEvent === "function";
+            const hasError = typeof typedSub.onRunErrorEvent === "function";
+            const hasEvent = typeof typedSub.onEvent === "function";
+            if (!hasFinished && !hasError && !hasEvent) {
+              return sub;
+            }
+            const wrappedSub = Object.create(sub) as AgentSubscriber;
+            const wrapLifecycleHook = <Args extends unknown[], R>(
+              original: (...args: Args) => R,
+              shouldCheck: (...args: Args) => boolean,
+            ) => {
+              return (...args: Args): R => {
+                const check = shouldCheck(...args);
+                let isAsync = false;
+                try {
+                  const res = original.apply(sub, args);
+                  if (
+                    check &&
+                    res &&
+                    typeof (res as unknown as PromiseLike<unknown>).then ===
+                      "function"
+                  ) {
+                    isAsync = true;
+                    return Promise.resolve(res).finally(
+                      scheduleIdleCheck,
+                    ) as unknown as R;
+                  }
+                  return res;
+                } finally {
+                  if (check && !isAsync) {
+                    scheduleIdleCheck();
+                  }
+                }
+              };
+            };
+            if (hasFinished) {
+              Object.defineProperty(wrappedSub, "onRunFinishedEvent", {
+                value: wrapLifecycleHook(
+                  typedSub.onRunFinishedEvent!,
+                  () => true,
+                ),
+                configurable: true,
+                enumerable: true,
+                writable: true,
+              });
+            }
+            if (hasError) {
+              Object.defineProperty(wrappedSub, "onRunErrorEvent", {
+                value: wrapLifecycleHook(typedSub.onRunErrorEvent!, () => true),
+                configurable: true,
+                enumerable: true,
+                writable: true,
+              });
+            }
+            if (hasEvent) {
+              Object.defineProperty(wrappedSub, "onEvent", {
+                value: wrapLifecycleHook(typedSub.onEvent!, (params) => {
+                  const eventType = params?.event?.type;
+                  return (
+                    eventType === EventType.RUN_FINISHED ||
+                    eventType === EventType.RUN_ERROR
+                  );
+                }),
+                configurable: true,
+                enumerable: true,
+                writable: true,
+              });
+            }
+            return wrappedSub;
+          });
+        }
+        return originalApply.call(
+          agent,
+          input,
+          observedEvents$,
+          wrappedSubscribers,
+          options,
+        );
       };
       try {
+        agentInternals.apply = wrappedApply;
+      } catch {
+        wrappedApply = undefined;
+      }
+    }
+
+    if (
+      onIdle &&
+      wrappedApply === undefined &&
+      typeof agent.subscribe === "function"
+    ) {
+      try {
         idleSubscription = agent.subscribe({
-          onRunFinishedEvent: notifyIfIdle,
-          onRunErrorEvent: notifyIfIdle,
-          onRunFinalized: notifyIfIdle,
-          onRunFailed: notifyIfIdle,
+          onRunFinishedEvent: scheduleIdleCheck,
+          onRunErrorEvent: scheduleIdleCheck,
+          onRunFinalized: scheduleIdleCheck,
+          onRunFailed: scheduleIdleCheck,
         });
       } catch {
         // Custom/mocked agent with incompatible subscribe — degrade safely.
       }
     }
 
-    const pipeline = {
+    const retireOwnDetachHandle = async (): Promise<void> => {
+      if (
+        settled ||
+        !isIdleAfterInitialize() ||
+        ownDetachSubject === undefined ||
+        agentInternals.activeRunDetach$ !== ownDetachSubject ||
+        typeof ownDetachSubject.next !== "function" ||
+        typeof ownDetachSubject.complete !== "function"
+      ) {
+        return;
+      }
+      const completion =
+        ownCompletionPromise !== undefined &&
+        ownCompletionPromise !== settledPromise &&
+        agentInternals.activeRunCompletionPromise === ownCompletionPromise
+          ? ownCompletionPromise
+          : undefined;
+      ownDetachSubject.next();
+      ownDetachSubject.complete();
+      if (completion) {
+        await completion;
+      }
+      if (!settled) {
+        await Promise.resolve();
+      }
+    };
+
+    let retirePromise: Promise<void> | undefined;
+    const retireIfIdle = (): Promise<void> => {
+      if (settled || !isIdleAfterInitialize()) {
+        return Promise.resolve();
+      }
+      if (retirePromise) {
+        return retirePromise;
+      }
+      retirePromise = (async () => {
+        try {
+          if (typeof agent.detachActiveRun === "function") {
+            await agent.detachActiveRun();
+          }
+          if (!settled) {
+            await Promise.resolve();
+          }
+          if (!settled && isIdleAfterInitialize()) {
+            await retireOwnDetachHandle();
+          }
+        } catch {
+          // If detach rejects, keep queued waiters serialized until settlement.
+        } finally {
+          retirePromise = undefined;
+        }
+      })();
+      return retirePromise;
+    };
+
+    const pipeline: TrackedAgentPipeline = {
       isSettled: () => settled,
       isIdleAfterInitialize,
+      retireIfIdle,
       waitForDetachOrSettle: async () => {
         if (settled) return;
         // If this pipeline is suspended inside `await onInitialize(...)` — or
@@ -900,19 +1275,24 @@ export class RunHandler {
         let detachedAfterInit = false;
         if (
           enteredOnInitialize &&
+          !ownCompletionSettled &&
           (!initialized || agentInternals.activeRunDetach$ === undefined)
         ) {
           if (!initialized) {
             await Promise.race([settledPromise, initializedPromise]);
           }
-          if (settled) return;
+          if (settled || ownCompletionSettled) return;
           for (let tick = 0; tick < 5; tick++) {
-            if (settled || agentInternals.activeRunDetach$ !== undefined) {
+            if (
+              settled ||
+              ownCompletionSettled ||
+              agentInternals.activeRunDetach$ !== undefined
+            ) {
               break;
             }
             await Promise.resolve();
           }
-          if (settled) return;
+          if (settled || ownCompletionSettled) return;
           if (
             agentInternals.activeRunDetach$ !== undefined &&
             typeof agent.detachActiveRun === "function"
@@ -921,8 +1301,22 @@ export class RunHandler {
             await agent.detachActiveRun();
           }
         }
-        if (!settled && agent.isRunning) {
-          await settledPromise;
+        if (!settled && !ownCompletionSettled && isIdleAfterInitialize()) {
+          await retireOwnDetachHandle();
+        }
+        if (
+          !settled &&
+          (agent.isRunning ||
+            (ownCompletionPromise !== undefined && !ownCompletionSettled))
+        ) {
+          if (detachedAfterInit) {
+            await Promise.resolve();
+          }
+          if (!settled) {
+            await (ownCompletionPromise !== undefined && !agent.isRunning
+              ? Promise.race([settledPromise, ownCompletionPromise])
+              : settledPromise);
+          }
         } else if (!settled && detachedAfterInit) {
           // Allow the just-detached invoke() microtask to run its finally
           // block and clear `_activePipelines` before the next invocation.
@@ -947,6 +1341,13 @@ export class RunHandler {
           agentInternals.onInitialize = originalOnInitialize;
         } else {
           delete agentInternals.onInitialize;
+        }
+      }
+      if (wrappedApply !== undefined && agentInternals.apply === wrappedApply) {
+        if (hadOwnApply) {
+          agentInternals.apply = originalApply;
+        } else {
+          delete agentInternals.apply;
         }
       }
       if (
@@ -976,9 +1377,9 @@ export class RunHandler {
   async connectAgent({
     agent,
   }: CopilotKitCoreConnectAgentParams): Promise<RunAgentResult> {
-    if ((this._onRunInitializedSyncDepth.get(agent) ?? 0) > 0) {
+    if (this.isInOnRunInitialized(agent)) {
       throw new Error(
-        "Cannot call core.connectAgent() for the same agent synchronously from inside onRunInitialized; defer the connect until after initialization completes.",
+        "Cannot call core.connectAgent() for the same agent from inside onRunInitialized; defer the connect until after initialization completes.",
       );
     }
     const connection = {};
@@ -1184,10 +1585,10 @@ export class RunHandler {
      */
     followUpOf?: AbortController,
   ): Promise<RunAgentResult> {
-    if ((this._onRunInitializedSyncDepth.get(agent) ?? 0) > 0) {
+    if (this.isInOnRunInitialized(agent)) {
       continuationHandoff?.cancel();
       throw new Error(
-        "Cannot call core.runAgent() for the same agent synchronously from inside onRunInitialized; defer the follow-up run until after initialization completes.",
+        "Cannot call core.runAgent() for the same agent from inside onRunInitialized; defer the follow-up run until after initialization completes.",
       );
     }
 
@@ -1227,17 +1628,24 @@ export class RunHandler {
       this._runAbortControllers.set(agent, controllers);
     }
 
-    // If an outer `runAgent` on the same agent is currently awaiting an async
-    // `onAgentRunStarted` subscriber, release its queue slot so a reentrant
-    // `await core.runAgent({ agent })` inside that subscriber can proceed
-    // instead of deadlocking on the outer run's slot.
-    this._runStartedNotifiers.get(agent)?.();
+    // If this call originates from an `onAgentRunStarted` subscriber for the
+    // same agent (synchronously or across an `await` boundary), release the
+    // outer run's queue slot so the nested run can complete instead of
+    // deadlocking while independent submissions preserve strict FIFO.
+    this.releaseStartForReentry(agent);
 
-    let activeRunPipeline: { isIdleAfterInitialize: () => boolean } | undefined;
+    let activeRunPipeline: TrackedAgentPipeline | undefined;
+    let hasWaitingSuccessor = false;
+    const retireActiveRunIfIdle = () => {
+      if (hasWaitingSuccessor) {
+        void activeRunPipeline?.retireIfIdle();
+      }
+    };
     let releaseRunSlot!: () => void;
     const acquireRunSlot = (): Promise<void> | undefined => {
+      hasWaitingSuccessor = false;
       const previousRun = this._runQueueTails.get(agent);
-      previousRun?.releaseIfIdle();
+      previousRun?.notifySuccessorWaiting();
       let resolveSlot!: () => void;
       const promise = new Promise<void>((resolve) => {
         resolveSlot = resolve;
@@ -1253,10 +1661,9 @@ export class RunHandler {
       };
       const slotEntry = {
         promise,
-        releaseIfIdle: () => {
-          if (activeRunPipeline?.isIdleAfterInitialize()) {
-            release();
-          }
+        notifySuccessorWaiting: () => {
+          hasWaitingSuccessor = true;
+          retireActiveRunIfIdle();
         },
       };
       this._runQueueTails.set(agent, slotEntry);
@@ -1436,13 +1843,14 @@ export class RunHandler {
           // flight; follow-ups and overlapping runs reuse the same instance and
           // need no re-notification.
           //
-          // If a subscriber synchronously re-enters `core.runAgent({ agent })`
-          // inside `onAgentRunStarted` and awaits it, `releaseForReentry` frees
-          // this run's queue slot so the nested run can complete instead of
-          // deadlocking, and we re-acquire a queue slot once notification
-          // finishes. The hook is scoped strictly to each subscriber's
-          // synchronous callback frame so independent submissions arriving
-          // while a subscriber awaits unrelated async work preserve strict FIFO.
+          // If a subscriber re-enters `core.runAgent({ agent })` inside
+          // `onAgentRunStarted` (either synchronously or across an `await`)
+          // and awaits it, `releaseForReentry` frees this run's queue slot so
+          // the nested run can complete instead of deadlocking, and we
+          // re-acquire a queue slot once notification finishes. Tracking is
+          // scoped to each subscriber invocation's callback-owned execution
+          // context so independent submissions arriving while a subscriber
+          // awaits unrelated async work preserve strict FIFO.
           let releasedForRunStarted = false;
           const releaseForReentry = () => {
             releasedForRunStarted = true;
@@ -1450,15 +1858,40 @@ export class RunHandler {
           };
           await this._internal.notifySubscribers((subscriber) => {
             if (!subscriber.onAgentRunStarted) return;
-            this._runStartedNotifiers.set(agent, releaseForReentry);
+            const startToken: ReentryStartToken = {
+              active: true,
+              release: releaseForReentry,
+            };
+            let isAsync = false;
             try {
-              return subscriber.onAgentRunStarted({
-                copilotkit: this.core,
-                agent,
+              const result = this.runWithStartContext(agent, startToken, () => {
+                this._runStartedNotifiers.set(agent, releaseForReentry);
+                try {
+                  return subscriber.onAgentRunStarted!({
+                    copilotkit: this.core,
+                    agent,
+                  });
+                } finally {
+                  if (
+                    this._runStartedNotifiers.get(agent) === releaseForReentry
+                  ) {
+                    this._runStartedNotifiers.delete(agent);
+                  }
+                }
               });
+              if (
+                result &&
+                typeof (result as PromiseLike<void>).then === "function"
+              ) {
+                isAsync = true;
+                return Promise.resolve(result).finally(() => {
+                  startToken.active = false;
+                });
+              }
+              return result;
             } finally {
-              if (this._runStartedNotifiers.get(agent) === releaseForReentry) {
-                this._runStartedNotifiers.delete(agent);
+              if (!isAsync) {
+                startToken.active = false;
               }
             }
           }, "Subscriber onAgentRunStarted error:");
@@ -1602,7 +2035,7 @@ export class RunHandler {
             activeRunPipeline = pipeline;
           },
           () => {
-            releaseRunSlot();
+            retireActiveRunIfIdle();
           },
         );
         activeRunPipeline = undefined;
