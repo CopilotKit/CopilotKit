@@ -1,0 +1,5 @@
+Contact: mailto:security@copilotkit.ai
+Expires: 2027-12-14T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://docs.copilotkit.ai/.well-known/security.txt
+Policy: https://github.com/CopilotKit/CopilotKit/security/policy
