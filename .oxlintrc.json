@@ -553,6 +553,18 @@
       }
     },
     {
+      // The runtime compiles without strictNullChecks, so these two rules
+      // report this new file at line 1 and see each optional value of the
+      // Compose result and the run input as always set.
+      "files": [
+        "packages/runtime/src/runtime/generative-ui/compose-middleware.ts"
+      ],
+      "rules": {
+        "typescript/no-unnecessary-condition": "off",
+        "typescript/no-unnecessary-boolean-literal-compare": "off"
+      }
+    },
+    {
       "files": [
         "showcase/shell-dashboard/src/**/*.{ts,tsx}",
         "showcase/shell-docs/src/**/*.{ts,tsx}",

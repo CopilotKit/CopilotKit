@@ -28,6 +28,19 @@ export * from "./targets";
 export * from "./activity-content";
 export { watchGenerativeUISurfaces } from "./watch";
 export {
+  MAX_COMPOSE_REPORT_HTML_BYTES,
+  findComposeInfo,
+  readComposeInfo,
+  sendComposeRenderReport,
+} from "./compose-report";
+export type {
+  ComposeInfo,
+  ComposeRenderSnapshot,
+  ComposeReportResult,
+  ComposeReportTarget,
+  SendComposeRenderReportOptions,
+} from "./compose-report";
+export {
   createA2UIRenderBridge,
   createCopilotKitStandardUIBinding,
   createStandardUISession,

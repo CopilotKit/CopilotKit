@@ -3,18 +3,28 @@ import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { RENDER_A2UI_TOOL_NAME } from "@ag-ui/a2ui-middleware";
 import { from } from "rxjs";
 import type { Observable } from "rxjs";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import { GENERATIVE_UI_RENDER_TOOL } from "@copilotkit/shared";
 import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
 import { CopilotKitRuntime } from "../core/runtime";
-import type { CopilotKitRuntimeOptions } from "../core/runtime";
-import { configureAgentForRequest } from "../handlers/shared/agent-utils";
+import type {
+  CopilotKitRuntimeOptions,
+  CopilotKitSseRuntimeOptions,
+  IdentifyUserCallback,
+} from "../core/runtime";
+import { CopilotKitIntelligence } from "../intelligence-platform/client";
+import {
+  attachCompose,
+  configureAgentForRequest,
+} from "../handlers/shared/agent-utils";
 import { jsonRender } from "@standard_ui/json-render";
 import {
+  COMPOSE_UI_TOOL,
   CopilotKitStandardUIMiddleware,
   a2uiFromCatalog,
   a2uiV09,
 } from "../generative-ui";
+import type { ComposeOptions } from "../generative-ui";
 
 type RuntimeOption = CopilotKitRuntimeOptions["generativeUI"];
 type Transport = "tool" | "markdown" | undefined;
@@ -297,5 +307,161 @@ describe("the format of an agent", () => {
     ],
   ])("%s", async (_case, generativeUI, agentId, expected) => {
     expect(await renderToolsOf(generativeUI, agentId)).toEqual([expected]);
+  });
+});
+
+/** Calls `compose_ui` on its first run. A later run only finishes. */
+class ComposeCallingAgent extends AbstractAgent {
+  private runs = 0;
+
+  run(input: RunAgentInput): Observable<BaseEvent> {
+    this.runs++;
+    const call: BaseEvent[] =
+      this.runs === 1
+        ? [
+            {
+              type: EventType.TOOL_CALL_START,
+              toolCallId: "call-1",
+              toolCallName: COMPOSE_UI_TOOL,
+              parentMessageId: "msg-1",
+            },
+            {
+              type: EventType.TOOL_CALL_ARGS,
+              toolCallId: "call-1",
+              delta: JSON.stringify({ intent: "a product card" }),
+            },
+            { type: EventType.TOOL_CALL_END, toolCallId: "call-1" },
+          ]
+        : [];
+    return from([
+      {
+        type: EventType.RUN_STARTED,
+        threadId: input.threadId,
+        runId: input.runId,
+      },
+      ...call,
+      {
+        type: EventType.RUN_FINISHED,
+        threadId: input.threadId,
+        runId: input.runId,
+      },
+    ]);
+  }
+}
+
+describe("attachCompose", () => {
+  const withCatalog = { copilotkit: { ui: envelope } };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** An Intelligence runtime with the user "alice" and the key "fixture-key". */
+  function intelligenceRuntime(
+    compose: ComposeOptions | undefined,
+    identifyUser: IdentifyUserCallback = () => ({ id: "alice", name: "Alice" }),
+  ) {
+    return new CopilotKitRuntime({
+      agents: { current: new RecordingAgent() },
+      intelligence: new CopilotKitIntelligence({ apiKey: "fixture-key" }),
+      identifyUser,
+      generateThreadNames: false,
+      compose,
+    });
+  }
+
+  /**
+   * Configures a "tool" run of `agent` as `handleRunAgent` does. Returns the
+   * response of `attachCompose` and the class names of the middlewares, in
+   * the order of `use`.
+   */
+  async function attach(
+    runtime: CopilotKitRuntime,
+    forwardedProps: RunAgentInput["forwardedProps"],
+    agent: AbstractAgent = new RecordingAgent(),
+  ) {
+    const use = vi.spyOn(agent, "use");
+    const request = new Request("http://localhost/run");
+    const { hasStandardUI } = configureAgentForRequest({
+      runtime,
+      agent,
+      agentId: "current",
+      request,
+      providerGenerativeUITransport: "tool",
+    });
+    const response = await attachCompose({
+      runtime,
+      request,
+      agent,
+      forwardedProps,
+      hasStandardUI,
+    });
+    const middlewares = use.mock.calls.flat().map((m) => m.constructor.name);
+    return { response, middlewares };
+  }
+
+  test("attaches Compose inside the Standard UI middleware", async () => {
+    const runtime = intelligenceRuntime({ url: "https://compose.test" });
+    const { response, middlewares } = await attach(runtime, withCatalog);
+    expect(response).toBeUndefined();
+    expect(middlewares.slice(-2)).toEqual([
+      "CopilotKitStandardUIMiddleware",
+      "ComposeMiddleware",
+    ]);
+  });
+
+  test("calls Compose with the Intelligence key and the user of the request", async () => {
+    const requests: Request[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      requests.push(new Request(url, init));
+      return new Response("down", { status: 500 });
+    });
+    const agent = new ComposeCallingAgent();
+    const runtime = intelligenceRuntime({ url: "https://compose.test/" });
+    await attach(runtime, withCatalog, agent);
+
+    await agent.runAgent({ runId: "run-1", forwardedProps: withCatalog });
+
+    expect(requests[0]?.url).toBe("https://compose.test/mcp");
+    expect(requests[0]?.headers.get("authorization")).toBe(
+      "Bearer fixture-key",
+    );
+    expect(requests[0]?.headers.get("x-compose-user-id")).toBe("alice");
+  });
+
+  test("attaches nothing when the runtime has no compose option", async () => {
+    const runtime = intelligenceRuntime(undefined);
+    const { response, middlewares } = await attach(runtime, withCatalog);
+    expect(response).toBeUndefined();
+    expect(middlewares).not.toContain("ComposeMiddleware");
+  });
+
+  test("attaches nothing when the client sends no catalog", async () => {
+    const runtime = intelligenceRuntime({ url: "https://compose.test" });
+    const noCatalog: CopilotKitUIEnvelope = {
+      ...envelope,
+      "1.0": { supportedCatalogIds: ["shop"] },
+    };
+    const { response, middlewares } = await attach(runtime, {
+      copilotkit: { ui: noCatalog },
+    });
+    expect(response).toBeUndefined();
+    expect(middlewares).not.toContain("ComposeMiddleware");
+  });
+
+  test("returns the error response when identifyUser fails", async () => {
+    const runtime = intelligenceRuntime({ url: "https://compose.test" }, () => {
+      throw new Error("no session");
+    });
+    const { response, middlewares } = await attach(runtime, withCatalog);
+    expect(response).toBeInstanceOf(Response);
+    expect(response?.status).toBe(500);
+    expect(middlewares).not.toContain("ComposeMiddleware");
+  });
+
+  test("is not an option of a runtime without Intelligence", () => {
+    expectTypeOf<
+      CopilotKitSseRuntimeOptions["compose"]
+    >().toEqualTypeOf<undefined>();
   });
 });

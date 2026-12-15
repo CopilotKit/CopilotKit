@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { RunAgentInput } from "@ag-ui/client";
 import { CopilotKitProvider } from "../../providers/CopilotKitProvider";
@@ -18,6 +18,8 @@ import {
   runFinishedEvent,
   runStartedEvent,
   textChunkEvent,
+  toolCallChunkEvent,
+  toolCallResultEvent,
 } from "../../__tests__/utils/test-helpers";
 import { createGenerativeUI } from "../catalog";
 import type { GenerativeUIComponentProps } from "../catalog";
@@ -148,6 +150,50 @@ async function showOffer(agent: CapturingAgent) {
   return chatSurfaces()[0]!;
 }
 
+const COMPOSE_REPORT_URL = "https://compose.test/generations/gen-1/render";
+
+/**
+ * The events of a `compose_ui` call whose result made the surface `c1`: the
+ * call, its result with the Compose info, and the surface activity.
+ */
+function composeCallEvents() {
+  const result = {
+    "standard-ui": [],
+    compose: {
+      generationId: "gen-1",
+      surfaceId: "c1",
+      report: { token: "report-token", url: COMPOSE_REPORT_URL },
+    },
+  };
+  return [
+    toolCallChunkEvent({
+      toolCallId: "call-1",
+      toolCallName: "compose_ui",
+      parentMessageId: "a1",
+      delta: '{"intent":"an offer"}',
+    }),
+    toolCallResultEvent({
+      toolCallId: "call-1",
+      messageId: "tool-1",
+      content: JSON.stringify(result),
+    }),
+    standardUISnapshot({ surfaceId: "c1", document: offerDocument }),
+  ];
+}
+
+/** Stubs the global fetch (the HTTP boundary) with one that answers 204. */
+function stubFetch() {
+  const post = vi.fn<typeof fetch>(
+    async () => new Response(null, { status: 204 }),
+  );
+  vi.stubGlobal("fetch", post);
+  return post;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("standard-ui activities in the chat", () => {
   it("draws a chat surface with its components in the default card", async () => {
     const { agent } = setup();
@@ -214,5 +260,40 @@ describe("standard-ui activities in the chat", () => {
     const message = document.querySelector('[data-message-id="m1"]');
     expect(message?.contains(surface)).toBe(true);
     expect(within(surface).getByRole("button").textContent).toBe("Buy");
+  });
+
+  it("sends one render report for a Compose surface and none for another surface", async () => {
+    const post = stubFetch();
+    const { agent } = setup();
+
+    await send("show the offers");
+    await finishRun(agent, 0, [
+      standardUISnapshot({
+        surfaceId: "s1",
+        document: offerDocument,
+        toolCallId: "s1",
+      }),
+      ...composeCallEvents(),
+    ]);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await send("thanks");
+    await finishRun(agent, 1);
+
+    expect(chatSurfaces()).toHaveLength(2);
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, init] = post.mock.calls[0]!;
+    expect(url).toBe(COMPOSE_REPORT_URL);
+    expect(init?.headers).toEqual({
+      "content-type": "application/json",
+      authorization: "Bearer report-token",
+    });
+    const report = JSON.parse(String(init?.body));
+    const parsed = document.createElement("div");
+    parsed.innerHTML = report.html;
+    const reported = parsed.querySelector<HTMLElement>(
+      ":scope > [data-generative-ui-chat-surface]",
+    );
+    expect(reported?.dataset.generativeUiChatSurface).toBe("c1");
+    expect(within(reported!).getByRole("button").textContent).toBe("Buy");
   });
 });

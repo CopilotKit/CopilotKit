@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect } from "react";
+import React, { createContext, useContext, useEffect, useRef } from "react";
 import type { ComponentType, ReactNode } from "react";
 import * as z from "zod";
 import {
@@ -13,10 +13,15 @@ import type {
 } from "@copilotkit/shared";
 import type { ActivityMessageRenderProps } from "@copilotkit/core";
 import {
+  findComposeInfo,
+  sendComposeRenderReport,
   ɵisMessageFenceSurfaceId,
   ɵstandardUIActivityRenderer,
 } from "@copilotkit/core/generative-ui";
-import type { StandardUIActivityContent } from "@copilotkit/core/generative-ui";
+import type {
+  ComposeInfo,
+  StandardUIActivityContent,
+} from "@copilotkit/core/generative-ui";
 import { isRecord } from "@copilotkit/shared/generative-ui";
 // From ../context, not the provider module: the provider imports this file.
 import { useCopilotKit } from "../context";
@@ -118,6 +123,44 @@ function hasToolCall(content: StandardUIActivityContent) {
 }
 
 /**
+ * Sends the Compose render report of the card in `children` one time,
+ * on the frame after the surface is drawn and done. The parent keys it by
+ * the generation id, so `info` is the info of one generation.
+ */
+function ComposeRenderReport({
+  info,
+  isDrawn,
+  children,
+}: {
+  info: ComposeInfo;
+  isDrawn: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // The lookup gives a new object on each render, so this effect can run
+  // again. `sendComposeRenderReport` sends one report per generation id.
+  useEffect(() => {
+    if (!isDrawn) return;
+    const frame = requestAnimationFrame(() => {
+      const card = ref.current?.firstElementChild;
+      if (!card) return;
+      const { width, height } = card.getBoundingClientRect();
+      void sendComposeRenderReport({
+        info,
+        snapshot: { html: card.outerHTML, width, height },
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [info, isDrawn]);
+  // `display: contents` keeps the layout of the card as it is.
+  return (
+    <div ref={ref} style={{ display: "contents" }}>
+      {children}
+    </div>
+  );
+}
+
+/**
  * Draws the chat surface of a `standard-ui` activity. The session of the
  * root puts the surface into the manager; this component only reads it.
  * It draws nothing for a surface of another target (`GenerativeUISurface`
@@ -146,15 +189,28 @@ function StandardUIChatActivity({
     !hasToolCall(content) &&
     ɵisMessageFenceSurfaceId(content.surfaceId, agent?.messages ?? []);
   if (isMarkdownFence) return null;
-  return (
+  const isStreaming = surface.status === "streaming";
+  const card = (
     <Wrapper
       surfaceId={content.surfaceId}
-      isStreaming={surface.status === "streaming"}
+      isStreaming={isStreaming}
       error={error}
       rejected={rejected}
     >
       {surface.failed ? null : <SurfaceView surface={surface} />}
     </Wrapper>
+  );
+  // A surface from the `compose_ui` tool sends a render report to Compose.
+  const composeInfo = findComposeInfo(agent?.messages ?? [], content.surfaceId);
+  if (!composeInfo) return card;
+  return (
+    <ComposeRenderReport
+      key={composeInfo.generationId}
+      info={composeInfo}
+      isDrawn={!isStreaming && !surface.failed}
+    >
+      {card}
+    </ComposeRenderReport>
   );
 }
 

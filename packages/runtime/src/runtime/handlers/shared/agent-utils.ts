@@ -9,6 +9,8 @@ import {
   A2UIV09BridgeMiddleware,
   CopilotKitStandardUIMiddleware,
   StandardUIThreads,
+  ComposeMiddleware,
+  composeCatalogOf,
   isA2UIV09Format,
   resolveGenerativeUIFormat,
 } from "../../generative-ui";
@@ -114,7 +116,7 @@ export function configureAgentForRequest(params: {
   providerGenerativeUITransport?: CopilotKitUIEnvelope["metadata"]["extensions"]["copilotkit_transport"];
   /** Retain proxy rejection even when no server is available to this agent. */
   isMcpProxyRequest?: boolean;
-}): void {
+}) {
   const { runtime, request, agentId, isMcpProxyRequest } = params;
   const agent = params.agent as MiddlewareCapableAgent;
 
@@ -199,7 +201,8 @@ export function configureAgentForRequest(params: {
 
   // A v0.9 agent gets `render_a2ui` (above). Every other agent gets the
   // Standard UI middleware: `render_ui` or fences, and backend tool results.
-  if (isGenerativeUIRun && !isA2UIV09Format(format)) {
+  const hasStandardUI = isGenerativeUIRun && !isA2UIV09Format(format);
+  if (hasStandardUI) {
     agent.use(
       new CopilotKitStandardUIMiddleware({
         format,
@@ -227,6 +230,8 @@ export function configureAgentForRequest(params: {
     // undefined.
     runtime.forwardHeadersPolicy ?? resolveForwardHeadersPolicy(undefined),
   );
+
+  return { hasStandardUI };
 }
 
 /**
@@ -336,6 +341,46 @@ export async function attachIntelligenceEnterpriseLearning(params: {
         },
       },
     ]),
+  );
+}
+
+/**
+ * Gives the agent the `compose_ui` tool of Compose when the runtime has the
+ * `compose` option. It attaches a `ComposeMiddleware` only on a run that has
+ * the Standard UI middleware and a client catalog with components.
+ *
+ * Call it after `configureAgentForRequest`. The first middleware is the
+ * outermost, so the Compose middleware sits inside the Standard UI
+ * middleware. The Standard UI middleware then turns the `standard-ui` tool
+ * results of Compose into surfaces.
+ *
+ * The middleware sits on the agent clone of one request, so the user is
+ * resolved here. When `identifyUser` fails, the run gets its error response.
+ */
+export async function attachCompose(params: {
+  runtime: CopilotKitRuntimeLike;
+  request: Request;
+  agent: AbstractAgent;
+  /** The forwarded props of the run, which hold the client catalog. */
+  forwardedProps: RunAgentInput["forwardedProps"];
+  /** The value that `configureAgentForRequest` returned for this run. */
+  hasStandardUI: boolean;
+}) {
+  const { runtime, request, agent } = params;
+  if (!isIntelligenceRuntime(runtime) || runtime.compose === undefined) return;
+  if (!params.hasStandardUI) return;
+
+  if (composeCatalogOf(params.forwardedProps) === undefined) return;
+
+  const user = await resolveIntelligenceUser({ runtime, request });
+  if (user instanceof Response) return user;
+
+  agent.use(
+    new ComposeMiddleware({
+      url: runtime.compose.url,
+      apiKey: runtime.intelligence.ɵgetApiKey(),
+      user: { id: user.id },
+    }),
   );
 }
 

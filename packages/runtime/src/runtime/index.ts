@@ -9,9 +9,11 @@ export {
   a2uiFromCatalog,
   a2uiV09,
   A2UI_V09_FORMAT_ID,
+  COMPOSE_UI_TOOL,
 } from "./generative-ui";
 export type {
   A2UIV09Format,
+  ComposeOptions,
   CopilotKitStandardUIMiddlewareOptions,
   GenerativeUIAdapterFactory,
   GenerativeUIRuntimeFormat,

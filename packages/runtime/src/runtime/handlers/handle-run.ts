@@ -6,6 +6,7 @@ import { fireAgentIdentifiedTelemetry } from "../telemetry/agent-identified";
 import { readGuardrailsEnabled } from "./shared/cloud-telemetry";
 import type { RunAgentParameters } from "./shared/agent-utils";
 import {
+  attachCompose,
   attachIntelligenceEnterpriseLearning,
   cloneAgentForRequest,
   configureAgentForRequest,
@@ -98,7 +99,7 @@ export async function handleRunAgent({
       input.forwardedProps,
     )?.metadata.extensions.copilotkit_transport;
 
-    configureAgentForRequest({
+    const { hasStandardUI } = configureAgentForRequest({
       runtime,
       request,
       agentId,
@@ -119,6 +120,16 @@ export async function handleRunAgent({
       agent,
     });
     if (memoryResponse instanceof Response) return memoryResponse;
+    // After `configureAgentForRequest`, so the Compose middleware sits inside
+    // the Standard UI middleware, which turns its results into surfaces.
+    const composeResponse = await attachCompose({
+      runtime,
+      request,
+      agent,
+      forwardedProps: input.forwardedProps,
+      hasStandardUI,
+    });
+    if (composeResponse instanceof Response) return composeResponse;
 
     agent.setMessages(input.messages);
     agent.setState(input.state);

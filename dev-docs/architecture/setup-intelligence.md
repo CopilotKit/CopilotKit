@@ -241,6 +241,12 @@ That lets application code override a runtime-reported agent with a local implem
 
 ---
 
+## Compose
+
+To store the UI of your agent with your chats and learn from it, add the `compose` option to this runtime. See [Compose](compose.md).
+
+---
+
 ## Recommended Mental Model
 
 Think of Intelligence as a **runtime capability**, not a second transport API developers need to learn.
