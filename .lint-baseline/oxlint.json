@@ -476,7 +476,6 @@
     "typescript-eslint(no-unnecessary-condition)": {
       "packages/a11y-test-kit/src/index.ts": 2,
       "packages/agentcore-runner/src/agentcore-runner.ts": 1,
-      "packages/angular/src/generative-ui/lib/chat.ts": 1,
       "packages/angular/src/generative-ui/lib/generative-ui.ts": 1,
       "packages/angular/src/generative-ui/lib/node-props.ts": 1,
       "packages/angular/src/generative-ui/lib/standard/context.ts": 1,
