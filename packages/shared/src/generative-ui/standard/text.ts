@@ -32,6 +32,12 @@ export const titleSchema = z.object({
 export const textSchema = z.object({
   ...typographyProps,
   weight: weightProp,
+  variant: z
+    .enum(["body", "caption"])
+    .optional()
+    .describe(
+      'A2UI basic-catalog variant. "caption" renders like Caption; default "body"',
+    ),
   text: z
     .union([z.string(), z.number()])
     .optional()
@@ -139,7 +145,7 @@ export const textDeclarations = {
   },
   Text: {
     description:
-      'Body text in a Card or next to another component; a paragraph alone is markdown outside the fence. Color "default" or "secondary". `text` takes inline markdown (**bold**, *italic*, ~~strike~~, ++underline++, `code`, [link](url)). `children` ids render inline after it, e.g. a Badge.',
+      'Body text in a Card or next to another component; a paragraph alone is markdown outside the fence. Color "default" or "secondary". `text` takes inline markdown (**bold**, *italic*, ~~strike~~, ++underline++, `code`, [link](url)); a heading or list in `text` renders as block markdown, as in the A2UI basic catalog. `variant: "caption"` renders like Caption. `children` ids render inline after it, e.g. a Badge.',
     props: textSchema,
     slots: CHILDREN_SLOT,
   },
@@ -208,3 +214,17 @@ export const textDeclarations = {
     slots: { trigger: "single", content: "single" } as const,
   },
 };
+
+/**
+ * Whether `text` contains block markdown a Text must not show raw: a
+ * heading or a list item at the start of a line (the A2UI 1.0 basic
+ * catalog puts both in Text, having dropped the h1-h5 variants).
+ * Inline-only text stays on the inline renderer.
+ *
+ * @param text - The Text source.
+ */
+export function hasBlockMarkdown(text: string): boolean {
+  return text
+    .split(/\r?\n/)
+    .some((line) => /^\s{0,3}#{1,6}\s+\S/.test(line) || /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line));
+}
