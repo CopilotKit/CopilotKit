@@ -1,8 +1,10 @@
 import { Component, Directive, computed, inject, input } from "@angular/core";
+import { CopilotChatAssistantMessageRenderer } from "@copilotkit/angular";
 import type { z } from "zod";
 import {
   FONT_WEIGHT,
   ON_ACCENT,
+  hasBlockMarkdown,
   backgroundColor,
   borderColor,
   radius,
@@ -160,9 +162,11 @@ const HIGHLIGHT = {
  */
 @Component({
   selector: "span[copilotGenerativeUIText]",
-  imports: [CopilotGenerativeUIChildren],
+  imports: [CopilotGenerativeUIChildren, CopilotChatAssistantMessageRenderer],
   template:
+    `@if (block()) {<copilot-chat-assistant-message-renderer [content]="source()" />} @else {` +
     INLINE_MARKDOWN +
+    `}` +
     `@if (children(); as children) {` +
     `@if (text() !== undefined && text() !== "") {<ng-container>{{ " " }}</ng-container>}` +
     `<ng-container *copilotGenerativeUIChildren="children" />` +
@@ -179,6 +183,7 @@ const HIGHLIGHT = {
 })
 export class CopilotGenerativeUIText extends Typography {
   readonly text = input<string | number>();
+  readonly variant = input<TextProps["variant"]>();
   readonly weight = input<number>();
   readonly size = input<TextSize>();
   readonly fontSize = input<TextProps["fontSize"]>();
@@ -194,10 +199,14 @@ export class CopilotGenerativeUIText extends Typography {
 
   protected readonly aria = injectGenerativeUIAccessibility();
   protected readonly visuallyHidden = VISUALLY_HIDDEN;
-  protected readonly tokens = computed(() => {
+  protected readonly source = computed(() => {
     const text = this.text();
-    return tokenizeInlineMarkdown(text === undefined ? "" : String(text));
+    return text === undefined ? "" : String(text);
   });
+  protected readonly block = computed(() => hasBlockMarkdown(this.source()));
+  protected readonly tokens = computed(() =>
+    tokenizeInlineMarkdown(this.source()),
+  );
 
   protected readonly style = computed<StyleMap>(() => {
     const highlight = this.highlight();
@@ -213,7 +222,13 @@ export class CopilotGenerativeUIText extends Typography {
     ]
       .filter(Boolean)
       .join(" ");
-    const typography = this.typography();
+    const caption = this.variant() === "caption";
+    const typography = {
+      ...this.typography(),
+      ...(caption && !this.color()
+        ? { color: textColor("secondary") }
+        : {}),
+    };
     const fontWeight = this.fontWeight()
       ? FONT_WEIGHT[this.fontWeight()!]
       : this.strong()
@@ -229,7 +244,11 @@ export class CopilotGenerativeUIText extends Typography {
       // In a Row, text takes the width of its content, not 100%.
       flex: inline ? undefined : `${this.weight() ?? 0} 1 auto`,
       minWidth: inline ? undefined : 0,
-      ...(size ? textFont(size) : {}),
+      ...(size
+        ? textFont(size)
+        : caption && fontSize === undefined
+          ? { fontSize: ".875em" }
+          : {}),
       ...(fontSize !== undefined ? { fontSize: px(fontSize) } : {}),
       ...(lineHeight !== undefined ? { lineHeight } : {}),
       minHeight: minLines ? `${minLines * 1.5}em` : undefined,
