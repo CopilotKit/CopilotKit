@@ -55,7 +55,9 @@ export default defineConfig({
     "@tanstack/ai-anthropic": "^1.1.1",
     "@tanstack/ai-gemini": "^1.1.1",
     "@tanstack/ai-vertex": "^1.0.1",
-    "@tanstack/ai-mcp": "^1.1.0",
+    // 1.4.1 needs `@tanstack/ai` ^1.14.0, which is not on npm. Move this pin
+    // back to a range when that release ships.
+    "@tanstack/ai-mcp": "1.4.0",
     // AI SDK providers for `type: "aisdk"` factories, on the major that goes
     // with the runtime's optional `ai` peer.
     "@ai-sdk/openai": "^3.0.0",
