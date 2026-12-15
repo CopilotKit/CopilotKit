@@ -24,3 +24,13 @@ export {
   createSurfaceWriter,
   type GenerativeUISurfaceWriter,
 } from "./surface-writer";
+export {
+  COMPOSE_UI_TOOL,
+  ComposeMiddleware,
+  composeCatalogOf,
+} from "./compose-middleware";
+export type {
+  ComposeMiddlewareOptions,
+  ComposeOptions,
+  ComposeToolResult,
+} from "./compose-middleware";
