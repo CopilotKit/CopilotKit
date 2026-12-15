@@ -1,10 +1,4 @@
-import React, {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import React, { createContext, useContext, useEffect, useRef } from "react";
 import type { ComponentType, ReactNode } from "react";
 import * as z from "zod";
 import {
@@ -143,8 +137,8 @@ function ComposeRenderReport({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  // The lookup gives a new object on each render. The first one is enough.
-  const [generation] = useState(info);
+  // The lookup gives a new object on each render, so this effect can run
+  // again. `sendComposeRenderReport` sends one report per generation id.
   useEffect(() => {
     if (!isDrawn) return;
     const frame = requestAnimationFrame(() => {
@@ -152,12 +146,12 @@ function ComposeRenderReport({
       if (!card) return;
       const { width, height } = card.getBoundingClientRect();
       void sendComposeRenderReport({
-        info: generation,
+        info,
         snapshot: { html: card.outerHTML, width, height },
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [generation, isDrawn]);
+  }, [info, isDrawn]);
   // `display: contents` keeps the layout of the card as it is.
   return (
     <div ref={ref} style={{ display: "contents" }}>

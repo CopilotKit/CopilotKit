@@ -309,23 +309,18 @@ export class ComposeMiddleware extends Middleware {
         subscriber.complete();
       };
 
-      /** Answers the open `compose_ui` calls, then runs the agent again. */
-      const afterRound = async (
+      /**
+       * Sends the answers of the open `compose_ui` calls, then runs the agent
+       * again. It does nothing when the client closed the run while Compose
+       * worked.
+       */
+      const answerCalls = (
         roundInput: RunAgentInput,
         messages: Message[],
         finished: BaseEvent | undefined,
+        calls: readonly { id: string }[],
+        contents: readonly string[],
       ) => {
-        const calls = openToolCalls(messages).filter(
-          (call) => call.function.name === COMPOSE_UI_TOOL,
-        );
-        if (calls.length === 0 || rounds >= MAX_ROUNDS) {
-          finish(finished);
-          return;
-        }
-        rounds++;
-        const contents = await Promise.all(
-          calls.map((call) => this.compose(call, input, catalog)),
-        );
         if (closed) return;
         const results: ToolMessage[] = calls.map((call, index) => ({
           id: randomUUID(),
@@ -351,6 +346,26 @@ export class ComposeMiddleware extends Middleware {
         // As MCPMiddleware does: the agent keeps the results in its own list.
         next.messages.push(...results);
         runRound({ ...roundInput, runId: randomUUID(), messages: all }, false);
+      };
+
+      /** Answers the open `compose_ui` calls, then runs the agent again. */
+      const afterRound = async (
+        roundInput: RunAgentInput,
+        messages: Message[],
+        finished: BaseEvent | undefined,
+      ) => {
+        const calls = openToolCalls(messages).filter(
+          (call) => call.function.name === COMPOSE_UI_TOOL,
+        );
+        if (calls.length === 0 || rounds >= MAX_ROUNDS) {
+          finish(finished);
+          return;
+        }
+        rounds++;
+        const contents = await Promise.all(
+          calls.map((call) => this.compose(call, input, catalog)),
+        );
+        answerCalls(roundInput, messages, finished, calls, contents);
       };
 
       /** One run of the agent. A later round hides its `RUN_STARTED`. */
