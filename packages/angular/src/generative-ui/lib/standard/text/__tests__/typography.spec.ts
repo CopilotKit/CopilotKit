@@ -164,6 +164,24 @@ describe("standard text", () => {
     expect(text?.querySelector("span")?.textContent).toBe("Pro");
   });
 
+  it("accepts the A2UI Text variant and renders headings and lists as block markdown", () => {
+    const view = renderSurface(ui, [
+      { id: "root", component: "Column", children: ["t", "h", "b"] },
+      { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
+      { id: "h", component: "Text", text: "## Your flights", variant: "body" },
+      { id: "b", component: "Text", text: "- one\n- two" },
+    ]);
+    const caption = byText(view.container, "Updated just now");
+    expect(caption.style.fontSize).toBe("0.875em");
+    expect(caption.style.color).toContain("--a2ui-color-text-secondary");
+    expect(view.container.querySelector("h2")?.textContent).toContain("Your flights");
+    expect([...view.container.querySelectorAll("ul li")].map((li) => li.textContent)).toEqual([
+      "one",
+      "two",
+    ]);
+    expect(view.container.textContent).not.toContain("##");
+  });
+
   it("renders Badge, Bold, Code and a safe Link", () => {
     const view = renderSurface(ui, [
       {
