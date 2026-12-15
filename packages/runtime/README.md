@@ -125,6 +125,22 @@ routes and does not attach Memory tools.
 `CopilotKitIntelligence({ enableEnterpriseLearning: true })` remain for one
 compatibility window. New code should use `memory.access`.
 
+## Compose
+
+An Intelligence Runtime can let Compose build the UI of the agent. Intelligence stores each UI with its chat and learns from it. Add the `compose` option with the URL of your Compose server:
+
+```ts
+const runtime = new CopilotKitRuntime({
+  agents,
+  intelligence,
+  identifyUser: authenticateApplicationUser,
+  generativeUI: true,
+  compose: { url: "https://compose.example.com" },
+});
+```
+
+The agent then gets the `compose_ui` tool on each generative UI run. Compose uses the API key of `intelligence`. See [Compose](../../dev-docs/architecture/compose.md) for the full setup.
+
 ## Recorded event transforms
 
 `@copilotkit/runtime` exports `OpenGenerativeUIMiddleware`, the upstream

@@ -39,6 +39,7 @@ import type { AnyTextAdapter } from "@tanstack/ai";
 import type { MCPClientConfig } from "@ag-ui/mcp-apps-middleware";
 import type { A2UIMiddlewareConfig } from "@ag-ui/a2ui-middleware";
 import type { GenerativeUIRuntimeFormat } from "../generative-ui/formats";
+import type { ComposeOptions } from "../generative-ui/compose-middleware";
 import { RUNTIME_PACKAGE_VERSION } from "./package-info";
 import type {
   BeforeRequestMiddleware,
@@ -578,6 +579,8 @@ export interface CopilotKitSseRuntimeOptions extends BaseCopilotRuntimeOptions {
   generateThreadNames?: undefined;
   /** Intelligence Channels require the Intelligence runtime; not available in SSE mode. */
   channels?: undefined;
+  /** Compose needs the Intelligence runtime. It is not available in SSE mode. */
+  compose?: undefined;
 }
 
 /** Model configuration for {@link CopilotKitIntelligenceRuntimeOptions.generateThreadNames}. */
@@ -611,6 +614,29 @@ interface CopilotIntelligenceRuntimeBaseOptions extends BaseCopilotRuntimeOption
    * agent's own server-side tools could run and change app data.
    */
   generateThreadNames?: boolean | ThreadNameGenerationConfig;
+  /**
+   * @experimental Lets Compose build the UI of a run. The agent gets the
+   * `compose_ui` tool on each generative UI run whose client sends a catalog.
+   * Compose builds the UI from that catalog, and the client shows it as a
+   * Standard UI surface.
+   *
+   * Each Compose call uses the API key of `intelligence` as its bearer
+   * token, and the user that `identifyUser` returns.
+   *
+   * @example
+   * ```ts
+   * new CopilotKitRuntime({
+   *   agents: { default: agent },
+   *   intelligence: new CopilotKitIntelligence({
+   *     apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+   *   }),
+   *   // getUser is the auth of your app. It returns { id, name }.
+   *   identifyUser: (request) => getUser(request),
+   *   compose: { url: "https://compose.example.com" },
+   * });
+   * ```
+   */
+  compose?: ComposeOptions;
   /** Max delay (ms) for WebSocket reconnect backoff. @default 10_000 */
   maxReconnectMs?: number;
   /** Max delay (ms) for channel rejoin backoff. @default 30_000 */
@@ -734,6 +760,8 @@ export interface CopilotKitRuntimeLike {
   threadAccess?: ThreadAccessMode;
   memory?: CopilotKitRuntimeMemoryConfig;
   learning?: CopilotKitRuntimeLearningConfig;
+  /** @experimental Where Compose runs. Only the Intelligence runtime sets it. */
+  compose?: ComposeOptions;
 }
 
 export interface CopilotKitSseRuntimeLike extends CopilotKitRuntimeLike {
@@ -941,6 +969,7 @@ export class CopilotKitIntelligenceRuntime
   readonly lockHeartbeatIntervalSeconds: number;
   readonly channels: Channel[];
   readonly learning?: CopilotKitRuntimeLearningConfig;
+  readonly compose?: ComposeOptions;
   readonly mode = RUNTIME_MODE_INTELLIGENCE;
   private licenseCheckerPromise?: Promise<LicenseChecker>;
 
@@ -1061,6 +1090,7 @@ export class CopilotKitIntelligenceRuntime
     );
     this.intelligence = options.intelligence;
     this.learning = options.ɵlearning;
+    this.compose = options.compose;
     this.identifyUser = hasWebIdentity
       ? (rawOptions.identifyUser as IdentifyUserCallback)
       : undefined;
@@ -1378,6 +1408,12 @@ class CopilotRuntimeShim implements CopilotKitRuntime {
   get learning(): CopilotKitRuntimeLearningConfig | undefined {
     return isIntelligenceRuntime(this.delegate)
       ? this.delegate.learning
+      : undefined;
+  }
+
+  get compose() {
+    return isIntelligenceRuntime(this.delegate)
+      ? this.delegate.compose
       : undefined;
   }
 
