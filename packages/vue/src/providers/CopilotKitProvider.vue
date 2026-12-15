@@ -87,8 +87,6 @@ import type {
 const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   headers: () => ({}),
   properties: () => ({}),
-  agents__unsafe_dev_only: () => ({}),
-  selfManagedAgents: () => ({}),
   frontendTools: () => [],
   humanInTheLoop: () => [],
   renderCustomMessages: () => [],
