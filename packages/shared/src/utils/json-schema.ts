@@ -8,7 +8,7 @@ export type JSONSchemaString = {
 };
 
 export type JSONSchemaNumber = {
-  type: "number";
+  type: "number" | "integer";
   description?: string;
 };
 
@@ -125,6 +125,11 @@ function convertJsonSchemaToParameter(
         ...baseParameter,
         type: schema.type,
       };
+    case "integer":
+      return {
+        ...baseParameter,
+        type: "number",
+      };
     case "object":
       if (schema.properties) {
         const attributes: Parameter[] = [];
@@ -177,9 +182,11 @@ function convertJsonSchemaToParameter(
       } else if (schema.items.type === "array") {
         throw new Error("Nested arrays are not supported");
       } else {
+        const itemType =
+          schema.items.type === "integer" ? "number" : schema.items.type;
         return {
           ...baseParameter,
-          type: `${schema.items.type}[]`,
+          type: `${itemType}[]`,
         };
       }
     default:

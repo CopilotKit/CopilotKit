@@ -645,6 +645,25 @@ describe("jsonSchemaToActionParameters", () => {
     expect(result).toEqual(expectedParameters);
   });
 
+  it("should convert integer properties and arrays to number parameters", () => {
+    const jsonSchema: JSONSchema = {
+      type: "object",
+      properties: {
+        count: { type: "integer", description: "A count" },
+        ids: { type: "array", items: { type: "integer" } },
+      },
+      required: ["count", "ids"],
+    };
+
+    const expectedParameters: Parameter[] = [
+      { name: "count", type: "number", description: "A count" },
+      { name: "ids", type: "number[]" },
+    ];
+
+    const result = jsonSchemaToActionParameters(jsonSchema);
+    expect(result).toEqual(expectedParameters);
+  });
+
   it("should handle empty object schema", () => {
     const jsonSchema: JSONSchema = {
       type: "object",
