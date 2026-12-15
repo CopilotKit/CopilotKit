@@ -90,7 +90,7 @@
         "./packages/sdk-js/node_modules/@langchain/langgraph/dist/prebuilt/index.d.ts"
       ],
       "@modelcontextprotocol/sdk/*": [
-        "./packages/core/node_modules/@modelcontextprotocol/sdk/dist/esm/*"
+        "./packages/runtime/node_modules/@modelcontextprotocol/sdk/dist/esm/*"
       ],
       "@react-native/metro-config": [
         "./node_modules/.kiira/node_modules/@react-native/metro-config/dist/index.d.ts"

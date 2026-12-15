@@ -41,9 +41,8 @@ const INITIAL_HEIGHT_PX = 100;
 export type McpAppsRendererImporter = () => Promise<McpAppsRendererModule>;
 
 /**
- * Loads the bridge (`bindMcpApp`) lazily. The bridge pulls the MCP SDK and
- * its zod schemas (~40-50 kB gzipped), so an app only pays for it when an MCP
- * App renders. The `import()` itself stays in the frontend, where its bundler
+ * Loads the bridge (`bindMcpApp`) and MCP client when a widget mounts.
+ * The `import()` itself stays in the frontend, where its bundler
  * can split it out. A failed load rethrows with what to install, since a raw
  * module-resolution error does not say.
  *
