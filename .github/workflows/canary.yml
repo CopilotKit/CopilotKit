@@ -156,10 +156,11 @@ jobs:
         with:
           app-id: 1108748
           private-key: ${{ secrets.DEVOPS_BOT_PRIVATE_KEY }}
-          # Scoped permissions (v3+): contents=write for create/delete of the
-          # canary ref; actions=write to dispatch publish-release.yml and watch
-          # the delegated run. No other scopes are needed.
+          # GitHub can require workflows write access when creating a ref
+          # whose workflow files differ from the default branch.
           permission-contents: write
+          permission-workflows: write
+          # Dispatch publish-release.yml and watch the delegated run.
           permission-actions: write
 
       - name: Compute canary branch name
