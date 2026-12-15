@@ -226,7 +226,8 @@ function reasonOf(error: unknown) {
   if (error instanceof StreamableHTTPError && error.code !== undefined) {
     return `HTTP ${error.code}: ${error.message}`;
   }
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error) return error.message;
+  return typeof error === "string" ? error : "unknown error";
 }
 
 /**
@@ -376,21 +377,14 @@ export class ComposeMiddleware extends Middleware {
         subscription = this.runNextWithState(roundInput, next).subscribe({
           next: ({ event, messages: current }) => {
             messages = current;
-            switch (event.type) {
-              case EventType.RUN_ERROR:
-                failed = true;
-                subscriber.next(event);
-                return;
-              case EventType.RUN_FINISHED:
-                // Held back: the run goes on while compose_ui calls are open.
-                finished = event;
-                return;
-              case EventType.RUN_STARTED:
-                if (isFirst) subscriber.next(event);
-                return;
-              default:
-                subscriber.next(event);
+            if (event.type === EventType.RUN_FINISHED) {
+              // Held back: the run goes on while compose_ui calls are open.
+              finished = event;
+              return;
             }
+            if (event.type === EventType.RUN_STARTED && !isFirst) return;
+            if (event.type === EventType.RUN_ERROR) failed = true;
+            subscriber.next(event);
           },
           error: (error: unknown) => subscriber.error(error),
           complete: () => {
