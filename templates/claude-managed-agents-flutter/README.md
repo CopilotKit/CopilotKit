@@ -2,7 +2,7 @@
 
 This CLI template creates a Flutter chat app and a local Node runtime. Claude runs in a managed sandbox. CopilotKit Intelligence stores conversations and supplies published Skills to new Claude sessions.
 
-The Flutter SDK is a beta project. This template pins one SDK revision. The setup command downloads that revision into `flutter/.sdk/`. The app and pinned SDK require stable Flutter 3.47 or later with Dart 3.13 or later, both below version 4. CI tests Flutter 3.47.0.
+The app gets [`copilotkit_flutter`](https://pub.dev/packages/copilotkit_flutter) from pub.dev. It requires stable Flutter 3.47 or later with Dart 3.13 or later, both below version 4. CI tests Flutter 3.47.0.
 
 ## Start the app
 
@@ -67,7 +67,7 @@ flutter test
 
 If the CLI stopped at Flutter setup, fix the reported error, then run `npm run setup:flutter` and `npm run agent:apply` from the app root. The managed agent and environment still need to be created.
 
-Run `npm run setup:flutter` to restore the pinned SDK and get Dart packages. Setup checks both versions before downloading or changing the SDK checkout. It prints upgrade instructions if the toolchain is too old. The SDK source stays in `flutter/.sdk/`. It is not committed with your app.
+`npm run setup:flutter` checks the Flutter and Dart versions, then runs `flutter pub get` in `flutter/`. It prints upgrade instructions if the toolchain is too old.
 
 ## Before public use
 
