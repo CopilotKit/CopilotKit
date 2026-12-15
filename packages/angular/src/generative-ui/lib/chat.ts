@@ -24,7 +24,17 @@ import type {
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
-import type { ManagedSurface } from "@copilotkit/core/generative-ui";
+import {
+  GenerativeUISurfaceContentSchema,
+  parseGenerativeUISurfaceContent,
+  STANDARD_UI_ACTIVITY_TYPE,
+  ɵstandardUIActivityRenderer,
+  ɵisMessageFenceSurfaceId,
+} from "@copilotkit/core/generative-ui";
+import type {
+  ManagedSurface,
+  StandardUIActivityContent,
+} from "@copilotkit/core/generative-ui";
 import { z } from "zod";
 import { GENERATIVE_UI_CONFIG } from "./config";
 import { GENERATIVE_UI_RUNTIME } from "./runtime";
@@ -76,19 +86,6 @@ export class CopilotGenerativeUIChatCard {
   readonly rejected = input<GenerativeUIRejectedOperation[]>([]);
 }
 
-const contentSchema = z
-  .object({
-    surfaceId: z.string(),
-    target: z.string(),
-    catalogId: z.string(),
-    operations: z.array(z.any()),
-    status: z.enum(["streaming", "ready", "error"]),
-    rejected: z
-      .array(z.object({ index: z.number(), reason: z.string() }))
-      .default([]),
-  })
-  .passthrough();
-
 /**
  * @internal
  * Renders a surface activity of the tool transport in the chat: it ingests
@@ -104,9 +101,13 @@ const contentSchema = z
     }
   `,
 })
-export class CopilotGenerativeUIActivityRenderer implements ActivityRenderer<GenerativeUISurfaceContent> {
+export class CopilotGenerativeUIActivityRenderer implements ActivityRenderer<
+  GenerativeUISurfaceContent | StandardUIActivityContent
+> {
   readonly activityType = input.required<string>();
-  readonly content = input.required<GenerativeUISurfaceContent>();
+  readonly content = input.required<
+    GenerativeUISurfaceContent | StandardUIActivityContent
+  >();
   readonly message = input.required<ActivityMessage>();
   readonly agent = input<AbstractAgent | undefined>();
 
@@ -126,17 +127,26 @@ export class CopilotGenerativeUIActivityRenderer implements ActivityRenderer<Gen
       const content = this.content();
       const threadId = this.#threadId();
       if (!runtime || !threadId) return undefined;
-      if (content.target !== GENERATIVE_UI_CHAT_TARGET) return undefined;
+      if (
+        this.activityType() === STANDARD_UI_ACTIVITY_TYPE &&
+        runtime.transport === "markdown" &&
+        ɵisMessageFenceSurfaceId(
+          content.surfaceId,
+          this.agent()?.messages ?? [],
+        )
+      )
+        return undefined;
       runtime.version();
       // A surface whose createSurface was rejected shows only the error.
       const surface =
         runtime.manager.getSurface(threadId, content.surfaceId) ??
         runtime.manager.getFailedSurface(threadId, content.surfaceId);
-      if (!surface) return undefined;
+      if (!surface || surface.target !== GENERATIVE_UI_CHAT_TARGET)
+        return undefined;
       // Both lists cover only the latest render_ui call (see the manager's
       // ingest). A custom card gets the detailed reasons; the default card
       // shows a generic message.
-      const rejected = [...(content.rejected ?? []), ...surface.clientRejected];
+      const rejected = [...surface.serverRejected, ...surface.clientRejected];
       const error = rejected.length
         ? new Error(`${rejected.length} UI update(s) could not be shown`, {
             cause: rejected,
@@ -145,7 +155,7 @@ export class CopilotGenerativeUIActivityRenderer implements ActivityRenderer<Gen
       return {
         surface,
         surfaceId: content.surfaceId,
-        isStreaming: content.status === "streaming",
+        isStreaming: surface.status === "streaming",
         error,
         rejected,
       };
@@ -154,7 +164,9 @@ export class CopilotGenerativeUIActivityRenderer implements ActivityRenderer<Gen
 
   constructor() {
     effect(() => {
-      const content = this.content();
+      if (this.activityType() === STANDARD_UI_ACTIVITY_TYPE) return;
+      const { content } = parseGenerativeUISurfaceContent(this.content());
+      if (!content) return;
       const threadId = this.#threadId();
       const agentId = this.agent()?.agentId;
       untracked(() => {
@@ -203,8 +215,13 @@ export class CopilotGenerativeUIRenderToolCall implements ToolRenderer<
 /** The activity renderers that `provideGenerativeUI` adds to the chat. */
 export const generativeUIActivityRenderers: RenderActivityMessageConfig[] = [
   {
+    ...ɵstandardUIActivityRenderer,
+    component: CopilotGenerativeUIActivityRenderer,
+  },
+  {
     activityType: GENERATIVE_UI_ACTIVITY_TYPE,
-    content: contentSchema as unknown as RenderActivityMessageConfig["content"],
+    content:
+      GenerativeUISurfaceContentSchema as unknown as RenderActivityMessageConfig["content"],
     component:
       CopilotGenerativeUIActivityRenderer as unknown as RenderActivityMessageConfig["component"],
   },

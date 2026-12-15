@@ -27,6 +27,7 @@ import {
   activityFunctionCalls,
   buildActionMessageText,
   buildGenerativeUIEnvelope,
+  createStandardUISession,
   createFunctionCallRunner,
   createGenerativeUIDebugSource,
   createGenerativeUIDispatcher,
@@ -38,6 +39,7 @@ import {
   watchGenerativeUISurfaces,
 } from "@copilotkit/core/generative-ui";
 import type {
+  StandardUISession,
   FunctionCallRunner,
   GenerativeUIDispatcher,
   GenerativeUIEngine,
@@ -102,7 +104,15 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
    * `#refreshActions` keeps it last when the shared envelope is set again.
    */
   readonly #actions = new Map<AbstractAgent, PendingAction>();
+  #session?: StandardUISession;
   #started = false;
+
+  usesStandardUI(threadId: string, surfaceId?: string): boolean {
+    return (
+      this.#copilotkit.core.generativeUIEnabled ||
+      (surfaceId !== undefined && !!this.#session?.owns(threadId, surfaceId))
+    );
+  }
 
   constructor() {
     const config = inject(GENERATIVE_UI_CONFIG, { optional: true });
@@ -121,6 +131,7 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
     this.version = this.#version.asReadonly();
     const { ui } = config;
     this.manager = new GenerativeUISurfaceManager(ui, {
+      onUserWrite: (write) => this.#session?.onUserWrite(write),
       onOperationRejected: ({ surfaceId, index, reason }) =>
         this.reportError({
           kind: "operation",
@@ -230,10 +241,15 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
         ? this.manager.getSurface(agent.threadId, event.surfaceId)
         : undefined;
       const resolveLabel = surface ? surfaceLabelResolver(surface) : undefined;
+      const userMessage = buildActionMessageText(event, resolveLabel);
+      if (this.#session?.owns(agent.threadId, event.surfaceId)) {
+        await this.#session.sendAction(agent, event, userMessage);
+        return { ok: true, result: undefined };
+      }
       agent.addMessage({
         id: randomUUID(),
         role: "user",
-        content: buildActionMessageText(event, resolveLabel),
+        content: userMessage,
       });
       // Set now, not at the run start: while another agent runs, this run
       // starts with no run-start notification.
@@ -263,6 +279,11 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
     this.#started = true;
     const core = this.#copilotkit.core;
     const { manager } = this;
+    this.#session = createStandardUISession({
+      copilotkit: core,
+      manager,
+      ui: this.ui,
+    });
     const unsubscribeManager = manager.subscribe(() =>
       this.#version.update((n) => n + 1),
     );
@@ -310,6 +331,7 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
       const isForAgent =
         !config.agentIds || config.agentIds.includes(agent.agentId ?? "");
       if (isForAgent) {
+        this.#session?.attach(agent);
         debug.recordRun({
           ...run,
           agentId: agent.agentId,
@@ -350,13 +372,17 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
         // A thread switch can happen with no run start. The named targets
         // must show the surfaces of the thread that the messages belong to.
         manager.setActiveThread(threadId);
-        const calls = getMarkdownSurfaceSource(this).sync(
-          threadId,
-          agent.agentId,
-          messages,
-          { running },
-        );
-        requests.push(...markdownFunctionCalls(calls));
+        // Older runtimes leave the A2UI fences for the client. Standard UI
+        // runtimes already turn them into activities, including user actions.
+        if (!core.generativeUIEnabled) {
+          const calls = getMarkdownSurfaceSource(this).sync(
+            threadId,
+            agent.agentId,
+            messages,
+            { running },
+          );
+          requests.push(...markdownFunctionCalls(calls));
+        }
       }
       this.#functionCalls.run(agent, requests, messages, running);
     };
@@ -393,6 +419,8 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
         : undefined;
 
     this.#stop = () => {
+      this.#session?.dispose();
+      this.#session = undefined;
       removeMarkdownContext?.();
       subscription.unsubscribe();
       for (const s of agentSubscriptions) s.unsubscribe();

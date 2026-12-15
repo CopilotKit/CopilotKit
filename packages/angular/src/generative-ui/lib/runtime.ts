@@ -14,6 +14,8 @@ export interface GenerativeUIRuntime extends GenerativeUIEngine {
   ui: GenerativeUI;
   /** How the model sends operations. "tool" when the config leaves it out. */
   transport: "tool" | "markdown";
+  /** Whether Standard UI owns the Markdown fences of this run. */
+  usesStandardUI?(threadId: string, surfaceId?: string): boolean;
   /** The theme. Each surface root sets its CSS variables from it. */
   theme: Signal<GenerativeUITheme | undefined>;
   /** Changes on every surface-manager notification. Read it to follow the surfaces. */

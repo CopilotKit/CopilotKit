@@ -18,6 +18,7 @@ import type {
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
+import { surfaceKey } from "@copilotkit/core/generative-ui";
 import type { ManagedSurface } from "@copilotkit/core/generative-ui";
 import { createGenerativeUI } from "../catalog";
 import { CopilotGenerativeUIActivityRenderer } from "../chat";
@@ -235,7 +236,10 @@ describe("generative UI integration: the chat card", () => {
     });
   });
 
-  function setupChat(chatCard?: typeof Wrapper) {
+  function setupChat(
+    chatCard?: typeof Wrapper,
+    transport: "markdown" | "tool" = "tool",
+  ) {
     CapturingAgent.inputs = [];
     seen.length = 0;
     const agent = new CapturingAgent("default");
@@ -246,7 +250,7 @@ describe("generative UI integration: the chat card", () => {
           licenseKey: "ck_pub_000000000000000000000000",
           agents: { default: agent },
         }),
-        provideGenerativeUI({ ui: shopUI, chatCard }),
+        provideGenerativeUI({ ui: shopUI, chatCard, transport }),
         provideCopilotChatConfiguration({ agentId: "default", threadId: T }),
       ],
     });
@@ -283,6 +287,84 @@ describe("generative UI integration: the chat card", () => {
       );
     return { agent, element, detect, send, cardEl };
   }
+
+  const standardSnapshot = (): BaseEvent =>
+    ({
+      type: EventType.ACTIVITY_SNAPSHOT,
+      messageId: "standard-ui:cmp",
+      activityType: "standard-ui",
+      replace: true,
+      content: {
+        standardUI: "0.1",
+        options: { syncData: "always" },
+        surfaceId: "cmp",
+        catalog: { id: "shop" },
+        target: "chat",
+        status: "ready",
+        rev: 1,
+        data: {},
+        document: {
+          root: "root",
+          components: {
+            root: { type: "Card", props: { name: "Lamp", productId: "lamp" } },
+          },
+        },
+      },
+    }) as BaseEvent;
+
+  it("renders Standard UI and sends writes and actions back on the same surface", async () => {
+    const { agent, send, cardEl } = setupChat();
+    await send("compare", () => agent.emit(standardSnapshot()));
+    expect(cardEl()?.textContent).toContain("Lamp");
+    const runtime = TestBed.inject(GENERATIVE_UI_RUNTIME);
+    runtime.manager.setOwnedValue(surfaceKey(T, "cmp"), "/name", "Ada");
+    const pending = runtime.forwardEvent(
+      {
+        surfaceId: "cmp",
+        componentId: "root",
+        name: "buy",
+        context: { sku: "lamp" },
+      },
+      "default",
+    );
+    await vi.waitFor(() => expect(CapturingAgent.inputs).toHaveLength(2));
+    agent.start();
+    agent.finish();
+    expect(await pending).toMatchObject({ ok: true });
+    expect(agent.input?.forwardedProps["standard-ui"]).toMatchObject({
+      action: { surfaceId: "cmp", name: "buy", params: { sku: "lamp" } },
+      sync: { surfaces: { cmp: { data: { name: "Ada" } } } },
+    });
+  });
+
+  it("shows a Standard UI fence once in the assistant message", async () => {
+    const { agent, send, element } = setupChat(undefined, "markdown");
+    await send("compare", () => {
+      agent.emit({
+        type: EventType.TEXT_MESSAGE_START,
+        messageId: "cmp",
+        role: "assistant",
+      } as BaseEvent);
+      agent.emit({
+        type: EventType.TEXT_MESSAGE_CONTENT,
+        messageId: "cmp",
+        delta:
+          'Look\n```ui language="text/vnd.a2ui-express"\nroot = Card("lamp","Lamp")\n```\n',
+      } as BaseEvent);
+      agent.emit({
+        type: EventType.TEXT_MESSAGE_END,
+        messageId: "cmp",
+      } as BaseEvent);
+      agent.emit(standardSnapshot());
+    });
+    expect(element.querySelectorAll('[data-testid="card-lamp"]')).toHaveLength(
+      1,
+    );
+    expect(
+      element.querySelector('[data-a2ui-markdown-surface="cmp"]')?.textContent,
+    ).toContain("Lamp");
+    expect(element.textContent).not.toContain("root = Card");
+  });
 
   it("renders chat-targeted surfaces in the transcript with the default card", async () => {
     const { agent, element, send, cardEl } = setupChat();

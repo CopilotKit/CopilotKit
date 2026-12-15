@@ -6,12 +6,18 @@ import {
   CopilotChatAssistantMessageRenderer,
 } from "@copilotkit/angular";
 import { splitA2UIMarkdown } from "@copilotkit/core";
-import { getMarkdownSurfaceSource } from "@copilotkit/core/generative-ui";
+import {
+  getMarkdownSurfaceSource,
+  ɵsplitMessageFences,
+} from "@copilotkit/core/generative-ui";
 import type {
   ManagedSurface,
   MarkdownFenceBlock,
 } from "@copilotkit/core/generative-ui";
-import { GENERATIVE_UI_ROOT_ID } from "@copilotkit/shared";
+import {
+  GENERATIVE_UI_CHAT_TARGET,
+  GENERATIVE_UI_ROOT_ID,
+} from "@copilotkit/shared";
 import type { GenerativeUIRejectedOperation } from "@copilotkit/shared";
 import type { GenerativeUIChatCardInputs } from "./chat";
 import { GENERATIVE_UI_CONFIG } from "./config";
@@ -91,7 +97,12 @@ function surfacePart(
     runtime.manager.getSurface(threadId, surfaceId) ??
     runtime.manager.getFailedSurface(threadId, surfaceId);
   const root = surface?.model.componentsModel.get(GENERATIVE_UI_ROOT_ID);
-  if (!surface || (!root && !surface.failed)) return undefined;
+  if (
+    !surface ||
+    surface.target !== GENERATIVE_UI_CHAT_TARGET ||
+    (!root && !surface.failed)
+  )
+    return undefined;
   const rejected = [...surface.serverRejected, ...surface.clientRejected];
   const error = rejected.length
     ? new Error(`${rejected.length} UI update(s) could not be shown`, {
@@ -167,9 +178,25 @@ export class CopilotGenerativeUIMarkdownSurfaces {
     if (messageId === undefined) {
       return [{ kind: "markdown", key: "md", text: this.content() }];
     }
-    const segments = splitA2UIMarkdown(this.content());
+
     const threadId =
       this.#chat?.threadId() ?? runtime.manager.getActiveThread();
+    const fences = ɵsplitMessageFences(this.content(), messageId);
+    if (
+      threadId &&
+      fences.some(
+        (part) =>
+          part.kind === "fence" &&
+          runtime.usesStandardUI?.(threadId, part.surfaceId),
+      )
+    ) {
+      return fences.flatMap<Part>((part, index) => {
+        if (part.kind === "markdown") return [{ ...part, key: `md-${index}` }];
+        const surface = surfacePart(runtime, threadId, part.surfaceId);
+        return surface ? [surface] : [];
+      });
+    }
+    const segments = splitA2UIMarkdown(this.content());
     const source = getMarkdownSurfaceSource(runtime);
     const parts: Part[] = [];
     segments.forEach((segment, index) => {
