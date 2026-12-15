@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AbstractAgent } from "@ag-ui/client";
 import { bindMcpApp } from "../session";
@@ -736,7 +737,7 @@ describe("bindMcpApp self-subscription (messageId)", () => {
 
     // Observable failure...
     expect(onContentError).toHaveBeenCalledTimes(1);
-    expect(onContentError.mock.calls[0][0].message).toMatch(
+    expect(onContentError.mock.calls[0]?.[0].message).toMatch(
       /does not match the MCP Apps content schema/i,
     );
     // ...and the rejected content never crossed the bridge.

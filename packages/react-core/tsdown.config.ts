@@ -233,11 +233,11 @@ export default defineConfig([
     ],
   },
   // UMD builds. Each externalized @copilotkit/* dep must be loaded as a global
-  // before this bundle. Note `@copilotkit/mcp-apps-renderer/activity` -> the
+  // before this bundle. Note `@copilotkit/core/mcp-apps/activity` -> the
   // global `CopilotKitMcpAppsRendererActivity`: the provider registers the MCP
   // Apps activity from that (bridge-free) entry, so script-tag consumers must
-  // load `@copilotkit/mcp-apps-renderer/dist/activity.umd.js` before this bundle
-  // (see that package's README). The ext-apps bridge itself is NOT here; it is
+  // load `@copilotkit/core/dist/mcp-apps/activity.umd.js` before this bundle
+  // (see core/src/mcp-apps/README.md). The ext-apps bridge itself is NOT here; it is
   // loaded lazily via dynamic import() only when an MCP App renders.
   {
     entry: ["src/index.ts"],
@@ -252,7 +252,7 @@ export default defineConfig([
       "@copilotkit/core",
       "@copilotkit/shared",
       "@copilotkit/web-inspector",
-      "@copilotkit/mcp-apps-renderer/activity",
+      "@copilotkit/core/mcp-apps/activity",
       "@ag-ui/client",
       "@ag-ui/core",
       "zod",
@@ -267,7 +267,7 @@ export default defineConfig([
         "@copilotkit/core": "CopilotKitCore",
         "@copilotkit/shared": "CopilotKitShared",
         "@copilotkit/web-inspector": "CopilotKitWebInspector",
-        "@copilotkit/mcp-apps-renderer/activity":
+        "@copilotkit/core/mcp-apps/activity":
           "CopilotKitMcpAppsRendererActivity",
         "@ag-ui/client": "AgUIClient",
         "@ag-ui/core": "AgUICore",

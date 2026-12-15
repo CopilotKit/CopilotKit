@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Session configuration lifted from the Angular host (`MCP_APPS_CONFIG`) into
  * the shared core: host identity/capabilities/context, the two timeouts, and a

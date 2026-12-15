@@ -176,13 +176,11 @@ This preserves semantic parity with React while avoiding a Vue API that requires
 4. Do not require Vue consumers to write `h(...)` render functions or TSX for the primary usage path.
 5. Keep divergence minimal and explicit: runtime semantics should still match React.
 
-## Architectural decision: MCP Apps host -> shared framework-agnostic package
+## Architectural decision: MCP Apps host in core
 
-`MCPAppsActivityRenderer` no longer implements the app<->host protocol. Vue
-consumes `@copilotkit/mcp-apps-renderer` - the same package react-core and
-Angular use - so the renderer is a thin adapter: it owns the iframe
-(create/mount/size/remove) and wires session hooks to Vue refs, while
-`bindMcpApp` owns the protocol.
+React, Vue, and Angular share `@copilotkit/core/mcp-apps`. The Vue adapter
+connects the host state to Vue refs. Core manages the iframe and handles the
+protocol through `bindMcpApp`.
 
 ### Rule
 

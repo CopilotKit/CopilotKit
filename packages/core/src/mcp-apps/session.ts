@@ -128,7 +128,7 @@ function identityKeyOf(content: {
  * here (a bridge-side module) rather than in the bridge-free `./constants` /
  * `./activity` entry so the lightweight activity-registration surface stays free
  * of the ext-apps bundle; consumers that need the version import it from the
- * package root, which already loads the bridge.
+ * `@copilotkit/core/mcp-apps` entry, which already loads the bridge.
  */
 export const MCP_APPS_PROTOCOL_VERSION = LATEST_PROTOCOL_VERSION;
 

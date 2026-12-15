@@ -18,7 +18,7 @@ import {
   ɵMcpAppHost,
   ɵdialogRoleForMode,
   ɵshowDialogForMode,
-} from "@copilotkit/mcp-apps-renderer/activity";
+} from "@copilotkit/core/mcp-apps/activity";
 import { type MCPAppsSnapshotContent } from "./mcp-apps-content";
 import { MCP_APPS_CONFIG } from "./mcp-apps-config";
 
@@ -153,7 +153,7 @@ export class CopilotMCPAppsWidget {
       "data-testid": "mcp-app-iframe",
       title: "Interactive MCP application",
     },
-    importRenderer: () => import("@copilotkit/mcp-apps-renderer"),
+    importRenderer: () => import("@copilotkit/core/mcp-apps"),
   });
   protected readonly state = signal(this.app.getState());
   // The display mode the session granted. The session owns the negotiation

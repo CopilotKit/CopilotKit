@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AbstractAgent } from "@ag-ui/client";
 import { buildSandboxHTML } from "../sandbox";
@@ -10,7 +11,8 @@ function cspOf(html: string): Map<string, string[]> {
   const policy =
     /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(
       html,
-    )![1];
+    )?.[1];
+  if (!policy) throw new Error("Missing sandbox policy");
   const directives = new Map<string, string[]>();
   for (const part of policy.split(";")) {
     const [name, ...sources] = part.trim().split(/\s+/);
@@ -163,7 +165,8 @@ describe("sandbox relay binding", () => {
     sandbox = "allow-scripts allow-forms",
     html = "<p>widget</p>",
   ) {
-    const script = /<script>([\s\S]*)<\/script>/.exec(buildSandboxHTML())![1];
+    const script = /<script>([\s\S]*)<\/script>/.exec(buildSandboxHTML())?.[1];
+    if (!script) throw new Error("Missing sandbox script");
     const parent = { postMessage: vi.fn() };
     const frameListeners: Record<string, Listener[]> = {};
     const contentWindow = { postMessage: vi.fn() };
@@ -288,7 +291,8 @@ describe("sandbox relay binding", () => {
 
   it("the unload guard reports beforeunload and pagehide to the proxy", () => {
     const { inner } = bootProxy();
-    const guard = /^<script>([\s\S]*?)<\/script>/.exec(inner.srcdoc)![1];
+    const guard = /^<script>([\s\S]*?)<\/script>/.exec(inner.srcdoc)?.[1];
+    if (!guard) throw new Error("Missing sandbox guard");
     const parent = { postMessage: vi.fn() };
     const listeners: Record<string, () => void> = {};
     new Function("parent", "addEventListener", guard)(
@@ -299,7 +303,9 @@ describe("sandbox relay binding", () => {
     );
     for (const type of ["beforeunload", "pagehide"]) {
       parent.postMessage.mockClear();
-      listeners[type]();
+      const listener = listeners[type];
+      if (!listener) throw new Error(`Missing ${type} listener`);
+      listener();
       expect(parent.postMessage).toHaveBeenCalledWith(
         {
           jsonrpc: "2.0",

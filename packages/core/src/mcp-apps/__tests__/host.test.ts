@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpAgent } from "@ag-ui/client";
 import { McpAppHost } from "../host";
@@ -176,7 +177,7 @@ describe("McpAppHost", () => {
     });
   });
 
-  it("names the package to install when the bridge cannot load", async () => {
+  it("names the core entry point when the bridge cannot load", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const app = new McpAppHost({
       host: coreHost,
@@ -186,7 +187,7 @@ describe("McpAppHost", () => {
     app.setAgent(new HttpAgent({ url: "http://localhost" }));
     app.setContainer(document.createElement("div"));
     await vi.waitFor(() =>
-      expect(app.getState().error).toContain("@copilotkit/mcp-apps-renderer"),
+      expect(app.getState().error).toContain("@copilotkit/core/mcp-apps"),
     );
   });
 

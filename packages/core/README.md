@@ -4,6 +4,12 @@
 manages runtime agents, frontend tools, shared context, suggestions, thread
 stores, and subscriptions.
 
+## MCP Apps
+
+React, Vue, and Angular register MCP Apps through `@copilotkit/core/mcp-apps/activity`.
+They load `@copilotkit/core/mcp-apps` when a widget mounts. See the
+[MCP Apps host](src/mcp-apps/README.md) for session options and script-tag setup.
+
 ## Trusted Inspector metadata
 
 When the connected runtime reports `inspectorMetadata: true` in its runtime-info

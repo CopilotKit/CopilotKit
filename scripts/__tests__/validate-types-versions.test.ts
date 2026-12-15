@@ -17,7 +17,6 @@ const PACKAGES = [
   "react-core",
   "react-native",
   "markdown",
-  "mcp-apps-renderer",
   "web-components",
   "web-inspector",
   "sdk-js",

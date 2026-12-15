@@ -22,11 +22,11 @@ export interface McpAppsRendererModule {
   bindMcpApp(options: BindMcpAppOptions): McpAppSession;
 }
 
-/** Message shown when the bridge package cannot be loaded. */
+/** Message shown when the bridge cannot be loaded. */
 export const MCP_APPS_RENDERER_MISSING_MESSAGE =
-  "MCP Apps require '@copilotkit/mcp-apps-renderer' and its " +
+  "MCP Apps require '@copilotkit/core/mcp-apps' and its " +
   "'@modelcontextprotocol/ext-apps' dependency. Reinstall your " +
-  "dependencies if this package is missing.";
+  "dependencies if the bridge is missing.";
 
 /** Error text when an MCP App renders without an agent to fetch it through. */
 export const MCP_APPS_NO_AGENT_MESSAGE = "No agent available to fetch resource";
@@ -37,7 +37,7 @@ export const MCP_APP_MAX_HEIGHT = 5000;
 /** The height the iframe starts at before the widget reports its size. */
 const INITIAL_HEIGHT_PX = 100;
 
-/** Imports the bridge module; frontends pass `() => import("@copilotkit/mcp-apps-renderer")`. */
+/** Imports the bridge module; frontends pass `() => import("@copilotkit/core/mcp-apps")`. */
 export type McpAppsRendererImporter = () => Promise<McpAppsRendererModule>;
 
 /**
@@ -47,7 +47,7 @@ export type McpAppsRendererImporter = () => Promise<McpAppsRendererModule>;
  * can split it out. A failed load rethrows with what to install, since a raw
  * module-resolution error does not say.
  *
- * @param importRenderer - `() => import("@copilotkit/mcp-apps-renderer")`.
+ * @param importRenderer - `() => import("@copilotkit/core/mcp-apps")`.
  */
 export function loadMcpAppsRenderer(importRenderer: McpAppsRendererImporter) {
   return importRenderer().catch((importErr: unknown) => {
@@ -88,7 +88,7 @@ export interface McpAppHostOptions {
   scopeToWidget?: boolean;
   /** Attributes set on the iframe, such as a `data-testid` or `title`. */
   iframeAttributes?: Record<string, string>;
-  /** `() => import("@copilotkit/mcp-apps-renderer")`; see {@link loadMcpAppsRenderer}. */
+  /** `() => import("@copilotkit/core/mcp-apps")`; see {@link loadMcpAppsRenderer}. */
   importRenderer: McpAppsRendererImporter;
 }
 

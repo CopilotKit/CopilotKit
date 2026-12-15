@@ -14,7 +14,7 @@ import {
 import { CopilotMCPAppsWidget } from "../mcp-apps-widget";
 import { provideMCPApps } from "../provide-mcp-apps";
 import { beforeEach, expect, test, vi } from "vitest";
-import { ɵresetFullscreenGate } from "@copilotkit/mcp-apps-renderer";
+import { ɵresetFullscreenGate } from "@copilotkit/core/mcp-apps";
 import { CopilotKitCore } from "@copilotkit/core";
 
 type AgentHarness = AbstractAgent & {
@@ -136,7 +136,7 @@ async function settle(fixture: {
 
 /**
  * Polls until `predicate` is true. The budget is time, not a tick count: the
- * first widget in a run waits for the cold `import("@copilotkit/mcp-apps-renderer")`,
+ * first widget in a run waits for the cold `import("@copilotkit/core/mcp-apps")`,
  * which can take far longer than 40 zero-delay timers on a loaded CI runner.
  */
 async function waitFor(
@@ -831,7 +831,7 @@ test("names the missing packages when the MCP Apps bridge cannot be loaded", asy
   // fetch dynamically imported module...") tells a user nothing about what to
   // install, so the widget must translate it into the same actionable message
   // React and Vue already show.
-  vi.doMock("@copilotkit/mcp-apps-renderer", () => {
+  vi.doMock("@copilotkit/core/mcp-apps", () => {
     throw new Error("Failed to fetch dynamically imported module");
   });
   try {
@@ -849,12 +849,12 @@ test("names the missing packages when the MCP Apps bridge cannot be loaded", asy
     const alert: HTMLElement | null =
       fixture.nativeElement.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain(
-      "MCP Apps require '@copilotkit/mcp-apps-renderer'",
+      "MCP Apps require '@copilotkit/core/mcp-apps'",
     );
     expect(alert?.textContent).toContain("@modelcontextprotocol/ext-apps");
     expect(alert?.textContent).toContain("Reinstall your dependencies");
   } finally {
-    vi.doUnmock("@copilotkit/mcp-apps-renderer");
+    vi.doUnmock("@copilotkit/core/mcp-apps");
   }
 });
 

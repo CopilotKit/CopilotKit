@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * Guarantees lifted from the Angular host into the shared core, so every
  * frontend gets them instead of re-implementing (or silently losing) them:

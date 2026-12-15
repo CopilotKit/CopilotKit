@@ -280,7 +280,6 @@ test("every skip-list entry skips the matrix", () => {
     "packages/intelligence-langgraph/src/x.ts",
     "packages/intelligence-langgraph-python/x.py",
     "packages/intelligence-mastra/src/x.ts",
-    "packages/mcp-apps-renderer/src/x.ts",
     "packages/react-core/src/x.ts",
     "packages/react-native/src/x.ts",
     "packages/react-textarea/src/x.ts",

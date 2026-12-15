@@ -2,7 +2,7 @@
 //
 // Bridge-free on purpose: the framework adapters import this surface through
 // the `/activity` entry to render the mode a widget was granted, while the
-// session (root entry) negotiates it with the widget. Keeping the two apart
+// session (`/mcp-apps` entry) negotiates it with the widget. Keeping the two apart
 // means a `<CopilotKit>` app that never renders an MCP App still does not load
 // the ext-apps bundle.
 

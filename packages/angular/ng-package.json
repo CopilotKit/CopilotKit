@@ -8,7 +8,6 @@
   "allowedNonPeerDependencies": [
     "@ag-ui/client",
     "@ag-ui/core",
-    "@copilotkit/mcp-apps-renderer",
     "@copilotkit/shared",
     "@copilotkit/core",
     "@copilotkit/markdown",
