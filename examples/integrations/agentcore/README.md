@@ -7,7 +7,7 @@ Chat UI with generative charts, shared-state todo canvas, and inline tool render
 | Tool    | Version                                                                       |
 | ------- | ----------------------------------------------------------------------------- |
 | AWS CLI | configured (`aws configure`)                                                  |
-| Node.js | 18+                                                                           |
+| Node.js | 24.x                                                                          |
 | uv      | [any recent release](https://docs.astral.sh/uv/getting-started/installation/) |
 | Docker  | running                                                                       |
 

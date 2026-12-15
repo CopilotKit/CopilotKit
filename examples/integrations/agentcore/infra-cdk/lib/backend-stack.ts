@@ -369,7 +369,7 @@ export class BackendStack extends cdk.NestedStack {
       "CopilotKitRuntimeLambda",
       {
         functionName: `${config.stack_name_base}-copilotkit-runtime`,
-        runtime: lambda.Runtime.NODEJS_20_X,
+        runtime: lambda.Runtime.NODEJS_24_X,
         architecture: lambda.Architecture.ARM_64,
         handler: "dist/index.handler",
         code: lambda.Code.fromAsset(
@@ -379,6 +379,10 @@ export class BackendStack extends cdk.NestedStack {
             bundling: {
               local: {
                 tryBundle(outputDir: string) {
+                  // Match the deployed runtime; other hosts use the Node 24 image.
+                  if (process.versions.node.split(".")[0] !== "24") {
+                    return false;
+                  }
                   const runtimeDir = path.join(
                     __dirname,
                     "..",
@@ -407,7 +411,7 @@ export class BackendStack extends cdk.NestedStack {
                   return true;
                 },
               },
-              image: lambda.Runtime.NODEJS_20_X.bundlingImage,
+              image: lambda.Runtime.NODEJS_24_X.bundlingImage,
               environment: {
                 NPM_CONFIG_CACHE: "/tmp/.npm",
                 NPM_CONFIG_FETCH_RETRIES: "5",
