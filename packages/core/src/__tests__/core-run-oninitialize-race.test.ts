@@ -1,10 +1,38 @@
 import { AbstractAgent, EventType, HttpAgent } from "@ag-ui/client";
 import type { AgentSubscriber, BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { Observable } from "rxjs";
-import { describe, expect, it } from "vitest";
-import { CopilotKitCore } from "../core";
+import { describe, expect, it, vi } from "vitest";
+import { CopilotKitCore, CopilotKitCoreErrorCode } from "../core";
 import { isRunCompletionAware } from "../intelligence-agent";
+import { THREAD_ALREADY_RUNNING_ERROR_CODE } from "@copilotkit/shared";
 import { createTool } from "./test-utils";
+
+/**
+ * Post-await reentry tracking requires a runtime-native async context store
+ * (`AsyncContext.Variable` or Node `>=20.16`'s `process.getBuiltinModule`).
+ * Node 20.0–20.15 is inside `engines.node: ">=20"` and provides neither API, so
+ * tests that specifically exercise post-await propagation run only when the
+ * runtime exposes one of those stores.
+ */
+const hasAsyncContextStorage = (() => {
+  const globalObj = globalThis as unknown as {
+    AsyncContext?: { Variable?: unknown };
+    process?: {
+      getBuiltinModule?: (id: string) => unknown;
+    };
+  };
+  if (typeof globalObj.AsyncContext?.Variable === "function") {
+    return true;
+  }
+  try {
+    const asyncHooks = globalObj.process?.getBuiltinModule?.(
+      "node:async_hooks",
+    ) as { AsyncLocalStorage?: unknown } | undefined;
+    return typeof asyncHooks?.AsyncLocalStorage === "function";
+  } catch {
+    return false;
+  }
+})();
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -1428,127 +1456,136 @@ describe("CopilotKitCore serialization during AbstractAgent await onInitialize (
     expect(agent.isRunning).toBe(false);
   });
 
-  it("rejects post-await same-agent core.runAgent reentry from onRunInitialized without deadlocking", async () => {
-    const core = new CopilotKitCore({});
-    const agent = new ControllableAbstractAgent();
-    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+  it.runIf(hasAsyncContextStorage)(
+    "rejects post-await same-agent core.runAgent reentry from onRunInitialized without deadlocking",
+    async () => {
+      const core = new CopilotKitCore({});
+      const agent = new ControllableAbstractAgent();
+      core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
 
-    let reentryError: unknown;
-    agent.subscribe({
-      onRunInitialized: async () => {
-        await Promise.resolve();
-        try {
-          await core.runAgent({ agent, runId: "after-await-reentrant-run" });
-        } catch (error) {
-          reentryError = error;
-        }
-      },
-    });
+      let reentryError: unknown;
+      agent.subscribe({
+        onRunInitialized: async () => {
+          await Promise.resolve();
+          try {
+            await core.runAgent({ agent, runId: "after-await-reentrant-run" });
+          } catch (error) {
+            reentryError = error;
+          }
+        },
+      });
 
-    const outerRun = core.runAgent({ agent, runId: "outer-run" });
-    await withTimeout(
-      agent.waitForStreamCount(1),
-      500,
-      "outer run should not deadlock on post-await runAgent reentry from onRunInitialized",
-    );
-    expect(agent.streams[0]?.input.runId).toBe("outer-run");
-    agent.streams[0]!.finish("outer-completed");
-    await withTimeout(outerRun, 500, "outerRun settlement");
+      const outerRun = core.runAgent({ agent, runId: "outer-run" });
+      await withTimeout(
+        agent.waitForStreamCount(1),
+        500,
+        "outer run should not deadlock on post-await runAgent reentry from onRunInitialized",
+      );
+      expect(agent.streams[0]?.input.runId).toBe("outer-run");
+      agent.streams[0]!.finish("outer-completed");
+      await withTimeout(outerRun, 500, "outerRun settlement");
 
-    expect(reentryError).toBeInstanceOf(Error);
-    expect((reentryError as Error).message).toMatch(/onRunInitialized/);
-    expect(agent.maxConcurrentStreams).toBe(1);
-    expect(agent.startedOrder).toEqual([{ kind: "run", runId: "outer-run" }]);
-    expect(agent.isRunning).toBe(false);
-  });
+      expect(reentryError).toBeInstanceOf(Error);
+      expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+      expect(agent.maxConcurrentStreams).toBe(1);
+      expect(agent.startedOrder).toEqual([{ kind: "run", runId: "outer-run" }]);
+      expect(agent.isRunning).toBe(false);
+    },
+  );
 
-  it("rejects post-await same-agent core.connectAgent reentry from onRunInitialized without deadlocking", async () => {
-    const core = new CopilotKitCore({});
-    const agent = new ControllableAbstractAgent();
-    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+  it.runIf(hasAsyncContextStorage)(
+    "rejects post-await same-agent core.connectAgent reentry from onRunInitialized without deadlocking",
+    async () => {
+      const core = new CopilotKitCore({});
+      const agent = new ControllableAbstractAgent();
+      core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
 
-    let reentryError: unknown;
-    agent.subscribe({
-      onRunInitialized: async () => {
-        await Promise.resolve();
-        try {
-          await core.connectAgent({ agent });
-        } catch (error) {
-          reentryError = error;
-        }
-      },
-    });
+      let reentryError: unknown;
+      agent.subscribe({
+        onRunInitialized: async () => {
+          await Promise.resolve();
+          try {
+            await core.connectAgent({ agent });
+          } catch (error) {
+            reentryError = error;
+          }
+        },
+      });
 
-    const outerRun = core.runAgent({ agent, runId: "outer-run" });
-    await withTimeout(
-      agent.waitForStreamCount(1),
-      500,
-      "outer run should not deadlock on post-await connectAgent reentry from onRunInitialized",
-    );
-    expect(agent.streams[0]?.input.runId).toBe("outer-run");
-    agent.streams[0]!.finish("outer-completed");
-    await withTimeout(outerRun, 500, "outerRun settlement");
+      const outerRun = core.runAgent({ agent, runId: "outer-run" });
+      await withTimeout(
+        agent.waitForStreamCount(1),
+        500,
+        "outer run should not deadlock on post-await connectAgent reentry from onRunInitialized",
+      );
+      expect(agent.streams[0]?.input.runId).toBe("outer-run");
+      agent.streams[0]!.finish("outer-completed");
+      await withTimeout(outerRun, 500, "outerRun settlement");
 
-    expect(reentryError).toBeInstanceOf(Error);
-    expect((reentryError as Error).message).toMatch(/onRunInitialized/);
-    expect(agent.maxConcurrentStreams).toBe(1);
-    expect(agent.startedOrder).toEqual([{ kind: "run", runId: "outer-run" }]);
-    expect(agent.isRunning).toBe(false);
-  });
+      expect(reentryError).toBeInstanceOf(Error);
+      expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+      expect(agent.maxConcurrentStreams).toBe(1);
+      expect(agent.startedOrder).toEqual([{ kind: "run", runId: "outer-run" }]);
+      expect(agent.isRunning).toBe(false);
+    },
+  );
 
-  it("does not deadlock when onAgentRunStarted awaits before reentering core.runAgent for the same agent", async () => {
-    const core = new CopilotKitCore({});
-    const agent = new ControllableAbstractAgent();
-    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
-    const originalAbortRun = agent.abortRun;
+  it.runIf(hasAsyncContextStorage)(
+    "does not deadlock when onAgentRunStarted awaits before reentering core.runAgent for the same agent",
+    async () => {
+      const core = new CopilotKitCore({});
+      const agent = new ControllableAbstractAgent();
+      core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+      const originalAbortRun = agent.abortRun;
 
-    let startNotifications = 0;
-    let nestedResult: unknown;
-    core.subscribe({
-      onAgentRunStarted: async ({ copilotkit, agent: startedAgent }) => {
-        startNotifications += 1;
-        await Promise.resolve();
-        nestedResult = await copilotkit.runAgent({
-          agent: startedAgent,
-          runId: "after-await-nested",
-        });
-      },
-    });
+      let startNotifications = 0;
+      let nestedResult: unknown;
+      core.subscribe({
+        onAgentRunStarted: async ({ copilotkit, agent: startedAgent }) => {
+          startNotifications += 1;
+          await Promise.resolve();
+          nestedResult = await copilotkit.runAgent({
+            agent: startedAgent,
+            runId: "after-await-nested",
+          });
+        },
+      });
 
-    const outerRun = core.runAgent({ agent, runId: "outer-after-await" });
+      const outerRun = core.runAgent({ agent, runId: "outer-after-await" });
 
-    await withTimeout(
-      agent.waitForStreamCount(1),
-      500,
-      "nested run after await in onAgentRunStarted should start without deadlocking",
-    );
-    expect(agent.streams[0]?.input.runId).toBe("after-await-nested");
-    agent.streams[0]!.finish("nested-after-await-ok");
+      await withTimeout(
+        agent.waitForStreamCount(1),
+        500,
+        "nested run after await in onAgentRunStarted should start without deadlocking",
+      );
+      expect(agent.streams[0]?.input.runId).toBe("after-await-nested");
+      agent.streams[0]!.finish("nested-after-await-ok");
 
-    await withTimeout(
-      agent.waitForStreamCount(2),
-      500,
-      "outer run should resume after nested run completes",
-    );
-    expect(agent.streams[1]?.input.runId).toBe("outer-after-await");
-    agent.streams[1]!.finish("outer-after-await-ok");
+      await withTimeout(
+        agent.waitForStreamCount(2),
+        500,
+        "outer run should resume after nested run completes",
+      );
+      expect(agent.streams[1]?.input.runId).toBe("outer-after-await");
+      agent.streams[1]!.finish("outer-after-await-ok");
 
-    await withTimeout(outerRun, 500, "outerRun completion");
+      await withTimeout(outerRun, 500, "outerRun completion");
 
-    expect(startNotifications).toBe(1);
-    expect(nestedResult).toMatchObject({
-      newMessages: expect.arrayContaining([
-        expect.objectContaining({ content: "nested-after-await-ok" }),
-      ]),
-    });
-    expect(agent.maxConcurrentStreams).toBe(1);
-    expect(agent.startedOrder).toEqual([
-      { kind: "run", runId: "after-await-nested" },
-      { kind: "run", runId: "outer-after-await" },
-    ]);
-    expect(agent.isRunning).toBe(false);
-    expect(agent.abortRun).toBe(originalAbortRun);
-  });
+      expect(startNotifications).toBe(1);
+      expect(nestedResult).toMatchObject({
+        newMessages: expect.arrayContaining([
+          expect.objectContaining({ content: "nested-after-await-ok" }),
+        ]),
+      });
+      expect(agent.maxConcurrentStreams).toBe(1);
+      expect(agent.startedOrder).toEqual([
+        { kind: "run", runId: "after-await-nested" },
+        { kind: "run", runId: "outer-after-await" },
+      ]);
+      expect(agent.isRunning).toBe(false);
+      expect(agent.abortRun).toBe(originalAbortRun);
+    },
+  );
 
   it("detaches a newer replacement pipeline when the pipeline targeted by detachActiveRun changes during the await", async () => {
     const core = new CopilotKitCore({});
@@ -2058,58 +2095,61 @@ describe("CopilotKitCore serialization during AbstractAgent await onInitialize (
     expect(agent.isRunning).toBe(false);
   });
 
-  it("handles post-await onAgentRunStarted reentry closing over core while an independent run is already queued", async () => {
-    const core = new CopilotKitCore({});
-    const agent = new ControllableAbstractAgent();
-    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+  it.runIf(hasAsyncContextStorage)(
+    "handles post-await onAgentRunStarted reentry closing over core while an independent run is already queued",
+    async () => {
+      const core = new CopilotKitCore({});
+      const agent = new ControllableAbstractAgent();
+      core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
 
-    const startPaused = deferred<void>();
-    const releaseStart = deferred<void>();
-    let startCalls = 0;
-    core.subscribe({
-      onAgentRunStarted: async () => {
-        startCalls += 1;
-        if (startCalls === 1) {
-          startPaused.resolve();
-          await releaseStart.promise;
-          // Uses closed-over `core` and `agent` directly after awaiting.
-          await core.runAgent({ agent, runId: "nested-after-ext" });
-        }
-      },
-    });
+      const startPaused = deferred<void>();
+      const releaseStart = deferred<void>();
+      let startCalls = 0;
+      core.subscribe({
+        onAgentRunStarted: async () => {
+          startCalls += 1;
+          if (startCalls === 1) {
+            startPaused.resolve();
+            await releaseStart.promise;
+            // Uses closed-over `core` and `agent` directly after awaiting.
+            await core.runAgent({ agent, runId: "nested-after-ext" });
+          }
+        },
+      });
 
-    const runA = core.runAgent({ agent, runId: "run-a" });
-    await startPaused.promise;
+      const runA = core.runAgent({ agent, runId: "run-a" });
+      await startPaused.promise;
 
-    // Independent external run arrives while run A's onAgentRunStarted awaits.
-    const runExt = core.runAgent({ agent, runId: "run-ext" });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(agent.streams).toHaveLength(0);
+      // Independent external run arrives while run A's onAgentRunStarted awaits.
+      const runExt = core.runAgent({ agent, runId: "run-ext" });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(agent.streams).toHaveLength(0);
 
-    releaseStart.resolve();
+      releaseStart.resolve();
 
-    // All three runs must complete serially without deadlock or overlap.
-    await withTimeout(agent.waitForStreamCount(1), 500, "stream 1");
-    agent.streams[0]!.finish("done-1");
-    await withTimeout(agent.waitForStreamCount(2), 500, "stream 2");
-    agent.streams[1]!.finish("done-2");
-    await withTimeout(agent.waitForStreamCount(3), 500, "stream 3");
-    agent.streams[2]!.finish("done-3");
+      // All three runs must complete serially without deadlock or overlap.
+      await withTimeout(agent.waitForStreamCount(1), 500, "stream 1");
+      agent.streams[0]!.finish("done-1");
+      await withTimeout(agent.waitForStreamCount(2), 500, "stream 2");
+      agent.streams[1]!.finish("done-2");
+      await withTimeout(agent.waitForStreamCount(3), 500, "stream 3");
+      agent.streams[2]!.finish("done-3");
 
-    await withTimeout(
-      Promise.all([runA, runExt]),
-      500,
-      "all runs settle cleanly",
-    );
-    expect(agent.maxConcurrentStreams).toBe(1);
-    expect(agent.startedOrder).toEqual([
-      { kind: "run", runId: "run-ext" },
-      { kind: "run", runId: "nested-after-ext" },
-      { kind: "run", runId: "run-a" },
-    ]);
-    expect(agent.isRunning).toBe(false);
-  });
+      await withTimeout(
+        Promise.all([runA, runExt]),
+        500,
+        "all runs settle cleanly",
+      );
+      expect(agent.maxConcurrentStreams).toBe(1);
+      expect(agent.startedOrder).toEqual([
+        { kind: "run", runId: "run-ext" },
+        { kind: "run", runId: "nested-after-ext" },
+        { kind: "run", runId: "run-a" },
+      ]);
+      expect(agent.isRunning).toBe(false);
+    },
+  );
 
   it("returns promptly for a stale connectAgent when its targeted pipeline is replaced by a newer live connect during detachActiveRun", async () => {
     const core = new CopilotKitCore({});
@@ -2178,5 +2218,590 @@ describe("CopilotKitCore serialization during AbstractAgent await onInitialize (
     await withTimeout(Promise.all([connA, liveConnB]), 500, "connA & connB");
     expect(agent.maxConcurrentStreams).toBe(1);
     expect(agent.isRunning).toBe(false);
+  });
+
+  it("preserves class subscriber receiver and private fields across all unwrapped hooks during apply and onInitialize", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    class PrivateFieldSubscriber implements AgentSubscriber {
+      #eventCount = 0;
+      #contentCount = 0;
+      #messagesChangedCount = 0;
+      #deltas: string[] = [];
+      public hookOrder: string[] = [];
+      public publicCount = 0;
+
+      get counts() {
+        return {
+          events: this.#eventCount,
+          content: this.#contentCount,
+          messagesChanged: this.#messagesChangedCount,
+          deltas: [...this.#deltas],
+        };
+      }
+
+      onRunInitialized({
+        messages,
+      }: {
+        messages: readonly { id: string; role: string; content?: unknown }[];
+      }) {
+        this.hookOrder.push("onRunInitialized");
+        return {
+          messages: [
+            ...(messages as any[]),
+            { id: "init-msg", role: "user", content: "seeded" },
+          ],
+        };
+      }
+
+      onMessagesChanged() {
+        this.#messagesChangedCount += 1;
+        this.hookOrder.push("onMessagesChanged");
+      }
+
+      onEvent({ event }: { event: BaseEvent }) {
+        this.#eventCount += 1;
+        this.hookOrder.push(`onEvent:${event.type}`);
+      }
+
+      onTextMessageContentEvent({ event }: { event: { delta: string } }) {
+        this.#contentCount += 1;
+        this.publicCount += 1;
+        this.#deltas.push(event.delta);
+        this.hookOrder.push(`onTextMessageContentEvent:${event.delta}`);
+      }
+    }
+
+    const classSub = new PrivateFieldSubscriber();
+    agent.subscribe(classSub);
+
+    // Also verify frozen plain-object subscribers don't violate Proxy invariants.
+    const frozenEvents: string[] = [];
+    const frozenSub = Object.freeze({
+      onEvent({ event }: { event: BaseEvent }) {
+        frozenEvents.push(event.type);
+      },
+      onTextMessageContentEvent({ event }: { event: { delta: string } }) {
+        frozenEvents.push(`content:${event.delta}`);
+      },
+    });
+    agent.subscribe(frozenSub);
+
+    // Run with NO queued successor.
+    const run = core.runAgent({ agent, runId: "private-field-run" });
+    await withTimeout(agent.waitForStreamCount(1), 500, "stream 1 starts");
+    agent.streams[0]!.finish("hello-private");
+    await withTimeout(run, 500, "run completes with class subscriber");
+
+    expect(classSub.counts.content).toBe(1);
+    expect(classSub.counts.deltas).toEqual(["hello-private"]);
+    expect(classSub.counts.events).toBeGreaterThanOrEqual(5);
+    expect(classSub.counts.messagesChanged).toBeGreaterThanOrEqual(1);
+    expect(classSub.publicCount).toBe(1);
+    expect(classSub.hookOrder).toContain("onRunInitialized");
+    expect(classSub.hookOrder).toContain("onMessagesChanged");
+    expect(classSub.hookOrder).toContain(
+      "onTextMessageContentEvent:hello-private",
+    );
+    expect(frozenEvents).toContain("content:hello-private");
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("preserves receiver, private fields, hook order, and stopPropagation on a class subscriber defining onEvent and onTextMessageContentEvent without onRunInitialized", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    class ApplyOnlyPrivateSubscriber implements AgentSubscriber {
+      #count = 0;
+      #seen: string[] = [];
+
+      get count() {
+        return this.#count;
+      }
+
+      get seen() {
+        return [...this.#seen];
+      }
+
+      onEvent({ event }: { event: BaseEvent }) {
+        this.#seen.push(`first:onEvent:${event.type}`);
+      }
+
+      onTextMessageContentEvent({ event }: { event: { delta: string } }) {
+        this.#count += 1;
+        this.#seen.push(`first:content:${event.delta}`);
+        return { stopPropagation: true };
+      }
+    }
+
+    const secondContentCalls: string[] = [];
+    const sub = new ApplyOnlyPrivateSubscriber();
+    agent.subscribe(sub);
+    agent.subscribe({
+      onTextMessageContentEvent: ({ event }) => {
+        secondContentCalls.push(event.delta);
+      },
+    });
+
+    const run = core.runAgent({ agent, runId: "apply-only-private" });
+    await withTimeout(agent.waitForStreamCount(1), 500, "stream starts");
+    agent.streams[0]!.finish("chunk-1");
+    await withTimeout(run, 500, "run completes");
+
+    expect(sub.count).toBe(1);
+    expect(sub.seen).toContain("first:onEvent:TEXT_MESSAGE_CONTENT");
+    expect(sub.seen).toContain("first:content:chunk-1");
+    expect(sub.seen.indexOf("first:onEvent:TEXT_MESSAGE_CONTENT")).toBeLessThan(
+      sub.seen.indexOf("first:content:chunk-1"),
+    );
+    expect(secondContentCalls).toEqual([]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("delivers onRunErrorEvent and allows same-agent retry on an open-observable stream that goes idle on RUN_ERROR", async () => {
+    const core = new CopilotKitCore({});
+    const startedRunIds: string[] = [];
+    let emitRunErrorWithoutCompleting!: () => void;
+    const run1Started = deferred<void>();
+
+    class OpenErrorStreamAgent extends AbstractAgent {
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        startedRunIds.push(input.runId);
+        const isFirst = startedRunIds.length === 1;
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          if (isFirst) {
+            run1Started.resolve();
+            emitRunErrorWithoutCompleting = () => {
+              this.isRunning = false;
+              subscriber.next({
+                type: EventType.RUN_ERROR,
+                message: "open stream error",
+                code: "server_error",
+              });
+            };
+            return;
+          }
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_START,
+            messageId: `msg-${input.runId}`,
+            role: "assistant",
+          });
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_CONTENT,
+            messageId: `msg-${input.runId}`,
+            delta: "open-retry-ok",
+          });
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_END,
+            messageId: `msg-${input.runId}`,
+          });
+          subscriber.next({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          subscriber.complete();
+        });
+      }
+    }
+
+    const agent = new OpenErrorStreamAgent({
+      agentId: "open-error-agent",
+      threadId: "thread-1",
+    });
+    core.addAgent__unsafe_dev_only({ id: "open-error-agent", agent });
+
+    let retryPromise: Promise<unknown> | undefined;
+    const errorCodes: CopilotKitCoreErrorCode[] = [];
+    core.subscribe({
+      onError: async ({ code }) => {
+        errorCodes.push(code);
+        if (
+          code === CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT &&
+          !retryPromise
+        ) {
+          retryPromise = core.runAgent({ agent, runId: "open-retry" });
+          await retryPromise;
+        }
+      },
+    });
+
+    const run1 = core.runAgent({ agent, runId: "open-initial-error" });
+    await run1Started.promise;
+    emitRunErrorWithoutCompleting();
+
+    await withTimeout(
+      run1,
+      500,
+      "open stream error should retire once onError triggers retry",
+    );
+    expect(retryPromise).toBeDefined();
+    await withTimeout(retryPromise!, 500, "retry completes");
+    expect(startedRunIds).toEqual(["open-initial-error", "open-retry"]);
+    expect(errorCodes).toEqual([CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("degrades safely when process.getBuiltinModule and AsyncContext are unavailable (Node 20.0-20.15 / browsers) while preserving synchronous reentry guards", async () => {
+    const processRecord = process as unknown as Record<string, unknown>;
+    const globalRecord = globalThis as unknown as Record<string, unknown>;
+    const originalGetBuiltinDescriptor = Object.getOwnPropertyDescriptor(
+      processRecord,
+      "getBuiltinModule",
+    );
+    const originalAsyncContextDescriptor = Object.getOwnPropertyDescriptor(
+      globalRecord,
+      "AsyncContext",
+    );
+
+    try {
+      Object.defineProperty(processRecord, "getBuiltinModule", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalRecord, "AsyncContext", {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      vi.resetModules();
+
+      const { CopilotKitCore: FreshCore } = await import("../core");
+      const freshCore = new FreshCore({});
+      const agent = new ControllableAbstractAgent();
+      freshCore.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+      let reentryError: unknown;
+      agent.subscribe({
+        onRunInitialized: async () => {
+          try {
+            await freshCore.runAgent({ agent, runId: "sync-reentry-no-als" });
+          } catch (error) {
+            reentryError = error;
+          }
+        },
+      });
+
+      const outerRun = freshCore.runAgent({ agent, runId: "outer-no-als" });
+      await withTimeout(
+        agent.waitForStreamCount(1),
+        500,
+        "outer stream starts",
+      );
+      agent.streams[0]!.finish("done-no-als");
+      await withTimeout(outerRun, 500, "outer run settles");
+
+      expect(reentryError).toBeInstanceOf(Error);
+      expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+      expect(agent.startedOrder).toEqual([
+        { kind: "run", runId: "outer-no-als" },
+      ]);
+      expect(agent.isRunning).toBe(false);
+    } finally {
+      if (originalGetBuiltinDescriptor) {
+        Object.defineProperty(
+          processRecord,
+          "getBuiltinModule",
+          originalGetBuiltinDescriptor,
+        );
+      } else {
+        delete processRecord.getBuiltinModule;
+      }
+      if (originalAsyncContextDescriptor) {
+        Object.defineProperty(
+          globalRecord,
+          "AsyncContext",
+          originalAsyncContextDescriptor,
+        );
+      } else {
+        delete globalRecord.AsyncContext;
+      }
+      vi.resetModules();
+    }
+  });
+
+  it("does not deadlock when a core onError subscriber awaits a same-agent retry on onRunFailed with no-op detachActiveRun", async () => {
+    const core = new CopilotKitCore({});
+    const startedRunIds: string[] = [];
+
+    class FailOnceNoOpDetachAgent extends AbstractAgent {
+      override async detachActiveRun(): Promise<void> {}
+
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        startedRunIds.push(input.runId);
+        const attempt = startedRunIds.length;
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          if (attempt === 1) {
+            subscriber.error(new Error("transient source error"));
+            return;
+          }
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_START,
+            messageId: `msg-${input.runId}`,
+            role: "assistant",
+          });
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_CONTENT,
+            messageId: `msg-${input.runId}`,
+            delta: "retry-succeeded",
+          });
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_END,
+            messageId: `msg-${input.runId}`,
+          });
+          subscriber.next({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          subscriber.complete();
+        });
+      }
+    }
+
+    const agent = new FailOnceNoOpDetachAgent({
+      agentId: "fail-once-agent",
+      threadId: "thread-1",
+    });
+    core.addAgent__unsafe_dev_only({ id: "fail-once-agent", agent });
+
+    const errorCodes: CopilotKitCoreErrorCode[] = [];
+    let retried = false;
+    let retryResult: unknown;
+    core.subscribe({
+      onError: async ({ code }) => {
+        errorCodes.push(code);
+        if (
+          code === CopilotKitCoreErrorCode.AGENT_RUN_FAILED_EVENT &&
+          !retried
+        ) {
+          retried = true;
+          retryResult = await core.runAgent({
+            agent,
+            runId: "retry-after-fail",
+          });
+        }
+      },
+    });
+
+    await withTimeout(
+      core.runAgent({ agent, runId: "initial-fail" }),
+      500,
+      "initial failed run and awaited retry should not deadlock",
+    );
+
+    expect(retried).toBe(true);
+    expect(startedRunIds).toEqual(["initial-fail", "retry-after-fail"]);
+    expect(errorCodes).toEqual([
+      CopilotKitCoreErrorCode.AGENT_RUN_FAILED_EVENT,
+      CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
+    ]);
+    expect(retryResult).toMatchObject({
+      newMessages: expect.arrayContaining([
+        expect.objectContaining({ content: "retry-succeeded" }),
+      ]),
+    });
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("does not deadlock when a core onError subscriber awaits a same-agent retry on onRunErrorEvent with no-op detachActiveRun while preserving abort suppression and classification", async () => {
+    const core = new CopilotKitCore({});
+    const startedRunIds: string[] = [];
+
+    class RunErrorThenSucceedNoOpDetachAgent extends AbstractAgent {
+      override async detachActiveRun(): Promise<void> {}
+
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        startedRunIds.push(input.runId);
+        return new Observable<BaseEvent>((subscriber) => {
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          if (input.runId === "run-error-initial") {
+            subscriber.next({
+              type: EventType.RUN_ERROR,
+              message: "backend error",
+              code: "server_error",
+            });
+            subscriber.complete();
+            return;
+          }
+          if (input.runId === "run-error-locked") {
+            subscriber.next({
+              type: EventType.RUN_ERROR,
+              message: "Thread already running",
+              code: THREAD_ALREADY_RUNNING_ERROR_CODE,
+            });
+            subscriber.complete();
+            return;
+          }
+          if (input.runId === "run-error-aborted") {
+            this.abortRun();
+            subscriber.next({
+              type: EventType.RUN_ERROR,
+              message: "cancelled",
+              code: "server_error",
+            });
+            subscriber.complete();
+            return;
+          }
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_START,
+            messageId: `msg-${input.runId}`,
+            role: "assistant",
+          });
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_CONTENT,
+            messageId: `msg-${input.runId}`,
+            delta: "retry-after-run-error-ok",
+          });
+          subscriber.next({
+            type: EventType.TEXT_MESSAGE_END,
+            messageId: `msg-${input.runId}`,
+          });
+          subscriber.next({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+          });
+          subscriber.complete();
+        });
+      }
+    }
+
+    const agent = new RunErrorThenSucceedNoOpDetachAgent({
+      agentId: "run-error-retry-agent",
+      threadId: "thread-1",
+    });
+    core.addAgent__unsafe_dev_only({ id: "run-error-retry-agent", agent });
+
+    const errorCodes: CopilotKitCoreErrorCode[] = [];
+    let retried = false;
+    let retryResult: unknown;
+    core.subscribe({
+      onError: async ({ code }) => {
+        errorCodes.push(code);
+        if (
+          code === CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT &&
+          !retried
+        ) {
+          retried = true;
+          retryResult = await core.runAgent({
+            agent,
+            runId: "retry-after-run-error",
+          });
+        }
+      },
+    });
+
+    await withTimeout(
+      core.runAgent({ agent, runId: "run-error-initial" }),
+      500,
+      "RUN_ERROR and awaited retry should not deadlock",
+    );
+    expect(retried).toBe(true);
+    expect(startedRunIds).toEqual([
+      "run-error-initial",
+      "retry-after-run-error",
+    ]);
+    expect(retryResult).toMatchObject({
+      newMessages: expect.arrayContaining([
+        expect.objectContaining({ content: "retry-after-run-error-ok" }),
+      ]),
+    });
+
+    // Verify THREAD_ALREADY_RUNNING classification and local-abort suppression.
+    await withTimeout(
+      core.runAgent({ agent, runId: "run-error-locked" }),
+      500,
+      "locked run error",
+    );
+    await withTimeout(
+      core.runAgent({ agent, runId: "run-error-aborted" }),
+      500,
+      "aborted run error",
+    );
+
+    expect(errorCodes).toEqual([
+      CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT,
+      CopilotKitCoreErrorCode.AGENT_THREAD_LOCKED,
+    ]);
+    expect(agent.isRunning).toBe(false);
+  });
+
+  it("hides the provisional completion promise from reentrant onRunInitialized callers while exposing it to independent callers", async () => {
+    const core = new CopilotKitCore({});
+    const agent = new ControllableAbstractAgent();
+    core.addAgent__unsafe_dev_only({ id: "test-agent", agent });
+
+    const initEntered = deferred();
+    const releaseInit = deferred();
+    let seenInsideInit: Promise<void> | undefined = Promise.resolve();
+    let reentrantCompletionWaitRejected: unknown;
+    let initCalls = 0;
+
+    agent.subscribe({
+      onRunInitialized: async () => {
+        initCalls += 1;
+        if (initCalls === 1) {
+          seenInsideInit = getActiveRunCompletion(agent);
+          // A completion-aware caller inside onRunInitialized must not deadlock
+          // on the provisional completion handle; it falls through to core's
+          // reentry rejection instead.
+          const completion = getActiveRunCompletion(agent);
+          if (completion) {
+            await completion;
+          }
+          try {
+            await core.runAgent({ agent, runId: "reentrant-after-completion" });
+          } catch (error) {
+            reentrantCompletionWaitRejected = error;
+          }
+          initEntered.resolve();
+          await releaseInit.promise;
+        }
+      },
+    });
+
+    const run1 = core.runAgent({ agent, runId: "outer-completion-test" });
+    await withTimeout(
+      initEntered.promise,
+      500,
+      "reentrant completion check inside onRunInitialized must not deadlock",
+    );
+
+    expect(seenInsideInit).toBeUndefined();
+    expect(reentrantCompletionWaitRejected).toBeInstanceOf(Error);
+    expect((reentrantCompletionWaitRejected as Error).message).toMatch(
+      /onRunInitialized/,
+    );
+
+    // An independent caller outside onRunInitialized MUST still observe the
+    // provisional completion promise and wait for run1.
+    const externalCompletion = getActiveRunCompletion(agent);
+    expect(externalCompletion).toBeInstanceOf(Promise);
+
+    releaseInit.resolve();
+    await withTimeout(agent.waitForStreamCount(1), 500, "run1 starts");
+    agent.streams[0]!.finish("outer-done");
+    await withTimeout(run1, 500, "run1 settles");
+    await expect(externalCompletion).resolves.toBeUndefined();
+    expect(getActiveRunCompletion(agent)).toBeUndefined();
   });
 });
