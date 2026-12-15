@@ -15,6 +15,11 @@ export const ui = createGenerativeUI({
   id: "app",
   components: {
     Column: { component: Noop, slots: { children: "multiple" } },
+    Button: {
+      component: Noop,
+      props: z.object({ checks: z.array(z.unknown()).optional() }),
+      events: { onClick: { parameters: z.object({}) } },
+    },
     Text: { component: Noop, props: z.object({ text: z.string() }) },
   },
 });

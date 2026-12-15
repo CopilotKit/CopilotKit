@@ -49,6 +49,180 @@ describe("createA2UIRenderBridge", () => {
     expect(textOf(surface(), "title")).toBe("Hello");
   });
 
+  it("keeps visibility, watches, actions and envelope fields across patches", () => {
+    const { receive, surface } = setup();
+    const set = { do: "set", path: "/name", value: { $bind: "/draft" } };
+    receive({
+      type: "surface.create",
+      catalog: { id: "app" },
+      document: {
+        root: "go",
+        components: {
+          go: {
+            type: "Button",
+            catalog: "app",
+            a11y: { label: "Save" },
+            checks: [{ $bind: "/valid", message: "Missing name" }],
+            visible: { $bind: "/enabled" },
+            meta: {
+              "dev.standard-ui/a2ui": {
+                metadata: { extensions: { other: { id: 1 } } },
+              },
+            },
+            handlers: { onClick: [set] },
+            watch: {
+              "/draft": [
+                {
+                  do: "emit",
+                  name: "change",
+                  params: { text: { $bind: "/draft" } },
+                },
+              ],
+              "/save": [set],
+            },
+          },
+        },
+      },
+    });
+    const model = surface()?.model;
+    expect(surface()?.clientRejected).toEqual([]);
+    expect(surface()?.serverRejected).toEqual([]);
+    const write = {
+      functionCall: {
+        "@call": "setData",
+        args: { path: "/name", value: { "@path": "/draft" } },
+      },
+    };
+    expect(surface()?.operations.at(-1)).toMatchObject({
+      updateComponents: {
+        components: [
+          {
+            id: "root",
+            component: "Button",
+            catalogId: "app",
+            accessibility: { label: "Save" },
+            checks: [
+              { condition: { "@path": "/valid" }, message: "Missing name" },
+            ],
+            onClick: write,
+            metadata: {
+              extensions: {
+                other: { id: 1 },
+                copilotkit: {
+                  visible: { "@path": "/enabled" },
+                  watch: {
+                    "/draft": {
+                      event: {
+                        name: "change",
+                        context: { text: { "@path": "/draft" } },
+                      },
+                    },
+                    "/save": write,
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    });
+    receive({
+      type: "surface.update",
+      patch: [
+        { op: "replace", path: "/components/go/visible", value: false },
+        { op: "remove", path: "/components/go/watch" },
+        {
+          op: "replace",
+          path: "/components/go/handlers/onClick/0/value",
+          value: "New",
+        },
+      ],
+    });
+    expect(surface()?.model).toBe(model);
+    expect(surface()?.operations.at(-1)).toMatchObject({
+      updateComponents: {
+        components: [
+          {
+            onClick: { functionCall: { args: { value: "New" } } },
+            metadata: { extensions: { copilotkit: { visible: false } } },
+          },
+        ],
+      },
+    });
+    expect(surface()?.operations.at(-1)).not.toHaveProperty(
+      "updateComponents.components.0.metadata.extensions.copilotkit.watch",
+    );
+    expect(surface()?.clientRejected).toEqual([]);
+    expect(surface()?.serverRejected).toEqual([]);
+  });
+
+  it("wraps multiple roots in a catalog Column", () => {
+    const { receive, surface } = setup();
+    receive({
+      type: "surface.create",
+      catalog: { id: "app" },
+      document: {
+        root: ["a", "b"],
+        components: {
+          a: { type: "Text", props: { text: "A" } },
+          b: { type: "Text", props: { text: "B" } },
+        },
+      },
+    });
+    expect(surface()?.model.componentsModel.get("root")?.type).toBe("Column");
+    expect(surface()?.operations[1]).toMatchObject({
+      updateComponents: { components: [{ children: ["a", "b"] }] },
+    });
+    expect(surface()?.serverRejected).toEqual([]);
+  });
+
+  it("reports unsupported features without executing part of a guarded action", () => {
+    const { receive, surface } = setup();
+    receive({
+      type: "surface.create",
+      catalog: { id: "app" },
+      document: {
+        root: "go",
+        placeholders: false,
+        components: {
+          go: {
+            type: "Button",
+            handlers: {
+              onClick: [
+                { do: "emit", name: "buy", confirm: { title: "Buy?" } },
+              ],
+            },
+            watch: {
+              "/amount": [
+                { do: "emit", name: "first" },
+                { do: "emit", name: "second" },
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(surface()?.model.componentsModel.get("root")?.type).toBe("Button");
+    expect(surface()?.operations.at(-1)).not.toHaveProperty(
+      "updateComponents.components.0.onClick",
+    );
+    const reasons = surface()?.serverRejected.map((error) => error.reason);
+    expect(reasons).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("handlers.onClick"),
+        expect.stringContaining("watch./amount"),
+        expect.stringContaining("placeholders"),
+      ]),
+    );
+    receive({
+      type: "surface.update",
+      patch: [{ op: "replace", path: "", value: titleDocument("Fixed") }],
+    });
+    receive({ type: "surface.status", status: "ready" });
+    expect(surface()?.serverRejected).toEqual([]);
+    expect(textOf(surface(), "title")).toBe("Fixed");
+  });
+
   it("draws the other components when one component is unknown, and reports it", () => {
     const { receive, surface } = setup();
     const document = titleDocument("Hello");

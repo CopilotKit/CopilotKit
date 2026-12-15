@@ -11,6 +11,8 @@ import type {
 } from "@copilotkit/shared";
 import { exportA2UICatalog, isRecord } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
+import { diffDocuments } from "@standard_ui/ag-ui";
+import { managerComponent, projectDocument } from "./project-document";
 import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
 import type { A2uiFromCoreConverter, A2uiMessage } from "@standard_ui/a2ui";
 import type {
@@ -52,6 +54,8 @@ export interface A2UIRenderBridgeOptions {
 interface BridgedSurface {
   /** Keeps the A2UI mirror of the surface, so updates convert to small operations. */
   converter: A2uiFromCoreConverter<A2uiMessage>;
+  projection: ReturnType<typeof projectDocument>;
+  conversionErrors: string[];
   /** The cumulative A2UI operations that the manager gets. */
   operations: A2UIOperation[];
   /** The document data that the operations already hold. */
@@ -166,7 +170,10 @@ function componentOperations(
   return components.map(
     (component): A2UIOperation => ({
       version,
-      updateComponents: { surfaceId, components: [component] },
+      updateComponents: {
+        surfaceId,
+        components: [managerComponent(component)],
+      },
     }),
   );
 }
@@ -182,12 +189,17 @@ function catalogIdOf(state: SurfaceState, ui: GenerativeUI) {
  * Standard UI issue does not point at one A2UI operation, so `index` is the
  * position of the issue among these error issues: 0 for the first one.
  */
-function rejectionsOf(state: SurfaceState): GenerativeUIRejectedOperation[] {
+function rejectionsOf(
+  state: SurfaceState,
+  bridged: BridgedSurface,
+): GenerativeUIRejectedOperation[] {
   const errors = state.issues.filter((issue) => issue.severity === "error");
-  return errors.map((issue, index) => ({
-    index,
-    reason: `${issue.code}: ${issue.message}`,
-  }));
+  const reasons = [
+    ...errors.map((issue) => `${issue.code}: ${issue.message}`),
+    ...bridged.projection.errors,
+    ...bridged.conversionErrors,
+  ];
+  return reasons.map((reason, index) => ({ index, reason }));
 }
 
 /** True for the event of a user write: it has no message and changes only the data. */
@@ -219,8 +231,8 @@ function needsRebuild(event: SurfaceEvent) {
  *   each component. The manager then builds the surface again. A component
  *   that the manager rejects is dropped alone: the others still draw.
  * - `surface.update`, `surface.data` and `surface.delete` add their
- *   converted operations to the list. A2UI cannot hold some core features.
- *   The converter drops them.
+ *   converted operations to the list. CopilotKit extensions carry visibility
+ *   and watch bindings. Features without an equivalent become rejections.
  * - When a surface turns `ready` and the manager rejected some of its
  *   operations, the surface is built again from its final state. So a
  *   component that a later update fixed is no longer reported.
@@ -250,17 +262,24 @@ export function createA2UIRenderBridge({
 
   /** A new converter and operation list for the surface, from its state. */
   const rebuild = (key: string, state: SurfaceState) => {
-    const converter = adapter.fromCoreConverter({ onUnsupported: "drop" });
+    const converter = adapter.fromCoreConverter({ onUnsupported: "error" });
+    const projection = projectDocument(state.document, ui);
     const create = converter.convert({
       type: "surface.create",
       surfaceId: state.surfaceId,
       ...(state.catalog === undefined ? {} : { catalog: state.catalog }),
-      ...(state.document === undefined ? {} : { document: state.document }),
+      ...(projection.document === undefined
+        ? {}
+        : { document: projection.document }),
       ...(state.options === undefined ? {} : { options: state.options }),
       data: state.data,
     });
     const bridged: BridgedSurface = {
       converter,
+      projection,
+      conversionErrors: create.issues.map(
+        (issue) => `${issue.code}: ${issue.message}`,
+      ),
       operations: create.messages.flatMap(toOperations),
       documentData: documentDataOf(state),
     };
@@ -282,7 +301,11 @@ export function createA2UIRenderBridge({
     if (!event.changed.includes("status")) return false;
     if (event.surface.status !== "ready") return false;
     const current = manager.getSurface(scope.threadId, event.surfaceId);
-    return (current?.clientRejected.length ?? 0) > 0;
+    return (
+      (current?.clientRejected.length ?? 0) > 0 ||
+      (surfaces.get(surfaceKey(scope.threadId, event.surfaceId))
+        ?.conversionErrors.length ?? 0) > 0
+    );
   };
 
   const receive = (event: ClientEvent, scope: StandardUIRenderScope) => {
@@ -306,7 +329,27 @@ export function createA2UIRenderBridge({
       bridged.operations.push(...removal.messages.flatMap(toOperations));
     }
     if (!isRebuilt && event.message !== undefined) {
-      const converted = bridged.converter.convert(event.message);
+      let message: Record<string, unknown> = event.message;
+      if (event.message.type === "surface.update") {
+        const next = projectDocument(state.document, ui);
+        // Standard UI patches address the original document. After projection
+        // (e.g. visible moved into metadata) diff the two A2UI inputs instead.
+        if (next.projected || bridged.projection.projected) {
+          message = {
+            type: "surface.update",
+            surfaceId: state.surfaceId,
+            patch: diffDocuments(
+              bridged.projection.document ?? {},
+              next.document ?? {},
+            ),
+          };
+        }
+        bridged.projection = next;
+      }
+      const converted = bridged.converter.convert(message);
+      for (const issue of converted.issues) {
+        bridged.conversionErrors.push(`${issue.code}: ${issue.message}`);
+      }
       bridged.operations.push(...converted.messages.flatMap(toOperations));
       const documentData = documentDataOf(state);
       bridged.operations.push(
@@ -325,7 +368,7 @@ export function createA2UIRenderBridge({
       // A new array each time: the manager keeps the list it got.
       operations: [...bridged.operations],
       status: managerStatus(state.status),
-      rejected: rejectionsOf(state),
+      rejected: rejectionsOf(state, bridged),
     });
   };
 
