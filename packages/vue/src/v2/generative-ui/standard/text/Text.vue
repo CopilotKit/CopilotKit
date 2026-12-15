@@ -2,11 +2,17 @@
 import { computed } from "vue";
 import type { CSSProperties, VNode } from "vue";
 import type { z } from "zod";
-import { FONT_WEIGHT, px, textFont } from "@copilotkit/shared/generative-ui";
+import {
+  FONT_WEIGHT,
+  hasBlockMarkdown,
+  px,
+  textFont,
+} from "@copilotkit/shared/generative-ui";
 import type { textSchema } from "@copilotkit/shared/generative-ui";
 import { useGenerativeUIAccessibility } from "../../accessibility";
 import { useStandardStyles } from "../../standard-styles";
 import { InlineMarkdown } from "./inline-markdown";
+import Markdown from "./Markdown.vue";
 import { typographyStyle } from "./typography";
 
 defineOptions({ name: "CopilotGenerativeUIText" });
@@ -21,6 +27,8 @@ type TextProps = z.output<typeof textSchema>;
 const props = defineProps<{
   /** Text with inline markdown. A number shows as text. */
   text?: TextProps["text"];
+  /** A2UI basic-catalog variant; "caption" renders like Caption. */
+  variant?: TextProps["variant"];
   /** The flex grow of the text in a Row. Default 0. */
   weight?: TextProps["weight"];
   size?: TextProps["size"];
@@ -63,6 +71,7 @@ const source = computed(() =>
   props.text === undefined ? "" : String(props.text),
 );
 const hasChildren = () => (slots.children?.() ?? []).length > 0;
+const block = computed(() => hasBlockMarkdown(source.value));
 
 const style = computed<CSSProperties>(() => {
   const highlight =
@@ -77,7 +86,10 @@ const style = computed<CSSProperties>(() => {
   ]
     .filter(Boolean)
     .join(" ");
-  const typography = typographyStyle(props);
+  const typography = typographyStyle({
+    ...props,
+    color: props.color ?? (props.variant === "caption" ? "secondary" : undefined),
+  });
   const fontWeight = props.fontWeight
     ? FONT_WEIGHT[props.fontWeight]
     : props.strong
@@ -88,8 +100,13 @@ const style = computed<CSSProperties>(() => {
     // In a Row, text takes the width of its content, not 100%.
     flex: props.inline ? undefined : `${props.weight ?? 0} 1 auto`,
     minWidth: props.inline ? undefined : 0,
-    // Without a size, text takes the size and line height of the host.
-    ...(props.size ? textFont(props.size) : {}),
+    // Without a size, text takes the size and line height of the host;
+    // a caption variant takes the Caption size instead.
+    ...(props.size
+      ? textFont(props.size)
+      : props.variant === "caption" && props.fontSize === undefined
+        ? { fontSize: ".875em" }
+        : {}),
     ...(props.fontSize !== undefined ? { fontSize: px(props.fontSize) } : {}),
     ...(props.lineHeight !== undefined ? { lineHeight: props.lineHeight } : {}),
     minHeight: props.minLines ? `${props.minLines * 1.5}em` : undefined,
@@ -105,7 +122,10 @@ const style = computed<CSSProperties>(() => {
 
 <template>
   <span data-a2ui-text="" data-a2ui-std="" v-bind="aria" :style="style"
-    ><InlineMarkdown :text="source" /><template v-if="hasChildren()"
+    ><Markdown v-if="block" :text="source" /><InlineMarkdown
+      v-else
+      :text="source"
+    /><template v-if="hasChildren()"
       ><template v-if="text">{{ " " }}</template
       ><slot name="children" /></template
   ></span>
