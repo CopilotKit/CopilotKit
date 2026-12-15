@@ -85,6 +85,13 @@ const libraries: Library[] = [
     fenced: JSON.stringify({ messages: a2uiMessages }),
   },
   {
+    name: "A2UI Express",
+    format: a2uiFromCatalog({ inferenceFormat: "express" }),
+    fence: 'ui language="text/vnd.a2ui-express"',
+    args: JSON.stringify({ ui: 'root = ProductCard("Lamp")' }),
+    fenced: 'root = ProductCard("Lamp")',
+  },
+  {
     name: "OpenUI",
     format: createOpenUI({
       library: {
@@ -350,6 +357,21 @@ describe("StandardUIThreads", () => {
 
 describe("CopilotKitStandardUIMiddleware", () => {
   const format = a2uiFromCatalog();
+
+  it("teaches Express signatures and reports compiler errors to the agent", async () => {
+    const { input, output } = await run(
+      a2uiFromCatalog({ inferenceFormat: "express" }),
+      renderCall(JSON.stringify({ ui: "root = Unknown(" })),
+    );
+    expect(guideOf(input)).toContain("ProductCard(name)");
+    expect(guideOf(input)).toContain("Grammar Rules");
+    expect(guideOf(input)).not.toContain("Write a JSON array");
+    const result = output.find((e) => e.type === EventType.TOOL_CALL_RESULT);
+    expect(JSON.parse(String(result?.content))).toMatchObject({
+      status: "failed",
+      issues: [expect.objectContaining({ code: "PARSE_ERROR" })],
+    });
+  });
 
   it("reverts a malformed edit instead of replacing the previous document", async () => {
     const threads = new StandardUIThreads();

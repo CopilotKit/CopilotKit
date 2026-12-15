@@ -7,7 +7,7 @@ import type {
   MessagesSnapshotEvent,
   RunAgentInput,
 } from "@ag-ui/client";
-import { Observable } from "rxjs";
+import { Observable, concatMap, defer } from "rxjs";
 import { A2UI_MEDIA_TYPE } from "@standard_ui/a2ui";
 import {
   ActivityEncoder,
@@ -255,7 +255,7 @@ function withGuide(input: RunAgentInput, parts: (string | undefined)[]) {
  * run gets no tool and no guide. The producer still turns backend tool
  * results (`{ "standard-ui": [messages] }`) into surfaces.
  */
-function planRun(
+async function planRun(
   input: RunAgentInput,
   format: StandardUIV1 | GenerativeUIAdapterFactory,
 ) {
@@ -266,7 +266,8 @@ function planRun(
   if (!manifest?.hasComponents) {
     return { input, options: {}, targetIds, surfaceTargets } satisfies RunPlan;
   }
-  const adapter = typeof format === "function" ? format(manifest) : format;
+  const adapter =
+    typeof format === "function" ? await format(manifest) : format;
   const props = adapter["~standard-ui"];
   const catalog = { id: manifest.catalogId };
   // `syncData: "always"`: the client sends the values that the user set on
@@ -566,7 +567,16 @@ export class CopilotKitStandardUIMiddleware extends StandardUIMiddleware {
   override run(input: RunAgentInput, next: AbstractAgent) {
     const encoder = this.encoder(input.threadId);
     encoder.read(input);
-    const plan = planRun(input, this.format);
+    return defer(() => planRun(input, this.format)).pipe(
+      concatMap((plan) => this.runPlan(plan, encoder, next)),
+    );
+  }
+
+  private runPlan(
+    plan: RunPlan,
+    encoder: ActivityEncoder,
+    next: AbstractAgent,
+  ) {
     const producer = new StandardUIProducer({ ...plan.options, encoder });
     const reader =
       plan.targetIds.size > 0

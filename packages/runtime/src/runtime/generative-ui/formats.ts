@@ -34,7 +34,7 @@ export interface A2UIV09Format {
  */
 export type GenerativeUIAdapterFactory = (
   manifest: GenerativeUIManifest,
-) => StandardUIV1;
+) => StandardUIV1 | Promise<StandardUIV1>;
 
 /**
  * @experimental A format that the runtime option `generativeUI.format`
@@ -54,7 +54,9 @@ export type GenerativeUIRuntimeFormat =
 /**
  * @experimental The default format: an A2UI 1.0 adapter over the catalog
  * that the client sent. The agent writes A2UI 1.0 messages. The client gets
- * Standard UI documents.
+ * Standard UI documents. Set `inferenceFormat: "express"` for A2UI Express.
+ * The runtime gives the model the positional signatures of this catalog
+ * and compiles its program to A2UI 1.0 before validation.
  *
  * @example
  * ```ts
@@ -64,12 +66,106 @@ export type GenerativeUIRuntimeFormat =
  * });
  * ```
  */
-export function a2uiFromCatalog() {
-  const factory: GenerativeUIAdapterFactory = (manifest) =>
-    createA2uiAdapter({
-      catalogs: [toA2uiCatalog(exportA2UICatalogFromManifest(manifest))],
-    });
-  return factory;
+export function a2uiFromCatalog(
+  options: { inferenceFormat?: "json" | "express" } = {},
+): GenerativeUIAdapterFactory {
+  return (manifest) => {
+    const catalog = exportA2UICatalogFromManifest(manifest);
+    const adapter = createA2uiAdapter({ catalogs: [toA2uiCatalog(catalog)] });
+    if (options.inferenceFormat === "express") {
+      return expressAdapter(catalog, adapter);
+    }
+    return adapter;
+  };
+}
+
+/**
+ * Only the model writes Express. The SDK compiles and validates each block
+ * against the client's catalog. The JSON adapter converts the messages.
+ */
+async function expressAdapter(
+  catalog: Record<string, unknown>,
+  adapter: StandardUIV1,
+): Promise<StandardUIV1> {
+  const { Catalog, ExpressFormat } = await import("@a2ui/agent");
+  const format = new ExpressFormat([Catalog.fromJson(catalog)], {
+    allowedMessages: ["createSurface"],
+  });
+  const prompt = format.promptGenerator;
+  const parser = format.createParser();
+  const json = adapter["~standard-ui"];
+
+  // Each call or fence owns one stream, including concurrent calls on a run.
+  function openStream() {
+    const stream = parser.openStream({ wrapped: false });
+    const messages: unknown[] = [];
+    const issues: StandardUIV1.Issue[] = [];
+    function read(chunk?: string) {
+      if (issues.length) return;
+      try {
+        const parts = chunk === undefined ? stream.close() : stream.feed(chunk);
+        for (const part of parts) {
+          if (part.type === "a2ui") messages.push(...part.a2ui);
+        }
+      } catch (error) {
+        issues.push({
+          code: "PARSE_ERROR",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return {
+      push(chunk: string) {
+        const before = messages.length;
+        read(chunk);
+        return messages.length > before
+          ? { partial: true, document: messages.slice() }
+          : { partial: true };
+      },
+      end() {
+        read();
+        if (issues.length) return { issues };
+        if (!messages.length)
+          return {
+            issues: [
+              {
+                code: "PARSE_ERROR",
+                message: "Expected an A2UI Express program.",
+              },
+            ],
+          };
+        return { value: messages };
+      },
+    };
+  }
+
+  return {
+    "~standard-ui": {
+      version: 1,
+      vendor: "a2ui",
+      language: "text/vnd.a2ui-express",
+      catalog: json.catalog,
+      // The tool or fence delimits the program. The SDK's free-text
+      // preamble would tell the model to use sentinel tags instead.
+      instructions: () => {
+        const grammar = prompt
+          .generateBaseRules()
+          .replace(/^[\s\S]*?(?=## Grammar Rules)/, "");
+        return [
+          "Write one A2UI Express program with a root component. Use bare statements without <a2ui> tags.",
+          grammar,
+          prompt.generateCatalogInstructions(),
+        ].join("\n\n");
+      },
+      parser: openStream,
+      validate(value) {
+        const stream = openStream();
+        if (typeof value === "string") stream.push(value);
+        return stream.end();
+      },
+      toCore: (document, options) => json.toCore(document, options),
+    },
+  };
 }
 
 /**
