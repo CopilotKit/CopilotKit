@@ -11,9 +11,7 @@ Your agent writes UI in one library, and your app draws it with your own compone
 You set the library of each agent on the runtime. The runtime converts what the agent writes, so the chat draws the components of your catalog, whatever the library.
 
 <Callout type="warn" title="Preview">
-  The `@standard_ui/*` packages are in preview and are not on npm yet. The
-  `format` option is experimental. Its name and its values can change in a
-  minor release.
+  The `format` option is experimental. Its name and its values can change in a minor release.
 </Callout>
 
 ## Use A2UI: nothing to do
@@ -41,7 +39,9 @@ export const GET = handler;
 export const POST = handler;
 ```
 
-This is the same as `generativeUI: { format: a2uiFromCatalog() }`. You do not need to write it.
+The default is `generativeUI: { format: a2uiFromCatalog() }`. The agent sends A2UI JSON in the `messages` field of `render_ui`.
+
+To use **A2UI Express**, import `a2uiFromCatalog` from `@copilotkit/runtime` and set `generativeUI: { format: a2uiFromCatalog({ inferenceFormat: "express" }) }`. The runtime gives the agent your component signatures and compiles the Express program in the `ui` field to A2UI 1.0.
 
 ## Use another library for one agent
 
@@ -50,6 +50,7 @@ Each library has a Standard UI adapter. You give the adapter to the runtime:
 | Library     | Install                                | `format` value                                          |
 | ----------- | -------------------------------------- | ------------------------------------------------------- |
 | A2UI 1.0    | (built in)                             | `a2uiFromCatalog()` (the default)                       |
+| A2UI Express | (built in)                            | `a2uiFromCatalog({ inferenceFormat: "express" })`         |
 | OpenUI Lang | `npm install @standard_ui/openui`      | `createOpenUI({ library })`                             |
 | json-render | `npm install @standard_ui/json-render` | `jsonRender`, or `createJsonRenderAdapter({ catalog })` |
 | Hashbrown   | `npm install @standard_ui/hashbrown`   | `createHashbrownAdapter({ components })`                |
@@ -136,8 +137,8 @@ The provider in your app does not change.
 
 ### What the agent gets
 
-- **Tool transport**: the `render_ui` tool, with the schema and the instructions of the adapter. Each call shows a new surface. When your app has targets other than the chat, the tool also takes a `target` argument. See [Surfaces](/generative-ui/components/surfaces).
-- **Markdown transport**: no tool. The guide tells the agent to write its UI in a ```` ```ui ```` code fence, with the media type of the library in its `language` attribute, for example ```` ```ui language="text/vnd.openui-lang;version=1.0" ````. For A2UI, the fence is ```` ```a2ui ````. See [Markdown mode](/generative-ui/components/markdown-mode#write-blocks-of-another-library).
+- **Tool transport**: the `render_ui` tool, with the schema and the instructions of the adapter. To edit a surface, reuse the top-level `surfaceId` from the previous tool result. Omit it to create a surface. When your app has targets other than the chat, the tool also takes a `target` argument. See [Surfaces](/generative-ui/components/surfaces).
+- **Markdown transport**: no tool. The guide tells the agent to write its UI in a ```` ```ui ```` code fence, with the media type of the library in its `language` attribute, for example ```` ```ui language="text/vnd.openui-lang;version=1.0" ````. A2UI JSON uses ```` ```a2ui ````. Express uses ```` ```ui language="text/vnd.a2ui-express" ````. See [Markdown mode](/generative-ui/components/markdown-mode#write-blocks-of-another-library).
 
 ### json-render
 
@@ -252,9 +253,9 @@ The runtime reads the tool result on every run, for every library and both trans
 
 ## Limits
 
-- **One surface per call.** Each `render_ui` call and each code fence shows a new surface. The agent cannot change a surface that it showed before.
+- **Argument order.** For an edit, write `surfaceId` before the UI and after `target` if present. Reuse the component IDs you want to update.
 - **No target in a fence.** A code fence always shows its surface in the chat.
 - **TypeScript runtime.** `format` is an option of the TypeScript runtime.
-- **Frameworks.** This page covers React and Vue apps.
+- **Frameworks.** React, Vue and Angular support both transports. React Native supports the tool transport with a custom catalog.
 
 Ask your agent for a product now. It writes OpenUI Lang, json-render or Hashbrown, and the chat draws your own `ProductCard`.
