@@ -90,7 +90,7 @@
         "./packages/sdk-js/node_modules/@langchain/langgraph/dist/prebuilt/index.d.ts"
       ],
       "@modelcontextprotocol/sdk/*": [
-        "./packages/mcp-apps-renderer/node_modules/@modelcontextprotocol/sdk/dist/esm/*"
+        "./packages/core/node_modules/@modelcontextprotocol/sdk/dist/esm/*"
       ],
       "@react-native/metro-config": [
         "./node_modules/.kiira/node_modules/@react-native/metro-config/dist/index.d.ts"
@@ -121,6 +121,10 @@
       "@copilotkit/core/generative-ui": [
         "./packages/core/src/generative-ui/index.ts"
       ],
+      "@copilotkit/core/mcp-apps": ["./packages/core/src/mcp-apps/index.ts"],
+      "@copilotkit/core/mcp-apps/activity": [
+        "./packages/core/src/mcp-apps/activity.ts"
+      ],
       "@copilotkit/intelligence-langgraph": [
         "./packages/intelligence-langgraph/src/index.ts"
       ],
@@ -137,12 +141,6 @@
         "./packages/markdown/src/react-native/index.ts"
       ],
       "@copilotkit/markdown/vue": ["./packages/markdown/src/vue/index.ts"],
-      "@copilotkit/mcp-apps-renderer": [
-        "./packages/mcp-apps-renderer/src/index.ts"
-      ],
-      "@copilotkit/mcp-apps-renderer/activity": [
-        "./packages/mcp-apps-renderer/src/activity.ts"
-      ],
       "@copilotkit/react-core": ["./packages/react-core/src/index.ts"],
       "@copilotkit/react-core/context": [
         "./packages/react-core/src/context.ts"

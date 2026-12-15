@@ -27,7 +27,7 @@ import {
 import { AbstractAgent, EventType } from "@ag-ui/client";
 import type { BaseEvent, RunAgentInput, RunAgentResult } from "@ag-ui/client";
 import { Observable, Subject } from "rxjs";
-import { ɵresetFullscreenGate } from "@copilotkit/mcp-apps-renderer";
+import { ɵresetFullscreenGate } from "@copilotkit/core/mcp-apps";
 import { MCPAppsActivityType } from "../../MCPAppsActivityRenderer";
 import CopilotChat from "../CopilotChat.vue";
 import CopilotKitProvider from "../../../providers/CopilotKitProvider.vue";

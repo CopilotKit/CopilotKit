@@ -722,9 +722,6 @@ importers:
       '@copilotkit/learning':
         specifier: workspace:*
         version: link:../../../../../packages/learning
-      '@copilotkit/mcp-apps-renderer':
-        specifier: workspace:*
-        version: link:../../../../../packages/mcp-apps-renderer
       '@copilotkit/shared':
         specifier: workspace:*
         version: link:../../../../../packages/shared
@@ -1657,9 +1654,6 @@ importers:
       '@copilotkit/markdown':
         specifier: workspace:*
         version: link:../markdown
-      '@copilotkit/mcp-apps-renderer':
-        specifier: workspace:*
-        version: link:../mcp-apps-renderer
       '@copilotkit/shared':
         specifier: workspace:*
         version: link:../shared
@@ -2076,6 +2070,12 @@ importers:
       '@jetbrains/websandbox':
         specifier: ^1.1.3
         version: 1.1.3
+      '@modelcontextprotocol/ext-apps':
+        specifier: ^1.7.5
+        version: 1.7.5(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(zod@4.6.7)
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.0
+        version: 1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7)
       '@standard_ui/a2ui':
         specifier: 0.6.0
         version: 0.6.0(zod@4.6.7)
@@ -2312,37 +2312,6 @@ importers:
         specifier: ^3.5.46
         version: 3.5.47(typescript@5.8.2)
 
-  packages/mcp-apps-renderer:
-    dependencies:
-      '@copilotkit/shared':
-        specifier: workspace:*
-        version: link:../shared
-      '@modelcontextprotocol/ext-apps':
-        specifier: ^1.7.5
-        version: 1.7.5(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(zod@4.6.7)
-      '@modelcontextprotocol/sdk':
-        specifier: ^1.32.0
-        version: 1.32.2(@cfworker/json-schema@4.1.8)(zod@4.6.7)
-      zod:
-        specifier: ^4.2.0
-        version: 4.6.7
-    devDependencies:
-      '@ag-ui/client':
-        specifier: 1.0.5
-        version: 1.0.5(zod@4.6.7)
-      jsdom:
-        specifier: ^26.1.0
-        version: 26.1.0
-      tsdown:
-        specifier: ^0.20.3
-        version: 0.20.3(@arethetypeswrong/core@0.18.2)(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)(oxc-resolver@11.24.2)(publint@0.3.17)(synckit@0.11.12)(typescript@5.9.2)
-      typescript:
-        specifier: 5.9.2
-        version: 5.9.2
-      vitest:
-        specifier: ^3.2.4
-        version: 3.2.4(@edge-runtime/vm@5.0.0)(@types/debug@4.1.12)(@types/node@25.6.0)(@vitest/ui@3.2.4)(jiti@2.7.0)(jsdom@26.1.0)(less@4.6.7)(lightningcss@1.33.0)(sass@1.101.0)(terser@5.49.0)(tsx@4.21.0)(yaml@2.9.0)
-
   packages/react-core:
     dependencies:
       '@ag-ui/client':
@@ -2357,9 +2326,6 @@ importers:
       '@copilotkit/markdown':
         specifier: workspace:*
         version: link:../markdown
-      '@copilotkit/mcp-apps-renderer':
-        specifier: workspace:*
-        version: link:../mcp-apps-renderer
       '@copilotkit/shared':
         specifier: workspace:*
         version: link:../shared
@@ -2896,9 +2862,6 @@ importers:
       '@copilotkit/markdown':
         specifier: workspace:*
         version: link:../markdown
-      '@copilotkit/mcp-apps-renderer':
-        specifier: workspace:*
-        version: link:../mcp-apps-renderer
       '@copilotkit/shared':
         specifier: workspace:*
         version: link:../shared

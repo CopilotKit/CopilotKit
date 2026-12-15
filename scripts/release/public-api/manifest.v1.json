@@ -1026,6 +1026,36 @@
           }
         },
         {
+          "importPath": "@copilotkit/core/mcp-apps",
+          "exportKey": "./mcp-apps",
+          "kind": "code",
+          "conditions": {
+            "import": {
+              "types": "./dist/mcp-apps.d.mts",
+              "default": "./dist/mcp-apps.mjs"
+            }
+          },
+          "provenance": {
+            "kind": "package-json",
+            "path": "packages/core/package.json",
+            "selector": "exports[\"./mcp-apps\"]"
+          }
+        },
+        {
+          "importPath": "@copilotkit/core/mcp-apps/activity",
+          "exportKey": "./mcp-apps/activity",
+          "kind": "code",
+          "conditions": {
+            "import": "./dist/mcp-apps/activity.mjs",
+            "require": "./dist/mcp-apps/activity.cjs"
+          },
+          "provenance": {
+            "kind": "package-json",
+            "path": "packages/core/package.json",
+            "selector": "exports[\"./mcp-apps/activity\"]"
+          }
+        },
+        {
           "importPath": "@copilotkit/core/package.json",
           "exportKey": "./package.json",
           "kind": "metadata",
@@ -1423,97 +1453,6 @@
         "version": {
           "kind": "package-json",
           "path": "packages/markdown/package.json",
-          "selector": "version"
-        },
-        "releaseScope": {
-          "kind": "release-config",
-          "path": "release.config.json",
-          "selector": "scopes.monorepo.packages"
-        }
-      }
-    },
-    {
-      "name": "@copilotkit/mcp-apps-renderer",
-      "version": "1.92.0",
-      "sourceDirectory": "packages/mcp-apps-renderer",
-      "entrypoints": [
-        {
-          "importPath": "@copilotkit/mcp-apps-renderer",
-          "exportKey": ".",
-          "kind": "code",
-          "conditions": {
-            "import": {
-              "types": "./dist/index.d.mts",
-              "default": "./dist/index.mjs"
-            }
-          },
-          "provenance": {
-            "kind": "package-json",
-            "path": "packages/mcp-apps-renderer/package.json",
-            "selector": "exports[\".\"]"
-          }
-        },
-        {
-          "importPath": "@copilotkit/mcp-apps-renderer/activity",
-          "exportKey": "./activity",
-          "kind": "code",
-          "conditions": {
-            "import": {
-              "types": "./dist/activity.d.mts",
-              "default": "./dist/activity.mjs"
-            },
-            "require": {
-              "types": "./dist/activity.d.cts",
-              "default": "./dist/activity.cjs"
-            }
-          },
-          "provenance": {
-            "kind": "package-json",
-            "path": "packages/mcp-apps-renderer/package.json",
-            "selector": "exports[\"./activity\"]"
-          }
-        },
-        {
-          "importPath": "@copilotkit/mcp-apps-renderer/package.json",
-          "exportKey": "./package.json",
-          "kind": "metadata",
-          "conditions": "./package.json",
-          "provenance": {
-            "kind": "package-json",
-            "path": "packages/mcp-apps-renderer/package.json",
-            "selector": "exports[\"./package.json\"]"
-          }
-        }
-      ],
-      "compatibility": {
-        "engines": {
-          "node": ">=20"
-        },
-        "peerDependencies": {
-          "@ag-ui/client": "^1.0.2"
-        },
-        "provenance": [
-          {
-            "kind": "package-json",
-            "path": "packages/mcp-apps-renderer/package.json",
-            "selector": "engines"
-          },
-          {
-            "kind": "package-json",
-            "path": "packages/mcp-apps-renderer/package.json",
-            "selector": "peerDependencies"
-          }
-        ]
-      },
-      "provenance": {
-        "name": {
-          "kind": "package-json",
-          "path": "packages/mcp-apps-renderer/package.json",
-          "selector": "name"
-        },
-        "version": {
-          "kind": "package-json",
-          "path": "packages/mcp-apps-renderer/package.json",
           "selector": "version"
         },
         "releaseScope": {

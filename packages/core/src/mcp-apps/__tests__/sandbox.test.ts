@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/ext-apps";
 import { buildSandboxHTML } from "../sandbox";
@@ -68,7 +69,10 @@ describe("buildSandboxHTML", () => {
      * relay rules are tested as shipped rather than by string matching.
      */
     function bootProxy() {
-      const script = /<script>([\s\S]*)<\/script>/.exec(buildSandboxHTML())![1];
+      const script = /<script>([\s\S]*)<\/script>/.exec(
+        buildSandboxHTML(),
+      )?.[1];
+      if (!script) throw new Error("Missing sandbox proxy script");
       const parent = { postMessage: vi.fn() };
       const inner = {
         style: {},

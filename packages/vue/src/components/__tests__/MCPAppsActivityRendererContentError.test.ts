@@ -21,7 +21,7 @@ const { bindMcpAppSpy, sessionSpy } = vi.hoisted(() => {
   return { bindMcpAppSpy: vi.fn(() => session), sessionSpy: session };
 });
 
-vi.mock("@copilotkit/mcp-apps-renderer", () => ({
+vi.mock("@copilotkit/core/mcp-apps", () => ({
   bindMcpApp: bindMcpAppSpy,
 }));
 
