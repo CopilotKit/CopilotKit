@@ -373,6 +373,9 @@ export function CopilotChatAssistantMessage({
   const feedback = useMessageFeedback(message);
   const comment = useFeedbackComment(feedback);
   const rating = feedback?.feedback?.rating;
+  // Without Automatic Learning there is no feedback store, so the selected
+  // thumb is kept here and drives the same highlight and `aria-pressed`.
+  const [localRating, setLocalRating] = useState<MessageFeedbackRating>();
   const root = useRef<HTMLDivElement>(null);
   // The chosen thumb the comment popover points at, and the rating the open
   // comment answers.
@@ -405,7 +408,12 @@ export function CopilotChatAssistantMessage({
     value: MessageFeedbackRating,
     event?: React.MouseEvent<HTMLButtonElement>,
   ): boolean => {
-    if (!feedback) return true;
+    if (!feedback) {
+      // Same toggle as with Learning: a removed rating does not reach the app.
+      const removed = localRating === value;
+      setLocalRating(removed ? undefined : value);
+      return !removed;
+    }
     if (rating === value) {
       comment.close({ save: false });
       feedback.clear();
@@ -420,7 +428,11 @@ export function CopilotChatAssistantMessage({
 
   /** Props that let the chosen thumb open and point at its comment. */
   const thumbFeedbackProps = (value: MessageFeedbackRating) => {
-    if (!feedback) return {};
+    if (!feedback) {
+      // Only a thumb with a handler is a toggle; a thumb without one stays plain.
+      const handled = value === "up" ? onThumbsUp : onThumbsDown;
+      return handled ? { "aria-pressed": localRating === value } : {};
+    }
     const thumb = { "data-copilotkit-rating": value };
     if (rating !== value) return { ...thumb, "aria-pressed": false };
     const enter = (target: HTMLElement, via: "pointer" | "focus") => {

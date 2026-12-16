@@ -1,7 +1,7 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { AssistantMessage } from "@ag-ui/core";
+import type { AssistantMessage } from "@ag-ui/core";
 import { CopilotChatAssistantMessage } from "../CopilotChatAssistantMessage";
 import { CopilotChatConfigurationProvider } from "../../../providers/CopilotChatConfigurationProvider";
 import { CopilotKitProvider } from "../../../providers/CopilotKitProvider";
@@ -68,5 +68,97 @@ describe("CopilotChatAssistantMessage thumbs callbacks (#3457)", () => {
     expect(arg).toHaveProperty("role", "assistant");
     expect(arg).toHaveProperty("content", "Hello from the assistant");
     expect(arg).not.toHaveProperty("nativeEvent");
+  });
+});
+
+// The lucide icon fills when its thumb is pressed.
+const fillOf = (button: HTMLElement) =>
+  button.querySelector("svg")?.getAttribute("fill");
+
+describe("CopilotChatAssistantMessage thumbs selection without Automatic Learning", () => {
+  const message: AssistantMessage = {
+    id: "msg-2",
+    role: "assistant",
+    content: "Selection state check",
+  };
+
+  const thumbsUp = () => screen.getByTestId("copilot-thumbs-up-button");
+  const thumbsDown = () => screen.getByTestId("copilot-thumbs-down-button");
+
+  it("marks the clicked thumb pressed and fills its icon when only onThumbsUp is passed", () => {
+    const onThumbsUp = vi.fn();
+    renderWithProvider(
+      <CopilotChatAssistantMessage message={message} onThumbsUp={onThumbsUp} />,
+    );
+
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("false");
+    expect(fillOf(thumbsUp())).toBe("none");
+
+    fireEvent.click(thumbsUp());
+
+    expect(onThumbsUp).toHaveBeenCalledTimes(1);
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("true");
+    expect(fillOf(thumbsUp())).toBe("currentColor");
+  });
+
+  it("clicking the selected thumb clears it without calling onThumbsUp again", () => {
+    const onThumbsUp = vi.fn();
+    renderWithProvider(
+      <CopilotChatAssistantMessage message={message} onThumbsUp={onThumbsUp} />,
+    );
+
+    fireEvent.click(thumbsUp());
+    fireEvent.click(thumbsUp());
+
+    expect(onThumbsUp).toHaveBeenCalledTimes(1);
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("false");
+    expect(fillOf(thumbsUp())).toBe("none");
+  });
+
+  it("switches the selection from up to down when both callbacks are passed", () => {
+    const onThumbsUp = vi.fn();
+    const onThumbsDown = vi.fn();
+    renderWithProvider(
+      <CopilotChatAssistantMessage
+        message={message}
+        onThumbsUp={onThumbsUp}
+        onThumbsDown={onThumbsDown}
+      />,
+    );
+
+    fireEvent.click(thumbsUp());
+    fireEvent.click(thumbsDown());
+
+    expect(onThumbsUp).toHaveBeenCalledTimes(1);
+    expect(onThumbsDown).toHaveBeenCalledTimes(1);
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("false");
+    expect(fillOf(thumbsUp())).toBe("none");
+    expect(thumbsDown().getAttribute("aria-pressed")).toBe("true");
+    expect(fillOf(thumbsDown())).toBe("currentColor");
+  });
+
+  it("tracks a thumbs-down selection when only onThumbsDown is passed", () => {
+    const onThumbsDown = vi.fn();
+    renderWithProvider(
+      <CopilotChatAssistantMessage
+        message={message}
+        onThumbsDown={onThumbsDown}
+      />,
+    );
+
+    fireEvent.click(thumbsDown());
+
+    expect(onThumbsDown).toHaveBeenCalledTimes(1);
+    expect(thumbsDown().getAttribute("aria-pressed")).toBe("true");
+    expect(fillOf(thumbsDown())).toBe("currentColor");
+  });
+
+  it("leaves aria-pressed off a thumb that has no handler", () => {
+    renderWithProvider(
+      <CopilotChatAssistantMessage message={message} onThumbsUp={vi.fn()} />,
+    );
+
+    expect(thumbsUp().hasAttribute("aria-pressed")).toBe(true);
+    expect(screen.queryByTestId("copilot-thumbs-down-button")).toBeNull();
   });
 });
