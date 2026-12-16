@@ -16,6 +16,21 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.93.0 - 2026-12-16
+
+This release updates the MCP Apps widget sandbox in `@copilotkit/mcp-apps-renderer` ([#8830](https://github.com/CopilotKit/CopilotKit/pull/8830)). We recommend upgrading.
+
+### Breaking Changes
+
+If your widget makes requests, embeds frames, or loads remote assets, update `_meta.ui.csp` on the UI resource your MCP server returns.
+
+- List the origins your widget contacts through `fetch`, XHR, or WebSocket in `connectDomains`. Include your page's own origin if the widget makes requests to it. Without a list, the browser blocks these connections.
+- List origins for nested iframes in `frameDomains`. Without a list, the browser blocks nested frames.
+- List additional origins for images, styles, fonts, media, and scripts in `resourceDomains`. The page's origin, `data:`, and `blob:` remain available. Inline styles and scripts still work. Scripts can still load from `localhost` on any port.
+- Replace native form submissions with bridge tool calls. Use `ui/open-link` for external links. The host limits the relay to the widget frame and closes it when it detects navigation.
+
+See the [MCP Apps migration guide](https://github.com/CopilotKit/CopilotKit/blob/8295895952daa8b32d46ca3cf880d37473306fd9/showcase/shell-docs/src/content/docs/migrate/mcp-apps-sandbox.mdx) for examples.
+
 ## 1.92.1 - 2026-12-13
 
 This release improves streaming reliability and run handling in the runtime, adds accessibility and production polish to the A2UI and Inspector surfaces, and fixes several chat input and message-queueing issues in React. It also includes a security fix — upgrading is recommended.
