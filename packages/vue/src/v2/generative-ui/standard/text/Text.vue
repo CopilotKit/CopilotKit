@@ -5,7 +5,6 @@ import type { z } from "zod";
 import {
   FONT_WEIGHT,
   hasBlockMarkdown,
-  underlineToHtml,
   px,
   textFont,
 } from "@copilotkit/shared/generative-ui";
@@ -73,8 +72,6 @@ const source = computed(() =>
 );
 const hasChildren = () => (slots.children?.() ?? []).length > 0;
 const block = computed(() => hasBlockMarkdown(source.value));
-// StreamMarkdown has no ++underline++ extension; rewrite it as <u>.
-const blockSource = computed(() => underlineToHtml(source.value));
 
 const style = computed<CSSProperties>(() => {
   const highlight =
@@ -125,7 +122,7 @@ const style = computed<CSSProperties>(() => {
 
 <template>
   <span data-a2ui-text="" data-a2ui-std="" v-bind="aria" :style="style"
-    ><Markdown v-if="block" :text="blockSource" /><InlineMarkdown
+    ><Markdown v-if="block" :text="source" underline /><InlineMarkdown
       v-else
       :text="source"
     /><template v-if="hasChildren()"

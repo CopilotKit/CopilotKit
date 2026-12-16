@@ -240,11 +240,16 @@ export function hasBlockMarkdown(text: string): boolean {
  */
 export function underlineToHtml(text: string): string {
   return text
-    .split(/(```[\s\S]*?```|`[^`]*`)/g)
+    .split(
+      /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|``[\s\S]*?``|`[^`]*`)/g,
+    )
     .map((part, index) =>
       index % 2 === 1
         ? part
-        : part.replace(/\+\+([^\s+](?:[^+]*[^\s+])?)\+\+/g, "<u>$1</u>"),
+        : part.replace(
+            /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
+            "<u>$1</u>",
+          ),
     )
     .join("");
 }
