@@ -39,13 +39,13 @@ test("gives web frontends the web-only pages", () => {
 });
 
 test("keeps web-only pages off mobile and channel frontends", () => {
-  for (const id of ["react-native", "slack", "teams"] as const) {
+  for (const id of ["react-native", "flutter", "slack", "teams"] as const) {
     for (const slug of WEB_ONLY) {
       expect(frontendHasPage(id, slug), `${id} ${slug}`).toBe(false);
     }
   }
-  for (const slug of WEB_ONLY) {
-    expect(sidebar("react-native")).not.toContain(slug);
+  for (const id of ["react-native", "flutter"] as const) {
+    for (const slug of WEB_ONLY) expect(sidebar(id), id).not.toContain(slug);
   }
 });
 
