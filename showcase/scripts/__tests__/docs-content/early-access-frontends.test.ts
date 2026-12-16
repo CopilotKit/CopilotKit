@@ -73,6 +73,7 @@ describe("the frontend list", () => {
       "vue",
       "angular",
       "react-native",
+      "flutter",
       "slack",
       "teams",
       ...EARLY_ACCESS,

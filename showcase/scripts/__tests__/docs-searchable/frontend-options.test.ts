@@ -12,10 +12,11 @@ import {
   shouldNavigateFrontendSelection,
 } from "../../lib/docs-searchable/frontend-options";
 import {
+  buildAppFrontendNavTree,
   frontendHasPage,
   getFrontendContentSlug,
   getFrontendCanonicalSlug,
-  getFrontendReferenceSlug,
+  getFrontendReferenceHref,
   getFrontendQuickstartNavTree,
 } from "../../lib/docs-searchable/frontend-page-content";
 import {
@@ -405,13 +406,26 @@ test("keeps the sidebar section in nested guide breadcrumbs", () => {
 });
 
 test("routes frontend sidebars to the most specific reference docs available", () => {
-  expect(getFrontendReferenceSlug("angular")).toBe("reference/angular");
-  expect(getFrontendReferenceSlug("react-native")).toBe(
-    "reference/react-native",
+  expect(getFrontendReferenceHref("angular")).toBe("/reference/angular");
+  expect(getFrontendReferenceHref("react-native")).toBe(
+    "/reference/react-native",
   );
-  expect(getFrontendReferenceSlug("slack")).toBe("reference/channels");
-  expect(getFrontendReferenceSlug("vue")).toBe("reference/vue");
-  expect(getFrontendReferenceSlug("teams")).toBe("reference/channels");
+  expect(getFrontendReferenceHref("slack")).toBe("/reference/channels");
+  expect(getFrontendReferenceHref("vue")).toBe("/reference/vue");
+  expect(getFrontendReferenceHref("teams")).toBe("/reference/channels");
+  expect(getFrontendReferenceHref("flutter")).toBe(
+    "https://pub.dev/documentation/copilotkit_flutter/0.1.0/",
+  );
+});
+
+test("links Flutter's reference row to the Dart API docs, off-site", () => {
+  const reference = buildAppFrontendNavTree("flutter").at(-1);
+  expect(reference).toEqual({
+    type: "page",
+    title: "Reference docs",
+    slug: "",
+    href: "https://pub.dev/documentation/copilotkit_flutter/0.1.0/",
+  });
 });
 
 test("keeps Vue sidebar links reachable", () => {
