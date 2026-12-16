@@ -114,10 +114,16 @@ import {
 
 isGenerativeUIActivity satisfies <M extends GenerativeUIActivityMessage>(
   message: M,
-) => message is M & { role: "activity"; activityType: "generative-ui-surface" };
+) => message is M & {
+  role: "activity";
+  activityType: "generative-ui-surface" | "standard-ui";
+};
 ```
 
-True for the activity messages that carry a generated surface: `role` is `"activity"` and `activityType` is the generative UI activity type. It is a type guard, so `agent.messages.filter(isGenerativeUIActivity)` gives activity messages. It does not check the content; `GenerativeUIActivity` does.
+`isGenerativeUIActivity` returns `true` when `role` is `"activity"` and
+`activityType` is `"generative-ui-surface"` or `"standard-ui"`. Use
+`agent.messages.filter(isGenerativeUIActivity)` to select those messages.
+The `GenerativeUIActivity` component checks their content.
 
 ## Usage
 
