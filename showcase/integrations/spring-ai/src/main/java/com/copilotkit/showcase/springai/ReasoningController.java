@@ -62,13 +62,16 @@ import java.util.regex.Pattern;
  * <h2>Why a custom controller (not StreamingToolAgent + AgUiService)</h2>
  * <p>Two independent gaps force a bespoke SSE path:</p>
  * <ol>
- *   <li><b>Spring AI drops the reasoning channel.</b> Spring AI 1.0.1's OpenAI
- *       {@code ChatClient} only surfaces {@code delta.content} / tool calls; it
- *       discards the {@code delta.reasoning_content} side-channel that aimock
+ *   <li><b>Spring AI 1.0.1 dropped the reasoning channel.</b> Its OpenAI
+ *       {@code ChatClient} only surfaced {@code delta.content} / tool calls; it
+ *       discarded the {@code delta.reasoning_content} side-channel that aimock
  *       fixtures (the {@code reasoning} field) and reasoning models emit. So we
  *       call the OpenAI-compatible chat-completions endpoint directly
  *       (streaming) and read BOTH channels ourselves — exactly what AG2's
- *       reference does after rejecting autogen's stock {@code AGUIStream}.</li>
+ *       reference does after rejecting autogen's stock {@code AGUIStream}.
+ *       Spring AI 2.1 now surfaces it ({@code AssistantMessage.getReasoning()}),
+ *       so this controller could move to {@code ChatClient}; see
+ *       PARITY_NOTES.md.</li>
  *   <li><b>The AG-UI Java SDK has no REASONING_MESSAGE_* event types.</b> The
  *       SDK's {@code EventType} enum + Jackson {@code EventMixin} only know
  *       THINKING_* (which {@code @ag-ui/client} silently drops) — there is no

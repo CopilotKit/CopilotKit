@@ -2,12 +2,11 @@
 
 ## What This Demo Shows
 
-**Status: unsupported for progressive shared-state streaming with Spring AI 1.0.1 public APIs.** The demo route and document panel remain available to show the intended wiring.
+Streaming of a tool argument straight into shared agent state: the document grows in the UI while the tool call is still in flight.
 
-The intended behavior is to copy each partial `write_document.content` value into `state.document` while the tool call runs. Spring AI 1.0.1 merges tool-call arguments before the controller receives them, so this integration cannot provide genuine within-turn document progression.
-
-- **Document panel**: displays `state.document` with a character count.
-- **Run indicator**: the cursor and "LIVE" badge reflect `agent.isRunning`. They do not prove that document updates arrive per token.
+- **Live document panel**: `state.document` is shown in a document view with a blinking cursor and a "LIVE" badge.
+- **Argument deltas into state**: each streamed chunk of the `write_document` tool's `content` argument updates the `document` state key.
+- **Char counter**: a running character count shows the document growing.
 
 ## How to Interact
 
@@ -17,12 +16,12 @@ Click a suggestion chip, or try:
 - "Draft a polite email declining a meeting next Tuesday afternoon."
 - "Write a 2-paragraph explanation of quantum computing for a curious teenager."
 
-Do not expect the document to fill in token by token. A final document update alone does not demonstrate progressive streaming.
+Watch the document panel fill in as the agent writes.
 
 ## Technical Details
 
-The Java `SharedStateStreamingController` handles `/shared-state-streaming/run` through `AgUiService`. Its agent subscribes to `request.stream().chatResponse()` and reads `AssistantMessage.ToolCall.arguments()`. The handler attempts to extract `write_document.content`, assign it to the `document` state key, and emit `STATE_SNAPSHOT` events.
+The Java `SharedStateStreamingController` handles `/shared-state-streaming/run` through `AgUiService`. It streams the model call with `ChatClient.stream()` and does not let Spring AI run the tool.
 
-In Spring AI 1.0.1, `OpenAiApi.chatCompletionStream(...)` merges tool-call argument chunks before they reach this subscription. The public streaming options expose no switch to disable that merge. Thus, provider argument deltas do not become incremental document values through this API.
+Since Spring AI 2, each raw tool-call argument delta arrives as a partial `ToolCallPart` (attribute `partial=true`); the merged tool call only arrives in the final chunk. The controller appends the `write_document` deltas, parses the partial value of `content`, writes it to `state.document` and emits a `STATE_SNAPSHOT` for each delta. (Spring AI 1.0.1 merged the deltas before the controller could see them, so this demo did not stream before the Spring AI 2 upgrade.)
 
-On the frontend, `useAgent` subscribes to `UseAgentUpdate.OnStateChanged` and `UseAgentUpdate.OnRunStatusChanged`. These subscriptions update the document panel and run indicator when the corresponding events arrive. They cannot recover intermediate values that the backend API does not expose.
+On the frontend, `useAgent` subscribes to `UseAgentUpdate.OnStateChanged` and `UseAgentUpdate.OnRunStatusChanged`, which re-render the document panel and the run indicator.

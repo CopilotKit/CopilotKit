@@ -3,7 +3,8 @@
     "description": "D6 fixtures for spring-ai / shared-state-streaming",
     "sourceFile": "d5-all.json",
     "copiedFrom": "langgraph-python",
-    "created": "2026-05-21"
+    "created": "2026-05-21",
+    "note": "spring-ai streams write_document's `content` argument; SharedStateStreamingController reads the partial ToolCallPart deltas (Spring AI 2) and emits a growing state.document per delta. One model call per pill: the controller handles write_document itself and does not re-invoke the model. Document texts copied from langgraph-typescript."
   },
   "fixtures": [
     {
@@ -14,6 +15,51 @@
       },
       "response": {
         "content": "Streaming state updates: counter advanced from 0 through 1, 2, 3, 4 to 5. Each intermediate value was reflected in the shared state and visible to the UI mid-stream."
+      }
+    },
+    {
+      "match": {
+        "userMessage": "poem about autumn leaves",
+        "context": "spring-ai"
+      },
+      "response": {
+        "toolCalls": [
+          {
+            "id": "call_d6_spring_write_document_poem",
+            "name": "write_document",
+            "arguments": "{\"content\": \"Crimson and amber in slow descent, / each leaf a quiet ledger of summer spent. / The wind, a courier with nothing to say, / files them gently into the morning's gray. / Somewhere a kettle hums, and afternoons grow brief \\u2014 / autumn keeps its books in vermilion and gold leaf.\"}"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "userMessage": "polite email declining",
+        "context": "spring-ai"
+      },
+      "response": {
+        "toolCalls": [
+          {
+            "id": "call_d6_spring_write_document_email",
+            "name": "write_document",
+            "arguments": "{\"content\": \"Hi \\u2014 thanks for sending the invite for Tuesday afternoon. Unfortunately I won't be able to make it this week. I'd love to find time later in the month if your schedule allows. In the meantime, feel free to send any pre-reads my way and I'll review them async so we don't lose momentum. Best, [name]\"}"
+          }
+        ]
+      }
+    },
+    {
+      "match": {
+        "userMessage": "quantum computing for a curious teenager",
+        "context": "spring-ai"
+      },
+      "response": {
+        "toolCalls": [
+          {
+            "id": "call_d6_spring_write_document_quantum",
+            "name": "write_document",
+            "arguments": "{\"content\": \"A regular computer stores information in bits \\u2014 tiny switches that are either on (1) or off (0). A quantum computer uses qubits, which can sit in a fuzzy superposition of both states at once until you check them. Stack many qubits together and they can explore lots of possibilities in parallel, which is why people are excited.\\n\\nThis doesn't make quantum computers faster at everything. They're great at problems with hidden structure \\u2014 like factoring big numbers, simulating molecules, or searching certain databases \\u2014 but useless for, say, opening Excel. Today's machines are noisy and small, so we mostly use them to test ideas rather than replace your laptop.\"}"
+          }
+        ]
       }
     }
   ]

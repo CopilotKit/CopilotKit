@@ -13,6 +13,8 @@ import com.copilotkit.showcase.springai.agui.State;
 import com.agui.community.core.message.ToolCall;
 import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.util.StringUtils;
@@ -53,15 +55,6 @@ import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEv
  * Shared State Streaming demo — dedicated controller at
  * {@code /shared-state-streaming/run}.
  *
- * <p><b>Spring AI 1.0.1 limitation:</b> The streaming descriptions below
- * describe intended wiring, not a supported genuine document progression
- * capability on the installed version. {@code OpenAiApi.chatCompletionStream()}
- * merges tool-call argument deltas before {@code ChatModel}/{@code ChatClient}
- * can observe them; the public APIs expose no option to disable this merge.
- * This controller therefore cannot receive growing tool arguments across
- * chunks to produce the described per-token document updates. Final document
- * values alone do not demonstrate genuine within-turn progression.
- *
  * Demonstrates per-token state streaming for Spring AI, mirroring the
  * LangGraph Python reference's {@code StateStreamingMiddleware} pattern.
  * The agent has a {@code write_document} tool. As the LLM streams the
@@ -71,13 +64,13 @@ import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEv
  * The frontend's {@code useAgent({ updates: [OnStateChanged] })} subscription
  * re-renders on each snapshot, producing per-token document updates.
  *
- * <p><b>Implementation approach:</b> Spring AI's {@code ChatClient.stream()}
- * delivers accumulated tool call arguments across chunks. On each chunk that
- * carries tool call data for {@code write_document}, we extract the partial
- * value of the {@code content} JSON key and emit a {@code STATE_SNAPSHOT}
- * with the growing document. This avoids the need for the AG-UI Java SDK
- * to support {@code StateDeltaEvent} with a {@code delta} field (the current
- * SDK version has an empty {@code StateDeltaEvent} class with no payload).
+ * <p><b>Implementation approach:</b> Spring AI 2's {@code ChatClient.stream()}
+ * delivers each raw tool-call argument delta as a partial
+ * {@link ToolCallPart}. We append the deltas for {@code write_document},
+ * extract the partial value of the {@code content} JSON key and emit a
+ * {@code STATE_SNAPSHOT} with the growing document. (Spring AI 1.0.1 merged
+ * the deltas before the controller saw them, so this demo could not stream
+ * until the Spring AI 2 upgrade.)
  */
 @RestController
 public class SharedStateStreamingController {
@@ -227,6 +220,9 @@ public class SharedStateStreamingController {
             // Track the write_document tool call arguments as they accumulate
             AtomicReference<String> lastDocContent = new AtomicReference<>("");
             CopyOnWriteArrayList<DetectedToolCall> detectedToolCalls = new CopyOnWriteArrayList<>();
+            // Raw write_document argument text built up from the streamed
+            // deltas, keyed by tool call id.
+            java.util.Map<String, StringBuilder> partialArgs = new java.util.concurrent.ConcurrentHashMap<>();
 
             // Register the write_document tool so the model knows about it,
             // but disable internal tool execution so Spring AI doesn't
@@ -269,6 +265,34 @@ public class SharedStateStreamingController {
                                 // streams the `write_document` tool's `content` argument,
                                 // forward the growing partial value into state.document
                                 // and emit a STATE_SNAPSHOT so the UI re-renders per token.
+                                //
+                                // Spring AI 2 emits each raw argument delta as a
+                                // ToolCallPart with attribute partial=true (the merged
+                                // call only arrives in the final chunk). Append the
+                                // deltas per tool call and parse the partial content.
+                                for (MessagePart part : evt.getResult().getOutput().getParts()) {
+                                    if (!(part instanceof ToolCallPart tcp)
+                                            || !"true".equals(tcp.attributes().get("partial"))) {
+                                        continue;
+                                    }
+                                    var tc = tcp.toolCall();
+                                    if (!"write_document".equals(tc.name()) || tc.arguments() == null) {
+                                        continue;
+                                    }
+                                    String key = tc.id() != null ? tc.id() : "index-" + tcp.attributes().get("partIndex");
+                                    StringBuilder args = partialArgs.computeIfAbsent(key, k -> new StringBuilder());
+                                    args.append(tc.arguments());
+                                    String partialContent = extractContentValue(args.toString());
+                                    if (partialContent != null
+                                            && partialContent.length() > lastDocContent.get().length()) {
+                                        lastDocContent.set(partialContent);
+                                        runState.set("document", partialContent);
+                                        this.emitEvent(stateSnapshotEvent(runState), subscriber);
+                                    }
+                                }
+
+                                // Final (merged) tool call: record it for the envelope
+                                // events and make sure the full document is in state.
                                 if (evt.hasToolCalls()) {
                                     var tcs = evt.getResult().getOutput().getToolCalls();
                                     for (var tc : tcs) {
