@@ -171,10 +171,11 @@ class SpecAgent extends AbstractAgent {
     if (!this.spec) return this.inner.run(input);
     const envelope = readCopilotKitUIEnvelope(input.forwardedProps);
     if (!envelope) return this.inner.run(input);
-    const prompt = buildGenerativeUIPrompt(
-      envelopeToManifest(envelope),
-      this.spec,
-    );
+    const manifest = envelopeToManifest(envelope);
+    // buildInput already put the spec's Markdown instructions in the envelope.
+    // Only the tool transport needs a replacement guide.
+    if (manifest.transport === "markdown") return this.inner.run(input);
+    const prompt = buildGenerativeUIPrompt(manifest, this.spec);
     const context = input.context.map((entry) =>
       entry.description === GENERATIVE_UI_CONTEXT_DESCRIPTION
         ? { ...entry, value: prompt }
