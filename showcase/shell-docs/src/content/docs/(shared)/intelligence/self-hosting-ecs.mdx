@@ -135,7 +135,7 @@ Run the following commands in Bash. Keep the same shell open so the paths set in
   <Step>
     ### Unpack one release
 
-    Put the two release assets in an empty working directory. Set `CPKI_VERSION` to the version you obtained; `0.12.9` is an example published release.
+    Put the two release assets in an empty working directory. Set `CPKI_VERSION` to the version you obtained; `0.12.9` is an example published release. Use 0.18.13 or later for a new install. Do not use 0.18.11 or 0.18.12: if your database user cannot create roles, their migrations stop with `role "cpki_runtime" does not exist`.
 
     ```bash title="Terminal"
     export CPKI_VERSION=0.12.9
