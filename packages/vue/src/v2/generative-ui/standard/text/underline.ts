@@ -44,17 +44,87 @@ function splitText(value: string): HastNode[] {
   return out;
 }
 
+/**
+ * Pairs an opening `++` in one text node with a closing `++` in a later
+ * sibling, wrapping everything between them in `<u>`. Markdown splits
+ * inline nodes at emphasis, so `- ++hello **world**++` arrives as text,
+ * strong, text; handling each text node alone would leave both markers
+ * literal. Returns null when no sibling closes the pair.
+ */
+function pairAcrossSiblings(
+  children: HastNode[],
+  start: number,
+  openIndex: number,
+): { nodes: HastNode[]; next: number } | null {
+  const startValue = children[start].value ?? "";
+  const afterOpen = startValue.slice(openIndex + 2);
+  if (!afterOpen || /^\s/.test(afterOpen) || afterOpen.startsWith("+")) {
+    return null;
+  }
+  for (let j = start + 1; j < children.length; j++) {
+    const sibling = children[j];
+    if (sibling.type !== "text" || !sibling.value?.includes("++")) continue;
+    const closeIndex = sibling.value.indexOf("++");
+    const beforeClose = sibling.value.slice(0, closeIndex);
+    // The closing marker must not have whitespace touching it; an empty
+    // beforeClose is fine when an element sibling ends the content.
+    if (/\s$/.test(beforeClose)) return null;
+    const inner: HastNode[] = [{ type: "text", value: afterOpen }];
+    inner.push(...children.slice(start + 1, j));
+    if (beforeClose) inner.push({ type: "text", value: beforeClose });
+    const nodes: HastNode[] = [];
+    if (openIndex > 0) {
+      nodes.push({ type: "text", value: startValue.slice(0, openIndex) });
+    }
+    nodes.push({
+      type: "element",
+      tagName: "u",
+      properties: {},
+      children: inner,
+    });
+    const rest = sibling.value.slice(closeIndex + 2);
+    if (rest) nodes.push({ type: "text", value: rest });
+    return { nodes, next: j + 1 };
+  }
+  return null;
+}
+
 function walk(node: HastNode, literal: boolean): void {
   if (!node.children) return;
   const keepLiteral = literal || isLiteral(node);
-  const out: HastNode[] = [];
   for (const child of node.children) {
-    if (child.type === "text" && !keepLiteral && child.value?.includes("++")) {
-      out.push(...splitText(child.value));
-    } else {
-      walk(child, keepLiteral);
+    if (child.type !== "text") walk(child, keepLiteral);
+  }
+  if (keepLiteral) return;
+  const children = node.children;
+  const out: HastNode[] = [];
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (child.type !== "text" || !child.value?.includes("++")) {
       out.push(child);
+      continue;
     }
+    // A pair fully inside this node wins; only a dangling opening marker
+    // (no closing partner in the same node) pairs across siblings.
+    const paired = splitText(child.value);
+    const dangling = paired.findIndex(
+      (part) => part.type === "text" && part.value?.includes("++"),
+    );
+    if (dangling === -1) {
+      out.push(...paired);
+      continue;
+    }
+    const prefix = paired.slice(0, dangling);
+    const tail = paired[dangling].value ?? "";
+    const openIndex = tail.indexOf("++");
+    const probe: HastNode[] = [{ type: "text", value: tail }, ...children.slice(i + 1)];
+    const crossed = pairAcrossSiblings(probe, 0, openIndex);
+    if (!crossed) {
+      out.push(...paired);
+      continue;
+    }
+    out.push(...prefix, ...crossed.nodes);
+    i += crossed.next - 1;
   }
   node.children = out;
 }

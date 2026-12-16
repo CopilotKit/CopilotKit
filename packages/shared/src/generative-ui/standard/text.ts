@@ -239,17 +239,54 @@ export function hasBlockMarkdown(text: string): boolean {
  * @param text - The Text source.
  */
 export function underlineToHtml(text: string): string {
-  return text
-    .split(
-      /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|``[\s\S]*?``|`[^`]*`)/g,
-    )
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part.replace(
-            /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
-            "<u>$1</u>",
-          ),
-    )
-    .join("");
+  const rewrite = (part: string): string =>
+    part
+      .split(/(``[\s\S]*?``|`[^`]*`)/g)
+      .map((segment, index) =>
+        index % 2 === 1
+          ? segment
+          : segment.replace(
+              /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
+              "<u>$1</u>",
+            ),
+      )
+      .join("");
+  // Fenced code is protected line by line, following CommonMark: a fence
+  // closes only on a line with the same fence character, at least as many
+  // of them as the opener, and nothing but whitespace after. A line like
+  // "~~~not-a-close" or a three-backtick line inside a four-backtick
+  // fence therefore stays code.
+  let fence: { marker: string; length: number } | null = null;
+  const out: string[] = [];
+  let plain: string[] = [];
+  const flush = (): void => {
+    if (plain.length > 0) {
+      out.push(rewrite(plain.join("\n")));
+      plain = [];
+    }
+  };
+  for (const line of text.split("\n")) {
+    if (fence) {
+      const close = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+      if (
+        close &&
+        close[1][0] === fence.marker &&
+        close[1].length >= fence.length
+      ) {
+        fence = null;
+      }
+      out.push(line);
+      continue;
+    }
+    const open = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (open && !(open[1][0] === "`" && line.includes("`", open[0].length))) {
+      flush();
+      fence = { marker: open[1][0], length: open[1].length };
+      out.push(line);
+      continue;
+    }
+    plain.push(line);
+  }
+  flush();
+  return out.join("\n");
 }

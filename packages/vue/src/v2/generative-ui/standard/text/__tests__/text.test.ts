@@ -228,7 +228,11 @@ describe("standard text", () => {
       { id: "root", component: "Column", children: ["t", "h", "b"] },
       { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
       { id: "h", component: "Text", text: "## Your flights", variant: "body" },
-      { id: "b", component: "Text", text: "- ++one++\n- ++a+b++" },
+      {
+        id: "b",
+        component: "Text",
+        text: "- ++one++\n- ++a+b++\n- ++hello **world**++",
+      },
     ]);
     const caption = await view.findByText("Updated just now");
     expect(caption.style.fontSize).toBe("0.875em");
@@ -237,12 +241,16 @@ describe("standard text", () => {
     expect([...view.container.querySelectorAll("ul li")].map((li) => li.textContent)).toEqual([
       "one",
       "a+b",
+      "hello world",
     ]);
     expect(view.container.textContent).not.toContain("##");
     // The ++underline++ inline syntax survives the block path.
+    // The third item pairs ++ across the strong element Markdown splits
+    // out, so the underline wraps the emphasis instead of staying literal.
     expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
       "one",
       "a+b",
+      "hello world",
     ]);
     expect(view.container.textContent).not.toContain("++");
   });

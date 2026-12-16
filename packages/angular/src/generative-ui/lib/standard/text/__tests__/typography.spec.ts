@@ -166,10 +166,15 @@ describe("standard text", () => {
 
   it("accepts the A2UI Text variant and renders headings and lists as block markdown", () => {
     const view = renderSurface(ui, [
-      { id: "root", component: "Column", children: ["t", "h", "b"] },
+      { id: "root", component: "Column", children: ["t", "h", "b", "c"] },
       { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
       { id: "h", component: "Text", text: "## Your flights", variant: "body" },
       { id: "b", component: "Text", text: "- ++one++\n- ++a+b++" },
+      {
+        id: "c",
+        component: "Text",
+        text: "## Example\n\n~~~\n~~~not-a-close\n++x++\n~~~",
+      },
     ]);
     const caption = byText(view.container, "Updated just now");
     expect(caption.style.fontSize).toBe("0.875em");
@@ -185,7 +190,12 @@ describe("standard text", () => {
       "one",
       "a+b",
     ]);
-    expect(view.container.textContent).not.toContain("++");
+    // "~~~not-a-close" does not close the fence (CommonMark), so the
+    // ++x++ inside stays literal code instead of becoming an underline.
+    const code = view.container.querySelector("pre code");
+    expect(code?.textContent).toContain("~~~not-a-close");
+    expect(code?.textContent).toContain("++x++");
+    expect(code?.querySelector("u")).toBeNull();
   });
 
   it("renders Badge, Bold, Code and a safe Link", () => {
