@@ -18,29 +18,18 @@ history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
 ## 1.93.0 - 2026-12-16
 
-This release hardens the MCP apps renderer sandbox with stricter, default-deny network and iframe controls. It includes a security fix, and upgrading is recommended.
+This release updates the MCP Apps widget sandbox in `@copilotkit/mcp-apps-renderer` ([#8830](https://github.com/CopilotKit/CopilotKit/pull/8830)). We recommend upgrading.
 
 ### Breaking Changes
 
-- **`@copilotkit/mcp-apps-renderer`: tightened sandbox defaults** (#8830)
+If your widget makes requests, embeds frames, or loads remote assets, update `_meta.ui.csp` on the UI resource your MCP server returns.
 
-  The MCP app sandbox now denies network access by default. Widgets can only reach the hosts their MCP server explicitly declares in `_meta.ui.csp`. Specifically:
-  - **Connections and iframes** (`connect-src`, `frame-src`) are allowed only from the hosts listed in `connectDomains` and `frameDomains`, and are blocked entirely when none are declared.
-  - **Images, styles, fonts, and media** (`img-src`, `style-src`, `font-src`, `media-src`) now load only from the resource's own origin and the hosts declared in `resourceDomains`. Undeclared remote hosts are blocked (`'self'`, `data:`, and `blob:` remain allowed; `style-src` keeps `'unsafe-inline'`).
-  - **Form submission is disabled** (`form-action 'none'`). Widgets communicate with the host over the bridge, so forms are no longer needed.
-  - The host now relays `postMessage` only for the widget's own frame, and stops relaying once that frame navigates away.
+- List the origins your widget contacts through `fetch`, XHR, or WebSocket in `connectDomains`. Include your page's own origin if the widget makes requests to it. Without a list, the browser blocks these connections.
+- List origins for nested iframes in `frameDomains`. Without a list, the browser blocks nested frames.
+- List additional origins for images, styles, fonts, media, and scripts in `resourceDomains`. The page's origin, `data:`, and `blob:` remain available. Inline styles and scripts still work. Scripts can still load from `localhost` on any port.
+- Replace native form submissions with bridge tool calls. Use `ui/open-link` for external links. The host limits the relay to the widget frame and closes it when it detects navigation.
 
-  **Migration:**
-  - Declare every remote host your widget loads images, styles, fonts, or media from in `_meta.ui.csp.resourceDomains`.
-  - Declare any hosts your widget connects to or embeds in `_meta.ui.csp.connectDomains` and `_meta.ui.csp.frameDomains`.
-  - Replace form submissions with bridge tool calls, and use `ui/open-link` for external links.
-  - CSP violations are reported in the browser console if a widget hits an undeclared host.
-
-  See the migration guide at `docs/migrate/mcp-apps-sandbox` and the "Migrating existing widgets" section in the MCP Apps docs (generative-ui/mcp-apps).
-
-### Fixes
-
-- **`@copilotkit/mcp-apps-renderer`**: tightened sandbox defaults to deny network access and bind the message relay to the widget document (#8830). See the Breaking Changes section above for details.
+See the [MCP Apps migration guide](https://github.com/CopilotKit/CopilotKit/blob/8295895952daa8b32d46ca3cf880d37473306fd9/showcase/shell-docs/src/content/docs/migrate/mcp-apps-sandbox.mdx) for examples.
 
 ## 1.92.1 - 2026-12-13
 
