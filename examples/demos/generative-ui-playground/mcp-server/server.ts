@@ -139,6 +139,16 @@ const getServer = async () => {
   const calculatorAppHtml = await loadHtml("calculator-app");
   const todoAppHtml = await loadHtml("todo-app");
 
+  // The app UIs load Plus Jakarta Sans from Google Fonts. The host sandbox
+  // allows stylesheets and fonts only from the resource's declared
+  // resourceDomains (SEP-1865 `_meta.ui.csp`).
+  const appCsp = {
+    resourceDomains: [
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com",
+    ],
+  };
+
   // Helper to register a resource
   const registerResource = (resource: Resource, htmlContent: string) => {
     server.registerResource(
@@ -151,6 +161,7 @@ const getServer = async () => {
             uri: resource.uri,
             mimeType: resource.mimeType,
             text: htmlContent,
+            _meta: { ui: { csp: appCsp } },
           },
         ],
       }),
