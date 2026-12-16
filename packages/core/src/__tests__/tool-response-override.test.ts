@@ -24,6 +24,10 @@ describe("tool response follow-up override", () => {
       expect(unwrapToolResponse("text")).toEqual({ result: "text" });
       expect(unwrapToolResponse({ a: 1 })).toEqual({ result: { a: 1 } });
       expect(unwrapToolResponse(undefined)).toEqual({ result: undefined });
+      expect(unwrapToolResponse(null)).toEqual({ result: null });
+      expect(unwrapToolResponse(0)).toEqual({ result: 0 });
+      expect(unwrapToolResponse([1, "a"])).toEqual({ result: [1, "a"] });
+      expect(unwrapToolResponse({})).toEqual({ result: {} });
     });
 
     it("unwraps a response wrapped with a follow-up override", () => {
