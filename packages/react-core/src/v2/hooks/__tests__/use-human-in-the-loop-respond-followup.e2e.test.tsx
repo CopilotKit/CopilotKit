@@ -156,4 +156,24 @@ describe("useHumanInTheLoop respond() follow-up override", () => {
     await waitFor(() => expect(runSpy).toHaveBeenCalledTimes(2));
     expect(toolMessageContents(agent)).toContain("recorded-and-followed");
   });
+
+  it("custom string: adds the string as a user message, then runs a follow-up", async () => {
+    const agent = new MockStepwiseAgent();
+    const captured = mountHitlTool(agent, "stringFollowUp", false);
+    const runSpy = await startHitlCall(agent, "stringFollowUp", captured);
+
+    await act(async () => {
+      await captured.respond!("string-result", {
+        followUp: "Now summarize the approval.",
+      });
+    });
+
+    await waitFor(() => expect(runSpy).toHaveBeenCalledTimes(2));
+    expect(toolMessageContents(agent)).toContain("string-result");
+    expect(
+      agent.messages.some(
+        (m) => m.role === "user" && m.content === "Now summarize the approval.",
+      ),
+    ).toBe(true);
+  });
 });
