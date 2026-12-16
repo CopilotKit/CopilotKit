@@ -25,7 +25,6 @@ This release hardens the MCP apps renderer sandbox with stricter, default-deny n
 - **`@copilotkit/mcp-apps-renderer`: tightened sandbox defaults** (#8830)
 
   The MCP app sandbox now denies network access by default. Widgets can only reach the hosts their MCP server explicitly declares in `_meta.ui.csp`. Specifically:
-
   - **Connections and iframes** (`connect-src`, `frame-src`) are allowed only from the hosts listed in `connectDomains` and `frameDomains`, and are blocked entirely when none are declared.
   - **Images, styles, fonts, and media** (`img-src`, `style-src`, `font-src`, `media-src`) now load only from the resource's own origin and the hosts declared in `resourceDomains`. Undeclared remote hosts are blocked (`'self'`, `data:`, and `blob:` remain allowed; `style-src` keeps `'unsafe-inline'`).
   - **Form submission is disabled** (`form-action 'none'`). Widgets communicate with the host over the bridge, so forms are no longer needed.
