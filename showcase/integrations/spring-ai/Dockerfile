@@ -1,38 +1,12 @@
-# Stage 1: Build AG-UI Java SDK + Spring Boot agent backend
-# Align on Temurin 21 (tracks the starter Dockerfile) — matches the
-# spring-ai community artifacts + SDK source in ag-ui-protocol/ag-ui.
+# Stage 1: Build the Spring Boot agent backend
+# Temurin 21 (tracks the starter Dockerfile). The AG-UI Java SDK
+# (com.ag-ui.community:ag-ui-spring-server-core, java-core) comes from Maven
+# Central, so there is no from-source SDK build here any more.
 FROM maven:3-eclipse-temurin-21 AS java-builder
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
-# AG-UI community artifacts aren't on Maven Central yet — build from source
 WORKDIR /build
 COPY pom.xml ./
-# Single source of truth for the AG-UI commit (shared with the
-# `.github/workflows/test_unit-spring-ai.yml` workflow). Bump by editing
-# the file; both CI and this image rebuild against the new SHA.
-COPY .ag-ui-sha /tmp/.ag-ui-sha
-ENV GIT_LFS_SKIP_SMUDGE=1
-RUN AG_UI_SHA="$(tr -d '[:space:]' < /tmp/.ag-ui-sha)" && \
-    if [ -z "${AG_UI_SHA}" ]; then echo "ERROR: .ag-ui-sha is empty" >&2; exit 1; fi && \
-    git clone --no-checkout https://github.com/ag-ui-protocol/ag-ui.git /ag-ui && \
-    # `git clone` only fetches the default branch by default — if AG_UI_SHA
-    # points at a commit on a PR branch or older history not reachable from
-    # HEAD, the subsequent `checkout` fails with a cryptic "reference is not
-    # a tree". Explicitly fetch the SHA first so checkout is always against
-    # a known-local commit (R7-A2). `--depth 1` keeps the image lean.
-    git -C /ag-ui fetch --depth 1 origin "${AG_UI_SHA}" && \
-    git -C /ag-ui checkout "${AG_UI_SHA}" && \
-    cd /ag-ui/sdks/community/java && \
-    mvn install \
-        -pl servers/spring,integrations/spring-ai -am \
-        -DskipTests -Dgpg.skip=true \
-        -Dmaven.javadoc.skip=true -Djavadoc.skip=true \
-        -Dmaven.source.skip=true -Dcheckstyle.skip=true \
-        -Dmaven.site.skip=true -Dreporting.skip=true \
-        -Dassembly.skipAssembly=true \
-        -B && \
-    cd /build && \
-    mvn dependency:go-offline -B
+RUN mvn dependency:go-offline -B
 
 COPY src/main/java/ src/main/java/
 COPY src/main/resources/ src/main/resources/

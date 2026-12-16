@@ -1,22 +1,20 @@
 package com.copilotkit.showcase.springai;
 
 // @region[state-streaming-middleware]
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.event.BaseEvent;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.function.FunctionCall;
-import com.agui.core.message.AssistantMessage;
-import com.agui.core.message.Role;
-import com.agui.core.state.State;
-import com.agui.core.tool.ToolCall;
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.agui.community.core.message.FunctionCall;
+import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
+import com.agui.community.core.message.Role;
+import com.copilotkit.showcase.springai.agui.State;
+import com.agui.community.core.message.ToolCall;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.util.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,17 +37,17 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.stateSnapshotEvent;
-import static com.agui.server.EventFactory.textMessageContentEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
-import static com.agui.server.EventFactory.toolCallArgsEvent;
-import static com.agui.server.EventFactory.toolCallEndEvent;
-import static com.agui.server.EventFactory.toolCallResultEvent;
-import static com.agui.server.EventFactory.toolCallStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.stateSnapshotEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageContentEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallArgsEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallResultEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEvent;
 
 /**
  * Shared State Streaming demo — dedicated controller at
@@ -99,10 +97,10 @@ public class SharedStateStreamingController {
     }
 
     @PostMapping("/shared-state-streaming/run")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) throws Exception {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) throws Exception {
+        RunAgentInput input = agUiService.parse(body);
         SharedStateStreamingAgent agent = new SharedStateStreamingAgent(chatModel);
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);
@@ -119,7 +117,7 @@ public class SharedStateStreamingController {
 
         SharedStateStreamingAgent(ChatModel chatModel) throws AGUIException {
             super(AGENT_ID, new State(), new ArrayList<>());
-            this.chatClient = ChatClient.builder(chatModel).build();
+            this.chatClient = ShowcaseChatClients.builder(chatModel).build();
         }
 
         @Override
@@ -130,7 +128,7 @@ public class SharedStateStreamingController {
             String threadId = input.threadId();
             String runId = input.runId();
 
-            State runState = input.state() != null ? input.state() : new State();
+            State runState = State.from(input.state());
             this.state = runState;
 
             // RUN_STARTED must precede every terminal RUN_ERROR — AG-UI clients
@@ -145,7 +143,7 @@ public class SharedStateStreamingController {
             // Treat empty content as a handled error.
             String userContent;
             try {
-                userContent = this.getLatestUserMessage(messages).getContent();
+                userContent = this.getLatestUserMessage(messages).content();
             } catch (AGUIException e) {
                 log.error("Failed to read latest user message", e);
                 this.emitEvent(runErrorEvent(String.format(
@@ -166,14 +164,14 @@ public class SharedStateStreamingController {
                 return;
             }
 
-            AssistantMessage assistantMessage = new AssistantMessage();
+            AssistantMessageDraft assistantMessage = new AssistantMessageDraft();
             assistantMessage.setId(messageId);
             assistantMessage.setName(this.agentId);
             assistantMessage.setContent("");
 
             this.emitEvent(textMessageStartEvent(messageId, "assistant"), subscriber);
 
-            List<BaseEvent> deferredEvents = new ArrayList<>();
+            List<Event> deferredEvents = new ArrayList<>();
 
             try {
                 streamWithStateUpdates(input, userContent, messageId, runState,
@@ -196,7 +194,7 @@ public class SharedStateStreamingController {
 
             // Emit tool call events BEFORE textMessageEnd so the frontend sees
             // them while the message is still "open".
-            for (BaseEvent ev : deferredEvents) {
+            for (Event ev : deferredEvents) {
                 this.emitEvent(ev, subscriber);
             }
             this.emitEvent(textMessageEndEvent(messageId), subscriber);
@@ -218,8 +216,8 @@ public class SharedStateStreamingController {
          */
         private void streamWithStateUpdates(
                 RunAgentInput input, String userContent, String messageId,
-                State runState, AssistantMessage assistantMessage,
-                List<BaseEvent> deferredEvents, AgentSubscriber subscriber)
+                State runState, AssistantMessageDraft assistantMessage,
+                List<Event> deferredEvents, AgentSubscriber subscriber)
                 throws InterruptedException {
 
             StringBuilder textAccumulator = new StringBuilder();
@@ -247,13 +245,11 @@ public class SharedStateStreamingController {
                     .inputType(WriteDocumentRequest.class)
                     .build();
 
-            ChatClient.ChatClientRequestSpec request = chatClient.prompt(
-                    Prompt.builder().content(userContent).build())
+            ChatClient.ChatClientRequestSpec request = ShowcaseChatClients.withoutToolExecution(
+                    chatClient.prompt(
+                        Prompt.builder().content(userContent).build())
                     .system(SYSTEM_PROMPT)
-                    .toolCallbacks(writeDocCallback)
-                    .options(OpenAiChatOptions.builder()
-                            .internalToolExecutionEnabled(false)
-                            .build());
+                    .toolCallbacks(writeDocCallback));
 
             request.stream()
                     .chatResponse()
@@ -341,11 +337,11 @@ public class SharedStateStreamingController {
                         toolCallId,
                         "Document written to shared state.",
                         UUID.randomUUID().toString(),
-                        Role.tool));
+                        Role.TOOL));
 
                 // Attach to assistant message
                 FunctionCall fc = new FunctionCall(dtc.name(), args);
-                ToolCall call = new ToolCall(toolCallId, "function", fc);
+                ToolCall call = new ToolCall(toolCallId, fc);
                 if (assistantMessage.getToolCalls() == null) {
                     assistantMessage.setToolCalls(new ArrayList<>());
                 }

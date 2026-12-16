@@ -1,8 +1,9 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.core.message.BaseMessage;
-import com.agui.core.message.Role;
-import com.agui.server.spring.AgUiParameters;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.message.Message;
+import com.copilotkit.showcase.springai.agui.AgUiService;
+import com.agui.community.core.message.Role;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -85,8 +86,8 @@ import java.util.regex.Pattern;
  * field names, required fields, and the {@code role:"reasoning"} literal all
  * follow those schemas. Other comments in this file refer back to this note.
  *
- * <p>The shape (RestController, {@code MessageListFilter.filterNulls},
- * {@code AgUiParameters} body, {@code CacheControl.noCache()}) mirrors the other
+ * <p>The shape (RestController, raw body parsed by {@code AgUiService.parse},
+ * {@code CacheControl.noCache()}) mirrors the other
  * spring-ai controllers ({@link SubagentsController}, {@link AgentController}).
  * Header forwarding ({@code x-aimock-context}) rides the
  * {@link WebClientConfig#http11WebClientCustomizer()} exchange filter, which is
@@ -117,6 +118,7 @@ public class ReasoningController {
 
     private final WebClient webClient;
     private final ObjectMapper objectMapper;
+    private final AgUiService agUiService;
     private final String baseUrl;
     private final String apiKey;
 
@@ -147,31 +149,31 @@ public class ReasoningController {
     public ReasoningController(
             WebClient.Builder webClientBuilder,
             ObjectMapper objectMapper,
-            @Value("${spring.ai.openai.base-url:https://api.openai.com}") String baseUrl,
+            AgUiService agUiService,
+            @Value("${spring.ai.openai.base-url:https://api.openai.com/v1}") String baseUrl,
             @Value("${spring.ai.openai.api-key:}") String apiKey) {
         // Built from the auto-configured builder so the WebClientConfig
         // customizer (JDK HTTP/1.1 connector + x-* header-forwarding filter)
         // applies — this is how x-aimock-context reaches aimock.
         this.webClient = webClientBuilder.build();
         this.objectMapper = objectMapper;
+        this.agUiService = agUiService;
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
     }
 
     @PostMapping(value = {"/reasoning/", "/reasoning"})
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) {
+        RunAgentInput input = agUiService.parse(body);
 
         SseEmitter emitter = new SseEmitter(Long.MAX_VALUE);
         // @ag-ui/core's RUN_STARTED/RUN_FINISHED zod schemas (see the
         // wire-contract note in the class Javadoc) require BOTH threadId and
         // runId, so give threadId the same UUID fallback as runId rather than
         // risk emitting a frame with a missing field.
-        String threadId = params.getThreadId() != null
-                ? params.getThreadId() : UUID.randomUUID().toString();
-        String runId = params.getRunId() != null
-                ? params.getRunId() : UUID.randomUUID().toString();
-        String requestBody = buildRequestBody(params.getMessages());
+        String threadId = input.threadId();
+        String runId = input.runId();
+        String requestBody = buildRequestBody(input.messages());
 
         // Capture the x-* header context (incl. x-aimock-context) on the
         // request thread, where AimockHeaderInterceptor has populated it. This
@@ -191,7 +193,7 @@ public class ReasoningController {
         //     common pool — because runReasoning() blocks its worker thread for
         //     the entire streaming call (stream.toIterable()).
         CompletableFuture.runAsync(() ->
-                AimockHeaderContext.runWith(aimockHeaders, () ->
+                AimockHeaderContext.runExactly(aimockHeaders, () ->
                         runReasoning(emitter, threadId, runId, requestBody)),
                 reasoningExecutor);
 
@@ -214,7 +216,7 @@ public class ReasoningController {
      * has no user/assistant turns the result is {@code [{system}, {user: ""}]}
      * (an empty user turn), preserving the prior empty-input behaviour.
      */
-    private String buildRequestBody(List<BaseMessage> messages) {
+    private String buildRequestBody(List<Message> messages) {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("model", MODEL);
         body.put("stream", true);
@@ -225,17 +227,17 @@ public class ReasoningController {
 
         boolean appendedTurn = false;
         if (messages != null) {
-            for (BaseMessage msg : messages) {
+            for (Message msg : messages) {
                 if (msg == null) {
                     continue;
                 }
-                Role role = msg.getRole();
-                if (role != Role.user && role != Role.assistant) {
+                Role role = msg.role();
+                if (role != Role.USER && role != Role.ASSISTANT) {
                     continue;
                 }
-                String content = msg.getContent();
+                String content = msg.content();
                 ObjectNode turn = chat.addObject();
-                turn.put("role", role == Role.user ? "user" : "assistant");
+                turn.put("role", role == Role.USER ? "user" : "assistant");
                 turn.put("content", content != null ? content : "");
                 appendedTurn = true;
             }
@@ -287,7 +289,7 @@ public class ReasoningController {
             // aimock matches the spring-ai-scoped fixture. base-url points at
             // aimock in local/D6 runs and at the real API in production.
             Flux<String> stream = webClient.post()
-                    .uri(baseUrl + "/v1/chat/completions")
+                    .uri(baseUrl + "/chat/completions")
                     .contentType(MediaType.APPLICATION_JSON)
                     .headers(h -> {
                         if (apiKey != null && !apiKey.isBlank()) {
@@ -444,13 +446,12 @@ public class ReasoningController {
     // -- SSE write + raw-JSON event builders ------------------------------
 
     /**
-     * Writes one event as an SSE {@code data:} frame. Mirrors
-     * {@code AgUiService}'s " " + json prefix so client SSE parsers that choke
-     * on certain JSON leading bytes stay happy.
+     * Writes one event as an SSE {@code data:} frame. Spring 7 writes
+     * the {@code "data: "} prefix (with its space) itself.
      */
     private void send(SseEmitter emitter, ObjectNode event) throws Exception {
         emitter.send(SseEmitter.event()
-                .data(" " + objectMapper.writeValueAsString(event)).build());
+                .data(objectMapper.writeValueAsString(event)).build());
     }
 
     private ObjectNode event(String type) {

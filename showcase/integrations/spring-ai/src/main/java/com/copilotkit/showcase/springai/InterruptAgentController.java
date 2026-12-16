@@ -1,8 +1,8 @@
 package com.copilotkit.showcase.springai;
 
 // @region[backend-interrupt-tool]
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.agui.community.core.agent.RunAgentInput;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
@@ -64,8 +64,8 @@ public class InterruptAgentController {
     }
 
     @PostMapping("/interrupt-adapted")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) {
+        RunAgentInput input = agUiService.parse(body);
         // No tool callbacks — `schedule_meeting` is a frontend tool injected
         // by the CopilotKit runtime. StreamingToolAgent's Phase 1 will detect
         // the tool call and classify it as frontend-only, emitting envelope
@@ -75,7 +75,7 @@ public class InterruptAgentController {
                 .chatModel(chatModel)
                 .systemMessage(SYSTEM_PROMPT)
                 .build();
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);

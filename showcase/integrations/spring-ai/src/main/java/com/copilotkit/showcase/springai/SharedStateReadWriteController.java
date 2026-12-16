@@ -1,18 +1,17 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.event.BaseEvent;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.function.FunctionCall;
-import com.agui.core.message.AssistantMessage;
-import com.agui.core.message.Role;
-import com.agui.core.state.State;
-import com.agui.core.tool.ToolCall;
-import com.agui.server.LocalAgent;
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.agui.community.core.message.FunctionCall;
+import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
+import com.agui.community.core.message.Role;
+import com.copilotkit.showcase.springai.agui.State;
+import com.agui.community.core.message.ToolCall;
+import com.copilotkit.showcase.springai.agui.LocalAgent;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -35,17 +34,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.stateSnapshotEvent;
-import static com.agui.server.EventFactory.textMessageContentEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
-import static com.agui.server.EventFactory.toolCallArgsEvent;
-import static com.agui.server.EventFactory.toolCallEndEvent;
-import static com.agui.server.EventFactory.toolCallResultEvent;
-import static com.agui.server.EventFactory.toolCallStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.stateSnapshotEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageContentEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallArgsEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallResultEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEvent;
 
 /**
  * Shared State (Read + Write) demo — dedicated controller at
@@ -98,10 +97,10 @@ public class SharedStateReadWriteController {
     }
 
     @PostMapping("/shared-state-read-write/run")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) throws Exception {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) throws Exception {
+        RunAgentInput input = agUiService.parse(body);
         SharedStateAgent agent = new SharedStateAgent(chatModel);
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);
@@ -118,7 +117,7 @@ public class SharedStateReadWriteController {
 
         SharedStateAgent(ChatModel chatModel) throws AGUIException {
             super(AGENT_ID, new State(), new ArrayList<>());
-            this.chatClient = ChatClient.builder(chatModel).build();
+            this.chatClient = ShowcaseChatClients.builder(chatModel).build();
         }
 
         @Override
@@ -130,7 +129,7 @@ public class SharedStateReadWriteController {
             String runId = input.runId();
 
             // Per-turn working state: seed from input, mutate via set_notes.
-            State runState = input.state() != null ? input.state() : new State();
+            State runState = State.from(input.state());
             this.state = runState;
 
             // RUN_STARTED must precede every terminal RUN_ERROR — AG-UI clients
@@ -145,7 +144,7 @@ public class SharedStateReadWriteController {
             // Treat empty content as a handled error.
             String userContent;
             try {
-                userContent = this.getLatestUserMessage(messages).getContent();
+                userContent = this.getLatestUserMessage(messages).content();
             } catch (AGUIException e) {
                 log.error("Failed to read latest user message", e);
                 this.emitEvent(runErrorEvent(String.format(
@@ -176,7 +175,7 @@ public class SharedStateReadWriteController {
             // STATE_SNAPSHOT, so the frontend sees the tool call even on
             // auto-invocation. Envelope events go BEFORE the snapshot per
             // AG-UI ordering convention.
-            List<BaseEvent> deferredEvents = new ArrayList<>();
+            List<Event> deferredEvents = new ArrayList<>();
             List<ToolCall> handlerToolCalls = new ArrayList<>();
             SetNotesHandler setNotesHandler = new SetNotesHandler(
                     runState, deferredEvents, handlerToolCalls, messageId);
@@ -190,7 +189,7 @@ public class SharedStateReadWriteController {
                     .inputType(SetNotesRequest.class)
                     .build();
 
-            AssistantMessage assistantMessage = new AssistantMessage();
+            AssistantMessageDraft assistantMessage = new AssistantMessageDraft();
             assistantMessage.setId(messageId);
             assistantMessage.setName(this.agentId);
             assistantMessage.setContent("");
@@ -221,8 +220,7 @@ public class SharedStateReadWriteController {
                 if (response != null && response.hasToolCalls()) {
                     response.getResult().getOutput().getToolCalls().forEach(tc -> {
                         String toolCallId = tc.id();
-                        ToolCall call = new ToolCall(toolCallId, "function",
-                                fnCall(tc.name(), tc.arguments()));
+                        ToolCall call = new ToolCall(toolCallId, fnCall(tc.name(), tc.arguments()));
                         if (assistantMessage.getToolCalls() == null) {
                             assistantMessage.setToolCalls(new ArrayList<>());
                         }
@@ -234,7 +232,7 @@ public class SharedStateReadWriteController {
                                 toolCallId,
                                 setNotesHandler.lastResult(),
                                 UUID.randomUUID().toString(),
-                                Role.tool));
+                                Role.TOOL));
                         subscriber.onNewToolCall(call);
                     });
                 }
@@ -264,7 +262,7 @@ public class SharedStateReadWriteController {
 
             // Emit tool call events BEFORE textMessageEnd so the frontend's
             // useRenderTool sees them while the message is still "open".
-            for (BaseEvent ev : deferredEvents) {
+            for (Event ev : deferredEvents) {
                 this.emitEvent(ev, subscriber);
             }
             this.emitEvent(textMessageEndEvent(messageId), subscriber);
@@ -336,14 +334,14 @@ public class SharedStateReadWriteController {
     public static class SetNotesHandler
             implements java.util.function.Function<SetNotesRequest, String> {
         private final State state;
-        private final List<BaseEvent> deferredEvents;
+        private final List<Event> deferredEvents;
         private final List<ToolCall> capturedToolCalls;
         private final String parentMessageId;
         private volatile String lastResult = "Notes updated.";
 
         public SetNotesHandler(
                 State state,
-                List<BaseEvent> deferredEvents,
+                List<Event> deferredEvents,
                 List<ToolCall> capturedToolCalls,
                 String parentMessageId) {
             this.state = state;
@@ -373,7 +371,7 @@ public class SharedStateReadWriteController {
             // Capture the tool call so the controller can attach it to the
             // assistant message + notify the subscriber.
             FunctionCall fc = fnCall("set_notes", argsJson);
-            capturedToolCalls.add(new ToolCall(toolCallId, "function", fc));
+            capturedToolCalls.add(new ToolCall(toolCallId, fc));
 
             String result = "Notes updated.";
             this.lastResult = result;
@@ -386,7 +384,7 @@ public class SharedStateReadWriteController {
             // parentMessageId causes React deduplicateMessages() to overwrite
             // the assistant message with the tool message in the Map.
             deferredEvents.add(toolCallResultEvent(
-                    toolCallId, result, UUID.randomUUID().toString(), Role.tool));
+                    toolCallId, result, UUID.randomUUID().toString(), Role.TOOL));
             deferredEvents.add(stateSnapshotEvent(state));
 
             return result;
