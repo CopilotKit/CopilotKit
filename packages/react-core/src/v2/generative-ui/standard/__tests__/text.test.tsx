@@ -374,4 +374,21 @@ describe("block markdown", () => {
     expect(view.getByText("x = 1").dataset.language).toBe("js");
     expect(view.container.querySelector("hr")).not.toBeNull();
   });
+
+  it("handles indented headings, ordered-list starts and preserved whitespace", () => {
+    expect(parseBlockMarkdown("  ## Your flights")).toEqual([
+      { kind: "heading", level: 2, text: "Your flights" },
+    ]);
+    expect(parseBlockMarkdown("alpha\nbeta\n- one", true)).toEqual([
+      { kind: "paragraph", text: "alpha\nbeta" },
+      { kind: "list", ordered: false, items: ["one"] },
+    ]);
+    const view = render(<div>{renderBlockMarkdown("3. three\n4. four")}</div>);
+    expect(view.container.querySelector("ol")?.start).toBe(3);
+    expect(
+      [...view.container.querySelectorAll("ol li")].map(
+        (li) => li.textContent,
+      ),
+    ).toEqual(["three", "four"]);
+  });
 });

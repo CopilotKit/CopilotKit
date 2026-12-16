@@ -5,6 +5,7 @@ import {
   FONT_WEIGHT,
   ON_ACCENT,
   hasBlockMarkdown,
+  underlineToHtml,
   backgroundColor,
   borderColor,
   radius,
@@ -164,7 +165,7 @@ const HIGHLIGHT = {
   selector: "span[copilotGenerativeUIText]",
   imports: [CopilotGenerativeUIChildren, CopilotChatAssistantMessageRenderer],
   template:
-    `@if (block()) {<copilot-chat-assistant-message-renderer [content]="source()" />} @else {` +
+    `@if (block()) {<copilot-chat-assistant-message-renderer [content]="blockSource()" />} @else {` +
     INLINE_MARKDOWN +
     `}` +
     `@if (children(); as children) {` +
@@ -204,6 +205,10 @@ export class CopilotGenerativeUIText extends Typography {
     return text === undefined ? "" : String(text);
   });
   protected readonly block = computed(() => hasBlockMarkdown(this.source()));
+  // The chat renderer has no ++underline++ extension; rewrite it as <u>.
+  protected readonly blockSource = computed(() =>
+    underlineToHtml(this.source()),
+  );
   protected readonly tokens = computed(() =>
     tokenizeInlineMarkdown(this.source()),
   );

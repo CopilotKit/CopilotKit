@@ -228,3 +228,23 @@ export function hasBlockMarkdown(text: string): boolean {
     .split(/\r?\n/)
     .some((line) => /^\s{0,3}#{1,6}\s+\S/.test(line) || /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line));
 }
+
+/**
+ * Rewrites the Text inline underline syntax (`++text++`) as `<u>text</u>`
+ * for block markdown renderers, which have no underline extension. Code
+ * spans and fenced code keep the markers literal, and a marker without a
+ * closing partner (or with whitespace touching it) stays literal, as in
+ * the inline tokenizer.
+ *
+ * @param text - The Text source.
+ */
+export function underlineToHtml(text: string): string {
+  return text
+    .split(/(```[\s\S]*?```|`[^`]*`)/g)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part.replace(/\+\+([^\s+](?:[^+]*[^\s+])?)\+\+/g, "<u>$1</u>"),
+    )
+    .join("");
+}

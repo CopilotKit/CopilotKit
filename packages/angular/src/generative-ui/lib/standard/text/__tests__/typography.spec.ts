@@ -169,7 +169,7 @@ describe("standard text", () => {
       { id: "root", component: "Column", children: ["t", "h", "b"] },
       { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
       { id: "h", component: "Text", text: "## Your flights", variant: "body" },
-      { id: "b", component: "Text", text: "- one\n- two" },
+      { id: "b", component: "Text", text: "- ++one++\n- two" },
     ]);
     const caption = byText(view.container, "Updated just now");
     expect(caption.style.fontSize).toBe("0.875em");
@@ -180,6 +180,9 @@ describe("standard text", () => {
       "two",
     ]);
     expect(view.container.textContent).not.toContain("##");
+    // The ++underline++ inline syntax survives the block path.
+    expect(view.container.querySelector("u")?.textContent).toBe("one");
+    expect(view.container.textContent).not.toContain("++");
   });
 
   it("renders Badge, Bold, Code and a safe Link", () => {

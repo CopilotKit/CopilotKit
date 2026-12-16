@@ -228,7 +228,7 @@ describe("standard text", () => {
       { id: "root", component: "Column", children: ["t", "h", "b"] },
       { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
       { id: "h", component: "Text", text: "## Your flights", variant: "body" },
-      { id: "b", component: "Text", text: "- one\n- two" },
+      { id: "b", component: "Text", text: "- ++one++\n- two" },
     ]);
     const caption = await view.findByText("Updated just now");
     expect(caption.style.fontSize).toBe("0.875em");
@@ -239,6 +239,9 @@ describe("standard text", () => {
       "two",
     ]);
     expect(view.container.textContent).not.toContain("##");
+    // The ++underline++ inline syntax survives the block path.
+    expect(view.container.querySelector("u")?.textContent).toBe("one");
+    expect(view.container.textContent).not.toContain("++");
   });
 
   it("renders Badge, Bold, Code and a safe Link", async () => {
@@ -433,9 +436,9 @@ describe("renderInlineMarkdown", () => {
 
 // Not ported from React: the "block markdown" describe ("parses blocks:
 // joins paragraph lines, ...", "renders headings, lists, quotes, code and
-// rules"). React's `parseBlockMarkdown` and `renderBlockMarkdown` are used by
-// no component (Markdown renders with Streamdown), so Vue has no port of
-// them. Angular does not port them either.
+// rules"). React's `parseBlockMarkdown` and `renderBlockMarkdown` back the
+// React Text block path; Vue Text renders that path with StreamMarkdown
+// (Angular with the chat renderer), so Vue has no port of the helpers.
 
 // The cases of Angular's text specs that React does not have.
 describe("standard catalog: text (parity)", () => {

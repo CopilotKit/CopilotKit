@@ -210,7 +210,7 @@ function Text(props: TextProps) {
       {(() => {
         const source = props.text === undefined ? "" : String(props.text);
         return hasBlockMarkdown(source)
-          ? renderBlockMarkdown(source)
+          ? renderBlockMarkdown(source, props.preserveWhitespace)
           : renderInlineMarkdown(source);
       })()}
       {hasChildren ? (
