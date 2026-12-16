@@ -241,7 +241,13 @@ export function hasBlockMarkdown(text: string): boolean {
  * @param text - The Text source.
  */
 export function underlineToHtml(text: string): string {
-  const rewriteSegment = (segment: string): string => {
+  // `brackets` carries the open link labels across the code spans of one
+  // plain chunk, so a label like "[`code`](url)" still counts as a link
+  // when its "](" arrives in the segment after the code span.
+  const rewriteSegment = (
+    segment: string,
+    state: { brackets: number },
+  ): string => {
     // Park each link destination behind a placeholder while the prose
     // around it is rewritten, so an underline can still span a link.
     const parked: string[] = [];
@@ -249,78 +255,121 @@ export function underlineToHtml(text: string): string {
     while (segment.includes(marker)) {
       marker = String.fromCodePoint(marker.codePointAt(0)! + 1);
     }
+    const placeholder = new RegExp(`${marker}(\\d+)${marker}`, "g");
     const park = (value: string): string => {
-      parked.push(value);
+      // A parked value can contain an earlier placeholder (an inline
+      // destination spanning a reference definition). Expand it now, so
+      // placeholders never nest and one restore pass at the end is
+      // enough. Each placeholder occurs once in the source, so the
+      // expansion stays linear.
+      parked.push(
+        value.replace(
+          placeholder,
+          (_match, index: string) => parked[Number(index)],
+        ),
+      );
       return `${marker}${parked.length - 1}${marker}`;
     };
-    let prose = segment
-      // Reference definitions: "[id]: destination \"title\"". The whole
-      // destination-and-title tail is parked, not just the URL.
-      .replace(
-        /(^|\n)([ ]{0,3}\[[^\]]+\]:[ \t]*)(<[^<>\n]*>|\S+)([ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?/g,
-        (_match, lead: string, label: string, dest: string, title?: string) =>
-          `${lead}${label}${park(dest + (title ?? ""))}`,
-      )
-      // Autolinks: "<https://example.com/++a++>".
-      .replace(
-        /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*>/g,
-        (match) => park(match),
-      );
-    // Inline destinations: the parenthesised part after "](", with
-    // balanced parentheses (a URL may contain one level of them) and
-    // quoted titles kept whole.
-    let scanned = "";
-    for (let i = 0; i < prose.length; i++) {
-      if (prose[i] !== "]" || prose[i + 1] !== "(") {
-        scanned += prose[i];
-        continue;
+    // Reference definitions: "[id]: destination \"title\"". The whole
+    // destination-and-title tail is parked, not just the URL.
+    const source = segment.replace(
+      /(^|\n)([ ]{0,3}\[[^\]]+\]:[ \t]*)(<[^<>\n]*>|\S+)([ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?/g,
+      (_match, lead: string, label: string, dest: string, title?: string) =>
+        `${lead}${label}${park(dest + (title ?? ""))}`,
+    );
+    // Match parentheses in one forward pass. A destination then ends at
+    // the precomputed match of its "(", so an unclosed "](" never makes
+    // the scan restart over the rest of the text: "](".repeat(20000)
+    // stays linear instead of quadratic. A quote only opens a title
+    // inside parentheses and after whitespace; an apostrophe inside the
+    // URL itself does not, and parentheses inside a title do not count.
+    const closeParen = new Map<number, number>();
+    const openParens: number[] = [];
+    let quote = "";
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i];
+      if (ch === "\\") {
+        i++;
+      } else if (quote) {
+        if (ch === quote) quote = "";
+      } else if (
+        (ch === '"' || ch === "'") &&
+        openParens.length > 0 &&
+        /[\s(]/.test(source[i - 1] ?? "")
+      ) {
+        quote = ch;
+      } else if (ch === "(") {
+        openParens.push(i);
+      } else if (ch === ")") {
+        const open = openParens.pop();
+        if (open !== undefined) closeParen.set(open, i);
       }
-      let depth = 0;
-      let quote = "";
-      let end = -1;
-      for (let j = i + 1; j < prose.length; j++) {
-        const ch = prose[j];
-        if (ch === "\\") {
-          j++;
-        } else if (quote) {
-          if (ch === quote) quote = "";
-        } else if (
-          (ch === '"' || ch === "'") &&
-          /[\s(]/.test(prose[j - 1] ?? "")
-        ) {
-          // A quote only opens a title after whitespace; an apostrophe
-          // inside the URL itself does not.
-          quote = ch;
-        } else if (ch === "(") {
-          depth++;
-        } else if (ch === ")" && --depth === 0) {
-          end = j;
-          break;
+    }
+    // One forward scan parks autolinks and the destinations of real
+    // links. A "](" only starts a destination while a "[" label is
+    // still open; a literal "](" with no opening bracket is prose, so
+    // "- literal ](++yes++)" underlines. An autolink inside a
+    // destination ("[link](<https://example.com/page>)") is part of
+    // that destination and is never parked on its own, so no
+    // placeholder can nest inside another.
+    const out: string[] = [];
+    const autolink = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*>/y;
+    let start = 0;
+    const flush = (end: number): void => {
+      if (end > start) out.push(source.slice(start, end));
+    };
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i];
+      if (ch === "\\") {
+        i++;
+      } else if (ch === "[") {
+        state.brackets++;
+      } else if (ch === "]") {
+        const end =
+          source[i + 1] === "(" && state.brackets > 0
+            ? closeParen.get(i + 1)
+            : undefined;
+        if (end !== undefined) {
+          state.brackets--;
+          flush(i + 1);
+          out.push(park(source.slice(i + 1, end + 1)));
+          i = end;
+          start = end + 1;
+        } else if (state.brackets > 0) {
+          state.brackets--;
+        }
+      } else if (ch === "<") {
+        autolink.lastIndex = i;
+        const match = autolink.exec(source);
+        if (match) {
+          flush(i);
+          out.push(park(match[0]));
+          i += match[0].length - 1;
+          start = i + 1;
         }
       }
-      if (end === -1) {
-        scanned += prose[i];
-        continue;
-      }
-      scanned += `]${park(prose.slice(i + 1, end + 1))}`;
-      i = end;
     }
-    prose = scanned.replace(
-      /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
-      "<u>$1</u>",
-    );
+    flush(source.length);
+    const prose = out
+      .join("")
+      .replace(
+        /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
+        "<u>$1</u>",
+      );
     return prose.replace(
-      new RegExp(`${marker}(\\d+)${marker}`, "g"),
+      placeholder,
       (_match, index: string) => parked[Number(index)],
     );
   };
-  const rewrite = (part: string): string =>
-    part
+  const rewrite = (part: string): string => {
+    const state = { brackets: 0 };
+    return part
       .split(/(``[\s\S]*?``|`[^`]*`)/g)
       .map((segment, index) =>
-        index % 2 === 1 ? segment : rewriteSegment(segment),
+        index % 2 === 1 ? segment : rewriteSegment(segment, state),
       )
       .join("");
+  };
   // Fenced code is protected line by line, following CommonMark: a fence
   // closes only on a line with the same fence character, at least as many
   // of them as the opener, and nothing but whitespace after. A line like

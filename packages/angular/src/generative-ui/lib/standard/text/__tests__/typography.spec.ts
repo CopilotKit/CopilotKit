@@ -218,6 +218,49 @@ describe("standard text", () => {
     ]);
   });
 
+  it("underlines after a literal ]( and keeps angle-bracket destinations on the block path", () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text: "- literal ](++yes++)\n- [link](<https://example.com/page>)",
+      },
+    ]);
+    // The bare "](" has no opening "[", so it is prose and underlines;
+    // the angle-bracket destination stays whole, with no placeholder
+    // marker leaking into the rendered text.
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "yes",
+    ]);
+    const link = view.container.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe("https://example.com/page");
+    expect(view.container.textContent).not.toContain("\uE000");
+  });
+
+  it("loads no images and follows no relative links on the block path", () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text:
+          "- ![chart](https://tracker.example/pixel.png)\n" +
+          '- <img src="https://tracker.example/raw.png" alt="raw">\n' +
+          "- [local](/settings) and [docs](https://example.com/docs)",
+      },
+    ]);
+    // A Text keeps the inline path's boundary: no passive fetch, and
+    // only safe links, in a new tab. The image alt text stays.
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.textContent).toContain("chart");
+    expect(view.container.textContent).toContain("raw");
+    const [local, docs] = [...view.container.querySelectorAll("a")];
+    expect(local?.textContent).toBe("local");
+    expect(local?.hasAttribute("href")).toBe(false);
+    expect(docs?.getAttribute("href")).toBe("https://example.com/docs");
+    expect(docs?.getAttribute("target")).toBe("_blank");
+    expect(docs?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
   it("renders Badge, Bold, Code and a safe Link", () => {
     const view = renderSurface(ui, [
       {

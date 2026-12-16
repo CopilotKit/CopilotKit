@@ -165,7 +165,7 @@ const HIGHLIGHT = {
   selector: "span[copilotGenerativeUIText]",
   imports: [CopilotGenerativeUIChildren, CopilotChatAssistantMessageRenderer],
   template:
-    `@if (block()) {<copilot-chat-assistant-message-renderer [content]="blockSource()" />} @else {` +
+    `@if (block()) {<copilot-chat-assistant-message-renderer [content]="blockSource()" [textPolicy]="true" />} @else {` +
     INLINE_MARKDOWN +
     `}` +
     `@if (children(); as children) {` +
@@ -205,7 +205,11 @@ export class CopilotGenerativeUIText extends Typography {
     return text === undefined ? "" : String(text);
   });
   protected readonly block = computed(() => hasBlockMarkdown(this.source()));
-  // The chat renderer has no ++underline++ extension; rewrite it as <u>.
+  // The chat renderer has no ++underline++ extension; rewrite it as
+  // <u>. It renders under the Text policy (textPolicy above), so block
+  // markdown cannot load images or navigate the current tab the way a
+  // chat message can; the explicit Markdown component keeps the chat
+  // policy.
   protected readonly blockSource = computed(() =>
     underlineToHtml(this.source()),
   );
