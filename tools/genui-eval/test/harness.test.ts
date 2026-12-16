@@ -21,8 +21,10 @@ describe("runSample", () => {
     expect(out.surfaces).toHaveLength(1);
     const ops = JSON.stringify(out.surfaces[0].operations);
     expect(ops).toContain('"component":"Map"');
-    expect(out.systemPrompt).toContain("Generative UI markdown guide");
-    expect(out.systemPrompt).toContain("Generative UI component schema");
+    expect(out.systemPrompt).toContain(
+      "code fence that opens with the line ```a2ui",
+    );
+    expect(out.systemPrompt).toContain("Map(markers?: object[]");
     expect(out.promptTokens).toBeGreaterThan(1000);
   });
 
@@ -114,6 +116,7 @@ describe("runSample", () => {
       spec,
     });
     expect(md.systemPrompt).toContain("MARKDOWN-INTRO-UNDER-TEST");
+    expect(md.systemPrompt).not.toContain("TOOL-INTRO-UNDER-TEST");
     expect(md.systemPrompt).toContain("MAP-DESCRIPTION-UNDER-TEST");
     const tool = await runSample({
       case: cases["cafes-map"],
