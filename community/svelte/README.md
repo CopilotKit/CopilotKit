@@ -528,6 +528,18 @@ pnpm install
 pnpm dev
 ```
 
+The [3D world example](./examples/3d-world) is a variant where the copilot
+builds a live Three.js scene through batch-registered frontend tools. It shows
+agent context carrying the scene snapshot, a fallback tool-call renderer, and a
+reactive `$effect` that syncs a runes store into an imperative renderer.
+
+```bash
+cd community/svelte/examples/3d-world
+pnpm install
+cp .env.example .env.local
+pnpm dev
+```
+
 ## Next compatibility milestones
 
 1. Audio/transcribe input mode.
