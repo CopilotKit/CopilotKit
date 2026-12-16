@@ -16,6 +16,33 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.93.0 - 2026-12-16
+
+This release hardens the MCP apps renderer sandbox with stricter, default-deny network and iframe controls. It includes a security fix, and upgrading is recommended.
+
+### Breaking Changes
+
+- **`@copilotkit/mcp-apps-renderer`: tightened sandbox defaults** (#8830)
+
+  The MCP app sandbox now denies network access by default. Widgets can only reach the hosts their MCP server explicitly declares in `_meta.ui.csp`. Specifically:
+
+  - **Connections and iframes** (`connect-src`, `frame-src`) are allowed only from the hosts listed in `connectDomains` and `frameDomains`, and are blocked entirely when none are declared.
+  - **Images, styles, fonts, and media** (`img-src`, `style-src`, `font-src`, `media-src`) now load only from the resource's own origin and the hosts declared in `resourceDomains`. Undeclared remote hosts are blocked (`'self'`, `data:`, and `blob:` remain allowed; `style-src` keeps `'unsafe-inline'`).
+  - **Form submission is disabled** (`form-action 'none'`). Widgets communicate with the host over the bridge, so forms are no longer needed.
+  - The host now relays `postMessage` only for the widget's own frame, and stops relaying once that frame navigates away.
+
+  **Migration:**
+  - Declare every remote host your widget loads images, styles, fonts, or media from in `_meta.ui.csp.resourceDomains`.
+  - Declare any hosts your widget connects to or embeds in `_meta.ui.csp.connectDomains` and `_meta.ui.csp.frameDomains`.
+  - Replace form submissions with bridge tool calls, and use `ui/open-link` for external links.
+  - CSP violations are reported in the browser console if a widget hits an undeclared host.
+
+  See the migration guide at `docs/migrate/mcp-apps-sandbox` and the "Migrating existing widgets" section in the MCP Apps docs (generative-ui/mcp-apps).
+
+### Fixes
+
+- **`@copilotkit/mcp-apps-renderer`**: tightened sandbox defaults to deny network access and bind the message relay to the widget document (#8830). See the Breaking Changes section above for details.
+
 ## 1.92.1 - 2026-12-13
 
 This release improves streaming reliability and run handling in the runtime, adds accessibility and production polish to the A2UI and Inspector surfaces, and fixes several chat input and message-queueing issues in React. It also includes a security fix — upgrading is recommended.
