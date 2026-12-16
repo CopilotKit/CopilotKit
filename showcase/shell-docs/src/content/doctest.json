@@ -12,6 +12,7 @@
       "@daytonaio/sdk@0.232.0",
       "@tanstack/ai@1.2.0",
       "@tanstack/ai-openai@1.1.1",
+      "@tanstack/openai-base@1.0.2",
       "next",
       "openai",
       "zod"

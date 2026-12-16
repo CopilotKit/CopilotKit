@@ -48,14 +48,14 @@ export default defineConfig({
     "@mastra/libsql": "^1.14.3",
     "@mastra/memory": "^1.22.0",
     deepagents: "^1.16.0",
-    // BuiltInAgent models and factories. The runtime takes TanStack AI as an
-    // optional peer, so check against the releases a reader installs.
-    "@tanstack/ai": "^1.2.0",
-    "@tanstack/ai-openai": "^1.1.1",
-    "@tanstack/ai-anthropic": "^1.1.1",
-    "@tanstack/ai-gemini": "^1.1.1",
-    "@tanstack/ai-vertex": "^1.0.1",
-    "@tanstack/ai-mcp": "^1.1.0",
+    // Pin the BuiltInAgent examples to a compatible TanStack AI set.
+    // New adapter releases can require a core version before it ships.
+    "@tanstack/ai": "1.2.0",
+    "@tanstack/ai-openai": "1.1.1",
+    "@tanstack/ai-anthropic": "1.1.1",
+    "@tanstack/ai-gemini": "1.1.1",
+    "@tanstack/ai-vertex": "1.0.1",
+    "@tanstack/ai-mcp": "1.1.0",
     // AI SDK providers for `type: "aisdk"` factories, on the major that goes
     // with the runtime's optional `ai` peer.
     "@ai-sdk/openai": "^3.0.0",
