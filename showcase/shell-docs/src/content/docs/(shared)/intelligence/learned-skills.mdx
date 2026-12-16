@@ -313,7 +313,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The adapter supports `google-adk>=1.17,<2`. Several selected agents can share one registry. Closing a toolset does not close that shared registry. Native resumed runs receive a fresh invocation pin; session state contains no snapshot or lock.
+The adapter supports `google-adk>=1.17,<3`. Several selected agents can share one registry. Closing a toolset does not close that shared registry. Native resumed runs receive a fresh invocation pin; session state contains no snapshot or lock.
 
 ### Microsoft Agent Framework
 
