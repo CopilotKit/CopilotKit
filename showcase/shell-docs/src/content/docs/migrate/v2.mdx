@@ -535,6 +535,12 @@ by hand.
 
 ## Gotchas
 
+- **MCP App network access.** In 1.93.0 and 2.0, declare hosts for connections
+  and nested iframes in the UI resource's `_meta.ui.csp`.
+  Widgets can still load assets from your page's origin and scripts from
+  `localhost` on any port. Replace form submissions with bridge calls and
+  use `ui/open-link` for external links. See
+  [MCP Apps network sandbox](/migrate/mcp-apps-sandbox).
 - **Schemas changed.** The 2.0 tool and interaction hooks use Standard Schema
   objects such as `z.object(...)`, not the v1 `Parameter[]` shape. Zod
   schemas must come from Zod 4.2 or later.
