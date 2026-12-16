@@ -49,7 +49,11 @@ import {
   PopoverAnchor,
   PopoverContent,
 } from "../../components/ui/popover";
-import { useFeedbackComment, useMessageFeedback } from "./message-feedback";
+import {
+  FallbackRatingsContext,
+  useFeedbackComment,
+  useMessageFeedback,
+} from "./message-feedback";
 import type { FeedbackComment } from "./message-feedback";
 import { MESSAGE_FEEDBACK_MAX_COMMENT_LENGTH } from "../../lib/message-feedback";
 import type { MessageFeedbackRating } from "../../lib/message-feedback";
@@ -374,8 +378,18 @@ export function CopilotChatAssistantMessage({
   const comment = useFeedbackComment(feedback);
   const rating = feedback?.feedback?.rating;
   // Without Automatic Learning there is no feedback store, so the selected
-  // thumb is kept here and drives the same highlight and `aria-pressed`.
-  const [localRating, setLocalRating] = useState<MessageFeedbackRating>();
+  // thumb is kept by the message view, which outlives this row when it is
+  // virtualized. Alone, the row keeps it itself. Either drives the same
+  // highlight and `aria-pressed`.
+  const fallbackRatings = useContext(FallbackRatingsContext);
+  const [ownRating, setOwnRating] = useState<MessageFeedbackRating>();
+  const localRating = fallbackRatings
+    ? fallbackRatings.ratings.get(message.id)
+    : ownRating;
+  const setLocalRating = (next: MessageFeedbackRating | undefined) =>
+    fallbackRatings
+      ? fallbackRatings.setRating(message.id, next)
+      : setOwnRating(next);
   const root = useRef<HTMLDivElement>(null);
   // The chosen thumb the comment popover points at, and the rating the open
   // comment answers.

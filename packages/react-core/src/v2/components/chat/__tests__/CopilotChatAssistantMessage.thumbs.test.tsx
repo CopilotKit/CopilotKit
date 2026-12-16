@@ -3,6 +3,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import type { AssistantMessage } from "@ag-ui/core";
 import { CopilotChatAssistantMessage } from "../CopilotChatAssistantMessage";
+import {
+  FallbackRatingsContext,
+  useFallbackRatingsState,
+} from "../message-feedback";
 import { CopilotChatConfigurationProvider } from "../../../providers/CopilotChatConfigurationProvider";
 import { CopilotKitProvider } from "../../../providers/CopilotKitProvider";
 
@@ -160,5 +164,79 @@ describe("CopilotChatAssistantMessage thumbs selection without Automatic Learnin
 
     expect(thumbsUp().hasAttribute("aria-pressed")).toBe(true);
     expect(screen.queryByTestId("copilot-thumbs-down-button")).toBeNull();
+  });
+});
+
+describe("CopilotChatAssistantMessage thumbs selection across virtualized row remounts", () => {
+  const message: AssistantMessage = {
+    id: "msg-remount",
+    role: "assistant",
+    content: "Remount check",
+  };
+
+  const thumbsUp = () => screen.getByTestId("copilot-thumbs-up-button");
+  const thumbsDown = () => screen.getByTestId("copilot-thumbs-down-button");
+
+  // Stands in for the message view, which owns the fallback selections and
+  // outlives the rows that virtualization mounts and unmounts.
+  const MessageView = ({ rowMounted }: { rowMounted: boolean }) => {
+    const fallbackRatings = useFallbackRatingsState();
+    return (
+      <FallbackRatingsContext.Provider value={fallbackRatings}>
+        {rowMounted && (
+          <CopilotChatAssistantMessage
+            message={message}
+            onThumbsUp={vi.fn()}
+            onThumbsDown={vi.fn()}
+          />
+        )}
+      </FallbackRatingsContext.Provider>
+    );
+  };
+
+  const tree = (rowMounted: boolean) => (
+    <CopilotKitProvider>
+      <CopilotChatConfigurationProvider threadId={TEST_THREAD_ID}>
+        <MessageView rowMounted={rowMounted} />
+      </CopilotChatConfigurationProvider>
+    </CopilotKitProvider>
+  );
+
+  it("keeps the thumbs-up selection when the row remounts", () => {
+    const { rerender } = render(tree(true));
+    fireEvent.click(thumbsUp());
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("true");
+
+    rerender(tree(false));
+    expect(screen.queryByTestId("copilot-thumbs-up-button")).toBeNull();
+
+    rerender(tree(true));
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("true");
+    expect(fillOf(thumbsUp())).toBe("currentColor");
+    expect(thumbsDown().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("keeps the thumbs-down selection when the row remounts", () => {
+    const { rerender } = render(tree(true));
+    fireEvent.click(thumbsDown());
+
+    rerender(tree(false));
+    rerender(tree(true));
+
+    expect(thumbsDown().getAttribute("aria-pressed")).toBe("true");
+    expect(fillOf(thumbsDown())).toBe("currentColor");
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("keeps a cleared selection cleared after the row remounts", () => {
+    const { rerender } = render(tree(true));
+    fireEvent.click(thumbsUp());
+    fireEvent.click(thumbsUp());
+
+    rerender(tree(false));
+    rerender(tree(true));
+
+    expect(thumbsUp().getAttribute("aria-pressed")).toBe("false");
+    expect(fillOf(thumbsUp())).toBe("none");
   });
 });
