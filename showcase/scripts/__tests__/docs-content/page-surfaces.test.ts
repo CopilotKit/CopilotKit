@@ -65,6 +65,7 @@ test("gives each frontend the surface its quickstart group names", () => {
   expect(surfaceOf("react")).toBe("web");
   expect(surfaceOf("angular")).toBe("web");
   expect(surfaceOf("react-native")).toBe("mobile");
+  expect(surfaceOf("flutter")).toBe("mobile");
   expect(surfaceOf("slack")).toBe("channel");
   expect(surfaceOf("whatsapp")).toBe("channel");
 });

@@ -123,6 +123,7 @@ const SURFACES = {
   vue: "web",
   angular: "web",
   "react-native": "mobile",
+  flutter: "mobile",
   slack: "channel",
   teams: "channel",
 } satisfies Record<FrontendId, "web" | "mobile" | "channel">;
