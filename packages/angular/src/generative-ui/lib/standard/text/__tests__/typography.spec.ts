@@ -198,6 +198,26 @@ describe("standard text", () => {
     expect(code?.querySelector("u")).toBeNull();
   });
 
+  it("keeps ++ markers in link destinations literal on the block path", () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text: "- [link](https://example.com/++a++)\n- ++yes++ and [docs](https://example.com/++b++)",
+      },
+    ]);
+    // The destinations are not prose: rewriting them would point the
+    // links at a different resource. Prose still underlines.
+    expect(
+      [...view.container.querySelectorAll("a")].map((a) =>
+        a.getAttribute("href"),
+      ),
+    ).toEqual(["https://example.com/++a++", "https://example.com/++b++"]);
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "yes",
+    ]);
+  });
+
   it("renders Badge, Bold, Code and a safe Link", () => {
     const view = renderSurface(ui, [
       {

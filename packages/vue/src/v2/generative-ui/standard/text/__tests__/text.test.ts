@@ -255,6 +255,34 @@ describe("standard text", () => {
     expect(view.container.textContent).not.toContain("++");
   });
 
+  it("underlines after a crossed pair and keeps split fragments", async () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text: "- ++a *b*++ and ++c++\n- ++a ++b++ *c*++",
+      },
+    ]);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll("ul li")).toHaveLength(2),
+    );
+    // The text after the first closing marker is processed too, so
+    // "c" underlines instead of staying literal; in the second item
+    // the already-split u("b") fragment is content between the outer
+    // markers and must not be dropped.
+    expect([...view.container.querySelectorAll("ul li")].map((li) => li.textContent)).toEqual([
+      "a b and c",
+      "a b c",
+    ]);
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "a b",
+      "c",
+      "a b c",
+      "b",
+    ]);
+    expect(view.container.textContent).not.toContain("++");
+  });
+
   it("renders Badge, Bold, Code and a safe Link", async () => {
     const view = renderSurface(ui, [
       {

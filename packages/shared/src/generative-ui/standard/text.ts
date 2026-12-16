@@ -234,21 +234,91 @@ export function hasBlockMarkdown(text: string): boolean {
  * for block markdown renderers, which have no underline extension. Code
  * spans and fenced code keep the markers literal, and a marker without a
  * closing partner (or with whitespace touching it) stays literal, as in
- * the inline tokenizer.
+ * the inline tokenizer. Link destinations (inline, reference and
+ * autolink) are not prose, so markers inside them stay literal too;
+ * the link label still underlines.
  *
  * @param text - The Text source.
  */
 export function underlineToHtml(text: string): string {
+  const rewriteSegment = (segment: string): string => {
+    // Park each link destination behind a placeholder while the prose
+    // around it is rewritten, so an underline can still span a link.
+    const parked: string[] = [];
+    let marker = "\uE000";
+    while (segment.includes(marker)) {
+      marker = String.fromCodePoint(marker.codePointAt(0)! + 1);
+    }
+    const park = (value: string): string => {
+      parked.push(value);
+      return `${marker}${parked.length - 1}${marker}`;
+    };
+    let prose = segment
+      // Reference definitions: "[id]: destination \"title\"". The whole
+      // destination-and-title tail is parked, not just the URL.
+      .replace(
+        /(^|\n)([ ]{0,3}\[[^\]]+\]:[ \t]*)(<[^<>\n]*>|\S+)([ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?/g,
+        (_match, lead: string, label: string, dest: string, title?: string) =>
+          `${lead}${label}${park(dest + (title ?? ""))}`,
+      )
+      // Autolinks: "<https://example.com/++a++>".
+      .replace(
+        /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*>/g,
+        (match) => park(match),
+      );
+    // Inline destinations: the parenthesised part after "](", with
+    // balanced parentheses (a URL may contain one level of them) and
+    // quoted titles kept whole.
+    let scanned = "";
+    for (let i = 0; i < prose.length; i++) {
+      if (prose[i] !== "]" || prose[i + 1] !== "(") {
+        scanned += prose[i];
+        continue;
+      }
+      let depth = 0;
+      let quote = "";
+      let end = -1;
+      for (let j = i + 1; j < prose.length; j++) {
+        const ch = prose[j];
+        if (ch === "\\") {
+          j++;
+        } else if (quote) {
+          if (ch === quote) quote = "";
+        } else if (
+          (ch === '"' || ch === "'") &&
+          /[\s(]/.test(prose[j - 1] ?? "")
+        ) {
+          // A quote only opens a title after whitespace; an apostrophe
+          // inside the URL itself does not.
+          quote = ch;
+        } else if (ch === "(") {
+          depth++;
+        } else if (ch === ")" && --depth === 0) {
+          end = j;
+          break;
+        }
+      }
+      if (end === -1) {
+        scanned += prose[i];
+        continue;
+      }
+      scanned += `]${park(prose.slice(i + 1, end + 1))}`;
+      i = end;
+    }
+    prose = scanned.replace(
+      /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
+      "<u>$1</u>",
+    );
+    return prose.replace(
+      new RegExp(`${marker}(\\d+)${marker}`, "g"),
+      (_match, index: string) => parked[Number(index)],
+    );
+  };
   const rewrite = (part: string): string =>
     part
       .split(/(``[\s\S]*?``|`[^`]*`)/g)
       .map((segment, index) =>
-        index % 2 === 1
-          ? segment
-          : segment.replace(
-              /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
-              "<u>$1</u>",
-            ),
+        index % 2 === 1 ? segment : rewriteSegment(segment),
       )
       .join("");
   // Fenced code is protected line by line, following CommonMark: a fence
