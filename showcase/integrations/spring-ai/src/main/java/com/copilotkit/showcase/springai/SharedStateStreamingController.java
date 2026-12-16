@@ -251,6 +251,11 @@ public class SharedStateStreamingController {
                     .chatResponse()
                     .subscribe(
                             evt -> {
+                                // Spring AI 2 also streams chunks without a generation
+                                // (for example the usage-only last chunk); skip them.
+                                if (evt.getResult() == null || evt.getResult().getOutput() == null) {
+                                    return;
+                                }
                                 // Handle text content (non-tool-call chunks)
                                 String content = evt.getResult().getOutput().getText();
                                 if (StringUtils.hasText(content)) {

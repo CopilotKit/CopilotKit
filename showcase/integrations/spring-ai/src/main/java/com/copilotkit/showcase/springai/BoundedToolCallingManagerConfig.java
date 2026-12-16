@@ -123,6 +123,11 @@ public class BoundedToolCallingManagerConfig {
         ToolCallingManager delegate = ToolCallingManager.builder()
                 .observationRegistry(observationRegistry)
                 .toolCallbackResolver(lenientResolver)
+                // Spring AI 2.1 only asks the resolver for tools that are not in the
+                // request when this is on. Without it, frontend tools (for example
+                // render_a2ui) fail with "No ToolCallback found" instead of getting
+                // the FrontendToolPlaceholder.
+                .resolutionFallbackEnabled(true)
                 .toolExecutionExceptionProcessor(
                         DefaultToolExecutionExceptionProcessor.builder().build())
                 .build();

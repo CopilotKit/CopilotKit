@@ -313,6 +313,11 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
                 .chatResponse()
                 .subscribe(
                         evt -> {
+                            // Spring AI 2 also streams chunks without a generation
+                            // (for example the usage-only last chunk); skip them.
+                            if (evt.getResult() == null || evt.getResult().getOutput() == null) {
+                                return;
+                            }
                             if (evt.hasToolCalls()) {
                                 var tcs = evt.getResult().getOutput().getToolCalls();
                                 for (var tc : tcs) {
