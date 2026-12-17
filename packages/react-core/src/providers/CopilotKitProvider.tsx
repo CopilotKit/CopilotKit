@@ -432,8 +432,11 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
         publicApiKey,
         publicLicenseKey,
         useSingleEndpoint,
-        agents__unsafe_dev_only: agents,
-        selfManagedAgents,
+        // Keep an omitted prop distinct from an explicitly empty map:
+        // the latter defers agent registration to after startup.
+        agents__unsafe_dev_only: agents === EMPTY_AGENTS ? undefined : agents,
+        selfManagedAgents:
+          selfManagedAgents === EMPTY_AGENTS ? undefined : selfManagedAgents,
         properties,
       }),
     [
