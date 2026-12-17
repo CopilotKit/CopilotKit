@@ -23,3 +23,29 @@ import React from "react";
  * pin owns the scroll position.
  */
 export const ScrollPinnedContext = React.createContext<boolean>(false);
+
+/**
+ * What the pin-to-bottom scroll view tells the message list as it is now,
+ * rather than as of the last render.
+ */
+export interface ScrollPinnedReader {
+  /**
+   * Whether the view is stuck to the bottom now. The pin is released
+   * synchronously (a wheel-up), and rows measured before the next render must
+   * already be handled as unpinned.
+   */
+  isPinned: () => boolean;
+  /**
+   * Tells `use-stick-to-bottom` a scroll position the list wrote itself, the
+   * way it marks its own writes, so it is not taken for the user scrolling.
+   */
+  markOwnScroll: (scrollTop: number) => void;
+}
+
+/**
+ * Provided by CopilotChatView's pin-to-bottom branch. `null` elsewhere: the
+ * list then reads `ScrollPinnedContext`, and nothing else needs to hear about
+ * its own scroll writes.
+ */
+export const ScrollPinnedReaderContext =
+  React.createContext<ScrollPinnedReader | null>(null);
