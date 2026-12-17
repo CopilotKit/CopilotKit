@@ -10,3 +10,6 @@ export const DOCS_URL =
 export const SOURCE_URL =
   REPO_URL ??
   "https://github.com/CopilotKit/CopilotKit/tree/main/examples/showcases/a2ui-playground";
+
+/** The A2UI Canvas demo (examples/showcases/antigravity-a2ui-canvas): one canvas that Gemini draws and keeps editing. */
+export const CANVAS_DEMO_URL = "https://a2ui-canvas.copilotkit.ai";
