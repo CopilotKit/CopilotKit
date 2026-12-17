@@ -7,6 +7,7 @@
  * react-core, so one copy of React is used.
  */
 export { standardUI } from "../../../packages/react-core/src/v2/generative-ui/standard";
+export { biUI } from "../../../packages/react-core/src/v2/generative-ui/bi";
 export { createGenerativeUI } from "../../../packages/react-core/src/v2/generative-ui/catalog";
 export type { GenerativeUI } from "../../../packages/react-core/src/v2/generative-ui/catalog";
 export {

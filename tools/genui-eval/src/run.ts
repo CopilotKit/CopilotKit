@@ -1,26 +1,43 @@
 import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 import type { GenerativeUIPromptSpec } from "@copilotkit/shared";
-import { caseContext, loadCases, selectCases } from "./cases";
+import {
+  caseContext,
+  checkCasesFit,
+  isBundledCase,
+  loadCases,
+  selectCases,
+} from "./cases";
 import type { EvalCase, Split } from "./cases";
 import type { EvalConfig, ModelEntry, ResolvedPlan, Transport } from "./config";
 import {
   MAX_OUTPUT_TOKENS,
   costOf,
   estimateSampleCost,
+  estimateTokens,
   tokenBound,
   worstSampleCost,
 } from "./cost";
+import { appFunctions, isStandard, loadCatalog } from "./catalog";
+import type { EvalCatalog } from "./catalog";
 import { catalogFor, renderedPrompts, runSample } from "./harness";
 import { JUDGE_PASS, judgeSample } from "./judge";
 import { isCodexModel, setCodexConcurrency } from "./codex";
 import { referenceOutput } from "./reference";
-import { createLanguageModel, requireKey } from "./models";
+import { isComposeModel } from "./compose";
+import { createLanguageModel, isEndpointModel, requireKey } from "./models";
 import type { CallMeta } from "./models";
 import { RenderChecker } from "./render-check";
-import { RESULTS_DIR, appendSample, newRunId, writeRun } from "./results";
+import {
+  RESULTS_DIR,
+  appendSample,
+  newRunId,
+  writeCases,
+  writeRun,
+} from "./results";
 import type { RunRecord, SampleRecord } from "./results";
 import { scoreCode } from "./score";
+import type { TierResult } from "./score";
 
 /** One sample to run. */
 interface Task {
@@ -51,8 +68,12 @@ export interface RunOptions {
   kind?: RunRecord["kind"];
   /** The results root; tests use a temporary one. */
   root?: string;
-  /** Cases instead of the case files (the optimizer's batches). */
+  /** Cases instead of the case files (the optimizer's batches, a --cases-file). */
   cases?: Array<{ case: EvalCase; split: Split }>;
+  /** The file `cases` came from, for the record. */
+  casesFile?: string;
+  /** The catalog the client offers. Defaults to the standard catalog. */
+  catalog?: EvalCatalog;
   onProgress?: (done: number, total: number, sample: SampleRecord) => void;
 }
 
@@ -127,19 +148,64 @@ async function pool<T>(
   await Promise.all(workers);
 }
 
+/** Why a Compose server does not run a case with no UI expected. */
+export const COMPOSE_NO_UI =
+  "no UI expected: Compose always builds UI, so it does not run this case";
+
+/**
+ * The samples of a run: each case × model × transport × sample, in the
+ * order of the cases. A Compose server has no transports: it runs once
+ * per case and sample, as markdown, and skips the cases that expect no UI
+ * (deciding to show UI is the agent's job, not Compose's).
+ */
+export function planTasks(
+  cases: Array<{ case: EvalCase; split: Split }>,
+  plan: Pick<ResolvedPlan, "models" | "transports" | "samples">,
+) {
+  const composes = plan.models.filter((m) => isComposeModel(m.model));
+  if (composes.length > 0 && !plan.transports.includes("markdown")) {
+    throw new Error(
+      `${composes[0].model} is a Compose server: it runs as markdown, so the transports must include markdown`,
+    );
+  }
+  const tasks: Task[] = [];
+  const skipped: NonNullable<RunRecord["skipped"]> = [];
+  for (const { case: c, split } of interleaveSplits(cases)) {
+    for (const entry of plan.models) {
+      const compose = isComposeModel(entry.model);
+      if (compose && !c.expect.ui) {
+        skipped.push({ case: c.id, model: entry.id, reason: COMPOSE_NO_UI });
+        continue;
+      }
+      for (const transport of plan.transports) {
+        if (compose && transport !== "markdown") continue;
+        for (let sample = 0; sample < plan.samples; sample++) {
+          tasks.push({ case: c, split, entry, transport, sample });
+        }
+      }
+    }
+  }
+  return { tasks, skipped };
+}
+
 /** The prompt hashes and sizes of a spec, by transport. */
 export function promptFingerprint(
   spec: GenerativeUIPromptSpec | undefined,
   transports: Transport[],
+  catalog?: EvalCatalog,
 ) {
-  const prompts = renderedPrompts(spec);
+  const prompts = renderedPrompts(
+    spec,
+    catalog?.ui,
+    catalog ? appFunctions(catalog) : {},
+  );
   const hashes: RunRecord["promptHashes"] = {};
   const sizes: RunRecord["promptSizes"] = {};
   /** Token upper bounds of each guide (its UTF-8 bytes), for the budget. */
   const bounds: Partial<Record<Transport, number>> = {};
   for (const t of transports) {
     hashes[t] = shortHash(prompts[t]);
-    sizes[t] = Math.ceil(prompts[t].length / 4);
+    sizes[t] = estimateTokens(prompts[t]);
     bounds[t] = tokenBound(prompts[t]);
   }
   return { hashes, sizes, bounds };
@@ -167,9 +233,30 @@ export function providerStop(
 
 /** The estimated cost of a whole run. */
 export function estimateRun(
-  options: Pick<RunOptions, "config" | "plan" | "spec"> & { caseCount: number },
+  options: Pick<RunOptions, "config" | "plan" | "spec" | "catalog"> & {
+    caseCount: number;
+    /** The planned tasks (see `planTasks`): only these are priced. */
+    tasks?: ReadonlyArray<Pick<Task, "entry" | "transport">>;
+  },
 ) {
-  const { sizes } = promptFingerprint(options.spec, options.plan.transports);
+  const { sizes } = promptFingerprint(
+    options.spec,
+    options.plan.transports,
+    options.catalog,
+  );
+  if (options.tasks) {
+    return options.tasks.reduce(
+      (total, task) =>
+        total +
+        estimateSampleCost(
+          options.config,
+          task.entry.model,
+          options.plan.judge,
+          sizes[task.transport] ?? 0,
+        ),
+      0,
+    );
+  }
   let total = 0;
   for (const entry of options.plan.models) {
     for (const t of options.plan.transports) {
@@ -198,14 +285,28 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
   const root = options.root ?? RESULTS_DIR;
   requireKey([...plan.models.map((m) => m.model), plan.judge]);
   const cases = casesOf(options);
+  const catalog = options.catalog ?? loadCatalog();
+  checkCasesFit(
+    cases.map((c) => c.case),
+    { id: catalog.id, standard: isStandard(catalog) },
+  );
   const spec = options.spec;
-  const { hashes, sizes, bounds } = promptFingerprint(spec, plan.transports);
-  const unknownDescriptions = spec ? catalogFor(spec).unknownDescriptions : [];
+  const { hashes, sizes, bounds } = promptFingerprint(
+    spec,
+    plan.transports,
+    catalog,
+  );
+  const unknownDescriptions = spec
+    ? catalogFor(spec, catalog.ui).unknownDescriptions
+    : [];
+  const { tasks, skipped } = planTasks(cases, plan);
   const estimatedCostUsd = estimateRun({
     config,
     plan,
     spec,
+    catalog,
     caseCount: cases.length,
+    tasks,
   });
   const run: RunRecord = {
     id: newRunId(),
@@ -217,6 +318,12 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
     ...(options.specFile ? { spec: options.specFile } : {}),
     ...(options.repair ? { repair: true } : {}),
     ...(unknownDescriptions.length > 0 ? { unknownDescriptions } : {}),
+    ...(isStandard(catalog) ? {} : { catalog: catalog.id }),
+    ...(catalog.source.kind === "manifest"
+      ? { catalogFile: catalog.source.file }
+      : {}),
+    ...(options.casesFile ? { casesFile: options.casesFile } : {}),
+    ...(skipped.length > 0 ? { skipped } : {}),
     preset: plan.preset,
     models: plan.models.map(({ id, model, provider, params }) => ({
       id,
@@ -237,20 +344,18 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
     totals: { samples: 0, costUsd: 0 },
   };
   writeRun(run, root);
-
-  const tasks: Task[] = [];
-  for (const { case: c, split } of interleaveSplits(cases)) {
-    for (const entry of plan.models) {
-      for (const transport of plan.transports) {
-        for (let sample = 0; sample < plan.samples; sample++) {
-          tasks.push({ case: c, split, entry, transport, sample });
-        }
-      }
-    }
-  }
+  // A copy of the training cases, so a later edit to a cases file does not
+  // change the run's report. Held-out cases stay out: the report shows no
+  // held-out details (see AGENTS.md).
+  const planned = new Map(
+    tasks
+      .filter((task) => task.split === "train")
+      .map((task) => [task.case.id, task.case]),
+  );
+  writeCases(run.id, [...planned.values()], root);
 
   const judgeModel = createLanguageModel({ model: plan.judge });
-  const checker = new RenderChecker();
+  const checker = new RenderChecker(catalog.source);
   let reserved = 0;
   // Counted apart from `reserved`: money sums leave float remainders.
   let inFlight = 0;
@@ -305,6 +410,7 @@ export async function runEval(options: RunOptions): Promise<RunRecord> {
           config,
           plan,
           spec,
+          catalog,
           repair: options.repair,
           judgeModel,
           checker,
@@ -344,6 +450,7 @@ async function runTask(
     config: EvalConfig;
     plan: ResolvedPlan;
     spec?: GenerativeUIPromptSpec;
+    catalog: EvalCatalog;
     repair?: boolean;
     judgeModel: ReturnType<typeof createLanguageModel>;
     checker: RenderChecker;
@@ -353,7 +460,10 @@ async function runTask(
   stop?: ReturnType<typeof providerStop>;
 }> {
   const meta: CallMeta = {};
-  const model = createLanguageModel(task.entry, (m) => Object.assign(meta, m));
+  // An agent endpoint or a Compose server runs its own model.
+  const model = isEndpointModel(task.entry.model)
+    ? undefined
+    : createLanguageModel(task.entry, (m) => Object.assign(meta, m));
   const out = await runSample({
     case: task.case,
     transport: task.transport,
@@ -361,6 +471,7 @@ async function runTask(
     model,
     spec: ctx.spec,
     repair: ctx.repair,
+    catalog: ctx.catalog,
   });
   let checks: Awaited<ReturnType<RenderChecker["check"]>> = [];
   try {
@@ -374,7 +485,11 @@ async function runTask(
     task.case,
     out,
     checks,
-    await referenceOutput(task.case),
+    // The reference answers are written for the standard catalog's own
+    // cases; a case of a cases file can reuse one of their ids.
+    isStandard(ctx.catalog) && isBundledCase(task.case)
+      ? await referenceOutput(task.case)
+      : undefined,
   );
   const judgeScore = verdict.judgement.score;
   const qualityScore = verdict.quality.score;
@@ -389,12 +504,21 @@ async function runTask(
     .map(providerStop)
     .find(Boolean);
   // A reply cut at the token cap says how long the model ran, not whether it
-  // writes valid A2UI: validity is ungraded, like a failed judge.
-  const validityReasons = out.cut
-    ? ["cut at the output token cap", ...code.validity.reasons]
-    : code.validity.reasons;
+  // writes valid A2UI: validity and its parts are ungraded, like a failed judge.
+  const graded = (result: TierResult) =>
+    out.cut
+      ? {
+          pass: null,
+          reasons: ["cut at the output token cap", ...result.reasons],
+        }
+      : result;
   const sample: SampleRecord = {
     case: task.case.id,
+    request: task.case.message,
+    caseHash: createHash("sha256")
+      .update(JSON.stringify(task.case))
+      .digest("hex")
+      .slice(0, 16),
     split: task.split,
     tags: task.case.tags,
     model: task.entry.id,
@@ -408,10 +532,7 @@ async function runTask(
     transport: task.transport,
     sample: task.sample,
     tiers: {
-      validity: {
-        pass: out.cut ? null : code.validity.pass,
-        reasons: validityReasons,
-      },
+      validity: graded(code.validity),
       fidelity: code.fidelity,
       judgement: {
         // Graded only when the judge graded: a failed judge leaves it
@@ -431,12 +552,7 @@ async function runTask(
         score: qualityScore,
       },
     },
-    recoveredValidity: {
-      pass: out.cut ? null : code.recoveredValidity.pass,
-      reasons: out.cut
-        ? ["cut at the output token cap", ...code.recoveredValidity.reasons]
-        : code.recoveredValidity.reasons,
-    },
+    recoveredValidity: graded(code.recoveredValidity),
     promptTokens: out.promptTokens,
     outputTokens: out.outputTokens,
     costUsd:
@@ -451,6 +567,22 @@ async function runTask(
     components: [...new Set(checks.flatMap((c) => c.components))],
     // Surfaces the user ends up with: a deleted one is not UI.
     surfaces: out.surfaces.length - checks.filter((c) => c.deleted).length,
+    measures: {
+      validOutput: graded(code.validOutput),
+      render: graded(code.render),
+    },
+    expectsUI: task.case.expect.ui,
+    timing: out.timing,
+    agentCost: out.agentCost,
+    visibleText: out.visibleText,
+    surfaceContent: out.surfaces,
+    // The system prompt stays out: it is the same for every sample (see promptHashes).
+    renders: checks.map(({ surfaceId, rendered, crash, html }) => ({
+      surfaceId,
+      rendered,
+      crash,
+      html,
+    })),
     output: {
       text: out.text,
       toolCalls: out.toolCalls,

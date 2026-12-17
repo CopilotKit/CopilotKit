@@ -18,6 +18,11 @@ export const JUDGE_ATTEMPTS = 2;
  * models we use produces more tokens than bytes, whatever the language.
  */
 export const tokenBound = (text: string) => Buffer.byteLength(text, "utf8");
+/**
+ * An estimate of the tokens of a text: its characters / 4, rounded up. Use it
+ * for reports, not for budget caps (`tokenBound` is the safe upper bound).
+ */
+export const estimateTokens = (text: string) => Math.ceil(text.length / 4);
 
 /** USD per million tokens of a model. Fakes and codex models are free unless the config prices them. */
 export function priceOf(config: EvalConfig, model: string) {

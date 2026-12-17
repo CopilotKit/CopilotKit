@@ -1,0 +1,6 @@
+// Cases for the demo catalog (fixtures/catalogs/demo.json: Column, Row, Heading, KpiCard, TextField, Button).
+// Run them with: eval run --agent <url> --catalog fixtures/catalogs/demo.json --cases-file fixtures/catalogs/demo.cases.jsonl
+{"id":"demo-revenue-kpi","message":"How did revenue do in November?","tags":["smoke","kpi"],"expect":{"ui":true,"components":["KpiCard"]},"context":[{"description":"Results of sales_summary(month=\"2026-11\")","value":{"month":"November","revenue":42000,"currency":"USD","change_pct":12.5}}]}
+{"id":"demo-quarter-kpis","message":"Show me revenue, new customers and churn for Q3 side by side.","tags":["kpi","layout"],"expect":{"ui":true,"components":["Row","KpiCard"]},"context":[{"description":"Results of sales_summary(quarter=\"2026-Q3\")","value":{"revenue":128400,"new_customers":312,"churn_pct":2.1}}]}
+{"id":"demo-month-filter","message":"Let me pick the month for the revenue report and refresh it.","tags":["form","interactive"],"expect":{"ui":true,"components":["TextField","Button"]},"context":[{"description":"The report the user is looking at","value":{"report":"revenue","month":"November"}}]}
+{"id":"demo-define-churn","message":"What does churn mean?","tags":["prose"],"expect":{"ui":false}}

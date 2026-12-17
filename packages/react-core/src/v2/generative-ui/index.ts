@@ -53,3 +53,4 @@ export type { MarkdownSurfacesProps } from "./markdown/MarkdownSurfaces";
 export { useGenerativeUIRuntime } from "./runtime-context";
 export { useGenerativeUIFunction, useGenerativeUIState } from "./hooks";
 export { standardUI } from "./standard";
+export { biUI } from "./bi";

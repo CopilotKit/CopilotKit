@@ -334,7 +334,17 @@ function validateComponents(
   }
   const ids = new Set<string>();
   for (const node of components) {
-    if (!isRecord(node)) return fail("component must be a JSON object");
+    if (!isRecord(node)) {
+      // Name what came instead: models sometimes send a component as a
+      // JSON-encoded string or as a bare id.
+      const got =
+        node === null
+          ? "null"
+          : Array.isArray(node)
+            ? "an array"
+            : `a ${typeof node}`;
+      return fail(`component must be a JSON object, not ${got}`);
+    }
     const { id } = node;
     if (typeof id !== "string" || !id) return fail("id is required");
     const reason = nodeProblem(node, id, options);
