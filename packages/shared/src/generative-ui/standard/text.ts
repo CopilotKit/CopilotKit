@@ -32,6 +32,12 @@ export const titleSchema = z.object({
 export const textSchema = z.object({
   ...typographyProps,
   weight: weightProp,
+  variant: z
+    .enum(["body", "caption"])
+    .optional()
+    .describe(
+      'A2UI basic-catalog variant. "caption" renders like Caption; default "body"',
+    ),
   text: z
     .union([z.string(), z.number()])
     .optional()
@@ -139,7 +145,7 @@ export const textDeclarations = {
   },
   Text: {
     description:
-      'Body text in a Card or next to another component; a paragraph alone is markdown outside the fence. Color "default" or "secondary". `text` takes inline markdown (**bold**, *italic*, ~~strike~~, ++underline++, `code`, [link](url)). `children` ids render inline after it, e.g. a Badge.',
+      'Body text in a Card or next to another component; a paragraph alone is markdown outside the fence. Color "default" or "secondary". `text` takes inline markdown (**bold**, *italic*, ~~strike~~, ++underline++, `code`, [link](url)); a heading or list in `text` renders as block markdown, as in the A2UI basic catalog. `variant: "caption"` renders like Caption. `children` ids render inline after it, e.g. a Badge.',
     props: textSchema,
     slots: CHILDREN_SLOT,
   },
@@ -208,3 +214,198 @@ export const textDeclarations = {
     slots: { trigger: "single", content: "single" } as const,
   },
 };
+
+/**
+ * Whether `text` contains block markdown a Text must not show raw: a
+ * heading or a list item at the start of a line (the A2UI 1.0 basic
+ * catalog puts both in Text, having dropped the h1-h5 variants).
+ * Inline-only text stays on the inline renderer.
+ *
+ * @param text - The Text source.
+ */
+export function hasBlockMarkdown(text: string): boolean {
+  return text
+    .split(/\r?\n/)
+    .some((line) => /^\s{0,3}#{1,6}\s+\S/.test(line) || /^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line));
+}
+
+/**
+ * Rewrites the Text inline underline syntax (`++text++`) as `<u>text</u>`
+ * for block markdown renderers, which have no underline extension. Code
+ * spans and fenced code keep the markers literal, and a marker without a
+ * closing partner (or with whitespace touching it) stays literal, as in
+ * the inline tokenizer. Link destinations (inline, reference and
+ * autolink) are not prose, so markers inside them stay literal too;
+ * the link label still underlines.
+ *
+ * @param text - The Text source.
+ */
+export function underlineToHtml(text: string): string {
+  // `brackets` carries the open link labels across the code spans of one
+  // plain chunk, so a label like "[`code`](url)" still counts as a link
+  // when its "](" arrives in the segment after the code span.
+  const rewriteSegment = (
+    segment: string,
+    state: { brackets: number },
+  ): string => {
+    // Park each link destination behind a placeholder while the prose
+    // around it is rewritten, so an underline can still span a link.
+    const parked: string[] = [];
+    let marker = "\uE000";
+    while (segment.includes(marker)) {
+      marker = String.fromCodePoint(marker.codePointAt(0)! + 1);
+    }
+    const placeholder = new RegExp(`${marker}(\\d+)${marker}`, "g");
+    const park = (value: string): string => {
+      // A parked value can contain an earlier placeholder (an inline
+      // destination spanning a reference definition). Expand it now, so
+      // placeholders never nest and one restore pass at the end is
+      // enough. Each placeholder occurs once in the source, so the
+      // expansion stays linear.
+      parked.push(
+        value.replace(
+          placeholder,
+          (_match, index: string) => parked[Number(index)],
+        ),
+      );
+      return `${marker}${parked.length - 1}${marker}`;
+    };
+    // Reference definitions: "[id]: destination \"title\"". The whole
+    // destination-and-title tail is parked, not just the URL.
+    const source = segment.replace(
+      /(^|\n)([ ]{0,3}\[[^\]]+\]:[ \t]*)(<[^<>\n]*>|\S+)([ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?/g,
+      (_match, lead: string, label: string, dest: string, title?: string) =>
+        `${lead}${label}${park(dest + (title ?? ""))}`,
+    );
+    // Match parentheses in one forward pass. A destination then ends at
+    // the precomputed match of its "(", so an unclosed "](" never makes
+    // the scan restart over the rest of the text: "](".repeat(20000)
+    // stays linear instead of quadratic. A quote only opens a title
+    // inside parentheses and after whitespace; an apostrophe inside the
+    // URL itself does not, and parentheses inside a title do not count.
+    const closeParen = new Map<number, number>();
+    const openParens: number[] = [];
+    let quote = "";
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i];
+      if (ch === "\\") {
+        i++;
+      } else if (quote) {
+        if (ch === quote) quote = "";
+      } else if (
+        (ch === '"' || ch === "'") &&
+        openParens.length > 0 &&
+        /[\s(]/.test(source[i - 1] ?? "")
+      ) {
+        quote = ch;
+      } else if (ch === "(") {
+        openParens.push(i);
+      } else if (ch === ")") {
+        const open = openParens.pop();
+        if (open !== undefined) closeParen.set(open, i);
+      }
+    }
+    // One forward scan parks autolinks and the destinations of real
+    // links. A "](" only starts a destination while a "[" label is
+    // still open; a literal "](" with no opening bracket is prose, so
+    // "- literal ](++yes++)" underlines. An autolink inside a
+    // destination ("[link](<https://example.com/page>)") is part of
+    // that destination and is never parked on its own, so no
+    // placeholder can nest inside another.
+    const out: string[] = [];
+    const autolink = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*>/y;
+    let start = 0;
+    const flush = (end: number): void => {
+      if (end > start) out.push(source.slice(start, end));
+    };
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i];
+      if (ch === "\\") {
+        i++;
+      } else if (ch === "[") {
+        state.brackets++;
+      } else if (ch === "]") {
+        const end =
+          source[i + 1] === "(" && state.brackets > 0
+            ? closeParen.get(i + 1)
+            : undefined;
+        if (end !== undefined) {
+          state.brackets--;
+          flush(i + 1);
+          out.push(park(source.slice(i + 1, end + 1)));
+          i = end;
+          start = end + 1;
+        } else if (state.brackets > 0) {
+          state.brackets--;
+        }
+      } else if (ch === "<") {
+        autolink.lastIndex = i;
+        const match = autolink.exec(source);
+        if (match) {
+          flush(i);
+          out.push(park(match[0]));
+          i += match[0].length - 1;
+          start = i + 1;
+        }
+      }
+    }
+    flush(source.length);
+    const prose = out
+      .join("")
+      .replace(
+        /\+\+([^\s+](?:(?:[^+]|(?<!\+)\+(?!\+))*[^\s+])?)\+\+/g,
+        "<u>$1</u>",
+      );
+    return prose.replace(
+      placeholder,
+      (_match, index: string) => parked[Number(index)],
+    );
+  };
+  const rewrite = (part: string): string => {
+    const state = { brackets: 0 };
+    return part
+      .split(/(``[\s\S]*?``|`[^`]*`)/g)
+      .map((segment, index) =>
+        index % 2 === 1 ? segment : rewriteSegment(segment, state),
+      )
+      .join("");
+  };
+  // Fenced code is protected line by line, following CommonMark: a fence
+  // closes only on a line with the same fence character, at least as many
+  // of them as the opener, and nothing but whitespace after. A line like
+  // "~~~not-a-close" or a three-backtick line inside a four-backtick
+  // fence therefore stays code.
+  let fence: { marker: string; length: number } | null = null;
+  const out: string[] = [];
+  let plain: string[] = [];
+  const flush = (): void => {
+    if (plain.length > 0) {
+      out.push(rewrite(plain.join("\n")));
+      plain = [];
+    }
+  };
+  for (const line of text.split("\n")) {
+    if (fence) {
+      const close = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+      if (
+        close &&
+        close[1][0] === fence.marker &&
+        close[1].length >= fence.length
+      ) {
+        fence = null;
+      }
+      out.push(line);
+      continue;
+    }
+    const open = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (open && !(open[1][0] === "`" && line.includes("`", open[0].length))) {
+      flush();
+      fence = { marker: open[1][0], length: open[1].length };
+      out.push(line);
+      continue;
+    }
+    plain.push(line);
+  }
+  flush();
+  return out.join("\n");
+}

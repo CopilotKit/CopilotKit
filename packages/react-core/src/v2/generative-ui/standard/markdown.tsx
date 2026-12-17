@@ -170,35 +170,50 @@ export function renderInlineMarkdown(text: string) {
 type Block =
   | { kind: "heading"; level: number; text: string }
   | { kind: "paragraph"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "list"; ordered: boolean; start?: number; items: string[] }
   | { kind: "quote"; text: string }
   | { kind: "code"; text: string; language?: string }
   | { kind: "rule" };
 
-const HEADING = /^(#{1,6})\s+(.*)$/;
+const HEADING = /^ {0,3}(#{1,6})\s+(.*)$/;
 const BULLET = /^\s*[-*+]\s+(.*)$/;
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
+const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
 const QUOTE = /^\s*>\s?(.*)$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s*```\s*(\S*)\s*$/;
 const HEADING_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
-const listItem = (line: string) => BULLET.exec(line) ?? NUMBERED.exec(line);
+const listItem = (line: string) => {
+  const bullet = BULLET.exec(line);
+  if (bullet) return { ordered: false, start: undefined, text: bullet[1] };
+  const numbered = NUMBERED.exec(line);
+  if (numbered)
+    return { ordered: true, start: Number(numbered[1]), text: numbered[2] };
+  return null;
+};
 
 /**
  * Splits markdown into blocks: headings, paragraphs, bullet and numbered
  * lists, block quotes, fenced code and horizontal rules. The lines of a
- * paragraph join with a space. Other markdown is paragraph text.
+ * paragraph join with a space, or keep their newlines when
+ * `preserveWhitespace` is true. Other markdown is paragraph text.
  *
  * @param source - The markdown source.
+ * @param preserveWhitespace - Keep paragraph line breaks verbatim.
  */
-export function parseBlockMarkdown(source: string) {
+export function parseBlockMarkdown(
+  source: string,
+  preserveWhitespace = false,
+) {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: Block[] = [];
   const paragraph: string[] = [];
   const flushParagraph = () => {
     if (paragraph.length) {
-      blocks.push({ kind: "paragraph", text: paragraph.join(" ") });
+      blocks.push({
+        kind: "paragraph",
+        text: paragraph.join(preserveWhitespace ? "\n" : " "),
+      });
     }
     paragraph.length = 0;
   };
@@ -243,17 +258,23 @@ export function parseBlockMarkdown(source: string) {
       index++;
       continue;
     }
-    if (listItem(line)) {
+    const firstItem = listItem(line);
+    if (firstItem) {
       flushParagraph();
-      const ordered = NUMBERED.test(line);
+      const { ordered, start } = firstItem;
       const items: string[] = [];
       while (index < lines.length) {
         const item = listItem(lines[index]);
-        if (!item || NUMBERED.test(lines[index]) !== ordered) break;
-        items.push(item[1]);
+        if (!item || item.ordered !== ordered) break;
+        items.push(item.text);
         index++;
       }
-      blocks.push({ kind: "list", ordered, items });
+      blocks.push({
+        kind: "list",
+        ordered,
+        ...(ordered && start !== 1 ? { start } : {}),
+        items,
+      });
       continue;
     }
     if (QUOTE.test(line)) {
@@ -268,7 +289,7 @@ export function parseBlockMarkdown(source: string) {
       blocks.push({ kind: "quote", text: quoted.join(" ") });
       continue;
     }
-    paragraph.push(line.trim());
+    paragraph.push(preserveWhitespace ? line : line.trim());
     index++;
   }
   flushParagraph();
@@ -280,9 +301,13 @@ export function parseBlockMarkdown(source: string) {
  * `parseBlockMarkdown`, with `renderInlineMarkdown` for the text in them.
  *
  * @param source - The markdown source.
+ * @param preserveWhitespace - Keep paragraph line breaks verbatim.
  */
-export function renderBlockMarkdown(source: string) {
-  const blocks = parseBlockMarkdown(source);
+export function renderBlockMarkdown(
+  source: string,
+  preserveWhitespace = false,
+) {
+  const blocks = parseBlockMarkdown(source, preserveWhitespace);
   return blocks.map((block, key) => {
     switch (block.kind) {
       case "heading": {
@@ -292,13 +317,15 @@ export function renderBlockMarkdown(source: string) {
       case "paragraph":
         return <p key={key}>{renderInlineMarkdown(block.text)}</p>;
       case "list": {
-        const Tag = block.ordered ? "ol" : "ul";
-        return (
-          <Tag key={key}>
-            {block.items.map((item, itemKey) => (
-              <li key={itemKey}>{renderInlineMarkdown(item)}</li>
-            ))}
-          </Tag>
+        const items = block.items.map((item, itemKey) => (
+          <li key={itemKey}>{renderInlineMarkdown(item)}</li>
+        ));
+        return block.ordered ? (
+          <ol key={key} start={block.start}>
+            {items}
+          </ol>
+        ) : (
+          <ul key={key}>{items}</ul>
         );
       }
       case "quote":
