@@ -8,9 +8,9 @@ import { LangGraphHttpAgent } from "@ag-ui/langgraph";
 import { openaiText } from "@tanstack/ai-openai";
 
 // The built-in agent needs no generative UI setup. With the markdown
-// transport the provider sends the component schema and the fence guideline
-// as context. With the tool transport the runtime gives the agent the
-// render_ui tool. The prompt stays neutral so both transports work.
+// transport the runtime gives the agent a guide for A2UI Express fences.
+// With the tool transport the runtime gives the agent the render_ui tool.
+// The prompt stays neutral so both transports work.
 // openaiText reads OPENAI_API_KEY and throws a clear error when it is not set.
 const builtIn = new BuiltInAgent({
   model: openaiText("gpt-6-luna"),
@@ -24,7 +24,8 @@ const langgraph = new LangGraphHttpAgent({
 });
 
 // generativeUI: true gives every tool-transport run the render_ui tool. A
-// markdown-transport run never gets it: the model writes ```a2ui fences.
+// markdown-transport run never gets it: the model writes A2UI Express in
+// ```ui fences.
 const runtime = new CopilotKitRuntime({
   agents: { default: builtIn, langgraph },
   runner: new InMemoryAgentRunner(),

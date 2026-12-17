@@ -63,17 +63,16 @@ Then open `http://localhost:3011/?agent=langgraph`.
 
 The links in the page header set these parameters:
 
-| Parameter             | What it does                                                                     |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `?transport=markdown` | The default. The agent writes the operations in ` ```a2ui ` fences in its reply. |
-| `?transport=tool`     | The agent calls the `render_ui` tool. The runtime streams the surfaces.          |
-| `?agent=langgraph`    | The chat talks to the LangGraph Python agent instead of the built-in agent.      |
+| Parameter             | What it does                                                                 |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `?transport=markdown` | The default. The agent writes A2UI Express in ` ```ui ` fences in its reply. |
+| `?transport=tool`     | The agent calls the `render_ui` tool. The runtime streams the surfaces.      |
+| `?agent=langgraph`    | The chat talks to the LangGraph Python agent instead of the built-in agent.  |
 
-Neither agent has code for generative UI. With the markdown transport, the
-provider sends the component schema and the fence guideline as context. With
-the tool transport, the runtime (`generativeUI: true` in
-`app/api/copilotkit/[[...slug]]/route.ts`) gives the agent the `render_ui`
-tool.
+Neither agent has code for generative UI. The runtime (`generativeUI: true`
+in `app/api/copilotkit/[[...slug]]/route.ts`) gives the agent what it needs.
+With the markdown transport, it gives a guide for A2UI Express fences. With
+the tool transport, it gives the `render_ui` tool.
 
 ## The `/catalog` page
 
