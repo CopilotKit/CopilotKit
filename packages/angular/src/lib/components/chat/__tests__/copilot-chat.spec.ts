@@ -579,6 +579,175 @@ describe("CopilotChat", () => {
       expect(run).not.toHaveBeenCalled();
       expect(chat.inputValue()).toBe("after destroy");
     });
+
+    test("reentrant submitInput from onRunInitialized rejects promptly without clearing input or deadlocking, while independent submits still wait", async () => {
+      const { chat, core } = context;
+      let releaseInit!: () => void;
+      const initWait = new Promise<void>((resolve) => {
+        releaseInit = resolve;
+      });
+      let initEntered!: () => void;
+      const initEnteredPromise = new Promise<void>((resolve) => {
+        initEntered = resolve;
+      });
+
+      let reentryError: unknown;
+      let initCalls = 0;
+      agent.subscribe({
+        onRunInitialized: async () => {
+          initCalls += 1;
+          if (initCalls === 1) {
+            chat.changeInput("Hi");
+            try {
+              await chat.submitInput("Hi");
+            } catch (error) {
+              reentryError = error;
+            }
+            initEntered();
+            await initWait;
+          }
+        },
+      });
+
+      const outerRun = core.runAgent({ agent });
+      await Promise.race([
+        initEnteredPromise,
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  "Timed out: reentrant submitInput deadlocked on activeRunCompletionPromise",
+                ),
+              ),
+            500,
+          ),
+        ),
+      ]);
+
+      expect(reentryError).toBeInstanceOf(Error);
+      expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+      expect(chat.inputValue()).toBe("Hi");
+      expect(agent.messages).toEqual([]);
+
+      // An independent submission while onRunInitialized is still awaiting must
+      // still wait for the active run to finish instead of preempting it.
+      const independent = chat.submitInput("independent follow-up");
+      expect(chat.inputValue()).toBe("");
+      expect(agent.messages).toEqual([]);
+
+      releaseInit();
+      await vi.waitFor(() => expect(agent.inputs).toHaveLength(1));
+      expect(agent.messages).toEqual([]);
+
+      agent.finish();
+      await outerRun;
+      await vi.waitFor(() => expect(agent.inputs).toHaveLength(2));
+      expect(agent.messages).toMatchObject([
+        { role: "user", content: "independent follow-up" },
+      ]);
+      agent.finish();
+      await independent;
+    });
+
+    test("reentrant selectSuggestion from onRunInitialized rejects promptly without mutating messages or deadlocking", async () => {
+      const { chat, core } = context;
+      let reentryError: unknown;
+      let initCalls = 0;
+      agent.subscribe({
+        onRunInitialized: async () => {
+          initCalls += 1;
+          if (initCalls === 1) {
+            try {
+              await chat.selectSuggestion(
+                { title: "Next", message: "follow up", isLoading: false },
+                0,
+              );
+            } catch (error) {
+              reentryError = error;
+            }
+          }
+        },
+      });
+
+      const outerRun = core.runAgent({ agent });
+      await Promise.race([
+        vi.waitFor(() => expect(agent.inputs).toHaveLength(1)),
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  "Timed out: reentrant selectSuggestion deadlocked on activeRunCompletionPromise",
+                ),
+              ),
+            500,
+          ),
+        ),
+      ]);
+
+      expect(reentryError).toBeInstanceOf(Error);
+      expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+      expect(agent.messages).toEqual([]);
+      agent.finish();
+      await outerRun;
+    });
+
+    const hasAsyncContextStorage =
+      typeof (globalThis as { AsyncContext?: { Variable?: unknown } })
+        .AsyncContext?.Variable === "function" ||
+      typeof (
+        process as unknown as {
+          getBuiltinModule?: (id: string) => { AsyncLocalStorage?: unknown };
+        }
+      ).getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage ===
+        "function";
+
+    test.runIf(hasAsyncContextStorage)(
+      "post-await reentrant submitInput from onRunInitialized rejects promptly without clearing input or deadlocking",
+      async () => {
+        const { chat, core } = context;
+        let reentryError: unknown;
+        let initCalls = 0;
+        agent.subscribe({
+          onRunInitialized: async () => {
+            initCalls += 1;
+            if (initCalls === 1) {
+              chat.changeInput("PostAwaitHi");
+              await Promise.resolve();
+              try {
+                await chat.submitInput("PostAwaitHi");
+              } catch (error) {
+                reentryError = error;
+              }
+            }
+          },
+        });
+
+        const outerRun = core.runAgent({ agent });
+        await Promise.race([
+          vi.waitFor(() => expect(agent.inputs).toHaveLength(1)),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    "Timed out: post-await reentrant submitInput deadlocked",
+                  ),
+                ),
+              500,
+            ),
+          ),
+        ]);
+
+        expect(reentryError).toBeInstanceOf(Error);
+        expect((reentryError as Error).message).toMatch(/onRunInitialized/);
+        expect(chat.inputValue()).toBe("PostAwaitHi");
+        expect(agent.messages).toEqual([]);
+        agent.finish();
+        await outerRun;
+      },
+    );
   });
 
   describe("connection lifecycle", () => {
