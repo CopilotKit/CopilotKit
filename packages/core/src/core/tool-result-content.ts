@@ -112,3 +112,52 @@ export function toToolResultContent(result: unknown): {
   }
   return { content: text, text };
 }
+
+/**
+ * Marker for a per-call follow-up override carried with a tool result
+ * (option (a) of CopilotKit/CopilotKit#3206). `respond()` resolves the handler
+ * promise with a wrapper tagged by this symbol; core unwraps it before the
+ * result is stringified into the tool message, so the wrapper never lands in
+ * the transcript. A symbol key (via the global registry, so duplicated core
+ * copies still agree) keeps the tag out of `JSON.stringify` output, and a
+ * plain handler result can never carry it by accident.
+ */
+const PER_CALL_FOLLOW_UP = Symbol.for("copilotkit.perCallFollowUp");
+
+/**
+ * Wrap a tool result with a per-call follow-up override, as produced by
+ * `respond(result, { followUp })`. `followUp` uses the same contract as
+ * `FrontendTool.followUp`: `false` suppresses the follow-up run, `true`
+ * re-runs the agent, a string injects a user message with that text and then
+ * re-runs.
+ */
+export function wrapToolResultWithFollowUp(
+  result: unknown,
+  followUp: boolean | string,
+): unknown {
+  return { result, [PER_CALL_FOLLOW_UP]: followUp };
+}
+
+/**
+ * Undo {@link wrapToolResultWithFollowUp}: return the bare result plus the
+ * per-call follow-up override, if the value carries one. Plain handler
+ * results pass through unchanged with `followUp` undefined.
+ */
+export function unwrapPerCallFollowUp(result: unknown): {
+  result: unknown;
+  followUp?: boolean | string;
+} {
+  if (
+    result &&
+    typeof result === "object" &&
+    !Array.isArray(result) &&
+    PER_CALL_FOLLOW_UP in result
+  ) {
+    const { [PER_CALL_FOLLOW_UP]: followUp, result: inner } = result as {
+      [PER_CALL_FOLLOW_UP]: boolean | string;
+      result: unknown;
+    };
+    return { result: inner, followUp };
+  }
+  return { result };
+}

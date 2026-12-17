@@ -114,7 +114,17 @@ export type FrontendTool<
   description?: string;
   parameters?: StandardSchemaV1<any, T>;
   handler?: (args: T, context: FrontendToolHandlerContext) => Promise<unknown>;
-  followUp?: boolean;
+  /**
+   * Whether to trigger an LLM follow-up after this tool's handler runs.
+   * - `false`: no follow-up run; the tool result is recorded and the run ends.
+   * - `true` (default when omitted): re-run the agent so it responds to the
+   *   tool result. Same as `"generate"`.
+   * - Any other string: add a user message with this text, then re-run the
+   *   agent. A per-call override passed to `respond(result, { followUp })`
+   *   (human-in-the-loop tools) wins over this registration-level value for
+   *   that one call.
+   */
+  followUp?: boolean | string;
   /**
    * Whether to run the handler again for a call that is still unanswered when
    * the thread's history is restored. Defaults to `"passive"`. See
