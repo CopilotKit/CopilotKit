@@ -1,6 +1,5 @@
 "use client";
 
-import type { AbstractAgent } from "@ag-ui/client";
 import type {
   ɵCopilotKitProviderBaseOptions,
   ɵRuntimeInfo,
@@ -94,7 +93,6 @@ import { shouldEnableInspector } from "@copilotkit/shared";
 // caller omitted an object prop on a rerender.
 const EMPTY_HEADERS: Readonly<Record<string, string>> = Object.freeze({});
 const EMPTY_PROPERTIES: Readonly<Record<string, unknown>> = Object.freeze({});
-const EMPTY_AGENTS: Readonly<Record<string, AbstractAgent>> = Object.freeze({});
 
 // Provider props interface
 export interface CopilotKitProviderProps extends ɵCopilotKitProviderBaseOptions {
@@ -274,8 +272,10 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   publicApiKey,
   publicLicenseKey,
   properties = EMPTY_PROPERTIES,
-  agents__unsafe_dev_only: agents = EMPTY_AGENTS,
-  selfManagedAgents = EMPTY_AGENTS,
+  // No `{}` defaults: core tells an omitted agent prop apart from an
+  // explicitly empty record, which means agents may register later.
+  agents__unsafe_dev_only: agents,
+  selfManagedAgents,
   renderToolCalls,
   renderActivityMessages,
   renderCustomMessages,
