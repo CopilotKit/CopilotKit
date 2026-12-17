@@ -15,8 +15,12 @@ const CUSTOM_CATALOG_ID = "copilotkit://app-dashboard-catalog";
 const renderA2uiSchema = z.object({
   surfaceId: z.string(),
   catalogId: z.string(),
-  components: z.array(z.record(z.any())),
-  data: z.record(z.any()).optional(),
+  // JSON strings, not free-form objects: Gemini's function schema drops
+  // additionalProperties, so `record(any)` reaches it as an empty object.
+  components: z
+    .string()
+    .describe("JSON array of A2UI components; each needs a string 'id' and 'component'"),
+  data: z.string().optional().describe("JSON object for the data model"),
 });
 
 const renderA2ui = tool(async () => "rendered", {
@@ -71,14 +75,36 @@ export const generate_a2ui = tool(
     const args = toolCalls[0].args as {
       surfaceId?: string;
       catalogId?: string;
-      components?: unknown[];
-      data?: Record<string, unknown>;
+      components?: string;
+      data?: string;
     };
 
+    const parse = (text: string | undefined, fallback: unknown) => {
+      try {
+        return text ? JSON.parse(text) : fallback;
+      } catch {
+        return undefined;
+      }
+    };
     const surfaceId = args.surfaceId ?? "dynamic-surface";
     const catalogId = args.catalogId ?? CUSTOM_CATALOG_ID;
-    const components = args.components ?? [];
-    const data = args.data ?? {};
+    const components = parse(args.components, []);
+    const data = (parse(args.data, {}) ?? {}) as Record<string, unknown>;
+
+    // Tell the agent when the surface is unusable instead of reporting success.
+    const broken = Array.isArray(components)
+      ? components.filter(
+          (c) => !c || typeof (c as { id?: unknown }).id !== "string",
+        ).length
+      : -1;
+    if (broken !== 0 || !components.some((c: { id?: string }) => c.id === "root")) {
+      return JSON.stringify({
+        error:
+          broken === -1
+            ? "components was not a JSON array"
+            : `${broken} component(s) have no string id, or there is no 'root'`,
+      });
+    }
 
     const ops = [
       createSurface(surfaceId, catalogId),
