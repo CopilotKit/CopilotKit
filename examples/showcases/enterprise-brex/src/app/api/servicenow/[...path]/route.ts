@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
 import { SERVICE_NOW_BASE_URL, serviceNowApiHeaders } from "@/lib/servicenow";
 
 // This route serves as a proxy route to reach the service-now endpoints

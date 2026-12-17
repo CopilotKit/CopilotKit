@@ -23,7 +23,6 @@ const determineModel = () => {
 const agent = new BasicAgent({
   model: determineModel(),
   prompt: "You are a helpful AI assistant with access to MCP apps and tools.",
-  temperature: 0.7,
 }).use(
   new MCPAppsMiddleware({
     // Port assignments - verified by checking each server's tools
