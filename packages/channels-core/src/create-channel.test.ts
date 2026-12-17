@@ -1521,6 +1521,71 @@ describe("createChannel", () => {
     );
   });
 
+  it("runAgent({ transcript: { limit: 0 } }) injects no prior history but still records the turn", async () => {
+    const state = new MemoryStore();
+    const fake = new FakeAdapter();
+    const agent = new FakeAgent();
+
+    const channel = createChannel({
+      adapters: [fake],
+      agent: () => agent,
+      identifyUser: () => ({ id: "u@x.com", name: "User" }),
+      store: {
+        adapter: state,
+        transcripts: {},
+      },
+    });
+
+    let seenContext: unknown;
+    let ran = false;
+    patchAgentAndClones(agent, (target) => {
+      const origRunAgent = target.runAgent.bind(target);
+      target.runAgent = async (parameters, subscriber) => {
+        if (!ran) {
+          ran = true;
+          seenContext = (parameters as { context?: unknown } | undefined)
+            ?.context;
+        }
+        return origRunAgent(parameters, subscriber);
+      };
+    });
+
+    channel.onMention(async ({ thread }) => {
+      await thread.runAgent({ transcript: { limit: 0 } });
+    });
+
+    await channel.ɵruntime.start();
+    await channel.transcripts.append(
+      { platform: "discord", conversationKey: "other" },
+      { role: "user", text: "remembered from discord" },
+      { userId: "u@x.com" },
+    );
+    const sink = fake.getSink();
+    await sink.onTurn({
+      conversationKey: "c1",
+      replyTarget: {},
+      userText: "hello from fake",
+      platform: "fake" as const,
+      actor: { id: "u1", kind: "human" },
+    });
+
+    // A limit of 0 asks for no prior history, so none of it may reach the
+    // agent's context.
+    expect(ran).toBe(true);
+    const ctx = (seenContext ?? []) as { description: string; value: string }[];
+    expect(
+      ctx.some((c) => String(c.value).includes("remembered from discord")),
+    ).toBe(false);
+
+    // The bridge still records the current user turn.
+    const entries = await channel.transcripts.list({ userId: "u@x.com" });
+    expect(
+      entries.some(
+        (e) => e.platform === "fake" && e.text === "hello from fake",
+      ),
+    ).toBe(true);
+  });
+
   it("typesafe state: setState validates against store.state schema and round-trips", async () => {
     const fake = new FakeAdapter();
     const agent = new FakeAgent();
