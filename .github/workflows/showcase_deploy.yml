@@ -49,7 +49,7 @@ permissions:
 
 jobs:
   resolve-matrix:
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 5
     permissions:
       contents: read
@@ -278,7 +278,7 @@ jobs:
   verify:
     needs: [resolve-matrix]
     if: needs.resolve-matrix.outputs.has_services == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
     environment: railway
     permissions:
@@ -319,7 +319,7 @@ jobs:
     # outputs reliably), which would otherwise let an upstream crash slip
     # past as "not red" — a silent bypass of the gate.
     if: always() && (needs.resolve-matrix.outputs.redeploy_red == 'true' || needs.resolve-matrix.result == 'failure')
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 2
     permissions:
       contents: read
@@ -350,7 +350,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 3
     steps:
       - name: Compute deploy-result payload
