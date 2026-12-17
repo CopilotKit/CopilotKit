@@ -134,6 +134,38 @@ describe("ProxiedCopilotRuntimeAgent transport integration", () => {
         expect(headers.get("accept")).toBe("text/event-stream");
       });
 
+      it("encodes a slash-containing agentId in the REST connect URL (issue #8231)", async () => {
+        const agentId = "team/research";
+        const agent = new ProxiedCopilotRuntimeAgent({
+          runtimeUrl,
+          agentId,
+          transport,
+        });
+
+        fetchMock.mockResolvedValueOnce(createSseResponse());
+
+        await expect(agent.connectAgent({})).resolves.toMatchObject({
+          newMessages: expect.any(Array),
+        });
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+        if (transport === "rest") {
+          // The router decodes a single segment, so the slash must be encoded;
+          // otherwise matchRoute sees "team" where it expects "agent" -> 404.
+          expect(url).toBe(
+            `${runtimeUrl}/agent/${encodeURIComponent(agentId)}/connect`,
+          );
+          expect(url).toBe(`${runtimeUrl}/agent/team%2Fresearch/connect`);
+        } else {
+          // Single-route transport carries the id in the JSON body instead of
+          // the path, so it must stay unencoded.
+          expect(url).toBe(runtimeUrl);
+          const body = JSON.parse(init.body as string);
+          expect(body).toMatchObject({ method: "agent/connect", params: { agentId } });
+        }
+      });
+
       it("sends stop requests with the expected payload", () => {
         const agentId = "stop-agent";
         const threadId = "thread-123";
