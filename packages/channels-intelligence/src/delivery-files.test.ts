@@ -85,3 +85,34 @@ test("storage retries reuse one operation identity", async () => {
     expect.stringContaining("operationId=response_storage_retry_01"),
   ]);
 });
+
+test("trailing slashes on baseUrl do not double the path separator", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>((async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/api/channels/files/")) {
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    }
+    return new Response(JSON.stringify({ handle: "file_1" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as unknown as typeof globalThis.fetch);
+  const client = new ChannelDeliveryFileClient({
+    baseUrl: "https://intelligence.example//",
+    apiKey: "test-key",
+    fetch,
+  });
+
+  await client.fetchFile("file_in_1");
+  await client.uploadFile("delivery-1", "upload_01", {
+    bytes: new Uint8Array([1]),
+    filename: "notes.txt",
+  });
+
+  expect(String(fetch.mock.calls[0]?.[0])).toBe(
+    "https://intelligence.example/api/channels/files/file_in_1",
+  );
+  expect(String(fetch.mock.calls[1]?.[0])).toMatch(
+    /^https:\/\/intelligence\.example\/api\/channels\/deliveries\/delivery-1\/files\?/u,
+  );
+});

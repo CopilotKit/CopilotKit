@@ -86,3 +86,20 @@ test("kv.set forwards an explicit ttlMs of 0 rather than dropping it", async () 
 
   expect(bodies[0]).toMatchObject({ key: "k", ttlMs: 0 });
 });
+
+test("trailing slashes on baseUrl do not double the path separator", async () => {
+  const urls: string[] = [];
+  const store = new IntelligenceStateStore({
+    baseUrl: "http://intelligence.test//",
+    apiKey: "cpk-test",
+    fetch: (async (url: string) => {
+      urls.push(url);
+      return { ok: true, status: 200, text: async () => '{"value":null}' };
+    }) as unknown as FetchLike,
+  });
+
+  await store.kv.get("k");
+
+  expect(urls).toHaveLength(1);
+  expect(urls[0]).toMatch(/^http:\/\/intelligence\.test\/api\/channels\/kv\//u);
+});
