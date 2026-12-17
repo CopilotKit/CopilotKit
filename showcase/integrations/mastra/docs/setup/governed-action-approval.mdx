@@ -1,0 +1,56 @@
+### Pause and resume the Mastra tool
+
+Mastra pauses a tool with `suspend()`. The approval card gets the stored proposal inside `suspendPayload.action`. It sends back a decision, action ID, and policy reference. This example only reports the decision. It never sends email.
+
+```ts title="src/mastra/tools/propose-email.ts"
+import { createHash } from "node:crypto";
+import { createTool } from "@mastra/core/tools";
+import { z } from "zod";
+
+const email = z.object({ to: z.string(), subject: z.string(), body: z.string() });
+const proposal = z.object({
+  id: z.string(),
+  summary: z.string(),
+  tool: z.literal("propose_email"),
+  reference: z.literal("policy:outbound-email"),
+  verdict: z.literal("require_approval"),
+  arguments: email,
+});
+
+export const proposeEmail = createTool({
+  id: "propose_email",
+  description: "Ask for approval of a demo email without sending it.",
+  inputSchema: email,
+  suspendSchema: z.object({ action: proposal }),
+  resumeSchema: z.object({
+    approved: z.boolean(),
+    actionId: z.string(),
+    reference: z.string(),
+  }),
+  execute: async ({ to, subject, body }, context) => {
+    const args = { to, subject, body };
+    const action = proposal.parse({
+      id: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
+      summary: `Send a demo email to ${to}`,
+      tool: "propose_email",
+      reference: "policy:outbound-email",
+      verdict: "require_approval",
+      arguments: args,
+    });
+    const { suspend, resumeData } = context?.agent ?? {};
+
+    if (resumeData) {
+      const approved = resumeData.approved === true &&
+        resumeData.actionId === action.id &&
+        resumeData.reference === action.reference;
+      return approved ? "Approved. No email was sent." : "Not approved. No email was sent.";
+    }
+    if (!suspend) return "Approval is unavailable. No email was sent.";
+    return suspend({ action });
+  },
+});
+```
+
+Add `proposeEmail` to your Mastra agent's `tools` and configure storage as in [Pausing the Agent for Input](/human-in-the-loop/useInterrupt). Register `useGovernedActionApproval` under the React Native provider with the same agent ID as your chat. Ask for a demo email and approve or reject the card.
+
+Before connecting a real send, the server must authenticate the user, check policy again, and bind the decision to the exact stored proposal. The demo's derived ID is not an authorization token.
