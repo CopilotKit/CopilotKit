@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * ui/update-model-context through the real ext-apps bridge: the request
  * arrives from the iframe as JSON-RPC, the session answers it, and the
@@ -187,6 +188,7 @@ describe("ui/update-model-context through the session", () => {
     expect(response.result).toEqual({});
     expect(host.entries.size).toBe(1);
     const [entry] = [...host.entries.values()];
+    if (!entry) throw new Error("Missing model context entry");
     expect(entry).toMatchObject({ agentIds: ["agent"], threadId: "thread-a" });
     expect(JSON.parse(entry.value as string)).toEqual({
       text: ["The user looks at Lyon."],
@@ -209,7 +211,7 @@ describe("ui/update-model-context through the session", () => {
     });
 
     expect(host.entries.size).toBe(1);
-    expect([...host.entries.values()][0].value).toBe(
+    expect([...host.entries.values()][0]?.value).toBe(
       JSON.stringify({ structuredContent: { stationId: "paris" } }),
     );
   });
@@ -273,7 +275,7 @@ describe("ui/update-model-context through the session", () => {
     expect(response.error).toBeDefined();
     expect(response.error.message).toContain("image");
     expect(response.result).toBeUndefined();
-    expect([...host.entries.values()][0].value).toBe(
+    expect([...host.entries.values()][0]?.value).toBe(
       JSON.stringify({ structuredContent: { stationId: "lyon" } }),
     );
   });

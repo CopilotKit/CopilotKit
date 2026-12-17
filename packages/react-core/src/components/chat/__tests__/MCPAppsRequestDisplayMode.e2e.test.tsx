@@ -23,7 +23,7 @@ import {
   runStartedEvent,
   testId,
 } from "../../../__tests__/utils/test-helpers";
-import { ɵresetFullscreenGate } from "@copilotkit/mcp-apps-renderer";
+import { ɵresetFullscreenGate } from "@copilotkit/core/mcp-apps";
 import { MCPAppsActivityType } from "../../../components/MCPAppsActivityRenderer";
 import type { RunAgentInput, RunAgentResult, BaseEvent } from "@ag-ui/client";
 import { AbstractAgent, EventType } from "@ag-ui/client";

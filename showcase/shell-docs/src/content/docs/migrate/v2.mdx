@@ -12,11 +12,15 @@ serves AG-UI agents from `@copilotkit/runtime`. Angular apps move from
 `@copilotkit/angular` 0.x to 2.0. For a summary of the changes, read
 [What's new in 2.0](/whats-new-2.0).
 
-2.0 deletes two packages:
+2.0 removes three packages.
 
 - `@copilotkit/react-ui`: its components moved to `@copilotkit/react-core`.
 - `@copilotkit/react-textarea`: discontinued. 2.0 has no successor for
   `CopilotTextarea`.
+- If you import `@copilotkit/mcp-apps-renderer` directly, replace that dependency
+  with `@copilotkit/core`. Import the host from `@copilotkit/core/mcp-apps`
+  and the activity from `@copilotkit/core/mcp-apps/activity`. If you use script
+  tags, load `@copilotkit/core/dist/mcp-apps/activity.umd.js` before React Core.
 
 If your app already used the `/v2` subpaths that CopilotKit 1.x shipped
 (`@copilotkit/react-core/v2`, `@copilotkit/runtime/v2`, `@copilotkit/vue/v2`),
