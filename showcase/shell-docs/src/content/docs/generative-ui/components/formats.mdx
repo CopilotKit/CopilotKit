@@ -16,7 +16,7 @@ You set the library of each agent on the runtime. The runtime converts what the 
 
 ## Use A2UI: nothing to do
 
-A2UI 1.0 is the default. With no `format`, the agent writes A2UI 1.0 over the catalog that your client sends. Your provider and your runtime stay as they are:
+A2UI is the default. With no `format`, the agent writes A2UI Express over the catalog that your client sends. Your provider and your runtime stay as they are:
 
 ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
 import {
@@ -39,9 +39,9 @@ export const GET = handler;
 export const POST = handler;
 ```
 
-The default is `generativeUI: { format: a2uiFromCatalog() }`. The agent sends A2UI JSON in the `messages` field of `render_ui`.
+The default is `generativeUI: { format: a2uiFromCatalog() }`. The runtime gives the agent the signatures of your components. The agent sends an A2UI Express program in the `ui` field of `render_ui`, and the runtime compiles it to A2UI 1.0.
 
-To use **A2UI Express**, import `a2uiFromCatalog` from `@copilotkit/runtime` and set `generativeUI: { format: a2uiFromCatalog({ inferenceFormat: "express" }) }`. The runtime gives the agent your component signatures and compiles the Express program in the `ui` field to A2UI 1.0.
+For **A2UI JSON**, set `generativeUI: { format: a2uiFromCatalog({ inferenceFormat: "json" }) }`, with `a2uiFromCatalog` from `@copilotkit/runtime`. The agent then sends A2UI 1.0 messages in the `messages` field of `render_ui`.
 
 ## Use another library for one agent
 
@@ -49,8 +49,8 @@ Each library has a Standard UI adapter. You give the adapter to the runtime:
 
 | Library     | Install                                | `format` value                                          |
 | ----------- | -------------------------------------- | ------------------------------------------------------- |
-| A2UI 1.0    | (built in)                             | `a2uiFromCatalog()` (the default)                       |
-| A2UI Express | (built in)                            | `a2uiFromCatalog({ inferenceFormat: "express" })`         |
+| A2UI Express | (built in)                            | `a2uiFromCatalog()` (the default)                       |
+| A2UI JSON    | (built in)                            | `a2uiFromCatalog({ inferenceFormat: "json" })`          |
 | OpenUI Lang | `npm install @standard_ui/openui`      | `createOpenUI({ library })`                             |
 | json-render | `npm install @standard_ui/json-render` | `jsonRender`, or `createJsonRenderAdapter({ catalog })` |
 | Hashbrown   | `npm install @standard_ui/hashbrown`   | `createHashbrownAdapter({ components })`                |
@@ -122,7 +122,7 @@ const runtime = new CopilotKitRuntime({
 });
 ```
 
-An agent that is not in the record uses A2UI 1.0. To set one library for every agent, pass the adapter itself: `generativeUI: { format: shopOpenUI }`.
+An agent that is not in the record uses the default, A2UI Express. To set one library for every agent, pass the adapter itself: `generativeUI: { format: shopOpenUI }`.
 
 </Step>
 </Steps>

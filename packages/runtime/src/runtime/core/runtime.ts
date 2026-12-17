@@ -123,10 +123,12 @@ export type A2UIVersion = "0.9" | "1.0";
  *
  * `format` sets the language that each agent writes its UI in. The client
  * always gets Standard UI core documents, whatever the language. The
- * default is A2UI 1.0 over the catalog that the client sends
- * (`a2uiFromCatalog()`). For a v0.9 agent (`a2uiV09()`), the runtime gives
- * it the v0.9 tool and catalog, and converts the clicks on its surfaces
- * back to v0.9.
+ * default is A2UI Express over the catalog that the client sends
+ * (`a2uiFromCatalog()`): the runtime compiles the agent's program to
+ * A2UI 1.0. For A2UI 1.0 messages, use
+ * `a2uiFromCatalog({ inferenceFormat: "json" })`. For a v0.9 agent
+ * (`a2uiV09()`), the runtime gives it the v0.9 tool and catalog, and
+ * converts the clicks on its surfaces back to v0.9.
  *
  * @example
  * ```ts
@@ -143,7 +145,9 @@ export type A2UIVersion = "0.9" | "1.0";
 export interface GenerativeUIOptions extends BaseCopilotRuntimeMiddlewareOptions {
   /**
    * @experimental The language that the agents write their UI in. Default:
-   * `a2uiFromCatalog()`, A2UI 1.0 over the catalog that the client sends.
+   * `a2uiFromCatalog()`, A2UI Express over the catalog that the client
+   * sends. `a2uiFromCatalog({ inferenceFormat: "json" })` gives A2UI 1.0
+   * messages.
    *
    * A format is one of these:
    *

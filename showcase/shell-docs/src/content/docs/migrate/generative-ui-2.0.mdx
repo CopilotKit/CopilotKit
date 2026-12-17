@@ -96,6 +96,7 @@ Update tests and stylesheets that target these:
 
 These changes need no code change. Read them if your app or your tests depend on the old behavior.
 
+- With no `format` in the runtime option `generativeUI`, the agent writes [A2UI Express](/generative-ui/components/formats), not A2UI JSON. The `render_ui` tool takes the program in its `ui` field, and the runtime compiles the program to A2UI 1.0. If your agent prompt or your recorded test replies send A2UI JSON in `messages`, set `generativeUI: { format: a2uiFromCatalog({ inferenceFormat: "json" }) }`.
 - An MCP App iframe grows to 5000 px at most, in React, Vue, and Angular.
 
 Vue:

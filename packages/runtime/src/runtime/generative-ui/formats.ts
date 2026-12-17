@@ -6,6 +6,7 @@ import {
   hasOwnKey,
 } from "@copilotkit/shared/generative-ui";
 import type { CopilotKitRuntimeOptions } from "../core/runtime";
+import { expressAdapter } from "./a2ui-express";
 
 /** The id of the {@link a2uiV09} format. */
 export const A2UI_V09_FORMAT_ID = "a2ui-0.9";
@@ -52,41 +53,34 @@ export type GenerativeUIRuntimeFormat =
   | A2UIV09Format;
 
 /**
- * @experimental The default format: an A2UI 1.0 adapter over the catalog
- * that the client sent. The agent writes A2UI 1.0 messages. The client gets
- * Standard UI documents. Set `inferenceFormat: "express"` for A2UI Express.
- * The runtime gives the model the positional signatures of this catalog
- * and compiles its program to A2UI 1.0 before validation.
+ * @experimental The default format: an A2UI adapter over the catalog that
+ * the client sent. The client gets Standard UI documents.
+ *
+ * `inferenceFormat` sets what the agent writes:
+ *
+ * - `"express"` (the default): an A2UI Express program. The runtime gives
+ *   the model the positional signatures of this catalog, and compiles the
+ *   program to A2UI 1.0 before validation.
+ * - `"json"`: A2UI 1.0 messages.
  *
  * @example
  * ```ts
+ * // The agent writes A2UI 1.0 messages instead of Express.
  * new CopilotKitRuntime({
  *   agents: { default: agent },
- *   generativeUI: { format: a2uiFromCatalog() },
+ *   generativeUI: { format: a2uiFromCatalog({ inferenceFormat: "json" }) },
  * });
  * ```
  */
-export function a2uiFromCatalog(options?: {
-  inferenceFormat?: "json";
-}): (manifest: GenerativeUIManifest) => StandardUIV1;
-export function a2uiFromCatalog(options: {
-  inferenceFormat: "express";
-}): (manifest: GenerativeUIManifest) => Promise<StandardUIV1>;
-export function a2uiFromCatalog(options: {
-  inferenceFormat?: "json" | "express";
-}): GenerativeUIAdapterFactory;
 export function a2uiFromCatalog(
-  options: { inferenceFormat?: "json" | "express" } = {},
-): GenerativeUIAdapterFactory {
+  options: { inferenceFormat?: "express" | "json" } = {},
+): (manifest: GenerativeUIManifest) => StandardUIV1 {
   return (manifest) => {
     const catalog = exportA2UICatalogFromManifest(manifest);
     const adapter = createA2uiAdapter({ catalogs: [toA2uiCatalog(catalog)] });
-    if (options.inferenceFormat === "express") {
-      return import("./a2ui-express").then(({ expressAdapter }) =>
-        expressAdapter(catalog, adapter),
-      );
-    }
-    return adapter;
+    return options.inferenceFormat === "json"
+      ? adapter
+      : expressAdapter(catalog, adapter);
   };
 }
 
@@ -149,7 +143,7 @@ function isSingleFormat(
  * 1. `format`: one format for all agents, or the agent's entry in a record of
  *    agent id to format.
  * 2. The deprecated `a2uiVersion`: `"0.9"` gives {@link a2uiV09}.
- * 3. {@link a2uiFromCatalog}.
+ * 3. {@link a2uiFromCatalog}: the agent writes A2UI Express.
  *
  * @param generativeUI - The runtime's `generativeUI` option.
  * @param agentId - The id of the agent.
