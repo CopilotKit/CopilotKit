@@ -58,6 +58,7 @@ const MANAGED_ENTITLEMENT_CONTRACT_BY_SDK_VERSION = {
     "1.79.0": true,
     "1.90.2": true,
     "2.0.0-rc.41": true,
+    "2.0.0-rc.80": true,
   },
   "@copilotkit/react-core": {
     "1.62.2": false,
@@ -72,6 +73,7 @@ const MANAGED_ENTITLEMENT_CONTRACT_BY_SDK_VERSION = {
     "1.79.0": true,
     "1.90.2": true,
     "2.0.0-rc.41": true,
+    "2.0.0-rc.80": true,
   },
 } as const satisfies Readonly<
   Record<ManagedSdkPackageName, Readonly<Record<string, boolean>>>
@@ -963,32 +965,30 @@ function hasRuntimeApiKeyRead(sourceFile: ts.SourceFile): boolean {
     );
   };
 
-  return newExpressionOptions(sourceFile, "CopilotRuntime").some(
-    (runtimeOptions) => {
-      const directIntelligence = objectPropertyExpression(
-        runtimeOptions,
-        "intelligence",
-      );
-      if (directIntelligence && clientUsesManagedKey(directIntelligence)) {
-        return true;
+  return runtimeConstructorOptions(sourceFile).some((runtimeOptions) => {
+    const directIntelligence = objectPropertyExpression(
+      runtimeOptions,
+      "intelligence",
+    );
+    if (directIntelligence && clientUsesManagedKey(directIntelligence)) {
+      return true;
+    }
+
+    let found = false;
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isNewExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "CopilotKitIntelligence"
+      ) {
+        found = clientUsesManagedKey(node);
       }
+      if (!found) ts.forEachChild(node, visit);
+    };
 
-      let found = false;
-      const visit = (node: ts.Node): void => {
-        if (
-          ts.isNewExpression(node) &&
-          ts.isIdentifier(node.expression) &&
-          node.expression.text === "CopilotKitIntelligence"
-        ) {
-          found = clientUsesManagedKey(node);
-        }
-        if (!found) ts.forEachChild(node, visit);
-      };
-
-      visit(runtimeOptions);
-      return found;
-    },
-  );
+    visit(runtimeOptions);
+    return found;
+  });
 }
 
 /** Returns the initializer for one top-level variable identifier. */
@@ -1312,6 +1312,32 @@ function constructorOptionsFromExpression(
     ? unwrapExpression(unwrapped.arguments[0])
     : null;
   return options && ts.isObjectLiteralExpression(options) ? options : null;
+}
+
+/**
+ * The runtime class of a template: `CopilotRuntime` before 2.0,
+ * `CopilotKitRuntime` from 2.0.
+ */
+const RUNTIME_CONSTRUCTOR_NAMES = ["CopilotRuntime", "CopilotKitRuntime"];
+
+/** Returns the options of every runtime constructor call, by either name. */
+function runtimeConstructorOptions(
+  sourceFile: ts.SourceFile,
+): readonly ts.ObjectLiteralExpression[] {
+  return RUNTIME_CONSTRUCTOR_NAMES.flatMap((name) =>
+    newExpressionOptions(sourceFile, name),
+  );
+}
+
+/** Returns the runtime constructor options of one exact expression, by either name. */
+function runtimeOptionsFromExpression(
+  expression: ts.Expression,
+): ts.ObjectLiteralExpression | null {
+  for (const name of RUNTIME_CONSTRUCTOR_NAMES) {
+    const options = constructorOptionsFromExpression(expression, name);
+    if (options) return options;
+  }
+  return null;
 }
 
 /** Returns whether a source contains a call to one exact function or method. */
@@ -1893,7 +1919,7 @@ function expectRuntimeAgentContract(
   agentContents: string = contents,
 ): void {
   const sourceFile = parseManagedSource(contents);
-  const runtimeOptions = newExpressionOptions(sourceFile, "CopilotRuntime");
+  const runtimeOptions = runtimeConstructorOptions(sourceFile);
 
   expect(runtimeOptions).toHaveLength(1);
   if (runtimeOptions.length !== 1) return;
@@ -2282,14 +2308,10 @@ function expectAgentCoreRuntimeBehavior(contents: string): void {
   expect(
     expressionUsesManagedKeyWithoutTelemetry(runtimeSelection.condition),
   ).toBe(true);
-  const managedOptions = constructorOptionsFromExpression(
+  const managedOptions = runtimeOptionsFromExpression(
     runtimeSelection.whenTrue,
-    "CopilotRuntime",
   );
-  const localOptions = constructorOptionsFromExpression(
-    runtimeSelection.whenFalse,
-    "CopilotRuntime",
-  );
+  const localOptions = runtimeOptionsFromExpression(runtimeSelection.whenFalse);
   expect(managedOptions).not.toBeNull();
   expect(localOptions).not.toBeNull();
   if (!managedOptions || !localOptions) return;

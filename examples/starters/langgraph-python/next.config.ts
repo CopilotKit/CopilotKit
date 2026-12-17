@@ -19,7 +19,7 @@ const nextConfig: NextConfig = {
       : "false",
   },
   typescript: {
-    // Docker route override uses HttpAgent which has a type mismatch with CopilotRuntime
+    // Docker route override uses HttpAgent which has a type mismatch with CopilotKitRuntime
     ignoreBuildErrors: true,
   },
 };
