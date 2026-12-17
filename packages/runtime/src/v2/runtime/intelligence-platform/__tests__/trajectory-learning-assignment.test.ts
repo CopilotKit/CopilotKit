@@ -25,7 +25,7 @@ test("Trajectory assignment uses a server selector with the resolved user and no
     );
   const selector = vi.fn(async () => ["expense-review"]);
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "project-key",
+    apiKey: "cpk-1_projectkey_fixture",
     apiUrl: "https://intelligence.example",
     wsUrl: "wss://realtime.example",
     getTrajectoryLearningContainerIds: selector,
@@ -69,7 +69,7 @@ test.each([
         Response.json({ trajectoryId, joinToken: "join-token" }),
       );
     const intelligence = new CopilotKitIntelligence({
-      apiKey: "project-key",
+      apiKey: "cpk-1_projectkey_fixture",
       apiUrl: "https://intelligence.example",
       wsUrl: "wss://realtime.example",
       getTrajectoryLearningContainerIds: () => value,
@@ -113,7 +113,7 @@ test.each([
       .spyOn(logger, "error")
       .mockImplementation(() => undefined);
     const intelligence = new CopilotKitIntelligence({
-      apiKey: "project-key",
+      apiKey: "cpk-1_projectkey_fixture",
       apiUrl: "https://intelligence.example",
       wsUrl: "wss://realtime.example",
       getTrajectoryLearningContainerIds: () => value,
@@ -158,7 +158,7 @@ test("a selector that ignores cancellation connects without assignments after th
       }),
   );
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "project-key",
+    apiKey: "cpk-1_projectkey_fixture",
     getTrajectoryLearningContainerIds: selector,
   });
   const settled = vi.fn();
@@ -204,7 +204,7 @@ test("a request abort during selection stops without requesting a token", async 
     .mockImplementation(() => undefined);
   const selector = vi.fn(() => new Promise<string[]>(() => undefined));
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "project-key",
+    apiKey: "cpk-1_projectkey_fixture",
     getTrajectoryLearningContainerIds: selector,
   });
   const controller = new AbortController();
@@ -252,7 +252,7 @@ test("an unknown Learning Space retries the join once without assignments and lo
     );
   const logWarn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "project-key",
+    apiKey: "cpk-1_projectkey_fixture",
     apiUrl: "https://intelligence.example",
     wsUrl: "wss://realtime.example",
     getTrajectoryLearningContainerIds: () => ["expense-review", "typo-space"],
@@ -295,7 +295,7 @@ test("a cancelled request skips selection and a completed selector preserves the
     );
   const selector = vi.fn(() => ["space-1"]);
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "project-key",
+    apiKey: "cpk-1_projectkey_fixture",
     getTrajectoryLearningContainerIds: selector,
   });
   const cancelled = new AbortController();
@@ -336,7 +336,7 @@ test.each([
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(errorResponse(code, status));
     const intelligence = new CopilotKitIntelligence({
-      apiKey: "project-key",
+      apiKey: "cpk-1_projectkey_fixture",
       getTrajectoryLearningContainerIds: () => ["space-a"],
     });
     try {
@@ -357,7 +357,7 @@ test("a failed retry without assignments surfaces its own error and is not retri
     .mockResolvedValueOnce(errorResponse("TRAJECTORY_APP_USER_CONFLICT", 409));
   const logWarn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "project-key",
+    apiKey: "cpk-1_projectkey_fixture",
     getTrajectoryLearningContainerIds: () => ["typo-space"],
   });
   try {
@@ -382,7 +382,7 @@ test("a request aborted after an unknown Learning Space stops without a retry or
   });
   const logWarn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "project-key",
+    apiKey: "cpk-1_projectkey_fixture",
     getTrajectoryLearningContainerIds: () => ["typo-space"],
   });
   try {

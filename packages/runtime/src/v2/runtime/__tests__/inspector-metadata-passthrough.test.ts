@@ -45,7 +45,7 @@ function setup(upstreamPayload: unknown) {
   const intelligence = new CopilotKitIntelligence({
     apiUrl: "https://api.example.com",
     wsUrl: "wss://ws.example.com",
-    apiKey: "server-api-key",
+    apiKey: "cpk-1_serverapikey_fixture",
   });
   const runtime = new CopilotRuntime({
     agents: {},
@@ -112,7 +112,7 @@ test.each([
       "https://api.example.com/api/inspector/metadata",
       {
         method: "GET",
-        headers: { Authorization: "Bearer server-api-key" },
+        headers: { Authorization: "Bearer cpk-1_serverapikey_fixture" },
         signal: expect.any(AbortSignal),
       },
     );

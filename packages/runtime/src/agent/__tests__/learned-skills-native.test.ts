@@ -59,7 +59,7 @@ async function deliveryServer() {
       fixture = fixtures.cases.find((item) => item.name === "empty-r2")!;
     },
     options: {
-      apiKey: "test-delivery-key",
+      apiKey: "cpk-1_testdeliverykey_fixture",
       apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
       containerId: "learning",
       freshnessWindowMs: 0,
@@ -260,7 +260,9 @@ describe("native AI SDK skill delivery over canonical HTTP transport", () => {
       }
       expect(server.requests).toHaveLength(1);
       expect(server.requests[0].url).toContain("learning");
-      expect(server.requests[0].authorization).toContain("test-delivery-key");
+      expect(server.requests[0].authorization).toContain(
+        "cpk-1_testdeliverykey_fixture",
+      );
       server.empty();
       await collectEvents(
         agent.run(

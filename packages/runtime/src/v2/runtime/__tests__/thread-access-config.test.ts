@@ -83,7 +83,7 @@ describe("startup warnings", () => {
       intelligence: new CopilotKitIntelligence({
         apiUrl: "https://platform.test",
         wsUrl: "wss://platform.test",
-        apiKey: "project-key",
+        apiKey: "cpk-1_projectkey_fixture",
       }),
       identifyUser: identifyFromHeader,
       threads: { access: "open" },

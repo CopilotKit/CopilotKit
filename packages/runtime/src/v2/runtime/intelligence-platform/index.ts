@@ -1,5 +1,6 @@
 export {
   CopilotKitIntelligence,
+  isCopilotKitIntelligenceApiKey,
   PlatformRequestError,
   type CopilotKitIntelligenceConfig,
   type CreateThreadRequest,

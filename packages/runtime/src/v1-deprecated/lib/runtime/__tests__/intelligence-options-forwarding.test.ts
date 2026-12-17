@@ -6,7 +6,7 @@ import { CopilotRuntime } from "../copilot-runtime";
 
 test("forwards Intelligence options through the package-root runtime", () => {
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "test-api-key",
+    apiKey: "cpk-1_testapikey_fixture",
     apiUrl: "https://intelligence.example",
     wsUrl: "wss://intelligence.example",
   });

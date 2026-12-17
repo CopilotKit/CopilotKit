@@ -97,7 +97,7 @@ const { SkillRegistry, SkillDeliveryError, createSkillRegistryProcessor } = awai
 const { CopilotKitIntelligence } = await load('@copilotkit/runtime/v2');
 const { zipSync, strToU8 } = await load('fflate');
 const bytes = zipSync({'manifest.json':strToU8(JSON.stringify({schemaVersion:1,revision:'A',skills:[]}))});
-const client = new CopilotKitIntelligence({apiKey:'local-test'});
+const client = new CopilotKitIntelligence({apiKey:'cpk-1_local_test'});
 client.getLearnedSkillsSnapshot = async () => ({status:'snapshot',bytes,revision:'A',etag:'"'+createHash('sha256').update(bytes).digest('hex')+'"',contentType:'application/zip'});
 const registry = new SkillRegistry({client,containerId:'local'});
 await registry.initialize();

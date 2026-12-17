@@ -628,6 +628,10 @@ export function createCopilotRuntimeHandler(
  * method.
  */
 function isHiddenRoute(runtime: CopilotRuntimeLike, route: RouteInfo): boolean {
+  if (runtime.ɵwebRoutesHidden === true && route.method !== "info") {
+    return true;
+  }
+
   if (
     isIntelligenceRuntime(runtime) &&
     runtime.identifyUser === undefined &&

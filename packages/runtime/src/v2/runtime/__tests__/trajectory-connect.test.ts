@@ -5,7 +5,7 @@ import { createCopilotHonoHandler } from "../endpoints/hono";
 import { CopilotKitIntelligence } from "../intelligence-platform/client";
 
 const trajectoryId = "550e8400-e29b-41d4-a716-446655440000";
-const apiKey = "server-project-secret";
+const apiKey = "cpk-1_serverprojectsecret_fixture";
 const joinResponse = { joinToken: "single-use-browser-token", trajectoryId };
 const grant = {
   joinToken: joinResponse.joinToken,
