@@ -7,6 +7,14 @@ type Expiring<V> = { value: V; expiresAt?: number };
 const live = <V>(e: Expiring<V> | undefined): e is Expiring<V> =>
   !!e && (e.expiresAt === undefined || Date.now() <= e.expiresAt);
 
+/**
+ * Expiry timestamp for a TTL. A TTL of 0 must already be expired at write
+ * time, but `live` accepts `expiresAt` equality, so step 1ms into the past.
+ * Positive TTLs keep the existing boundary behavior.
+ */
+const expiryFor = (ttlMs: number): number =>
+  ttlMs === 0 ? Date.now() - 1 : Date.now() + ttlMs;
+
 /** Writes between sweeps of expired entries out of the in-memory maps. */
 const SWEEP_EVERY_WRITES = 256;
 
@@ -48,7 +56,9 @@ export class MemoryStore implements StateStore {
       }
       this.kvMap.set(key, {
         value,
-        expiresAt: ttlMs ? Date.now() + ttlMs : undefined,
+        // `!== undefined` (not truthiness) so an explicit ttlMs of 0
+        // expires immediately instead of being kept forever.
+        expiresAt: ttlMs !== undefined ? expiryFor(ttlMs) : undefined,
       });
     },
     delete: async (key: string): Promise<void> => {
@@ -78,7 +88,14 @@ export class MemoryStore implements StateStore {
         arr.splice(0, arr.length - opts.maxLen);
       this.lists.set(key, {
         value: arr,
-        expiresAt: opts?.ttlMs ? Date.now() + opts.ttlMs : e?.expiresAt,
+        // Keep the prior expiry only while the prior list is still live;
+        // copying an expired timestamp would delete the new value on read.
+        expiresAt:
+          opts?.ttlMs !== undefined
+            ? expiryFor(opts.ttlMs)
+            : live(e)
+              ? e.expiresAt
+              : undefined,
       });
       return arr.length;
     },
