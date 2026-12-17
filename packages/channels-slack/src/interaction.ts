@@ -5,15 +5,54 @@ import type {
   IncomingModalClose,
 } from "@copilotkit/channels-core";
 import { DM_SCOPE } from "./types.js";
-import type { ConversationKey, ReplyTarget } from "./types.js";
+import { parseActionId } from "./workspaces.js";
+import type {
+  ConversationKey,
+  ReplyTarget,
+  SlackWorkspaceRef,
+} from "./types.js";
 
 /**
  * Stable string key shared by ingress (onTurn) and interaction decoding so the
  * bot's awaitChoice waiters resolve. Both paths MUST derive the conversation key
  * from this single helper — a mismatch silently strands the waiter.
  */
-export function conversationKeyOf(key: ConversationKey): string {
-  return `${key.channelId}::${key.scope}`;
+export function conversationKeyOf(
+  key: ConversationKey,
+  teamId?: string,
+): string {
+  return scopeConversationKey(`${key.channelId}::${key.scope}`, teamId);
+}
+
+/**
+ * Prefix a conversation key with its Slack workspace (`<teamId>:`) so the same
+ * channel id in two workspaces never collides. Without a team the key is
+ * returned unchanged (single-workspace behaviour).
+ */
+export function scopeConversationKey(
+  key: string,
+  teamId: string | undefined,
+): string {
+  return teamId ? `${teamId}:${key}` : key;
+}
+
+/**
+ * Inverse of {@link conversationKeyOf}: splits at the first `::`; a `:` in the
+ * left part separates the team id from the channel id (Slack channel ids never
+ * contain `:`). A key with no `::` is a DM.
+ */
+export function parseConversationKey(key: string): ConversationKey {
+  const sep = key.indexOf("::");
+  if (sep === -1) return { channelId: key, scope: DM_SCOPE };
+  const head = key.slice(0, sep);
+  const scope = key.slice(sep + 2);
+  const colon = head.indexOf(":");
+  if (colon === -1) return { channelId: head, scope };
+  return {
+    channelId: head.slice(colon + 1),
+    scope,
+    teamId: head.slice(0, colon),
+  };
 }
 
 /**
@@ -56,7 +95,25 @@ export function postedMessageConversationKey(
     kind === "reaction"
       ? reactionScope(target.channel, messageTs)
       : clickScope(target.channel, target.threadTs, messageTs);
-  return conversationKeyOf({ channelId: target.channel, scope });
+  return conversationKeyOf({ channelId: target.channel, scope }, target.teamId);
+}
+
+/** `teamId`/`enterpriseId` keys for a target or ref; empty when not set. */
+function workspaceFields(
+  workspace:
+    | Pick<SlackWorkspaceRef, "teamId" | "enterpriseId" | "isEnterpriseInstall">
+    | undefined,
+): {
+  teamId?: string;
+  enterpriseId?: string;
+  isEnterpriseInstall?: boolean;
+} {
+  if (!workspace?.teamId) return {};
+  return {
+    teamId: workspace.teamId,
+    ...(workspace.enterpriseId ? { enterpriseId: workspace.enterpriseId } : {}),
+    ...(workspace.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+  };
 }
 
 /**
@@ -73,7 +130,13 @@ export function postedMessageConversationKey(
  * surfaced because a "fill the fields, then press the button" message is
  * otherwise unreadable (OSS-846) — but callers should treat it as user input.
  */
-export function decodeInteraction(raw: unknown): InteractionEvent | undefined {
+export function decodeInteraction(
+  raw: unknown,
+  workspace?: Pick<
+    SlackWorkspaceRef,
+    "teamId" | "enterpriseId" | "isEnterpriseInstall"
+  >,
+): InteractionEvent | undefined {
   const body = raw as {
     type?: string;
     api_app_id?: string;
@@ -96,6 +159,10 @@ export function decodeInteraction(raw: unknown): InteractionEvent | undefined {
   if (body.type !== "block_actions") return undefined;
   const action = body.actions?.[0];
   if (!action?.action_id) return undefined;
+  // The handler id the registry minted, without the posting workspace the
+  // adapter stamps onto it in multi-workspace mode (read by the adapter's
+  // workspace resolution, not here).
+  const actionId = parseActionId(action.action_id).id;
 
   const channelId = body.channel?.id ?? body.container?.channel_id;
   if (!channelId) return undefined;
@@ -115,10 +182,12 @@ export function decodeInteraction(raw: unknown): InteractionEvent | undefined {
   // adapter binds a posted message's actions through the same helper
   // (`postedMessageConversationKey`), so the two cannot drift apart.
   const scope = clickScope(channelId, explicitThreadTs, threadTs);
-  const conversationKey = conversationKeyOf({ channelId, scope });
+  const teamId = workspace?.teamId;
+  const conversationKey = conversationKeyOf({ channelId, scope }, teamId);
   const replyTarget: ReplyTarget = {
     channel: channelId,
     threadTs: isDm && !explicitThreadTs ? undefined : threadTs,
+    ...workspaceFields(workspace),
   };
 
   // The clicked element's own value, read through the same vocabulary as the
@@ -142,7 +211,12 @@ export function decodeInteraction(raw: unknown): InteractionEvent | undefined {
   // `threadTs` records where the message is (its thread, or `null` when it
   // is top-level) so an update of it keeps its actions in that conversation.
   const messageRef = messageTs
-    ? { id: messageTs, channel: channelId, threadTs: explicitThreadTs ?? null }
+    ? {
+        id: messageTs,
+        channel: channelId,
+        threadTs: explicitThreadTs ?? null,
+        ...workspaceFields(workspace),
+      }
     : undefined;
 
   // Stable per-click id for inbound dedup: the channel + picker message ts +
@@ -161,7 +235,7 @@ export function decodeInteraction(raw: unknown): InteractionEvent | undefined {
   const values = flattenStateValues(body.state);
 
   return {
-    id: action.action_id,
+    id: actionId,
     conversationKey,
     replyTarget,
     value,
@@ -172,12 +246,12 @@ export function decodeInteraction(raw: unknown): InteractionEvent | undefined {
     triggerId: body.trigger_id,
     eventId,
     identityContext: {
-      tenant: { id: body.team?.id ?? "unknown" },
+      tenant: { id: teamId ?? body.team?.id ?? "unknown" },
       installation: { id: body.api_app_id ?? "unknown" },
       conversation: { id: conversationKey, kind: "thread" },
       trigger: "interaction",
       event: eventId ? { id: eventId } : {},
-      raw: { type: body.type, actionId: action.action_id },
+      raw: { type: body.type, actionId },
     },
   };
 }
@@ -380,7 +454,8 @@ function flattenStateValues(
       (entry): entry is [string, SlackElementState] =>
         typeof entry[1] === "object" && entry[1] !== null,
     );
-    for (const [actionId, el] of entries) {
+    for (const [stampedId, el] of entries) {
+      const actionId = parseActionId(stampedId).id;
       const key =
         actionId === blockId || entries.length === 1 ? blockId : actionId;
       const value = elementStateValue(el);
@@ -404,6 +479,10 @@ interface SlackReactionEvent {
 export function decodeReaction(
   event: unknown,
   added: boolean,
+  workspace?: Pick<
+    SlackWorkspaceRef,
+    "teamId" | "enterpriseId" | "isEnterpriseInstall"
+  >,
 ): IncomingReaction | undefined {
   const e = event as SlackReactionEvent;
   if (e.item?.type !== "message") return undefined;
@@ -411,18 +490,23 @@ export function decodeReaction(
   const ts = e.item.ts;
   if (!channel || !ts || !e.reaction) return undefined;
   const scope = reactionScope(channel, ts);
+  const teamId = workspace?.teamId;
+  const conversationKey = conversationKeyOf(
+    { channelId: channel, scope },
+    teamId,
+  );
   return {
     rawEmoji: e.reaction,
     added,
     actor: e.user
       ? { id: e.user, kind: "human" }
       : { id: "unknown", kind: "unknown" },
-    conversationKey: conversationKeyOf({ channelId: channel, scope }),
+    conversationKey,
     identityContext: {
-      tenant: { id: e.team ?? "unknown" },
+      tenant: { id: teamId ?? e.team ?? "unknown" },
       installation: { id: "unknown" },
       conversation: {
-        id: conversationKeyOf({ channelId: channel, scope }),
+        id: conversationKey,
         kind: "thread",
       },
       trigger: "reaction",
@@ -434,18 +518,18 @@ export function decodeReaction(
     // under the reacted message, not at the channel root. Carry the reactor id
     // as `recipientUserId` (parity with onTurn): `chat.startStream` REQUIRES
     // `recipient_user_id` when streaming to a channel, so without it the
-    // adapter's first native channel stream for this target fails — and the
-    // adapter then flips its own `nativeStreamingOk` to false, downgrading the
-    // whole workspace to the legacy transport.
+    // adapter cannot stream natively to this target and falls back to the
+    // legacy transport (no feedback row, no task chunks).
     replyTarget: {
       channel,
       ...(scope === DM_SCOPE ? {} : { threadTs: ts }),
       ...(e.user ? { recipientUserId: e.user } : {}),
+      ...workspaceFields(workspace),
     },
     messageId: ts,
     // Update-capable ref (channel + ts) so an onReaction handler can swap the
     // reacted message's UI in place via thread.update.
-    messageRef: { id: ts, channel },
+    messageRef: { id: ts, channel, ...workspaceFields(workspace) },
     threadId: ts,
     raw: event,
   };
@@ -465,8 +549,17 @@ interface SlackViewState {
  * conversation that opened the modal.
  */
 interface CpkModalEnvelope {
-  /** Conversation context: target channel + optional thread ts. */
-  __cpk: { channel: string; threadTs?: string };
+  /**
+   * Conversation context: target channel + optional thread ts, plus the
+   * workspace (multi-workspace mode only).
+   */
+  __cpk: {
+    channel: string;
+    threadTs?: string;
+    teamId?: string;
+    enterpriseId?: string;
+    isEnterpriseInstall?: boolean;
+  };
   /** The author's original `private_metadata`, preserved verbatim (may be absent). */
   pm?: string;
 }
@@ -507,9 +600,22 @@ function decodeModalContext(privateMetadata: string | undefined): {
   const channelId = env.__cpk.channel;
   const threadTs = env.__cpk.threadTs;
   const scope = threadTs ?? DM_SCOPE;
+  const teamId =
+    typeof env.__cpk.teamId === "string" && env.__cpk.teamId
+      ? env.__cpk.teamId
+      : undefined;
+  const enterpriseId =
+    typeof env.__cpk.enterpriseId === "string" && env.__cpk.enterpriseId
+      ? env.__cpk.enterpriseId
+      : undefined;
+  const isEnterpriseInstall = env.__cpk.isEnterpriseInstall === true;
   return {
-    conversationKey: conversationKeyOf({ channelId, scope }),
-    replyTarget: { channel: channelId, ...(threadTs ? { threadTs } : {}) },
+    conversationKey: conversationKeyOf({ channelId, scope }, teamId),
+    replyTarget: {
+      channel: channelId,
+      ...(threadTs ? { threadTs } : {}),
+      ...workspaceFields({ teamId, enterpriseId, isEnterpriseInstall }),
+    },
     privateMetadata: env.pm,
   };
 }

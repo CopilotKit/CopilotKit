@@ -1047,7 +1047,10 @@ export class ChannelManager implements ChannelsControl {
     // direct adapters stay in the same adapter array and are started by the
     // launcher's single `channel.ɵruntime.start()` call.
     for (const channel of this.channels) {
-      channel.ɵruntime.enableIntelligenceMemory();
+      const directOnly = channel.managed === false;
+      if (!directOnly) {
+        channel.ɵruntime.enableIntelligenceMemory();
+      }
       const name = channel.name!;
       const runtimeInstanceId = this.mintRuntimeInstanceId();
 
@@ -1070,6 +1073,17 @@ export class ChannelManager implements ChannelsControl {
         handleStopped: false,
         settled,
       };
+
+      if (directOnly) {
+        // A `managed: false` Channel never touches the gateway: start its
+        // direct adapters only.
+        this.entries.set(name, entry);
+        void this.startDirectOnly(channel, name, entry, {
+          resolveSettled,
+          rejectSettled,
+        });
+        continue;
+      }
 
       // Invoke the engine synchronously so activation is observably started the
       // moment activate() returns. Only a typed transient gateway failure is
@@ -1123,17 +1137,7 @@ export class ChannelManager implements ChannelsControl {
               );
               if (hasDirectAdapter) {
                 try {
-                  // Managed setup may be incomplete while a developer-owned
-                  // transport is fully configured. Keep that transport alive;
-                  // a later runtime restart can attach the managed adapter once
-                  // Intelligence setup is complete.
-                  await channel.ɵruntime.start();
-                  entry.handle = {
-                    metadata: {},
-                    stop: () => channel.ɵruntime.stop(),
-                  };
-                  if (this.stopped) {
-                    await this.stopEntry(entry);
+                  if (!(await this.startDirectAdapters(channel, entry))) {
                     resolveSettled();
                     return;
                   }
@@ -1166,6 +1170,56 @@ export class ChannelManager implements ChannelsControl {
 
       this.entries.set(name, entry);
     }
+  }
+
+  /** Start a `managed: false` Channel's direct adapters and settle its entry. */
+  private async startDirectOnly(
+    channel: Channel,
+    name: string,
+    entry: ChannelEntry,
+    settle: {
+      resolveSettled: () => void;
+      rejectSettled: (err: unknown) => void;
+    },
+  ): Promise<void> {
+    try {
+      if (await this.startDirectAdapters(channel, entry)) {
+        entry.status = "online";
+      }
+      settle.resolveSettled();
+    } catch (err) {
+      if (this.stopped) {
+        await this.stopEntry(entry);
+        settle.resolveSettled();
+        return;
+      }
+      entry.status = "error";
+      this.log?.(`channel "${name}" failed to start its direct adapters`, err);
+      settle.rejectSettled(err);
+    }
+  }
+
+  /**
+   * Start developer-owned (direct) adapters. Managed setup may be incomplete
+   * while a developer-owned transport is fully configured; keep that transport
+   * alive, since a later runtime restart can attach the managed adapter once
+   * Intelligence setup is complete. Returns false when stop() ran meanwhile
+   * (the entry is already torn down). Start errors propagate to the caller.
+   */
+  private async startDirectAdapters(
+    channel: Channel,
+    entry: ChannelEntry,
+  ): Promise<boolean> {
+    await channel.ɵruntime.start();
+    entry.handle = {
+      metadata: {},
+      stop: () => channel.ɵruntime.stop(),
+    };
+    if (this.stopped) {
+      await this.stopEntry(entry);
+      return false;
+    }
+    return true;
   }
 
   /**

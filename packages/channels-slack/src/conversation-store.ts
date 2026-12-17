@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { HttpAgent } from "@ag-ui/client";
 import type { WebClient } from "@slack/web-api";
 import type { ConversationKey, ReplyTarget } from "./types.js";
-import { DM_SCOPE } from "./types.js";
-import {
-  buildFileContentParts,
-  type AgentContentPart,
-  type FileDeliveryConfig,
-  type SlackFileRef,
+import { DM_SCOPE, isThreadScope } from "./types.js";
+import { buildFileContentParts } from "./download-files.js";
+import { describeSlackError } from "./workspaces.js";
+import type {
+  AgentContentPart,
+  FileDeliveryConfig,
+  SlackFileRef,
 } from "./download-files.js";
 
 /**
@@ -35,10 +36,14 @@ export interface AgentSession {
  */
 export class SlackConversationStore {
   readonly seedsInboundTurn = true;
+  // Read at call time through `credentials()`; `credentialsFor` overrides them.
   private readonly client: WebClient;
   private readonly botUserId: string;
   /** Bot token used to download uploaded files from their `url_private`. */
   private readonly botToken: string;
+  private readonly credentialsFor?: (
+    key: ConversationKey,
+  ) => Promise<WorkspaceCredentials>;
   private readonly filesConfig: FileDeliveryConfig;
   /** Stable threadIds → conversation keys ("channelId::scope"). */
   private readonly participated = new Set<string>();
@@ -48,15 +53,32 @@ export class SlackConversationStore {
     botUserId: string;
     botToken: string;
     files?: FileDeliveryConfig;
+    /**
+     * Multi-workspace mode: resolves the Web API client, bot token and bot
+     * user id of the workspace a conversation lives in. Rejects when the
+     * workspace is not installed.
+     */
+    credentialsFor?: (key: ConversationKey) => Promise<WorkspaceCredentials>;
   }) {
     this.client = args.client;
     this.botUserId = args.botUserId;
     this.botToken = args.botToken;
     this.filesConfig = args.files ?? {};
+    this.credentialsFor = args.credentialsFor;
+  }
+
+  private credentials(key: ConversationKey): Promise<WorkspaceCredentials> {
+    if (this.credentialsFor) return this.credentialsFor(key);
+    return Promise.resolve({
+      client: this.client,
+      botToken: this.botToken,
+      botUserId: this.botUserId,
+    });
   }
 
   private keyOf(k: ConversationKey): string {
-    return `${k.channelId}::${k.scope}`;
+    const base = `${k.channelId}::${k.scope}`;
+    return k.teamId ? `${k.teamId}:${base}` : base;
   }
 
   /**
@@ -76,7 +98,8 @@ export class SlackConversationStore {
    * `recoverFromStaleClick`).
    */
   private newThreadId(k: ConversationKey): string {
-    return `slack-${k.channelId}-${k.scope}-${randomUUID()}`;
+    const team = k.teamId ? `${k.teamId}-` : "";
+    return `slack-${team}${k.channelId}-${k.scope}-${randomUUID()}`;
   }
 
   /**
@@ -90,20 +113,23 @@ export class SlackConversationStore {
   async has(key: ConversationKey): Promise<boolean> {
     if (this.participated.has(this.keyOf(key))) return true;
     // DM "scope" is a sentinel — no Slack thread to query. We treat the
-    // listener-level DM gate as authoritative; DMs always go through.
-    if (key.scope === DM_SCOPE) return false;
+    // listener-level DM gate as authoritative; DMs always go through. Other
+    // sentinel scopes (top-level channel, slash command) have no thread
+    // either, so there is nothing to look up.
+    if (!isThreadScope(key.scope)) return false;
     try {
-      const r = await this.client.conversations.replies({
+      const { client, botUserId } = await this.credentials(key);
+      const r = await client.conversations.replies({
         channel: key.channelId,
         ts: key.scope,
         limit: 200,
       });
       const messages = (r.messages ?? []) as Array<{ user?: string }>;
-      const owned = messages.some((m) => m.user === this.botUserId);
+      const owned = messages.some((m) => m.user === botUserId);
       if (owned) this.participated.add(this.keyOf(key));
       return owned;
     } catch (err) {
-      console.warn("[store] has() lookup failed:", err);
+      console.warn("[store] has() lookup failed:", describeSlackError(err));
       return false;
     }
   }
@@ -121,7 +147,8 @@ export class SlackConversationStore {
   ): Promise<AgentSession> {
     const threadId = this.newThreadId(key);
     const agent = makeAgent(threadId);
-    const history = await this.fetchHistory(key);
+    const creds = await this.credentials(key);
+    const history = await this.fetchHistory(key, creds);
     (agent as unknown as { messages: AgentMessage[] }).messages = history;
     // Eagerly mark as ours so a follow-up arriving before the bot's first
     // reply has settled into Slack still gets matched as "owned".
@@ -138,25 +165,38 @@ export class SlackConversationStore {
     /* intentionally empty */
   }
 
-  /** Fetch Slack history for either a thread or a DM and translate. */
-  private async fetchHistory(key: ConversationKey): Promise<AgentMessage[]> {
+  /**
+   * Fetch Slack history for a thread or a DM and translate. A scope that is
+   * neither (see {@link isThreadScope}) has no Slack history to read.
+   */
+  private async fetchHistory(
+    key: ConversationKey,
+    creds: WorkspaceCredentials,
+  ): Promise<AgentMessage[]> {
+    const { client } = creds;
     try {
       if (key.scope === DM_SCOPE) {
-        const r = await this.client.conversations.history({
+        const r = await client.conversations.history({
           channel: key.channelId,
           limit: 100,
         });
+        // The package targets lib es2022, which has no Array#toReversed.
+        // oxlint-disable-next-line unicorn/no-array-reverse
         const slackMsgs = ((r.messages ?? []) as RawSlackMsg[]).reverse(); // oldest first
-        return this.translate(slackMsgs);
+        return this.translate(slackMsgs, creds);
       }
-      const r = await this.client.conversations.replies({
+      // A top-level channel or slash-command scope is no thread: reading the
+      // whole channel would hand the agent unrelated chatter, so it starts
+      // from an empty history (the run's prompt is added by the caller).
+      if (!isThreadScope(key.scope)) return [];
+      const r = await client.conversations.replies({
         channel: key.channelId,
         ts: key.scope,
         limit: 200,
       });
-      return this.translate((r.messages ?? []) as RawSlackMsg[]);
+      return this.translate((r.messages ?? []) as RawSlackMsg[], creds);
     } catch (err) {
-      console.warn("[store] fetchHistory failed:", err);
+      console.warn("[store] fetchHistory failed:", describeSlackError(err));
       return [];
     }
   }
@@ -168,7 +208,10 @@ export class SlackConversationStore {
    * and the `_thinking…_` placeholder, and (c) stripping `<@bot>`
    * mention tokens from user text.
    */
-  private async translate(messages: RawSlackMsg[]): Promise<AgentMessage[]> {
+  private async translate(
+    messages: RawSlackMsg[],
+    { botToken, botUserId }: WorkspaceCredentials,
+  ): Promise<AgentMessage[]> {
     const MENTION_RE = /<@[UW][A-Z0-9]+>/g;
     const isStatusOrPlaceholder = (text: string): boolean =>
       text.startsWith(":wrench:") ||
@@ -182,7 +225,7 @@ export class SlackConversationStore {
       // Bot's own messages: matched by user id, or by bot_id when the API
       // omits `user` (legacy bot integrations). A user-token app message has
       // BOTH user and bot_id — `!m.user` keeps those classified as user.
-      const isBot = m.user === this.botUserId || (!!m.bot_id && !m.user);
+      const isBot = m.user === botUserId || (!!m.bot_id && !m.user);
       const hasFiles = !isBot && Array.isArray(m.files) && m.files.length > 0;
       if (!m.text && !hasFiles) continue;
       if (isBot && isStatusOrPlaceholder(m.text ?? "")) continue;
@@ -199,7 +242,7 @@ export class SlackConversationStore {
       if (hasFiles) {
         const { parts, notes } = await buildFileContentParts(
           m.files as SlackFileRef[],
-          this.botToken,
+          botToken,
           this.filesConfig,
         );
         const content: AgentContentPart[] = [];
@@ -228,6 +271,12 @@ export class SlackConversationStore {
     }
     return out;
   }
+}
+
+interface WorkspaceCredentials {
+  client: WebClient;
+  botToken: string;
+  botUserId: string;
 }
 
 interface AgentMessage {
