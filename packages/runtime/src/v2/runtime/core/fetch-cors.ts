@@ -82,7 +82,14 @@ function setCorsHeaders(
   }
 
   let allowedOrigin = resolveOrigin(config, requestOrigin);
-  if (!allowedOrigin) return;
+  if (!allowedOrigin) {
+    // The origin allowlist refused this request (or it sent no Origin). The
+    // response still depends on Origin, so shared caches must key on it.
+    // Otherwise a cached response without Allow-Origin is served to an
+    // allowed origin.
+    headers.append("Vary", "Origin");
+    return;
+  }
 
   // Per the Fetch spec, Access-Control-Allow-Origin: * combined with
   // Access-Control-Allow-Credentials: true causes browsers to reject the
@@ -92,6 +99,7 @@ function setCorsHeaders(
     if (requestOrigin) {
       allowedOrigin = requestOrigin;
     } else {
+      headers.append("Vary", "Origin");
       return;
     }
   }
@@ -109,8 +117,8 @@ function setCorsHeaders(
     );
   }
 
-  // Vary on Origin when it's not a fixed wildcard
-  if (allowedOrigin !== "*") {
+  // An origin callback can vary by request even when it returns "*".
+  if (allowedOrigin !== "*" || typeof config.origin === "function") {
     headers.append("Vary", "Origin");
   }
 }
