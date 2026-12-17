@@ -17,8 +17,7 @@ keeps flowing.
 
 `MastraAgent`, the AG-UI adapter, turns that lifecycle into an AG-UI **activity event** of type
 `mastra-background-task`. It **hides the normal tool pill**, so the work shows only as a live
-"working" card. A registered CopilotKit activity renderer paints that card inline in the
-transcript.
+"working" card. The frontend can use that activity to show the task status while the conversation continues.
 
 If your agent uses Mastra's Observational Memory, you can show its memory cycles as the same
 kind of card. See [Observational Memory as background activity](#observational-memory-as-background-activity).
@@ -120,11 +119,9 @@ Background tasks fit any work that is too slow to hold the chat hostage:
 <Step>
   ### Render the activity card in your frontend
 
-  Write an activity renderer for the `mastra-background-task` activity type. The standard chat
-  surface renders registered activity messages inline, so no custom message list is needed.
-
   <FrontendOnly frontend="react">
-  Register the renderer on `<CopilotKit>` via `renderActivityMessages`.
+  Register the `mastra-background-task` renderer on `<CopilotKit>` via
+  `renderActivityMessages`. Web chat displays the card inline.
 
   ```tsx title="ui/app/activity-card.tsx"
   import { z } from "zod";
@@ -192,6 +189,81 @@ Background tasks fit any work that is too slow to hold the chat hostage:
 
   See the [activity renderer API](/reference/angular/functions/registerRenderActivityMessage)
   for a compact component implementation and schema contract.
+  </FrontendOnly>
+  <FrontendOnly frontend="react-native">
+  The prebuilt React Native chat does not render custom activity messages inline.
+  Keep `CopilotChat` for the conversation and show task status above it. Subscribe
+  to message updates from the same agent as the chat, and use each activity
+  message's ID as the row key so updates replace the contents of that row.
+
+  ```tsx title="src/BackgroundTaskStatus.tsx"
+  import { Text, View } from "react-native";
+  import { useAgent, UseAgentUpdate } from "@copilotkit/react-native";
+
+  function statusLabel(status: unknown) {
+    switch (status) {
+      case "completed":
+        return "Completed";
+      case "failed":
+        return "Failed";
+      case "cancelled":
+        return "Cancelled";
+      case "suspended":
+        return "Paused";
+      default:
+        return "Working…";
+    }
+  }
+
+  export function BackgroundTaskStatus({ agentId }: { agentId: string }) {
+    const { agent } = useAgent({
+      agentId,
+      updates: [UseAgentUpdate.OnMessagesChanged],
+    });
+
+    return (
+      <View>
+        {agent.messages.map((message) => {
+          if (
+            message.role !== "activity" ||
+            message.activityType !== "mastra-background-task"
+          ) {
+            return null;
+          }
+
+          return (
+            <Text key={message.id}>
+              Background task: {statusLabel(message.content?.status)}
+            </Text>
+          );
+        })}
+      </View>
+    );
+  }
+  ```
+
+  Mount the status component next to your chat. Set `runtimeUrl` to your
+  connected runtime's absolute URL, reachable from the device. Set `agentId`
+  to the key used to register your Mastra agent in the CopilotKit runtime.
+
+  ```tsx title="App.tsx"
+  import { View } from "react-native";
+  import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-native";
+  import { BackgroundTaskStatus } from "./src/BackgroundTaskStatus";
+
+  const agentId = "backgroundAgentsAgent";
+
+  export default function App() {
+    return (
+      <CopilotKitProvider runtimeUrl="https://your-app.example.com/api/copilotkit">
+        <View style={{ flex: 1 }}>
+          <BackgroundTaskStatus agentId={agentId} />
+          <CopilotChat agentId={agentId} />
+        </View>
+      </CopilotKitProvider>
+    );
+  }
+  ```
   </FrontendOnly>
 </Step>
 
