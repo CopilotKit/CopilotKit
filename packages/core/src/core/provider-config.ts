@@ -100,7 +100,10 @@ function toRuntimeTransport(
  * - The runtime URL is `runtimeUrl`, else Copilot Cloud when a key is set.
  * - The transport is `runtimeTransport`, else `useSingleEndpoint` mapped to
  *   `"single"` (true), `"rest"` (false) or `"auto"` (unset).
- * - The agents are the dev agents with `selfManagedAgents` on top.
+ * - The agents are the dev agents with `selfManagedAgents` on top. An
+ *   explicitly passed agent record, even an empty one, counts as a runtime
+ *   config: the app may register its agents after startup. Omitting both
+ *   records (with no runtime URL or key) is the missing-config error.
  * - The properties are the input object, or a shared empty object.
  * - The header defaults carry the public key header when a key is set.
  *
@@ -122,7 +125,20 @@ export function ɵresolveProviderConfig(input: ɵProviderConfigInput) {
 
   const diagnostics: ɵProviderConfigDiagnostic[] = [];
   const hasLocalAgents = Object.keys(agents).length > 0;
-  if (!input.runtimeUrl && !publicKey && !hasLocalAgents) {
+  // An explicitly passed record, even an empty one, means the app manages
+  // its agents itself and may register them after startup (for example
+  // Angular's `updateRuntime`), so it is not a missing runtime config.
+  // Adapters must pass `undefined` for an omitted prop, not a default `{}`,
+  // or this distinction is lost.
+  const agentsExplicitlyConfigured =
+    input.agents__unsafe_dev_only !== undefined ||
+    input.selfManagedAgents !== undefined;
+  if (
+    !input.runtimeUrl &&
+    !publicKey &&
+    !hasLocalAgents &&
+    !agentsExplicitlyConfigured
+  ) {
     diagnostics.push({
       level: "error",
       code: "missing_runtime_config",
