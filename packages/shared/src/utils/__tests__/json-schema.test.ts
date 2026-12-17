@@ -645,6 +645,71 @@ describe("jsonSchemaToActionParameters", () => {
     expect(result).toEqual(expectedParameters);
   });
 
+  it("should map integer types to number", () => {
+    const jsonSchema: JSONSchema = {
+      type: "object",
+      properties: {
+        count: { type: "integer", description: "Number of items" },
+        limit: { type: "integer", description: "Optional limit" },
+      },
+      required: ["count"],
+    };
+
+    const expectedParameters: Parameter[] = [
+      { name: "count", type: "number", description: "Number of items" },
+      {
+        name: "limit",
+        type: "number",
+        description: "Optional limit",
+        required: false,
+      },
+    ];
+
+    const result = jsonSchemaToActionParameters(jsonSchema);
+    expect(result).toEqual(expectedParameters);
+  });
+
+  it("should map integer array items to number[]", () => {
+    const jsonSchema: JSONSchema = {
+      type: "object",
+      properties: {
+        ids: {
+          type: "array",
+          items: { type: "integer" },
+          description: "List of ids",
+        },
+      },
+      required: ["ids"],
+    };
+
+    const expectedParameters: Parameter[] = [
+      { name: "ids", type: "number[]", description: "List of ids" },
+    ];
+
+    const result = jsonSchemaToActionParameters(jsonSchema);
+    expect(result).toEqual(expectedParameters);
+  });
+
+  it("should handle null-union type ['integer', 'null'] as optional number", () => {
+    const jsonSchema = {
+      type: "object",
+      properties: {
+        age: { type: ["integer", "null"], description: "Optional age" },
+      },
+      required: ["age"],
+    };
+
+    const result = jsonSchemaToActionParameters(jsonSchema as any);
+    expect(result).toEqual([
+      {
+        name: "age",
+        type: "number",
+        description: "Optional age",
+        required: false,
+      },
+    ]);
+  });
+
   it("should handle empty object schema", () => {
     const jsonSchema: JSONSchema = {
       type: "object",
