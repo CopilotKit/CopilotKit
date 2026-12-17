@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+// react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the chart draws as soon as the tool call arrives; a lazy load would show an empty card first
 import {
   BarChart as RechartsBarChart,
   Bar,
@@ -110,6 +111,7 @@ export function BarChart({ title, description, data }: BarChartComponentProps) {
                 }}
               >
                 {data.map((_, i) => (
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the list comes from the agent with no stable id and is never reordered, so its position is its identity
                   <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
                 ))}
               </Bar>

@@ -16,6 +16,7 @@ export function useStoredState<T>(
       const stored: unknown = JSON.parse(
         window.localStorage.getItem(key) ?? "null",
       );
+      // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent -- reads localStorage after mount, so the server render and the first client render agree
       if (accept(stored)) setValue(stored);
     } catch {
       // Unreadable storage keeps the fallback.

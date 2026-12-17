@@ -8,6 +8,7 @@ import {
   CardContent,
 } from "../../ui/card";
 
+// react-doctor-disable-next-line react-doctor/only-export-components -- the tool prop schema stays next to the chart that it describes
 export const PieChartProps = z.object({
   title: z.string().describe("Chart title"),
   description: z.string().describe("Brief description or subtitle"),
@@ -120,12 +121,14 @@ export function PieChart({ title, description, data }: PieChartProps) {
         <DonutChart data={data} />
 
         {/* Legend */}
+        {/* react-doctor-disable-next-line react-doctor/duplicate-jsx-subtree -- each demo folder stays self-contained, so this card repeats one in a sibling demo */}
         <div className="space-y-2 pt-4">
           {data.map((item, index) => {
             const val = Number(item.value) || 0;
             const pct = total > 0 ? ((val / total) * 100).toFixed(0) : 0;
             return (
               <div
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the list comes from the agent with no stable id and is never reordered, so its position is its identity
                 key={index}
                 className="flex items-center gap-3 text-sm transition-opacity duration-300 ease-out"
                 style={{ opacity: 1 }}

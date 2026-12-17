@@ -1,4 +1,5 @@
 import { useRef } from "react";
+// react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the chart draws as soon as the tool call arrives; a lazy load would show an empty card first
 import {
   BarChart as RechartsBarChart,
   Bar,
@@ -21,6 +22,7 @@ import {
 } from "../../ui/card";
 import { BarChart3 } from "lucide-react";
 
+// react-doctor-disable-next-line react-doctor/only-export-components -- the tool prop schema stays next to the chart that it describes
 export const BarChartProps = z.object({
   title: z.string().describe("Chart title"),
   description: z.string().describe("Brief description or subtitle"),
@@ -150,6 +152,7 @@ export function BarChart({ title, description, data }: BarChartProps) {
             >
               {data.map((_, index) => (
                 <Cell
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the list comes from the agent with no stable id and is never reordered, so its position is its identity
                   key={index}
                   fill={CHART_COLORS[index % CHART_COLORS.length]}
                 />

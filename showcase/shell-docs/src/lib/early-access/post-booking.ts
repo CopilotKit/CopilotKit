@@ -62,6 +62,7 @@ export async function postBooking(
   try {
     let response: Response;
     try {
+      // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the proxy's error responses carry codes that say what happened, so the body is read for every status
       response = await fetch(withBasePath(BOOK_ENDPOINT), {
         method: "POST",
         headers: {

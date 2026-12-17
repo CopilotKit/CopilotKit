@@ -31,6 +31,7 @@ export function CustomCatchallRenderer({
   const done = status === "complete";
 
   return (
+    // react-doctor-disable-next-line react-doctor/duplicate-jsx-subtree -- each demo folder stays self-contained, so this card repeats one in a sibling demo
     <div
       data-testid="custom-catchall-card"
       data-tool-name={name}
