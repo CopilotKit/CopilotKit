@@ -35,6 +35,7 @@ vi.mock("@tanstack/react-virtual", () => ({
     elementsCache: new Map(),
     measure: vi.fn(),
     measureElement: vi.fn(),
+    measure: vi.fn(),
     scrollToIndex: vi.fn(),
   }),
 }));
