@@ -120,7 +120,7 @@ const runtime = new CopilotKitRuntime({
 });
 ```
 
-```ts title="Runtime, after (the agent writes A2UI 1.0)"
+```ts title="Runtime, after (the agent writes A2UI Express)"
 import { CopilotKitRuntime } from "@copilotkit/runtime";
 import { BuiltInAgent } from "@copilotkit/runtime/agent";
 import { openaiText } from "@tanstack/ai-openai";
@@ -161,7 +161,7 @@ const runtime = new CopilotKitRuntime({
 });
 ```
 
-For a different format per agent, pass a record of agent id to format. An agent that is not in the record uses `a2uiFromCatalog()`, A2UI 1.0:
+For a different format per agent, pass a record of agent id to format. An agent that is not in the record uses `a2uiFromCatalog()`, A2UI Express:
 
 ```ts title="app/api/copilotkit/[[...slug]]/route.ts"
 import { HttpAgent } from "@ag-ui/client";
@@ -198,7 +198,8 @@ That is all. The agent keeps its code, and its surfaces render in the chat.
 
 | `format`           | The agent gets                                                      | It writes |
 | ------------------ | ------------------------------------------------------------------- | --------- |
-| `a2uiFromCatalog()` (default) | The `render_ui` tool and the generative UI guide         | A2UI 1.0  |
+| `a2uiFromCatalog()` (default) | The `render_ui` tool and the generative UI guide         | A2UI Express, compiled to A2UI 1.0 |
+| `a2uiFromCatalog({ inferenceFormat: "json" })` | The `render_ui` tool and the generative UI guide | A2UI 1.0 |
 | `a2uiV09()`        | The v0.9 `render_a2ui` tool, its guide, and a v0.9 component schema | A2UI v0.9 |
 
 The runtime builds the v0.9 component schema from the client catalog. It has the 18 basic components of A2UI v0.9 (for example `Text`, `Row`, `Button`, `TextField`) and the components of your app. A run without a client catalog gets no schema.

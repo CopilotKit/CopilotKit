@@ -213,7 +213,7 @@ const runtime = new CopilotKitRuntime({
 });
 ```
 
-By default, the agent writes A2UI 1.0. To give an agent another UI library, such as OpenUI Lang, json-render or Hashbrown, set `format`. See [Agent UI libraries](/generative-ui/components/formats).
+By default, the agent writes A2UI Express, and the runtime compiles it to A2UI 1.0. To give an agent another UI library, such as A2UI JSON, OpenUI Lang, json-render or Hashbrown, set `format`. See [Agent UI libraries](/generative-ui/components/formats).
 
 An agent that writes A2UI v0.9 (for example, with the Python `copilotkit.a2ui` helpers) needs `format: a2uiV09()`. The runtime then converts its surfaces to A2UI 1.0:
 
