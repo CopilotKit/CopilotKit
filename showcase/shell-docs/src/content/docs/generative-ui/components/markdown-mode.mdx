@@ -1,27 +1,30 @@
 ---
 title: "Markdown mode"
 icon: "lucide/Code"
-description: "Let the agent write UI inside its markdown reply, in a2ui code blocks, with no tool call."
+description: "Let the agent write UI inside its markdown reply, in code blocks, with no tool call."
 ---
 
 ## What is this?
 
 Your agent streams text well, but tool calls are a pain: the framework does not pass client tools, or you build the prompt yourself. You still want the reply to contain real UI.
 
-In markdown mode, the agent writes the UI inside its reply, in a code block tagged `a2ui`. The chat renders each block as a live surface, and the text around it as normal markdown:
+In markdown mode, the agent writes the UI inside its reply, in a `ui` code block. The chat renders each block as a live surface, and the text around it as normal markdown:
 
 ````markdown
 Here is an estimate you can play with:
 
-```a2ui
-{"version":"1.0","createSurface":{"surfaceId":"plan-estimator","dataModel":{"seats":10,"price":"$290 / month"},"components":[{"id":"root","component":"Card","children":["seats","price"]}]}}
-{"version":"1.0","updateComponents":{"surfaceId":"plan-estimator","components":[{"id":"seats","component":"Slider","label":"Seats","min":1,"max":50,"value":{"@path":"/seats"}},{"id":"price","component":"Text","text":{"@path":"/price"}}]}}
+```ui language="text/vnd.a2ui-express"
+$/seats = 10
+$/price = "$290 / month"
+root = Card([seats, price])
+seats = Slider("Seats", $/seats, 1, 50)
+price = Text($/price)
 ```
 
 Move the slider to change the seat count.
 ````
 
-Each line is one [A2UI v1.0](https://a2ui.org) operation. The UI is plain text, so this works with any AG-UI agent that streams text.
+The block is an [A2UI Express](/generative-ui/components/formats) program. Each line sets one data value or one component. The runtime compiles the block to A2UI 1.0. The UI is plain text, so this works with any AG-UI agent that streams text.
 
 <Callout type="info" title="React Native">
   Markdown mode is not available on React Native yet. `GenerativeUIProvider` from `@copilotkit/react-native/generative-ui` uses the [tool transport](/generative-ui/components/transports#tool-transport) only: `transport: "markdown"` is a type error, and passed from JavaScript it is dropped, with a warning in development.
@@ -89,7 +92,7 @@ The built-in agent puts the context entries into its system prompt. For a LangCh
 
 ## Write blocks of another library
 
-By default, the agent writes `a2ui` blocks. If your agent knows OpenUI Lang, json-render or Hashbrown, set its library on the runtime. See [Agent UI libraries](/generative-ui/components/formats). Your provider does not change.
+By default, the agent writes A2UI Express. If your agent knows A2UI JSON, OpenUI Lang, json-render or Hashbrown, set its library on the runtime. See [Agent UI libraries](/generative-ui/components/formats). Your provider does not change.
 
 The guide then tells the agent to write a `ui` block. The `language` attribute names the library with its media type:
 
@@ -103,13 +106,36 @@ root = ProductCard("Desk lamp", 59, "/lamp.png")
 
 The media type of each library:
 
-| Library     | `language`                                        |
-| ----------- | ------------------------------------------------- |
-| OpenUI Lang | `text/vnd.openui-lang;version=1.0`                |
-| json-render | `application/vnd.json-render+json;version=0.23`   |
-| Hashbrown   | `application/vnd.hashbrown.ui+json;version=0.9`   |
+| Library      | `language`                                      |
+| ------------ | ----------------------------------------------- |
+| A2UI Express | `text/vnd.a2ui-express`                         |
+| OpenUI Lang  | `text/vnd.openui-lang;version=1.0`              |
+| json-render  | `application/vnd.json-render+json;version=0.23` |
+| Hashbrown    | `application/vnd.hashbrown.ui+json;version=0.9` |
 
-For A2UI, the block is `a2ui`.
+### Keep A2UI JSON blocks
+
+If the prompt of your agent already writes A2UI JSON, set the JSON format on the runtime:
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+import { CopilotKitRuntime, a2uiFromCatalog } from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+
+const runtime = new CopilotKitRuntime({
+  agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
+  generativeUI: { format: a2uiFromCatalog({ inferenceFormat: "json" }) },
+});
+```
+
+The agent then writes an `a2ui` block. Each line is one [A2UI v1.0](https://a2ui.org) operation:
+
+````markdown
+```a2ui
+{"version":"1.0","createSurface":{"surfaceId":"plan-estimator","dataModel":{"seats":10,"price":"$290 / month"},"components":[{"id":"root","component":"Card","children":["seats","price"]}]}}
+{"version":"1.0","updateComponents":{"surfaceId":"plan-estimator","components":[{"id":"seats","component":"Slider","label":"Seats","min":1,"max":50,"value":{"@path":"/seats"}},{"id":"price","component":"Text","text":{"@path":"/price"}}]}}
+```
+````
 
 ## How it streams
 
@@ -128,8 +154,8 @@ Each code block renders where it is in the text, as a new surface in the chat. A
 
 On a markdown run, the runtime adds one context entry to the run: the guide. The guide has these parts:
 
-- The instructions of the library that the agent writes.
-- The instructions of your catalog.
+- The instructions of the library that the agent writes. For A2UI Express, they hold the grammar and the signature of each component and function in your catalog.
+- For A2UI JSON only, the instructions of your catalog.
 - One line that names the code block to write.
 
 The runtime adds the guide when the run carries a catalog with at least one component. If the client sent a guide, the runtime guide replaces it.
@@ -170,7 +196,7 @@ components = json.dumps(catalog["components"])
 What the parts hold:
 
 - `components`: the JSON Schema of each component, with its events and slots.
-- `instructions`: the instructions of your catalog.
+- `instructions`: the instructions of your catalog, for A2UI JSON blocks.
 - `copilotkit_transport`: `"markdown"` for this transport.
 - `copilotkit_targets`: the targets on screen.
 
@@ -179,7 +205,8 @@ To give the catalog and the guide to some agents only, set `agentIds: ["chat"]` 
 ## Limits
 
 - A block must start at the beginning of a line. A block that is indented inside a list item renders as code.
-- Values are literals, bindings (`{"@path": "/seats"}`) or function values (`{"@call": "calc", "args": { "expression": "seats * 29", "seats": {"@path": "/seats"} }}`); see [function values](/generative-ui/components/state-and-actions#compute-values-in-the-browser). There are no operators outside `calc`, and no function that maps over a list.
-- A `surfaceId` is never used twice, also after `deleteSurface`.
+- A component id (the name before `=`) has only letters, digits and `_`, for example `plan_card`. An id such as `plan-card` is a parse error.
+- Values are literals, bindings (`$/seats`) or function calls (`formatCurrency(calc("seats * 29", seats=$/seats), "USD")`). See [function values](/generative-ui/components/state-and-actions#compute-values-in-the-browser). There are no operators outside `calc`, and no function that maps over a list.
+- In an `a2ui` block, a `surfaceId` is never used twice, also after `deleteSurface`.
 
 To run it, start [`examples/dev/by-feature/a2ui-markdown`](https://github.com/CopilotKit/CopilotKit/tree/main/examples/dev/by-feature/a2ui-markdown) with the built-in agent or the LangChain Python agent, and open `/?transport=markdown`.
