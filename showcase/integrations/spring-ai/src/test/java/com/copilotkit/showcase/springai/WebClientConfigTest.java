@@ -1,7 +1,7 @@
 package com.copilotkit.showcase.springai;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.web.reactive.function.client.WebClientCustomizer;
+import org.springframework.boot.webclient.WebClientCustomizer;
 import org.springframework.http.client.reactive.JdkClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 

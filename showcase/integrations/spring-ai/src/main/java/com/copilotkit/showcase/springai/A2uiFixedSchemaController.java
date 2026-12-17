@@ -1,7 +1,7 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.agui.community.core.agent.RunAgentInput;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import com.copilotkit.showcase.springai.tools.DisplayFlightTool;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.tool.function.FunctionToolCallback;
@@ -34,10 +34,10 @@ public class A2uiFixedSchemaController {
     }
 
     @PostMapping("/a2ui-fixed-schema/run")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) {
+        RunAgentInput input = agUiService.parse(body);
         StreamingToolAgent agent = buildAgent();
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);

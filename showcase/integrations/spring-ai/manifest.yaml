@@ -29,10 +29,11 @@ not_supported_features:
   # for the `reasoning-custom` / `reasoning-default` demos (via the dedicated
   # ReasoningController at /reasoning/, which writes raw-JSON
   # REASONING_MESSAGE_START/CONTENT/END frames whose `type` matches the
-  # @ag-ui/core zod schema — workaround for the AG-UI Java SDK gap where
-  # Spring AI 1.0.1's SDK has no REASONING_MESSAGE_* subtypes), the following
-  # canonical reasoning cell-ids are NOT covered by that workaround and
-  # cannot mount here:
+  # @ag-ui/core zod schema — written when Spring AI 1.0.1 dropped
+  # reasoning_content), the following canonical reasoning cell-ids are NOT
+  # covered by that controller and do not mount here. Spring AI 2.1 surfaces
+  # reasoning_content (AssistantMessage.getReasoning()), so this is now a
+  # showcase wiring gap, not an SDK limit (see PARITY_NOTES.md):
   #   * `reasoning-default-render` — alternate render-path for default
   #     reasoning that this Spring backend does not parallel.
   #   * `agentic-chat-reasoning` — agentic-chat composed with reasoning
@@ -41,15 +42,11 @@ not_supported_features:
   #     Spring agent at the root path (no reasoning emission), and spring-ai
   #     has no parallel multi-tool-call streaming surface to interleave with
   #     reasoning frames, so the reasoning-chain composition cannot mount.
-  # Skipped-incapable, not regressions. NSF entries are canonical cell-ids
-  # matching the dashboard cell-schema.
+  # Not regressions. NSF entries are canonical cell-ids matching the
+  # dashboard cell-schema.
   - reasoning-default-render
   - agentic-chat-reasoning
   - tool-rendering-reasoning-chain
-  # Spring AI 1.0.1 merges OpenAI streaming tool-call argument deltas inside
-  # OpenAiApi.chatCompletionStream(...), leaving no supported public Spring AI
-  # adapter/configuration seam for genuine within-turn document progression.
-  - shared-state-streaming
 features:
   - cli-start
   - agentic-chat
@@ -72,6 +69,7 @@ features:
   - beautiful-chat
   - readonly-state-agent-context
   - shared-state-read-write
+  - shared-state-streaming
   - subagents
   - auth
   - voice
@@ -366,10 +364,10 @@ demos:
   - id: shared-state-streaming
     name: Shared State Streaming
     description:
-      Retained demo wiring for write_document, state.document, and the
-      document view. Genuine within-turn document progression is unsupported
-      with installed Spring AI 1.0.1, whose OpenAiApi merges streaming tool-call
-      argument deltas before they reach the controller.
+      The agent streams write_document's content argument; the controller
+      reads Spring AI 2's partial tool-call argument deltas and copies the
+      growing value into state.document, so the document view fills in
+      while the model writes.
     tags:
       - agent-state
     route: /demos/shared-state-streaming

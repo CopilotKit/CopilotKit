@@ -71,10 +71,10 @@ const agentNames = [
 ];
 
 // Reasoning agent names — backed by the dedicated Spring-AI reasoning
-// controller at /reasoning (ReasoningController). The AG-UI Java SDK at
-// Spring AI 1.0.1 has no REASONING_MESSAGE_* subtypes in its typed event
-// model (the SDK only knows THINKING_*, which @ag-ui/client silently drops),
-// so ReasoningController takes over its own SseEmitter and writes raw-JSON
+// controller at /reasoning (ReasoningController). It was written when Spring
+// AI 1.0.1 dropped reasoning_content and the old AG-UI Java SDK only knew
+// THINKING_* events (which @ag-ui/client silently drops), so
+// ReasoningController takes over its own SseEmitter and writes raw-JSON
 // REASONING_MESSAGE_START/CONTENT/END frames whose `type` literal matches
 // the @ag-ui/core zod schema — the frontend then renders them via the
 // `reasoningMessage` slot: CopilotKit's built-in card for

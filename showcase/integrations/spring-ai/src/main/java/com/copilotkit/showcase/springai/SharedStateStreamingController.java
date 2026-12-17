@@ -1,22 +1,22 @@
 package com.copilotkit.showcase.springai;
 
 // @region[state-streaming-middleware]
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.event.BaseEvent;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.function.FunctionCall;
-import com.agui.core.message.AssistantMessage;
-import com.agui.core.message.Role;
-import com.agui.core.state.State;
-import com.agui.core.tool.ToolCall;
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.agui.community.core.message.FunctionCall;
+import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
+import com.agui.community.core.message.Role;
+import com.copilotkit.showcase.springai.agui.State;
+import com.agui.community.core.message.ToolCall;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.util.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,30 +39,21 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.stateSnapshotEvent;
-import static com.agui.server.EventFactory.textMessageContentEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
-import static com.agui.server.EventFactory.toolCallArgsEvent;
-import static com.agui.server.EventFactory.toolCallEndEvent;
-import static com.agui.server.EventFactory.toolCallResultEvent;
-import static com.agui.server.EventFactory.toolCallStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.stateSnapshotEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageContentEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallArgsEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallResultEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEvent;
 
 /**
  * Shared State Streaming demo — dedicated controller at
  * {@code /shared-state-streaming/run}.
- *
- * <p><b>Spring AI 1.0.1 limitation:</b> The streaming descriptions below
- * describe intended wiring, not a supported genuine document progression
- * capability on the installed version. {@code OpenAiApi.chatCompletionStream()}
- * merges tool-call argument deltas before {@code ChatModel}/{@code ChatClient}
- * can observe them; the public APIs expose no option to disable this merge.
- * This controller therefore cannot receive growing tool arguments across
- * chunks to produce the described per-token document updates. Final document
- * values alone do not demonstrate genuine within-turn progression.
  *
  * Demonstrates per-token state streaming for Spring AI, mirroring the
  * LangGraph Python reference's {@code StateStreamingMiddleware} pattern.
@@ -73,13 +64,13 @@ import static com.agui.server.EventFactory.toolCallStartEvent;
  * The frontend's {@code useAgent({ updates: [OnStateChanged] })} subscription
  * re-renders on each snapshot, producing per-token document updates.
  *
- * <p><b>Implementation approach:</b> Spring AI's {@code ChatClient.stream()}
- * delivers accumulated tool call arguments across chunks. On each chunk that
- * carries tool call data for {@code write_document}, we extract the partial
- * value of the {@code content} JSON key and emit a {@code STATE_SNAPSHOT}
- * with the growing document. This avoids the need for the AG-UI Java SDK
- * to support {@code StateDeltaEvent} with a {@code delta} field (the current
- * SDK version has an empty {@code StateDeltaEvent} class with no payload).
+ * <p><b>Implementation approach:</b> Spring AI 2's {@code ChatClient.stream()}
+ * delivers each raw tool-call argument delta as a partial
+ * {@link ToolCallPart}. We append the deltas for {@code write_document},
+ * extract the partial value of the {@code content} JSON key and emit a
+ * {@code STATE_SNAPSHOT} with the growing document. (Spring AI 1.0.1 merged
+ * the deltas before the controller saw them, so this demo could not stream
+ * until the Spring AI 2 upgrade.)
  */
 @RestController
 public class SharedStateStreamingController {
@@ -99,10 +90,10 @@ public class SharedStateStreamingController {
     }
 
     @PostMapping("/shared-state-streaming/run")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) throws Exception {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) throws Exception {
+        RunAgentInput input = agUiService.parse(body);
         SharedStateStreamingAgent agent = new SharedStateStreamingAgent(chatModel);
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);
@@ -119,7 +110,7 @@ public class SharedStateStreamingController {
 
         SharedStateStreamingAgent(ChatModel chatModel) throws AGUIException {
             super(AGENT_ID, new State(), new ArrayList<>());
-            this.chatClient = ChatClient.builder(chatModel).build();
+            this.chatClient = ShowcaseChatClients.builder(chatModel).build();
         }
 
         @Override
@@ -130,7 +121,7 @@ public class SharedStateStreamingController {
             String threadId = input.threadId();
             String runId = input.runId();
 
-            State runState = input.state() != null ? input.state() : new State();
+            State runState = State.from(input.state());
             this.state = runState;
 
             // RUN_STARTED must precede every terminal RUN_ERROR — AG-UI clients
@@ -145,7 +136,7 @@ public class SharedStateStreamingController {
             // Treat empty content as a handled error.
             String userContent;
             try {
-                userContent = this.getLatestUserMessage(messages).getContent();
+                userContent = this.getLatestUserMessage(messages).content();
             } catch (AGUIException e) {
                 log.error("Failed to read latest user message", e);
                 this.emitEvent(runErrorEvent(String.format(
@@ -166,14 +157,14 @@ public class SharedStateStreamingController {
                 return;
             }
 
-            AssistantMessage assistantMessage = new AssistantMessage();
+            AssistantMessageDraft assistantMessage = new AssistantMessageDraft();
             assistantMessage.setId(messageId);
             assistantMessage.setName(this.agentId);
             assistantMessage.setContent("");
 
             this.emitEvent(textMessageStartEvent(messageId, "assistant"), subscriber);
 
-            List<BaseEvent> deferredEvents = new ArrayList<>();
+            List<Event> deferredEvents = new ArrayList<>();
 
             try {
                 streamWithStateUpdates(input, userContent, messageId, runState,
@@ -196,7 +187,7 @@ public class SharedStateStreamingController {
 
             // Emit tool call events BEFORE textMessageEnd so the frontend sees
             // them while the message is still "open".
-            for (BaseEvent ev : deferredEvents) {
+            for (Event ev : deferredEvents) {
                 this.emitEvent(ev, subscriber);
             }
             this.emitEvent(textMessageEndEvent(messageId), subscriber);
@@ -218,8 +209,8 @@ public class SharedStateStreamingController {
          */
         private void streamWithStateUpdates(
                 RunAgentInput input, String userContent, String messageId,
-                State runState, AssistantMessage assistantMessage,
-                List<BaseEvent> deferredEvents, AgentSubscriber subscriber)
+                State runState, AssistantMessageDraft assistantMessage,
+                List<Event> deferredEvents, AgentSubscriber subscriber)
                 throws InterruptedException {
 
             StringBuilder textAccumulator = new StringBuilder();
@@ -229,6 +220,9 @@ public class SharedStateStreamingController {
             // Track the write_document tool call arguments as they accumulate
             AtomicReference<String> lastDocContent = new AtomicReference<>("");
             CopyOnWriteArrayList<DetectedToolCall> detectedToolCalls = new CopyOnWriteArrayList<>();
+            // Raw write_document argument text built up from the streamed
+            // deltas, keyed by tool call id.
+            java.util.Map<String, StringBuilder> partialArgs = new java.util.concurrent.ConcurrentHashMap<>();
 
             // Register the write_document tool so the model knows about it,
             // but disable internal tool execution so Spring AI doesn't
@@ -247,18 +241,21 @@ public class SharedStateStreamingController {
                     .inputType(WriteDocumentRequest.class)
                     .build();
 
-            ChatClient.ChatClientRequestSpec request = chatClient.prompt(
-                    Prompt.builder().content(userContent).build())
+            ChatClient.ChatClientRequestSpec request = ShowcaseChatClients.withoutToolExecution(
+                    chatClient.prompt(
+                        Prompt.builder().content(userContent).build())
                     .system(SYSTEM_PROMPT)
-                    .toolCallbacks(writeDocCallback)
-                    .options(OpenAiChatOptions.builder()
-                            .internalToolExecutionEnabled(false)
-                            .build());
+                    .toolCallbacks(writeDocCallback));
 
             request.stream()
                     .chatResponse()
                     .subscribe(
                             evt -> {
+                                // Spring AI 2 also streams chunks without a generation
+                                // (for example the usage-only last chunk); skip them.
+                                if (evt.getResult() == null || evt.getResult().getOutput() == null) {
+                                    return;
+                                }
                                 // Handle text content (non-tool-call chunks)
                                 String content = evt.getResult().getOutput().getText();
                                 if (StringUtils.hasText(content)) {
@@ -273,6 +270,34 @@ public class SharedStateStreamingController {
                                 // streams the `write_document` tool's `content` argument,
                                 // forward the growing partial value into state.document
                                 // and emit a STATE_SNAPSHOT so the UI re-renders per token.
+                                //
+                                // Spring AI 2 emits each raw argument delta as a
+                                // ToolCallPart with attribute partial=true (the merged
+                                // call only arrives in the final chunk). Append the
+                                // deltas per tool call and parse the partial content.
+                                for (MessagePart part : evt.getResult().getOutput().getParts()) {
+                                    if (!(part instanceof ToolCallPart tcp)
+                                            || !"true".equals(tcp.attributes().get("partial"))) {
+                                        continue;
+                                    }
+                                    var tc = tcp.toolCall();
+                                    if (!"write_document".equals(tc.name()) || tc.arguments() == null) {
+                                        continue;
+                                    }
+                                    String key = tc.id() != null ? tc.id() : "index-" + tcp.attributes().get("partIndex");
+                                    StringBuilder args = partialArgs.computeIfAbsent(key, k -> new StringBuilder());
+                                    args.append(tc.arguments());
+                                    String partialContent = extractContentValue(args.toString());
+                                    if (partialContent != null
+                                            && partialContent.length() > lastDocContent.get().length()) {
+                                        lastDocContent.set(partialContent);
+                                        runState.set("document", partialContent);
+                                        this.emitEvent(stateSnapshotEvent(runState), subscriber);
+                                    }
+                                }
+
+                                // Final (merged) tool call: record it for the envelope
+                                // events and make sure the full document is in state.
                                 if (evt.hasToolCalls()) {
                                     var tcs = evt.getResult().getOutput().getToolCalls();
                                     for (var tc : tcs) {
@@ -341,11 +366,11 @@ public class SharedStateStreamingController {
                         toolCallId,
                         "Document written to shared state.",
                         UUID.randomUUID().toString(),
-                        Role.tool));
+                        Role.TOOL));
 
                 // Attach to assistant message
                 FunctionCall fc = new FunctionCall(dtc.name(), args);
-                ToolCall call = new ToolCall(toolCallId, "function", fc);
+                ToolCall call = new ToolCall(toolCallId, fc);
                 if (assistantMessage.getToolCalls() == null) {
                     assistantMessage.setToolCalls(new ArrayList<>());
                 }

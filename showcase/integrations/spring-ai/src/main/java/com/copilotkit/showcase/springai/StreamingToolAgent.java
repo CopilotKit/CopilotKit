@@ -1,30 +1,29 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.event.BaseEvent;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.function.FunctionCall;
-import com.agui.core.message.AssistantMessage;
-import com.agui.core.message.BaseMessage;
-import com.agui.core.message.Role;
-import com.agui.core.message.ToolMessage;
-import com.agui.core.state.State;
-import com.agui.core.tool.Tool;
-import com.agui.core.tool.ToolCall;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.agui.community.core.message.FunctionCall;
+import com.agui.community.core.message.AssistantMessage;
+import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
+import com.agui.community.core.message.Role;
+import com.agui.community.core.message.ToolMessage;
+import com.copilotkit.showcase.springai.agui.State;
+import com.agui.community.core.tool.Tool;
+import com.agui.community.core.message.ToolCall;
 import com.copilotkit.showcase.springai.cvdiag.CvdiagBackend;
 import com.copilotkit.showcase.springai.cvdiag.CvdiagRunContext;
 import com.copilotkit.showcase.springai.cvdiag.CvdiagSchema.CvdiagOutcome;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.PromptChatMemoryAdvisor;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.util.StringUtils;
 import org.slf4j.Logger;
@@ -40,16 +39,16 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.textMessageContentEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
-import static com.agui.server.EventFactory.toolCallArgsEvent;
-import static com.agui.server.EventFactory.toolCallEndEvent;
-import static com.agui.server.EventFactory.toolCallResultEvent;
-import static com.agui.server.EventFactory.toolCallStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageContentEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallArgsEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallResultEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEvent;
 
 /**
  * Streaming agent that supports tool execution.
@@ -93,7 +92,7 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
 
     private StreamingToolAgent(Builder builder) {
         super(builder.agentId, new State(), new ArrayList<>());
-        this.chatClient = ChatClient.builder(builder.chatModel).build();
+        this.chatClient = ShowcaseChatClients.builder(builder.chatModel).build();
         this.chatMemory = builder.chatMemory;
         this.toolCallbacks = builder.toolCallbacks;
         this.systemMessage = builder.systemMessage;
@@ -126,7 +125,7 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
         String userContent;
         try {
             var userMessage = this.getLatestUserMessage(messages);
-            userContent = userMessage.getContent();
+            userContent = userMessage.content();
         } catch (AGUIException e) {
             log.error("Failed to read latest user message", e);
             this.emitEvent(runErrorEvent(String.format(
@@ -149,12 +148,12 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
 
         this.emitEvent(textMessageStartEvent(messageId, "assistant"), subscriber);
 
-        var assistantMessage = new AssistantMessage();
+        var assistantMessage = new AssistantMessageDraft();
         assistantMessage.setId(messageId);
         assistantMessage.setName(this.agentId);
         assistantMessage.setContent("");
 
-        List<BaseEvent> deferredEvents = new ArrayList<>();
+        List<Event> deferredEvents = new ArrayList<>();
 
         try {
             // Phase 1: Stream WITHOUT tool callbacks to detect whether tools
@@ -198,7 +197,7 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
                         // Attach to assistant message so the runtime sees it
                         FunctionCall fc = new FunctionCall(dtc.name(),
                                 dtc.arguments() != null ? dtc.arguments() : "{}");
-                        ToolCall call = new ToolCall(toolCallId, "function", fc);
+                        ToolCall call = new ToolCall(toolCallId, fc);
                         if (assistantMessage.getToolCalls() == null) {
                             assistantMessage.setToolCalls(new ArrayList<>());
                         }
@@ -245,7 +244,7 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
         // Emit tool call events BEFORE textMessageEnd so the frontend's
         // useRenderTool sees them while the message is still "open". Events
         // emitted after textMessageEnd may be missed by renderers.
-        for (BaseEvent ev : deferredEvents) {
+        for (Event ev : deferredEvents) {
             this.emitEvent(ev, subscriber);
         }
         this.emitEvent(textMessageEndEvent(messageId), subscriber);
@@ -271,7 +270,7 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
      */
     private List<DetectedToolCall> streamFirstTurn(
             RunAgentInput input, String userContent, String messageId,
-            AssistantMessage assistantMessage, AgentSubscriber subscriber)
+            AssistantMessageDraft assistantMessage, AgentSubscriber subscriber)
             throws InterruptedException {
 
         StringBuilder textAccumulator = new StringBuilder();
@@ -314,6 +313,11 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
                 .chatResponse()
                 .subscribe(
                         evt -> {
+                            // Spring AI 2 also streams chunks without a generation
+                            // (for example the usage-only last chunk); skip them.
+                            if (evt.getResult() == null || evt.getResult().getOutput() == null) {
+                                return;
+                            }
                             if (evt.hasToolCalls()) {
                                 var tcs = evt.getResult().getOutput().getToolCalls();
                                 for (var tc : tcs) {
@@ -433,7 +437,7 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
      */
     private void callWithTools(
             RunAgentInput input, String userContent, String messageId,
-            AssistantMessage assistantMessage, List<BaseEvent> deferredEvents,
+            AssistantMessageDraft assistantMessage, List<Event> deferredEvents,
             AgentSubscriber subscriber) {
 
         ChatClient.ChatClientRequestSpec request = buildBaseRequest(
@@ -490,9 +494,9 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
         // a follow-up text response instead of repeating the tool call. This
         // is essential for HITL re-invocation where the CopilotKit runtime
         // sends back the tool result from the frontend handler.
-        List<? extends BaseMessage> inputMessages = input.messages();
+        List<com.agui.community.core.message.Message> inputMessages = input.messages();
         boolean hasToolResults = inputMessages != null && inputMessages.stream()
-                .anyMatch(m -> m != null && m.getRole() == Role.tool);
+                .anyMatch(m -> m != null && m.role() == Role.TOOL);
 
         ChatClient.ChatClientRequestSpec request;
         if (hasToolResults) {
@@ -506,14 +510,11 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
         }
 
         if (disableInternalToolExecution) {
-            request = request.options(
-                    OpenAiChatOptions.builder()
-                            .internalToolExecutionEnabled(false)
-                            .build());
+            request = ShowcaseChatClients.withoutToolExecution(request);
         }
 
         if (chatMemory != null) {
-            request.advisors(PromptChatMemoryAdvisor.builder(chatMemory).build());
+            request.advisors(MessageChatMemoryAdvisor.builder(chatMemory).build());
             request.advisors(a -> a.param(
                     ChatMemory.CONVERSATION_ID, input.threadId()));
         }
@@ -527,28 +528,28 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
      * tool result messages, which is essential for aimock fixture matching
      * (hasToolResult) and for LLMs to understand the conversation context.
      */
-    private List<Message> convertMessages(List<? extends BaseMessage> aguiMessages) {
+    private List<Message> convertMessages(List<com.agui.community.core.message.Message> aguiMessages) {
         List<Message> result = new ArrayList<>();
         if (aguiMessages == null) return result;
 
-        for (BaseMessage msg : aguiMessages) {
+        for (com.agui.community.core.message.Message msg : aguiMessages) {
             if (msg == null) continue;
-            Role role = msg.getRole();
+            Role role = msg.role();
             if (role == null) continue;
 
             switch (role) {
-                case user -> {
-                    String content = msg.getContent();
+                case USER -> {
+                    String content = msg.content();
                     if (StringUtils.hasText(content)) {
                         result.add(new org.springframework.ai.chat.messages.UserMessage(content));
                     }
                 }
-                case assistant -> {
+                case ASSISTANT -> {
                     if (msg instanceof AssistantMessage am) {
                         List<org.springframework.ai.chat.messages.AssistantMessage.ToolCall> springToolCalls
                                 = new ArrayList<>();
-                        if (am.getToolCalls() != null) {
-                            for (ToolCall tc : am.getToolCalls()) {
+                        if (am.toolCalls() != null) {
+                            for (ToolCall tc : am.toolCalls()) {
                                 springToolCalls.add(
                                     new org.springframework.ai.chat.messages.AssistantMessage.ToolCall(
                                         tc.id(),
@@ -557,21 +558,23 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
                                         tc.function() != null ? tc.function().arguments() : "{}"));
                             }
                         }
-                        String content = am.getContent() != null ? am.getContent() : "";
-                        result.add(new org.springframework.ai.chat.messages.AssistantMessage(
-                                content, java.util.Map.of(), springToolCalls));
+                        String content = am.content() != null ? am.content() : "";
+                        result.add(org.springframework.ai.chat.messages.AssistantMessage.builder()
+                                .content(content)
+                                .toolCalls(springToolCalls)
+                                .build());
                     }
                 }
-                case tool -> {
+                case TOOL -> {
                     if (msg instanceof ToolMessage tm) {
-                        String toolCallId = tm.getToolCallId();
-                        String content = tm.getContent() != null ? tm.getContent() : "";
+                        String toolCallId = tm.toolCallId();
+                        String content = tm.content() != null ? tm.content() : "";
                         // Spring AI uses ToolResponseMessage with ToolResponse entries
                         var response = new ToolResponseMessage.ToolResponse(
                                 toolCallId != null ? toolCallId : "",
                                 "",  // name not available on ToolMessage
                                 content);
-                        result.add(new ToolResponseMessage(List.of(response), java.util.Map.of()));
+                        result.add(ToolResponseMessage.builder().responses(List.of(response)).build());
                     }
                 }
                 default -> {
@@ -589,10 +592,10 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
     static class AgUiToolCallbackWrapper implements ToolCallback {
         private final ToolCallback delegate;
         private final String parentMessageId;
-        private final List<BaseEvent> deferredEvents;
+        private final List<Event> deferredEvents;
 
         AgUiToolCallbackWrapper(ToolCallback delegate, String parentMessageId,
-                                List<BaseEvent> deferredEvents) {
+                                List<Event> deferredEvents) {
             this.delegate = delegate;
             this.parentMessageId = parentMessageId;
             this.deferredEvents = deferredEvents;
@@ -626,7 +629,7 @@ public class StreamingToolAgent extends PropagatingLocalAgent {
             // from the DOM.
             String toolResultMessageId = UUID.randomUUID().toString();
             deferredEvents.add(toolCallResultEvent(
-                    toolCallId, result, toolResultMessageId, Role.tool));
+                    toolCallId, result, toolResultMessageId, Role.TOOL));
 
             return result;
         }

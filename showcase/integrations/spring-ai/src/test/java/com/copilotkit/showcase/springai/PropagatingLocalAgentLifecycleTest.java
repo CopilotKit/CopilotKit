@@ -1,15 +1,14 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.agent.RunAgentParameters;
-import com.agui.core.event.BaseEvent;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.message.BaseMessage;
-import com.agui.core.message.UserMessage;
-import com.agui.core.state.State;
-import com.agui.core.type.EventType;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.agui.community.core.message.Message;
+import com.agui.community.core.message.UserMessage;
+import com.copilotkit.showcase.springai.agui.State;
+import com.agui.community.core.event.EventType;
 import org.junit.jupiter.api.Test;
 import org.springframework.util.StringUtils;
 
@@ -21,11 +20,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -65,8 +64,8 @@ class PropagatingLocalAgentLifecycleTest {
         final AtomicReference<Throwable> failed = new AtomicReference<>();
 
         @Override
-        public void onEvent(BaseEvent event) {
-            events.add(event.getType());
+        public void onEvent(Event event) {
+            events.add(event.type());
         }
 
         @Override
@@ -101,7 +100,7 @@ class PropagatingLocalAgentLifecycleTest {
 
             String userContent;
             try {
-                userContent = this.getLatestUserMessage(messages).getContent();
+                userContent = this.getLatestUserMessage(messages).content();
             } catch (AGUIException e) {
                 this.emitEvent(runErrorEvent("agent run failed: "
                         + e.getClass().getSimpleName()), subscriber);
@@ -140,18 +139,11 @@ class PropagatingLocalAgentLifecycleTest {
     }
 
     private static UserMessage userMessage(String id, String content) {
-        UserMessage m = new UserMessage();
-        m.setId(id);
-        m.setContent(content);
-        return m;
+        return new UserMessage(id, content);
     }
 
-    private static RunAgentParameters params(List<BaseMessage> messages) {
-        return RunAgentParameters.builder()
-                .threadId("t1")
-                .runId("r1")
-                .messages(messages)
-                .build();
+    private static RunAgentInput params(List<Message> messages) {
+        return new RunAgentInput("t1", "r1", messages, List.of());
     }
 
     @Test
@@ -175,7 +167,7 @@ class PropagatingLocalAgentLifecycleTest {
     @Test
     void emptyUserMessage_isHandledAsRunError_notNpe() throws Exception {
         RecordingSubscriber sub = new RecordingSubscriber();
-        List<BaseMessage> messages = new ArrayList<>();
+        List<Message> messages = new ArrayList<>();
         messages.add(userMessage("u1", "")); // present but blank content
 
         new GuardedTestAgent().runAgent(params(messages), sub)
@@ -194,7 +186,7 @@ class PropagatingLocalAgentLifecycleTest {
     @Test
     void happyPath_emitsFullLifecycle_andFutureCompletes() throws Exception {
         RecordingSubscriber sub = new RecordingSubscriber();
-        List<BaseMessage> messages = new ArrayList<>();
+        List<Message> messages = new ArrayList<>();
         messages.add(userMessage("u1", "hello"));
 
         CompletableFuture<Void> future =
@@ -214,7 +206,7 @@ class PropagatingLocalAgentLifecycleTest {
     @Test
     void workerThreadException_emitsRunError_finalizesViaOnRunFailed_andPropagates() {
         RecordingSubscriber sub = new RecordingSubscriber();
-        List<BaseMessage> messages = new ArrayList<>();
+        List<Message> messages = new ArrayList<>();
         messages.add(userMessage("u1", "hello"));
 
         CompletableFuture<Void> future =

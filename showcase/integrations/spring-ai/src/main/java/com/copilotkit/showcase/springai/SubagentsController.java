@@ -2,18 +2,17 @@ package com.copilotkit.showcase.springai;
 
 // @region[supervisor-delegation-tools]
 // @region[subagent-setup]
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.event.BaseEvent;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.function.FunctionCall;
-import com.agui.core.message.AssistantMessage;
-import com.agui.core.message.Role;
-import com.agui.core.state.State;
-import com.agui.core.tool.ToolCall;
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.agui.community.core.message.FunctionCall;
+import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
+import com.agui.community.core.message.Role;
+import com.copilotkit.showcase.springai.agui.State;
+import com.agui.community.core.message.ToolCall;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -41,17 +40,17 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.stateSnapshotEvent;
-import static com.agui.server.EventFactory.textMessageContentEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
-import static com.agui.server.EventFactory.toolCallArgsEvent;
-import static com.agui.server.EventFactory.toolCallEndEvent;
-import static com.agui.server.EventFactory.toolCallResultEvent;
-import static com.agui.server.EventFactory.toolCallStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.stateSnapshotEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageContentEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallArgsEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallResultEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEvent;
 
 /**
  * Sub-Agents demo — dedicated controller at {@code /subagents/run}.
@@ -130,10 +129,10 @@ public class SubagentsController {
     }
 
     @PostMapping("/subagents/run")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) throws Exception {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) throws Exception {
+        RunAgentInput input = agUiService.parse(body);
         SubagentsAgent agent = new SubagentsAgent(chatModel);
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);
@@ -154,7 +153,7 @@ public class SubagentsController {
         SubagentsAgent(ChatModel chatModel) throws AGUIException {
             super(AGENT_ID, new State(), new ArrayList<>());
             this.chatModel = chatModel;
-            this.supervisorClient = ChatClient.builder(chatModel).build();
+            this.supervisorClient = ShowcaseChatClients.builder(chatModel).build();
         }
 
         @Override
@@ -165,7 +164,7 @@ public class SubagentsController {
             String threadId = input.threadId();
             String runId = input.runId();
 
-            State runState = input.state() != null ? input.state() : new State();
+            State runState = State.from(input.state());
             this.state = runState;
             // Ensure delegations slot exists so partial writes are visible
             // immediately on first snapshot. Use CopyOnWriteArrayList because
@@ -187,7 +186,7 @@ public class SubagentsController {
             // Treat empty content as a handled error.
             String userContent;
             try {
-                userContent = this.getLatestUserMessage(messages).getContent();
+                userContent = this.getLatestUserMessage(messages).content();
             } catch (AGUIException e) {
                 log.error("Failed to read latest user message", e);
                 this.emitEvent(runErrorEvent(String.format(
@@ -211,7 +210,7 @@ public class SubagentsController {
             // CopyOnWriteArrayList: the handler may be invoked concurrently
             // from Spring AI's tool execution path. Concurrent appends to a
             // plain ArrayList here would risk lost / corrupt entries.
-            List<BaseEvent> deferredEvents = new CopyOnWriteArrayList<>();
+            List<Event> deferredEvents = new CopyOnWriteArrayList<>();
             // In-order capture of every sub-agent invocation so the
             // controller can post-process them with the supervisor's real
             // tool-call ids returned by ChatResponse.
@@ -242,7 +241,7 @@ public class SubagentsController {
                     + "Use for: reviewing a draft and suggesting concrete improvements.");
             // @endregion[supervisor-delegation-tools]
 
-            AssistantMessage assistantMessage = new AssistantMessage();
+            AssistantMessageDraft assistantMessage = new AssistantMessageDraft();
             assistantMessage.setId(messageId);
             assistantMessage.setName(this.agentId);
             assistantMessage.setContent("");
@@ -279,8 +278,7 @@ public class SubagentsController {
                                 : List.of();
                 for (var tc : supervisorToolCalls) {
                     supervisorToolCallIds.add(tc.id());
-                    ToolCall call = new ToolCall(tc.id(), "function",
-                            fnCall(tc.name(), tc.arguments()));
+                    ToolCall call = new ToolCall(tc.id(), fnCall(tc.name(), tc.arguments()));
                     if (assistantMessage.getToolCalls() == null) {
                         assistantMessage.setToolCalls(new ArrayList<>());
                     }
@@ -305,7 +303,7 @@ public class SubagentsController {
                     // deduplicateMessages() to overwrite the assistant message.
                     deferredEvents.add(toolCallResultEvent(
                             toolCallId, inv.result(),
-                            UUID.randomUUID().toString(), Role.tool));
+                            UUID.randomUUID().toString(), Role.TOOL));
                     deferredEvents.add(stateSnapshotEvent(inv.snapshot()));
                 }
             } catch (Exception e) {
@@ -326,7 +324,7 @@ public class SubagentsController {
 
             // Emit tool call events BEFORE textMessageEnd so the frontend's
             // useRenderTool sees them while the message is still "open".
-            for (BaseEvent ev : deferredEvents) {
+            for (Event ev : deferredEvents) {
                 this.emitEvent(ev, subscriber);
             }
             this.emitEvent(textMessageEndEvent(messageId), subscriber);
@@ -348,7 +346,7 @@ public class SubagentsController {
                 String name,
                 String systemPrompt,
                 State state,
-                List<BaseEvent> deferredEvents,
+                List<Event> deferredEvents,
                 List<HandlerInvocation> handlerInvocations,
                 String parentMessageId,
                 String description) {
@@ -391,7 +389,7 @@ public class SubagentsController {
         private final String systemPrompt;
         private final State state;
         @SuppressWarnings("unused") // retained for future per-handler events
-        private final List<BaseEvent> deferredEvents;
+        private final List<Event> deferredEvents;
         private final List<HandlerInvocation> handlerInvocations;
         @SuppressWarnings("unused") // retained for symmetry / future use
         private final String parentMessageId;
@@ -401,7 +399,7 @@ public class SubagentsController {
                 String subAgentName,
                 String systemPrompt,
                 State state,
-                List<BaseEvent> deferredEvents,
+                List<Event> deferredEvents,
                 List<HandlerInvocation> handlerInvocations,
                 String parentMessageId) {
             this.chatModel = chatModel;
