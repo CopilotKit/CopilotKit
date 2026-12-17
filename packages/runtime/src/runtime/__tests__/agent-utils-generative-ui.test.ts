@@ -190,25 +190,15 @@ test("keeps the surfaces of a thread from one request to the next", async () => 
   const runtime = new CopilotKitRuntime({
     agents: { current: new RecordingAgent() },
   });
-  const messages = JSON.stringify({
-    messages: [
-      {
-        version: "1.0",
-        createSurface: {
-          surfaceId: "s1",
-          catalogId: "shop",
-          components: [{ id: "root", component: "ProductCard", name: "Lamp" }],
-        },
-      },
-    ],
-  });
+  // The default format: the agent writes A2UI Express.
+  const program = JSON.stringify({ ui: 'root = ProductCard("Lamp")' });
   const firstRun = new ScriptedAgent([
     {
       type: EventType.TOOL_CALL_START,
       toolCallId: "call-1",
       toolCallName: "render_ui",
     },
-    { type: EventType.TOOL_CALL_ARGS, toolCallId: "call-1", delta: messages },
+    { type: EventType.TOOL_CALL_ARGS, toolCallId: "call-1", delta: program },
     { type: EventType.TOOL_CALL_END, toolCallId: "call-1" },
   ]);
   const secondRun = new ScriptedAgent([
@@ -238,7 +228,9 @@ test("keeps the surfaces of a thread from one request to the next", async () => 
 });
 
 describe("the format of an agent", () => {
-  const a2uiTool = { name: "render_ui", args: ["surfaceId", "messages"] };
+  // a2uiFromCatalog() takes an A2UI Express program in `ui`.
+  const expressTool = { name: "render_ui", args: ["surfaceId", "ui"] };
+  const a2uiJsonTool = { name: "render_ui", args: ["surfaceId", "messages"] };
   const jsonRenderTool = {
     name: "render_ui",
     args: ["surfaceId", "root", "elements", "state"],
@@ -246,7 +238,12 @@ describe("the format of an agent", () => {
   const v09Tool = { name: "render_a2ui", args: expect.any(Array) };
 
   test.each<[string, RuntimeOption, string, object]>([
-    ["is a2uiFromCatalog() without the option", undefined, "current", a2uiTool],
+    [
+      "is a2uiFromCatalog() without the option",
+      undefined,
+      "current",
+      expressTool,
+    ],
     [
       "is the one format for all agents",
       { format: jsonRender },
@@ -263,7 +260,13 @@ describe("the format of an agent", () => {
       "is a factory in a format record",
       { format: { current: a2uiFromCatalog(), legacy: jsonRender } },
       "current",
-      a2uiTool,
+      expressTool,
+    ],
+    [
+      'is A2UI JSON for a2uiFromCatalog({ inferenceFormat: "json" })',
+      { format: a2uiFromCatalog({ inferenceFormat: "json" }) },
+      "current",
+      a2uiJsonTool,
     ],
     [
       "is a2uiV09() for the agent's entry in a format record",
@@ -293,7 +296,7 @@ describe("the format of an agent", () => {
       "is a2uiFromCatalog() for an agent in neither the format record nor a2uiVersion",
       { format: { legacy: jsonRender } },
       "current",
-      a2uiTool,
+      expressTool,
     ],
   ])("%s", async (_case, generativeUI, agentId, expected) => {
     expect(await renderToolsOf(generativeUI, agentId)).toEqual([expected]);

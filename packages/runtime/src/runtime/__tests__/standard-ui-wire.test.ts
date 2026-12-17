@@ -301,11 +301,13 @@ const history: Message[] = [
   { id: "a2", role: "assistant", content: "Here is the form." },
 ];
 
+// The A2UI fixtures hold A2UI 1.0 messages, so their runs use the JSON
+// format, not the default A2UI Express.
 describe("Standard UI wire fixtures", () => {
   it.each([
     {
       name: "a2ui-tool.json",
-      format: a2uiFromCatalog(),
+      format: a2uiFromCatalog({ inferenceFormat: "json" }),
       args: JSON.stringify({ messages: a2uiForm }),
     },
     {
@@ -360,7 +362,7 @@ describe("Standard UI wire fixtures", () => {
   it("reload.json: a later snapshot of the thread holds the surface of the first run", async () => {
     const threads = new StandardUIThreads();
     await runWire(
-      a2uiFromCatalog(),
+      a2uiFromCatalog({ inferenceFormat: "json" }),
       clientInput("r1"),
       renderCall(JSON.stringify({ messages: a2uiForm })),
       threads,
@@ -369,7 +371,7 @@ describe("Standard UI wire fixtures", () => {
 
     const events = normalized(
       await runWire(
-        a2uiFromCatalog(),
+        a2uiFromCatalog({ inferenceFormat: "json" }),
         input,
         [{ type: EventType.MESSAGES_SNAPSHOT, messages: history }],
         threads,

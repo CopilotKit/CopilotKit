@@ -516,7 +516,8 @@ async function runOnClient(
 ) {
   const { result, onEvent } = eventCollector();
   const middleware = new CopilotKitStandardUIMiddleware({
-    format: a2uiFromCatalog(),
+    // The eval measures the A2UI 1.0 prompts, not the default A2UI Express.
+    format: a2uiFromCatalog({ inferenceFormat: "json" }),
     agentId: EVAL_AGENT_ID,
     threads: new StandardUIThreads(),
   });

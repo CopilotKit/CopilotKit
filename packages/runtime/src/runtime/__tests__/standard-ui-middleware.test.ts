@@ -82,15 +82,15 @@ const openuiProgram = 'root = ProductCard("Lamp")';
 
 const libraries: Library[] = [
   {
-    name: "A2UI (default)",
-    format: a2uiFromCatalog(),
+    name: "A2UI JSON",
+    format: a2uiFromCatalog({ inferenceFormat: "json" }),
     fence: "a2ui",
     args: JSON.stringify({ messages: a2uiMessages }),
     fenced: JSON.stringify({ messages: a2uiMessages }),
   },
   {
-    name: "A2UI Express",
-    format: a2uiFromCatalog({ inferenceFormat: "express" }),
+    name: "A2UI Express (default)",
+    format: a2uiFromCatalog(),
     fence: 'ui language="text/vnd.a2ui-express"',
     args: JSON.stringify({ ui: 'root = ProductCard("Lamp")' }),
     fenced: 'root = ProductCard("Lamp")',
@@ -361,27 +361,24 @@ describe("StandardUIThreads", () => {
 });
 
 describe("CopilotKitStandardUIMiddleware", () => {
-  const format = a2uiFromCatalog();
+  // The render_ui args of these tests are A2UI 1.0 messages.
+  const format = a2uiFromCatalog({ inferenceFormat: "json" });
 
   it("replaces legacy client Markdown instructions with the Express guide", async () => {
-    const { input } = await run(
-      a2uiFromCatalog({ inferenceFormat: "express" }),
-      [],
-      {
-        forwardedProps: markdownProps(),
-        context: [
-          {
-            description: GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
-            value: "Write a2ui fences",
-          },
-          {
-            description: GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
-            value: "Old schema",
-          },
-          { description: "app", value: "Keep me" },
-        ],
-      },
-    );
+    const { input } = await run(a2uiFromCatalog(), [], {
+      forwardedProps: markdownProps(),
+      context: [
+        {
+          description: GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
+          value: "Write a2ui fences",
+        },
+        {
+          description: GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
+          value: "Old schema",
+        },
+        { description: "app", value: "Keep me" },
+      ],
+    });
     expect(input.context).toHaveLength(2);
     expect(input.context[0]).toEqual({ description: "app", value: "Keep me" });
     expect(guideOf(input)).toContain("ProductCard(name)");
@@ -389,7 +386,7 @@ describe("CopilotKitStandardUIMiddleware", () => {
 
   it("teaches Express signatures and reports compiler errors to the agent", async () => {
     const { input, output } = await run(
-      a2uiFromCatalog({ inferenceFormat: "express" }),
+      a2uiFromCatalog(),
       renderCall(JSON.stringify({ ui: "root = Unknown(" })),
     );
     expect(guideOf(input)).toContain("ProductCard(name)");
