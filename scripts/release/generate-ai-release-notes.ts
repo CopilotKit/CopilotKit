@@ -144,7 +144,21 @@ ${scopeCommits}
 
 Write polished, user-facing release notes for a GitHub Release. Guidelines:
 - Start with a brief (1-2 sentence) summary of the release
-- Group changes into clear sections (Features, Fixes, Breaking Changes as applicable)
+- Then use these sections, in this order, leaving out any that would be empty:
+  - \`### ⚠️ Upgrade notes\` for breaking changes and anything users must do
+    when upgrading, each with its migration steps
+  - \`### New\` for features
+  - \`### Improved\` for changes to existing behavior
+  - \`### Fixed\` for bug fixes
+  - \`### Security\` with only the line "This release includes security fixes."
+- Open each New and Upgrade notes item with a short bold lead that names the
+  change, then explain it in plain sentences, e.g.
+  \`- **Paginate thread message reads.** Apps can now fetch only new messages... (#8609)\`
+  Fixed and Improved items can be a single plain sentence each.
+- When several items belong to one area, group them under one bold lead with
+  nested bullets instead of repeating the area name.
+- Link to docs only with a URL that appears in the commits; never invent one.
+- Do not add a contributors or full-changelog section; one is appended after.
 - Write in a professional but approachable tone
 - Focus on what users care about — what changed and why it matters
 - Include any migration notes for breaking changes
