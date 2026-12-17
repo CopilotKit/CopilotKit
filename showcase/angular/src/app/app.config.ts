@@ -39,7 +39,7 @@ export const appConfig: ApplicationConfig = {
           : undefined,
       suggestionsConfig:
         cell.kind === "runnable"
-          ? suggestionsConfigForFeature(cell.feature)
+          ? suggestionsConfigForFeature(cell.feature, cell.integration)
           : [],
       licenseKey: "ck_pub_00000000000000000000000000000000",
     }),

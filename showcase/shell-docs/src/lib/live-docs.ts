@@ -91,6 +91,7 @@ export function getPageIndex(): PageIndex {
     "frontends/vue",
     "frontends/angular",
     "frontends/react-native",
+    "frontends/flutter",
     "frontends/slack",
     "frontends/teams",
     "channels",

@@ -249,9 +249,9 @@ describe("MCPAppsActivityRenderer", () => {
     expect(iframe.srcdoc).toContain(
       "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:*;",
     );
-    expect(iframe.srcdoc).toContain(
-      "frame-src * blob: data: http://localhost:* https://localhost:*;",
-    );
+    // Nothing declared: no network and no frames (SEP-1865 default).
+    expect(iframe.srcdoc).toContain("connect-src 'none';");
+    expect(iframe.srcdoc).toContain("frame-src 'none';");
     expect(iframe.srcdoc).not.toContain("widgets.example.com");
   });
 

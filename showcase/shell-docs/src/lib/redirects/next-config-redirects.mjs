@@ -167,6 +167,7 @@ function retiredOverviewRedirects(slug, target, ownOverview) {
   const notFramework = [
     "angular",
     "react-native",
+    "flutter",
     "react",
     "vue",
     "react-spa",

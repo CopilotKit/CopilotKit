@@ -300,6 +300,59 @@ describe("frontend matrix CI runner", () => {
     );
   });
 
+  it("exports public action outcomes without prompts, IDs from the agent, or raw errors", () => {
+    const cell = CELLS[2]!;
+    const action = {
+      actionId: "sunset",
+      dispatch: true,
+      terminal: false,
+      result: false,
+    };
+    const artifact = createFrontendMatrixArtifact({
+      sourceCommit: "abc123",
+      containerImageRevision: "sha256:image",
+      fixtureRevision: "fixture123",
+      featureContractRevision: "contract123",
+      shardIndex: 0,
+      shardCount: 1,
+      startedAt: "2026-07-21T00:00:00.000Z",
+      finishedAt: "2026-07-21T00:00:01.000Z",
+      results: [
+        {
+          cell,
+          status: "failed",
+          durationMs: 100,
+          probes: [
+            {
+              featureType: "frontend-tools",
+              testId: "demo",
+              durationMs: 100,
+              status: "failed",
+              functional: {
+                surface: "preview",
+                disposition: "failed",
+                requiredActionIds: ["sunset"],
+                attemptedActionIds: ["sunset"],
+                successfulActionIds: [],
+                actions: [
+                  { ...action, threadId: "private", prompt: "private" },
+                ],
+                firstFailure: { actionId: "sunset", turn: 1, error: "private" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(artifact.cells[0]?.probes[0]?.functional).toEqual({
+      surface: "preview",
+      disposition: "failed",
+      failedActionId: "sunset",
+      actions: [action],
+    });
+    expect(JSON.stringify(artifact)).not.toContain("private");
+  });
+
   it("removes page content, runtime URLs, and diagnostics from CI evidence", () => {
     const cell = CELLS[1]!;
     const artifact = createFrontendMatrixArtifact({

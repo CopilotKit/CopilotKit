@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 
-import type { Browser } from "playwright";
+import type { Browser, Frame } from "playwright";
 
+import {
+  publicProbeUrl,
+  publicSurface,
+  observePublicTransport,
+} from "./helpers/public-buttons.js";
 import { runConversation } from "./helpers/conversation-runner.js";
 import { conversationFailureSummary } from "./helpers/privacy-safe-diagnostics.js";
 import type { D5FeatureType, D5Script } from "./helpers/d5-registry.js";
@@ -254,6 +259,18 @@ export function createPlaywrightProbeExecutor(
       requestFailures.push(safeFailedRequest(request.url()));
     });
 
+    const url = script.canonical
+      ? publicProbeUrl(
+          input.url,
+          input.cell.frontend,
+          input.cell.integration,
+          process.env.SHOWCASE_PUBLIC_URL,
+        )
+      : input.url;
+    let frame: Frame | undefined;
+    const observePublic = script.canonical
+      ? observePublicTransport(page, () => frame)
+      : undefined;
     let stage = "initialization";
     let capture: SseCapture | undefined;
     let sseHandle: Awaited<ReturnType<typeof attachSseInterceptor>> | undefined;
@@ -267,12 +284,14 @@ export function createPlaywrightProbeExecutor(
         }, options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS);
       });
       const run = async (): Promise<FrontendProbeResult> => {
-        await installBrowserContextShims(page);
-        await installPrePaintFromEnv(page);
-        sseHandle = await attachSseInterceptor(page);
+        if (!script.canonical) {
+          await installBrowserContextShims(page);
+          await installPrePaintFromEnv(page);
+          sseHandle = await attachSseInterceptor(page);
+        }
 
         stage = "navigation";
-        const response = await page.goto(input.url, {
+        const response = await page.goto(url, {
           waitUntil: "load",
           timeout: options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
         });
@@ -281,21 +300,47 @@ export function createPlaywrightProbeExecutor(
         }
 
         stage = "hydration";
+        if (script.canonical)
+          frame = await publicSurface(
+            page,
+            url,
+            input.url,
+            options.hydrationTimeoutMs,
+          );
+        const surface = frame ?? page;
         await waitForFrameworkHydration(
-          page,
+          surface,
           input.cell.frontend,
           options.hydrationTimeoutMs,
         );
 
+        if (frame)
+          await frame.waitForSelector(
+            '[data-testid="copilot-suggestions"] button',
+            {
+              timeout:
+                options.hydrationTimeoutMs ?? DEFAULT_HYDRATION_TIMEOUT_MS,
+            },
+          );
         stage = "conversation";
         const conversation = await runConversation(
-          page,
+          surface,
           script.buildTurns({
             integrationSlug: input.cell.integration,
             featureType: input.featureType,
             baseUrl: input.backendUrl,
           }),
+          script.canonical
+            ? {
+                executionMode: "public-pill",
+                canonical: script.canonical,
+                observePublic,
+              }
+            : {},
         );
+        if (conversation.functional)
+          conversation.functional.surface =
+            url === input.url ? "direct" : "preview";
         if (conversation.failure_turn !== undefined) {
           const failureSummary = conversationFailureSummary(conversation.error);
           return {
@@ -303,6 +348,7 @@ export function createPlaywrightProbeExecutor(
             status: "failed",
             durationMs: Date.now() - startedAt,
             testId: input.testId,
+            functional: conversation.functional,
             errorClass: "conversation-error",
             failureReason: failureSummary,
             error: `conversation failed on turn ${conversation.failure_turn} (${failureSummary})`,
@@ -318,8 +364,9 @@ export function createPlaywrightProbeExecutor(
         }
 
         stage = "capture";
-        capture = await sseHandle.stop();
+        if (sseHandle) capture = await sseHandle.stop();
         return {
+          functional: conversation.functional,
           featureType: input.featureType,
           status: "passed",
           durationMs: Date.now() - startedAt,

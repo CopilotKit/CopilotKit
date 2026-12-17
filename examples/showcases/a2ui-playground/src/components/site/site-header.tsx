@@ -6,6 +6,7 @@ import { useState } from "react";
 import type { SyntheticEvent } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import {
+  ArrowUpRight,
   BookOpen,
   Bot,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   Maximize2,
   MessagesSquare,
   Menu,
+  PanelsTopLeft,
   Moon,
   Sun,
   X,
@@ -22,7 +24,11 @@ import "@/app/site.css";
 import { readStoredDesignSystem } from "@/design-systems/context";
 import { setTheme, useTheme } from "@/lib/theme";
 import { cn, focusRing } from "@/lib/utils";
-import { OPENBOT_URL, SOURCE_URL } from "@/components/start/links";
+import {
+  CANVAS_DEMO_URL,
+  OPENBOT_URL,
+  SOURCE_URL,
+} from "@/components/start/links";
 import { withBase } from "@/lib/site";
 import { A2UIMark, CopilotKitKite } from "./brand";
 import { GROUPS } from "@/components/docs/catalog-index";
@@ -103,6 +109,7 @@ export function SiteHeader({
               className="whitespace-nowrap rounded-md px-3 py-1.5 text-[15px] font-medium"
             />
           ))}
+          <CanvasDemoLink className="whitespace-nowrap rounded-md px-3 py-1.5 text-[15px] font-medium" />
         </nav>
         {/* Under 960px all of it is in the menu sheet, so the header is the mark and the menu button. */}
         <div className="ml-auto flex min-w-0 items-center gap-2">
@@ -140,6 +147,30 @@ function NavLink({
     >
       {item.label}
     </Link>
+  );
+}
+
+/**
+ * The A2UI Canvas demo, a separate site, in a new tab. It sits after the pages with a small arrow, so it reads as
+ * a way out rather than another page here.
+ */
+function CanvasDemoLink({ className }: { className?: string }) {
+  return (
+    <a
+      href={CANVAS_DEMO_URL}
+      target="_blank"
+      rel="noopener"
+      data-canvas-demo
+      className={cn(
+        "inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground",
+        focusRing,
+        className,
+      )}
+    >
+      Canvas demo
+      <ArrowUpRight className="size-[14px] flex-none" aria-hidden />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
   );
 }
 
@@ -342,6 +373,26 @@ function MenuSheet({ active }: { active?: Active }) {
                   aria-hidden
                 />
                 {OPENBOT_LABEL}
+              </a>
+              <a
+                href={CANVAS_DEMO_URL}
+                target="_blank"
+                rel="noopener"
+                onClick={close}
+                data-canvas-demo
+                className={cn(row, rowOff, focusRing)}
+              >
+                <PanelsTopLeft
+                  className={cn(iconCls, iconOff)}
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+                <span className="flex-1">Canvas demo</span>
+                <ArrowUpRight
+                  className="size-4 text-muted-foreground"
+                  aria-hidden
+                />
+                <span className="sr-only">(opens in a new tab)</span>
               </a>
               {/* Components last, as a disclosure: open, it lists the whole catalog. */}
               <button
