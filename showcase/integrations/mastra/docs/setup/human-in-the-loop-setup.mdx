@@ -61,6 +61,59 @@
     - In the standard AG-UI flow, the payload is in
       `interrupt.metadata.mastra.suspendPayload`.
 
+    <FrontendOnly frontend="react-native">
+
+    ```tsx title="src/useMastraMeetingInterrupt.tsx"
+    import { Pressable, Text, View } from "react-native";
+    import { useInterrupt } from "@copilotkit/react-native/headless";
+
+    type MeetingPayload = {
+      topic?: string;
+      slots?: { label: string; iso: string }[];
+    };
+
+    export function useMastraMeetingInterrupt(agentId: string) {
+      useInterrupt({
+        agentId,
+        render: ({ interrupt, event, resolve }) => {
+          const payload = (
+            interrupt
+              ? interrupt.metadata?.mastra?.suspendPayload
+              : typeof event.value === "string"
+                ? JSON.parse(event.value)?.suspendPayload
+                : undefined
+          ) as MeetingPayload | undefined;
+
+          return (
+            <View>
+              <Text>Pick a time for {payload?.topic ?? "the meeting"}</Text>
+              {payload?.slots?.map((slot) => (
+                <Pressable
+                  key={slot.iso}
+                  onPress={() =>
+                    resolve({ chosen_time: slot.iso, chosen_label: slot.label })
+                  }
+                >
+                  <Text>{slot.label}</Text>
+                </Pressable>
+              ))}
+              <Pressable onPress={() => resolve({ cancelled: true })}>
+                <Text>Cancel</Text>
+              </Pressable>
+            </View>
+          );
+        },
+      });
+    }
+    ```
+
+    Call the hook from a component under `CopilotKitProvider`. Pass the same
+    agent name you give `CopilotChat` as its `agentName`.
+
+    </FrontendOnly>
+
+    <FrontendOnly frontend="react-native" not>
+
     ```tsx title="app/page.tsx"
     useInterrupt({
       render: ({ interrupt, event, resolve }) => {
@@ -79,6 +132,8 @@
       },
     });
     ```
+
+    </FrontendOnly>
 
     Whatever you pass to `resolve(...)` arrives in the tool as `resumeData`,
     so shape it to match the tool's `resumeSchema`.
