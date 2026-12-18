@@ -43,8 +43,9 @@ Content resolution differs by mode:
 
 - **Authored frameworks** load the framework-owned MDX tree first, then fall back to
   shared/root pages for intentionally shared content.
-- **Showcase-driven frameworks (`docs_mode: generated`)** load shared/root MDX first and use
-  sparse framework overrides only where a generated framework needs framework-specific copy.
+- **Showcase-driven frameworks (`docs_mode: generated`)** check framework-specific overrides
+  under `integrations/<docsFolder>/` first, then fall back to shared/root MDX (`index.react`,
+  then `index.shared`) for the remaining pages.
 - **Hidden frameworks (`docs_mode: hidden`)** should not receive user-facing docs edits until
   the framework is ready to become authored or showcase-driven.
 
@@ -79,12 +80,14 @@ Before editing framework docs, check the framework's `docs_mode`.
   change `docs_mode`, regenerate shell-docs data, and verify routes, sidebar entries, search
   results, snippets, and framework switching.
 
-**API reference is different.** The v2 reference (`reference/{components,hooks,sdk}/`) has
-**no `meta.json`** — navigation is generated automatically by walking the tree and reading
-each page's `title`/`description` frontmatter (see
+**API reference is different.** The v2 reference (`reference/components/`, `reference/hooks/`,
+`reference/core/`, `reference/channels/`, `reference/angular/`, `reference/react-native/`, and
+`reference/vue/`) has **no `meta.json`** — navigation is generated automatically by walking
+the tree and reading each page's `title`/`description` frontmatter (see
 `showcase/shell-docs/src/lib/live-nav.ts`). To add a reference page, drop an `.mdx`
-file with frontmatter into the right subdirectory; it appears in nav on its own. Only the
-legacy `reference/v1/` tree uses `meta.json`. For the full new-hook checklist see
+file with frontmatter into the right subdirectory; it appears in nav on its own. The exception
+is `reference/channels/sdk/`, which has a `meta.json` (`{"title": "Provider SDKs"}`); the
+legacy `reference/v1/` tree uses `meta.json` throughout. For the full new-hook checklist see
 [Hook Development](hooks.md).
 
 **The top-level `docs/` path is only a symlink to `showcase/shell-docs/`.**
