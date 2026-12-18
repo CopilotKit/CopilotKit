@@ -1,6 +1,7 @@
 import { NgComponentOutlet } from "@angular/common";
 import {
   Component,
+  computed,
   inject,
   input,
   ChangeDetectionStrategy,
@@ -14,6 +15,7 @@ import type {
 import type { AbstractAgent } from "@ag-ui/client";
 import { contentToText } from "@ag-ui/client";
 import { CopilotKit } from "./copilotkit";
+import { dedupeToolCalls } from "./chat-transcript-dedupe";
 import type {
   FrontendToolConfig,
   HumanInTheLoopToolCall,
@@ -144,7 +146,7 @@ export function pickToolCallHandler(
   imports: [NgComponentOutlet],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    @for (toolCall of message().toolCalls ?? []; track toolCall.id) {
+    @for (toolCall of toolCalls(); track toolCall.id) {
       @let renderConfig = pickRenderer(toolCall.function.name);
       @if (
         renderConfig &&
@@ -180,6 +182,10 @@ export class RenderToolCalls {
   readonly messages = input.required<Message[]>();
   readonly isLoading = input<boolean>(false);
   readonly agentId = input<string | undefined>();
+
+  protected readonly toolCalls = computed(() =>
+    dedupeToolCalls(this.message().toolCalls ?? []),
+  );
 
   protected pickRenderer(name: string): ToolCallHandler | undefined {
     type AssistantMessageWithAgent = AssistantMessage & {
@@ -238,9 +244,7 @@ export class RenderToolCalls {
   protected buildRendererInputs<Args extends Record<string, unknown>>(
     toolCall: ToolCall,
     handler:
-      | RendererToolCallHandler
-      | ClientToolCallHandler
-      | BuiltInToolCallHandler,
+      RendererToolCallHandler | ClientToolCallHandler | BuiltInToolCallHandler,
   ): {
     toolCall: AngularToolCall<Args>;
     agent?: AbstractAgent;

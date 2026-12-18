@@ -45,7 +45,9 @@ class TestReasoningMessage {
 @Component({
   standalone: true,
   template: `
-    <div data-testid="transcript-children">{{ messages().length }} messages</div>
+    <div data-testid="transcript-children">
+      {{ messages().length }} messages
+    </div>
   `,
 })
 class TestTranscriptChildren {
@@ -152,6 +154,22 @@ describe("CopilotChatMessageView", () => {
     expect(
       fixture.nativeElement.querySelector('[data-message-role="user"]'),
     ).not.toBeNull();
+  });
+
+  it("renders one row per message id and preserves assistant text", () => {
+    const fixture = TestBed.createComponent(MessageViewHostComponent);
+    fixture.componentInstance.messages = [
+      userMessage,
+      assistantMessage,
+      { ...assistantMessage, content: "" },
+    ];
+    fixture.detectChanges();
+
+    const rows = (fixture.nativeElement as HTMLElement).querySelectorAll(
+      '[data-message-role="assistant"]',
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain("Assistant reply");
   });
 
   it("passes assistantMessageClass to the assistant message container", () => {
