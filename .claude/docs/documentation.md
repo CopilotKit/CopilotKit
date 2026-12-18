@@ -88,11 +88,12 @@ Before editing framework docs, check the framework's `docs_mode`.
 their own sidebars and URLs (for example `/reference/vue/`) and do not appear in the React v2
 sidebar. Navigation is generated automatically by walking the tree and reading each page's
 `title`/`description` frontmatter (see `showcase/shell-docs/src/lib/live-nav.ts`), with **no
-`meta.json`** for the React v2 pages. To add a reference page, drop an `.mdx` file with
-frontmatter into the right subdirectory; it appears in nav on its own. The exception is
+`meta.json`** for the React v2 pages. To add a React v2 reference page, drop an `.mdx` file
+with frontmatter into the right subdirectory; it appears in nav on its own. The exception is
 `reference/channels/sdk/`, which has a `meta.json` (`{"title": "Provider SDKs"}`); the legacy
-`reference/v1/` tree uses `meta.json` throughout. For the full new-hook checklist see
-[Hook Development](hooks.md).
+`reference/v1/` tree uses `meta.json` throughout, so a new page under `reference/v1/` only
+appears in the sidebar once its name is added to that folder's `meta.json` page list. For the
+full new-hook checklist see [Hook Development](hooks.md).
 
 **The top-level `docs/` path is only a symlink to `showcase/shell-docs/`.**
 It exists for `cd docs` muscle memory, not as a separate docs app. The old
