@@ -41,7 +41,9 @@ export function readFileAsBase64(file: File): Promise<string> {
     reader.onload = (e) => {
       const result = e.target?.result as string;
       const base64 = result?.split(",")[1];
-      if (base64) {
+      // An empty file reads as a data URL with nothing after the comma, so
+      // the empty string is a valid result here, not a read failure.
+      if (base64 !== undefined) {
         resolve(base64);
       } else {
         reject(new Error("Failed to read file as base64"));

@@ -4,6 +4,7 @@ import {
   exceedsMaxSize,
   matchesAcceptFilter,
   getSourceUrl,
+  readFileAsBase64,
 } from "../utils";
 
 // ---------------------------------------------------------------------------
@@ -210,5 +211,35 @@ describe("getSourceUrl", () => {
 
   it("returns no address for a provider file handle", () => {
     expect(getSourceUrl({ type: "file", value: "file-abc123" })).toBe("");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// readFileAsBase64
+// ---------------------------------------------------------------------------
+
+describe("readFileAsBase64", () => {
+  it("resolves with an empty string for an empty file", async () => {
+    const originalFileReader = globalThis.FileReader;
+    class FakeFileReader {
+      onload: ((event: { target: { result: string } }) => void) | null = null;
+      onerror: ((event: unknown) => void) | null = null;
+      readAsDataURL(file: File) {
+        const result =
+          file.size === 0 ? "data:text/plain;base64," : "data:text/plain;base64,aGk=";
+        this.onload?.({ target: { result } });
+      }
+    }
+    globalThis.FileReader = FakeFileReader as unknown as typeof FileReader;
+    try {
+      await expect(
+        readFileAsBase64({ size: 0, type: "text/plain" } as File),
+      ).resolves.toBe("");
+      await expect(
+        readFileAsBase64({ size: 2, type: "text/plain" } as File),
+      ).resolves.toBe("aGk=");
+    } finally {
+      globalThis.FileReader = originalFileReader;
+    }
   });
 });
