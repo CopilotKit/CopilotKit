@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 import type { MockChannel } from "./test-utils";
 import { MockSocket } from "./test-utils";
+import { ɵREALTIME_STABLE_CONNECTION_MS } from "../utils/realtime-reconnect";
 
 const phoenix = vi.hoisted(() => ({
   sockets: [] as MockSocket[],
@@ -1795,6 +1796,73 @@ describe("thread store", () => {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(phoenix.sockets).toHaveLength(9);
       expect(subscribeCalls(fetchMock as unknown as Mock)).toHaveLength(9);
+      warnSpy.mockRestore();
+    });
+
+    it("keeps backing off when a socket joins and then drops right away", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      // No jitter: the delay is half the cap (500, 1000, 2000, 4000 ms...).
+      const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
+      const fetchMock = tokenFetch();
+      const store = ɵcreateThreadStore(
+        createEnvironment(fetchMock as unknown as Mock),
+      );
+      stores.push(store);
+      store.start();
+      store.setContext(context);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // A gateway that accepts the join and then drops the socket must not
+      // get a new token request every half second from every client.
+      const joinThenDrop = async () => {
+        const socket = phoenix.sockets.at(-1)!;
+        socket.triggerOpen();
+        socket.channels[0]!.triggerJoin("ok");
+        await vi.advanceTimersByTimeAsync(0);
+        socket.triggerClose({ code: 1006 });
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      for (const delayMs of [500, 1_000, 2_000]) {
+        await joinThenDrop();
+        await vi.advanceTimersByTimeAsync(delayMs);
+      }
+      expect(phoenix.sockets).toHaveLength(4);
+
+      await joinThenDrop();
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(phoenix.sockets).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(phoenix.sockets).toHaveLength(5);
+      randomSpy.mockRestore();
+      warnSpy.mockRestore();
+    });
+
+    it("resets the backoff once a connection stays up", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
+      const fetchMock = tokenFetch();
+      const store = ɵcreateThreadStore(
+        createEnvironment(fetchMock as unknown as Mock),
+      );
+      stores.push(store);
+      store.start();
+      store.setContext(context);
+      await vi.advanceTimersByTimeAsync(0);
+
+      for (const delayMs of [500, 1_000, 2_000]) {
+        phoenix.sockets.at(-1)!.triggerError();
+        await vi.advanceTimersByTimeAsync(delayMs);
+      }
+      expect(phoenix.sockets).toHaveLength(4);
+
+      const stable = phoenix.sockets.at(-1)!;
+      stable.triggerOpen();
+      stable.channels[0]!.triggerJoin("ok");
+      await vi.advanceTimersByTimeAsync(ɵREALTIME_STABLE_CONNECTION_MS);
+      stable.triggerClose({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(phoenix.sockets).toHaveLength(5);
+      randomSpy.mockRestore();
       warnSpy.mockRestore();
     });
 

@@ -13,12 +13,14 @@ import {
   catchError,
   concatWith,
   filter,
+  ignoreElements,
   map,
   mergeMap,
   shareReplay,
   switchMap,
   take,
   takeUntil,
+  tap,
   timeout,
   withLatestFrom,
 } from "rxjs/operators";
@@ -51,6 +53,7 @@ import {
   ɵobservePhoenixSocketDrop$,
   ɵRealtimeAuthError,
   ɵrealtimeReconnectDelayMs,
+  ɵREALTIME_STABLE_CONNECTION_MS,
 } from "./utils/realtime-reconnect";
 
 // Runtime-relative path, mirroring the thread store's `/threads` (NOT
@@ -1428,7 +1431,8 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
   // Keeps realtime alive while the store runs. A dropped socket, or a failed
   // credentials fetch, asks for new join tokens after a capped exponential
   // backoff with jitter. The new tokens open new sockets (socketEffect). The
-  // backoff resets once the channel joins. Retries stop when the token
+  // backoff resets once the user channel has stayed joined for
+  // ɵREALTIME_STABLE_CONNECTION_MS. Retries stop when the token
   // endpoint refuses the user (401/403): a retry gets the same answer, so the
   // status becomes "unavailable". An unconfigured route
   // (`credentialsUnavailable`) is not retried. switchMap cancels a pending
@@ -1446,6 +1450,17 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
         ),
         withLatestFrom(state$),
         switchMap(([action, state]) => {
+          // The backoff starts over only once the connection has stayed up
+          // for a while. A pending reset is cancelled (switchMap) by the next
+          // drop, so a socket that joins and then drops keeps backing off.
+          if (memoryDomainEvents.realtimeConnected.match(action)) {
+            return timer(ɵREALTIME_STABLE_CONNECTION_MS).pipe(
+              tap(() => {
+                attempt = 0;
+              }),
+              ignoreElements(),
+            );
+          }
           if (
             !memoryDomainEvents.realtimeDisconnected.match(action) &&
             !memoryRestEvents.credentialsFailed.match(action)

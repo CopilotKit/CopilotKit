@@ -8,6 +8,14 @@ const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 
 /**
+ * How long a realtime connection must stay up before the reconnect backoff
+ * starts over. Resetting on the channel join alone would let a gateway that
+ * accepts the join and then drops the socket draw a new join-token request
+ * about every second from every client.
+ */
+export const ɵREALTIME_STABLE_CONNECTION_MS = 30_000;
+
+/**
  * Delay before reconnect attempt `attempt` (1-based) of a realtime socket
  * whose join token is single-use: capped exponential backoff with jitter.
  *

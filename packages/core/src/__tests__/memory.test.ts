@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, test, vi } from "vitest";
 import type { Mock } from "vitest";
 import type { MockChannel } from "./test-utils";
 import { MockSocket } from "./test-utils";
+import { ɵREALTIME_STABLE_CONNECTION_MS } from "../utils/realtime-reconnect";
 
 // Phoenix mock harness: the memory store opens its OWN socket/channel, so the
 // `phoenix` module is mocked here (mirrors `thread-store-user-meta.test.ts`).
@@ -625,6 +626,74 @@ describe("memory store realtime", () => {
       expect(store.getState().realtimeStatus).toBe("connecting");
       store.stop();
     } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps backing off when the project socket drops right after the user channel joins", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // No jitter: the delay is half the cap (500, 1000, 2000, 4000 ms...).
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      let token = 0;
+      const fetchMock = vi.fn(async (url: string) => {
+        if (!String(url).endsWith("/memories/subscribe")) {
+          return { ok: true, json: async () => ({ memories: [] }) };
+        }
+        token += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            joinToken: `jt-${token}`,
+            joinCode: "jc-1",
+            projectJoinToken: `pjt-${token}`,
+            projectJoinCode: "pjc-1",
+          }),
+        };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const store = createMemoryStore(
+        memoryEnvironment(fetchMock as unknown as Mock),
+      );
+      store.start();
+      store.setContext(realtimeContext);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // The user channel joins (realtimeConnected), then the project socket
+      // fails. Without a stable connection the backoff must keep growing.
+      const joinUserThenDropProject = async () => {
+        const [user, project] = phoenix.sockets.slice(-2);
+        user!.channels[0]!.triggerJoin("ok");
+        await vi.advanceTimersByTimeAsync(0);
+        project!.triggerClose({ code: 1006 });
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      for (const delayMs of [500, 1_000, 2_000]) {
+        await joinUserThenDropProject();
+        await vi.advanceTimersByTimeAsync(delayMs);
+      }
+      expect(phoenix.sockets).toHaveLength(8);
+
+      await joinUserThenDropProject();
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(phoenix.sockets).toHaveLength(8);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(phoenix.sockets).toHaveLength(10);
+
+      // A connection that stays up resets the backoff.
+      const [user, project] = phoenix.sockets.slice(-2);
+      user!.channels[0]!.triggerJoin("ok");
+      await vi.advanceTimersByTimeAsync(ɵREALTIME_STABLE_CONNECTION_MS);
+      project!.triggerClose({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(phoenix.sockets).toHaveLength(12);
+      store.stop();
+    } finally {
+      random.mockRestore();
       warn.mockRestore();
       vi.useRealTimers();
     }

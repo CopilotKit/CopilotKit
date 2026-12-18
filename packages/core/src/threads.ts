@@ -13,6 +13,7 @@ import {
   catchError,
   concatWith,
   filter,
+  ignoreElements,
   map,
   mergeMap,
   share,
@@ -52,6 +53,7 @@ import {
   ɵobservePhoenixSocketDrop$,
   ɵRealtimeAuthError,
   ɵrealtimeReconnectDelayMs,
+  ɵREALTIME_STABLE_CONNECTION_MS,
 } from "./utils/realtime-reconnect";
 
 const THREADS_CHANNEL_EVENT = "thread_metadata";
@@ -1329,7 +1331,8 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
   // Keeps realtime alive while the store runs. A dropped socket, or a failed
   // join-token fetch, asks for a new join token after a capped exponential
   // backoff with jitter. The new token opens a new socket (socketEffect). The
-  // backoff resets once a channel joins. Retries stop only when the token
+  // backoff resets once a joined connection has stayed up for
+  // ɵREALTIME_STABLE_CONNECTION_MS. Retries stop only when the token
   // endpoint refuses the user (401/403): a retry gets the same answer.
   // switchMap cancels a pending retry on a context change or stop.
   const realtimeReconnectEffect = createEffect(
@@ -1345,6 +1348,17 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
         ),
         withLatestFrom(state$),
         switchMap(([action, state]) => {
+          // The backoff starts over only once the connection has stayed up
+          // for a while. A pending reset is cancelled (switchMap) by the next
+          // drop, so a socket that joins and then drops keeps backing off.
+          if (threadSocketEvents.joined.match(action)) {
+            return timer(ɵREALTIME_STABLE_CONNECTION_MS).pipe(
+              tap(() => {
+                attempt = 0;
+              }),
+              ignoreElements(),
+            );
+          }
           if (
             !threadSocketEvents.disconnected.match(action) &&
             !threadRestEvents.metadataCredentialsFailed.match(action)
