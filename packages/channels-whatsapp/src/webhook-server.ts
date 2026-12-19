@@ -17,8 +17,8 @@ export interface WebhookServerArgs {
    * integer, gets 413 without buffering the body. A body without a declared
    * length (chunked) is buffered; once more than this many bytes arrive, the
    * buffer is dropped and the request gets 413. All in-flight requests
-   * together may buffer at most BUFFER_BUDGET_FACTOR (8) times this; a chunk
-   * that would go over that gets 503.
+   * together may buffer at most BUFFER_BUDGET_FACTOR times this; a request
+   * whose next chunk would go over that gets 503.
    */
   maxBodyBytes?: number;
   /**
@@ -64,12 +64,14 @@ export const CONNECTIONS_CHECK_INTERVAL_MS = 1_000;
 
 /**
  * Rejection logs (413s, 503s for a full buffer budget, and failed request
- * streams, for example a body cut off by the request timeout) run before
- * any signature check, so any client
- * can trigger them. Each kind logs at most one line per this interval. Lines
- * suppressed in an interval are counted, and the count is logged
- * (`suppressedSinceLastLog`) with the next line, when the interval ends, or
- * on stop(), whichever comes first.
+ * streams, for example a body cut off by the request timeout) run before any
+ * signature check, so any client can trigger them. Each kind logs at most one
+ * rejection line per this interval. Lines suppressed in an interval are
+ * counted, and the count is logged (`suppressedSinceLastLog`) with the next
+ * line, when the interval ends, or on stop(), whichever comes first. A count
+ * logged on stop() can be a second line in the same interval. The timer that
+ * ends the interval does not keep the process alive, so if the process exits
+ * without stop(), the count is lost.
  */
 export const REJECTION_LOG_INTERVAL_MS = 10_000;
 
@@ -92,10 +94,12 @@ type RejectDetail =
   | { reason: "server-buffer-full"; limit: number; bufferedBytes: number };
 
 /**
- * console.warn at most once per REJECTION_LOG_INTERVAL_MS, timed on the
- * monotonic clock so a wall-clock step cannot stretch an interval. A
+ * console.warn for at most one rejection per REJECTION_LOG_INTERVAL_MS, timed
+ * on the monotonic clock so a wall-clock step cannot stretch an interval. A
  * suppressed count is logged with the next line, by a timer at the end of
- * the interval, or by flush().
+ * the interval, or by flush(). flush() logs the count at once, even inside an
+ * interval. The timer is unref'd: if the process exits without flush(), the
+ * count is lost.
  */
 class RateLimitedWarn {
   private lastAt = Number.NEGATIVE_INFINITY;
@@ -159,7 +163,7 @@ function resolveMaxBodyBytes(value: number | undefined): number {
   positiveSafeInteger("maxBodyBytes", value);
   if (value > MAX_BODY_BYTES_CEILING) {
     throw new RangeError(
-      `[whatsapp] maxBodyBytes must be at most 64 MiB (${MAX_BODY_BYTES_CEILING}), got ${value}`,
+      `[whatsapp] maxBodyBytes must be at most ${MAX_BODY_BYTES_CEILING / (1024 * 1024)} MiB (${MAX_BODY_BYTES_CEILING}), got ${value}`,
     );
   }
   return value;
@@ -320,8 +324,8 @@ export class WebhookServer {
     // aborts mid-body, or the request timeout cuts the body off. Node
     // destroys the socket on that timeout without logging, so this line is
     // the only record of it. After a 413 or 503 the connection is torn down
-    // on purpose (by the client, or by this server after REJECT_LINGER_MS),
-    // so those errors are not logged.
+    // on purpose (by the client, or by this server when the request ends or
+    // REJECT_LINGER_MS passes), so those errors are not logged.
     req.on("error", (err: NodeJS.ErrnoException) => {
       if (rejected) return;
       this.streamErrorLog.warn({
@@ -396,7 +400,8 @@ export class WebhookServer {
       const rawBuf = Buffer.concat(chunks);
       chunks.length = 0;
       // Everything below runs synchronously, so no other request can
-      // buffer before rawBuf is dropped.
+      // buffer before rawBuf is dropped. The parsed body passed to onEvent
+      // is not counted against the budget.
       release();
       const sig = req.headers["x-hub-signature-256"];
       // Verify the raw bytes first; decode only a signed body.
@@ -423,8 +428,10 @@ export class WebhookServer {
   }
 
   /**
-   * Answer `status` (413 or 503) with `Connection: close` and stop buffering
-   * the body.
+   * Answer `status` (413 or 503) with `Connection: close` and drain the rest
+   * of the body. This does not stop buffering: the caller must first set its
+   * `rejected` flag, which makes its "data" listener drop chunks, and drop
+   * the chunks it already holds.
    *
    * The status line and headers go out at once, which completes the response
    * for the client (Content-Length: 0). The connection stays open while the
