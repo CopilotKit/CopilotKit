@@ -345,6 +345,24 @@ describe("WebhookServer request body limit", () => {
     ).toThrow(/maxBodyBytes/);
   });
 
+  it.each([
+    ["requestMs is zero", { requestMs: 0, headersMs: 0 }],
+    ["headersMs is not an integer", { requestMs: 400, headersMs: 1.5 }],
+    ["headersMs is NaN", { requestMs: 400, headersMs: Number.NaN }],
+    ["headersMs is above requestMs", { requestMs: 200, headersMs: 400 }],
+  ])("throws at construction when timeouts %s", (_label, timeouts) => {
+    expect(
+      () =>
+        new WebhookServer({
+          path: "/webhook",
+          verifyToken: "V",
+          appSecret: SECRET,
+          onEvent: async () => {},
+          timeouts,
+        }),
+    ).toThrow(/timeouts/);
+  });
+
   describe.each([
     ["Content-Length", false],
     ["chunked", true],
@@ -484,6 +502,35 @@ describe("WebhookServer request body limit", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]![1]).toEqual({ suppressedSinceLastLog: 4 });
   });
+
+  it.each([
+    // Above 2^64: Node's parser rejects it before the handler runs.
+    ["above 2^64", "99999999999999999999999"],
+    // Above Number.MAX_SAFE_INTEGER: Number() loses precision.
+    ["an unsafe integer", "9007199254740993"],
+  ])(
+    "never answers 100 Continue to a Content-Length that is %s",
+    async (_label, length) => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { server, port, onEvent } = await startServer(64);
+      try {
+        const out = await rawExchange(
+          port,
+          "POST /webhook HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n" +
+            `Content-Length: ${length}\r\n\r\n`,
+        );
+        expect(out.response).not.toContain("100 Continue");
+        expect(out.response).toMatch(/^HTTP\/1\.1 (400|413) /);
+        expect(out.serverClosed).toBe(true);
+        expect(onEvent).not.toHaveBeenCalled();
+        const ok = await post(port, { body: jsonOfSize(40), signed: true });
+        expect(ok.status).toBe(200);
+      } finally {
+        await server.stop();
+      }
+    },
+    5_000,
+  );
 
   it("closes the connection after a 413 (Connection: close, then server FIN)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
