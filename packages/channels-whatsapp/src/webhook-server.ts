@@ -24,6 +24,19 @@ export interface WebhookServerArgs {
  */
 export const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
 
+/** Time a client gets to send the whole request (headers and body). */
+export const REQUEST_TIMEOUT_MS = 30_000;
+
+/** Time a client gets to send the request headers. */
+export const HEADERS_TIMEOUT_MS = 15_000;
+
+/**
+ * After a 413, how long the server keeps discarding request bytes before it
+ * closes the connection. Closing while bytes are unread makes the kernel send
+ * a TCP reset, which can reach the client before it reads the 413.
+ */
+const REJECT_LINGER_MS = 2_000;
+
 function resolveMaxBodyBytes(value: number | undefined): number {
   if (value === undefined) return DEFAULT_MAX_BODY_BYTES;
   if (!Number.isSafeInteger(value) || value <= 0) {
@@ -51,7 +64,16 @@ export class WebhookServer {
   }
 
   async start(port: number): Promise<void> {
-    this.server = createServer((req, res) => this.handle(req, res));
+    this.server = createServer(
+      {
+        requestTimeout: REQUEST_TIMEOUT_MS,
+        headersTimeout: HEADERS_TIMEOUT_MS,
+      },
+      (req, res) => this.handle(req, res, false),
+    );
+    // Without this listener Node answers "100 Continue" before the handler can
+    // check Content-Length against the limit.
+    this.server.on("checkContinue", (req, res) => this.handle(req, res, true));
     await new Promise<void>((resolve) => this.server!.listen(port, resolve));
   }
 
@@ -63,7 +85,11 @@ export class WebhookServer {
     this.server = undefined;
   }
 
-  private handle(req: IncomingMessage, res: ServerResponse): void {
+  private handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+    expectsContinue: boolean,
+  ): void {
     const url = new URL(req.url ?? "/", "http://localhost");
     // Health check — gives the Railway public domain a 200 to hit. The webhook
     // itself lives at `this.args.path`; everything else 404s as before. Guard
@@ -85,7 +111,8 @@ export class WebhookServer {
       return;
     }
     if (req.method === "GET") return this.handleVerify(url, res);
-    if (req.method === "POST") return this.handlePost(req, res);
+    if (req.method === "POST")
+      return this.handlePost(req, res, expectsContinue);
     res.statusCode = 405;
     res.end();
   }
@@ -103,7 +130,11 @@ export class WebhookServer {
     }
   }
 
-  private handlePost(req: IncomingMessage, res: ServerResponse): void {
+  private handlePost(
+    req: IncomingMessage,
+    res: ServerResponse,
+    expectsContinue: boolean,
+  ): void {
     const limit = this.maxBodyBytes;
     // A client that aborts mid-body makes `req` emit "error"; nothing to do.
     req.on("error", () => {});
@@ -112,6 +143,7 @@ export class WebhookServer {
       this.rejectTooLarge(req, res);
       return;
     }
+    if (expectsContinue) res.writeContinue();
     const chunks: Buffer[] = [];
     let received = 0;
     let rejected = false;
@@ -153,12 +185,33 @@ export class WebhookServer {
     });
   }
 
-  /** Answer 413, then drop the connection so the rest of the body is never read. */
+  /**
+   * Answer 413 with `Connection: close`, then close the connection without
+   * buffering any more of the body.
+   *
+   * The status line and headers go out at once, which completes the response
+   * for the client (Content-Length: 0). The connection stays open while the
+   * server reads and discards what the client still sends, so the close does
+   * not turn into a TCP reset that destroys the unread 413. It closes when the
+   * request ends or after REJECT_LINGER_MS, whichever comes first.
+   */
   private rejectTooLarge(req: IncomingMessage, res: ServerResponse): void {
-    req.pause();
-    res.statusCode = 413;
-    res.setHeader("connection", "close");
-    res.end(() => req.socket.destroy());
+    const socket = req.socket;
+    res.writeHead(413, { connection: "close", "content-length": "0" });
+    res.flushHeaders();
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      res.end(() => socket.destroy());
+    };
+    const timer = setTimeout(close, REJECT_LINGER_MS);
+    timer.unref();
+    req.once("end", close);
+    socket.once("close", () => clearTimeout(timer));
+    // Flowing mode with no buffering listener: the bytes are dropped.
+    req.resume();
   }
 
   private verifySignature(raw: Buffer, signature: string | undefined): boolean {
