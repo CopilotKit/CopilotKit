@@ -1,6 +1,21 @@
 import type { FrontendTool, ToolCallStatus } from "@copilotkit/core";
 import React from "react";
 
+/**
+ * Options for a single `respond` call from a human-in-the-loop render.
+ */
+export type HumanInTheLoopRespondOptions = {
+  /**
+   * Override the tool's `followUp` for this response only. The tool
+   * registration is not changed.
+   * - `false`: record the result and skip the follow-up agent run.
+   * - `true`: run a follow-up agent even if the tool sets `followUp: false`.
+   * - A string: add it as a user message, then run a follow-up agent.
+   * Omit it to use the tool's own `followUp` setting.
+   */
+  followUp?: boolean | string;
+};
+
 export type ReactHumanInTheLoop<
   T extends Record<string, unknown> = Record<string, unknown>,
 > = Omit<FrontendTool<T>, "handler"> & {
@@ -39,7 +54,10 @@ export type ReactHumanInTheLoop<
         args: T;
         status: ToolCallStatus.Executing;
         result: undefined;
-        respond: (result: unknown) => Promise<void>;
+        respond: (
+          result: unknown,
+          options?: HumanInTheLoopRespondOptions,
+        ) => Promise<void>;
       }
     | {
         name: string;
