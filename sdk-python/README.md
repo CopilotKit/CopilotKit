@@ -25,6 +25,8 @@ With CrewAI support:
 pip install "copilotkit[crewai]"
 ```
 
+The CrewAI integration needs Python 3.11 to 3.13. On Python 3.10, the `crewai` extra does not install CrewAI, and `import copilotkit.crewai` raises an `ImportError`.
+
 ## Quick Start
 
 ```python

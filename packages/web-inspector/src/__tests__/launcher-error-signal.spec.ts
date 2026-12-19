@@ -151,7 +151,7 @@ type TestMemoryState = {
   context: null;
   sessionId: number;
   available: boolean;
-  realtimeStatus: "connecting" | "connected" | "unavailable";
+  realtimeStatus: "connecting" | "connected" | "degraded" | "unavailable";
 };
 
 function createTestMemoryStore() {
@@ -627,7 +627,6 @@ afterEach(() => {
 });
 
 async function setup(options: Options = {}): Promise<Harness> {
-
   document.body.replaceChildren();
   window.localStorage.clear();
   document.cookie = "cpk_inspector_notifications_v1=; Max-Age=0; Path=/";

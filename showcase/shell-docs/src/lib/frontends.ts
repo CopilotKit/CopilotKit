@@ -43,6 +43,13 @@ const ENTRIES = [
     group: "Mobile",
   },
   {
+    id: "flutter",
+    name: "Flutter",
+    summary: "Widgets and blocs for Flutter apps.",
+    kind: "app",
+    group: "Mobile",
+  },
+  {
     id: "slack",
     name: "Slack",
     summary: "Run your agent as a Slack bot.",

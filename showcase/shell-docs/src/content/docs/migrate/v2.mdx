@@ -189,6 +189,12 @@ Note: If you only use CopilotKit's React packages, `@ag-ui/client` types are alr
   the linked v2 reference instead of selecting a similarly named symbol.
 - **Type exports matter too.** Type-only imports carry the same IDE warning and
   should be migrated with their consuming value API.
+- **MCP App network access.** In 1.93.0 and 2.0, declare hosts for connections
+  and nested iframes in the UI resource's `_meta.ui.csp`.
+  Widgets can still load assets from your page's origin and scripts from
+  `localhost` on any port. Replace form submissions with bridge calls and
+  use `ui/open-link` for external links. See
+  [MCP Apps network sandbox](/migrate/mcp-apps-sandbox).
 
 ## Full Example
 

@@ -247,6 +247,8 @@ npx copilotkit@latest local update
 
 `local update` finds the latest release and moves the stack to it, keeping your threads, Automatic Learning results, project, and credentials. It shows its progress like setup does. If the stack already runs the latest release, it says so and changes nothing. If a release cannot update the stack's database in place, the CLI says so and leaves your data unchanged.
 
+**Setup stops with `role "cpki_runtime" does not exist`.** This error comes from releases 0.18.11 and 0.18.12. If you can discard all data in this stack, run `npx copilotkit@latest local delete`. Then run `npx copilotkit@latest local setup`. If you need the data, keep the stack and contact CopilotKit support.
+
 ## License and renewal
 
 Your evaluation license follows your organization's current plan:

@@ -67,18 +67,25 @@ describe("buildSandboxHTML", () => {
      * Run the proxy's own script against stub window/document objects, so the
      * relay rules are tested as shipped rather than by string matching.
      */
-    function bootProxy() {
+    function bootProxy(handOver = true) {
       const script = /<script>([\s\S]*)<\/script>/.exec(buildSandboxHTML())![1];
       const parent = { postMessage: vi.fn() };
       const inner = {
         style: {},
         setAttribute: vi.fn(),
+        addEventListener: vi.fn(),
+        remove: vi.fn(),
         contentWindow: { postMessage: vi.fn() },
       };
-      let onMessage!: (event: { source: unknown; data: unknown }) => void;
+      let onMessage!: (event: {
+        source: unknown;
+        origin?: string;
+        data: unknown;
+      }) => void;
       const win = {
         parent,
         top: parent,
+        origin: "null",
         addEventListener: (_: string, fn: typeof onMessage) => {
           onMessage = fn;
         },
@@ -88,9 +95,19 @@ describe("buildSandboxHTML", () => {
         body: { appendChild: () => {} },
       };
       new Function("window", "document", script)({ ...win, self: win }, doc);
+      // The relay is bound to the widget document the host hands over.
+      if (handOver) {
+        onMessage({
+          source: parent,
+          data: {
+            method: "ui/notifications/sandbox-resource-ready",
+            params: { html: "<p>w</p>" },
+          },
+        });
+      }
       parent.postMessage.mockClear(); // drop the proxy's own ready notice
       const fromWidget = (data: unknown) =>
-        onMessage({ source: inner.contentWindow, data });
+        onMessage({ source: inner.contentWindow, origin: "null", data });
       return { parent, inner, onMessage, fromWidget };
     }
 
@@ -117,7 +134,7 @@ describe("buildSandboxHTML", () => {
     });
 
     it("applies the sandbox flags the host sends with the widget HTML", () => {
-      const { inner, onMessage, parent } = bootProxy();
+      const { inner, onMessage, parent } = bootProxy(false);
       onMessage({
         source: parent,
         data: {

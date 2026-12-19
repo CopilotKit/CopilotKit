@@ -277,8 +277,11 @@ async function collectEvents(
 }
 
 // Must come after vi.mock so phoenix/ws are mocked when the module is loaded.
-const { IntelligenceAgentRunner, RunnerEventQueueFullError } =
-  await import("../intelligence");
+const {
+  IntelligenceAgentRunner,
+  RunnerEventQueueFullError,
+  ENDING_DELIVERY_DEADLINE_MS,
+} = await import("../intelligence");
 
 describe("IntelligenceAgentRunner", () => {
   let runner: InstanceType<typeof IntelligenceAgentRunner>;
@@ -507,9 +510,16 @@ describe("IntelligenceAgentRunner", () => {
 
       await eventsPromise;
 
-      expect(ch.pushLog).toHaveLength(1);
-      expect(ch.pushLog[0].event).toBe("events");
-      const events = ch.pushLog[0].payload.events;
+      // The run's ending always travels in a batch of its own.
+      expect(ch.pushLog).toHaveLength(2);
+      expect(ch.pushLog.map((push) => push.event)).toEqual([
+        "events",
+        "events",
+      ]);
+      expect(
+        ch.pushLog[1].payload.events.map((event: any) => event.type),
+      ).toEqual([EventType.RUN_FINISHED]);
+      const events = ch.pushLog.flatMap((push) => push.payload.events);
       expect(events.map((event: any) => event.type)).toEqual([
         EventType.RUN_STARTED,
         EventType.TEXT_MESSAGE_START,
@@ -586,9 +596,15 @@ describe("IntelligenceAgentRunner", () => {
       expect(ch.pushLog).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(ch.pushLog).toHaveLength(2);
-      expect(ch.pushLog[1].payload.events).toHaveLength(2);
+      // TEXT_MESSAGE_END; the run's ending follows in a batch of its own.
+      expect(ch.pushLog[1].payload.events).toHaveLength(1);
 
       ch.pushLog[1].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        ch.pushLog[2].payload.events.map((event: any) => event.type),
+      ).toEqual([EventType.RUN_FINISHED]);
+      ch.pushLog[2].push.trigger("ok");
       await eventsPromise;
     });
 
@@ -655,6 +671,7 @@ describe("IntelligenceAgentRunner", () => {
       const threadId = "t-batch-retry";
       const input = createRunInput({ threadId, runId: "r-batch-retry" });
       const agent = new MockAgent([
+        { type: EventType.CUSTOM, name: "progress", value: 1 } as BaseEvent,
         {
           type: EventType.RUN_FINISHED,
           threadId,
@@ -671,6 +688,7 @@ describe("IntelligenceAgentRunner", () => {
 
       expect(ch.pushLog).toHaveLength(1);
       const originalEvents = ch.pushLog[0].payload.events;
+      expect(originalEvents).toHaveLength(2);
       ch.pushLog[0].push.trigger("error", { reason: "redis_unavailable" });
       await vi.advanceTimersByTimeAsync(105);
 
@@ -682,6 +700,9 @@ describe("IntelligenceAgentRunner", () => {
       expect(await runner.isRunning({ threadId })).toBe(true);
 
       ch.pushLog[1].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(5);
+      expect(await runner.isRunning({ threadId })).toBe(true);
+      ch.pushLog[2].push.trigger("ok");
       await eventsPromise;
       expect(await runner.isRunning({ threadId })).toBe(false);
     });
@@ -962,6 +983,12 @@ describe("IntelligenceAgentRunner", () => {
       }
       await vi.advanceTimersByTimeAsync(60_000 - 5 - 100 - 200 - 400);
 
+      // Past the deadline the run frees its thread but keeps delivering its
+      // ending, for up to ENDING_DELIVERY_DEADLINE_MS.
+      expect(receivedError).toBeUndefined();
+      expect(await runner.isRunning({ threadId })).toBe(false);
+      await vi.advanceTimersByTimeAsync(ENDING_DELIVERY_DEADLINE_MS);
+
       expect(receivedError).toBeInstanceOf(Error);
       expect(receivedError?.message).toMatch(/durably deliver/i);
       expect(await runner.isRunning({ threadId })).toBe(false);
@@ -985,10 +1012,16 @@ describe("IntelligenceAgentRunner", () => {
         } as TextMessageStartEvent,
       ]);
       let errors = 0;
+      let receivedError: Error | undefined;
+      const handlerEvents: BaseEvent[] = [];
 
-      runner
-        .run({ threadId, agent, input })
-        .subscribe({ error: () => errors++ });
+      runner.run({ threadId, agent, input }).subscribe({
+        next: (event) => handlerEvents.push(event),
+        error: (error) => {
+          errors++;
+          receivedError = error;
+        },
+      });
       const ch = mockChannels[0];
       ch.triggerJoin("ok", { capabilities: ["runner_event_batch_v1"] });
       await vi.advanceTimersByTimeAsync(5);
@@ -996,10 +1029,40 @@ describe("IntelligenceAgentRunner", () => {
 
       await vi.advanceTimersByTimeAsync(60_000 - 5);
 
-      expect(errors).toBe(1);
+      // The run gives up on live delivery: its agent is aborted and the
+      // handler hears of the failure, but its ending is still to be delivered.
+      expect(errors).toBe(0);
       expect(agent.aborted).toBe(true);
-      expect(ch.pushLog).toHaveLength(1);
       expect(await runner.isRunning({ threadId })).toBe(false);
+      expect(handlerEvents.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_ERROR,
+      ]);
+
+      // The resend drops the text message start and keeps the run's start,
+      // under its original event id, then sends the ending alone.
+      await vi.advanceTimersByTimeAsync(5);
+      expect(ch.pushLog).toHaveLength(2);
+      expect(
+        ch.pushLog[1].payload.events.map((event: any) => event.type),
+      ).toEqual([EventType.RUN_STARTED]);
+      expect(ch.pushLog[1].payload.events[0].metadata.cpki_event_id).toBe(
+        ch.pushLog[0].payload.events[0].metadata.cpki_event_id,
+      );
+      ch.pushLog[1].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(5);
+      expect(ch.pushLog[2].payload.events).toEqual([
+        expect.objectContaining({
+          type: EventType.RUN_ERROR,
+          code: "RUNNER_EVENT_DELIVERY_TIMEOUT",
+        }),
+      ]);
+      ch.pushLog[2].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(errors).toBe(1);
+      expect(receivedError?.message).toMatch(/durably deliver/i);
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("does not reset a queued event's durability deadline after rejoin", async () => {
@@ -1040,8 +1103,9 @@ describe("IntelligenceAgentRunner", () => {
       );
       await vi.advanceTimersByTimeAsync(1_000);
 
-      expect(errors).toBe(1);
+      // The deadline still fell 60 s after queueing: the run left its thread.
       expect(await runner.isRunning({ threadId })).toBe(false);
+      expect(errors).toBe(0);
     });
 
     it("fails and aborts an accepted blocked run on an explicit permanent rejoin error", async () => {
@@ -1075,7 +1139,7 @@ describe("IntelligenceAgentRunner", () => {
       expect(await runner.isRunning({ threadId })).toBe(false);
     });
 
-    it("fails instead of replaying on rejoin at the exact durability deadline", async () => {
+    it("keeps delivering the run's start and ending on rejoin at the exact durability deadline", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(0);
       autoAcknowledgePushes = false;
@@ -1085,6 +1149,7 @@ describe("IntelligenceAgentRunner", () => {
         runId: "r-event-deadline-exact-rejoin",
       });
       let errors = 0;
+      let completions = 0;
 
       runner
         .run({
@@ -1098,7 +1163,10 @@ describe("IntelligenceAgentRunner", () => {
           ]),
           input,
         })
-        .subscribe({ error: () => errors++ });
+        .subscribe({
+          error: () => errors++,
+          complete: () => completions++,
+        });
       const ch = mockChannels[0];
       ch.triggerJoin("ok", { capabilities: ["runner_event_batch_v1"] });
       await vi.advanceTimersByTimeAsync(5);
@@ -1109,12 +1177,24 @@ describe("IntelligenceAgentRunner", () => {
       vi.setSystemTime(60_000);
       ch.triggerJoin("ok", { capabilities: ["runner_event_batch_v1"] });
 
-      expect(errors).toBe(1);
-      expect(ch.pushLog).toHaveLength(1);
+      expect(errors).toBe(0);
       expect(await runner.isRunning({ threadId })).toBe(false);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(ch.pushLog).toHaveLength(2);
+      expect(ch.pushLog[1].payload.events[0]).toBe(
+        ch.pushLog[0].payload.events[0],
+      );
+      ch.pushLog[1].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(5);
+      ch.pushLog[2].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(0);
+
+      // The agent's own ending arrived and nothing was dropped.
+      expect(completions).toBe(1);
+      expect(errors).toBe(0);
     });
 
-    it("fails instead of accepting an acknowledgement at the exact durability deadline", async () => {
+    it("accepts an acknowledgement that lands on the exact durability deadline", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(0);
       autoAcknowledgePushes = false;
@@ -1149,9 +1229,12 @@ describe("IntelligenceAgentRunner", () => {
 
       vi.setSystemTime(60_000);
       ch.pushLog[0].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(5);
+      ch.pushLog[1].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(0);
 
-      expect(errors).toBe(1);
-      expect(completions).toBe(0);
+      expect(errors).toBe(0);
+      expect(completions).toBe(1);
       expect(await runner.isRunning({ threadId })).toBe(false);
     });
 
@@ -1242,17 +1325,28 @@ describe("IntelligenceAgentRunner", () => {
       ch.triggerJoin("ok", { capabilities: ["runner_event_batch_v1"] });
       await vi.advanceTimersByTimeAsync(5);
 
+      expect(agent.aborted).toBe(true);
+      expect(await boundedRunner.isRunning({ threadId })).toBe(false);
+      // The events waiting were dropped; the run's start and an ending that
+      // says why are still delivered, each acknowledged before the run fails.
+      ch.pushLog[0].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(5);
+      expect(receivedError).toBeUndefined();
+      ch.pushLog[1].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(0);
+
+      const sent = ch.pushLog.flatMap((push) => push.payload.events);
+      expect(sent.map((event: any) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_ERROR,
+      ]);
+      expect(sent[1]).toMatchObject({ code: "RUNNER_EVENT_QUEUE_FULL" });
       expect(receivedError).toBeInstanceOf(RunnerEventQueueFullError);
       expect(receivedError).toMatchObject({
         threadId,
         runId: "r-event-queue-full",
         maxPendingEvents: 10,
       });
-      expect(agent.aborted).toBe(true);
-      expect(await boundedRunner.isRunning({ threadId })).toBe(false);
-      // Nothing past the limit was queued or sent.
-      const sent = ch.pushLog.flatMap((push) => push.payload.events);
-      expect(sent.length).toBeLessThanOrEqual(10);
     });
 
     it("completes a run whose pending events stay within maxPendingEvents", async () => {
@@ -1292,7 +1386,7 @@ describe("IntelligenceAgentRunner", () => {
       expect(errors).toBe(0);
     });
 
-    it("fails once the gateway stops acknowledging for the durability deadline after earlier progress", async () => {
+    it("gives up on live delivery once the gateway stops acknowledging for the durability deadline after earlier progress", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(0);
       autoAcknowledgePushes = false;
@@ -1326,12 +1420,15 @@ describe("IntelligenceAgentRunner", () => {
       // The oldest pending event was queued at 0; the deadline runs from the
       // acknowledgement at 1 s, so 60 s after queueing is not yet a failure.
       await vi.advanceTimersByTimeAsync(60_000 - 1);
-      expect(receivedError).toBeUndefined();
+      expect(await runner.isRunning({ threadId })).toBe(true);
 
       await vi.advanceTimersByTimeAsync(1);
-      expect(receivedError?.message).toMatch(/durably deliver/i);
       expect(agent.aborted).toBe(true);
       expect(await runner.isRunning({ threadId })).toBe(false);
+      expect(receivedError).toBeUndefined();
+
+      await vi.advanceTimersByTimeAsync(ENDING_DELIVERY_DEADLINE_MS);
+      expect(receivedError?.message).toMatch(/durably deliver/i);
     });
 
     it("still sends in sequence order if an event is queued behind a higher sequence", async () => {
@@ -1435,11 +1532,20 @@ describe("IntelligenceAgentRunner", () => {
         },
       ]);
 
-      // A partial batch waits for the flush timer.
+      // A partial batch waits for the flush timer; the run's ending follows
+      // in a batch of its own.
       await vi.advanceTimersByTimeAsync(5);
       ch.pushLog[1].push.trigger("ok");
       expect(stats).toHaveLength(2);
       expect(stats[1]).toMatchObject({
+        acknowledgedEvents: 9,
+        pendingEvents: 1,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      ch.pushLog[2].push.trigger("ok");
+      expect(stats).toHaveLength(3);
+      expect(stats[2]).toMatchObject({
+        acknowledgedEvents: 1,
         pendingEvents: 0,
         oldestPendingAgeMs: 0,
       });
@@ -1624,8 +1730,15 @@ describe("IntelligenceAgentRunner", () => {
       expect(ch.pushLog[1].payload.events).toEqual(originalEvents);
       ch.pushLog[1].push.trigger("ok");
       await vi.advanceTimersByTimeAsync(5);
-      expect(ch.pushLog[2].payload.events).toHaveLength(2);
+      expect(
+        ch.pushLog[2].payload.events.map((event: any) => event.type),
+      ).toEqual([EventType.TEXT_MESSAGE_END]);
       ch.pushLog[2].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        ch.pushLog[3].payload.events.map((event: any) => event.type),
+      ).toEqual([EventType.RUN_FINISHED]);
+      ch.pushLog[3].push.trigger("ok");
       await eventsPromise;
     });
 
@@ -2112,13 +2225,20 @@ describe("IntelligenceAgentRunner", () => {
       ch.pushLog[1].push.trigger("ok");
       await vi.advanceTimersByTimeAsync(5);
 
-      expect(ch.pushLog[2].payload.events).toHaveLength(2);
+      // The run's ending travels in a batch of its own.
       expect(
         ch.pushLog[2].payload.events.map(
           (event: any) => event.metadata.cpki_event_seq,
         ),
-      ).toEqual([4, 5]);
+      ).toEqual([4]);
       ch.pushLog[2].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        ch.pushLog[3].payload.events.map(
+          (event: any) => event.metadata.cpki_event_seq,
+        ),
+      ).toEqual([5]);
+      ch.pushLog[3].push.trigger("ok");
       await eventsPromise;
     });
 
@@ -2163,8 +2283,15 @@ describe("IntelligenceAgentRunner", () => {
         ch.pushLog[0].payload.events.map(
           (event: any) => event.metadata.cpki_event_seq,
         ),
-      ).toEqual([1, 2]);
+      ).toEqual([1]);
       ch.pushLog[0].push.trigger("ok");
+      await vi.advanceTimersByTimeAsync(5);
+      expect(
+        ch.pushLog[1].payload.events.map(
+          (event: any) => event.metadata.cpki_event_seq,
+        ),
+      ).toEqual([2]);
+      ch.pushLog[1].push.trigger("ok");
       await eventsPromise;
     });
 

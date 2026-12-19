@@ -18,6 +18,7 @@ export type FrontendId =
   | "vue"
   | "react-native"
   | "angular"
+  | "flutter"
   | "slack"
   | "teams";
 

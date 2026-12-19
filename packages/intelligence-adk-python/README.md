@@ -1,6 +1,6 @@
 # CopilotKit Intelligence ADK
 
-`SkillRegistry` and `SkillToolset` deliver one or more Learning containers’ published skills to standard ADK `LlmAgent` instances. The adapter supports `google-adk>=1.17,<2`. It does not patch arbitrary custom `BaseAgent` implementations.
+`SkillRegistry` and `SkillToolset` deliver one or more Learning containers’ published skills to standard ADK `LlmAgent` instances. The adapter supports `google-adk>=1.17,<3`. It does not patch arbitrary custom `BaseAgent` implementations.
 
 ```python
 from copilotkit_intelligence import Intelligence

@@ -80,6 +80,7 @@ const FRONTEND_SEARCH_PAGES: readonly FrontendSearchPage[] = [
   { id: "vue", name: "Vue" },
   { id: "react-native", name: "React Native" },
   { id: "angular", name: "Angular" },
+  { id: "flutter", name: "Flutter" },
   { id: "slack", name: "Slack" },
   { id: "teams", name: "Microsoft Teams" },
 ];
