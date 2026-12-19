@@ -57,8 +57,8 @@ import {
   ɵobservePhoenixSocketSignals$,
   ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixEvent$,
-  ɵJoinTokenRefreshStoppedError,
 } from "./utils/phoenix-observable";
+import { ɵJoinTokenRefreshStoppedError } from "./utils/join-token-refresh";
 import type {
   ɵPhoenixChannelLike,
   ɵPhoenixChannelSession,

@@ -49,9 +49,8 @@ import {
   ɵobservePhoenixEvent$,
   ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixSocketSignals$,
-  ɵjitter,
-  ɵSOCKET_MIN_OUTAGE_MS,
 } from "./utils/phoenix-observable";
+import { ɵjitter, ɵSOCKET_MIN_OUTAGE_MS } from "./utils/join-token-refresh";
 import type { ɵPhoenixChannelSession } from "./utils/phoenix-observable";
 
 // Runtime-relative path, mirroring the thread store's `/threads` (NOT

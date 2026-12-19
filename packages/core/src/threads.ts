@@ -37,8 +37,8 @@ import {
   ɵobservePhoenixJoinOutcome$,
   ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixSocketSignals$,
-  ɵSOCKET_MIN_OUTAGE_MS,
 } from "./utils/phoenix-observable";
+import { ɵSOCKET_MIN_OUTAGE_MS } from "./utils/join-token-refresh";
 import type { ɵPhoenixChannelSession } from "./utils/phoenix-observable";
 
 const THREADS_CHANNEL_EVENT = "thread_metadata";
