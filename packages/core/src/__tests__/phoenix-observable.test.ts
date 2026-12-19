@@ -22,6 +22,8 @@ const {
   ɵphoenixChannel$,
   ɵphoenixSocket$,
 } = await import("../utils/phoenix-observable");
+const { ɵobservePhoenixSocketDrop$, ɵrealtimeReconnectDelayMs } =
+  await import("../utils/realtime-reconnect");
 
 type PhoenixSocketSession =
   import("../utils/phoenix-observable").ɵPhoenixSocketSession;
@@ -201,5 +203,59 @@ describe("phoenix observable utilities", () => {
     expect(error?.message).toContain("2 consecutive errors");
 
     subscription.unsubscribe();
+  });
+  it("does not count close signals toward health: a failed connection reports both", () => {
+    phoenix.sockets.splice(0);
+    const socket$ = ɵphoenixSocket$({
+      url: "ws://localhost:4000/client",
+    });
+
+    let error = null as Error | null;
+    const subscription = ɵobservePhoenixSocketHealth$(
+      ɵobservePhoenixSocketSignals$(socket$),
+      2,
+    ).subscribe({
+      error: (value) => {
+        error = value;
+      },
+    });
+
+    const socket = phoenix.sockets[0]!;
+    socket.triggerError(new Error("first"));
+    socket.triggerClose({ code: 1006 });
+    expect(error).toBeNull();
+
+    subscription.unsubscribe();
+  });
+
+  it("reports a socket drop once, on its first error or close", () => {
+    phoenix.sockets.splice(0);
+    const socket$ = ɵphoenixSocket$({
+      url: "ws://localhost:4000/client",
+    });
+
+    const drops: string[] = [];
+    const subscription = ɵobservePhoenixSocketDrop$(
+      ɵobservePhoenixSocketSignals$(socket$),
+    ).subscribe((signal) => drops.push(signal.type));
+
+    const socket = phoenix.sockets[0]!;
+    socket.triggerOpen();
+    expect(drops).toEqual([]);
+    socket.triggerClose({ code: 1006 });
+    socket.triggerError(new Error("after close"));
+    expect(drops).toEqual(["close"]);
+
+    subscription.unsubscribe();
+  });
+});
+
+describe("realtime reconnect delay", () => {
+  it("doubles from 1 s to a 30 s cap, with up to half of it random", () => {
+    expect(ɵrealtimeReconnectDelayMs(1, () => 0)).toBe(500);
+    expect(ɵrealtimeReconnectDelayMs(1, () => 1)).toBe(1_000);
+    expect(ɵrealtimeReconnectDelayMs(2, () => 0)).toBe(1_000);
+    expect(ɵrealtimeReconnectDelayMs(6, () => 1)).toBe(30_000);
+    expect(ɵrealtimeReconnectDelayMs(50, () => 0)).toBe(15_000);
   });
 });

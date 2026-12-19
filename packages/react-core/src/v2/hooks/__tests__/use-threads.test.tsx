@@ -10,10 +10,7 @@ import {
   vi,
 } from "vitest";
 import { useCopilotKit } from "../../context";
-import {
-  CopilotKitCoreRuntimeConnectionStatus,
-  ɵMAX_SOCKET_RETRIES,
-} from "@copilotkit/core";
+import { CopilotKitCoreRuntimeConnectionStatus } from "@copilotkit/core";
 
 vi.mock("../../context", () => ({
   useCopilotKit: vi.fn(),
@@ -811,7 +808,8 @@ describe("useThreads", () => {
     }
   });
 
-  it("tears down sockets after repeated connection failures", async () => {
+  it("tears down a dropped socket instead of reconnecting with its spent join token", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     fetchMock
       .mockReturnValueOnce(
         jsonResponse({ threads: sampleThreads, joinCode: "jc-1" }),
@@ -827,24 +825,15 @@ describe("useThreads", () => {
     const socket = getMockSockets()[0];
     const channel = socket.channels[0];
 
-    // Threshold is sourced from production (ɵMAX_SOCKET_RETRIES) so a
-    // future change to the retry budget cannot silently desync the test.
-    // We fire all errors inside a single act to keep the rxjs cleanup
-    // synchronous with the assertions, then check the pre-threshold and
-    // post-threshold states by inspecting the socket between iterations.
+    // The gateway deletes a join token on first use, so the first drop ends
+    // this socket; the store opens a new one with a new token.
     act(() => {
-      for (let index = 0; index < ɵMAX_SOCKET_RETRIES - 1; index += 1) {
-        socket.triggerError();
-      }
-      // Pre-threshold: teardown must NOT be premature.
-      expect(channel.left).toBe(false);
-      expect(socket.disconnected).toBe(false);
-      // The Nth error crosses the threshold and triggers teardown.
       socket.triggerError();
     });
 
     expect(channel.left).toBe(true);
     expect(socket.disconnected).toBe(true);
+    warn.mockRestore();
   });
 
   it("tears down the active socket on unmount", async () => {

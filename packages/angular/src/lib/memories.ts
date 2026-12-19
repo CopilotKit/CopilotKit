@@ -51,9 +51,10 @@ export interface MemoriesController {
   /**
    * Health of the realtime connection that streams live `memory_metadata`
    * deltas. Distinct from `isAvailable`/`error` (which describe the REST list
-   * route): `"connecting"` while the socket opens/joins, `"connected"` once
-   * live deltas are flowing, and `"unavailable"` once the socket permanently
-   * gives up — at which point the list is a frozen snapshot. Lets a template
+   * route): `"connecting"` while the socket opens/joins or reconnects after a drop,
+   * `"connected"` once live deltas are flowing, and `"unavailable"` once the
+   * join-token endpoint refuses the user or the channel join is rejected — at
+   * which point the list is a frozen snapshot. Lets a template
    * drop a "live" indicator instead of showing it over stale data.
    */
   realtimeStatus: Signal<MemoryRealtimeStatus>;
