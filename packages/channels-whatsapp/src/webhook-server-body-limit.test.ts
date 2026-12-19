@@ -231,15 +231,17 @@ interface StallOutcome {
  * writes one byte every 10 ms; a server that destroyed its socket answers
  * with a reset, which closes the client. A server that only half-closes
  * keeps taking the bytes, so this never resolves and the test times out.
+ * Rejects when the connection fails before it is established.
  */
 function stallExchange(
   port: number,
   payload: string | Buffer,
 ): Promise<StallOutcome> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let start = 0;
     let droppedAt = 0;
+    let connectError: Error | undefined;
     let probe: ReturnType<typeof setInterval> | undefined;
     const socket = connect({ host: HOST, port, allowHalfOpen: true }, () => {
       start = Date.now();
@@ -253,10 +255,18 @@ function stallExchange(
       markDropped();
       probe = setInterval(() => socket.write("x"), 10);
     });
-    // A reset is the expected way for this exchange to end.
-    socket.on("error", markDropped);
+    // A reset is the expected way for this exchange to end. An error before
+    // the connection is up is a test failure.
+    socket.on("error", (err) => {
+      if (start === 0) connectError = err;
+      markDropped();
+    });
     socket.on("close", () => {
       clearInterval(probe);
+      if (start === 0) {
+        reject(connectError ?? new Error("connection closed before connect"));
+        return;
+      }
       markDropped();
       resolve({
         response: Buffer.concat(chunks).toString("latin1"),
@@ -621,15 +631,21 @@ describe("WebhookServer request body limit", () => {
   it("logs the suppressed count on stop()", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port } = await startServer(64);
-    for (let i = 0; i < 5; i++) {
-      const out = await post(port, { body: jsonOfSize(65) });
-      expect(out.status).toBe(413);
+    let stopped = false;
+    try {
+      for (let i = 0; i < 5; i++) {
+        const out = await post(port, { body: jsonOfSize(65) });
+        expect(out.status).toBe(413);
+      }
+      expect(warnCalls(warn, LOG_413)).toHaveLength(1);
+      stopped = true;
+      await server.stop();
+      const calls = warnCalls(warn, LOG_413);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]![1]).toEqual({ suppressedSinceLastLog: 4 });
+    } finally {
+      if (!stopped) await server.stop();
     }
-    expect(warnCalls(warn, LOG_413)).toHaveLength(1);
-    await server.stop();
-    const calls = warnCalls(warn, LOG_413);
-    expect(calls).toHaveLength(2);
-    expect(calls[1]![1]).toEqual({ suppressedSinceLastLog: 4 });
   });
 
   it.each([
@@ -1018,7 +1034,7 @@ describe("WebhookServer request timeouts", () => {
     }
   }, 5_000);
 
-  it("drops a connection whose body stalls, logging at most one line", async () => {
+  it("drops a connection whose body stalls, logging exactly one line", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port, onEvent } = await startServer(64, { timeouts });
     try {
@@ -1027,7 +1043,13 @@ describe("WebhookServer request timeouts", () => {
         "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{",
       );
       expect(out.elapsedMs).toBeLessThan(2_500);
-      expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+      expect(warnCalls(warn, LOG_STREAM)).toHaveLength(1);
+      expect(warn.mock.calls[0]![1]).toEqual({
+        remoteAddress: expect.stringMatching(/\S/),
+        error: expect.any(String),
+        code: "ECONNRESET",
+      });
       expect(onEvent).not.toHaveBeenCalled();
     } finally {
       await server.stop();
@@ -1037,6 +1059,7 @@ describe("WebhookServer request timeouts", () => {
   it("drops a burst of stalled requests and logs one line for all of them", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port } = await startServer(64, { timeouts });
+    let stopped = false;
     try {
       const outs = await Promise.all(
         Array.from({ length: 10 }, () =>
@@ -1047,9 +1070,15 @@ describe("WebhookServer request timeouts", () => {
         ),
       );
       for (const out of outs) expect(out.elapsedMs).toBeLessThan(2_500);
-      expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
-    } finally {
+      expect(warnCalls(warn, LOG_STREAM)).toHaveLength(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      stopped = true;
       await server.stop();
+      const calls = warnCalls(warn, LOG_STREAM);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]![1]).toEqual({ suppressedSinceLastLog: 9 });
+    } finally {
+      if (!stopped) await server.stop();
     }
   }, 5_000);
 });
