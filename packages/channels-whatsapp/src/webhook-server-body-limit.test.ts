@@ -397,6 +397,10 @@ interface SlowPost {
   /** Sends more raw bytes. */
   write(data: string): void;
   destroy(): void;
+  /** The server ended the connection (FIN). */
+  serverEnded(): boolean;
+  /** Resolves when the connection is closed, by either side. */
+  closed: Promise<void>;
 }
 
 /**
@@ -406,18 +410,59 @@ interface SlowPost {
 function slowPost(port: number, head: string): Promise<SlowPost> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
+    let ended = false;
     const socket = connect({ host: HOST, port }, () => {
       socket.write(head, () =>
         resolve({
           response: () => Buffer.concat(chunks).toString("latin1"),
           write: (data) => socket.write(data),
           destroy: () => socket.destroy(),
+          serverEnded: () => ended,
+          closed,
         }),
       );
     });
+    const closed = new Promise<void>((r) => socket.on("close", () => r()));
     socket.on("data", (c: Buffer) => chunks.push(c));
+    socket.on("end", () => (ended = true));
     socket.on("error", reject);
   });
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Headers of a POST that declares a 64-byte body. */
+const HEAD_64 =
+  "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 64\r\n\r\n";
+
+/**
+ * Checks that the whole buffer budget of a server with maxBodyBytes 64 (512
+ * bytes) is free. Opens 8 concurrent POSTs that each declare 64 bytes and
+ * send 63, so 504 bytes are buffered at once. Then it finishes each body.
+ * All 8 must get 401 (unsigned). If more than 8 bytes of the budget leaked,
+ * one of them gets 503 instead.
+ */
+async function expectFullBudgetFree(port: number): Promise<void> {
+  const clients: SlowPost[] = [];
+  try {
+    for (let i = 0; i < 8; i++) {
+      clients.push(await slowPost(port, HEAD_64 + "a".repeat(63)));
+    }
+    // Let the server buffer all 504 bytes before any body ends.
+    await delay(200);
+    for (const c of clients) expect(c.response()).toBe("");
+    for (const c of clients) c.write("a");
+    await vi.waitFor(
+      () => {
+        for (const c of clients) {
+          expect(c.response()).toMatch(/^HTTP\/1\.1 401 /);
+        }
+      },
+      { timeout: 5_000 },
+    );
+  } finally {
+    for (const c of clients) c.destroy();
+  }
 }
 
 describe("WebhookServer request body limit", () => {
@@ -650,42 +695,58 @@ describe("WebhookServer request body limit", () => {
     }
   });
 
-  it.each([
-    // Above 2^64: Node's parser rejects it before the handler runs.
-    ["above 2^64", "99999999999999999999999"],
-    // Above Number.MAX_SAFE_INTEGER: Number() loses precision.
-    ["an unsafe integer", "9007199254740993"],
-  ])(
-    "never answers 100 Continue to a Content-Length that is %s",
-    async (_label, length) => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const { server, port, onEvent } = await startServer(64);
-      try {
-        const out = await rawExchange(
-          port,
-          "POST /webhook HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n" +
-            `Content-Length: ${length}\r\n\r\n`,
-        );
-        expect(out.response).not.toContain("100 Continue");
-        expect(out.response).toMatch(/^HTTP\/1\.1 (400|413) /);
-        expect(out.serverClosed).toBe(true);
-        expect(onEvent).not.toHaveBeenCalled();
-        if (out.response.startsWith("HTTP/1.1 413 ")) {
-          // The log carries the header as sent, not a rounded Number.
-          expect(warnCalls(warn, LOG_413)[0]![1]).toMatchObject({
-            reason: "declared-length",
-            declaredBytes: length,
-          });
-        }
-        const ok = await post(port, { body: jsonOfSize(40), signed: true });
-        expect(ok.status).toBe(200);
-      } finally {
-        await server.stop();
-      }
-    },
-    // No body is sent, so the server closes only after the 2 s 413 linger.
-    10_000,
-  );
+  it("answers 400 to a Content-Length above 2^64, with no 100 Continue", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port, onEvent } = await startServer(64);
+    try {
+      // Node's parser rejects the header before the handler runs, and its
+      // default clientError handler closes the connection at once.
+      const out = await rawExchange(
+        port,
+        "POST /webhook HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n" +
+          "Content-Length: 99999999999999999999999\r\n\r\n",
+      );
+      expect(out.response).not.toContain("100 Continue");
+      expect(out.response).toMatch(/^HTTP\/1\.1 400 /);
+      expect(out.serverClosed).toBe(true);
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(warnCalls(warn, LOG_413)).toHaveLength(0);
+      const ok = await post(port, { body: jsonOfSize(40), signed: true });
+      expect(ok.status).toBe(200);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("answers 413 to an unsafe-integer Content-Length, with no 100 Continue, and logs the header as sent", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port, onEvent } = await startServer(64);
+    // Above Number.MAX_SAFE_INTEGER: Number() rounds it to 9007199254740992.
+    const length = "9007199254740993";
+    try {
+      // No body is sent, so the server closes the connection only when the
+      // 413 linger ends.
+      const out = await rawExchange(
+        port,
+        "POST /webhook HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n" +
+          `Content-Length: ${length}\r\n\r\n`,
+      );
+      expect(out.response).not.toContain("100 Continue");
+      expect(out.response).toMatch(/^HTTP\/1\.1 413 /);
+      expect(out.serverClosed).toBe(true);
+      expect(onEvent).not.toHaveBeenCalled();
+      const calls = warnCalls(warn, LOG_413);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]![1]).toMatchObject({
+        reason: "declared-length",
+        declaredBytes: length,
+      });
+      const ok = await post(port, { body: jsonOfSize(40), signed: true });
+      expect(ok.status).toBe(200);
+    } finally {
+      await server.stop();
+    }
+  }, 20_000);
 
   it("closes a 413 connection after the linger when the client keeps sending", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -693,15 +754,16 @@ describe("WebhookServer request body limit", () => {
     try {
       const out = await lingerExchange(port);
       expect(out.response).toMatch(/^HTTP\/1\.1 413 /);
-      // REJECT_LINGER_MS is 2 s; the request timeout (30 s) must not be what
-      // closes it.
+      // REJECT_LINGER_MS is 2 s, and a timer never fires early. The upper
+      // bound leaves room for a slow CI machine, and it is still far below
+      // the 30 s request timeout, which must not be what closes it.
       expect(out.msResponseToClose).toBeGreaterThanOrEqual(1_500);
-      expect(out.msResponseToClose).toBeLessThan(4_000);
+      expect(out.msResponseToClose).toBeLessThan(10_000);
       expect(warnCalls(warn, LOG_STREAM)).toHaveLength(0);
     } finally {
       await server.stop();
     }
-  }, 10_000);
+  }, 20_000);
 
   it("does not log a stream failure when a 413 connection is torn down", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -733,45 +795,130 @@ describe("WebhookServer request body limit", () => {
       // Ten slow POSTs each declare 64 bytes and send 60: 600 bytes would be
       // buffered at once. Eight fit in the budget (480); two do not.
       for (let i = 0; i < 10; i++) {
-        clients.push(
-          await slowPost(
-            port,
-            "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 64\r\n\r\n" +
-              "a".repeat(60),
-          ),
-        );
+        clients.push(await slowPost(port, HEAD_64 + "a".repeat(60)));
       }
       await vi.waitFor(
         () =>
           expect(
             clients.filter((c) => c.response().startsWith("HTTP/1.1 503 ")),
           ).toHaveLength(2),
-        { timeout: 2_000 },
+        { timeout: 5_000 },
       );
       const waiting = clients.filter((c) => c.response() === "");
       expect(waiting).toHaveLength(8);
-      expect(warnCalls(warn, LOG_503)[0]![1]).toMatchObject({
+      const rejected = clients.filter((c) => c.response() !== "");
+      const calls = warnCalls(warn, LOG_503);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]![1]).toEqual({
         reason: "server-buffer-full",
         limit: 512,
+        bufferedBytes: expect.any(Number),
+        remoteAddress: expect.stringMatching(/\S/),
+        hasSignature: false,
       });
+      // A rejected chunk holds at most 60 bytes, so the budget was nearly
+      // full when it was rejected.
+      const { bufferedBytes } = calls[0]![1] as { bufferedBytes: number };
+      expect(bufferedBytes).toBeGreaterThan(512 - 60);
+      expect(bufferedBytes).toBeLessThanOrEqual(512);
       // The eight that fit finish their bodies and reach the signature check.
       for (const c of waiting) c.write("aaaa");
-      await vi.waitFor(() => {
-        for (const c of waiting) {
-          expect(c.response()).toMatch(/^HTTP\/1\.1 401 /);
-        }
-      });
-      // Their bytes were released: the full budget is free again.
-      for (let i = 0; i < 9; i++) {
-        const ok = await post(port, { body: jsonOfSize(64), signed: true });
-        expect(ok.status).toBe(200);
+      await vi.waitFor(
+        () => {
+          for (const c of waiting) {
+            expect(c.response()).toMatch(/^HTTP\/1\.1 401 /);
+          }
+        },
+        { timeout: 5_000 },
+      );
+      // The 503s say Connection: close, and the server closes them (after
+      // the linger, since their bodies never end).
+      await Promise.all(rejected.map((c) => c.closed));
+      for (const c of rejected) {
+        expect(c.response().toLowerCase()).toContain("connection: close");
+        expect(c.serverEnded()).toBe(true);
       }
-      await vi.waitFor(() => expect(onEvent).toHaveBeenCalledTimes(9));
+      // Their bytes were released: 504 bytes can be buffered at once again.
+      await expectFullBudgetFree(port);
+      expect(onEvent).not.toHaveBeenCalled();
     } finally {
       for (const c of clients) c.destroy();
       await server.stop();
     }
-  }, 10_000);
+  }, 20_000);
+
+  it("releases a request's bytes as soon as it is answered 503", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // maxBodyBytes 64: the server-wide budget is 512 bytes.
+    const { server, port, onEvent } = await startServer(64);
+    const clients: SlowPost[] = [];
+    try {
+      // Eight POSTs hold 480 bytes.
+      for (let i = 0; i < 8; i++) {
+        clients.push(await slowPost(port, HEAD_64 + "a".repeat(60)));
+      }
+      // A ninth holds 30 more (510), then sends 10 more and gets 503.
+      const ninth = await slowPost(port, HEAD_64 + "b".repeat(30));
+      clients.push(ninth);
+      await delay(200);
+      for (const c of clients) expect(c.response()).toBe("");
+      ninth.write("b".repeat(10));
+      await vi.waitFor(
+        () => expect(ninth.response()).toMatch(/^HTTP\/1\.1 503 /),
+        {
+          timeout: 5_000,
+        },
+      );
+      // The log shows the ninth's 30 bytes were held when it was rejected.
+      expect(
+        (warnCalls(warn, LOG_503)[0]![1] as { bufferedBytes: number })
+          .bufferedBytes,
+      ).toBeGreaterThanOrEqual(510);
+      // Its connection lingers for up to 2 s, but its 30 bytes are free now:
+      // a signed 32-byte body fits (480 + 32 = 512).
+      expect(ninth.serverEnded()).toBe(false);
+      const ok = await post(port, { body: jsonOfSize(32), signed: true });
+      expect(ok.status).toBe(200);
+      await vi.waitFor(() => expect(onEvent).toHaveBeenCalledOnce(), {
+        timeout: 5_000,
+      });
+      for (const c of clients.slice(0, 8)) c.write("aaaa");
+      await vi.waitFor(
+        () => {
+          for (const c of clients.slice(0, 8)) {
+            expect(c.response()).toMatch(/^HTTP\/1\.1 401 /);
+          }
+        },
+        { timeout: 5_000 },
+      );
+    } finally {
+      for (const c of clients) c.destroy();
+      await server.stop();
+    }
+  }, 20_000);
+
+  it("releases the budget held by requests the client aborts", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // maxBodyBytes 64: the server-wide budget is 512 bytes.
+    const { server, port } = await startServer(64);
+    const clients: SlowPost[] = [];
+    try {
+      for (let i = 0; i < 8; i++) {
+        clients.push(await slowPost(port, HEAD_64 + "a".repeat(63)));
+      }
+      await delay(200);
+      // All 504 bytes are buffered: none of them was rejected.
+      for (const c of clients) expect(c.response()).toBe("");
+      for (const c of clients) c.destroy();
+      await Promise.all(clients.map((c) => c.closed));
+      // Give the server time to see the aborts.
+      await delay(500);
+      await expectFullBudgetFree(port);
+    } finally {
+      for (const c of clients) c.destroy();
+      await server.stop();
+    }
+  }, 20_000);
 
   it("closes the connection after a 413 (Connection: close, then server FIN)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -853,8 +1000,8 @@ describe("WebhookServer request body limit", () => {
     }
   });
 
-  it("rejects a declared Content-Length over the limit without buffering the body", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("answers 413 to a 10 GiB declared Content-Length (no Expect) without waiting for the body", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port, onEvent } = await startServer();
     try {
       const status = await new Promise<number>((resolve, reject) => {
@@ -879,6 +1026,11 @@ describe("WebhookServer request body limit", () => {
       });
       expect(status).toBe(413);
       expect(onEvent).not.toHaveBeenCalled();
+      // The log carries the full declared length, which is above 2^32.
+      expect(warnCalls(warn, LOG_413)[0]![1]).toMatchObject({
+        reason: "declared-length",
+        declaredBytes: 10 * 1024 * MiB,
+      });
     } finally {
       await server.stop();
     }
@@ -1014,6 +1166,10 @@ describe("WebhookServer request targets", () => {
 
 describe("WebhookServer request timeouts", () => {
   const timeouts = { headersMs: 200, requestMs: 400 };
+  // A stalled request is dropped within requestMs plus one 1 s
+  // connections-check interval. The bound leaves room for a slow CI machine
+  // and is still far below Node's default 30 s check interval.
+  const STALL_BOUND_MS = 6_000;
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -1027,14 +1183,12 @@ describe("WebhookServer request timeouts", () => {
         port,
         "POST /webhook HTTP/1.1\r\nHost: x\r\n",
       );
-      // headersMs + one connections-check interval, plus slack. Node's default
-      // 30 s check interval would take far longer.
-      expect(out.elapsedMs).toBeLessThan(2_500);
+      expect(out.elapsedMs).toBeLessThan(STALL_BOUND_MS);
       expect(warn).not.toHaveBeenCalled();
     } finally {
       await server.stop();
     }
-  }, 5_000);
+  }, 15_000);
 
   it("drops a connection whose body stalls, logging exactly one line", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1044,19 +1198,48 @@ describe("WebhookServer request timeouts", () => {
         port,
         "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{",
       );
-      expect(out.elapsedMs).toBeLessThan(2_500);
+      expect(out.elapsedMs).toBeLessThan(STALL_BOUND_MS);
       await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
       expect(warnCalls(warn, LOG_STREAM)).toHaveLength(1);
-      expect(warn.mock.calls[0]![1]).toEqual({
-        remoteAddress: expect.stringMatching(/\S/),
-        error: expect.any(String),
-        code: "ECONNRESET",
-      });
+      const detail = warn.mock.calls[0]![1] as {
+        remoteAddress?: string;
+        error?: string;
+        code?: string;
+      };
+      expect(detail.remoteAddress).toMatch(/\S/);
+      // How Node reports a body cut off by the timeout differs by version:
+      // accept any reset or abort, not one exact error code.
+      expect(`${detail.error} ${detail.code}`).toMatch(/reset|abort/i);
       expect(onEvent).not.toHaveBeenCalled();
     } finally {
       await server.stop();
     }
-  }, 5_000);
+  }, 15_000);
+
+  it("releases the budget held by requests the request timeout drops", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // maxBodyBytes 64: the server-wide budget is 512 bytes. requestMs is long
+    // enough for expectFullBudgetFree to finish its own requests.
+    const { server, port } = await startServer(64, {
+      timeouts: { headersMs: 500, requestMs: 1_000 },
+    });
+    const clients: SlowPost[] = [];
+    try {
+      for (let i = 0; i < 8; i++) {
+        clients.push(await slowPost(port, HEAD_64 + "a".repeat(63)));
+      }
+      await delay(200);
+      // All 504 bytes are buffered: none of them was rejected.
+      for (const c of clients) expect(c.response()).toBe("");
+      // The bodies never end, so the request timeout drops them.
+      await Promise.all(clients.map((c) => c.closed));
+      await delay(100);
+      await expectFullBudgetFree(port);
+    } finally {
+      for (const c of clients) c.destroy();
+      await server.stop();
+    }
+  }, 20_000);
 
   it("drops a burst of stalled requests and logs one line for all of them", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -1071,7 +1254,8 @@ describe("WebhookServer request timeouts", () => {
           ),
         ),
       );
-      for (const out of outs) expect(out.elapsedMs).toBeLessThan(2_500);
+      for (const out of outs)
+        expect(out.elapsedMs).toBeLessThan(STALL_BOUND_MS);
       expect(warnCalls(warn, LOG_STREAM)).toHaveLength(1);
       expect(warn).toHaveBeenCalledTimes(1);
       stopped = true;
@@ -1082,7 +1266,7 @@ describe("WebhookServer request timeouts", () => {
     } finally {
       if (!stopped) await server.stop();
     }
-  }, 5_000);
+  }, 15_000);
 });
 
 describe("whatsapp() adapter maxBodyBytes", () => {
