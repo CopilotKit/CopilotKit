@@ -32,10 +32,13 @@ export interface WhatsAppAdapterOptions {
   path?: string;
   /**
    * Largest inbound webhook POST body accepted, in bytes (default 5 MiB,
-   * 5 * 1024 * 1024). A larger declared Content-Length gets 413 at once. A
-   * body without a declared length (chunked) is cut off as soon as it goes
-   * over this size, and gets 413. Must be a positive safe integer; the
-   * adapter throws at construction otherwise.
+   * 5 * 1024 * 1024). A larger declared Content-Length gets 413 at once. For
+   * a body without a declared length (chunked), the server stops buffering
+   * once it goes over this size, answers 413, and closes the connection
+   * within about 2 s. All in-flight requests together may buffer at most 8
+   * times this; past that, new chunks get 503. Must be a positive safe
+   * integer no larger than 64 MiB; the adapter throws at construction
+   * otherwise.
    */
   maxBodyBytes?: number;
   /** Graph API version (default "v21.0"). */

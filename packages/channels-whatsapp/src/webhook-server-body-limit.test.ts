@@ -15,6 +15,8 @@ import { whatsapp } from "./adapter.js";
 const MiB = 1024 * 1024;
 const SECRET = "SECRET";
 const LOG_413 = "[whatsapp] webhook body over limit, answered 413:";
+const LOG_503 = "[whatsapp] webhook buffer budget full, answered 503:";
+const LOG_STREAM = "[whatsapp] webhook request stream failed:";
 
 const sign = (body: Buffer | string) =>
   "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex");
@@ -333,6 +335,79 @@ function streamEndlessBody(
   });
 }
 
+interface LingerOutcome {
+  /** Everything the server sent. */
+  response: string;
+  /** Milliseconds from the first response byte to the connection closing. */
+  msResponseToClose: number;
+}
+
+/**
+ * Sends a chunked POST whose first chunk (80 bytes) is over a 64-byte limit,
+ * then keeps sending a 16-byte chunk every 20 ms and never ends the body.
+ * Resolves when the connection closes, by FIN or by reset.
+ */
+function lingerExchange(port: number): Promise<LingerOutcome> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let firstByteAt = 0;
+    let connected = false;
+    let pump: ReturnType<typeof setInterval> | undefined;
+    const socket = connect({ host: HOST, port }, () => {
+      connected = true;
+      socket.write(
+        "POST /webhook HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" +
+          `50\r\n${"a".repeat(0x50)}\r\n`,
+      );
+      pump = setInterval(() => socket.write(`10\r\n${"b".repeat(16)}\r\n`), 20);
+    });
+    socket.on("data", (c: Buffer) => {
+      if (firstByteAt === 0) firstByteAt = Date.now();
+      chunks.push(c);
+    });
+    // The server may close with a reset while bytes are still in flight.
+    socket.on("error", (err) => {
+      if (!connected) reject(err);
+    });
+    socket.on("close", () => {
+      clearInterval(pump);
+      resolve({
+        response: Buffer.concat(chunks).toString("latin1"),
+        msResponseToClose: firstByteAt === 0 ? -1 : Date.now() - firstByteAt,
+      });
+    });
+  });
+}
+
+interface SlowPost {
+  /** Bytes the server has sent so far. */
+  response(): string;
+  /** Sends more raw bytes. */
+  write(data: string): void;
+  destroy(): void;
+}
+
+/**
+ * Opens a raw connection and sends `head` (request headers plus part of the
+ * body) in one write, then waits. Resolves once connected and written.
+ */
+function slowPost(port: number, head: string): Promise<SlowPost> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const socket = connect({ host: HOST, port }, () => {
+      socket.write(head, () =>
+        resolve({
+          response: () => Buffer.concat(chunks).toString("latin1"),
+          write: (data) => socket.write(data),
+          destroy: () => socket.destroy(),
+        }),
+      );
+    });
+    socket.on("data", (c: Buffer) => chunks.push(c));
+    socket.on("error", reject);
+  });
+}
+
 describe("WebhookServer request body limit", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -361,6 +436,20 @@ describe("WebhookServer request body limit", () => {
           maxBodyBytes: value,
         }),
     ).toThrow(/maxBodyBytes/);
+  });
+
+  it("throws at construction when maxBodyBytes is above the 64 MiB ceiling", () => {
+    const make = (maxBodyBytes: number) =>
+      new WebhookServer({
+        path: "/webhook",
+        verifyToken: "V",
+        appSecret: SECRET,
+        onEvent: async () => {},
+        maxBodyBytes,
+      });
+    expect(() => make(64 * MiB + 1)).toThrow(/maxBodyBytes.*64 MiB/);
+    expect(() => make(2 ** 30)).toThrow(/maxBodyBytes/);
+    expect(() => make(64 * MiB)).not.toThrow();
   });
 
   it.each([
@@ -551,7 +640,7 @@ describe("WebhookServer request body limit", () => {
   ])(
     "never answers 100 Continue to a Content-Length that is %s",
     async (_label, length) => {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const { server, port, onEvent } = await startServer(64);
       try {
         const out = await rawExchange(
@@ -563,14 +652,108 @@ describe("WebhookServer request body limit", () => {
         expect(out.response).toMatch(/^HTTP\/1\.1 (400|413) /);
         expect(out.serverClosed).toBe(true);
         expect(onEvent).not.toHaveBeenCalled();
+        if (out.response.startsWith("HTTP/1.1 413 ")) {
+          // The log carries the header as sent, not a rounded Number.
+          expect(warnCalls(warn, LOG_413)[0]![1]).toMatchObject({
+            reason: "declared-length",
+            declaredBytes: length,
+          });
+        }
         const ok = await post(port, { body: jsonOfSize(40), signed: true });
         expect(ok.status).toBe(200);
       } finally {
         await server.stop();
       }
     },
-    5_000,
+    // No body is sent, so the server closes only after the 2 s 413 linger.
+    10_000,
   );
+
+  it("closes a 413 connection after the linger when the client keeps sending", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64);
+    try {
+      const out = await lingerExchange(port);
+      expect(out.response).toMatch(/^HTTP\/1\.1 413 /);
+      // REJECT_LINGER_MS is 2 s; the request timeout (30 s) must not be what
+      // closes it.
+      expect(out.msResponseToClose).toBeGreaterThanOrEqual(1_500);
+      expect(out.msResponseToClose).toBeLessThan(4_000);
+      expect(warnCalls(warn, LOG_STREAM)).toHaveLength(0);
+    } finally {
+      await server.stop();
+    }
+  }, 10_000);
+
+  it("does not log a stream failure when a 413 connection is torn down", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(1024);
+    let stopped = false;
+    try {
+      // The client destroys the connection as soon as the 413 arrives, while
+      // the server still expects more body.
+      const out = await streamEndlessBody(port, 16 * MiB, 4096);
+      expect(out.status).toBe(413);
+      // The server sees the reset and aborts the request after the client is
+      // gone; give that time to happen (and to log, if it wrongly would).
+      await new Promise((r) => setTimeout(r, 300));
+      stopped = true;
+      await server.stop();
+      expect(warnCalls(warn, LOG_413)).toHaveLength(1);
+      expect(warnCalls(warn, LOG_STREAM)).toHaveLength(0);
+    } finally {
+      if (!stopped) await server.stop();
+    }
+  });
+
+  it("caps the bytes buffered across all in-flight requests at 8x maxBodyBytes", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // maxBodyBytes 64: the server-wide budget is 512 bytes.
+    const { server, port, onEvent } = await startServer(64);
+    const clients: SlowPost[] = [];
+    try {
+      // Ten slow POSTs each declare 64 bytes and send 60: 600 bytes would be
+      // buffered at once. Eight fit in the budget (480); two do not.
+      for (let i = 0; i < 10; i++) {
+        clients.push(
+          await slowPost(
+            port,
+            "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 64\r\n\r\n" +
+              "a".repeat(60),
+          ),
+        );
+      }
+      await vi.waitFor(
+        () =>
+          expect(
+            clients.filter((c) => c.response().startsWith("HTTP/1.1 503 ")),
+          ).toHaveLength(2),
+        { timeout: 2_000 },
+      );
+      const waiting = clients.filter((c) => c.response() === "");
+      expect(waiting).toHaveLength(8);
+      expect(warnCalls(warn, LOG_503)[0]![1]).toMatchObject({
+        reason: "server-buffer-full",
+        limit: 512,
+      });
+      // The eight that fit finish their bodies and reach the signature check.
+      for (const c of waiting) c.write("aaaa");
+      await vi.waitFor(() => {
+        for (const c of waiting) {
+          expect(c.response()).toMatch(/^HTTP\/1\.1 401 /);
+        }
+      });
+      // Their bytes were released: the full budget is free again.
+      for (let i = 0; i < 9; i++) {
+        const ok = await post(port, { body: jsonOfSize(64), signed: true });
+        expect(ok.status).toBe(200);
+      }
+      await vi.waitFor(() => expect(onEvent).toHaveBeenCalledTimes(9));
+    } finally {
+      for (const c of clients) c.destroy();
+      await server.stop();
+    }
+  }, 10_000);
 
   it("closes the connection after a 413 (Connection: close, then server FIN)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
