@@ -78,7 +78,7 @@ class RateLimitedWarn {
   constructor(private readonly message: string) {}
 
   warn(detail: object): void {
-    const now = Date.now();
+    const now = performance.now();
     if (now - this.lastAt < REJECTION_LOG_INTERVAL_MS) {
       this.suppressed++;
       if (!this.flushTimer) {
@@ -95,7 +95,7 @@ class RateLimitedWarn {
 
   /** Logs the suppressed count now, if there is one. */
   flush(): void {
-    if (this.suppressed > 0) this.log(Date.now(), {});
+    if (this.suppressed > 0) this.log(performance.now(), {});
     else this.clearTimer();
   }
 

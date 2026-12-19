@@ -466,7 +466,7 @@ describe("WebhookServer request body limit", () => {
   });
 
   it("rate-limits the 413 log: a burst logs one line, the next line carries the suppressed count", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port } = await startServer(64);
     try {
@@ -477,7 +477,7 @@ describe("WebhookServer request body limit", () => {
       }
       expect(warnCalls(warn, LOG_413)).toHaveLength(1);
 
-      vi.setSystemTime(Date.now() + REJECTION_LOG_INTERVAL_MS);
+      vi.advanceTimersByTime(REJECTION_LOG_INTERVAL_MS);
       const out = await post(port, { body: jsonOfSize(65) });
       expect(out.status).toBe(413);
       const calls = warnCalls(warn, LOG_413);
@@ -488,8 +488,30 @@ describe("WebhookServer request body limit", () => {
     }
   });
 
+  it("keeps logging on the monotonic clock when the wall clock steps back", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64);
+    try {
+      expect((await post(port, { body: jsonOfSize(65) })).status).toBe(413);
+      expect(warnCalls(warn, LOG_413)).toHaveLength(1);
+      // An NTP step or VM resume moves the wall clock back one hour. setSystemTime
+      // does not move performance.now().
+      vi.setSystemTime(Date.now() - 60 * 60 * 1000);
+      vi.advanceTimersByTime(REJECTION_LOG_INTERVAL_MS);
+      expect((await post(port, { body: jsonOfSize(65) })).status).toBe(413);
+      expect(warnCalls(warn, LOG_413)).toHaveLength(2);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("logs the suppressed count when the interval ends with no later rejection", async () => {
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    // The fake setTimeout also catches the 413 linger timer; that is safe here
+    // because post() sends the whole body, so the request end closes the socket.
+    vi.useFakeTimers({
+      toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
+    });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port } = await startServer(64);
     try {
