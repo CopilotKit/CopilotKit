@@ -273,6 +273,19 @@ export const ɵREFRESH_RETRY_MAX_MS = 30_000;
  */
 export const ɵREFRESH_GIVE_UP_MS = 5 * 60_000;
 
+/**
+ * Thrown by a `refreshJoinToken` callback when there is nothing to reconnect
+ * to (for example, the run ended while the socket was down). The socket does
+ * not retry: it reports a fatal error at once, so the caller's health check
+ * gives up without waiting.
+ */
+export class ɵJoinTokenRefreshStoppedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JoinTokenRefreshStoppedError";
+  }
+}
+
 function ɵtoError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
@@ -289,10 +302,19 @@ function ɵtoError(error: unknown): Error {
  * capped, jittered backoff and does not count toward the caller's health
  * check. Only when refreshes keep failing for {@link ɵREFRESH_GIVE_UP_MS} does
  * the guard report a fatal error that carries the last refresh error. With no
- * `refresh`, a later attempt reports a fatal error at once.
+ * `refresh`, a later attempt reports a fatal error at once, and so does a
+ * refresh that throws {@link ɵJoinTokenRefreshStoppedError}.
  *
- * `disconnect()` (phoenix.js calls it on `pagehide`) cancels a refresh in
- * flight or a pending retry, so a hidden page does not reconnect.
+ * If `connect()` throws after a refresh (for example, a bad URL), that counts
+ * as a failed connection and as a failed refresh: it is reported, and the
+ * guard tries again with a fresh token after the same backoff. phoenix.js only
+ * schedules a reconnect when a connection closes, so without this the socket
+ * would stay closed for good.
+ *
+ * `disconnect()` cancels a refresh in flight or a pending retry. So does
+ * `pagehide`: phoenix.js calls `disconnect()` on `pagehide` only while it has
+ * a connection, and it has none while a refresh is in flight. A hidden page
+ * therefore never reconnects; the guard tries again on `pageshow`.
  *
  * Returns a function that retires the socket: phoenix.js can still call
  * `connect()` after `disconnect()` (for example from a heartbeat timeout), and
@@ -307,12 +329,14 @@ function ɵguardOneUseJoinToken(
   const connect = socket.connect.bind(socket);
   const disconnect = socket.disconnect.bind(socket);
   let tokenUsed = false;
-  // Bumped by disconnect and retire: a refresh started before it is stale.
+  // Bumped by disconnect, pagehide and retire: a refresh started before is stale.
   let generation = 0;
   let refreshing = false;
   let refreshFailures = 0;
   let failingSince: number | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  // Set when pagehide cancelled a pending attempt, which pageshow resumes.
+  let resumeOnPageShow = false;
 
   const cancelPending = (): void => {
     generation += 1;
@@ -362,31 +386,60 @@ function ɵguardOneUseJoinToken(
       (token) => {
         if (started !== generation) return;
         refreshing = false;
-        refreshFailures = 0;
-        failingSince = undefined;
         params.join_token = token;
         tokenUsed = true;
         try {
           connect();
-        } catch (error) {
-          reportError(ɵtoError(error), false);
+        } catch (thrown) {
+          const error = ɵtoError(thrown);
+          reportError(error, false);
+          refreshFailed(error);
+          return;
         }
+        refreshFailures = 0;
+        failingSince = undefined;
       },
       (error: unknown) => {
         if (started !== generation) return;
         refreshing = false;
+        if (error instanceof ɵJoinTokenRefreshStoppedError) {
+          reportError(error, true);
+          return;
+        }
         refreshFailed(ɵtoError(error));
       },
     );
   }
 
+  const onPageHide = (): void => {
+    if (!refreshing && retryTimer === undefined) return;
+    cancelPending();
+    resumeOnPageShow = true;
+  };
+  const onPageShow = (): void => {
+    if (!resumeOnPageShow) return;
+    resumeOnPageShow = false;
+    attempt();
+  };
+  const page =
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function"
+      ? window
+      : undefined;
+  page?.addEventListener("pagehide", onPageHide);
+  page?.addEventListener("pageshow", onPageShow);
+
   socket.connect = attempt;
   socket.disconnect = () => {
     cancelPending();
+    resumeOnPageShow = false;
     disconnect();
   };
   return () => {
     cancelPending();
+    resumeOnPageShow = false;
+    page?.removeEventListener("pagehide", onPageHide);
+    page?.removeEventListener("pageshow", onPageShow);
     socket.connect = () => undefined;
   };
 }

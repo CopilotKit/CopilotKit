@@ -25,6 +25,7 @@ import {
   switchMap,
   take,
   takeUntil,
+  tap,
   timeout,
   withLatestFrom,
 } from "rxjs/operators";
@@ -1419,37 +1420,54 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
           };
           // The project channel never stays dead while the user channel lives:
           // after a session gives up, wait (long, capped, jittered backoff),
-          // mint a fresh token, and start a new session.
+          // mint a fresh token, and start a new session. A session that
+          // joined was healthy, so the backoff after it starts over.
           const projectChannel$ = (
             channelJoinToken: string | null,
             topic: string,
             restarts: number,
           ): Observable<ProjectChannelAction> =>
-            concat(
-              channelJoinToken === null
-                ? EMPTY
-                : projectSession$(channelJoinToken, topic),
-              timer(
-                ɵjitter(
-                  Math.min(
-                    PROJECT_RESTART_BASE_MS * 2 ** restarts,
-                    PROJECT_RESTART_MAX_MS,
+            defer(() => {
+              let joined = false;
+              const failedRestarts = () => (joined ? 0 : restarts);
+              return concat(
+                channelJoinToken === null
+                  ? EMPTY
+                  : projectSession$(channelJoinToken, topic).pipe(
+                      tap((event) => {
+                        if (
+                          memoryDomainEvents.projectRealtimeRestored.match(
+                            event,
+                          )
+                        ) {
+                          joined = true;
+                        }
+                      }),
+                    ),
+                defer(() =>
+                  timer(
+                    ɵjitter(
+                      Math.min(
+                        PROJECT_RESTART_BASE_MS * 2 ** failedRestarts(),
+                        PROJECT_RESTART_MAX_MS,
+                      ),
+                    ),
+                  ),
+                ).pipe(ignoreElements()),
+                defer(() => from(mintProjectJoinToken())).pipe(
+                  catchError((error: unknown) => {
+                    console.warn(
+                      `[memory] ${topic} could not get a fresh join token: ${errorMessage(error)}`,
+                      error,
+                    );
+                    return of(null);
+                  }),
+                  switchMap((token) =>
+                    projectChannel$(token, topic, failedRestarts() + 1),
                   ),
                 ),
-              ).pipe(ignoreElements()),
-              defer(() => from(mintProjectJoinToken())).pipe(
-                catchError((error: unknown) => {
-                  console.warn(
-                    `[memory] ${topic} could not get a fresh join token: ${errorMessage(error)}`,
-                    error,
-                  );
-                  return of(null);
-                }),
-                switchMap((token) =>
-                  projectChannel$(token, topic, restarts + 1),
-                ),
-              ),
-            );
+              );
+            });
 
           return defer(() => {
             const socket$ = ɵphoenixSocket$({

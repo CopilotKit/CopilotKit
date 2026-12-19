@@ -848,6 +848,74 @@ describe("IntelligenceAgent", () => {
       expect(socket.opts.params).toMatchObject({ join_token: "jt-2" });
     });
 
+    // A run that ended while the socket was down has nothing to restore (the
+    // connect route answers 204). The run must end now, not after minutes of
+    // refresh retries.
+    it("ends the run at once when the reconnect finds nothing to restore (204)", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+        )
+        .mockResolvedValue(new Response(null, { status: 204 }));
+      const agent = createAgent();
+      let outcome: "completed" | "errored" | undefined;
+      agent.run(defaultInput).subscribe({
+        next: () => {},
+        error: () => (outcome = "errored"),
+        complete: () => (outcome = "completed"),
+      });
+      await waitForConnection(agent);
+      getChannel(agent)!.triggerJoin("ok");
+
+      getSocket(agent)!.connect();
+      await vi.waitFor(() => expect(outcome).toBe("completed"), {
+        timeout: 2_000,
+      });
+
+      // The refresh, then the rejoin's connect: no retry loop.
+      expect(mockFetch.mock.calls.length).toBeLessThanOrEqual(3);
+    });
+
+    // A hung connect request must not hold the reconnect forever.
+    it("aborts a hung join-token refresh after 15s and tries again", async () => {
+      vi.useFakeTimers();
+      try {
+        const signals: AbortSignal[] = [];
+        mockFetch
+          .mockResolvedValueOnce(
+            await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+          )
+          .mockImplementationOnce(
+            (_url: string, init: RequestInit) =>
+              new Promise(() => {
+                signals.push(init.signal!);
+              }),
+          )
+          .mockResolvedValueOnce(
+            await jsonResponse(runtimeCredentials({ joinToken: "jt-2" })),
+          );
+        const agent = createAgent();
+        agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+        await waitForConnection(agent);
+        getChannel(agent)!.triggerJoin("ok");
+        const socket = getSocket(agent)!;
+
+        socket.connect();
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        expect(signals[0]?.aborted).toBe(false);
+
+        // Timed out: the request is aborted and retried after the backoff.
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(signals[0]?.aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(mockFetch).toHaveBeenCalledTimes(3);
+        expect(socket.opts.params).toMatchObject({ join_token: "jt-2" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     // A realtime endpoint that answers 503 never opens the socket. Each exhausted
     // session fetched fresh credentials and started over with no limit, so one chat
     // turn waited about 96 s before anything reached the developer (PE-84).

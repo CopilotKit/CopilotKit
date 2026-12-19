@@ -9,85 +9,22 @@ import type {
   ɵPhoenixSocketLike,
   ɵPhoenixSocketSignal,
 } from "../utils/phoenix-observable";
-
-/**
- * A WebSocket stand-in for the real phoenix.js Socket, so these tests run
- * phoenix.js's own reconnect logic. Each instance is one connection attempt.
- */
-class FakeWebSocket {
-  static attempts: FakeWebSocket[] = [];
-  /** When set, the next constructor call throws it (and clears it). */
-  static throwOnNext: Error | null = null;
-  readyState = 0;
-  binaryType = "arraybuffer";
-  onopen: ((event: unknown) => void) | null = null;
-  onerror: ((event: unknown) => void) | null = null;
-  onclose: ((event: unknown) => void) | null = null;
-  onmessage: ((event: unknown) => void) | null = null;
-
-  constructor(public url: string) {
-    const error = FakeWebSocket.throwOnNext;
-    if (error) {
-      FakeWebSocket.throwOnNext = null;
-      throw error;
-    }
-    FakeWebSocket.attempts.push(this);
-  }
-
-  get joinToken(): string | null {
-    return new URL(this.url).searchParams.get("join_token");
-  }
-
-  send(): void {}
-
-  close(code = 1000): void {
-    if (this.readyState === 3) return;
-    this.readyState = 3;
-    this.onclose?.({ code, wasClean: true });
-  }
-
-  /** The gateway accepts the handshake. */
-  open(): void {
-    this.readyState = 1;
-    this.onopen?.({});
-  }
-
-  /** The connection drops, or the gateway refuses the handshake. */
-  drop(): void {
-    this.readyState = 3;
-    this.onerror?.({});
-    this.onclose?.({ code: 1006, wasClean: false });
-  }
-}
-
-const tokensSent = () => FakeWebSocket.attempts.map((ws) => ws.joinToken);
-const last = () => FakeWebSocket.attempts[FakeWebSocket.attempts.length - 1]!;
+import {
+  FakeWebSocket,
+  controlledRefresh,
+  lastAttempt as last,
+  tokensSent,
+} from "./phoenix-fake-websocket";
 
 /** How long refreshes may fail before the socket gives up (5 minutes). */
 const REFRESH_GIVE_UP_MS = 5 * 60_000;
-
-/** A refresh whose calls the test settles one by one. */
-function controlledRefresh() {
-  const pending: Array<{
-    resolve: (token: string) => void;
-    reject: (error: Error) => void;
-  }> = [];
-  const refresh = vi.fn(
-    () =>
-      new Promise<string>((resolve, reject) => {
-        pending.push({ resolve, reject });
-      }),
-  );
-  return { refresh, pending };
-}
 
 describe("one-use join tokens on a real phoenix.js socket", () => {
   let subscription: Subscription | undefined;
 
   beforeEach(() => {
     vi.useFakeTimers();
-    FakeWebSocket.attempts = [];
-    FakeWebSocket.throwOnNext = null;
+    FakeWebSocket.reset();
   });
 
   afterEach(() => {
@@ -297,6 +234,38 @@ describe("one-use join tokens on a real phoenix.js socket", () => {
 
     expect(signals.at(-1)).toMatchObject({ type: "error" });
     expect((signals.at(-1) as { error: Error }).error.message).toBe("bad url");
+
+    // phoenix.js schedules no reconnect (no connection ever closed), so the
+    // guard must: after the backoff it mints a fresh token and connects.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    pending[1]!.resolve("jt-3");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tokensSent()).toEqual(["jt-1", "jt-3"]);
+  });
+
+  it("gives up on a connect that keeps throwing, so the caller can see it", async () => {
+    let minted = 1;
+    const refresh = vi.fn(async () => `jt-${++minted}`);
+    const socket$ = socket$For(refresh);
+    let gaveUp: Error | undefined;
+    subscription = ɵobservePhoenixSocketHealth$(
+      ɵobservePhoenixSocketSignals$(socket$),
+      5,
+      { minOutageMs: REFRESH_GIVE_UP_MS },
+    ).subscribe({ error: (error: Error) => (gaveUp = error) });
+    last().open();
+    // Every later connect throws.
+    FakeWebSocket.throwAlways = new Error("bad url");
+    last().drop();
+
+    await vi.advanceTimersByTimeAsync(REFRESH_GIVE_UP_MS + 60_000);
+
+    expect(gaveUp).toBeInstanceOf(Error);
+    expect(gaveUp!.message).toContain("bad url");
+    // Each throw counts toward the backoff: about 15 tries in 5 minutes
+    // with the 30s cap, not one a second.
+    expect(refresh.mock.calls.length).toBeLessThan(30);
   });
 
   describe("after teardown", () => {
@@ -358,20 +327,19 @@ describe("one-use join tokens on a real phoenix.js socket", () => {
     });
   });
 
-  it("does not reconnect a page hidden while a refresh is in flight", async () => {
+  it("does not connect after disconnect() while a refresh is in flight", async () => {
     const { refresh, pending } = controlledRefresh();
     const { socket } = connect(refresh);
     last().open();
     last().drop();
     await vi.advanceTimersByTimeAsync(200);
 
-    // phoenix.js disconnects on pagehide.
     socket().disconnect();
     pending[0]!.resolve("jt-2");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(tokensSent()).toEqual(["jt-1"]);
 
-    // pageshow connects again, with a fresh token.
+    // connect() again works, with a fresh token.
     socket().connect();
     await vi.advanceTimersByTimeAsync(0);
     pending[1]!.resolve("jt-3");
