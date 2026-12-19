@@ -1,9 +1,7 @@
 import { createServer } from "node:http";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { Socket } from "node:net";
 import type { AddressInfo } from "node:net";
-import type { Duplex } from "node:stream";
 import type { WebhookBody } from "./types.js";
 
 export interface WebhookServerArgs {
@@ -102,13 +100,8 @@ export class WebhookServer {
   private readonly args: WebhookServerArgs;
   private readonly maxBodyBytes: number;
   private server: Server | undefined;
-  /** Sockets that got a 413 and are discarding the rest of the body. */
-  private readonly lingering = new WeakSet<Duplex>();
   private readonly tooLargeLog = new RateLimitedWarn(
     "[whatsapp] webhook body over limit, answered 413:",
-  );
-  private readonly timeoutLog = new RateLimitedWarn(
-    "[whatsapp] webhook request timed out, answered 408:",
   );
   private readonly streamErrorLog = new RateLimitedWarn(
     "[whatsapp] webhook request stream failed:",
@@ -136,9 +129,9 @@ export class WebhookServer {
     // Without this listener Node answers "100 Continue" before the handler can
     // check Content-Length against the limit.
     this.server.on("checkContinue", (req, res) => this.handle(req, res, true));
-    this.server.on("clientError", (err, socket) =>
-      this.onClientError(err, socket),
-    );
+    // No "clientError" listener: Node's default answers a timeout (408) or a
+    // parse error (400/431/413) only when no response has started on the
+    // socket, then destroys the socket.
     await new Promise<void>((resolve) => this.server!.listen(port, resolve));
   }
 
@@ -215,14 +208,17 @@ export class WebhookServer {
   ): void {
     const limit = this.maxBodyBytes;
     let rejected = false;
-    // Listen so a stream failure on an accepted POST (for example, the client
-    // aborts mid-body) is logged. After a 413 the client is expected to drop
-    // the connection, so those errors are not logged.
-    req.on("error", (err) => {
+    // Listen so a stream failure on an accepted POST is logged: the client
+    // aborts mid-body, or the request timeout cuts the body off (Node then
+    // destroys the socket, which is the only log line for that timeout).
+    // After a 413 the connection is torn down on purpose (by the client, or
+    // by this server after REJECT_LINGER_MS), so those errors are not logged.
+    req.on("error", (err: NodeJS.ErrnoException) => {
       if (rejected) return;
       this.streamErrorLog.warn({
         remoteAddress: req.socket.remoteAddress,
         error: err.message,
+        code: err.code,
       });
     });
     const declared = Number(req.headers["content-length"]);
@@ -300,7 +296,6 @@ export class WebhookServer {
       remoteAddress: socket.remoteAddress,
       hasSignature: req.headers["x-hub-signature-256"] !== undefined,
     });
-    this.lingering.add(socket);
     res.writeHead(413, { connection: "close", "content-length": "0" });
     res.flushHeaders();
     let closed = false;
@@ -316,36 +311,6 @@ export class WebhookServer {
     socket.once("close", () => clearTimeout(timer));
     // Flowing mode with no buffering listener: the bytes are dropped.
     req.resume();
-  }
-
-  /**
-   * Replaces Node's default `clientError` handling so request timeouts are
-   * logged. Answers the way Node does: 408 for a timeout, 431 for oversized
-   * headers, 400 otherwise, then closes. A socket that already has a 413 on
-   * the wire, or that cannot be written, is only destroyed.
-   */
-  private onClientError(err: NodeJS.ErrnoException, socket: Duplex): void {
-    const timedOut = err.code === "ERR_HTTP_REQUEST_TIMEOUT";
-    if (timedOut) {
-      this.timeoutLog.warn({
-        remoteAddress:
-          socket instanceof Socket ? socket.remoteAddress : undefined,
-      });
-    }
-    if (
-      err.code === "ECONNRESET" ||
-      !socket.writable ||
-      this.lingering.has(socket)
-    ) {
-      socket.destroy();
-      return;
-    }
-    const status = timedOut
-      ? "408 Request Timeout"
-      : err.code === "HPE_HEADER_OVERFLOW"
-        ? "431 Request Header Fields Too Large"
-        : "400 Bad Request";
-    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
   }
 
   private verifySignature(raw: Buffer, signature: string | undefined): boolean {
