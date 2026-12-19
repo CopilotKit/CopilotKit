@@ -11,10 +11,11 @@ export interface WebhookServerArgs {
   /** Called (async, after the 200 ack) with the parsed webhook body. */
   onEvent: (body: WebhookBody) => Promise<void>;
   /**
-   * Largest POST body accepted, in bytes (default `DEFAULT_MAX_BODY_BYTES`).
-   * Must be a positive safe integer. A larger declared Content-Length gets 413
-   * without buffering the body. Any other body (chunked, or with no declared
-   * length) is buffered up to this many bytes, then gets 413.
+   * Largest POST body accepted, in bytes (default 5 MiB, 5 * 1024 * 1024).
+   * Must be a positive safe integer. A declared Content-Length above this
+   * gets 413 without buffering the body. A body without a declared length
+   * (chunked) is buffered; once more than this many bytes arrive, the buffer
+   * is dropped and the request gets 413.
    */
   maxBodyBytes?: number;
   /**
@@ -349,8 +350,9 @@ export class WebhookServer {
    * The status line and headers go out at once, which completes the response
    * for the client (Content-Length: 0). The connection stays open while the
    * server reads and discards what the client still sends, so the close does
-   * not turn into a TCP reset that destroys the unread 413. It closes when the
-   * request ends or after REJECT_LINGER_MS, whichever comes first.
+   * not turn into a TCP reset that destroys the unread 413. When the request
+   * ends or REJECT_LINGER_MS passes, whichever comes first, the server ends
+   * the response and destroys the socket.
    */
   private rejectTooLarge(
     req: IncomingMessage,
@@ -376,7 +378,8 @@ export class WebhookServer {
     timer.unref();
     req.once("end", close);
     socket.once("close", () => clearTimeout(timer));
-    // Flowing mode with no buffering listener: the bytes are dropped.
+    // Flowing mode. Any handlePost "data" listener ignores chunks once
+    // rejected, so the bytes are dropped.
     req.resume();
   }
 
