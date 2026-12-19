@@ -48,10 +48,24 @@ type RenderToolConfig<S extends StandardSchemaV1> = {
   agentId?: string;
 };
 
+// A render function and a component get separate overloads. `Component`
+// includes `FunctionalComponent`, whose call signature differs from the
+// render function's, so with one `render` union TypeScript can't type the
+// props of an inline render function (they become implicit `any`). The
+// function overloads come first so an inline render function matches them.
 export function useRenderTool(
   config: {
     name: "*";
-    render: ((props: any) => VNodeChild) | Component<any>;
+    render: (props: any) => VNodeChild;
+    agentId?: string;
+  },
+  deps?: WatchSource<unknown>[],
+): void;
+
+export function useRenderTool(
+  config: {
+    name: "*";
+    render: Component<any>;
     agentId?: string;
   },
   deps?: WatchSource<unknown>[],
@@ -61,9 +75,17 @@ export function useRenderTool<S extends StandardSchemaV1>(
   config: {
     name: string;
     parameters: S;
-    render:
-      | ((props: RenderToolProps<S>) => VNodeChild)
-      | Component<RenderToolProps<S>>;
+    render: (props: RenderToolProps<S>) => VNodeChild;
+    agentId?: string;
+  },
+  deps?: WatchSource<unknown>[],
+): void;
+
+export function useRenderTool<S extends StandardSchemaV1>(
+  config: {
+    name: string;
+    parameters: S;
+    render: Component<RenderToolProps<S>>;
     agentId?: string;
   },
   deps?: WatchSource<unknown>[],
