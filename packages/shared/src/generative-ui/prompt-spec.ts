@@ -1,3 +1,5 @@
+// Editing this file changes the prompts measured by tools/genui-eval.
+// Read tools/genui-eval/AGENTS.md before changing its wording or defaults.
 import {
   GENERATIVE_UI_AGENT_FUNCTION_CALLS,
   GENERATIVE_UI_RENDER_TOOL,
