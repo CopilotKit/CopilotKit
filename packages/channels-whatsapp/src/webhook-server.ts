@@ -11,22 +11,38 @@ export interface WebhookServerArgs {
   /** Called (async, after the 200 ack) with the parsed webhook body. */
   onEvent: (body: WebhookBody) => Promise<void>;
   /**
-   * Largest POST body accepted, in bytes (default 1 MiB). Larger requests get
-   * 413 and the connection is closed before the body is buffered.
+   * Largest POST body accepted, in bytes (default 5 MiB). Must be a positive
+   * integer. Larger requests get 413 and the connection is closed before the
+   * body is buffered.
    */
   maxBodyBytes?: number;
 }
 
-/** Default cap on an inbound webhook body. Meta webhook payloads are a few KB. */
-export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+/**
+ * Default cap on an inbound webhook body. Meta documents WhatsApp webhook
+ * payloads of up to about 3 MB, so 5 MiB leaves headroom.
+ */
+export const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
+
+function resolveMaxBodyBytes(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_MAX_BODY_BYTES;
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new RangeError(
+      `[whatsapp] maxBodyBytes must be a positive integer number of bytes, got ${String(value)}`,
+    );
+  }
+  return value;
+}
 
 /** Owns the inbound webhook HTTP server: GET verify + signed POST intake. */
 export class WebhookServer {
   private readonly args: WebhookServerArgs;
+  private readonly maxBodyBytes: number;
   private server: Server | undefined;
 
   constructor(args: WebhookServerArgs) {
     this.args = args;
+    this.maxBodyBytes = resolveMaxBodyBytes(args.maxBodyBytes);
   }
 
   address(): AddressInfo | null {
@@ -88,7 +104,7 @@ export class WebhookServer {
   }
 
   private handlePost(req: IncomingMessage, res: ServerResponse): void {
-    const limit = this.args.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+    const limit = this.maxBodyBytes;
     // A client that aborts mid-body makes `req` emit "error"; nothing to do.
     req.on("error", () => {});
     const declared = Number(req.headers["content-length"]);
