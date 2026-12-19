@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { createHmac } from "node:crypto";
 import { request } from "node:http";
-import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
+import type { OutgoingHttpHeaders } from "node:http";
 import { connect, createServer as createNetServer } from "node:net";
 import {
   WebhookServer,
@@ -79,8 +79,14 @@ function warnCalls(
 interface PostResult {
   status: number;
   sawContinue: boolean;
-  headers: IncomingHttpHeaders;
 }
+
+/**
+ * Matches raw response bytes that hold a complete 413 status line, after an
+ * optional 100 Continue.
+ */
+const FULL_413_STATUS_LINE =
+  /^(HTTP\/1\.1 100 [^\r\n]*\r\n\r\n)?HTTP\/1\.1 413 [^\r\n]*\r\n/;
 
 interface PostOpts {
   body: Buffer;
@@ -101,10 +107,13 @@ interface PostOpts {
 /**
  * Sends a request with raw `node:http` so the test controls Content-Length,
  * Transfer-Encoding and Expect: 100-continue, and can see the `continue`
- * event. Resolves with the HTTP status the server answered; rejects on any
- * socket error before a response, so a reset or refused connection can never
- * pass as a rejection. Destroys the client request once the response arrives,
- * so the test does not wait for the server to close the connection.
+ * event. Resolves with the HTTP status the server answered. A socket error
+ * before the response is parsed rejects, so a reset or refused connection can
+ * never pass as a rejection. The one exception: when the client already
+ * received a complete 413 status line, a reset that follows (for example
+ * EPIPE while the client still writes the body) resolves as that 413.
+ * Destroys the client request once the response arrives, so the test does
+ * not wait for the server to close the connection.
  */
 function post(port: number, opts: PostOpts): Promise<PostResult> {
   return new Promise((resolve, reject) => {
@@ -139,18 +148,26 @@ function post(port: number, opts: PostOpts): Promise<PostResult> {
       sawContinue = true;
       writeBody();
     });
+    let raw = "";
+    req.on("socket", (socket) => {
+      socket.on("data", (c: Buffer) => {
+        raw += c.toString("latin1");
+      });
+    });
     req.on("response", (res) => {
       settled = true;
       res.resume();
-      resolve({
-        status: res.statusCode ?? 0,
-        sawContinue,
-        headers: res.headers,
-      });
+      resolve({ status: res.statusCode ?? 0, sawContinue });
       req.destroy();
     });
     req.on("error", (err) => {
-      if (!settled) reject(err);
+      if (settled) return;
+      settled = true;
+      if (FULL_413_STATUS_LINE.test(raw)) {
+        resolve({ status: 413, sawContinue });
+        return;
+      }
+      reject(err);
     });
     if (opts.expectContinue) req.flushHeaders();
     else writeBody();
@@ -177,8 +194,9 @@ function rawExchange(
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let serverClosed = false;
-    const start = Date.now();
+    let start = 0;
     const socket = connect({ host: HOST, port }, () => {
+      start = Date.now();
       socket.write(payload);
     });
     socket.on("data", (c: Buffer) => chunks.push(c));
