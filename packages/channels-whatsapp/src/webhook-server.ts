@@ -1,7 +1,9 @@
 import { createServer } from "node:http";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { Socket } from "node:net";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import type { WebhookBody } from "./types.js";
 
 export interface WebhookServerArgs {
@@ -11,11 +13,17 @@ export interface WebhookServerArgs {
   /** Called (async, after the 200 ack) with the parsed webhook body. */
   onEvent: (body: WebhookBody) => Promise<void>;
   /**
-   * Largest POST body accepted, in bytes (default 5 MiB). Must be a positive
-   * integer. A larger declared Content-Length gets 413 before any body byte is
-   * read; a chunked body is buffered up to this many bytes, then gets 413.
+   * Largest POST body accepted, in bytes (default `DEFAULT_MAX_BODY_BYTES`).
+   * Must be a positive safe integer. A larger declared Content-Length gets 413
+   * without buffering the body. Any other body (chunked, or with no declared
+   * length) is buffered up to this many bytes, then gets 413.
    */
   maxBodyBytes?: number;
+  /**
+   * @internal Test hook: shorter request and headers timeouts, in ms.
+   * Defaults are REQUEST_TIMEOUT_MS and HEADERS_TIMEOUT_MS.
+   */
+  timeouts?: { requestMs: number; headersMs: number };
 }
 
 /**
@@ -31,17 +39,59 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 export const HEADERS_TIMEOUT_MS = 15_000;
 
 /**
+ * How often Node checks open requests against the timeouts above. A timeout
+ * fires up to this long after it expires (Node's default is 30 s).
+ */
+export const CONNECTIONS_CHECK_INTERVAL_MS = 1_000;
+
+/**
+ * Rejection logs (413, 408, aborted request streams) run before any signature
+ * check, so any client can trigger them. Each kind logs at most one line per
+ * this interval; the next line carries the count of suppressed ones.
+ */
+export const REJECTION_LOG_INTERVAL_MS = 10_000;
+
+/**
  * After a 413, how long the server keeps discarding request bytes before it
  * closes the connection. Closing while bytes are unread makes the kernel send
  * a TCP reset, which can reach the client before it reads the 413.
  */
 const REJECT_LINGER_MS = 2_000;
 
+type TooLargeDetail =
+  | { reason: "declared-length"; limit: number; declaredBytes: number }
+  | { reason: "received-bytes"; limit: number; receivedBytes: number };
+
+/** console.warn at most once per REJECTION_LOG_INTERVAL_MS. */
+class RateLimitedWarn {
+  private lastAt = Number.NEGATIVE_INFINITY;
+  private suppressed = 0;
+
+  constructor(private readonly message: string) {}
+
+  warn(detail: object): void {
+    const now = Date.now();
+    if (now - this.lastAt < REJECTION_LOG_INTERVAL_MS) {
+      this.suppressed++;
+      return;
+    }
+    this.lastAt = now;
+    const suppressed = this.suppressed;
+    this.suppressed = 0;
+    console.warn(
+      this.message,
+      suppressed > 0
+        ? { ...detail, suppressedSinceLastLog: suppressed }
+        : detail,
+    );
+  }
+}
+
 function resolveMaxBodyBytes(value: number | undefined): number {
   if (value === undefined) return DEFAULT_MAX_BODY_BYTES;
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new RangeError(
-      `[whatsapp] maxBodyBytes must be a positive integer number of bytes, got ${String(value)}`,
+      `[whatsapp] maxBodyBytes must be a positive safe integer number of bytes, got ${String(value)}`,
     );
   }
   return value;
@@ -52,6 +102,17 @@ export class WebhookServer {
   private readonly args: WebhookServerArgs;
   private readonly maxBodyBytes: number;
   private server: Server | undefined;
+  /** Sockets that got a 413 and are discarding the rest of the body. */
+  private readonly lingering = new WeakSet<Duplex>();
+  private readonly tooLargeLog = new RateLimitedWarn(
+    "[whatsapp] webhook body over limit, answered 413:",
+  );
+  private readonly timeoutLog = new RateLimitedWarn(
+    "[whatsapp] webhook request timed out, answered 408:",
+  );
+  private readonly streamErrorLog = new RateLimitedWarn(
+    "[whatsapp] webhook request stream failed:",
+  );
 
   constructor(args: WebhookServerArgs) {
     this.args = args;
@@ -66,14 +127,18 @@ export class WebhookServer {
   async start(port: number): Promise<void> {
     this.server = createServer(
       {
-        requestTimeout: REQUEST_TIMEOUT_MS,
-        headersTimeout: HEADERS_TIMEOUT_MS,
+        requestTimeout: this.args.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS,
+        headersTimeout: this.args.timeouts?.headersMs ?? HEADERS_TIMEOUT_MS,
+        connectionsCheckingInterval: CONNECTIONS_CHECK_INTERVAL_MS,
       },
       (req, res) => this.handle(req, res, false),
     );
     // Without this listener Node answers "100 Continue" before the handler can
     // check Content-Length against the limit.
     this.server.on("checkContinue", (req, res) => this.handle(req, res, true));
+    this.server.on("clientError", (err, socket) =>
+      this.onClientError(err, socket),
+    );
     await new Promise<void>((resolve) => this.server!.listen(port, resolve));
   }
 
@@ -91,9 +156,14 @@ export class WebhookServer {
     expectsContinue: boolean,
   ): void {
     const url = new URL(req.url ?? "/", "http://localhost");
+    const isWebhookPost =
+      req.method === "POST" && url.pathname === this.args.path;
+    // Only the webhook POST holds back the 100 until its length is checked;
+    // every other request gets it at once, as Node does by default.
+    if (expectsContinue && !isWebhookPost) res.writeContinue();
     // Health check — gives the Railway public domain a 200 to hit. The webhook
-    // itself lives at `this.args.path`; everything else 404s as before. Guard
-    // with `path !== "/"` so that if an operator configures the webhook AT the
+    // itself lives at `this.args.path`; everything else 404s. Guard with
+    // `path !== "/"` so that if an operator configures the webhook AT the
     // root, the Meta verify handshake (GET /?hub...) is not shadowed by health.
     if (
       req.method === "GET" &&
@@ -111,8 +181,7 @@ export class WebhookServer {
       return;
     }
     if (req.method === "GET") return this.handleVerify(url, res);
-    if (req.method === "POST")
-      return this.handlePost(req, res, expectsContinue);
+    if (isWebhookPost) return this.handlePost(req, res, expectsContinue);
     res.statusCode = 405;
     res.end();
   }
@@ -137,17 +206,24 @@ export class WebhookServer {
   ): void {
     const limit = this.maxBodyBytes;
     let rejected = false;
-    // Always listen: an unhandled "error" on `req` (for example, the client
-    // aborts mid-body) would crash the process. After a 413 the client is
-    // expected to drop the connection, so only errors on accepted POSTs log.
+    // Listen so a stream failure on an accepted POST (for example, the client
+    // aborts mid-body) is logged. After a 413 the client is expected to drop
+    // the connection, so those errors are not logged.
     req.on("error", (err) => {
       if (rejected) return;
-      console.warn("[whatsapp] webhook request stream failed:", err);
+      this.streamErrorLog.warn({
+        remoteAddress: req.socket.remoteAddress,
+        error: err.message,
+      });
     });
     const declared = Number(req.headers["content-length"]);
     if (Number.isFinite(declared) && declared > limit) {
       rejected = true;
-      this.rejectTooLarge(req, res, { limit, declaredBytes: declared });
+      this.rejectTooLarge(req, res, {
+        reason: "declared-length",
+        limit,
+        declaredBytes: declared,
+      });
       return;
     }
     if (expectsContinue) res.writeContinue();
@@ -159,7 +235,11 @@ export class WebhookServer {
       if (received > limit) {
         rejected = true;
         chunks.length = 0;
-        this.rejectTooLarge(req, res, { limit, receivedBytes: received });
+        this.rejectTooLarge(req, res, {
+          reason: "received-bytes",
+          limit,
+          receivedBytes: received,
+        });
         return;
       }
       chunks.push(c);
@@ -192,8 +272,7 @@ export class WebhookServer {
   }
 
   /**
-   * Answer 413 with `Connection: close`, then close the connection without
-   * buffering any more of the body.
+   * Answer 413 with `Connection: close` and stop buffering the body.
    *
    * The status line and headers go out at once, which completes the response
    * for the client (Content-Length: 0). The connection stays open while the
@@ -204,10 +283,15 @@ export class WebhookServer {
   private rejectTooLarge(
     req: IncomingMessage,
     res: ServerResponse,
-    detail: Record<string, number>,
+    detail: TooLargeDetail,
   ): void {
-    console.warn("[whatsapp] webhook body over limit, answered 413:", detail);
     const socket = req.socket;
+    this.tooLargeLog.warn({
+      ...detail,
+      remoteAddress: socket.remoteAddress,
+      hasSignature: req.headers["x-hub-signature-256"] !== undefined,
+    });
+    this.lingering.add(socket);
     res.writeHead(413, { connection: "close", "content-length": "0" });
     res.flushHeaders();
     let closed = false;
@@ -223,6 +307,36 @@ export class WebhookServer {
     socket.once("close", () => clearTimeout(timer));
     // Flowing mode with no buffering listener: the bytes are dropped.
     req.resume();
+  }
+
+  /**
+   * Replaces Node's default `clientError` handling so request timeouts are
+   * logged. Answers the way Node does: 408 for a timeout, 431 for oversized
+   * headers, 400 otherwise, then closes. A socket that already has a 413 on
+   * the wire, or that cannot be written, is only destroyed.
+   */
+  private onClientError(err: NodeJS.ErrnoException, socket: Duplex): void {
+    const timedOut = err.code === "ERR_HTTP_REQUEST_TIMEOUT";
+    if (timedOut) {
+      this.timeoutLog.warn({
+        remoteAddress:
+          socket instanceof Socket ? socket.remoteAddress : undefined,
+      });
+    }
+    if (
+      err.code === "ECONNRESET" ||
+      !socket.writable ||
+      this.lingering.has(socket)
+    ) {
+      socket.destroy();
+      return;
+    }
+    const status = timedOut
+      ? "408 Request Timeout"
+      : err.code === "HPE_HEADER_OVERFLOW"
+        ? "431 Request Header Fields Too Large"
+        : "400 Bad Request";
+    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
   }
 
   private verifySignature(raw: Buffer, signature: string | undefined): boolean {
