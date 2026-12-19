@@ -12,8 +12,8 @@ export interface WebhookServerArgs {
   onEvent: (body: WebhookBody) => Promise<void>;
   /**
    * Largest POST body accepted, in bytes (default 5 MiB). Must be a positive
-   * integer. Larger requests get 413 and the connection is closed before the
-   * body is buffered.
+   * integer. A larger declared Content-Length gets 413 before any body byte is
+   * read; a chunked body is buffered up to this many bytes, then gets 413.
    */
   maxBodyBytes?: number;
 }
@@ -136,24 +136,30 @@ export class WebhookServer {
     expectsContinue: boolean,
   ): void {
     const limit = this.maxBodyBytes;
-    // A client that aborts mid-body makes `req` emit "error"; nothing to do.
-    req.on("error", () => {});
+    let rejected = false;
+    // Always listen: an unhandled "error" on `req` (for example, the client
+    // aborts mid-body) would crash the process. After a 413 the client is
+    // expected to drop the connection, so only errors on accepted POSTs log.
+    req.on("error", (err) => {
+      if (rejected) return;
+      console.warn("[whatsapp] webhook request stream failed:", err);
+    });
     const declared = Number(req.headers["content-length"]);
     if (Number.isFinite(declared) && declared > limit) {
-      this.rejectTooLarge(req, res);
+      rejected = true;
+      this.rejectTooLarge(req, res, { limit, declaredBytes: declared });
       return;
     }
     if (expectsContinue) res.writeContinue();
     const chunks: Buffer[] = [];
     let received = 0;
-    let rejected = false;
     req.on("data", (c: Buffer) => {
       if (rejected) return;
       received += c.length;
       if (received > limit) {
         rejected = true;
         chunks.length = 0;
-        this.rejectTooLarge(req, res);
+        this.rejectTooLarge(req, res, { limit, receivedBytes: received });
         return;
       }
       chunks.push(c);
@@ -195,7 +201,12 @@ export class WebhookServer {
    * not turn into a TCP reset that destroys the unread 413. It closes when the
    * request ends or after REJECT_LINGER_MS, whichever comes first.
    */
-  private rejectTooLarge(req: IncomingMessage, res: ServerResponse): void {
+  private rejectTooLarge(
+    req: IncomingMessage,
+    res: ServerResponse,
+    detail: Record<string, number>,
+  ): void {
+    console.warn("[whatsapp] webhook body over limit, answered 413:", detail);
     const socket = req.socket;
     res.writeHead(413, { connection: "close", "content-length": "0" });
     res.flushHeaders();
