@@ -15,7 +15,6 @@ import {
 import {
   catchError,
   concatWith,
-  distinctUntilChanged,
   filter,
   finalize,
   ignoreElements,
@@ -1523,18 +1522,18 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             // "connecting" (phoenix.js is reconnecting), and the next open
             // means "connected" again (phoenix.js rejoins the channel). Only
             // after the first join: `join$` reports the first connect and a
-            // failed join. Repeated errors are dropped, so the give-up (which
-            // needs several errors in a row) cannot replace "unavailable".
+            // failed join. It stops at the give-up, so "unavailable" stays:
+            // after a clean close (no error signal) the give-up can be the
+            // first error after an open, and would otherwise read "connecting".
             let userJoined = false;
             const socketStatus$ = socketSignals$.pipe(
               filter(() => userJoined),
-              map((signal) => signal.type),
-              distinctUntilChanged(),
-              map((type) =>
-                type === "open"
+              map((signal) =>
+                signal.type === "open"
                   ? memoryDomainEvents.realtimeConnected({ sessionId })
                   : memoryDomainEvents.realtimeConnecting({ sessionId }),
               ),
+              takeUntil(fatalSocketShutdown$),
             );
             const metadata$ = channel$.pipe(
               switchMap(({ channel }: ɵPhoenixChannelSession) =>

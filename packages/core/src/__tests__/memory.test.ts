@@ -759,6 +759,38 @@ describe("memory store realtime", () => {
     store.stop();
   });
 
+  // A clean close (1001) sends no error signal, so the give-up can be the
+  // first error after an open. It must still end at "unavailable".
+  it("ends at 'unavailable' when refreshes fail after a clean close", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = await connectedRealtimeStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    const socket = phoenix.sockets[0]!;
+    socket.triggerOpen();
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    vi.useFakeTimers();
+    try {
+      socket.triggerClose({ code: 1001 });
+      socket.connect();
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await flushEffects();
+
+    const giveUps = warn.mock.calls.filter((call) =>
+      String(call[0]).includes("gave up"),
+    );
+    expect(giveUps).toHaveLength(1);
+    expect(store.getState().realtimeStatus).toBe("unavailable");
+
+    warn.mockRestore();
+    store.stop();
+  });
+
   it("does not report 'connected' when the socket first opens, before the join", async () => {
     const store = await connectedRealtimeStore();
 
