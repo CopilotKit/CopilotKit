@@ -10,7 +10,7 @@ All layers communicate via the **AG-UI protocol** — an event-based standard st
 
 ## Package Structure
 
-All packages live flat under `packages/` using the `@copilotkit/` scope. There is no v1/v2 split — the codebase is consolidated.
+All packages live flat under `packages/` using the `@copilotkit/` scope. `react-core` and `runtime` are dual-version packages: deprecated v1 implementations stay under `src/v1-deprecated/`, the package root is routed through `src/v1-deprecated-compatibility.ts`, and current code lives under `src/v2/` (published under the package's `/v2` subpaths). They remain a single published package; `src/v1-deprecated/` is not a public subpath. `react-ui` and `vue` also ship `src/v2/` trees.
 
 ## Packages
 
@@ -30,7 +30,7 @@ All packages live flat under `packages/` using the `@copilotkit/` scope. There i
 
 ## Request Lifecycle
 
-1. **Init**: Frontend creates `CopilotKitCore` → fetches agent info from runtime → creates a `ProxiedAgent` instance per remote agent.
+1. **Init**: Frontend creates `CopilotKitCore` → fetches agent info from runtime → creates a `ProxiedCopilotRuntimeAgent` instance per remote agent.
 2. **User sends message**: Message is added to the agent, then `runAgent()` is called.
 3. **HTTP request**: A POST is sent to the runtime with a `RunAgentInput` payload containing messages, registered tools, context, threadId, and state.
 4. **Runtime processing**: Request middleware runs → agent is resolved and cloned → `AgentRunner` executes the agent.
@@ -44,9 +44,9 @@ All packages live flat under `packages/` using the `@copilotkit/` scope. There i
 
 All agent↔UI communication is event-based. Events follow a structured lifecycle: `RUN_STARTED` → `STEP_STARTED` → message/tool events → `STEP_FINISHED` → `RUN_FINISHED`. Events are streamed over SSE and validated with Zod schemas. The `EventType` enum in `@ag-ui/core` defines all event types.
 
-### ProxiedAgent
+### ProxiedCopilotRuntimeAgent
 
-The frontend representation of a remote agent. Implements the `AbstractAgent` interface but translates calls into HTTP requests to the runtime, streaming SSE events back. Created automatically when the runtime reports available agents.
+The frontend representation of a remote agent, defined in `@copilotkit/core`. Implements the `AbstractAgent` interface but translates calls into HTTP requests to the runtime, streaming SSE events back. Created automatically when the runtime reports available agents.
 
 ### AgentRunner
 
@@ -98,7 +98,7 @@ Both accept a config object for fine-grained control:
 debug: {
   events: true,    // Log every event emitted/received (default: true)
   lifecycle: true,  // Log request/run lifecycle (default: true)
-  verbose: false,   // Log full payloads vs summaries (default: false in object form, true in boolean form)
+  verbose: false,   // Log full payloads vs summaries (default: false; boolean `debug: true` also leaves verbose off)
 }
 ```
 
@@ -106,7 +106,7 @@ debug: {
 
 **Runtime:** Agent run started, SSE stream opened/completed/errored, every AG-UI event emitted (with Pino structured logger).
 
-**Client:** The debug configuration is forwarded to the AG-UI transport layer (`transformChunks`). CopilotKit itself does not currently emit client-side `console.debug` calls — the flag configures the underlying AG-UI event pipeline for transport-level debug output.
+**Client:** The resolved debug configuration is threaded onto each proxied agent and forwarded to the AG-UI transport layer (the `HttpAgent` debug config and its `transformChunks` logger). CopilotKit core also emits client-side debug output through `logger` (an alias of `console` in `@copilotkit/shared`), for example the `parseToolArguments` fallback in `run-handler.ts`.
 
 ### Architecture
 
