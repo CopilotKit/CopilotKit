@@ -155,7 +155,7 @@ type TestMemoryState = {
   context: null;
   sessionId: number;
   available: boolean;
-  realtimeStatus: "connecting" | "connected" | "unavailable";
+  realtimeStatus: "connecting" | "connected" | "degraded" | "unavailable";
 };
 
 function createTestMemoryStore() {

@@ -365,9 +365,11 @@ deployment looks like from the client.
 
 `realtimeStatus` is separate from `isAvailable`, and reports the health of the
 live connection: `connecting` while the socket joins, `connected` once deltas
-are flowing, and `unavailable` once it has permanently given up. In that last
-state the list is a frozen snapshot, so use it to decide whether to show a live
-indicator rather than displaying one over stale data.
+are flowing, `degraded` while the user's own memories are live but project
+memories can be out of date (their channel is reconnecting), and `unavailable`
+once it has permanently given up. In that last state the list is a frozen
+snapshot, so use it to decide whether to show a live indicator rather than
+displaying one over stale data.
 </FrontendOnly>
 
 <FrontendOnly frontend="angular">
