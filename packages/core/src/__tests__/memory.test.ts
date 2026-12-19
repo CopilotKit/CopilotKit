@@ -712,6 +712,67 @@ describe("memory store realtime", () => {
     store.stop();
   });
 
+  // The outage budget keeps the socket alive for minutes, so a socket error
+  // itself must leave "connected": the UI must not show "live" while the
+  // socket is down.
+  it("reports 'connecting' while the socket is down and 'connected' when it opens again", async () => {
+    const store = await connectedRealtimeStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    const socket = phoenix.sockets[0]!;
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    socket.triggerError(new Error("gateway restarting"));
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connecting");
+
+    socket.triggerError(new Error("gateway restarting"));
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connecting");
+
+    socket.triggerOpen();
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    store.stop();
+  });
+
+  it("ends at 'unavailable' when a joined socket gives up after a long outage", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = await connectedRealtimeStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    const socket = phoenix.sockets[0]!;
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    socket.triggerError(new Error("gateway unreachable"));
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    for (let i = 0; i < 4; i += 1) {
+      socket.triggerError(new Error("gateway unreachable"));
+    }
+    vi.useRealTimers();
+    await flushEffects();
+
+    expect(store.getState().realtimeStatus).toBe("unavailable");
+
+    warn.mockRestore();
+    store.stop();
+  });
+
+  it("does not report 'connected' when the socket first opens, before the join", async () => {
+    const store = await connectedRealtimeStore();
+
+    phoenix.sockets[0]!.triggerOpen();
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connecting");
+
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    store.stop();
+  });
+
   // The project socket had no health check: while the user channel stayed up,
   // a failing project socket retried forever. Now it gives up, reports
   // "degraded", and starts again later with a fresh token.

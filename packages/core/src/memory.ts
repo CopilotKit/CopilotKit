@@ -15,6 +15,7 @@ import {
 import {
   catchError,
   concatWith,
+  distinctUntilChanged,
   filter,
   finalize,
   ignoreElements,
@@ -100,7 +101,7 @@ export type MemoryScope = "user" | "project";
  *
  * - `"connecting"` — fetching join credentials / opening the socket / joining
  *   the channel (the default, and the state every `contextChanged`/`stopped`
- *   resets to).
+ *   resets to), or reconnecting after the socket dropped.
  * - `"connected"` — the channel join succeeded; live deltas are flowing.
  * - `"degraded"` — the user channel is live, but the project channel
  *   (`project_meta:memories:<code>`) lost its connection, so project memories
@@ -1517,6 +1518,24 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             const fatalStatus$ = fatalSocketShutdown$.pipe(
               map(() => memoryDomainEvents.realtimeUnavailable({ sessionId })),
             );
+            // The health check waits minutes before it gives up, so the socket
+            // state itself drives the status in between: an error means
+            // "connecting" (phoenix.js is reconnecting), and the next open
+            // means "connected" again (phoenix.js rejoins the channel). Only
+            // after the first join: `join$` reports the first connect and a
+            // failed join. Repeated errors are dropped, so the give-up (which
+            // needs several errors in a row) cannot replace "unavailable".
+            let userJoined = false;
+            const socketStatus$ = socketSignals$.pipe(
+              filter(() => userJoined),
+              map((signal) => signal.type),
+              distinctUntilChanged(),
+              map((type) =>
+                type === "open"
+                  ? memoryDomainEvents.realtimeConnected({ sessionId })
+                  : memoryDomainEvents.realtimeConnecting({ sessionId }),
+              ),
+            );
             const metadata$ = channel$.pipe(
               switchMap(({ channel }: ɵPhoenixChannelSession) =>
                 ɵobservePhoenixEvent$<MemoryMetadataEvent>(
@@ -1545,7 +1564,12 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
               // `ɵjoinPhoenixChannel$` emits `never` (it completes on success), so
               // this concat surfaces the connected status once the join resolves.
               concatWith(
-                of(memoryDomainEvents.realtimeConnected({ sessionId })),
+                defer(() => {
+                  userJoined = true;
+                  return of(
+                    memoryDomainEvents.realtimeConnected({ sessionId }),
+                  );
+                }),
               ),
               catchError((error) => {
                 console.warn(`[memory] failed to join ${primaryTopic}`, error);
@@ -1578,6 +1602,7 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
               metadata$,
               join$,
               projectMetadata$,
+              socketStatus$,
               fatalStatus$,
             ).pipe(
               takeUntil(
