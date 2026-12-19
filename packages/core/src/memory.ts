@@ -1072,6 +1072,30 @@ function createMemoryMutationObservable(
 }
 
 /**
+ * Mints fresh memory credentials for a socket reconnect and picks the token of
+ * the channel that reconnects.
+ */
+async function refreshMemoryJoinToken(
+  environment: MemoryEnvironment,
+  context: MemoryRuntimeContext,
+  sessionId: number,
+  pick: (credentials: {
+    joinToken?: string;
+    projectJoinToken?: string;
+  }) => string | undefined,
+): Promise<string> {
+  const result = await firstValueFrom(
+    createMemoryCredentialsFetchObservable(environment, context, sessionId),
+  );
+  if (memoryRestEvents.credentialsFailed.match(result)) throw result.error;
+  const token = memoryRestEvents.credentialsSucceeded.match(result)
+    ? pick(result)
+    : undefined;
+  if (!token) throw new Error("memory realtime credentials unavailable");
+  return token;
+}
+
+/**
  * Creates the framework-agnostic memory store: a REST snapshot on `setContext`,
  * server-authoritative add/update/remove mutations, and realtime
  * `memory_metadata` deltas off the injected `user_meta` event source — all
@@ -1279,6 +1303,15 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
                 reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
                 rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
               },
+              // The gateway consumes a join token on first use, so each
+              // reconnect mints a fresh one.
+              refreshJoinToken: () =>
+                refreshMemoryJoinToken(
+                  environment,
+                  context,
+                  sessionId,
+                  (c) => c.projectJoinToken,
+                ),
             }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
             const channel$ = ɵphoenixChannel$({ socket$, topic }).pipe(
               shareReplay({ bufferSize: 1, refCount: true }),
@@ -1304,7 +1337,23 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
                 return EMPTY;
               }),
             );
-            return merge(metadata$, join$);
+            // This socket has its own health check: without one, a socket
+            // that keeps failing would retry for as long as the user channel
+            // lives. Giving up only stops the project channel (silent degrade).
+            const projectSocketGaveUp$ = ɵobservePhoenixSocketHealth$(
+              ɵobservePhoenixSocketSignals$(socket$),
+              MAX_SOCKET_RETRIES,
+            ).pipe(
+              catchError(() => {
+                console.warn(
+                  `[memory] ${topic} WebSocket failed after ${MAX_SOCKET_RETRIES} attempts, giving up`,
+                );
+                return of(undefined);
+              }),
+            );
+            return merge(metadata$, join$).pipe(
+              takeUntil(projectSocketGaveUp$),
+            );
           };
 
           return defer(() => {
@@ -1315,6 +1364,12 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
                 reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
                 rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
               },
+              // The gateway consumes a join token on first use, so each
+              // reconnect mints a fresh one for the same channel.
+              refreshJoinToken: () =>
+                refreshMemoryJoinToken(environment, context, sessionId, (c) =>
+                  joinToken ? c.joinToken : c.projectJoinToken,
+                ),
             }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
             const channel$ = ɵphoenixChannel$({
               socket$,

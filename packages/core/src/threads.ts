@@ -966,6 +966,21 @@ function createThreadMetadataCredentialsObservable(
   });
 }
 
+/** Mints a fresh metadata join token for a socket reconnect. */
+async function refreshThreadMetadataJoinToken(
+  environment: ThreadEnvironment,
+  context: ThreadRuntimeContext,
+  sessionId: number,
+): Promise<string> {
+  const result = await firstValueFrom(
+    createThreadMetadataCredentialsObservable(environment, context, sessionId),
+  );
+  if (threadRestEvents.metadataCredentialsFailed.match(result)) {
+    throw result.error;
+  }
+  return result.joinToken;
+}
+
 function createThreadMutationObservable(
   environment: ThreadEnvironment,
   context: ThreadRuntimeContext,
@@ -1148,6 +1163,14 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
                 reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
                 rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
               },
+              // The gateway consumes a join token on first use, so each
+              // reconnect mints a fresh one.
+              refreshJoinToken: () =>
+                refreshThreadMetadataJoinToken(
+                  environment,
+                  context,
+                  action.sessionId,
+                ),
             }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
             const channel$ = ɵphoenixChannel$({
               socket$,

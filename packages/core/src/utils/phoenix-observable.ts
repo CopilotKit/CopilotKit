@@ -1,5 +1,15 @@
 import { Socket } from "phoenix";
-import { EMPTY, NEVER, Observable, concat, defer, of, throwError } from "rxjs";
+import {
+  EMPTY,
+  NEVER,
+  Observable,
+  Subject,
+  concat,
+  defer,
+  merge,
+  of,
+  throwError,
+} from "rxjs";
 import {
   filter,
   finalize,
@@ -46,6 +56,8 @@ export type ɵPhoenixChannelParams =
  */
 export interface ɵPhoenixSocketLike {
   connect(): void;
+  /** phoenix.js reports "connecting", "open", "closing" or "closed". */
+  connectionState?(): string;
   disconnect(): void;
   channel(topic: string, params?: ɵPhoenixChannelParams): ɵPhoenixChannelLike;
   onError(callback: (error?: unknown) => void): unknown;
@@ -89,6 +101,16 @@ export interface ɵPhoenixChannelSession {
 export interface ɵPhoenixSocketOptions {
   url: string;
   options?: Record<string, unknown>;
+  /**
+   * Mints a fresh join token for the next connection attempt.
+   *
+   * The gateway consumes `options.params.join_token` on the first connection
+   * attempt that reaches it, so phoenix.js must never reconnect with it. With
+   * this function, each reconnect waits for a fresh token. Without it, a
+   * socket whose params carry a `join_token` does not reconnect: it reports an
+   * error signal instead, and the caller's health check decides what to do.
+   */
+  refreshJoinToken?: () => Promise<string>;
 }
 
 /**
@@ -155,13 +177,40 @@ export function ɵphoenixSocket$(
   options: ɵPhoenixSocketOptions,
 ): Observable<ɵPhoenixSocketSession> {
   return defer(() => {
-    const socket = new Socket(options.url, {
+    const socketOptions: Record<string, unknown> = {
       heartbeatIntervalMs: 15_000,
       ...options.options,
-    } as ConstructorParameters<typeof Socket>[1]) as ɵPhoenixSocketLike;
-    const signals$ = ɵcreatePhoenixSocketSignals$(socket).pipe(
-      shareReplay({ bufferSize: 1, refCount: true }),
-    );
+    };
+    // A private copy: phoenix.js reads these params on every connection
+    // attempt, so the guard below swaps in a fresh token by updating it.
+    const joinTokenParams = ɵcopyJoinTokenParams(socketOptions.params);
+    if (joinTokenParams) {
+      socketOptions.params = joinTokenParams;
+      const reconnectAfterMs = socketOptions.reconnectAfterMs;
+      if (typeof reconnectAfterMs === "function") {
+        // Clients that lose the gateway together must not all come back in
+        // the same instant.
+        socketOptions.reconnectAfterMs = (tries: number) =>
+          ɵjitter((reconnectAfterMs as (tries: number) => number)(tries));
+      }
+    }
+    const socket = new Socket(
+      options.url,
+      socketOptions as ConstructorParameters<typeof Socket>[1],
+    ) as ɵPhoenixSocketLike;
+    const guardSignals = new Subject<ɵPhoenixSocketSignal>();
+    const signals$ = merge(
+      ɵcreatePhoenixSocketSignals$(socket),
+      guardSignals,
+    ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+    const retireSocket = joinTokenParams
+      ? ɵguardOneUseJoinToken(
+          socket,
+          joinTokenParams,
+          options.refreshJoinToken,
+          (error) => guardSignals.next({ type: "error", error }),
+        )
+      : () => undefined;
 
     socket.connect();
 
@@ -171,8 +220,112 @@ export function ɵphoenixSocket$(
         signals$,
       }),
       NEVER,
-    ).pipe(finalize(() => socket.disconnect()));
+    ).pipe(
+      finalize(() => {
+        retireSocket();
+        socket.disconnect();
+      }),
+    );
   });
+}
+
+type ɵJoinTokenParams = Record<string, unknown> & { join_token: string };
+
+function ɵcopyJoinTokenParams(params: unknown): ɵJoinTokenParams | undefined {
+  if (
+    params === null ||
+    typeof params !== "object" ||
+    typeof (params as { join_token?: unknown }).join_token !== "string"
+  ) {
+    return undefined;
+  }
+  return { ...(params as ɵJoinTokenParams) };
+}
+
+/** Scales a delay to a random value between half and all of it. */
+function ɵjitter(delayMs: number): number {
+  return Math.round(delayMs * (0.5 + Math.random() * 0.5));
+}
+
+const ɵREFRESH_RETRY_BASE_MS = 1_000;
+const ɵREFRESH_RETRY_MAX_MS = 30_000;
+
+/**
+ * Makes sure phoenix.js never sends a join token twice.
+ *
+ * phoenix.js reconnects by calling `socket.connect()` again, and it reads
+ * `params` on each attempt. The first attempt uses the token the socket was
+ * built with. Each later attempt first gets a fresh token from `refresh`, then
+ * connects with it. If `refresh` fails, the error is reported and the refresh
+ * is tried again after a capped, jittered backoff. With no `refresh`, a later
+ * attempt only reports an error.
+ *
+ * Returns a function that retires the socket: phoenix.js can still call
+ * `connect()` after `disconnect()` (for example from a heartbeat timeout), and
+ * a retired socket must stay closed.
+ */
+function ɵguardOneUseJoinToken(
+  socket: ɵPhoenixSocketLike,
+  params: ɵJoinTokenParams,
+  refresh: (() => Promise<string>) | undefined,
+  reportError: (error: Error) => void,
+): () => void {
+  const connect = socket.connect.bind(socket);
+  let tokenUsed = false;
+  let refreshing = false;
+  let retired = false;
+  let refreshFailures = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const attempt = (): void => {
+    if (retired || refreshing) return;
+    const state = socket.connectionState?.();
+    if (state === "connecting" || state === "open") return;
+    if (!tokenUsed) {
+      tokenUsed = true;
+      connect();
+      return;
+    }
+    if (!refresh) {
+      reportError(
+        new Error("Join token already used; not reconnecting with it"),
+      );
+      return;
+    }
+    refreshing = true;
+    refresh().then(
+      (token) => {
+        refreshing = false;
+        if (retired) return;
+        refreshFailures = 0;
+        params.join_token = token;
+        tokenUsed = true;
+        connect();
+      },
+      (error: unknown) => {
+        refreshing = false;
+        if (retired) return;
+        reportError(error instanceof Error ? error : new Error(String(error)));
+        refreshFailures += 1;
+        retryTimer = setTimeout(
+          attempt,
+          ɵjitter(
+            Math.min(
+              ɵREFRESH_RETRY_BASE_MS * 2 ** (refreshFailures - 1),
+              ɵREFRESH_RETRY_MAX_MS,
+            ),
+          ),
+        );
+      },
+    );
+  };
+
+  socket.connect = attempt;
+  return () => {
+    retired = true;
+    clearTimeout(retryTimer);
+    socket.connect = () => undefined;
+  };
 }
 
 /**

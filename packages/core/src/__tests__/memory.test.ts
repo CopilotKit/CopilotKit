@@ -627,6 +627,28 @@ describe("memory store realtime", () => {
     store.stop();
   });
 
+  // The project socket had no health check: while the user channel stayed up,
+  // a failing project socket retried forever.
+  it("gives up on a project socket that keeps failing, and keeps the user channel", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = await connectedProjectRealtimeStore();
+    const userSocket = phoenix.sockets[0]!;
+    const projectSocket = phoenix.sockets[1]!;
+
+    for (let i = 0; i < 5; i += 1) {
+      projectSocket.triggerError();
+    }
+    await flushEffects();
+
+    expect(projectSocket.disconnected).toBe(true);
+    expect(projectSocket.channels[0]?.left).toBe(true);
+    expect(userSocket.disconnected).toBe(false);
+    expect(store.getState().realtimeStatus).not.toBe("unavailable");
+
+    warn.mockRestore();
+    store.stop();
+  });
+
   it("opens the project channel when personal Memory is denied", async () => {
     const store = await connectedProjectOnlyRealtimeStore();
 

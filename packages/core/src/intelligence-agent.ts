@@ -14,6 +14,7 @@ import {
   combineLatest,
   defer,
   dematerialize,
+  firstValueFrom,
   merge,
   of,
   switchMap,
@@ -926,6 +927,10 @@ export class IntelligenceAgent extends AbstractAgent {
           reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
           rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
         },
+        // The gateway consumes a join token on first use, so each reconnect
+        // mints a fresh one. The channel rejoins in connect mode from the
+        // cursor, so the token is minted for connect mode too.
+        refreshJoinToken: () => this.refreshJoinToken(input),
       }).pipe(
         tap(({ socket }) => {
           ownSocket = socket as Socket;
@@ -1617,6 +1622,21 @@ export class IntelligenceAgent extends AbstractAgent {
       threadId: credentials.threadId,
       ...(runId === null ? {} : { runId }),
     };
+  }
+
+  /** Mints a fresh connect-mode join token for a socket reconnect. */
+  private async refreshJoinToken(input: RunAgentInput): Promise<string> {
+    const credentials = await firstValueFrom(
+      this.requestJoinCredentials$(
+        "connect",
+        input,
+        this.getReconnectCursor(input),
+      ),
+    );
+    if (credentials === null) {
+      throw new Error("No realtime connection to restore for this thread");
+    }
+    return credentials.joinToken;
   }
 
   private isSocketReconnectExhaustedError(error: unknown): boolean {
