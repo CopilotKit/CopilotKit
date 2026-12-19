@@ -774,6 +774,28 @@ describe("jsonSchemaToActionParameters", () => {
     ]);
   });
 
+  it("should degrade an array schema without items to string[]", () => {
+    const jsonSchema = {
+      type: "object",
+      properties: {
+        tags: {
+          type: "array",
+          description: "Tags",
+        },
+      },
+      required: ["tags"],
+    };
+
+    const result = jsonSchemaToActionParameters(jsonSchema as any);
+    expect(result).toEqual([
+      {
+        name: "tags",
+        type: "string[]",
+        description: "Tags",
+      },
+    ]);
+  });
+
   it("should ensure round-trip conversion works", () => {
     const originalParameters: Parameter[] = [
       { name: "name", type: "string", description: "User name" },
