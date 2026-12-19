@@ -18,8 +18,9 @@ export interface WebhookServerArgs {
    */
   maxBodyBytes?: number;
   /**
-   * @internal Test hook: shorter request and headers timeouts, in ms.
-   * Defaults are REQUEST_TIMEOUT_MS and HEADERS_TIMEOUT_MS.
+   * @internal Test hook: shorter request and headers timeouts, in ms. Both
+   * must be positive safe integers, with headersMs <= requestMs. Defaults
+   * are REQUEST_TIMEOUT_MS and HEADERS_TIMEOUT_MS.
    */
   timeouts?: { requestMs: number; headersMs: number };
 }
@@ -116,20 +117,42 @@ class RateLimitedWarn {
   }
 }
 
-function resolveMaxBodyBytes(value: number | undefined): number {
-  if (value === undefined) return DEFAULT_MAX_BODY_BYTES;
+function positiveSafeInteger(name: string, value: number): number {
   if (!Number.isSafeInteger(value) || value <= 0) {
     throw new RangeError(
-      `[whatsapp] maxBodyBytes must be a positive safe integer number of bytes, got ${String(value)}`,
+      `[whatsapp] ${name} must be a positive safe integer, got ${String(value)}`,
     );
   }
   return value;
+}
+
+function resolveMaxBodyBytes(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_MAX_BODY_BYTES;
+  return positiveSafeInteger("maxBodyBytes", value);
+}
+
+function resolveTimeouts(value: WebhookServerArgs["timeouts"]): {
+  requestMs: number;
+  headersMs: number;
+} {
+  if (value === undefined) {
+    return { requestMs: REQUEST_TIMEOUT_MS, headersMs: HEADERS_TIMEOUT_MS };
+  }
+  const requestMs = positiveSafeInteger("timeouts.requestMs", value.requestMs);
+  const headersMs = positiveSafeInteger("timeouts.headersMs", value.headersMs);
+  if (headersMs > requestMs) {
+    throw new RangeError(
+      `[whatsapp] timeouts.headersMs (${headersMs}) must not exceed timeouts.requestMs (${requestMs})`,
+    );
+  }
+  return { requestMs, headersMs };
 }
 
 /** Owns the inbound webhook HTTP server: GET verify + signed POST intake. */
 export class WebhookServer {
   private readonly args: WebhookServerArgs;
   private readonly maxBodyBytes: number;
+  private readonly timeouts: { requestMs: number; headersMs: number };
   private server: Server | undefined;
   private readonly tooLargeLog = new RateLimitedWarn(
     "[whatsapp] webhook body over limit, answered 413:",
@@ -141,6 +164,7 @@ export class WebhookServer {
   constructor(args: WebhookServerArgs) {
     this.args = args;
     this.maxBodyBytes = resolveMaxBodyBytes(args.maxBodyBytes);
+    this.timeouts = resolveTimeouts(args.timeouts);
   }
 
   address(): AddressInfo | null {
@@ -151,8 +175,8 @@ export class WebhookServer {
   async start(port: number): Promise<void> {
     this.server = createServer(
       {
-        requestTimeout: this.args.timeouts?.requestMs ?? REQUEST_TIMEOUT_MS,
-        headersTimeout: this.args.timeouts?.headersMs ?? HEADERS_TIMEOUT_MS,
+        requestTimeout: this.timeouts.requestMs,
+        headersTimeout: this.timeouts.headersMs,
         connectionsCheckingInterval: CONNECTIONS_CHECK_INTERVAL_MS,
       },
       (req, res) => this.handle(req, res, false),
@@ -257,8 +281,15 @@ export class WebhookServer {
         code: err.code,
       });
     });
-    const declared = Number(req.headers["content-length"]);
-    if (Number.isFinite(declared) && declared > limit) {
+    const header = req.headers["content-length"];
+    const declared = header === undefined ? undefined : Number(header);
+    // A declared length that is not a safe integer cannot be checked against
+    // the limit, so it counts as over the limit. (Node's parser already
+    // rejects most such values with a 400.)
+    if (
+      declared !== undefined &&
+      (!Number.isSafeInteger(declared) || declared > limit)
+    ) {
       rejected = true;
       this.rejectTooLarge(req, res, {
         reason: "declared-length",
