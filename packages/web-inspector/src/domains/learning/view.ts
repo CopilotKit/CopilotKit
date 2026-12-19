@@ -45,6 +45,13 @@ function renderErrorIcon(size: number): TemplateResult {
   `;
 }
 
+/**
+ * Renders the realtime-connection indicator in the Learning header. Only
+ * `"connected"` shows "live"; `"connecting"` shows an amber "reconnecting",
+ * `"degraded"` an orange "degraded" (the user channel is live but project
+ * memories may be stale while the project channel reconnects), and
+ * `"unavailable"` a grey "offline".
+ */
 function renderRealtimeIndicator(state: LearningState): TemplateResult {
   const status = state.memoriesRealtimeStatus;
   const connected = status === "connected";
@@ -52,14 +59,27 @@ function renderRealtimeIndicator(state: LearningState): TemplateResult {
     ? "#22c55e"
     : status === "connecting"
       ? "#f59e0b"
-      : "#9ca3af";
+      : status === "degraded"
+        ? "#f97316"
+        : "#9ca3af";
   const label = connected
     ? "live"
     : status === "connecting"
       ? "reconnecting"
-      : "offline";
+      : status === "degraded"
+        ? "degraded"
+        : "offline";
+  const title =
+    status === "degraded"
+      ? "Project memories may be out of date while their live connection is restored."
+      : nothing;
   return html`
-    <span class="cpk-learning-realtime" data-connected=${connected}>
+    <span
+      class="cpk-learning-realtime"
+      data-connected=${connected}
+      data-realtime-status=${status}
+      title=${title}
+    >
       <span
         class="cpk-learning-realtime-dot"
         style="background:${dotColor}"
