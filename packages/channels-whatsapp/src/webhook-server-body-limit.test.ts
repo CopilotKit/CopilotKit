@@ -452,6 +452,39 @@ describe("WebhookServer request body limit", () => {
     }
   });
 
+  it("logs the suppressed count when the interval ends with no later rejection", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64);
+    try {
+      for (let i = 0; i < 5; i++) {
+        const out = await post(port, { body: jsonOfSize(65) });
+        expect(out.status).toBe(413);
+      }
+      expect(warnCalls(warn, LOG_413)).toHaveLength(1);
+      vi.advanceTimersByTime(REJECTION_LOG_INTERVAL_MS);
+      const calls = warnCalls(warn, LOG_413);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]![1]).toEqual({ suppressedSinceLastLog: 4 });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("logs the suppressed count on stop()", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64);
+    for (let i = 0; i < 5; i++) {
+      const out = await post(port, { body: jsonOfSize(65) });
+      expect(out.status).toBe(413);
+    }
+    expect(warnCalls(warn, LOG_413)).toHaveLength(1);
+    await server.stop();
+    const calls = warnCalls(warn, LOG_413);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]![1]).toEqual({ suppressedSinceLastLog: 4 });
+  });
+
   it("closes the connection after a 413 (Connection: close, then server FIN)", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port } = await startServer(64);

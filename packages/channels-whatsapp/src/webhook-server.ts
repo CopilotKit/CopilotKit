@@ -43,9 +43,12 @@ export const HEADERS_TIMEOUT_MS = 15_000;
 export const CONNECTIONS_CHECK_INTERVAL_MS = 1_000;
 
 /**
- * Rejection logs (413, 408, aborted request streams) run before any signature
- * check, so any client can trigger them. Each kind logs at most one line per
- * this interval; the next line carries the count of suppressed ones.
+ * Rejection logs (413s and failed request streams, for example a body cut
+ * off by the request timeout) run before any signature check, so any client
+ * can trigger them. Each kind logs at most one line per this interval. Lines
+ * suppressed in an interval are counted, and the count is logged
+ * (`suppressedSinceLastLog`) with the next line, when the interval ends, or
+ * on stop(), whichever comes first.
  */
 export const REJECTION_LOG_INTERVAL_MS = 10_000;
 
@@ -60,10 +63,15 @@ type TooLargeDetail =
   | { reason: "declared-length"; limit: number; declaredBytes: number }
   | { reason: "received-bytes"; limit: number; receivedBytes: number };
 
-/** console.warn at most once per REJECTION_LOG_INTERVAL_MS. */
+/**
+ * console.warn at most once per REJECTION_LOG_INTERVAL_MS. A suppressed count
+ * is logged with the next line, by a timer at the end of the interval, or by
+ * flush().
+ */
 class RateLimitedWarn {
   private lastAt = Number.NEGATIVE_INFINITY;
   private suppressed = 0;
+  private flushTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly message: string) {}
 
@@ -71,8 +79,26 @@ class RateLimitedWarn {
     const now = Date.now();
     if (now - this.lastAt < REJECTION_LOG_INTERVAL_MS) {
       this.suppressed++;
+      if (!this.flushTimer) {
+        this.flushTimer = setTimeout(
+          () => this.flush(),
+          this.lastAt + REJECTION_LOG_INTERVAL_MS - now,
+        );
+        this.flushTimer.unref();
+      }
       return;
     }
+    this.log(now, detail);
+  }
+
+  /** Logs the suppressed count now, if there is one. */
+  flush(): void {
+    if (this.suppressed > 0) this.log(Date.now(), {});
+    else this.clearTimer();
+  }
+
+  private log(now: number, detail: object): void {
+    this.clearTimer();
     this.lastAt = now;
     const suppressed = this.suppressed;
     this.suppressed = 0;
@@ -82,6 +108,11 @@ class RateLimitedWarn {
         ? { ...detail, suppressedSinceLastLog: suppressed }
         : detail,
     );
+  }
+
+  private clearTimer(): void {
+    clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
   }
 }
 
@@ -136,11 +167,16 @@ export class WebhookServer {
   }
 
   async stop(): Promise<void> {
-    if (!this.server) return;
-    await new Promise<void>((resolve, reject) =>
-      this.server!.close((err) => (err ? reject(err) : resolve())),
-    );
-    this.server = undefined;
+    try {
+      if (!this.server) return;
+      await new Promise<void>((resolve, reject) =>
+        this.server!.close((err) => (err ? reject(err) : resolve())),
+      );
+      this.server = undefined;
+    } finally {
+      this.tooLargeLog.flush();
+      this.streamErrorLog.flush();
+    }
   }
 
   private handle(
