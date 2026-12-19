@@ -208,7 +208,7 @@ it("traps popup focus and restores it to the toggle when closed", async () => {
   ) as HTMLButtonElement;
   const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement;
   const closeButton = dialog.querySelector(
-    ".copilotkit-popup-close",
+    'button[aria-label="Close"]',
   ) as HTMLButtonElement;
 
   expect(dialog.getAttribute("aria-modal")).toBe("true");
@@ -243,7 +243,7 @@ it("restores sidebar focus to the toggle after the sidebar closes", async () => 
     ".copilotkit-toggle-btn",
   ) as HTMLButtonElement;
   const closeButton = view.container.querySelector(
-    ".copilotkit-sidebar-close",
+    'button[aria-label="Close"]',
   ) as HTMLButtonElement;
   closeButton.focus();
   await fireEvent.click(closeButton);

@@ -2,6 +2,8 @@
   import { tick } from "svelte";
   import CopilotChat from "./CopilotChat.svelte";
   import CopilotChatToggleButton from "./CopilotChatToggleButton.svelte";
+  import CopilotModalHeader from "./CopilotModalHeader.svelte";
+  import { useCopilotChatConfiguration } from "../../providers/useCopilotChatConfiguration";
   import type { CopilotPopupProps } from "./types";
 
   let {
@@ -12,25 +14,40 @@
     ...chatProps
   }: CopilotPopupProps = $props();
 
+  const configuration = useCopilotChatConfiguration();
+
   // svelte-ignore state_referenced_locally
-  let isOpen = $state(defaultOpen);
+  let isOpen = $state(configuration ? configuration.isModalOpen : defaultOpen);
   let popupWidth = $derived(typeof width === "number" ? `${width}px` : width);
   let popupHeight = $derived(typeof height === "number" ? `${height}px` : height);
 
   let popupRef: HTMLElement | undefined;
   let wrapperRef: HTMLElement | undefined;
 
+  function setOpen(next: boolean) {
+    isOpen = next;
+    configuration?.setModalOpen(next);
+  }
+
+  // Follow provider-driven changes (e.g. a threads drawer closing the modal on
+  // mobile) while keeping local toggle state the source of truth otherwise.
+  $effect(() => {
+    if (configuration && configuration.isModalOpen !== isOpen) {
+      isOpen = configuration.isModalOpen;
+    }
+  });
+
   function toggle() {
     if (isOpen) {
       close();
     } else {
-      isOpen = true;
+      setOpen(true);
     }
   }
 
   function close() {
     wrapperRef?.querySelector<HTMLButtonElement>(".copilotkit-toggle-btn")?.focus();
-    isOpen = false;
+    setOpen(false);
   }
 
   function trapFocus(event: KeyboardEvent) {
@@ -107,10 +124,10 @@
       bind:this={popupRef}
       onkeydown={trapFocus}
     >
-      <div class="copilotkit-popup-header">
-        <h3 id="copilot-popup-title" class="copilotkit-popup-title">Copilot</h3>
-        <button type="button" class="copilotkit-popup-close" aria-label="Close chat" onclick={close}>✕</button>
-      </div>
+      <CopilotModalHeader
+        titleId="copilot-popup-title"
+        onClose={close}
+      />
       <div class="copilotkit-popup-body">
         <CopilotChat {...chatProps} />
       </div>
@@ -150,34 +167,6 @@
     overflow: hidden;
     max-height: 90vh;
     max-width: 100vw;
-  }
-
-  .copilotkit-popup-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px;
-    border-bottom: 1px solid #e5e7eb;
-  }
-
-  .copilotkit-popup-title {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 600;
-  }
-
-  .copilotkit-popup-close {
-    border: none;
-    background: none;
-    font-size: 18px;
-    cursor: pointer;
-    color: #6b7280;
-    padding: 4px;
-    border-radius: 4px;
-  }
-
-  .copilotkit-popup-close:hover {
-    background: #f3f4f6;
   }
 
   .copilotkit-popup-body {

@@ -42,6 +42,7 @@ export interface CreateThreadsResult {
   isMutating: boolean;
   fetchMoreThreads: () => void;
   refetchThreads: () => void;
+  startNewThread: () => void;
   renameThread: (threadId: string, name: string) => Promise<void>;
   archiveThread: (threadId: string) => Promise<void>;
   unarchiveThread: (threadId: string) => Promise<void>;
@@ -73,6 +74,7 @@ export function createThreads(input: CreateThreadsInput): CreateThreadsResult {
   let isFetchingMoreThreads = $state(false);
   let isMutating = $state(false);
   let hasDispatchedContext = $state(false);
+  let configErrorDismissed = $state(false);
 
   function bindSelector<T>(
     selector: (state: ReturnType<ɵThreadStore["getState"]>) => T,
@@ -256,6 +258,23 @@ export function createThreads(input: CreateThreadsInput): CreateThreadsResult {
     context.runtimeUrl ? null : new Error("Runtime URL is not configured"),
   );
 
+  // `startNewThread` resets to a clean welcome surface, so it clears any
+  // lingering config/runtime-setup error banner. A genuine new config problem
+  // re-surfaces because the dismissal resets whenever the error identity
+  // changes.
+  $effect(() => {
+    void runtimeError;
+    void threadEndpointsError;
+    configErrorDismissed = false;
+  });
+
+  const activeRuntimeError = $derived(
+    configErrorDismissed ? null : runtimeError,
+  );
+  const activeThreadEndpointsError = $derived(
+    configErrorDismissed ? null : threadEndpointsError,
+  );
+
   const preConnectLoading = $derived(
     !!context.runtimeUrl &&
       resolvedEnabled &&
@@ -264,12 +283,14 @@ export function createThreads(input: CreateThreadsInput): CreateThreadsResult {
   );
 
   const isLoading = $derived(
-    runtimeError || threadEndpointsError
+    activeRuntimeError || activeThreadEndpointsError
       ? false
       : preConnectLoading || storeIsLoading,
   );
 
-  const error = $derived(runtimeError ?? threadEndpointsError ?? storeError);
+  const error = $derived(
+    activeRuntimeError ?? activeThreadEndpointsError ?? storeError,
+  );
 
   const listError = $derived(storeError);
 
@@ -321,6 +342,10 @@ export function createThreads(input: CreateThreadsInput): CreateThreadsResult {
     },
     fetchMoreThreads: () => store.fetchNextPage(),
     refetchThreads: () => store.refetchThreads(),
+    startNewThread: () => {
+      configErrorDismissed = true;
+      store.startNewThread();
+    },
     renameThread: guardMutation((threadId: string, name: string) =>
       store.renameThread(threadId, name),
     ),

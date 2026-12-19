@@ -20,4 +20,5 @@ export {
   Square as IconSquare,
   LoaderCircle as IconLoader2,
   PanelLeftOpen as IconPanelLeftOpen,
+  List as IconList,
 } from "lucide-svelte";
