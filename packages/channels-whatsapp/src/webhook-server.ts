@@ -182,7 +182,10 @@ function resolveTimeouts(value: WebhookServerArgs["timeouts"]): {
   return { requestMs, headersMs };
 }
 
-/** Owns the inbound webhook HTTP server: GET verify + signed POST intake. */
+/**
+ * Owns the inbound webhook HTTP server: GET verify, signed POST intake, and a
+ * GET / health check.
+ */
 export class WebhookServer {
   private readonly args: WebhookServerArgs;
   private readonly maxBodyBytes: number;
@@ -263,7 +266,8 @@ export class WebhookServer {
     const isWebhookPost =
       req.method === "POST" && url.pathname === this.args.path;
     // Only the webhook POST holds back the 100 until its length is checked;
-    // every other request gets it at once, as Node does by default.
+    // every other request that gets this far (a target that does not parse
+    // got a 400 above, with no 100) gets it at once, as Node does by default.
     if (expectsContinue && !isWebhookPost) res.writeContinue();
     // Health check — gives the Railway public domain a 200 to hit. The webhook
     // itself lives at `this.args.path`; everything else 404s. Guard with

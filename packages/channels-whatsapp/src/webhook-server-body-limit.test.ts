@@ -109,7 +109,8 @@ interface PostOpts {
 /**
  * Sends a request with raw `node:http` so the test controls Content-Length,
  * Transfer-Encoding and Expect: 100-continue, and can see the `continue`
- * event. Resolves with the HTTP status the server answered. A socket error
+ * event. Resolves with `{ status, sawContinue }`: the HTTP status the server
+ * answered, and whether a 100 Continue arrived first. A socket error
  * before the response is parsed rejects, so a reset or refused connection can
  * never pass as a rejection. The one exception: when the client already
  * received a complete 413 status line, a reset that follows (for example
@@ -187,7 +188,8 @@ interface RawOutcome {
 
 /**
  * Writes `payload` on a raw TCP connection and never ends the client side.
- * Resolves when the server ends or closes the connection.
+ * Resolves when the server ends or closes the connection. Rejects on a socket
+ * error, such as a reset.
  */
 function rawExchange(
   port: number,
