@@ -12,10 +12,13 @@ export interface WebhookServerArgs {
   onEvent: (body: WebhookBody) => Promise<void>;
   /**
    * Largest POST body accepted, in bytes (default 5 MiB, 5 * 1024 * 1024).
-   * Must be a positive safe integer. A declared Content-Length above this
-   * gets 413 without buffering the body. A body without a declared length
-   * (chunked) is buffered; once more than this many bytes arrive, the buffer
-   * is dropped and the request gets 413.
+   * Must be a positive safe integer no larger than MAX_BODY_BYTES_CEILING
+   * (64 MiB). A declared Content-Length above this, or one that is not a safe
+   * integer, gets 413 without buffering the body. A body without a declared
+   * length (chunked) is buffered; once more than this many bytes arrive, the
+   * buffer is dropped and the request gets 413. All in-flight requests
+   * together may buffer at most BUFFER_BUDGET_FACTOR (8) times this; a chunk
+   * that would go over that gets 503.
    */
   maxBodyBytes?: number;
   /**
@@ -32,6 +35,21 @@ export interface WebhookServerArgs {
  */
 export const DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024;
 
+/**
+ * Largest allowed maxBodyBytes. A much larger body can make the UTF-8 decode
+ * throw (V8 strings stop at about 512 MiB), and the buffer budget below is a
+ * multiple of maxBodyBytes.
+ */
+export const MAX_BODY_BYTES_CEILING = 64 * 1024 * 1024;
+
+/**
+ * All in-flight POSTs together may buffer at most this many times
+ * maxBodyBytes. Bodies are buffered before the signature check, so without a
+ * server-wide cap many slow unsigned POSTs could each hold up to
+ * maxBodyBytes at once.
+ */
+export const BUFFER_BUDGET_FACTOR = 8;
+
 /** Time a client gets to send the whole request (headers and body). */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -45,8 +63,9 @@ export const HEADERS_TIMEOUT_MS = 15_000;
 export const CONNECTIONS_CHECK_INTERVAL_MS = 1_000;
 
 /**
- * Rejection logs (413s and failed request streams, for example a body cut
- * off by the request timeout) run before any signature check, so any client
+ * Rejection logs (413s, 503s for a full buffer budget, and failed request
+ * streams, for example a body cut off by the request timeout) run before
+ * any signature check, so any client
  * can trigger them. Each kind logs at most one line per this interval. Lines
  * suppressed in an interval are counted, and the count is logged
  * (`suppressedSinceLastLog`) with the next line, when the interval ends, or
@@ -55,20 +74,28 @@ export const CONNECTIONS_CHECK_INTERVAL_MS = 1_000;
 export const REJECTION_LOG_INTERVAL_MS = 10_000;
 
 /**
- * After a 413, how long the server keeps discarding request bytes before it
- * closes the connection. Closing while bytes are unread makes the kernel send
- * a TCP reset, which can reach the client before it reads the 413.
+ * After a 413 or 503, how long the server keeps discarding request bytes
+ * before it closes the connection. Closing while bytes are unread makes the
+ * kernel send a TCP reset, which can reach the client before it reads the
+ * rejection.
  */
 const REJECT_LINGER_MS = 2_000;
 
-type TooLargeDetail =
-  | { reason: "declared-length"; limit: number; declaredBytes: number }
-  | { reason: "received-bytes"; limit: number; receivedBytes: number };
+type RejectDetail =
+  | {
+      reason: "declared-length";
+      limit: number;
+      /** The header as sent when it is not a safe integer. */
+      declaredBytes: number | string;
+    }
+  | { reason: "received-bytes"; limit: number; receivedBytes: number }
+  | { reason: "server-buffer-full"; limit: number; bufferedBytes: number };
 
 /**
- * console.warn at most once per REJECTION_LOG_INTERVAL_MS. A suppressed count
- * is logged with the next line, by a timer at the end of the interval, or by
- * flush().
+ * console.warn at most once per REJECTION_LOG_INTERVAL_MS, timed on the
+ * monotonic clock so a wall-clock step cannot stretch an interval. A
+ * suppressed count is logged with the next line, by a timer at the end of
+ * the interval, or by flush().
  */
 class RateLimitedWarn {
   private lastAt = Number.NEGATIVE_INFINITY;
@@ -129,7 +156,13 @@ function positiveSafeInteger(name: string, value: number): number {
 
 function resolveMaxBodyBytes(value: number | undefined): number {
   if (value === undefined) return DEFAULT_MAX_BODY_BYTES;
-  return positiveSafeInteger("maxBodyBytes", value);
+  positiveSafeInteger("maxBodyBytes", value);
+  if (value > MAX_BODY_BYTES_CEILING) {
+    throw new RangeError(
+      `[whatsapp] maxBodyBytes must be at most 64 MiB (${MAX_BODY_BYTES_CEILING}), got ${value}`,
+    );
+  }
+  return value;
 }
 
 function resolveTimeouts(value: WebhookServerArgs["timeouts"]): {
@@ -153,10 +186,16 @@ function resolveTimeouts(value: WebhookServerArgs["timeouts"]): {
 export class WebhookServer {
   private readonly args: WebhookServerArgs;
   private readonly maxBodyBytes: number;
+  private readonly bufferBudget: number;
+  /** Bytes buffered right now across all in-flight POSTs. */
+  private buffered = 0;
   private readonly timeouts: { requestMs: number; headersMs: number };
   private server: Server | undefined;
   private readonly tooLargeLog = new RateLimitedWarn(
     "[whatsapp] webhook body over limit, answered 413:",
+  );
+  private readonly bufferFullLog = new RateLimitedWarn(
+    "[whatsapp] webhook buffer budget full, answered 503:",
   );
   private readonly streamErrorLog = new RateLimitedWarn(
     "[whatsapp] webhook request stream failed:",
@@ -165,6 +204,7 @@ export class WebhookServer {
   constructor(args: WebhookServerArgs) {
     this.args = args;
     this.maxBodyBytes = resolveMaxBodyBytes(args.maxBodyBytes);
+    this.bufferBudget = BUFFER_BUDGET_FACTOR * this.maxBodyBytes;
     this.timeouts = resolveTimeouts(args.timeouts);
   }
 
@@ -200,6 +240,7 @@ export class WebhookServer {
       this.server = undefined;
     } finally {
       this.tooLargeLog.flush();
+      this.bufferFullLog.flush();
       this.streamErrorLog.flush();
     }
   }
@@ -268,16 +309,19 @@ export class WebhookServer {
     expectsContinue: boolean,
   ): void {
     const limit = this.maxBodyBytes;
+    // Read now: once the socket is destroyed, remoteAddress is undefined.
+    const remoteAddress = req.socket.remoteAddress;
     let rejected = false;
     // Listen so a stream failure on an accepted POST is logged: the client
-    // aborts mid-body, or the request timeout cuts the body off (Node then
-    // destroys the socket, which is the only log line for that timeout).
-    // After a 413 the connection is torn down on purpose (by the client, or
-    // by this server after REJECT_LINGER_MS), so those errors are not logged.
+    // aborts mid-body, or the request timeout cuts the body off. Node
+    // destroys the socket on that timeout without logging, so this line is
+    // the only record of it. After a 413 or 503 the connection is torn down
+    // on purpose (by the client, or by this server after REJECT_LINGER_MS),
+    // so those errors are not logged.
     req.on("error", (err: NodeJS.ErrnoException) => {
       if (rejected) return;
       this.streamErrorLog.warn({
-        remoteAddress: req.socket.remoteAddress,
+        remoteAddress,
         error: err.message,
         code: err.code,
       });
@@ -292,36 +336,66 @@ export class WebhookServer {
       (!Number.isSafeInteger(declared) || declared > limit)
     ) {
       rejected = true;
-      this.rejectTooLarge(req, res, {
+      this.reject(req, res, 413, this.tooLargeLog, remoteAddress, {
         reason: "declared-length",
         limit,
-        declaredBytes: declared,
+        // Number() rounds an unsafe integer, so log the header as sent.
+        declaredBytes: Number.isSafeInteger(declared)
+          ? declared
+          : String(header),
       });
       return;
     }
     if (expectsContinue) res.writeContinue();
     const chunks: Buffer[] = [];
     let received = 0;
+    // This request's share of this.buffered. Released when the body is
+    // consumed, rejected, or the request closes for any reason.
+    let held = 0;
+    const release = () => {
+      this.buffered -= held;
+      held = 0;
+    };
+    req.on("close", release);
     req.on("data", (c: Buffer) => {
       if (rejected) return;
       received += c.length;
       if (received > limit) {
         rejected = true;
         chunks.length = 0;
-        this.rejectTooLarge(req, res, {
+        release();
+        this.reject(req, res, 413, this.tooLargeLog, remoteAddress, {
           reason: "received-bytes",
           limit,
           receivedBytes: received,
         });
         return;
       }
+      if (this.buffered + c.length > this.bufferBudget) {
+        rejected = true;
+        const bufferedBytes = this.buffered;
+        chunks.length = 0;
+        release();
+        this.reject(req, res, 503, this.bufferFullLog, remoteAddress, {
+          reason: "server-buffer-full",
+          limit: this.bufferBudget,
+          bufferedBytes,
+        });
+        return;
+      }
+      this.buffered += c.length;
+      held += c.length;
       chunks.push(c);
     });
     req.on("end", () => {
       if (rejected) return;
       const rawBuf = Buffer.concat(chunks);
-      const raw = rawBuf.toString("utf8");
+      chunks.length = 0;
+      // Everything below runs synchronously, so no other request can
+      // buffer before rawBuf is dropped.
+      release();
       const sig = req.headers["x-hub-signature-256"];
+      // Verify the raw bytes first; decode only a signed body.
       if (
         !this.verifySignature(rawBuf, typeof sig === "string" ? sig : undefined)
       ) {
@@ -334,7 +408,7 @@ export class WebhookServer {
       res.end();
       let body: WebhookBody;
       try {
-        body = JSON.parse(raw) as WebhookBody;
+        body = JSON.parse(rawBuf.toString("utf8")) as WebhookBody;
       } catch {
         return;
       }
@@ -345,27 +419,31 @@ export class WebhookServer {
   }
 
   /**
-   * Answer 413 with `Connection: close` and stop buffering the body.
+   * Answer `status` (413 or 503) with `Connection: close` and stop buffering
+   * the body.
    *
    * The status line and headers go out at once, which completes the response
    * for the client (Content-Length: 0). The connection stays open while the
    * server reads and discards what the client still sends, so the close does
-   * not turn into a TCP reset that destroys the unread 413. When the request
-   * ends or REJECT_LINGER_MS passes, whichever comes first, the server ends
-   * the response and destroys the socket.
+   * not turn into a TCP reset that destroys the unread response. When the
+   * request ends or REJECT_LINGER_MS passes, whichever comes first, the
+   * server ends the response and destroys the socket.
    */
-  private rejectTooLarge(
+  private reject(
     req: IncomingMessage,
     res: ServerResponse,
-    detail: TooLargeDetail,
+    status: 413 | 503,
+    log: RateLimitedWarn,
+    remoteAddress: string | undefined,
+    detail: RejectDetail,
   ): void {
     const socket = req.socket;
-    this.tooLargeLog.warn({
+    log.warn({
       ...detail,
-      remoteAddress: socket.remoteAddress,
+      remoteAddress,
       hasSignature: req.headers["x-hub-signature-256"] !== undefined,
     });
-    res.writeHead(413, { connection: "close", "content-length": "0" });
+    res.writeHead(status, { connection: "close", "content-length": "0" });
     res.flushHeaders();
     let closed = false;
     const close = () => {
