@@ -78,11 +78,9 @@ describe("one-use join tokens across pagehide (real phoenix.js, jsdom)", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  // pageshow resumes only a refresh that pagehide interrupted. A socket the
-  // app closed must stay closed.
-  it("does not reopen a socket the app disconnected when the page comes back", async () => {
-    const { refresh } = controlledRefresh();
-    const session = await new Promise<ɵPhoenixSocketSession>((resolve) => {
+  /** Like `connect`, and resolves with the session so a test can disconnect. */
+  const start = (refreshJoinToken: () => Promise<string>) =>
+    new Promise<ɵPhoenixSocketSession>((resolve) => {
       subscription = ɵphoenixSocket$({
         url: "ws://gateway.test/client",
         options: {
@@ -90,9 +88,15 @@ describe("one-use join tokens across pagehide (real phoenix.js, jsdom)", () => {
           params: { join_token: "jt-1" },
           reconnectAfterMs: () => 100,
         },
-        refreshJoinToken: refresh,
+        refreshJoinToken,
       }).subscribe((s) => resolve(s));
     });
+
+  // pageshow resumes only a refresh that pagehide interrupted. A socket the
+  // app closed must stay closed.
+  it("does not reopen a socket the app disconnected when the page comes back", async () => {
+    const { refresh } = controlledRefresh();
+    const session = await start(refresh);
     lastAttempt().open();
     session.socket.disconnect();
 
@@ -101,6 +105,47 @@ describe("one-use join tokens across pagehide (real phoenix.js, jsdom)", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(refresh).not.toHaveBeenCalled();
     expect(tokensSent()).toEqual(["jt-1"]);
+  });
+
+  // pagehide interrupted a refresh, but the app then closed the socket: the
+  // interrupted refresh is no longer wanted when the page comes back.
+  it("does not resume an interrupted refresh after the app disconnected", async () => {
+    const { refresh, pending } = controlledRefresh();
+    const session = await start(refresh);
+    lastAttempt().open();
+    lastAttempt().drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event("pagehide"));
+    session.socket.disconnect();
+    pending[0]!.resolve("jt-2");
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(tokensSent()).toEqual(["jt-1"]);
+  });
+
+  // pageshow resumes once. A later pageshow with no pagehide-cancelled
+  // refresh in between leaves the retry schedule alone.
+  it("resumes only once per interrupted refresh", async () => {
+    const { refresh, pending } = controlledRefresh();
+    connect(refresh);
+    lastAttempt().open();
+    lastAttempt().drop();
+    await vi.advanceTimersByTimeAsync(1_000);
+    window.dispatchEvent(new Event("pagehide"));
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refresh).toHaveBeenCalledTimes(2);
+
+    // The resumed refresh fails, so a retry is scheduled (at least 500ms).
+    pending[1]!.reject(new Error("runtime down"));
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new Event("pageshow"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it("stops listening once the socket is torn down", async () => {

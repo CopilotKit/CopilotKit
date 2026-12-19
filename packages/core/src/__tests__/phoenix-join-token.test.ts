@@ -160,6 +160,46 @@ describe("one-use join tokens on a real phoenix.js socket", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
+  // A refresh that succeeds ends the failing streak. A later outage starts its
+  // backoff and its five-minute budget over.
+  it("starts the refresh backoff and budget over after a reconnect succeeds", async () => {
+    let failing = true;
+    let minted = 1;
+    const refresh = vi.fn(() =>
+      failing
+        ? Promise.reject(new Error("runtime down"))
+        : Promise.resolve(`jt-${++minted}`),
+    );
+    let gaveUp: Error | undefined;
+    subscription = ɵobservePhoenixSocketHealth$(
+      ɵobservePhoenixSocketSignals$(socket$For(refresh)),
+      5,
+    ).subscribe({ error: (error: Error) => (gaveUp = error) });
+    last().open();
+
+    // Four minutes of failed refreshes: the backoff grows to its cap.
+    last().drop();
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    expect(gaveUp).toBeUndefined();
+
+    // The runtime comes back: the next refresh connects.
+    failing = false;
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(tokensSent()).toEqual(["jt-1", "jt-2"]);
+    last().open();
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+
+    // A new outage, more than five minutes after the first failure.
+    failing = true;
+    const before = refresh.mock.calls.length;
+    last().drop();
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    // Not given up on at once, and retried at the minimum delay (1s at most).
+    expect(gaveUp).toBeUndefined();
+    expect(refresh.mock.calls.length - before).toBe(2);
+  });
+
   it("gives up with the refresh error once refreshes failed for minutes", async () => {
     const refresh = vi.fn(() =>
       Promise.reject(new Error("401 MEMORY_CREDENTIALS_FAILED")),

@@ -767,40 +767,43 @@ describe("memory store realtime", () => {
     await flushEffects();
     vi.useFakeTimers();
     // Jitter at its top: each restart waits the full backoff.
-    vi.spyOn(Math, "random").mockReturnValue(1 - Number.EPSILON);
-    const giveUp = async (socket: MockSocket) => {
-      socket.triggerError(new Error("project gateway down"));
-      vi.setSystemTime(Date.now() + 5 * 60_000);
-      for (let i = 0; i < 4; i += 1) {
+    const random = vi.spyOn(Math, "random").mockReturnValue(1 - Number.EPSILON);
+    try {
+      const giveUp = async (socket: MockSocket) => {
         socket.triggerError(new Error("project gateway down"));
-      }
+        vi.setSystemTime(Date.now() + 5 * 60_000);
+        for (let i = 0; i < 4; i += 1) {
+          socket.triggerError(new Error("project gateway down"));
+        }
+        await vi.advanceTimersByTimeAsync(0);
+      };
+
+      // First loss: the restart waits 30s.
+      await giveUp(phoenix.sockets[1]!);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const healthy = phoenix.sockets[2]!;
+      expect(healthy).toBeDefined();
+      healthy.channels[0]!.triggerJoin("ok");
       await vi.advanceTimersByTimeAsync(0);
-    };
 
-    // First loss: the restart waits 30s.
-    await giveUp(phoenix.sockets[1]!);
-    await vi.advanceTimersByTimeAsync(30_000);
-    const healthy = phoenix.sockets[2]!;
-    expect(healthy).toBeDefined();
-    healthy.channels[0]!.triggerJoin("ok");
-    await vi.advanceTimersByTimeAsync(0);
+      // It joined, so its loss also restarts after 30s, not 60s.
+      await giveUp(healthy);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const neverJoined = phoenix.sockets[3]!;
+      expect(neverJoined).toBeDefined();
 
-    // It joined, so its loss also restarts after 30s, not 60s.
-    await giveUp(healthy);
-    await vi.advanceTimersByTimeAsync(30_000);
-    const neverJoined = phoenix.sockets[3]!;
-    expect(neverJoined).toBeDefined();
-
-    // This one never joins, so the next restart waits longer (60s).
-    await giveUp(neverJoined);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(phoenix.sockets[4]).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(phoenix.sockets[4]).toBeDefined();
-
-    vi.useRealTimers();
-    warn.mockRestore();
-    store.stop();
+      // This one never joins, so the next restart waits longer (60s).
+      await giveUp(neverJoined);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(phoenix.sockets[4]).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(phoenix.sockets[4]).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+      random.mockRestore();
+      warn.mockRestore();
+      store.stop();
+    }
   });
 
   it("opens the project channel when personal Memory is denied", async () => {
