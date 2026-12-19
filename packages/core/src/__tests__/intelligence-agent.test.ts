@@ -820,6 +820,34 @@ describe("IntelligenceAgent", () => {
       });
     });
 
+    // The gateway consumes a join token on first use, so a phoenix.js
+    // reconnect must carry a token minted for it, in connect mode: the
+    // channel rejoins in connect mode from the cursor.
+    it("reconnects the socket with a fresh connect-mode join token", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+        )
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-2" })),
+        );
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+      getChannel(agent)!.triggerJoin("ok");
+      const socket = getSocket(agent)!;
+
+      // phoenix.js reconnects by calling connect() again.
+      socket.connect();
+      await flushAsyncWork();
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const [url] = mockFetch.mock.calls[1]!;
+      expect(url).toContain("/agent/my-agent/connect");
+      expect(getSocket(agent)).toBe(socket);
+      expect(socket.opts.params).toMatchObject({ join_token: "jt-2" });
+    });
+
     // A realtime endpoint that answers 503 never opens the socket. Each exhausted
     // session fetched fresh credentials and started over with no limit, so one chat
     // turn waited about 96 s before anything reached the developer (PE-84).

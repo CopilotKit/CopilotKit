@@ -37,6 +37,7 @@ import {
   ɵobservePhoenixJoinOutcome$,
   ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixSocketSignals$,
+  ɵSOCKET_MIN_OUTAGE_MS,
 } from "./utils/phoenix-observable";
 import type { ɵPhoenixChannelSession } from "./utils/phoenix-observable";
 
@@ -1181,10 +1182,12 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
             const fatalSocketShutdown$ = ɵobservePhoenixSocketHealth$(
               socketSignals$,
               MAX_SOCKET_RETRIES,
+              { minOutageMs: ɵSOCKET_MIN_OUTAGE_MS },
             ).pipe(
-              catchError(() => {
+              catchError((error: unknown) => {
                 console.warn(
-                  `[threads] WebSocket failed after ${MAX_SOCKET_RETRIES} attempts, giving up`,
+                  `[threads] realtime connection gave up: ${error instanceof Error ? error.message : String(error)}`,
+                  error,
                 );
                 return of(undefined);
               }),

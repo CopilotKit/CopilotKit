@@ -2,6 +2,7 @@ import { phoenixExponentialBackoff } from "@copilotkit/shared";
 import {
   EMPTY,
   asapScheduler,
+  concat,
   defer,
   firstValueFrom,
   from,
@@ -9,12 +10,14 @@ import {
   Observable,
   observeOn,
   of,
+  timer,
 } from "rxjs";
 import {
   catchError,
   concatWith,
   filter,
   finalize,
+  ignoreElements,
   map,
   mergeMap,
   share,
@@ -45,6 +48,8 @@ import {
   ɵobservePhoenixEvent$,
   ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixSocketSignals$,
+  ɵjitter,
+  ɵSOCKET_MIN_OUTAGE_MS,
 } from "./utils/phoenix-observable";
 import type { ɵPhoenixChannelSession } from "./utils/phoenix-observable";
 
@@ -58,6 +63,14 @@ const MEMORIES_RECALL_PATH = "/memories/recall";
 const REQUEST_TIMEOUT_MS = 15_000;
 /** Consecutive socket errors tolerated before the realtime stream gives up. */
 const MAX_SOCKET_RETRIES = 5;
+/** First wait before a project channel that gave up is started again. */
+const PROJECT_RESTART_BASE_MS = 30_000;
+/** Longest wait between project channel restarts. */
+const PROJECT_RESTART_MAX_MS = 5 * 60_000;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 /**
  * HTTP status codes that indicate memory routes are not configured (non-fatal).
  * 404/501 mean the route is absent/unimplemented; 422 is the runtime's
@@ -89,12 +102,20 @@ export type MemoryScope = "user" | "project";
  *   the channel (the default, and the state every `contextChanged`/`stopped`
  *   resets to).
  * - `"connected"` — the channel join succeeded; live deltas are flowing.
+ * - `"degraded"` — the user channel is live, but the project channel
+ *   (`project_meta:memories:<code>`) lost its connection, so project memories
+ *   may be stale. The store keeps restarting the project channel and goes back
+ *   to `"connected"` once it joins again.
  * - `"unavailable"` — the socket exhausted its retries or the join failed
  *   permanently; the snapshot is frozen and no deltas will arrive. This is a
  *   silent degrade for `available`/`error` (those stay untouched) — only this
  *   signal flips.
  */
-export type MemoryRealtimeStatus = "connecting" | "connected" | "unavailable";
+export type MemoryRealtimeStatus =
+  | "connecting"
+  | "connected"
+  | "degraded"
+  | "unavailable";
 
 /**
  * A memory as projected across the public REST/realtime boundary — the minimal
@@ -168,6 +189,8 @@ interface MemoryState {
   sessionId: number;
   available: boolean;
   realtimeStatus: MemoryRealtimeStatus;
+  /** The project channel gave up and has not joined again yet. */
+  projectRealtimeLost: boolean;
 }
 
 // Deep-frozen so `getServerState()` (which returns this exact reference) cannot
@@ -187,6 +210,7 @@ const initialMemoryState: MemoryState = Object.freeze({
   sessionId: 0,
   available: true,
   realtimeStatus: "connecting",
+  projectRealtimeLost: false,
 });
 
 const memoryAdapterEvents = createActionGroup("Memory Adapter", {
@@ -239,6 +263,9 @@ const memoryDomainEvents = createActionGroup("Memory Domain", {
   realtimeConnecting: props<{ sessionId: number }>(),
   realtimeConnected: props<{ sessionId: number }>(),
   realtimeUnavailable: props<{ sessionId: number }>(),
+  // The project channel's health, tracked apart from the user channel's.
+  projectRealtimeLost: props<{ sessionId: number }>(),
+  projectRealtimeRestored: props<{ sessionId: number }>(),
 });
 
 /** Wire shape of a memory inside a `memory_metadata` payload (carries tenant ids). */
@@ -340,6 +367,7 @@ const memoryReducer = createReducer(
     // A new context re-opens the realtime socket from scratch, so the connection
     // is "connecting" again until the new channel joins.
     realtimeStatus: "connecting" as MemoryRealtimeStatus,
+    projectRealtimeLost: false,
   })),
   on(memoryAdapterEvents.stopped, (state: MemoryState) => ({
     ...state,
@@ -355,6 +383,7 @@ const memoryReducer = createReducer(
     // `start()` re-opens the socket; a stale "unavailable"/"connected" from the
     // prior session must not leak into the next.
     realtimeStatus: "connecting" as MemoryRealtimeStatus,
+    projectRealtimeLost: false,
   })),
   on(memoryRestEvents.listRequested, (state: MemoryState, { sessionId }) => {
     if (sessionId !== state.sessionId || !state.context) {
@@ -516,6 +545,20 @@ const memoryReducer = createReducer(
       };
     },
   ),
+  on(
+    memoryDomainEvents.projectRealtimeLost,
+    (state: MemoryState, { sessionId }) =>
+      sessionId !== state.sessionId
+        ? state
+        : { ...state, projectRealtimeLost: true },
+  ),
+  on(
+    memoryDomainEvents.projectRealtimeRestored,
+    (state: MemoryState, { sessionId }) =>
+      sessionId !== state.sessionId || !state.projectRealtimeLost
+        ? state
+        : { ...state, projectRealtimeLost: false },
+  ),
 ) as Reducer<MemoryState>;
 
 const selectMemories = createSelector((state: MemoryState) => state.memories);
@@ -546,7 +589,10 @@ const selectMemoriesAvailable = createSelector(
  * while the REST list route stays healthy. Defaults to `"connecting"`.
  */
 const selectMemoriesRealtimeStatus = createSelector(
-  (state: MemoryState) => state.realtimeStatus,
+  (state: MemoryState): MemoryRealtimeStatus =>
+    state.realtimeStatus === "connected" && state.projectRealtimeLost
+      ? "degraded"
+      : state.realtimeStatus,
 );
 
 /**
@@ -1289,13 +1335,24 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
           // channels identically the moment the context changes. The reducer's
           // upsert/invalidate already key by memory id, so interleaving user
           // and project rows is safe (no per-channel bookkeeping needed).
-          const channelMetadata$ = (
-            channelJoinToken: string,
-            topic: string,
-          ): Observable<
+          type ProjectChannelAction =
             | ReturnType<typeof memoryDomainEvents.memoryUpserted>
             | ReturnType<typeof memoryDomainEvents.memoryInvalidated>
-          > => {
+            | ReturnType<typeof memoryDomainEvents.projectRealtimeLost>
+            | ReturnType<typeof memoryDomainEvents.projectRealtimeRestored>;
+          const mintProjectJoinToken = () =>
+            refreshMemoryJoinToken(
+              environment,
+              context,
+              sessionId,
+              (c) => c.projectJoinToken,
+            );
+          // One socket session of the project channel. It completes when its
+          // socket gives up, after it reports the loss.
+          const projectSession$ = (
+            channelJoinToken: string,
+            topic: string,
+          ): Observable<ProjectChannelAction> => {
             const socket$ = ɵphoenixSocket$({
               url: context.wsUrl,
               options: {
@@ -1305,13 +1362,7 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
               },
               // The gateway consumes a join token on first use, so each
               // reconnect mints a fresh one.
-              refreshJoinToken: () =>
-                refreshMemoryJoinToken(
-                  environment,
-                  context,
-                  sessionId,
-                  (c) => c.projectJoinToken,
-                ),
+              refreshJoinToken: mintProjectJoinToken,
             }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
             const channel$ = ɵphoenixChannel$({ socket$, topic }).pipe(
               shareReplay({ bufferSize: 1, refCount: true }),
@@ -1325,13 +1376,14 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
               ),
               map((event) => mapMemoryMetadataEvent(event, sessionId)),
             );
-            // Drive the join (see the user-channel note below) but swallow its
-            // outcome: the project channel deliberately does NOT emit realtime
-            // status deltas — `realtimeStatus` is owned by the user channel so
-            // a project-channel join failure never regresses the user-facing
-            // "live" indicator (silent degrade). On failure the metadata stream
-            // stays alive for Phoenix's automatic rejoin on reconnect.
+            // Drive the join. A join failure is only logged: the metadata
+            // stream stays alive for Phoenix's automatic rejoin on reconnect.
+            // A successful join clears a "degraded" status left by an earlier
+            // session of this channel.
             const join$ = ɵjoinPhoenixChannel$(channel$).pipe(
+              concatWith(
+                of(memoryDomainEvents.projectRealtimeRestored({ sessionId })),
+              ),
               catchError((error) => {
                 console.warn(`[memory] failed to join ${topic}`, error);
                 return EMPTY;
@@ -1339,22 +1391,65 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             );
             // This socket has its own health check: without one, a socket
             // that keeps failing would retry for as long as the user channel
-            // lives. Giving up only stops the project channel (silent degrade).
-            const projectSocketGaveUp$ = ɵobservePhoenixSocketHealth$(
+            // lives. Giving up marks realtime "degraded" (the user channel
+            // stays up) and ends this session; the caller starts a new one.
+            const gaveUp$ = ɵobservePhoenixSocketHealth$(
               ɵobservePhoenixSocketSignals$(socket$),
               MAX_SOCKET_RETRIES,
+              { minOutageMs: ɵSOCKET_MIN_OUTAGE_MS },
             ).pipe(
-              catchError(() => {
+              catchError((error: unknown) => {
                 console.warn(
-                  `[memory] ${topic} WebSocket failed after ${MAX_SOCKET_RETRIES} attempts, giving up`,
+                  `[memory] ${topic} realtime connection gave up: ${errorMessage(error)}`,
+                  error,
                 );
                 return of(undefined);
               }),
+              share(),
             );
-            return merge(metadata$, join$).pipe(
-              takeUntil(projectSocketGaveUp$),
+            return merge(
+              merge(metadata$, join$).pipe(takeUntil(gaveUp$)),
+              gaveUp$.pipe(
+                take(1),
+                map(() =>
+                  memoryDomainEvents.projectRealtimeLost({ sessionId }),
+                ),
+              ),
             );
           };
+          // The project channel never stays dead while the user channel lives:
+          // after a session gives up, wait (long, capped, jittered backoff),
+          // mint a fresh token, and start a new session.
+          const projectChannel$ = (
+            channelJoinToken: string | null,
+            topic: string,
+            restarts: number,
+          ): Observable<ProjectChannelAction> =>
+            concat(
+              channelJoinToken === null
+                ? EMPTY
+                : projectSession$(channelJoinToken, topic),
+              timer(
+                ɵjitter(
+                  Math.min(
+                    PROJECT_RESTART_BASE_MS * 2 ** restarts,
+                    PROJECT_RESTART_MAX_MS,
+                  ),
+                ),
+              ).pipe(ignoreElements()),
+              defer(() => from(mintProjectJoinToken())).pipe(
+                catchError((error: unknown) => {
+                  console.warn(
+                    `[memory] ${topic} could not get a fresh join token: ${errorMessage(error)}`,
+                    error,
+                  );
+                  return of(null);
+                }),
+                switchMap((token) =>
+                  projectChannel$(token, topic, restarts + 1),
+                ),
+              ),
+            );
 
           return defer(() => {
             const socket$ = ɵphoenixSocket$({
@@ -1386,10 +1481,12 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             const fatalSocketShutdown$ = ɵobservePhoenixSocketHealth$(
               socketSignals$,
               MAX_SOCKET_RETRIES,
+              { minOutageMs: ɵSOCKET_MIN_OUTAGE_MS },
             ).pipe(
-              catchError(() => {
+              catchError((error: unknown) => {
                 console.warn(
-                  `[memory] WebSocket failed after ${MAX_SOCKET_RETRIES} attempts, giving up`,
+                  `[memory] realtime connection gave up: ${errorMessage(error)}`,
+                  error,
                 );
                 return of(undefined);
               }),
@@ -1448,9 +1545,10 @@ function createMemoryStore(environment: MemoryEnvironment): MemoryStore {
             // no second socket, no status regression (silent degrade).
             const projectMetadata$ =
               joinToken && joinCode && projectJoinToken && projectJoinCode
-                ? channelMetadata$(
+                ? projectChannel$(
                     projectJoinToken,
                     `project_meta:memories:${projectJoinCode}`,
+                    0,
                   )
                 : EMPTY;
 
