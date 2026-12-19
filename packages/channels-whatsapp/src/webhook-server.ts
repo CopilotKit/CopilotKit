@@ -155,7 +155,16 @@ export class WebhookServer {
     res: ServerResponse,
     expectsContinue: boolean,
   ): void {
-    const url = new URL(req.url ?? "/", "http://localhost");
+    // llhttp accepts targets that WHATWG URL rejects (for example
+    // "//x:99999"). An uncaught throw here would crash the process.
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      res.statusCode = 400;
+      res.end();
+      return;
+    }
     const isWebhookPost =
       req.method === "POST" && url.pathname === this.args.path;
     // Only the webhook POST holds back the 100 until its length is checked;
