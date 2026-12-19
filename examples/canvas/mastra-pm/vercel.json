@@ -1,0 +1,5 @@
+{
+  "buildCommand": "cd ../../../ && npx nx run @copilotkit-examples/mastra-pm:build",
+  "installCommand": "cd ../../../ && npm i -g pnpm@10.33.4 && pnpm install --frozen-lockfile",
+  "framework": "nextjs"
+}
