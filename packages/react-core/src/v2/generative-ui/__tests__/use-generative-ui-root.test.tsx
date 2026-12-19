@@ -2,7 +2,7 @@ import React, { StrictMode, useState } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
-import type { RunAgentInput } from "@ag-ui/client";
+import type { Message, RunAgentInput } from "@ag-ui/client";
 import {
   GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
   GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
@@ -28,6 +28,7 @@ import { createGenerativeUI } from "../catalog";
 import { createGenerativeUIDispatcher } from "@copilotkit/core/generative-ui";
 import { GenerativeUISurfaceManager } from "@copilotkit/core/generative-ui";
 import { buildGenerativeUIManifest } from "@copilotkit/core/generative-ui";
+import { getMarkdownSurfaceSource } from "@copilotkit/core/generative-ui";
 import { useGenerativeUIFunction } from "../hooks";
 import { useGenerativeUIRuntime } from "../runtime-context";
 import type {
@@ -150,6 +151,79 @@ function buttonSurface(surfaceId: string): GenerativeUISurfaceContent {
         },
       },
     ],
+  };
+}
+
+/** An assistant message with one ```a2ui fence that builds a button surface. */
+function markdownMessage(
+  id: string,
+  surfaceId: string,
+  label = "Buy now",
+  target?: string,
+): Message {
+  const create = JSON.stringify({
+    version: "1.0",
+    createSurface: { surfaceId, catalogId: "shop" },
+  });
+  const update = JSON.stringify({
+    version: "1.0",
+    updateComponents: {
+      surfaceId,
+      components: [{ id: "root", component: "Button", label }],
+    },
+  });
+  return {
+    id,
+    role: "assistant",
+    content: `\`\`\`a2ui${target ? ` target=${target}` : ""}\n${create}\n${update}\n\`\`\`\n`,
+  };
+}
+
+/** A surface activity message, as the tool transport sends it. */
+const activity = (id: string, content: unknown) => ({
+  id,
+  role: "activity" as const,
+  activityType: GENERATIVE_UI_ACTIVITY_TYPE,
+  content,
+});
+
+/** A surface that the named target `target` shows. */
+const targetedSurface = (
+  surfaceId: string,
+  target: string,
+): GenerativeUISurfaceContent => ({ ...buttonSurface(surfaceId), target });
+
+/** An assistant message with plain text and no surface. */
+const plainMessage = (id: string): Message => ({
+  id,
+  role: "assistant",
+  content: "Plain text",
+});
+
+/** Mounts the root with the given registered agents. */
+function mountAgents(
+  agents: Record<string, CapturingAgent>,
+  config: GenerativeUIConfig,
+) {
+  const captured: {
+    runtime?: GenerativeUIRuntime | null;
+    copilotkit?: CopilotKit;
+  } = {};
+  function Probe() {
+    captured.runtime = useGenerativeUIRuntime();
+    captured.copilotkit = useCopilotKit().copilotkit;
+    return null;
+  }
+  const tree = (latest: GenerativeUIConfig) => (
+    <CopilotKitProvider agents__unsafe_dev_only={agents} generativeUI={latest}>
+      <Probe />
+    </CopilotKitProvider>
+  );
+  const { rerender } = render(tree(config));
+  return {
+    runtime: captured.runtime!,
+    copilotkit: captured.copilotkit!,
+    setConfig: (latest: GenerativeUIConfig) => rerender(tree(latest)),
   };
 }
 
@@ -786,12 +860,6 @@ describe("useGenerativeUIRoot", () => {
   });
 
   describe("ingesting the activity messages of an agent", () => {
-    const activity = (id: string, content: unknown) => ({
-      id,
-      role: "activity" as const,
-      activityType: GENERATIVE_UI_ACTIVITY_TYPE,
-      content,
-    });
     it.each([
       ["null", null],
       ["a string", "text"],
@@ -841,6 +909,655 @@ describe("useGenerativeUIRoot", () => {
       await runOnce(copilotkit, agent);
       expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeDefined();
       expect(malformedWarnings(warn)).toHaveLength(0);
+    });
+  });
+
+  describe("watching registered agents without onAgentRunStarted", () => {
+    it("syncs surfaces when a registered agent updates messages without a run start", () => {
+      const { agent, runtime } = setup({ ui, transport: "markdown" });
+      agent.threadId = "t-registered";
+
+      act(() => {
+        agent.setMessages([markdownMessage("m1", "s1")]);
+      });
+
+      expect(runtime.manager.getSurface("t-registered", "s1")).toMatchObject({
+        surfaceId: "s1",
+        status: "ready",
+      });
+      expect(
+        getMarkdownSurfaceSource(runtime).getFenceBlocks(
+          "t-registered",
+          "m1",
+          0,
+        ),
+      ).toEqual([{ kind: "surface", surfaceId: "s1" }]);
+    });
+
+    it("watches an agent added dynamically after mount and syncs its messages without a run start", async () => {
+      const { copilotkit, runtime } = setup({ ui, transport: "markdown" });
+      const discovered = new CapturingAgent();
+      discovered.threadId = "t-discovered";
+
+      act(() => {
+        copilotkit.addAgent__unsafe_dev_only({
+          id: "discovered",
+          agent: discovered,
+        });
+      });
+
+      await act(async () => {
+        discovered.setMessages([markdownMessage("m2", "s2")]);
+      });
+
+      expect(runtime.manager.getSurface("t-discovered", "s2")).toMatchObject({
+        surfaceId: "s2",
+        agentId: "discovered",
+        status: "ready",
+      });
+      expect(
+        getMarkdownSurfaceSource(runtime).getFenceBlocks(
+          "t-discovered",
+          "m2",
+          0,
+        ),
+      ).toEqual([{ kind: "surface", surfaceId: "s2" }]);
+    });
+
+    it("syncs pre-populated messages on agents present at mount or added later without a run start", () => {
+      const preMounted = new CapturingAgent();
+      preMounted.threadId = "t-mount";
+      preMounted.setMessages([markdownMessage("m-mount", "s-mount")]);
+
+      let runtime!: GenerativeUIRuntime | null;
+      let copilotkit!: CopilotKit;
+      function Probe() {
+        runtime = useGenerativeUIRuntime();
+        copilotkit = useCopilotKit().copilotkit;
+        return null;
+      }
+
+      render(
+        <CopilotKitProvider
+          agents__unsafe_dev_only={{ default: preMounted }}
+          generativeUI={{ ui, transport: "markdown" }}
+        >
+          <Probe />
+        </CopilotKitProvider>,
+      );
+
+      expect(runtime!.manager.getSurface("t-mount", "s-mount")).toMatchObject({
+        surfaceId: "s-mount",
+        agentId: "default",
+        status: "ready",
+      });
+      expect(
+        getMarkdownSurfaceSource(runtime!).getFenceBlocks(
+          "t-mount",
+          "m-mount",
+          0,
+        ),
+      ).toEqual([{ kind: "surface", surfaceId: "s-mount" }]);
+
+      const preAdded = new CapturingAgent();
+      preAdded.threadId = "t-added";
+      preAdded.setMessages([markdownMessage("m-added", "s-added")]);
+
+      act(() => {
+        copilotkit.addAgent__unsafe_dev_only({
+          id: "restored",
+          agent: preAdded,
+        });
+      });
+
+      expect(runtime!.manager.getSurface("t-added", "s-added")).toMatchObject({
+        surfaceId: "s-added",
+        agentId: "restored",
+        status: "ready",
+      });
+    });
+
+    it("stops syncing surfaces after the provider unmounts", () => {
+      const { agent, copilotkit, runtime, unmount } = setup({
+        ui,
+        transport: "markdown",
+      });
+      agent.threadId = "t-unmount";
+
+      act(() => {
+        agent.setMessages([markdownMessage("m1", "s1")]);
+      });
+      expect(runtime.manager.getSurface("t-unmount", "s1")).toBeDefined();
+
+      unmount();
+
+      act(() => {
+        agent.setMessages([
+          markdownMessage("m1", "s1"),
+          markdownMessage("m2", "s2"),
+        ]);
+      });
+      expect(runtime.manager.getSurface("t-unmount", "s2")).toBeUndefined();
+      expect(
+        getMarkdownSurfaceSource(runtime).getFenceBlocks("t-unmount", "m2", 0),
+      ).toBeUndefined();
+
+      const late = new CapturingAgent();
+      late.threadId = "t-late";
+      late.setMessages([markdownMessage("m-late", "s-late")]);
+      act(() => {
+        copilotkit.addAgent__unsafe_dev_only({ id: "late", agent: late });
+      });
+      expect(runtime.manager.getSurface("t-late", "s-late")).toBeUndefined();
+    });
+
+    it("reads an unwatched clone with history as running at the run start, and as idle only when the run ends", async () => {
+      const { agent, runtime, copilotkit } = setup({
+        ui,
+        transport: "markdown",
+      });
+      const sync = vi.spyOn(getMarkdownSurfaceSource(runtime), "sync");
+      const clone = agent.clone();
+      clone.threadId = "t-clone";
+      clone.setMessages([markdownMessage("m-hist", "s-hist")]);
+      const runningOfClone = () =>
+        sync.mock.calls
+          .filter(([threadId]) => threadId === "t-clone")
+          .map(([, , , options]) => options?.running);
+
+      const pending = copilotkit.runAgent({ agent: clone });
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      expect(runningOfClone()).toEqual([true]);
+
+      clone.emit(runStartedEvent());
+      expect(runningOfClone()).not.toContain(false);
+
+      clone.emit(runFinishedEvent());
+      await pending;
+      expect(runningOfClone()).toContain(false);
+      expect(runtime.manager.getSurface("t-clone", "s-hist")).toMatchObject({
+        surfaceId: "s-hist",
+        status: "ready",
+      });
+    });
+
+    it("does not watch or switch to agents outside agentIds when they are present at mount or added later", async () => {
+      const listed = new CapturingAgent();
+      listed.threadId = "t-listed";
+      const other = new CapturingAgent();
+      other.threadId = "t-other";
+      other.setMessages([markdownMessage("m-other", "s-other")]);
+
+      let runtime!: GenerativeUIRuntime | null;
+      let copilotkit!: CopilotKit;
+      function Probe() {
+        runtime = useGenerativeUIRuntime();
+        copilotkit = useCopilotKit().copilotkit;
+        return null;
+      }
+      render(
+        <CopilotKitProvider
+          agents__unsafe_dev_only={{ default: listed, other }}
+          generativeUI={{ ui, transport: "markdown", agentIds: ["default"] }}
+        >
+          <Probe />
+        </CopilotKitProvider>,
+      );
+      const sync = vi.spyOn(getMarkdownSurfaceSource(runtime!), "sync");
+      const syncedThreads = () => sync.mock.calls.map(([threadId]) => threadId);
+
+      // Present at mount, with history.
+      expect(runtime!.manager.getActiveThread()).not.toBe("t-other");
+      expect(runtime!.manager.getSurface("t-other", "s-other")).toBeUndefined();
+
+      // Updated later.
+      await act(async () => {
+        other.setMessages([
+          markdownMessage("m-other", "s-other"),
+          markdownMessage("m-other-2", "s-other-2"),
+        ]);
+      });
+      expect(
+        runtime!.manager.getSurface("t-other", "s-other-2"),
+      ).toBeUndefined();
+
+      // Added later, with history.
+      const unlisted = new CapturingAgent();
+      unlisted.threadId = "t-unlisted";
+      unlisted.setMessages([markdownMessage("m-unlisted", "s-unlisted")]);
+      act(() => {
+        copilotkit.addAgent__unsafe_dev_only({
+          id: "unlisted",
+          agent: unlisted,
+        });
+      });
+      await act(async () => {
+        unlisted.setMessages([
+          markdownMessage("m-unlisted", "s-unlisted"),
+          markdownMessage("m-unlisted-2", "s-unlisted-2"),
+        ]);
+      });
+      expect(
+        runtime!.manager.getSurface("t-unlisted", "s-unlisted"),
+      ).toBeUndefined();
+      expect(
+        runtime!.manager.getSurface("t-unlisted", "s-unlisted-2"),
+      ).toBeUndefined();
+
+      expect(runtime!.manager.getActiveThread()).not.toBe("t-other");
+      expect(runtime!.manager.getActiveThread()).not.toBe("t-unlisted");
+      expect(syncedThreads()).toEqual([]);
+
+      // A listed agent is still watched.
+      await act(async () => {
+        listed.setMessages([markdownMessage("m-listed", "s-listed")]);
+      });
+      expect(runtime!.manager.getSurface("t-listed", "s-listed")).toMatchObject(
+        { surfaceId: "s-listed", agentId: "default", status: "ready" },
+      );
+      expect(runtime!.manager.getActiveThread()).toBe("t-listed");
+      expect(syncedThreads()).not.toContain("t-other");
+      expect(syncedThreads()).not.toContain("t-unlisted");
+    });
+
+    it("ingests the surface activity messages of a registered agent on the tool transport without a run start", async () => {
+      const { agent, runtime } = setup({ ui });
+      agent.threadId = "t-tool";
+
+      await act(async () => {
+        agent.setMessages([
+          activity("a1", buttonSurface("s-tool")),
+        ] as unknown as typeof agent.messages);
+      });
+
+      expect(runtime.manager.getSurface("t-tool", "s-tool")).toMatchObject({
+        surfaceId: "s-tool",
+        status: "ready",
+      });
+    });
+
+    it("keeps one live subscription per agent after a StrictMode remount", async () => {
+      const strict = new CapturingAgent();
+      strict.threadId = "t-strict";
+      strict.setMessages([markdownMessage("m-strict", "s-strict")]);
+
+      let runtime!: GenerativeUIRuntime | null;
+      function Probe() {
+        runtime = useGenerativeUIRuntime();
+        return null;
+      }
+      render(
+        <StrictMode>
+          <CopilotKitProvider
+            agents__unsafe_dev_only={{ default: strict }}
+            generativeUI={{ ui, transport: "markdown" }}
+          >
+            <Probe />
+          </CopilotKitProvider>
+        </StrictMode>,
+      );
+      expect(runtime!.manager.getSurface("t-strict", "s-strict")).toBeDefined();
+
+      const sync = vi.spyOn(getMarkdownSurfaceSource(runtime!), "sync");
+      const syncsOfStrict = () =>
+        sync.mock.calls.filter(([threadId]) => threadId === "t-strict");
+
+      await act(async () => {
+        strict.setMessages([
+          markdownMessage("m-strict", "s-strict"),
+          markdownMessage("m-strict-2", "s-strict-2"),
+        ]);
+      });
+      expect(syncsOfStrict()).toHaveLength(1);
+      expect(
+        runtime!.manager.getSurface("t-strict", "s-strict-2"),
+      ).toBeDefined();
+
+      await act(async () => {
+        strict.setMessages([
+          markdownMessage("m-strict", "s-strict"),
+          markdownMessage("m-strict-2", "s-strict-2"),
+          markdownMessage("m-strict-3", "s-strict-3"),
+        ]);
+      });
+      expect(syncsOfStrict()).toHaveLength(2);
+    });
+
+    it("shows the restored surface of an idle agent on its named target before any run", () => {
+      const restored = new CapturingAgent();
+      restored.threadId = "t1";
+      restored.setMessages([
+        activity("a1", targetedSurface("s-products", "products")),
+      ] as unknown as typeof restored.messages);
+
+      const { runtime } = mountAgents({ restored }, { ui });
+
+      expect(runtime.manager.getActiveThread()).toBe("t1");
+      expect(runtime.manager.getSurfaceForTarget("products")).toMatchObject({
+        surfaceId: "s-products",
+        threadId: "t1",
+      });
+    });
+
+    it.each(["tool", "markdown"] as const)(
+      "lets an agent with a restored surface take the active thread from an agent with plain text that mounted first (%s transport)",
+      (transport) => {
+        const plain = new CapturingAgent();
+        plain.threadId = "t2";
+        plain.setMessages([plainMessage("m-plain")]);
+        const restored = new CapturingAgent();
+        restored.threadId = "t1";
+        restored.setMessages(
+          transport === "markdown"
+            ? [markdownMessage("m1", "s-products", "Buy now", "products")]
+            : ([
+                activity("a1", targetedSurface("s-products", "products")),
+              ] as unknown as typeof restored.messages),
+        );
+
+        const { runtime } = mountAgents({ plain, restored }, { ui, transport });
+
+        expect(runtime.manager.getActiveThread()).toBe("t1");
+        expect(runtime.manager.getSurfaceForTarget("products")).toMatchObject({
+          surfaceId: "s-products",
+          threadId: "t1",
+        });
+      },
+    );
+
+    it("does not let a background agent take the active thread, and lets a run start take it", async () => {
+      const foreground = new CapturingAgent();
+      foreground.threadId = "t1";
+      foreground.setMessages([
+        activity("a1", targetedSurface("s-front", "products")),
+      ] as unknown as typeof foreground.messages);
+      const background = new CapturingAgent();
+      background.threadId = "t2";
+      const { runtime, copilotkit } = mountAgents(
+        { foreground, background },
+        { ui },
+      );
+      expect(runtime.manager.getActiveThread()).toBe("t1");
+
+      await act(async () => {
+        background.setMessages([
+          activity("b1", targetedSurface("s-back", "products")),
+        ] as unknown as typeof background.messages);
+      });
+
+      expect(runtime.manager.getSurface("t2", "s-back")).toBeDefined();
+      expect(runtime.manager.getActiveThread()).toBe("t1");
+      expect(runtime.manager.getSurfaceForTarget("products")).toMatchObject({
+        surfaceId: "s-front",
+      });
+
+      const pending = copilotkit.runAgent({ agent: background });
+      await waitFor(() =>
+        expect(CapturingAgent.inputs.length).toBeGreaterThan(0),
+      );
+      expect(runtime.manager.getActiveThread()).toBe("t2");
+      expect(runtime.manager.getSurfaceForTarget("products")).toMatchObject({
+        surfaceId: "s-back",
+      });
+      background.emit(runStartedEvent());
+      background.emit(runFinishedEvent());
+      await pending;
+      expect(runtime.manager.getActiveThread()).toBe("t2");
+    });
+
+    it("moves the active thread with the agent that took it when that agent switches threads", async () => {
+      const owner = new CapturingAgent();
+      owner.threadId = "t1";
+      owner.setMessages([
+        activity("a1", targetedSurface("s-old", "products")),
+      ] as unknown as typeof owner.messages);
+      const { runtime } = mountAgents({ owner }, { ui });
+      expect(runtime.manager.getSurfaceForTarget("products")).toMatchObject({
+        surfaceId: "s-old",
+      });
+
+      await act(async () => {
+        owner.threadId = "t2";
+        owner.setMessages([plainMessage("m-new")]);
+      });
+
+      expect(runtime.manager.getActiveThread()).toBe("t2");
+      expect(runtime.manager.getSurfaceForTarget("products")).toBeUndefined();
+    });
+
+    it("watches the agents of a new agentIds and stops reading the ones that left it, with no remount", async () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      b.setMessages([
+        activity("b1", buttonSurface("s-b")),
+      ] as unknown as typeof b.messages);
+      const { runtime, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      expect(runtime.manager.getSurface("t-b", "s-b")).toBeUndefined();
+
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getSurface("t-b", "s-b")).toBeDefined();
+      await act(async () => {
+        a.setMessages([
+          activity("a1", buttonSurface("s-a")),
+        ] as unknown as typeof a.messages);
+      });
+      expect(runtime.manager.getSurface("t-a", "s-a")).toBeUndefined();
+      await act(async () => {
+        b.setMessages([
+          activity("b1", buttonSurface("s-b")),
+          activity("b2", buttonSurface("s-b2")),
+        ] as unknown as typeof b.messages);
+      });
+      expect(runtime.manager.getSurface("t-b", "s-b2")).toBeDefined();
+    });
+
+    it.each([
+      { name: "newly watched", before: ["a"] },
+      { name: "already watched", before: ["a", "b"] },
+    ])(
+      "hands the named targets to a restored agent when the passive owner leaves agentIds ($name)",
+      ({ before }) => {
+        const a = new CapturingAgent();
+        a.threadId = "t-a";
+        a.setMessages([
+          activity("a1", targetedSurface("s-a", "products")),
+        ] as unknown as typeof a.messages);
+        const b = new CapturingAgent();
+        b.threadId = "t-b";
+        b.setMessages([
+          activity("b1", targetedSurface("s-b", "products")),
+        ] as unknown as typeof b.messages);
+        const { runtime, setConfig } = mountAgents(
+          { a, b },
+          { ui, agentIds: before },
+        );
+        expect(runtime.manager.getActiveThread()).toBe("t-a");
+
+        setConfig({ ui, agentIds: ["b"] });
+
+        expect(runtime.manager.getActiveThread()).toBe("t-b");
+        expect(runtime.manager.getSurfaceForTarget("products")).toMatchObject({
+          surfaceId: "s-b",
+          threadId: "t-b",
+        });
+      },
+    );
+
+    it("clears the named targets when the passive owner leaves agentIds and the new agent has no surfaces", () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      a.setMessages([
+        activity("a1", targetedSurface("s-a", "products")),
+      ] as unknown as typeof a.messages);
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      const { runtime, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      expect(runtime.manager.getActiveThread()).toBe("t-a");
+
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getActiveThread()).toBeUndefined();
+      expect(runtime.manager.getSurfaceForTarget("products")).toBeUndefined();
+    });
+
+    it("clears the thread that the passive owner selected when its threadId changed with no message event", () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      a.setMessages([
+        activity("a1", targetedSurface("s-a", "products")),
+      ] as unknown as typeof a.messages);
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      const { runtime, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      expect(runtime.manager.getActiveThread()).toBe("t-a");
+
+      a.threadId = "t-mutated";
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getActiveThread()).toBeUndefined();
+      expect(runtime.manager.getSurfaceForTarget("products")).toBeUndefined();
+    });
+
+    it("keeps a thread that an external caller selected when the passive owner leaves agentIds", () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      a.setMessages([
+        activity("a1", targetedSurface("s-a", "products")),
+      ] as unknown as typeof a.messages);
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      const { runtime, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      a.threadId = "t-mutated";
+      runtime.manager.setActiveThread("t-external");
+
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getActiveThread()).toBe("t-external");
+    });
+
+    it("keeps the named targets on an agent whose run started when it leaves agentIds", async () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      b.setMessages([
+        activity("b1", targetedSurface("s-b", "products")),
+      ] as unknown as typeof b.messages);
+      const { runtime, copilotkit, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      await runOnce(copilotkit, a);
+      await act(async () => {
+        a.setMessages([
+          activity("a1", targetedSurface("s-a", "products")),
+        ] as unknown as typeof a.messages);
+      });
+      expect(runtime.manager.getActiveThread()).toBe("t-a");
+
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getActiveThread()).toBe("t-a");
+      expect(runtime.manager.getSurfaceForTarget("products")).toMatchObject({
+        surfaceId: "s-a",
+        threadId: "t-a",
+      });
+    });
+
+    it("keeps reading an agent whose run started when it leaves agentIds", async () => {
+      const a = new CapturingAgent();
+      a.threadId = "t-a";
+      const b = new CapturingAgent();
+      b.threadId = "t-b";
+      b.setMessages([
+        activity("b1", buttonSurface("s-b")),
+      ] as unknown as typeof b.messages);
+      const { runtime, copilotkit, setConfig } = mountAgents(
+        { a, b },
+        { ui, agentIds: ["a"] },
+      );
+      await runOnce(copilotkit, a);
+
+      setConfig({ ui, agentIds: ["b"] });
+
+      expect(runtime.manager.getSurface("t-b", "s-b")).toBeDefined();
+      await act(async () => {
+        a.setMessages([
+          activity("a1", buttonSurface("s-a")),
+        ] as unknown as typeof a.messages);
+      });
+      expect(runtime.manager.getSurface("t-a", "s-a")).toBeDefined();
+    });
+
+    it("unsubscribes a passively watched agent that leaves the registry", async () => {
+      const removed = new CapturingAgent();
+      removed.threadId = "t-removed";
+      const kept = new CapturingAgent();
+      kept.threadId = "t-kept";
+      const subscribe = removed.subscribe.bind(removed);
+      const unsubscribes: Array<ReturnType<typeof vi.fn>> = [];
+      vi.spyOn(removed, "subscribe").mockImplementation((subscriber) => {
+        const subscription = subscribe(subscriber);
+        const unsubscribe = vi.fn(() => subscription.unsubscribe());
+        // The core subscribes to every event of the agent. The root reads
+        // only the messages and the end of a run.
+        if (subscriber.onMessagesChanged && !subscriber.onRunStartedEvent) {
+          unsubscribes.push(unsubscribe);
+        }
+        return { unsubscribe };
+      });
+      const { runtime, copilotkit } = mountAgents({ removed, kept }, { ui });
+      expect(unsubscribes).toHaveLength(1);
+      expect(unsubscribes[0]).not.toHaveBeenCalled();
+
+      await act(async () => {
+        copilotkit.removeAgent__unsafe_dev_only("removed");
+      });
+
+      expect(unsubscribes[0]).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        removed.setMessages([
+          activity("a1", buttonSurface("s-removed")),
+        ] as unknown as typeof removed.messages);
+      });
+      expect(
+        runtime.manager.getSurface("t-removed", "s-removed"),
+      ).toBeUndefined();
+    });
+
+    it("keeps the surfaces of an agent when another agent on the same thread syncs on the markdown transport", () => {
+      const a = new CapturingAgent();
+      a.threadId = "t1";
+      a.setMessages([markdownMessage("m-a", "s-a")]);
+      const b = new CapturingAgent();
+      b.threadId = "t1";
+      b.setMessages([plainMessage("m-b")]);
+
+      const { runtime } = mountAgents({ a, b }, { ui, transport: "markdown" });
+
+      expect(runtime.manager.getSurface("t1", "s-a")).toMatchObject({
+        surfaceId: "s-a",
+        agentId: "a",
+        status: "ready",
+      });
+      expect(
+        getMarkdownSurfaceSource(runtime).getFenceBlocks("t1", "m-a", 0),
+      ).toEqual([{ kind: "surface", surfaceId: "s-a" }]);
     });
   });
 });

@@ -724,6 +724,16 @@ function startsWith(list: string[], prefix: string[]) {
   );
 }
 
+/** One surface of one agent: what it last wrote, and how it is applied. */
+interface AgentSurfaceEntry {
+  agentId: string | undefined;
+  content: GenerativeUISurfaceContent;
+  /** The operations of `content`, as JSON. */
+  fingerprints: string[];
+  /** The surface ids of the split this surface belongs to, if any. */
+  parts: readonly string[] | undefined;
+}
+
 /**
  * The markdown transport source of one surface manager. It turns the
  * messages of a thread into surfaces in the manager, and keeps the blocks
@@ -731,20 +741,29 @@ function startsWith(list: string[], prefix: string[]) {
  */
 export class MarkdownSurfaceSource {
   private readonly functions: Record<string, GenerativeUIFunctionManifest>;
-  /** By thread: the blocks of each fence, from the latest sync. */
+  /**
+   * By thread, then agent: the blocks of each fence, from the latest sync.
+   * The agents of a thread are in the order of their latest sync.
+   */
   private readonly fences = new Map<
     string,
-    Map<string, MarkdownFenceBlock[]>
+    Map<string, Map<string, MarkdownFenceBlock[]>>
   >();
-  /** By thread, then surface: the operations last ingested, as JSON. */
-  private readonly ingested = new Map<string, Map<string, string[]>>();
-  /** By thread, then surface: the content last ingested. */
+  /**
+   * By thread, then agent, then surface: what the agent last wrote. The
+   * agents of a thread are in the order of their latest sync.
+   */
   private readonly contents = new Map<
     string,
-    Map<string, GenerativeUISurfaceContent>
+    Map<string, Map<string, AgentSurfaceEntry>>
   >();
-  /** By thread: the results of the earlier builds. */
-  private readonly caches = new Map<string, MarkdownBuildCache>();
+  /**
+   * By thread, then surface: the entry that is applied in the shared manager
+   * now. Another agent that writes the surface replaces it.
+   */
+  private readonly applied = new Map<string, Map<string, AgentSurfaceEntry>>();
+  /** By thread, then agent: the results of the earlier builds. */
+  private readonly caches = new Map<string, Map<string, MarkdownBuildCache>>();
 
   constructor(
     private readonly manager: GenerativeUISurfaceManager,
@@ -755,8 +774,9 @@ export class MarkdownSurfaceSource {
 
   /**
    * Builds the surfaces of `threadId` from `messages` and gives them to the
-   * manager. A surface that an earlier sync of the thread made, and that the
-   * messages no longer write, is deleted. Other threads do not change.
+   * manager. A surface that an earlier sync of the same agent made, and that
+   * the messages no longer write, is deleted, unless another agent of the
+   * thread still writes it. Other threads and other agents do not change.
    *
    * @param threadId - The thread of the messages.
    * @param agentId - The agent that owns the thread.
@@ -771,10 +791,16 @@ export class MarkdownSurfaceSource {
     messages: readonly Message[],
     options: { running: boolean },
   ) {
-    let cache = this.caches.get(threadId);
+    const agentKey = agentId ?? "";
+    let threadCaches = this.caches.get(threadId);
+    if (!threadCaches) {
+      threadCaches = new Map();
+      this.caches.set(threadId, threadCaches);
+    }
+    let cache = threadCaches.get(agentKey);
     if (!cache) {
       cache = new MarkdownBuildCache();
-      this.caches.set(threadId, cache);
+      threadCaches.set(agentKey, cache);
     }
     const result = buildMarkdownSurfaces(messages, {
       ui: this.ui,
@@ -782,53 +808,144 @@ export class MarkdownSurfaceSource {
       running: options.running,
       cache,
     });
-    this.fences.set(threadId, result.fences);
+    // Delete first, so the agent that synced last is the last one.
+    let threadFences = this.fences.get(threadId);
+    threadFences?.delete(agentKey);
+    if (result.fences.size > 0) {
+      if (!threadFences) {
+        threadFences = new Map();
+        this.fences.set(threadId, threadFences);
+      }
+      threadFences.set(agentKey, result.fences);
+    } else if (threadFences?.size === 0) {
+      this.fences.delete(threadId);
+    }
     // The parts of a split surface share one data model, so an input in one
     // part drives a binding in another.
+    const partsBySurfaceId = new Map<string, readonly string[]>();
     for (const parts of result.parts.values()) {
       this.manager.linkSurfaces(threadId, parts);
+      for (const id of parts) partsBySurfaceId.set(id, parts);
     }
-    const previous = this.ingested.get(threadId) ?? new Map<string, string[]>();
-    const previousContents =
-      this.contents.get(threadId) ??
-      new Map<string, GenerativeUISurfaceContent>();
-    const next = new Map<string, string[]>();
-    const nextContents = new Map<string, GenerativeUISurfaceContent>();
+    const threadContents = this.contents.get(threadId);
+    const previous = threadContents?.get(agentKey);
+    const threadApplied = this.applied.get(threadId);
+    const nextContents = new Map<string, AgentSurfaceEntry>();
+    const nextThreadApplied =
+      threadApplied ?? new Map<string, AgentSurfaceEntry>();
     for (const content of result.surfaces) {
-      nextContents.set(content.surfaceId, content);
-      const before = previous.get(content.surfaceId);
+      const parts = partsBySurfaceId.get(content.surfaceId);
+      const current = threadApplied?.get(content.surfaceId);
+      const previousEntry = previous?.get(content.surfaceId);
       // The cache gives the same content object for a surface that did not
-      // change, and the manager already has it.
-      if (before && previousContents.get(content.surfaceId) === content) {
-        next.set(content.surfaceId, before);
+      // change. The manager already has it, unless another agent wrote the
+      // surface since.
+      if (
+        current !== undefined &&
+        current.agentId === agentId &&
+        current.content === content
+      ) {
+        const entry: AgentSurfaceEntry = {
+          agentId,
+          content,
+          fingerprints: current.fingerprints,
+          parts,
+        };
+        nextContents.set(content.surfaceId, entry);
+        nextThreadApplied.set(content.surfaceId, entry);
         continue;
       }
-      const fingerprints = content.operations.map((op) => JSON.stringify(op));
+      const fingerprints =
+        previousEntry?.content === content
+          ? previousEntry.fingerprints
+          : content.operations.map((op) => JSON.stringify(op));
       // The manager checks only the last operation that it applied. When an
-      // earlier one changed (for example, the prose lift moved a split), an
-      // empty content makes it start the surface again.
-      if (before && !startsWith(fingerprints, before)) {
+      // earlier one changed (for example, the prose lift moved a split, or
+      // another agent wrote the surface), an empty content makes it start
+      // the surface again.
+      if (current && !startsWith(fingerprints, current.fingerprints)) {
         this.manager.ingest(threadId, agentId, { ...content, operations: [] });
       }
       this.manager.ingest(threadId, agentId, content);
-      next.set(content.surfaceId, fingerprints);
+      const entry: AgentSurfaceEntry = {
+        agentId,
+        content,
+        fingerprints,
+        parts,
+      };
+      nextContents.set(content.surfaceId, entry);
+      nextThreadApplied.set(content.surfaceId, entry);
     }
-    for (const surfaceId of previous.keys()) {
-      if (!next.has(surfaceId)) this.manager.forgetSurface(threadId, surfaceId);
+    // Delete first, so the agent that synced last is the last one.
+    threadContents?.delete(agentKey);
+    for (const surfaceId of previous?.keys() ?? []) {
+      if (nextContents.has(surfaceId)) continue;
+      // Another agent of the thread can still write the surface: give it
+      // back, as its own agent last wrote it.
+      let survivor: AgentSurfaceEntry | undefined;
+      for (const agentContents of threadContents?.values() ?? []) {
+        const entry = agentContents.get(surfaceId);
+        if (entry) survivor = entry;
+      }
+      if (!survivor) {
+        this.manager.forgetSurface(threadId, surfaceId);
+        nextThreadApplied.delete(surfaceId);
+        continue;
+      }
+      // The agent that dropped the surface may have cleared or replaced the
+      // links of its split: restore the ones of the survivor.
+      if (survivor.parts) this.manager.linkSurfaces(threadId, survivor.parts);
+      if (nextThreadApplied.get(surfaceId) !== survivor) {
+        this.manager.ingest(threadId, survivor.agentId, {
+          ...survivor.content,
+          operations: [],
+        });
+        this.manager.ingest(threadId, survivor.agentId, survivor.content);
+        nextThreadApplied.set(surfaceId, survivor);
+      }
     }
-    this.ingested.set(threadId, next);
-    this.contents.set(threadId, nextContents);
+    if (nextContents.size > 0) {
+      let nextThreadContents = threadContents;
+      if (!nextThreadContents) {
+        nextThreadContents = new Map();
+        this.contents.set(threadId, nextThreadContents);
+      }
+      nextThreadContents.set(agentKey, nextContents);
+    } else if (threadContents?.size === 0) {
+      this.contents.delete(threadId);
+    }
+    if (nextThreadApplied.size > 0) {
+      this.applied.set(threadId, nextThreadApplied);
+    } else {
+      this.applied.delete(threadId);
+    }
     return result.functionCalls;
   }
 
   /**
+   * Whether the latest sync of `agentId` on `threadId` made a surface.
+   */
+  hasSurfaces(threadId: string, agentId: string | undefined): boolean {
+    return (this.contents.get(threadId)?.get(agentId ?? "")?.size ?? 0) > 0;
+  }
+
+  /**
    * The blocks that a fence renders in the chat, from the latest sync of the
-   * thread. `undefined` when the fence renders nothing: it updates a surface
-   * of an earlier fence, its surface is for a named target, or it has no
-   * complete operation yet.
+   * thread. When more than one agent of the thread has the fence, the agent
+   * that synced last wins. `undefined` when the fence renders nothing: it
+   * updates a surface of an earlier fence, its surface is for a named
+   * target, or it has no complete operation yet.
    */
   getFenceBlocks(threadId: string, messageId: string, fenceIndex: number) {
-    return this.fences.get(threadId)?.get(fenceKey(messageId, fenceIndex));
+    const threadFences = this.fences.get(threadId);
+    if (!threadFences) return undefined;
+    const key = fenceKey(messageId, fenceIndex);
+    let match: MarkdownFenceBlock[] | undefined;
+    for (const agentFences of threadFences.values()) {
+      const blocks = agentFences.get(key);
+      if (blocks !== undefined) match = blocks;
+    }
+    return match;
   }
 }
 

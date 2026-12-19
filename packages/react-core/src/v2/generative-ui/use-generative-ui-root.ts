@@ -52,6 +52,8 @@ const warnedMalformed = new WeakMap<GenerativeUISurfaceManager, Set<string>>();
  * content is malformed (for example `null`) is skipped, in development with a
  * warning once for each distinct issue, so it cannot throw inside the
  * agent's run; the messages after it are still ingested.
+ *
+ * @returns Whether at least one surface activity was ingested.
  */
 function ingestMessages(
   manager: GenerativeUISurfaceManager,
@@ -59,7 +61,8 @@ function ingestMessages(
   messages: ReadonlyMessages,
 ) {
   const { threadId } = agent;
-  if (!threadId) return;
+  if (!threadId) return false;
+  let ingestedAny = false;
   for (const message of messages) {
     if (
       message.role !== "activity" ||
@@ -70,6 +73,7 @@ function ingestMessages(
     const parsed = parseGenerativeUISurfaceContent(message.content);
     if (parsed.content) {
       manager.ingest(threadId, agent.agentId, parsed.content);
+      ingestedAny = true;
       continue;
     }
     if (!isDevelopment()) continue;
@@ -83,6 +87,7 @@ function ingestMessages(
     warned.add(warning);
     console.warn(warning);
   }
+  return ingestedAny;
 }
 
 /** Provider-side wiring: manager, dispatcher, agent subscriptions, envelope. */
@@ -92,6 +97,12 @@ export function useGenerativeUIRoot(
 ): GenerativeUIRuntime | null {
   const configRef = useRef(config);
   configRef.current = config;
+  // A new array with the same ids must not reconcile the watches again.
+  const agentIdsKey =
+    config?.agentIds === undefined ? "" : JSON.stringify(config.agentIds);
+  const reconcilePassiveWatchesRef = useRef<
+    ((agentIds: string[] | undefined) => void) | null
+  >(null);
   const ui = config?.ui;
   const transport = config?.transport ?? "tool";
   const theme = useShallowStableRef(config?.theme);
@@ -317,8 +328,23 @@ export function useGenerativeUIRoot(
 
   useEffect(() => {
     if (!core) return;
-    const watched = new WeakSet<AbstractAgent>();
-    const agentSubscriptions: Array<{ unsubscribe(): void }> = [];
+    /**
+     * The agents that the root reads. `passive`: the agent is registered and
+     * in scope. `fromRun`: a run of the agent started while the root was
+     * mounted. A run-started agent stays read, in scope or not.
+     */
+    const watches = new Map<
+      AbstractAgent,
+      {
+        subscription: { unsubscribe(): void };
+        passive: boolean;
+        fromRun: boolean;
+      }
+    >();
+    /** The agent whose thread the named targets show, if the root chose one. */
+    let activeOwner: AbstractAgent | undefined;
+    /** The thread that `activeOwner` selected, whatever its `threadId` is now. */
+    let activeOwnerThread: string | undefined;
     let envelopeId: string | undefined;
     // The inspector reads the catalog, the surfaces, and the runs from it.
     const debug = createGenerativeUIDebugSource(core, () => {
@@ -334,6 +360,10 @@ export function useGenerativeUIRoot(
       copilotkit.removeScopedProperties(envelopeId);
       envelopeId = undefined;
     };
+    const isAgentInScope = (
+      agent: AbstractAgent,
+      agentIds: string[] | undefined,
+    ) => !agentIds || agentIds.includes(agent.agentId ?? "");
     /**
      * Sets the shared envelope of the run. The action entries of the agents
      * with a user event under way (see `forwardEvent`) are set again after
@@ -353,9 +383,7 @@ export function useGenerativeUIRoot(
         agentIds: latest.agentIds,
       });
       core.refreshActions();
-      const isForAgent =
-        !latest.agentIds || latest.agentIds.includes(agent.agentId ?? "");
-      if (isForAgent) {
+      if (isAgentInScope(agent, latest.agentIds)) {
         debug.recordRun({
           ...run,
           agentId: agent.agentId,
@@ -369,60 +397,157 @@ export function useGenerativeUIRoot(
      * transport reads the ```a2ui fences of the assistant messages, and
      * builds the surfaces of the thread from them again on each change.
      * Both give their function calls to the one runner.
+     *
+     * The named targets show the active thread. A run start picks it
+     * (`authoritative`). Otherwise an agent takes it only when it is the
+     * agent that picked it and its thread changed, or when no thread is
+     * active and its thread has surfaces. A background agent never takes
+     * it from the agent that shows a thread.
      */
     const readMessages = (
       agent: AbstractAgent,
       messages: ReadonlyMessages,
       running: boolean,
+      authoritative = false,
     ) => {
       const requests = activityFunctionCalls(messages);
       const { threadId } = agent;
+      let hasSurfaces = false;
       if (configRef.current?.transport !== "markdown") {
-        ingestMessages(core.manager, agent, messages);
+        hasSurfaces = ingestMessages(core.manager, agent, messages);
       } else if (threadId) {
-        // A thread switch can happen with no run start. The named targets
-        // must show the surfaces of the thread that the messages belong to.
-        core.manager.setActiveThread(threadId);
-        const calls = getMarkdownSurfaceSource(core).sync(
-          threadId,
-          agent.agentId,
-          messages,
-          { running },
-        );
+        const source = getMarkdownSurfaceSource(core);
+        const calls = source.sync(threadId, agent.agentId, messages, {
+          running,
+        });
+        hasSurfaces = source.hasSurfaces(threadId, agent.agentId);
         requests.push(...markdownFunctionCalls(calls));
+      }
+      if (authoritative) {
+        activeOwner = agent;
+        activeOwnerThread = threadId;
+        if (threadId) core.manager.setActiveThread(threadId);
+      } else if (threadId) {
+        const active = core.manager.getActiveThread();
+        if (
+          (agent === activeOwner && threadId !== active) ||
+          (active === undefined && hasSurfaces)
+        ) {
+          core.manager.setActiveThread(threadId);
+          activeOwner = agent;
+          activeOwnerThread = threadId;
+        }
       }
       core.functionCalls.run(agent, requests, messages, running);
     };
+    const watchAgent = (
+      agent: AbstractAgent,
+      source: "passive" | "run",
+      syncExisting = true,
+    ) => {
+      const existing = watches.get(agent);
+      if (existing) {
+        if (source === "passive") existing.passive = true;
+        else existing.fromRun = true;
+        return;
+      }
+      const subscription = agent.subscribe({
+        onMessagesChanged: ({ messages }) =>
+          readMessages(agent, messages, agent.isRunning),
+        // The last message is final now. An open fence in it is final
+        // too, so its surface is no longer "streaming". The function
+        // calls of the run get their answers now.
+        onRunFinalized: () => readMessages(agent, agent.messages, false),
+        onRunFailed: () => readMessages(agent, agent.messages, false),
+      });
+      watches.set(agent, {
+        subscription,
+        passive: source === "passive",
+        fromRun: source === "run",
+      });
+      if (syncExisting && agent.messages.length > 0) {
+        readMessages(agent, agent.messages, agent.isRunning);
+      }
+    };
+    /**
+     * Makes the passive watches match the registry and the scope: an agent
+     * that is gone or out of scope is no longer read, unless a run of it
+     * started; a registered agent in scope is read.
+     */
+    const reconcilePassiveWatches = (
+      agents: Record<string, AbstractAgent>,
+      agentIds: string[] | undefined,
+    ) => {
+      const registered = new Set(Object.values(agents));
+      let releasedOwner = false;
+      for (const [agent, entry] of watches) {
+        if (
+          entry.passive &&
+          (!registered.has(agent) || !isAgentInScope(agent, agentIds))
+        ) {
+          entry.passive = false;
+          if (!entry.fromRun) {
+            entry.subscription.unsubscribe();
+            watches.delete(agent);
+            if (activeOwner === agent) {
+              const ownedThread = activeOwnerThread;
+              activeOwner = undefined;
+              activeOwnerThread = undefined;
+              // Never clear a thread that an external caller selected.
+              if (
+                ownedThread !== undefined &&
+                core.manager.getActiveThread() === ownedThread
+              ) {
+                releasedOwner = true;
+              }
+            }
+          }
+        }
+      }
+      // Named targets must not keep showing the thread of a released agent.
+      if (releasedOwner) core.manager.setActiveThread(undefined);
+      for (const agent of registered) {
+        if (isAgentInScope(agent, agentIds)) watchAgent(agent, "passive");
+      }
+      // An agent that was already watched may claim the thread that is free.
+      if (releasedOwner && core.manager.getActiveThread() === undefined) {
+        for (const agent of watches.keys()) {
+          if (agent.messages.length > 0) {
+            readMessages(agent, agent.messages, agent.isRunning);
+          }
+          if (core.manager.getActiveThread() !== undefined) break;
+        }
+      }
+    };
+    reconcilePassiveWatchesRef.current = (agentIds) =>
+      reconcilePassiveWatches(copilotkit.agents, agentIds);
     const subscription = copilotkit.subscribe({
+      onAgentsChanged: ({ agents }) =>
+        reconcilePassiveWatches(agents, configRef.current?.agentIds),
       // Core awaits this before it reads the properties for the run, so the
       // envelope set here goes with this run. Tool-call follow-up runs do not
       // fire it. The scoped entry stays until the next run start replaces it,
       // so the follow-up runs send the same envelope.
       onAgentRunStarted: ({ agent }) => {
         core.manager.setActiveThread(agent.threadId);
+        activeOwner = agent;
+        activeOwnerThread = agent.threadId;
         const latest = configRef.current;
         if (latest) setEnvelope(agent, latest);
-        if (!watched.has(agent)) {
-          watched.add(agent);
-          agentSubscriptions.push(
-            agent.subscribe({
-              onMessagesChanged: ({ messages }) =>
-                readMessages(agent, messages, agent.isRunning),
-              // The last message is final now. An open fence in it is final
-              // too, so its surface is no longer "streaming". The function
-              // calls of the run get their answers now.
-              onRunFinalized: () => readMessages(agent, agent.messages, false),
-              onRunFailed: () => readMessages(agent, agent.messages, false),
-            }),
-          );
-        }
+        // Per-thread clones are not in `copilotkit.agents`; watch the running
+        // instance too. Its existing messages are read once, below, as
+        // running, so an unwatched clone is never read as idle first.
+        watchAgent(agent, "run", false);
         // The run starts now, but the agent is not marked as running yet.
-        readMessages(agent, agent.messages, true);
+        readMessages(agent, agent.messages, true, true);
       },
     });
+    reconcilePassiveWatches(copilotkit.agents, configRef.current?.agentIds);
     return () => {
       subscription.unsubscribe();
-      for (const s of agentSubscriptions) s.unsubscribe();
+      reconcilePassiveWatchesRef.current = null;
+      for (const entry of watches.values()) entry.subscription.unsubscribe();
+      watches.clear();
       // Stop advertising a generative UI that is no longer mounted.
       core.dropAllActions();
       removeEnvelope();
@@ -431,6 +556,14 @@ export function useGenerativeUIRoot(
       }
     };
   }, [core, copilotkit]);
+
+  // The scope can change with no remount of the provider.
+  useEffect(() => {
+    const scopedAgentIds: string[] | undefined = agentIdsKey
+      ? JSON.parse(agentIdsKey)
+      : undefined;
+    reconcilePassiveWatchesRef.current?.(scopedAgentIds);
+  }, [agentIdsKey]);
 
   useGenerativeUIMarkdownContext(copilotkit, core, {
     enabled: config?.transport === "markdown" && config.sendContext !== false,
