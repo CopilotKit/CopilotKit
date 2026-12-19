@@ -608,6 +608,41 @@ describe("WebhookServer request body limit", () => {
   });
 });
 
+describe("WebhookServer request targets", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["a plain request", ""],
+    ["Expect: 100-continue", "Expect: 100-continue\r\nContent-Length: 0\r\n"],
+  ])(
+    "answers 400 to an unparsable target (%s) and keeps serving",
+    async (_label, extraHeaders) => {
+      const { server, port } = await startServer(64);
+      try {
+        // llhttp accepts this target; WHATWG URL rejects the port.
+        const out = await rawExchange(
+          port,
+          "GET //x:99999 HTTP/1.1\r\nHost: x\r\n" +
+            extraHeaders +
+            "Connection: close\r\n\r\n",
+        );
+        expect(out.response).toMatch(/^HTTP\/1\.1 400 /);
+        const health = await post(port, {
+          body: Buffer.alloc(0),
+          method: "GET",
+          path: "/",
+        });
+        expect(health.status).toBe(200);
+      } finally {
+        await server.stop();
+      }
+    },
+    5_000,
+  );
+});
+
 describe("WebhookServer request timeouts", () => {
   afterEach(() => {
     vi.restoreAllMocks();
