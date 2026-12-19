@@ -10,7 +10,15 @@ export interface WebhookServerArgs {
   appSecret: string;
   /** Called (async, after the 200 ack) with the parsed webhook body. */
   onEvent: (body: WebhookBody) => Promise<void>;
+  /**
+   * Largest POST body accepted, in bytes (default 1 MiB). Larger requests get
+   * 413 and the connection is closed before the body is buffered.
+   */
+  maxBodyBytes?: number;
 }
+
+/** Default cap on an inbound webhook body. Meta webhook payloads are a few KB. */
+export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
 
 /** Owns the inbound webhook HTTP server: GET verify + signed POST intake. */
 export class WebhookServer {
@@ -80,9 +88,30 @@ export class WebhookServer {
   }
 
   private handlePost(req: IncomingMessage, res: ServerResponse): void {
+    const limit = this.args.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+    // A client that aborts mid-body makes `req` emit "error"; nothing to do.
+    req.on("error", () => {});
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > limit) {
+      this.rejectTooLarge(req, res);
+      return;
+    }
     const chunks: Buffer[] = [];
-    req.on("data", (c) => chunks.push(c as Buffer));
+    let received = 0;
+    let rejected = false;
+    req.on("data", (c: Buffer) => {
+      if (rejected) return;
+      received += c.length;
+      if (received > limit) {
+        rejected = true;
+        chunks.length = 0;
+        this.rejectTooLarge(req, res);
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (rejected) return;
       const rawBuf = Buffer.concat(chunks);
       const raw = rawBuf.toString("utf8");
       const sig = req.headers["x-hub-signature-256"];
@@ -106,6 +135,14 @@ export class WebhookServer {
         console.error("[whatsapp] onEvent failed:", err);
       });
     });
+  }
+
+  /** Answer 413, then drop the connection so the rest of the body is never read. */
+  private rejectTooLarge(req: IncomingMessage, res: ServerResponse): void {
+    req.pause();
+    res.statusCode = 413;
+    res.setHeader("connection", "close");
+    res.end(() => req.socket.destroy());
   }
 
   private verifySignature(raw: Buffer, signature: string | undefined): boolean {
