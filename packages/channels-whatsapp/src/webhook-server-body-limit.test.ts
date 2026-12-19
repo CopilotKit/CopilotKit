@@ -1,14 +1,21 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { createHmac } from "node:crypto";
 import { request } from "node:http";
-import type { OutgoingHttpHeaders } from "node:http";
-import { createServer as createNetServer } from "node:net";
-import { WebhookServer, DEFAULT_MAX_BODY_BYTES } from "./webhook-server.js";
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
+import { connect, createServer as createNetServer } from "node:net";
+import {
+  WebhookServer,
+  DEFAULT_MAX_BODY_BYTES,
+  REJECTION_LOG_INTERVAL_MS,
+} from "./webhook-server.js";
+import type { WebhookServerArgs } from "./webhook-server.js";
 import type { IngressSink } from "@copilotkit/channels-core";
 import { whatsapp } from "./adapter.js";
 
 const MiB = 1024 * 1024;
 const SECRET = "SECRET";
+const LOG_413 = "[whatsapp] webhook body over limit, answered 413:";
+const LOG_408 = "[whatsapp] webhook request timed out, answered 408:";
 
 const sign = (body: Buffer | string) =>
   "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex");
@@ -45,7 +52,10 @@ function jsonOfSize(size: number): Buffer {
   return buf;
 }
 
-async function startServer(maxBodyBytes?: number) {
+async function startServer(
+  maxBodyBytes?: number,
+  extra: Partial<WebhookServerArgs> = {},
+) {
   const onEvent = vi.fn(async () => {});
   const server = new WebhookServer({
     path: "/webhook",
@@ -53,14 +63,24 @@ async function startServer(maxBodyBytes?: number) {
     appSecret: SECRET,
     onEvent,
     ...(maxBodyBytes === undefined ? {} : { maxBodyBytes }),
+    ...extra,
   });
   await server.start(0);
   return { server, onEvent, port: portOf(server) };
 }
 
+/** console.warn calls whose first argument is `message`. */
+function warnCalls(
+  warn: { mock: { calls: unknown[][] } },
+  message: string,
+): unknown[][] {
+  return warn.mock.calls.filter((call) => call[0] === message);
+}
+
 interface PostResult {
   status: number;
   sawContinue: boolean;
+  headers: IncomingHttpHeaders;
 }
 
 interface PostOpts {
@@ -73,12 +93,19 @@ interface PostOpts {
   expectContinue?: boolean;
   /** Override the declared Content-Length (non-chunked only). */
   declaredLength?: number;
+  /** HTTP method (default POST). */
+  method?: string;
+  /** Request path (default /webhook). */
+  path?: string;
 }
 
 /**
- * POST with raw `node:http` (fetch always sets Content-Length). Resolves with
- * the HTTP status the server answered; rejects on any socket error before a
- * response, so a reset or refused connection can never pass as a rejection.
+ * Sends a request with raw `node:http` so the test controls Content-Length,
+ * Transfer-Encoding and Expect: 100-continue, and can see the `continue`
+ * event. Resolves with the HTTP status the server answered; rejects on any
+ * socket error before a response, so a reset or refused connection can never
+ * pass as a rejection. Destroys the client request once the response arrives,
+ * so the test does not wait for the server to close the connection.
  */
 function post(port: number, opts: PostOpts): Promise<PostResult> {
   return new Promise((resolve, reject) => {
@@ -95,8 +122,8 @@ function post(port: number, opts: PostOpts): Promise<PostResult> {
     const req = request({
       host: HOST,
       port,
-      method: "POST",
-      path: "/webhook",
+      method: opts.method ?? "POST",
+      path: opts.path ?? "/webhook",
       headers,
     });
     const writeBody = () => {
@@ -116,7 +143,12 @@ function post(port: number, opts: PostOpts): Promise<PostResult> {
     req.on("response", (res) => {
       settled = true;
       res.resume();
-      resolve({ status: res.statusCode ?? 0, sawContinue });
+      resolve({
+        status: res.statusCode ?? 0,
+        sawContinue,
+        headers: res.headers,
+      });
+      req.destroy();
     });
     req.on("error", (err) => {
       if (!settled) reject(err);
@@ -126,12 +158,55 @@ function post(port: number, opts: PostOpts): Promise<PostResult> {
   });
 }
 
+interface RawOutcome {
+  /** Everything the server sent. */
+  response: string;
+  /** The server ended the connection (FIN), not the client. */
+  serverClosed: boolean;
+  /** Milliseconds from the first write to the server closing. */
+  elapsedMs: number;
+}
+
+/**
+ * Writes `payload` on a raw TCP connection and never ends the client side.
+ * Resolves when the server ends or closes the connection.
+ */
+function rawExchange(
+  port: number,
+  payload: string | Buffer,
+): Promise<RawOutcome> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let serverClosed = false;
+    const start = Date.now();
+    const socket = connect({ host: HOST, port }, () => {
+      socket.write(payload);
+    });
+    socket.on("data", (c: Buffer) => chunks.push(c));
+    socket.on("end", () => {
+      serverClosed = true;
+      socket.destroy();
+    });
+    socket.on("error", reject);
+    socket.on("close", () =>
+      resolve({
+        response: Buffer.concat(chunks).toString("latin1"),
+        serverClosed,
+        elapsedMs: Date.now() - start,
+      }),
+    );
+  });
+}
+
 interface StreamOutcome {
   /** HTTP status the server answered with, if it answered at all. */
   status: number | undefined;
   /** Error raised on the request before any response (e.g. ECONNRESET). */
   error: string | undefined;
-  /** Bytes written before the server answered / reset / we gave up. */
+  /**
+   * Bytes handed to `req.write` before the server answered / reset / we gave
+   * up. Counts queued bytes, not bytes on the wire, so it is an upper bound.
+   */
   bytesSent: number;
 }
 
@@ -192,22 +267,9 @@ function streamEndlessBody(
   });
 }
 
-/** Asks the OS for a free TCP port (for the adapter, which takes a port). */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createNetServer();
-    s.once("error", reject);
-    s.listen(0, () => {
-      const addr = s.address();
-      if (!addr || typeof addr !== "object")
-        return reject(new Error("no port"));
-      s.close(() => resolve(addr.port));
-    });
-  });
-}
-
 describe("WebhookServer request body limit", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -262,15 +324,107 @@ describe("WebhookServer request body limit", () => {
         const out = await post(port, { body: jsonOfSize(65), chunked });
         expect(out.status).toBe(413);
         expect(onEvent).not.toHaveBeenCalled();
-        expect(warn).toHaveBeenCalledWith(
-          expect.stringContaining("[whatsapp]"),
-          expect.anything(),
-        );
+        const calls = warnCalls(warn, LOG_413);
+        expect(calls).toHaveLength(1);
+        const detail = calls[0]![1];
+        if (chunked) {
+          expect(detail).toEqual({
+            reason: "received-bytes",
+            limit: 64,
+            receivedBytes: expect.any(Number),
+            remoteAddress: expect.stringMatching(/\S/),
+            hasSignature: false,
+          });
+          expect(
+            (detail as { receivedBytes: number }).receivedBytes,
+          ).toBeGreaterThan(64);
+        } else {
+          expect(detail).toEqual({
+            reason: "declared-length",
+            limit: 64,
+            declaredBytes: 65,
+            remoteAddress: expect.stringMatching(/\S/),
+            hasSignature: false,
+          });
+        }
         expect(JSON.stringify(warn.mock.calls)).not.toContain("xxxx");
       } finally {
         await server.stop();
       }
     });
+
+    it("answers 401 to an unsigned body under the limit", async () => {
+      const { server, port, onEvent } = await startServer(64);
+      try {
+        const out = await post(port, { body: jsonOfSize(40), chunked });
+        expect(out.status).toBe(401);
+        expect(onEvent).not.toHaveBeenCalled();
+      } finally {
+        await server.stop();
+      }
+    });
+  });
+
+  it("logs that a signature header was present, never its value", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64);
+    try {
+      const body = jsonOfSize(65);
+      const out = await post(port, { body, signed: true });
+      expect(out.status).toBe(413);
+      const calls = warnCalls(warn, LOG_413);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]![1]).toMatchObject({ hasSignature: true });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(sign(body));
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("rate-limits the 413 log: a burst logs one line, the next line carries the suppressed count", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64);
+    try {
+      const burst = 20;
+      for (let i = 0; i < burst; i++) {
+        const out = await post(port, { body: jsonOfSize(65) });
+        expect(out.status).toBe(413);
+      }
+      expect(warnCalls(warn, LOG_413)).toHaveLength(1);
+
+      vi.setSystemTime(Date.now() + REJECTION_LOG_INTERVAL_MS);
+      const out = await post(port, { body: jsonOfSize(65) });
+      expect(out.status).toBe(413);
+      const calls = warnCalls(warn, LOG_413);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]![1]).toMatchObject({ suppressedSinceLastLog: burst - 1 });
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("closes the connection after a 413 (Connection: close, then server FIN)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64);
+    try {
+      const body = jsonOfSize(65);
+      const out = await rawExchange(
+        port,
+        Buffer.concat([
+          Buffer.from(
+            "POST /webhook HTTP/1.1\r\nHost: x\r\n" +
+              `Content-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n`,
+          ),
+          body,
+        ]),
+      );
+      expect(out.response).toMatch(/^HTTP\/1\.1 413 /);
+      expect(out.response.toLowerCase()).toContain("connection: close");
+      expect(out.serverClosed).toBe(true);
+    } finally {
+      await server.stop();
+    }
   });
 
   it("answers 413 to a never-ending chunked body over a custom limit", async () => {
@@ -301,7 +455,36 @@ describe("WebhookServer request body limit", () => {
     }
   }, 60_000);
 
-  it("rejects a declared Content-Length over the limit without reading the body", async () => {
+  it("applies the default limit end to end: a declared 5 MiB + 1 gets 413, a signed 5 MiB body gets 200", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port, onEvent } = await startServer();
+    try {
+      // Headers only: the 5 MiB + 1 body is never sent.
+      const over = await post(port, {
+        body: Buffer.alloc(0),
+        declaredLength: DEFAULT_MAX_BODY_BYTES + 1,
+        expectContinue: true,
+      });
+      expect(over.status).toBe(413);
+      expect(over.sawContinue).toBe(false);
+      expect(warnCalls(warn, LOG_413)[0]![1]).toMatchObject({
+        reason: "declared-length",
+        limit: DEFAULT_MAX_BODY_BYTES,
+        declaredBytes: DEFAULT_MAX_BODY_BYTES + 1,
+      });
+
+      const atLimit = await post(port, {
+        body: jsonOfSize(DEFAULT_MAX_BODY_BYTES),
+        signed: true,
+      });
+      expect(atLimit.status).toBe(200);
+      await vi.waitFor(() => expect(onEvent).toHaveBeenCalledOnce());
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("rejects a declared Content-Length over the limit without buffering the body", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port, onEvent } = await startServer();
     try {
@@ -364,6 +547,52 @@ describe("WebhookServer request body limit", () => {
     }
   });
 
+  it("answers Expect: 100-continue with 100 and then 413 when a chunked body goes over the limit", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port, onEvent } = await startServer(64);
+    try {
+      const out = await post(port, {
+        body: jsonOfSize(65),
+        chunked: true,
+        expectContinue: true,
+      });
+      expect(out.sawContinue).toBe(true);
+      expect(out.status).toBe(413);
+      expect(onEvent).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it.each([
+    ["GET / (health)", "GET", "/", 200],
+    [
+      "GET /webhook (verify)",
+      "GET",
+      "/webhook?hub.mode=subscribe&hub.verify_token=V&hub.challenge=C",
+      200,
+    ],
+    ["POST to an unknown path", "POST", "/nope", 404],
+    ["PUT /webhook", "PUT", "/webhook", 405],
+  ])(
+    "still answers Expect: 100-continue with 100 for %s",
+    async (_label, method, path, status) => {
+      const { server, port } = await startServer(64);
+      try {
+        const out = await post(port, {
+          body: Buffer.alloc(0),
+          expectContinue: true,
+          method,
+          path,
+        });
+        expect(out.sawContinue).toBe(true);
+        expect(out.status).toBe(status);
+      } finally {
+        await server.stop();
+      }
+    },
+  );
+
   it("still accepts a valid signed request after rejecting an oversized one", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { server, port, onEvent } = await startServer(1024);
@@ -377,6 +606,65 @@ describe("WebhookServer request body limit", () => {
       await server.stop();
     }
   });
+});
+
+describe("WebhookServer request timeouts", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("answers 408 near the headers timeout, logs it, and closes the socket", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64, {
+      timeouts: { headersMs: 200, requestMs: 400 },
+    });
+    try {
+      // Headers never finish.
+      const out = await rawExchange(
+        port,
+        "POST /webhook HTTP/1.1\r\nHost: x\r\n",
+      );
+      expect(out.response).toMatch(/^HTTP\/1\.1 408 /);
+      expect(out.serverClosed).toBe(true);
+      // headersMs + one connections-check interval, plus slack. Node's default
+      // 30 s check interval would take far longer.
+      expect(out.elapsedMs).toBeLessThan(2_500);
+      const calls = warnCalls(warn, LOG_408);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]![1]).toEqual({
+        remoteAddress: expect.stringMatching(/\S/),
+      });
+    } finally {
+      await server.stop();
+    }
+  }, 5_000);
+
+  it("rate-limits the 408 log across a burst of stalled requests", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64, {
+      timeouts: { headersMs: 200, requestMs: 400 },
+    });
+    try {
+      const outs = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          // Headers done, body stalls: the request timeout fires mid-body.
+          rawExchange(
+            port,
+            "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{",
+          ),
+        ),
+      );
+      for (const out of outs) {
+        expect(out.response).toMatch(/^HTTP\/1\.1 408 /);
+        expect(out.serverClosed).toBe(true);
+      }
+      expect(warnCalls(warn, LOG_408)).toHaveLength(1);
+      // The aborted request streams must not add a line per request either.
+      expect(warn.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      await server.stop();
+    }
+  }, 5_000);
 });
 
 describe("whatsapp() adapter maxBodyBytes", () => {
@@ -399,8 +687,9 @@ describe("whatsapp() adapter maxBodyBytes", () => {
 
   it("passes maxBodyBytes through to the webhook server", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const port = await freePort();
-    const a = whatsapp({ ...opts, port, maxBodyBytes: 64 });
+    // Port 0: the OS picks a free port; read it back from the started server.
+    const startSpy = vi.spyOn(WebhookServer.prototype, "start");
+    const a = whatsapp({ ...opts, port: 0, maxBodyBytes: 64 });
     const sink: IngressSink = {
       onTurn: vi.fn(),
       onInteraction: vi.fn(),
@@ -413,6 +702,10 @@ describe("whatsapp() adapter maxBodyBytes", () => {
     };
     await a.start(sink);
     try {
+      const started = startSpy.mock.contexts[0];
+      if (!(started instanceof WebhookServer))
+        throw new Error("webhook server not started");
+      const port = portOf(started);
       const over = await post(port, { body: jsonOfSize(65), chunked: true });
       expect(over.status).toBe(413);
       const atLimit = await post(port, {
