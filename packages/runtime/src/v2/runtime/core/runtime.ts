@@ -419,7 +419,10 @@ interface CopilotIntelligenceRuntimeBaseOptions extends BaseCopilotRuntimeOption
   lockTtlSeconds?: number;
   /** Custom Redis key prefix for the thread lock. */
   lockKeyPrefix?: string;
-  /** Interval in seconds at which the runtime renews the thread lock. Clamped to a maximum of 3000 (50 minutes). @default 15 */
+  /**
+   * Interval in seconds at which the runtime renews the thread lock. Must be
+   * greater than 0; clamped to a maximum of 3000 (50 minutes). @default 15
+   */
   lockHeartbeatIntervalSeconds?: number;
   /**
    * Intelligence Channels declared by this runtime. Each is a
@@ -826,6 +829,19 @@ export class CopilotIntelligenceRuntime
         (rawOptions.ɵlearning as { containerId: string }).containerId,
       );
     }
+    // The heartbeat has no "disabled" value, and with 0, a negative number or
+    // NaN each renewal is scheduled again right after the previous one returns.
+    // `Infinity` is still accepted and clamped to the maximum below.
+    const lockHeartbeatIntervalSeconds =
+      options.lockHeartbeatIntervalSeconds ?? 15;
+    if (
+      Number.isNaN(lockHeartbeatIntervalSeconds) ||
+      lockHeartbeatIntervalSeconds <= 0
+    ) {
+      throw new RangeError(
+        `Intelligence Runtime \`lockHeartbeatIntervalSeconds\` must be greater than 0, got ${String(options.lockHeartbeatIntervalSeconds)}`,
+      );
+    }
     super(
       options,
       new IntelligenceAgentRunner({
@@ -855,7 +871,7 @@ export class CopilotIntelligenceRuntime
     this.lockKeyPrefix = options.lockKeyPrefix;
     this.connectReplayRunLimit = options.connectReplayRunLimit;
     this.lockHeartbeatIntervalSeconds = Math.min(
-      options.lockHeartbeatIntervalSeconds ?? 15,
+      lockHeartbeatIntervalSeconds,
       CopilotIntelligenceRuntime.MAX_HEARTBEAT_INTERVAL_SECONDS,
     );
     // Declared Intelligence Channels. Lowercase kebab-case name-shape validation
