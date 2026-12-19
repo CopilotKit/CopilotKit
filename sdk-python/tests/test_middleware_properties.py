@@ -84,11 +84,16 @@ def test_carrier_fallback_preserves_namespaces_and_input(monkeypatch, carrier, l
     state = {"ag-ui": {"context": {"ag": 1, "conflict": True}}}
     before = deepcopy((state, runtime, config))
     monkeypatch.setattr("langgraph.config.get_config", lambda: config)
-    assert CopilotKitMiddleware._get_copilotkit_context(state, runtime)["context"] == {
-        "ag": 1,
-        "cpk": 2,
-        "conflict": False,
-    }
+    # Un-namespaced top-level ``context`` is app data, never CopilotKit's (#7536).
+    expected = (
+        {"ag": 1, "conflict": True}
+        if legacy
+        else {"ag": 1, "cpk": 2, "conflict": False}
+    )
+    assert (
+        CopilotKitMiddleware._get_copilotkit_context(state, runtime)["context"]
+        == expected
+    )
     assert (state, runtime, config) == before
 
 
