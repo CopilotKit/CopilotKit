@@ -30,7 +30,10 @@ export interface WhatsAppAdapterOptions {
   port?: number;
   /** Webhook path (default "/webhook"). */
   path?: string;
-  /** Largest inbound webhook POST body accepted, in bytes (default 1 MiB). */
+  /**
+   * Largest inbound webhook POST body accepted, in bytes (default 5 MiB).
+   * Must be a positive integer; the adapter throws at construction otherwise.
+   */
   maxBodyBytes?: number;
   /** Graph API version (default "v21.0"). */
   apiVersion?: string;
