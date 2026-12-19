@@ -15,7 +15,6 @@ import { whatsapp } from "./adapter.js";
 const MiB = 1024 * 1024;
 const SECRET = "SECRET";
 const LOG_413 = "[whatsapp] webhook body over limit, answered 413:";
-const LOG_408 = "[whatsapp] webhook request timed out, answered 408:";
 
 const sign = (body: Buffer | string) =>
   "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex");
@@ -195,6 +194,55 @@ function rawExchange(
         elapsedMs: Date.now() - start,
       }),
     );
+  });
+}
+
+interface StallOutcome {
+  /** Everything the server sent. */
+  response: string;
+  /** Milliseconds from the first write to the server's FIN or reset. */
+  elapsedMs: number;
+}
+
+/**
+ * Writes `payload` on a raw TCP connection, then stalls: the client never
+ * sends FIN, even after the server's FIN. Resolves only when the server has
+ * dropped the connection completely. After the server's FIN, the client
+ * writes one byte every 10 ms; a server that destroyed its socket answers
+ * with a reset, which closes the client. A server that only half-closes
+ * keeps taking the bytes, so this never resolves and the test times out.
+ */
+function stallExchange(
+  port: number,
+  payload: string | Buffer,
+): Promise<StallOutcome> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let start = 0;
+    let droppedAt = 0;
+    let probe: ReturnType<typeof setInterval> | undefined;
+    const socket = connect({ host: HOST, port, allowHalfOpen: true }, () => {
+      start = Date.now();
+      socket.write(payload);
+    });
+    const markDropped = () => {
+      if (droppedAt === 0) droppedAt = Date.now();
+    };
+    socket.on("data", (c: Buffer) => chunks.push(c));
+    socket.on("end", () => {
+      markDropped();
+      probe = setInterval(() => socket.write("x"), 10);
+    });
+    // A reset is the expected way for this exchange to end.
+    socket.on("error", markDropped);
+    socket.on("close", () => {
+      clearInterval(probe);
+      markDropped();
+      resolve({
+        response: Buffer.concat(chunks).toString("latin1"),
+        elapsedMs: droppedAt - start,
+      });
+    });
   });
 }
 
@@ -644,58 +692,59 @@ describe("WebhookServer request targets", () => {
 });
 
 describe("WebhookServer request timeouts", () => {
+  const timeouts = { headersMs: 200, requestMs: 400 };
+
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("answers 408 near the headers timeout, logs it, and closes the socket", async () => {
+  it("drops a connection whose headers stall, without logging", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { server, port } = await startServer(64, {
-      timeouts: { headersMs: 200, requestMs: 400 },
-    });
+    const { server, port } = await startServer(64, { timeouts });
     try {
-      // Headers never finish.
-      const out = await rawExchange(
+      const out = await stallExchange(
         port,
         "POST /webhook HTTP/1.1\r\nHost: x\r\n",
       );
-      expect(out.response).toMatch(/^HTTP\/1\.1 408 /);
-      expect(out.serverClosed).toBe(true);
       // headersMs + one connections-check interval, plus slack. Node's default
       // 30 s check interval would take far longer.
       expect(out.elapsedMs).toBeLessThan(2_500);
-      const calls = warnCalls(warn, LOG_408);
-      expect(calls).toHaveLength(1);
-      expect(calls[0]![1]).toEqual({
-        remoteAddress: expect.stringMatching(/\S/),
-      });
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       await server.stop();
     }
   }, 5_000);
 
-  it("rate-limits the 408 log across a burst of stalled requests", async () => {
+  it("drops a connection whose body stalls, logging at most one line", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { server, port } = await startServer(64, {
-      timeouts: { headersMs: 200, requestMs: 400 },
-    });
+    const { server, port, onEvent } = await startServer(64, { timeouts });
+    try {
+      const out = await stallExchange(
+        port,
+        "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{",
+      );
+      expect(out.elapsedMs).toBeLessThan(2_500);
+      expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(onEvent).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+    }
+  }, 5_000);
+
+  it("drops a burst of stalled requests and logs one line for all of them", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { server, port } = await startServer(64, { timeouts });
     try {
       const outs = await Promise.all(
         Array.from({ length: 10 }, () =>
-          // Headers done, body stalls: the request timeout fires mid-body.
-          rawExchange(
+          stallExchange(
             port,
             "POST /webhook HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{",
           ),
         ),
       );
-      for (const out of outs) {
-        expect(out.response).toMatch(/^HTTP\/1\.1 408 /);
-        expect(out.serverClosed).toBe(true);
-      }
-      expect(warnCalls(warn, LOG_408)).toHaveLength(1);
-      // The aborted request streams must not add a line per request either.
-      expect(warn.mock.calls.length).toBeLessThanOrEqual(2);
+      for (const out of outs) expect(out.elapsedMs).toBeLessThan(2_500);
+      expect(warn.mock.calls.length).toBeLessThanOrEqual(1);
     } finally {
       await server.stop();
     }
