@@ -18865,8 +18865,10 @@ export class WebInspectorElement extends LitElement {
   /**
    * Renders the realtime-connection indicator in the memory-store header.
    * Only `"connected"` shows the live (green-dot) state; `"connecting"` shows a
-   * muted amber "reconnecting" and `"unavailable"` a muted grey "offline", so
-   * the indicator never claims "live" over a frozen snapshot once the realtime
+   * muted amber "reconnecting", `"degraded"` an orange "degraded" (the user
+   * channel is live but project memories may be stale while the project
+   * channel reconnects), and `"unavailable"` a muted grey "offline", so the
+   * indicator never claims "live" over a frozen snapshot once the realtime
    * socket has permanently given up.
    */
   private renderMemoryRealtimeIndicator() {
@@ -18876,15 +18878,25 @@ export class WebInspectorElement extends LitElement {
       ? "#22c55e"
       : status === "connecting"
         ? "#f59e0b"
-        : "#9ca3af";
+        : status === "degraded"
+          ? "#f97316"
+          : "#9ca3af";
     const label =
       status === "connected"
         ? "live"
         : status === "connecting"
           ? "reconnecting"
-          : "offline";
+          : status === "degraded"
+            ? "degraded"
+            : "offline";
+    const title =
+      status === "degraded"
+        ? "Project memories may be out of date while their live connection is restored."
+        : nothing;
     return html`
       <span
+        title=${title}
+        data-realtime-status=${status}
         style="
           display: inline-flex;
           align-items: center;

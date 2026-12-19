@@ -52,9 +52,11 @@ export interface UseMemoriesResult {
    * Health of the realtime connection that streams live `memory_metadata`
    * deltas. Distinct from `isAvailable`/`error` (which describe the REST list
    * route): `"connecting"` while the socket opens/joins, `"connected"` once
-   * live deltas are flowing, and `"unavailable"` once the socket permanently
-   * gives up — at which point the list is a frozen snapshot. Lets the UI drop a
-   * "live" indicator instead of showing it over stale data.
+   * live deltas are flowing, `"degraded"` while your own memories are live but
+   * project memories may be stale (their channel is reconnecting), and
+   * `"unavailable"` once the socket permanently gives up — at which point the
+   * list is a frozen snapshot. Lets the UI drop a "live" indicator instead of
+   * showing it over stale data.
    */
   realtimeStatus: MemoryRealtimeStatus;
   /**
