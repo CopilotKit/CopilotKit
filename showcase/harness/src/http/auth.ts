@@ -12,9 +12,19 @@ import type { MetricsRegistry } from "./metrics.js";
  * endpoint starts accepting unauthenticated requests in production.
  */
 export class MissingAuthTokenError extends Error {
-  constructor(envVar: string) {
+  /**
+   * `source` names the factory that threw, so the message only mentions
+   * options that factory has: `bearerAuth` takes an `expectedToken` option,
+   * `readBearerAuth` takes the token as its first argument.
+   */
+  constructor(
+    envVar: string,
+    source: "bearerAuth" | "readBearerAuth" = "bearerAuth",
+  ) {
     super(
-      `bearerAuth: no expected token configured. Set ${envVar} or pass an explicit expectedToken option.`,
+      source === "bearerAuth"
+        ? `bearerAuth: no expected token configured. Set ${envVar} or pass an explicit expectedToken option.`
+        : `readBearerAuth: the expected token is blank. Set ${envVar} to a non-blank value, or leave it unset so every read fails closed with 401.`,
     );
     this.name = "MissingAuthTokenError";
   }
@@ -108,8 +118,10 @@ export function bearerAuth(opts: BearerAuthOptions = {}): MiddlewareHandler {
 
 /**
  * True when `header` is `Bearer <token>` and the token matches `expected`
- * (constant-time). RFC 6750 §2.1: the auth-scheme is case-insensitive. Be
- * lenient on "Bearer "/"bearer " etc., strict on the token portion.
+ * (constant-time). RFC 6750 §2.1: the auth-scheme is case-insensitive, so
+ * "Bearer "/"bearer " etc. are all accepted. The token portion is trimmed of
+ * surrounding whitespace (the expected side is trimmed at construction too),
+ * then compared exactly: case and inner characters must match.
  */
 function presentedTokenMatches(
   header: string | undefined,
@@ -218,7 +230,7 @@ export function readBearerAuth(
   }
   const expected = rawToken.trim();
   if (!expected) {
-    throw new MissingAuthTokenError(READ_TOKEN_ENV_VAR);
+    throw new MissingAuthTokenError(READ_TOKEN_ENV_VAR, "readBearerAuth");
   }
   // Rate-limit state for `http.read-auth-rejected`. `lastLoggedAt` starts
   // as null so the first rejection always logs.

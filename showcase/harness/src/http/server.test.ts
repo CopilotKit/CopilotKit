@@ -538,7 +538,8 @@ describe("http/server", () => {
       expect(first.status).toBe(401);
       expect(second.status).toBe(401);
       expect(await first.json()).toEqual(await wrong.json());
-      // The operator can: one log line per process, not one per request.
+      // The operator can: one log line per server instance (one per process
+      // in production), not one per request.
       const unconfiguredLogs = errors.filter(
         (e) => e.msg === "http.read-auth-unconfigured",
       );
@@ -743,6 +744,10 @@ describe("http/server", () => {
       (blank) => {
         expect(() => readApp(blank)).toThrow(MissingAuthTokenError);
         expect(() => readApp(blank)).toThrow(/OPS_READ_TOKEN/);
+        // The message names only what readBearerAuth accepts: it has no
+        // `expectedToken` option and is not `bearerAuth`.
+        expect(() => readApp(blank)).toThrow(/^readBearerAuth: /);
+        expect(() => readApp(blank)).not.toThrow(/expectedToken/);
       },
     );
 

@@ -90,11 +90,13 @@ export interface ServerDeps {
   /**
    * Optional `/api/runs*` wiring (§5.2). Optional at the TYPE level only
    * because worker-role/boot callers omit it — the CP role ALWAYS supplies
-   * it, and unlike `probes` there is deliberately no coupling to the
-   * trigger token (OPS_TRIGGER_TOKEN): the fleet-runs router has no
-   * mutating route, so the §5.2 unconditional-mount guarantee is enforced
-   * at the orchestrator's CP call site. Its GETs still sit behind
-   * `readToken` like every other `/api/*` read.
+   * it. Unlike `probes`, mounting does not depend on the trigger token: the
+   * three read-only GETs are always mounted (the §5.2 unconditional-mount
+   * guarantee, enforced at the orchestrator's CP call site) and sit behind
+   * `readToken` like every other `/api/*` read. The one mutating route,
+   * `POST /api/runs/:family/trigger`, is mounted only when
+   * `fleetRuns.triggerToken` (OPS_TRIGGER_TOKEN) is set, and it checks that
+   * token with its own bearer gate; the read token does not open it.
    */
   fleetRuns?: FleetRunsRouteDeps;
   /**

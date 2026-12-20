@@ -569,8 +569,10 @@ export async function boot(opts: BootOptions = {}): Promise<{
   // R3-F1: hoist `OPS_TRIGGER_TOKEN` set-but-empty fail-loud here too.
   // Pre-fix this check lived AFTER pb / bus / scheduler / writer / S3
   // uploader allocations, so a typo'd `OPS_TRIGGER_TOKEN=` allocated
-  // expensive resources before throwing. Now all three fail-loud config
-  // predicates fire at the top, before anything that would need teardown.
+  // expensive resources before throwing. Now all four fail-loud config
+  // checks (POCKETBASE_URL, SHARED_SECRET, OPS_TRIGGER_TOKEN,
+  // OPS_READ_TOKEN) fire at the top, before anything that would need
+  // teardown.
   const pbUrl = loadPocketbaseUrl(logger);
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
@@ -2821,7 +2823,10 @@ export async function runControlPlane(
   // R3-F1: hoist `OPS_TRIGGER_TOKEN` set-but-empty fail-loud here too.
   // Pre-fix this check lived AFTER pb / claim / bus / queue / scheduler /
   // statusWriter / aggregator / fleet-health allocations, so a typo'd
-  // `OPS_TRIGGER_TOKEN=` allocated all of those before throwing.
+  // `OPS_TRIGGER_TOKEN=` allocated all of those before throwing. All four
+  // fail-loud config checks (SHARED_SECRET, OPS_TRIGGER_TOKEN,
+  // OPS_READ_TOKEN here, POCKETBASE_URL in `resolveFleetPbConfig`) now run
+  // before the first allocation.
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
   const readToken = loadOpsReadToken({ triggerToken, webhookSecrets }, logger);
