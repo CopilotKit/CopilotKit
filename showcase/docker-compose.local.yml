@@ -194,7 +194,8 @@ services:
       - POCKETBASE_URL=http://localhost:8090
       - SHOWCASE_LOCAL=1
       # Server-side bearer token the /api/ops proxy sends on GET/HEAD reads
-      # of the allowlisted Status-tab paths (READ_PATH_ALLOWLIST in
+      # of the allowlisted dashboard paths, from the Status and
+      # Compatibility tabs (READ_PATH_ALLOWLIST in
       # shell-dashboard/src/app/api/ops/[...path]/route.ts). Other paths go
       # upstream with no token and get 401. Must match the
       # harness-control-plane value below; both use the same default.
@@ -275,7 +276,9 @@ services:
       # is never read.
       - HARNESS_ALLOW_NO_SECRET=1
       # Bearer token for GET/HEAD on /api/* and /metrics (/health is public).
-      # `:-` also replaces an empty value, so here it is never unset or blank.
+      # `:-` also replaces an empty value, so here it is never unset or
+      # empty. It does NOT replace a whitespace-only value from your shell
+      # or .env: the harness treats that as blank and refuses to boot.
       # Both services interpolate the same variable and default, so they
       # match unless someone edits only one of the two lines. A mismatch
       # shows as 401 (not 502) in the dashboard Ops tab.

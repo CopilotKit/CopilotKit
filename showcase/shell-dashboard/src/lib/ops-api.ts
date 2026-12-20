@@ -21,7 +21,9 @@
  *      allowlist, so a direct cross-origin call would be blocked). Direct
  *      READS cannot work at all: the harness requires
  *      `Authorization: Bearer $OPS_READ_TOKEN` on every GET/HEAD `/api/*`,
- *      and the browser never has that token, so they always get 401. Use
+ *      and the browser never has that token. The harness answers 401, but
+ *      with no CORS allowlist the browser blocks that response, so `fetch`
+ *      rejects with a network error (shown as unreachable, not 401). Use
  *      the step-3 proxy, which adds the token server-side.
  *   3. `/api/ops` — same-origin path served by the Route Handler in
  *      `src/app/api/ops/[...path]/route.ts`. This is the production
@@ -161,7 +163,8 @@ const FALLBACK_BASE_URL = "/api/ops";
  *     empty (it is NOT the server proxy target `OPS_BASE_URL`) so the
  *     call stays same-origin via step 3. Do not set it to a harness
  *     origin: harness reads need `OPS_READ_TOKEN`, which the browser
- *     never has, so every direct read gets 401. To use a remote harness
+ *     never has, and the browser blocks the harness's cross-origin 401,
+ *     so every direct read fails as a network error. To use a remote harness
  *     from local dev, point the server-side `OPS_BASE_URL` at it and set
  *     `OPS_READ_TOKEN` on the dashboard instead.
  *  3. `/api/ops` — same-origin path served by the Route Handler, which

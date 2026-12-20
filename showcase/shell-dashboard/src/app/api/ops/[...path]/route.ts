@@ -1,8 +1,9 @@
 /**
  * Runtime proxy for the showcase-harness ops HTTP API.
  *
- * The Status tab fetches `/api/ops/*` as a same-origin path (see
- * `src/lib/ops-api.ts`). This Route Handler forwards those requests, at
+ * The Status tab (`src/lib/ops-api.ts`) and the Compatibility tab
+ * (`src/hooks/use-compatibility-snapshot.ts`) fetch `/api/ops/*` as a
+ * same-origin path. This Route Handler forwards those requests, at
  * REQUEST time, to the harness at `${OPS_BASE_URL}/api/*`.
  *
  * Why a Route Handler and not a `next.config.ts` rewrite:
@@ -47,7 +48,8 @@ function resolveOpsBaseUrl(): string | null {
   // source by the `copilotkit/no-public-env-shell-read` oxlint rule (a
   // `NEXT_PUBLIC_*` read is the build-freeze footgun this whole change
   // exists to remove). `OPS_BASE_URL` is the canonical runtime var per
-  // showcase/RAILWAY.md and runtime-config.ts.
+  // showcase/RAILWAY.md. This handler is its only reader; runtime-config.ts
+  // does not read it.
   const raw = process.env.OPS_BASE_URL;
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -79,20 +81,22 @@ function buildUpstreamUrl(
  * GET/HEAD under `/api/*`. The token is server-only: it is read here at
  * request time and never reaches the browser.
  *
- * Only the reads the Status tab actually makes get the token. A GET/HEAD to
- * any other path is forwarded with no Authorization at all (a browser-sent
- * one is dropped), so the harness answers 401 and this proxy does not open
- * the rest of the harness read surface to the public. An allowlisted read
- * while `OPS_READ_TOKEN` is unset, blank, or not a valid header value gets a
- * 503 from this proxy (see `readTokenMisconfigured`), not a forwarded 401.
+ * Only the reads the dashboard actually makes get the token (the consumer is
+ * named next to each pattern). A GET/HEAD to any other path is forwarded
+ * with no Authorization at all (a browser-sent one is dropped), so the
+ * harness answers 401 and this proxy does not open the rest of the harness
+ * read surface to the public; the first such read is logged once. An
+ * allowlisted read while `OPS_READ_TOKEN` is unset, blank, or not a valid
+ * header value gets a 503 from this proxy (see `readTokenMisconfigured`),
+ * not a forwarded 401.
  */
 const READ_PATH_ALLOWLIST: readonly RegExp[] = [
-  /^probes$/,
-  /^probes\/[^/]+$/,
-  /^runs$/,
-  /^runs\/[^/]+$/,
-  /^runs\/[^/]+\/[^/]+$/,
-  /^compatibility$/,
+  /^probes$/, // Status tab (ops-api.ts)
+  /^probes\/[^/]+$/, // Status tab (ops-api.ts)
+  /^runs$/, // Status tab (ops-api.ts)
+  /^runs\/[^/]+$/, // Status tab (ops-api.ts)
+  /^runs\/[^/]+\/[^/]+$/, // Status tab (ops-api.ts)
+  /^compatibility$/, // Compatibility tab (use-compatibility-snapshot.ts)
 ];
 
 const DOT_SEGMENTS = new Set(["", ".", ".."]);
