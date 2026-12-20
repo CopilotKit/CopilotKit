@@ -51,12 +51,10 @@ permissions:
 
 jobs:
   validate-model-names:
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      # id-token: write is required for Depot OIDC auth (runs-on: depot-ubuntu-*).
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -79,13 +77,11 @@ jobs:
       - run: pnpm nx run repo-scripts:validate-docs-ag-ui-pins
 
   doc-tests:
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: validate-model-names
     permissions:
       contents: read
-      # id-token: write is required for Depot OIDC auth (runs-on: depot-ubuntu-*).
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
