@@ -34,24 +34,15 @@ interface EndpointSpec {
 
 const args = process.argv.slice(2);
 const urlFlagIdx = args.indexOf("--url");
-const url =
+// Strip trailing slashes: "https://h/" + "/metrics" would be "//metrics",
+// which misses the gated route.
+const url = (
   (urlFlagIdx !== -1 ? args[urlFlagIdx + 1] : undefined) ??
   process.env.LOAD_TEST_URL ??
-  "http://localhost:8080";
+  "http://localhost:8080"
+).replace(/\/+$/, "");
 
 const readToken = process.env.OPS_READ_TOKEN?.trim() || undefined;
-if (readToken) {
-  const { protocol, hostname } = new URL(url);
-  if (
-    protocol !== "https:" &&
-    !["localhost", "127.0.0.1", "[::1]"].includes(hostname)
-  ) {
-    console.error(
-      `load-test: refusing to send OPS_READ_TOKEN over ${protocol}// to non-loopback host ${hostname}. Use an https:// --url or a loopback host.`,
-    );
-    process.exit(2);
-  }
-}
 
 const ENDPOINTS: EndpointSpec[] = [
   { label: "GET /health", path: "/health" },
@@ -62,6 +53,32 @@ const ENDPOINTS: EndpointSpec[] = [
     headers: readToken ? { Authorization: `Bearer ${readToken}` } : undefined,
   },
 ];
+
+/**
+ * Validate the target URL and refuse to send the read token over plain
+ * http:// to a non-loopback host. Runs inside main() so an invalid --url
+ * goes through main().catch and exits 2 like every other setup failure.
+ */
+function checkTarget(): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(
+      `invalid --url / LOAD_TEST_URL ${JSON.stringify(url)}: expected an absolute http(s):// URL`,
+    );
+  }
+  const { protocol, hostname } = parsed;
+  if (
+    readToken &&
+    protocol !== "https:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(hostname)
+  ) {
+    throw new Error(
+      `refusing to send OPS_READ_TOKEN over ${protocol}// to non-loopback host ${hostname}. Use an https:// --url or a loopback host.`,
+    );
+  }
+}
 
 const keys = Number(process.env.LOAD_TEST_KEYS ?? "50");
 const iterations = Number(process.env.LOAD_TEST_ITERATIONS ?? "3");
@@ -98,9 +115,10 @@ async function measure(spec: EndpointSpec): Promise<number> {
   if (!res.ok && res.status !== 404) {
     throw new Error(`${spec.label} → HTTP ${res.status}`);
   }
-  // 404 on /metrics is not fatal (some deploys disable the endpoint) but it
-  // IS operationally visible — warn so operators notice if they expected
-  // metrics to be enabled.
+  // 404 is not fatal but IS operationally visible — warn so operators notice.
+  // On /metrics it no longer means "no token": the harness answers a
+  // tokenless /metrics with 401 (handled above). A 404 there means the route
+  // is missing on this deploy, or the --url points at the wrong path.
   if (res.status === 404) {
     console.warn(
       `WARN: ${spec.label} returned 404 — endpoint disabled on this deploy?`,
@@ -118,6 +136,7 @@ async function runBurst(spec: EndpointSpec, count: number): Promise<number[]> {
 }
 
 async function main(): Promise<void> {
+  checkTarget();
   console.log(
     `load-test against ${url}: ${iterations} iterations × ${keys} keys`,
   );
