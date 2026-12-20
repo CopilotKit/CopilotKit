@@ -115,10 +115,17 @@ public class SharedStateStreamingController {
     static class SharedStateStreamingAgent extends PropagatingLocalAgent {
 
         private final ChatClient chatClient;
+        private final java.time.Duration streamTimeout;
 
         SharedStateStreamingAgent(ChatModel chatModel) throws AGUIException {
+            this(chatModel, java.time.Duration.ofSeconds(120));
+        }
+
+        SharedStateStreamingAgent(ChatModel chatModel, java.time.Duration streamTimeout)
+                throws AGUIException {
             super(AGENT_ID, new State(), new ArrayList<>());
             this.chatClient = ShowcaseChatClients.builder(chatModel).build();
+            this.streamTimeout = streamTimeout;
         }
 
         @Override
@@ -186,7 +193,9 @@ public class SharedStateStreamingController {
                 // Previews are drafts. If the run fails before the complete
                 // write_document call, put the caller's prior state back so a
                 // draft is not left in place as the document.
-                if (documentStream.previewPublished()) {
+                // close() waits for a preview send in progress and stops later
+                // ones, so the restoring snapshot is the last state event.
+                if (documentStream.close()) {
                     this.emitEvent(new StateSnapshotEvent(priorState), subscriber);
                 }
                 // textMessageStart was already emitted — close the message
@@ -259,7 +268,7 @@ public class SharedStateStreamingController {
                     .system(SYSTEM_PROMPT)
                     .toolCallbacks(writeDocCallback));
 
-            request.stream()
+            reactor.core.Disposable subscription = request.stream()
                     .chatResponse()
                     .subscribe(
                             evt -> {
@@ -298,15 +307,13 @@ public class SharedStateStreamingController {
                                         continue;
                                     }
                                     String key = tc.id() != null ? tc.id() : "index-" + tcp.attributes().get("partIndex");
-                                    String preview = documentStream.onPartial(key, tc.arguments());
-                                    if (preview != null) {
-                                        // Draft update: patch only /document, not the
-                                        // whole state. runState keeps the caller's value
-                                        // until the complete call arrives.
-                                        this.emitEvent(new StateDeltaEvent(List.of(
-                                                new JsonPatchOperation("add", "/document", preview))),
-                                                subscriber);
-                                    }
+                                    // Draft update: patch only /document, not the
+                                    // whole state. runState keeps the caller's value
+                                    // until the complete call arrives.
+                                    documentStream.publishPartial(key, tc.arguments(),
+                                            preview -> this.emitEvent(new StateDeltaEvent(List.of(
+                                                    new JsonPatchOperation("add", "/document", preview))),
+                                                    subscriber));
                                 }
 
                                 // Final (merged) tool call: record it for the envelope
@@ -334,8 +341,11 @@ public class SharedStateStreamingController {
                             latch::countDown
                     );
 
-            if (!latch.await(120, TimeUnit.SECONDS)) {
-                throw new RuntimeException("Streaming timed out after 120 seconds");
+            if (!latch.await(streamTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                // Stop the model stream; the caller then closes the document
+                // stream before it restores the prior state.
+                subscription.dispose();
+                throw new RuntimeException("Streaming timed out after " + streamTimeout);
             }
 
             Throwable err = streamError.get();
@@ -383,11 +393,12 @@ public class SharedStateStreamingController {
             // valid complete write_document call arrived, so it replaces the
             // last draft even when it is equal in length, shorter or blank.
             // Without one, drafts were never confirmed: put the prior state back.
+            boolean previewPublished = documentStream.close();
             String finalDoc = documentStream.finalDocument();
             if (finalDoc != null) {
                 runState.set("document", finalDoc);
                 this.emitEvent(stateSnapshotEvent(runState), subscriber);
-            } else if (documentStream.previewPublished()) {
+            } else if (previewPublished) {
                 this.emitEvent(new StateSnapshotEvent(priorState), subscriber);
             }
         }

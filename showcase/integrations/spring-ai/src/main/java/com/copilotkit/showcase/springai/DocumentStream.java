@@ -1,10 +1,13 @@
 package com.copilotkit.showcase.springai;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Builds the {@code write_document} document for the shared-state streaming
@@ -31,11 +34,15 @@ final class DocumentStream {
     /** Minimum growth, in characters, between two published previews. */
     static final int MIN_PREVIEW_STEP = 32;
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    /** Rejects trailing tokens, so {@code {"content":""} garbage} is not a valid write. */
+    private static final ObjectReader JSON = new ObjectMapper()
+            .readerFor(JsonNode.class)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
     private final Map<String, StringBuilder> partialArgs = new HashMap<>();
     private String lastPreview;
     private String finalDocument;
+    private boolean closed;
 
     /**
      * Adds one argument delta for the tool call {@code key}.
@@ -43,6 +50,9 @@ final class DocumentStream {
      * @return the preview to publish now, or {@code null} to publish nothing
      */
     synchronized String onPartial(String key, String delta) {
+        if (closed) {
+            return null;
+        }
         StringBuilder args = partialArgs.computeIfAbsent(key, k -> new StringBuilder());
         args.append(delta);
         String value = partialContent(args.toString());
@@ -56,6 +66,27 @@ final class DocumentStream {
         }
         lastPreview = value;
         return value;
+    }
+
+    /**
+     * Like {@link #onPartial}, but also sends the preview while holding this
+     * object's lock, so {@link #close()} waits for an in-flight send and no
+     * preview is sent after it.
+     */
+    synchronized void publishPartial(String key, String delta, Consumer<String> send) {
+        String preview = onPartial(key, delta);
+        if (preview != null) {
+            send.accept(preview);
+        }
+    }
+
+    /**
+     * Stops all further previews (waiting for a send in progress) and returns
+     * whether any preview was sent. Call before the final or restoring snapshot.
+     */
+    synchronized boolean close() {
+        closed = true;
+        return lastPreview != null;
     }
 
     /** Records the complete arguments of the merged {@code write_document} call. */
@@ -92,7 +123,8 @@ final class DocumentStream {
             return null;
         }
         try {
-            JsonNode content = JSON.readTree(argsJson).get("content");
+            JsonNode root = JSON.readValue(argsJson);
+            JsonNode content = root == null ? null : root.get("content");
             return content != null && content.isTextual() ? content.asText() : null;
         } catch (Exception e) {
             return null;

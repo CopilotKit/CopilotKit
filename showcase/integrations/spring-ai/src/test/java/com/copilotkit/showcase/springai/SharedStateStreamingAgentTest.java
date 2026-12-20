@@ -43,6 +43,7 @@ class SharedStateStreamingAgentTest {
     private HttpServer server;
     private volatile List<String> fragments = List.of();
     private volatile boolean failAfterFragments;
+    private volatile long pauseAfterFirstFragmentMillis;
     private ConfigurableApplicationContext context;
 
     @BeforeEach
@@ -54,8 +55,15 @@ class SharedStateStreamingAgentTest {
             exchange.sendResponseHeaders(200, 0);
             try (OutputStream out = exchange.getResponseBody()) {
                 send(out, toolCallChunk("call_1", "write_document", ""));
-                for (String fragment : fragments) {
-                    send(out, toolCallChunk(null, null, fragment));
+                for (int i = 0; i < fragments.size(); i++) {
+                    send(out, toolCallChunk(null, null, fragments.get(i)));
+                    if (i == 1 && pauseAfterFirstFragmentMillis > 0) {
+                        try {
+                            Thread.sleep(pauseAfterFirstFragmentMillis);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
                 }
                 if (failAfterFragments) {
                     out.write("data: {not json\n\n".getBytes(StandardCharsets.UTF_8));
@@ -112,6 +120,10 @@ class SharedStateStreamingAgentTest {
     }
 
     private List<Event> run(Map<String, Object> priorState) throws Exception {
+        return run(priorState, java.time.Duration.ofSeconds(120));
+    }
+
+    private List<Event> run(Map<String, Object> priorState, java.time.Duration timeout) throws Exception {
         List<Event> events = new CopyOnWriteArrayList<>();
         CountDownLatch done = new CountDownLatch(1);
         AgentSubscriber subscriber = new AgentSubscriber() {
@@ -131,7 +143,7 @@ class SharedStateStreamingAgentTest {
             }
         };
         var agent = new SharedStateStreamingController.SharedStateStreamingAgent(
-                context.getBean(ChatModel.class));
+                context.getBean(ChatModel.class), timeout);
         agent.runAgent(new RunAgentInput("t1", "r1", priorState,
                 List.of(new UserMessage("u1", "write something")), List.of(), List.of(), null),
                 subscriber);
@@ -218,5 +230,25 @@ class SharedStateStreamingAgentTest {
         assertThat(snapshots).hasSize(1);
         assertThat(snapshots.get(0).snapshot()).isEqualTo(prior);
         assertThat(events.stream().map(Event::type)).doesNotContain(EventType.RUN_ERROR);
+    }
+
+    @Test
+    void noDraftIsSentAfterTheTimeoutRestore() throws Exception {
+        // First draft, then the model stalls past the agent's timeout and keeps
+        // streaming drafts afterwards.
+        fragments = List.of("{\"content\":\"", "f".repeat(40), "g".repeat(40), "h".repeat(40), "\"}");
+        pauseAfterFirstFragmentMillis = 2500;
+        Map<String, Object> prior = new LinkedHashMap<>(Map.of("document", "OLD"));
+
+        List<Event> events = run(prior, java.time.Duration.ofSeconds(1));
+        Thread.sleep(3000); // let any late stream callback run
+
+        List<EventType> types = events.stream().map(Event::type).toList();
+        assertThat(types).contains(EventType.STATE_DELTA, EventType.RUN_ERROR);
+        int restore = types.indexOf(EventType.STATE_SNAPSHOT);
+        assertThat(restore).isGreaterThanOrEqualTo(0);
+        assertThat(snapshots(events).get(0).snapshot()).isEqualTo(prior);
+        assertThat(types.lastIndexOf(EventType.STATE_DELTA)).isLessThan(restore);
+        assertThat(types.subList(restore + 1, types.size())).doesNotContain(EventType.STATE_DELTA);
     }
 }

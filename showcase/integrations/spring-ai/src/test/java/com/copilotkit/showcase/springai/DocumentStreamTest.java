@@ -73,4 +73,22 @@ class DocumentStreamTest {
         stream.onComplete("{\"content\":\"\\n\\n\"}");
         assertThat(stream.finalDocument()).isEqualTo("\n\n");
     }
+
+    @Test
+    void completeArgumentsWithTrailingTokensAreRejected() {
+        assertThat(DocumentStream.completeContent("{\"content\":\"\"} garbage")).isNull();
+        assertThat(DocumentStream.completeContent("{\"content\":\"\"}")).isEmpty();
+    }
+
+    @Test
+    void closeStopsPreviewsAndReportsWhetherOneWasSent() {
+        DocumentStream stream = new DocumentStream();
+        java.util.List<String> sent = new java.util.ArrayList<>();
+        stream.publishPartial("c1", "{\"content\":\"" + "d".repeat(DocumentStream.MIN_PREVIEW_STEP), sent::add);
+        assertThat(sent).hasSize(1);
+        assertThat(stream.close()).isTrue();
+        stream.publishPartial("c1", "e".repeat(DocumentStream.MIN_PREVIEW_STEP * 2), sent::add);
+        assertThat(sent).hasSize(1);
+        assertThat(new DocumentStream().close()).isFalse();
+    }
 }
