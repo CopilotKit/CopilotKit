@@ -15,6 +15,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { MockInstance } from "vitest";
 import { NextRequest } from "next/server";
+import { getRouteMatcher } from "next/dist/shared/lib/router/utils/route-matcher";
+import { getRouteRegex } from "next/dist/shared/lib/router/utils/route-regex";
 import { GET, POST, PUT } from "./route";
 import type * as RouteModule from "./route";
 
@@ -29,6 +31,27 @@ function makeRequest(url: string, init?: RequestInit): NextRequest {
 
 function ctx(path: string[]): { params: Promise<{ path: string[] }> } {
   return { params: Promise.resolve({ path }) };
+}
+
+function logLines(spy: MockInstance<(...args: unknown[]) => void>): string[] {
+  return spy.mock.calls.map((call) => call.map(String).join(" "));
+}
+
+const matchOpsRoute = getRouteMatcher(getRouteRegex("/api/ops/[...path]"));
+
+/**
+ * The `[...path]` params Next itself derives for a request URL, or `null`
+ * when Next would not route the URL to this handler. Next parses the URL
+ * with the WHATWG parser, which resolves `.`, `..`, `%2e%2e` and `.%2E`
+ * segments (observed on `next dev` 15.5.29: `/api/ops/%2E%2E/x` is a 404
+ * page, never this route), then its route matcher splits the catch-all on
+ * `/` and decodes each segment once.
+ */
+function nextParams(url: string): string[] | null {
+  const params = matchOpsRoute(new URL(url).pathname);
+  if (!params) return null;
+  const path = params.path;
+  return Array.isArray(path) ? path : null;
 }
 
 function restoreEnv(key: string, original: string | undefined): void {
@@ -280,6 +303,34 @@ describe("/api/ops proxy read token", () => {
     },
   );
 
+  // Each allowlist pattern is anchored at both ends: a longer or prefixed
+  // first segment, or an extra trailing segment, gets no token.
+  it.each([
+    [["compatibility-x"]],
+    [["compatibilityx"]],
+    [["xcompatibility"]],
+    [["compatibility", "x"]],
+    [["probesx"]],
+    [["xprobes"]],
+    [["probes-x", "a"]],
+    [["runsx"]],
+    [["xruns"]],
+    [["runs-x", "d6"]],
+    [["runs-x", "d6", "r1"]],
+    [["runs", "d6", "r1", "x"]],
+    [["probes", "a", "trigger"]],
+  ])(
+    "does not attach the read token on GET %j (anchored allowlist)",
+    async (path) => {
+      await GET(
+        makeRequest(`http://dashboard.local/api/ops/${path.join("/")}`),
+        ctx(path),
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(sentAuthorization()).toBeNull();
+    },
+  );
+
   it.each([["matrix"], ["probes"]])(
     "drops a client-sent Authorization on GET /api/ops/%s",
     async (segment) => {
@@ -472,6 +523,89 @@ describe("/api/ops proxy dot segments", () => {
   });
 });
 
+describe("/api/ops proxy with params derived by Next's own router", () => {
+  beforeEach(() => {
+    process.env.OPS_BASE_URL = "https://harness.example.com";
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
+  });
+
+  function sentAuthorization(): string | null {
+    const init = fetchSpy.mock.calls[0]![1] as RequestInit;
+    return new Headers(init.headers).get("authorization");
+  }
+
+  it.each([
+    "/api/ops/%2E%2E/metrics",
+    "/api/ops/%2e%2e/webhooks/deploy",
+    "/api/ops/.%2E/webhooks/deploy",
+    "/api/ops/runs/../../metrics",
+    "/api/ops/probes/..",
+  ])("Next never routes %s to this handler", (urlPath) => {
+    expect(nextParams(`http://dashboard.local${urlPath}`)).toBeNull();
+  });
+
+  it.each([
+    // [url path, upstream path the harness sees]
+    ["/api/ops/runs/..%2Fmatrix", "/api/runs/..%2Fmatrix"],
+    ["/api/ops/runs/%2E%2E%2Fmatrix", "/api/runs/..%2Fmatrix"],
+    ["/api/ops/runs/d6%2Fx", "/api/runs/d6%2Fx"],
+    ["/api/ops/runs/a%5Cb", "/api/runs/a%5Cb"],
+    ["/api/ops/runs/d6%252Fx", "/api/runs/d6%252Fx"],
+    ["/api/ops/runs/..", null],
+    ["/api/ops/runs/../matrix", "/api/matrix"],
+  ])(
+    "GET %s reaches upstream at %s with no read token",
+    async (urlPath, upstreamPath) => {
+      const url = `http://dashboard.local${urlPath}`;
+      const path = nextParams(url);
+      if (upstreamPath === null) {
+        // `runs/..` resolves to `/api/ops`, which the catch-all does not match.
+        expect(path).toBeNull();
+        return;
+      }
+      expect(path).not.toBeNull();
+      await GET(
+        makeRequest(url, { headers: { authorization: "Bearer from-browser" } }),
+        ctx(path!),
+      );
+      expect(String(fetchSpy.mock.calls[0]![0])).toBe(
+        `https://harness.example.com${upstreamPath}`,
+      );
+      expect(sentAuthorization()).toBeNull();
+    },
+  );
+
+  it("answers 400 for a double-encoded dot segment Next passes through", async () => {
+    const url = "http://dashboard.local/api/ops/runs/%252e%252e/matrix";
+    const path = nextParams(url);
+    expect(path).toEqual(["runs", "%2e%2e", "matrix"]);
+    const res = await POST(
+      makeRequest(url, { method: "POST", body: "{}" }),
+      ctx(path!),
+    );
+    expect(res.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/api/ops/probes/load-50%25", "/api/probes/load-50%25"],
+    ["/api/ops/probes/probe%3Asmoke", "/api/probes/probe%3Asmoke"],
+    ["/api/ops/runs/d6/frun_abc", "/api/runs/d6/frun_abc"],
+  ])(
+    "GET %s keeps the read token on the way to %s",
+    async (urlPath, upstreamPath) => {
+      const url = `http://dashboard.local${urlPath}`;
+      const path = nextParams(url);
+      expect(path).not.toBeNull();
+      await GET(makeRequest(url), ctx(path!));
+      expect(String(fetchSpy.mock.calls[0]![0])).toBe(
+        `https://harness.example.com${upstreamPath}`,
+      );
+      expect(sentAuthorization()).toBe("Bearer server-read-token");
+    },
+  );
+});
+
 describe("/api/ops proxy read token misconfiguration", () => {
   let errorSpy: MockInstance<typeof console.error>;
   // A fresh module per test: the "log once" memory is module state.
@@ -533,6 +667,55 @@ describe("/api/ops proxy read token misconfiguration", () => {
       expect(lines[0]).not.toMatch(/secretish|€/);
     },
   );
+
+  it.each([
+    ["GET", ["probes", "probe:smoke"]],
+    ["GET", ["runs"]],
+    ["GET", ["runs", "d6"]],
+    ["GET", ["runs", "d6", "frun_abc"]],
+    ["GET", ["compatibility"]],
+    ["HEAD", ["probes"]],
+    ["HEAD", ["runs", "d6", "frun_abc"]],
+    ["HEAD", ["compatibility"]],
+  ])(
+    "answers %s %j with 503 and no upstream call when the token is unset",
+    async (method, path) => {
+      delete process.env.OPS_READ_TOKEN;
+      const res = await route.GET(
+        makeRequest(`http://dashboard.local/api/ops/${path.join("/")}`, {
+          method,
+        }),
+        ctx(path),
+      );
+      expect(res.status).toBe(503);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("logs once across HEAD and the deeper allowlisted paths", async () => {
+    process.env.OPS_READ_TOKEN = "tok\nsecretish";
+    const reads: [string, string[]][] = [
+      ["GET", ["probes"]],
+      ["HEAD", ["probes"]],
+      ["GET", ["runs", "d6", "frun_abc"]],
+      ["HEAD", ["runs", "d6", "frun_abc"]],
+      ["GET", ["compatibility"]],
+      ["HEAD", ["compatibility"]],
+    ];
+    for (const [method, path] of reads) {
+      const res = await route.GET(
+        makeRequest(`http://dashboard.local/api/ops/${path.join("/")}`, {
+          method,
+        }),
+        ctx(path),
+      );
+      expect(res.status).toBe(503);
+    }
+    const lines = loggedLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/OPS_READ_TOKEN is not a valid HTTP header/);
+    expect(lines[0]).not.toMatch(/secretish/);
+  });
 
   it("logs unset and blank as distinct problems", async () => {
     delete process.env.OPS_READ_TOKEN;
@@ -612,10 +795,6 @@ describe("/api/ops proxy diagnostics for relayed 401s", () => {
     route = await import("./route");
   });
 
-  function lines(spy: MockInstance<(...args: unknown[]) => void>): string[] {
-    return spy.mock.calls.map((call) => call.map(String).join(" "));
-  }
-
   it("relays the harness 401 on an allowlisted read and logs the token mismatch once", async () => {
     const first = await route.GET(
       makeRequest("http://dashboard.local/api/ops/probes"),
@@ -627,7 +806,7 @@ describe("/api/ops proxy diagnostics for relayed 401s", () => {
     );
     expect(first.status).toBe(401);
     expect(second.status).toBe(401);
-    const logged = lines(errorSpy);
+    const logged = logLines(errorSpy);
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(
       /^\[shell-dashboard ops-proxy\] FATAL-CONFIG: the harness answered 401 to the dashboard's OPS_READ_TOKEN/,
@@ -644,8 +823,8 @@ describe("/api/ops proxy diagnostics for relayed 401s", () => {
       }),
       ctx(["compatibility"]),
     );
-    expect(lines(errorSpy)).toHaveLength(1);
-    expect(lines(errorSpy)[0]).toMatch(/HEAD \/api\/ops\/"compatibility"/);
+    expect(logLines(errorSpy)).toHaveLength(1);
+    expect(logLines(errorSpy)[0]).toMatch(/HEAD \/api\/ops\/"compatibility"/);
   });
 
   it("says a non-allowlisted read is not on the allowlist, once, not a token mismatch", async () => {
@@ -658,7 +837,7 @@ describe("/api/ops proxy diagnostics for relayed 401s", () => {
       ctx(["metrics-x"]),
     );
     expect(first.status).toBe(401);
-    const warned = lines(warnSpy);
+    const warned = logLines(warnSpy);
     expect(warned).toHaveLength(1);
     expect(warned[0]).toMatch(
       /^\[shell-dashboard ops-proxy\] GET \/api\/ops\/"matrix" is not on the read allowlist/,
@@ -671,8 +850,8 @@ describe("/api/ops proxy diagnostics for relayed 401s", () => {
       makeRequest("http://dashboard.local/api/ops/a%0Afake"),
       ctx(["a\nfake"]),
     );
-    expect(lines(warnSpy)[0]).toContain('"a\\nfake"');
-    expect(lines(warnSpy)[0]).not.toContain("a\nfake");
+    expect(logLines(warnSpy)[0]).toContain('"a\\nfake"');
+    expect(logLines(warnSpy)[0]).not.toContain("a\nfake");
   });
 
   it("does not call a 401 on a write a token mismatch", async () => {
