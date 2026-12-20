@@ -21,9 +21,10 @@ const defaultAgent = new HttpAgent({
 const runtime = new CopilotRuntime({
   agents: { default: defaultAgent },
   runner: new InMemoryAgentRunner(),
-  // Owner-only is the runtime default; it is set here on purpose. A thread id
-  // is a bearer secret: anyone who holds it can read, continue or stop that
-  // thread. "open" is unsafe for multi-user deployments.
+  // `access: "owner"` (also the default) refuses thread list and clear without
+  // `identifyUser`; none is set here, so both return 403. A thread id stays a bearer
+  // secret: its holder can read, continue, stop or connect to it. "open" lets any caller
+  // list and clear every thread: unsafe for any deployment more than one person can reach.
   threads: { access: "owner" },
 });
 

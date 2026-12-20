@@ -14,9 +14,10 @@ const runtime = new CopilotRuntime({
     // Our FastAPI endpoint URL
     default: createDefaultAgent(),
   },
-  // Owner-only is the runtime default; it is set here on purpose. A thread id
-  // is a bearer secret: anyone who holds it can read, continue or stop that
-  // thread. "open" is unsafe for multi-user deployments.
+  // `access: "owner"` (also the default) refuses thread list and clear without `identifyUser`; none is set here, so both return 403.
+  // A thread id stays a bearer secret: its holder can read, continue, stop or connect to it. "open" lets any caller list and clear
+  // every thread: unsafe for any deployment more than one person can reach. Omitted with CPK_INTELLIGENCE_API_KEY (Intelligence
+  // scopes threads per user, warns on `threads`); outside the opt-out block, which the wiring-block check requires verbatim.
   ...(process.env.CPK_INTELLIGENCE_API_KEY
     ? {}
     : { threads: { access: "owner" } }),
