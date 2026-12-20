@@ -412,15 +412,27 @@ function assertVisibleAsciiToken(
  *
  * It also refuses to boot when the token has a character outside visible
  * ASCII (curl and Prometheus would get 401 on every read), and when it
- * equals `OPS_TRIGGER_TOKEN` after trimming. The read token goes to the
- * dashboard proxy and other read-only consumers; if it were also the
- * trigger token, every holder of the read credential could trigger runs.
+ * equals another credential the routes use: the trigger token, or either
+ * HMAC webhook secret (SHARED_SECRET / SHARED_SECRET_PREV). The read token
+ * goes to the dashboard proxy and other read-only consumers; if it were
+ * also the trigger token, every holder of the read credential could trigger
+ * runs, and if it were an HMAC secret, every holder could sign webhooks.
+ *
+ * `others` carries the values the routes actually use, as returned by
+ * `loadOpsTriggerToken` and `loadWebhookSecrets` in the same boot path, so
+ * the comparison cannot drift from what the routes enforce. The HMAC
+ * secrets are compared after trimming: a secret that differs from the read
+ * token only by surrounding whitespace is still the same credential.
  *
  * The log metadata uses `reason`, not `msg`: the logger lets a `msg` key in
  * the metadata replace the event name, which would hide
  * `orchestrator.read-auth-unconfigured` / `orchestrator.FATAL-CONFIG`.
  */
 export function loadOpsReadToken(
+  others: {
+    triggerToken: string | undefined;
+    webhookSecrets: readonly string[];
+  },
   logger_: typeof logger = logger,
 ): string | undefined {
   const rawReadToken = process.env.OPS_READ_TOKEN;
@@ -439,13 +451,23 @@ export function loadOpsReadToken(
   }
   const readToken = rawReadToken.trim();
   assertVisibleAsciiToken("OPS_READ_TOKEN", readToken, logger_);
-  if (readToken === process.env.OPS_TRIGGER_TOKEN?.trim()) {
+  if (readToken === others.triggerToken) {
     logger_.error("orchestrator.FATAL-CONFIG", {
       reason: "OPS_READ_TOKEN equals OPS_TRIGGER_TOKEN — refusing to boot",
     });
     throw new Error(
       "OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN — refusing to boot " +
         "(a read credential must not be able to trigger runs)",
+    );
+  }
+  if (others.webhookSecrets.some((secret) => secret.trim() === readToken)) {
+    logger_.error("orchestrator.FATAL-CONFIG", {
+      reason:
+        "OPS_READ_TOKEN equals SHARED_SECRET or SHARED_SECRET_PREV — refusing to boot",
+    });
+    throw new Error(
+      "OPS_READ_TOKEN must differ from SHARED_SECRET and SHARED_SECRET_PREV — " +
+        "refusing to boot (a read credential must not be able to sign webhooks)",
     );
   }
   return readToken;
@@ -552,7 +574,7 @@ export async function boot(opts: BootOptions = {}): Promise<{
   const pbUrl = loadPocketbaseUrl(logger);
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
-  const readToken = loadOpsReadToken(logger);
+  const readToken = loadOpsReadToken({ triggerToken, webhookSecrets }, logger);
   // These authenticate against `/api/collections/_superusers/auth-with-password`
   // in pb-client, so the env var names intentionally mirror "superuser" —
   // previously `POCKETBASE_WRITER_*`, renamed to eliminate the naming drift
@@ -2802,7 +2824,7 @@ export async function runControlPlane(
   // `OPS_TRIGGER_TOKEN=` allocated all of those before throwing.
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
-  const readToken = loadOpsReadToken(logger);
+  const readToken = loadOpsReadToken({ triggerToken, webhookSecrets }, logger);
   const pbCfg = resolveFleetPbConfig();
 
   const env = process.env;

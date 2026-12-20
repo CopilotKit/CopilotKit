@@ -2318,6 +2318,24 @@ describe("orchestrator R3-F1: loadOpsTriggerToken fail-loud helper", () => {
   );
 });
 
+/**
+ * Resolve OPS_READ_TOKEN from env the way both boot paths do: the trigger
+ * token and the webhook secrets come from their own loaders and are passed
+ * in as the values the routes use.
+ */
+function loadReadTokenFromEnv(
+  orchMod: OrchestratorModule,
+  logger_: Logger = logger,
+): string | undefined {
+  return orchMod.loadOpsReadToken(
+    {
+      triggerToken: orchMod.loadOpsTriggerToken(logger_),
+      webhookSecrets: orchMod.loadWebhookSecrets(logger_),
+    },
+    logger_,
+  );
+}
+
 describe("orchestrator loadOpsReadToken", () => {
   let prevToken: string | undefined;
   let prevTriggerToken: string | undefined;
@@ -2346,7 +2364,7 @@ describe("orchestrator loadOpsReadToken", () => {
     const fakeLogger = { ...logger, error };
     let thrown: unknown;
     try {
-      orchMod.loadOpsReadToken(fakeLogger);
+      loadReadTokenFromEnv(orchMod, fakeLogger);
     } catch (err) {
       thrown = err;
     }
@@ -2387,7 +2405,80 @@ describe("orchestrator loadOpsReadToken", () => {
     process.env.OPS_TRIGGER_TOKEN = "trigger-tok";
     process.env.OPS_READ_TOKEN = "read-tok";
     const orchMod = await import("./orchestrator.js");
-    expect(orchMod.loadOpsReadToken()).toBe("read-tok");
+    expect(loadReadTokenFromEnv(orchMod)).toBe("read-tok");
+  });
+
+  it.each([
+    ["SHARED_SECRET", "SHARED_SECRET"],
+    ["SHARED_SECRET_PREV", "SHARED_SECRET_PREV"],
+  ])(
+    "throws fail-loud when OPS_READ_TOKEN equals %s (an HMAC webhook secret)",
+    async (_label, secretVar) => {
+      vi.stubEnv("SHARED_SECRET", "unrelated-hmac-secret");
+      vi.stubEnv(secretVar, " hmac-and-read-tok ");
+      process.env.OPS_READ_TOKEN = "hmac-and-read-tok";
+      try {
+        const orchMod = await import("./orchestrator.js");
+        expectRefusal(
+          orchMod,
+          /OPS_READ_TOKEN must differ from SHARED_SECRET and SHARED_SECRET_PREV/,
+          "hmac-and-read-tok",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("returns the read token when it differs from both HMAC secrets", async () => {
+    process.env.OPS_READ_TOKEN = "read-tok";
+    const orchMod = await import("./orchestrator.js");
+    expect(
+      orchMod.loadOpsReadToken({
+        triggerToken: "trigger-tok",
+        webhookSecrets: ["hmac-a", "hmac-b"],
+      }),
+    ).toBe("read-tok");
+  });
+
+  // The guard compares against the values the routes use (passed in by the
+  // boot path), not a fresh read of the environment.
+  it("compares against the effective trigger token it is given, not env", async () => {
+    delete process.env.OPS_TRIGGER_TOKEN;
+    process.env.OPS_READ_TOKEN = "effective-tok";
+    const orchMod = await import("./orchestrator.js");
+    expect(() =>
+      orchMod.loadOpsReadToken(
+        { triggerToken: "effective-tok", webhookSecrets: [] },
+        { ...logger, error: vi.fn() },
+      ),
+    ).toThrow(/OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/);
+    process.env.OPS_TRIGGER_TOKEN = "effective-tok";
+    expect(
+      orchMod.loadOpsReadToken({ triggerToken: undefined, webhookSecrets: [] }),
+    ).toBe("effective-tok");
+  });
+
+  it("compares against the effective webhook secrets it is given, not env", async () => {
+    vi.stubEnv("SHARED_SECRET", "env-only-secret");
+    process.env.OPS_READ_TOKEN = "env-only-secret";
+    try {
+      const orchMod = await import("./orchestrator.js");
+      expect(
+        orchMod.loadOpsReadToken({
+          triggerToken: undefined,
+          webhookSecrets: [],
+        }),
+      ).toBe("env-only-secret");
+      expect(() =>
+        orchMod.loadOpsReadToken(
+          { triggerToken: undefined, webhookSecrets: ["env-only-secret"] },
+          { ...logger, error: vi.fn() },
+        ),
+      ).toThrow(/OPS_READ_TOKEN must differ from SHARED_SECRET/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it.each([
@@ -2429,7 +2520,7 @@ describe("orchestrator loadOpsReadToken", () => {
     }
     process.env.OPS_READ_TOKEN = all;
     const orchMod = await import("./orchestrator.js");
-    expect(orchMod.loadOpsReadToken()).toBe(all);
+    expect(loadReadTokenFromEnv(orchMod)).toBe(all);
   });
 
   it("returns undefined and logs an error when OPS_READ_TOKEN is unset (reads fail closed)", async () => {
@@ -2437,7 +2528,7 @@ describe("orchestrator loadOpsReadToken", () => {
     const orchMod = await import("./orchestrator.js");
     const error = vi.fn();
     const fakeLogger = { ...logger, error };
-    expect(orchMod.loadOpsReadToken(fakeLogger)).toBeUndefined();
+    expect(loadReadTokenFromEnv(orchMod, fakeLogger)).toBeUndefined();
     expect(error).toHaveBeenCalledWith(
       "orchestrator.read-auth-unconfigured",
       expect.anything(),
@@ -2458,7 +2549,7 @@ describe("orchestrator loadOpsReadToken", () => {
       const orchMod = await import("./orchestrator.js");
       const error = vi.fn();
       const fakeLogger = { ...logger, error };
-      expect(() => orchMod.loadOpsReadToken(fakeLogger)).toThrow(
+      expect(() => loadReadTokenFromEnv(orchMod, fakeLogger)).toThrow(
         /OPS_READ_TOKEN.*empty/i,
       );
       expect(error).toHaveBeenCalledWith(
@@ -2473,7 +2564,7 @@ describe("orchestrator loadOpsReadToken", () => {
   it("returns the trimmed token", async () => {
     process.env.OPS_READ_TOKEN = "  read-abc  ";
     const orchMod = await import("./orchestrator.js");
-    expect(orchMod.loadOpsReadToken()).toBe("read-abc");
+    expect(loadReadTokenFromEnv(orchMod)).toBe("read-abc");
   });
 });
 
@@ -2535,7 +2626,7 @@ describe("orchestrator config loaders keep their event key in the emitted log li
   it("OPS_READ_TOKEN unset -> msg is orchestrator.read-auth-unconfigured", async () => {
     delete process.env.OPS_READ_TOKEN;
     const orchMod = await import("./orchestrator.js");
-    const lines = emittedLines(() => orchMod.loadOpsReadToken());
+    const lines = emittedLines(() => loadReadTokenFromEnv(orchMod));
     expect(lines.map((l) => l.msg)).toContain(
       "orchestrator.read-auth-unconfigured",
     );
@@ -2547,7 +2638,7 @@ describe("orchestrator config loaders keep their event key in the emitted log li
       () => {
         process.env.OPS_READ_TOKEN = "  ";
       },
-      (m) => m.loadOpsReadToken(),
+      (m) => loadReadTokenFromEnv(m),
     ],
     [
       "OPS_READ_TOKEN equal to OPS_TRIGGER_TOKEN",
@@ -2555,14 +2646,14 @@ describe("orchestrator config loaders keep their event key in the emitted log li
         process.env.OPS_READ_TOKEN = "same-tok";
         process.env.OPS_TRIGGER_TOKEN = "same-tok";
       },
-      (m) => m.loadOpsReadToken(),
+      (m) => loadReadTokenFromEnv(m),
     ],
     [
       "OPS_READ_TOKEN not header-safe",
       () => {
         process.env.OPS_READ_TOKEN = "read-a\nb";
       },
-      (m) => m.loadOpsReadToken(),
+      (m) => loadReadTokenFromEnv(m),
     ],
     [
       "OPS_TRIGGER_TOKEN blank",
@@ -2692,6 +2783,18 @@ describe("orchestrator boot read-auth wiring", () => {
     await expect(
       boot({ configDir: tempDir, port, bootstrapWindowMs: 0 }),
     ).rejects.toThrow(/OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/);
+  });
+
+  it("refuses to boot when OPS_READ_TOKEN equals SHARED_SECRET", async () => {
+    vi.stubEnv("SHARED_SECRET", "boot-hmac-and-read-tok");
+    process.env.OPS_READ_TOKEN = "boot-hmac-and-read-tok";
+    try {
+      await expect(
+        boot({ configDir: tempDir, port, bootstrapWindowMs: 0 }),
+      ).rejects.toThrow(/OPS_READ_TOKEN must differ from SHARED_SECRET/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it.each([
