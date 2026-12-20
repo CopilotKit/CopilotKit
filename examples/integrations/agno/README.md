@@ -199,8 +199,11 @@ All three services (`postgres`, `redis`, `intelligence`) should show `healthy`.
 
 ### Set environment variables
 
-Add the following to your `.env` file. `CPK_INTELLIGENCE_API_KEY` enables
-Threads. The two URLs point the starter at the self-hosted stack:
+Add the following to the root `.env` file of this starter, next to
+`package.json`. Do not use `agent/.env`: the Next.js runtime, the UI config
+and the channel host read only the root `.env`, so a key in `agent/.env` does
+not enable Threads. `CPK_INTELLIGENCE_API_KEY` enables Threads. The two URLs
+point the starter at the self-hosted stack:
 
 ```env
 CPK_INTELLIGENCE_API_KEY=your-project-api-key-here
