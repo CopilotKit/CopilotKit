@@ -270,6 +270,21 @@ class SharedStateStreamingAgentTest {
     }
 
     @Test
+    void emptyFinalDocumentClearsThePriorOne() throws Exception {
+        // A complete write of "" is a real (empty) document, distinct from
+        // whitespace: it must replace a nonempty prior document exactly once.
+        fragments = List.of("{\"content\":\"\"}");
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("document", "OLD")));
+
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        assertThat(((Map<?, ?>) snapshots.get(0).snapshot()).get("document")).isEqualTo("");
+        assertThat(deltas(events)).isEmpty();
+        assertThat(events.stream().map(Event::type)).doesNotContain(EventType.RUN_ERROR);
+    }
+
+    @Test
     void draftsWithoutValidCompleteArgumentsAreDiscarded() throws Exception {
         // The stream ends normally, but the merged arguments are cut-off JSON.
         fragments = List.of("{\"content\":\"", "e".repeat(80));

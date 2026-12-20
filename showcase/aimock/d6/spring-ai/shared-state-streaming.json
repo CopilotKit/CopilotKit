@@ -23,6 +23,7 @@
         "context": "spring-ai"
       },
       "response": {
+        "content": "Streaming the poem now.",
         "toolCalls": [
           {
             "id": "call_d6_spring_write_document_poem",
@@ -38,6 +39,7 @@
         "context": "spring-ai"
       },
       "response": {
+        "content": "Drafting the email now.",
         "toolCalls": [
           {
             "id": "call_d6_spring_write_document_email",
@@ -53,6 +55,7 @@
         "context": "spring-ai"
       },
       "response": {
+        "content": "Streaming the explainer now.",
         "toolCalls": [
           {
             "id": "call_d6_spring_write_document_quantum",
