@@ -11,6 +11,9 @@ const runtime = new CopilotRuntime({
   agents: {
     default: createDefaultAgent(),
   },
+  // Local threads: nobody may list or clear them without a caller identity.
+  // A thread id is the only key to its own thread.
+  threads: { access: "owner" },
   // --- copilotkit:intelligence (remove this block to opt out) ---
   ...(process.env.CPK_INTELLIGENCE_API_KEY
     ? {

@@ -21,6 +21,9 @@ const defaultAgent = new HttpAgent({
 const runtime = new CopilotRuntime({
   agents: { default: defaultAgent },
   runner: new InMemoryAgentRunner(),
+  // Local threads: nobody may list or clear them without a caller identity.
+  // A thread id is the only key to its own thread.
+  threads: { access: "owner" },
 });
 
 const app = createCopilotEndpoint({
