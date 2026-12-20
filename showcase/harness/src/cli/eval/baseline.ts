@@ -142,20 +142,56 @@ const DEFAULT_HARNESS_URL =
   "https://showcase-harness-production.up.railway.app";
 
 /**
+ * Thrown when the baseline pull fails for an auth or credential-safety
+ * reason: the harness answered 401/403, or the read token would go over
+ * plain http:// to a non-loopback host. Callers must treat this as fatal,
+ * not as a transient "no baseline" condition — swallowing it makes evals
+ * run with no baseline while reporting as if all is well.
+ */
+export class BaselineAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BaselineAuthError";
+  }
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
  * Pull the current probe state from a live harness instance, transform it
  * into an EvalBaseline, and save to disk.
+ *
+ * The harness read surface requires `Authorization: Bearer $OPS_READ_TOKEN`.
+ * The token is attached only over https://, or over http:// to a loopback
+ * host. A 401/403 throws `BaselineAuthError` naming OPS_READ_TOKEN.
  */
 export async function pullBaseline(
   harnessUrl: string = DEFAULT_HARNESS_URL,
   outputPath: string,
 ): Promise<EvalBaseline> {
   const url = `${harnessUrl.replace(/\/+$/, "")}/api/probes`;
-  // The harness read surface requires `Authorization: Bearer $OPS_READ_TOKEN`.
   const readToken = process.env["OPS_READ_TOKEN"]?.trim();
+  if (readToken) {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== "https:" && !LOOPBACK_HOSTS.has(hostname)) {
+      throw new BaselineAuthError(
+        `Refusing to send OPS_READ_TOKEN over ${protocol}// to non-loopback host ${hostname} (${url}). ` +
+          "Use an https:// SHOWCASE_HARNESS_URL, or a loopback host (localhost, 127.0.0.1, ::1).",
+      );
+    }
+  }
   const res = await fetch(url, {
     signal: AbortSignal.timeout(10_000),
     ...(readToken ? { headers: { Authorization: `Bearer ${readToken}` } } : {}),
   });
+  if (res.status === 401 || res.status === 403) {
+    throw new BaselineAuthError(
+      `Harness baseline pull got ${res.status} ${res.statusText} (${url}): ` +
+        (readToken
+          ? "OPS_READ_TOKEN was rejected by the harness. Check it matches the harness's OPS_READ_TOKEN."
+          : "OPS_READ_TOKEN is not set. Export the harness read token as OPS_READ_TOKEN."),
+    );
+  }
   if (!res.ok) {
     throw new Error(
       `Harness fetch failed: ${res.status} ${res.statusText} (${url})`,

@@ -31,7 +31,12 @@ import { createLogger, reloadLogLevel } from "../../logger.js";
 // are merged into the integration branch.
 import { classifyScope } from "./scope.js";
 import type { ScopeResult } from "./scope.js";
-import { pullBaseline, loadBaseline, captureBaseline } from "./baseline.js";
+import {
+  pullBaseline,
+  loadBaseline,
+  captureBaseline,
+  BaselineAuthError,
+} from "./baseline.js";
 import type { EvalBaseline } from "./baseline.js";
 import {
   collectResults,
@@ -325,6 +330,14 @@ export async function runEval(opts: EvalOptions): Promise<void> {
       try {
         baseline = await pullBaseline(undefined, baselinePath);
       } catch (err) {
+        // Auth / credential-safety failures are fatal: downgrading them to
+        // "no baseline" lets CI run evals with no comparison and report
+        // SAFE TO MERGE. Only transient failures (network, 5xx) stay a warning.
+        if (err instanceof BaselineAuthError) {
+          console.error(`\x1b[31mBaseline pull failed:\x1b[0m ${err.message}`);
+          await cleanup(worktreeDir, originalCwd, originalShowcaseDir);
+          process.exit(1);
+        }
         log.warn("failed to pull baseline", {
           err: err instanceof Error ? err.message : String(err),
         });
