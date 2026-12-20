@@ -44,6 +44,7 @@ class SharedStateStreamingAgentTest {
     private volatile List<String> fragments = List.of();
     private volatile boolean failAfterFragments;
     private volatile long pauseAfterFirstFragmentMillis;
+    private volatile int pauseAfterFragmentIndex = 1;
     /** Counted down when a stub response handler has finished (or failed) writing. */
     private final java.util.concurrent.Semaphore stubFinished = new java.util.concurrent.Semaphore(0);
     private ConfigurableApplicationContext context;
@@ -60,7 +61,7 @@ class SharedStateStreamingAgentTest {
                 send(out, toolCallChunk("call_1", "write_document", ""));
                 for (int i = 0; i < fragments.size(); i++) {
                     send(out, toolCallChunk(null, null, fragments.get(i)));
-                    if (i == 1 && pauseAfterFirstFragmentMillis > 0) {
+                    if (i == pauseAfterFragmentIndex && pauseAfterFirstFragmentMillis > 0) {
                         try {
                             Thread.sleep(pauseAfterFirstFragmentMillis);
                         } catch (InterruptedException e) {
@@ -130,6 +131,12 @@ class SharedStateStreamingAgentTest {
     }
 
     private List<Event> run(Map<String, Object> priorState, java.time.Duration timeout) throws Exception {
+        return run(priorState, timeout, agent -> { });
+    }
+
+    private List<Event> run(Map<String, Object> priorState, java.time.Duration timeout,
+            java.util.function.Consumer<SharedStateStreamingController.SharedStateStreamingAgent> configure)
+            throws Exception {
         List<Event> events = new CopyOnWriteArrayList<>();
         CountDownLatch done = new CountDownLatch(1);
         AgentSubscriber subscriber = new AgentSubscriber() {
@@ -150,6 +157,7 @@ class SharedStateStreamingAgentTest {
         };
         var agent = new SharedStateStreamingController.SharedStateStreamingAgent(
                 observedChatModel(), timeout);
+        configure.accept(agent);
         agent.runAgent(new RunAgentInput("t1", "r1", priorState,
                 List.of(new UserMessage("u1", "write something")), List.of(), List.of(), null),
                 subscriber);
@@ -335,5 +343,67 @@ class SharedStateStreamingAgentTest {
         List<StateSnapshotEvent> snapshots = snapshots(events);
         assertThat(snapshots).hasSize(1);
         assertThat(snapshots.get(0).snapshot()).isEqualTo(Map.of("document", "OLD"));
+    }
+
+    @Test
+    void lateCallbackHeldPastTheRestoreSendsNoDraft() throws Exception {
+        // Fragments 0..2 arrive at once, then the stub stalls past the 1 s
+        // timeout. The callback for fragment 2 (which would publish a second
+        // draft) is held right before publishPartial until the restore has
+        // been sent and the run has ended; then it is released and we wait
+        // for it to finish before checking the event order.
+        fragments = List.of("{\"content\":\"", "f".repeat(40), "g".repeat(40), "h".repeat(40), "\"}");
+        pauseAfterFragmentIndex = 2;
+        pauseAfterFirstFragmentMillis = 3000;
+        Map<String, Object> prior = new LinkedHashMap<>(Map.of("document", "OLD"));
+        CountDownLatch lateCallbackArrived = new CountDownLatch(1);
+        CountDownLatch releaseLateCallback = new CountDownLatch(1);
+        CountDownLatch lateCallbackFinished = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean holding = new java.util.concurrent.atomic.AtomicBoolean();
+
+        List<Event> events = run(prior, java.time.Duration.ofSeconds(1), agent -> {
+            agent.beforeDraftPublish = delta -> {
+                // Hold the callback for fragment 2, which would send a second draft.
+                if (delta.startsWith("g") && calls.incrementAndGet() == 1) {
+                    holding.set(true);
+                    lateCallbackArrived.countDown();
+                    // Disposing the stream interrupts this thread; keep holding
+                    // until the test releases it, then restore the flag.
+                    boolean interrupted = false;
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                    while (releaseLateCallback.getCount() > 0 && System.nanoTime() < deadline) {
+                        try {
+                            releaseLateCallback.await(100, TimeUnit.MILLISECONDS);
+                        } catch (InterruptedException e) {
+                            interrupted = true;
+                        }
+                    }
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            };
+            agent.afterDraftPublish = delta -> {
+                if (holding.compareAndSet(true, false)) {
+                    lateCallbackFinished.countDown();
+                }
+            };
+        });
+
+        // run() returned: the restore snapshot and RUN_ERROR were sent while
+        // the late callback was still held.
+        assertThat(lateCallbackArrived.getCount()).isZero();
+        List<EventType> beforeRelease = events.stream().map(Event::type).toList();
+        assertThat(beforeRelease).contains(EventType.STATE_SNAPSHOT, EventType.RUN_ERROR);
+
+        releaseLateCallback.countDown();
+        assertThat(lateCallbackFinished.await(15, TimeUnit.SECONDS)).isTrue();
+
+        List<EventType> types = events.stream().map(Event::type).toList();
+        int restore = types.indexOf(EventType.STATE_SNAPSHOT);
+        assertThat(snapshots(events).get(0).snapshot()).isEqualTo(prior);
+        assertThat(types.subList(restore + 1, types.size())).doesNotContain(EventType.STATE_DELTA);
+        assertThat(types).hasSameSizeAs(beforeRelease);
     }
 }

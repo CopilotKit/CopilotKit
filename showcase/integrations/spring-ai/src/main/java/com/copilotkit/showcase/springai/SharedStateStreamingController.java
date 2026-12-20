@@ -125,6 +125,13 @@ public class SharedStateStreamingController {
 
         private final ChatClient chatClient;
         private final java.time.Duration streamTimeout;
+        /**
+         * Test hooks run on the stream callback thread right before and right
+         * after an argument delta is handed to {@link DocumentStream#publishPartial}.
+         * They receive the raw delta. No-ops in production.
+         */
+        volatile java.util.function.Consumer<String> beforeDraftPublish = delta -> { };
+        volatile java.util.function.Consumer<String> afterDraftPublish = delta -> { };
 
         SharedStateStreamingAgent(ChatModel chatModel) throws AGUIException {
             this(chatModel, java.time.Duration.ofSeconds(120));
@@ -323,10 +330,12 @@ public class SharedStateStreamingController {
                                     // /document. The committed document changes only
                                     // with the final snapshot, so a client that loses
                                     // the stream keeps the committed value.
+                                    beforeDraftPublish.accept(tc.arguments());
                                     documentStream.publishPartial(key, tc.arguments(),
                                             preview -> this.emitEvent(new StateDeltaEvent(List.of(
                                                     new JsonPatchOperation("add", "/" + DRAFT_KEY, preview))),
                                                     subscriber));
+                                    afterDraftPublish.accept(tc.arguments());
                                 }
 
                                 // Final (merged) tool call: record it for the envelope
