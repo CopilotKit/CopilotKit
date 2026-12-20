@@ -29,18 +29,51 @@ The CrewAI integration needs Python 3.11 to 3.13. On Python 3.10, the `crewai` e
 
 ## Quick Start
 
+Run this Python script to send a name to a local LangGraph agent and read its reply from the AG-UI event stream. You don't need an API key.
+
 ```python
-from copilotkit import Copilot
+import asyncio
 
-# Initialize a copilot
-copilot = Copilot()
+from ag_ui.core import MessagesSnapshotEvent, RunAgentInput
+from copilotkit import CopilotKitState, LangGraphAGUIAgent
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import START, StateGraph
 
-# Add your tools and configure the copilot
-copilot.add_tool(my_custom_tool)
 
-# Run the copilot
-response = copilot.run("Your task description here")
+def greet(state: CopilotKitState):
+    name = state["messages"][-1].content
+    return {"messages": [("assistant", f"Hello, {name}!")]}
+
+
+graph = StateGraph(CopilotKitState)
+graph.add_node("greet", greet)
+graph.add_edge(START, "greet")
+agent = LangGraphAGUIAgent(
+    name="greeter", graph=graph.compile(checkpointer=MemorySaver())
+)
+
+
+async def main():
+    request = RunAgentInput(
+        thread_id="demo",
+        run_id="1",
+        messages=[{"role": "user", "id": "1", "content": "Ada"}],
+        state={},
+        tools=[],
+        context=[],
+        forwarded_props={},
+    )
+    async for event in agent.run(request):
+        if isinstance(event, MessagesSnapshotEvent) and event.messages:
+            reply = event.messages[-1]
+            if reply.role == "assistant":
+                print(reply.content)
+
+
+asyncio.run(main())
 ```
+
+The script prints `Hello, Ada!`. Change `"Ada"` in the user message to try another name.
 
 ## Documentation
 
