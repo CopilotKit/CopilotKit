@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React from "react";
 import {
   CopilotKit,
   useAgent,
@@ -12,9 +12,6 @@ import { useSharedStateStreamingSuggestions } from "./suggestions";
 
 interface StreamingAgentState {
   document?: string;
-  // In-progress draft streamed by the Spring backend while write_document
-  // runs. Not committed: the final snapshot replaces it with `document`.
-  documentDraft?: string;
 }
 
 export default function SharedStateStreamingDemo() {
@@ -39,22 +36,8 @@ function DemoContent() {
   useSharedStateStreamingSuggestions();
 
   const agentState = agent.state as StreamingAgentState | undefined;
+  const document = agentState?.document ?? "";
   const isRunning = agent.isRunning;
-  const draft = agentState?.documentDraft;
-  // Show the draft only while the run is live; otherwise show the committed
-  // document. A draft left behind by a lost connection is never displayed.
-  const document =
-    (isRunning && draft !== undefined ? draft : agentState?.document) ?? "";
-
-  // When no run is active, drop a leftover draft (for example after the
-  // connection dropped before the final snapshot), so the next turn does not
-  // send it back as state.
-  useEffect(() => {
-    if (!isRunning && agentState && agentState.documentDraft !== undefined) {
-      const { documentDraft: _dropped, ...committed } = agentState;
-      agent.setState(committed);
-    }
-  }, [agent, agentState, isRunning]);
 
   return <DemoLayout document={document} isStreaming={isRunning} />;
 }

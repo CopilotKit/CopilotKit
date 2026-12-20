@@ -2,11 +2,11 @@
 
 ## What This Demo Shows
 
-Streaming of a tool argument straight into shared agent state: the document grows in the UI while the tool call is still in flight.
+The agent writes a document into shared agent state with a `write_document` tool. In this Spring AI showcase the final document is committed when the tool call completes; **live in-progress previews are not supported**.
 
-- **Live document panel**: `state.document` is shown in a document view with a blinking cursor and a "LIVE" badge.
-- **Argument deltas into state**: each streamed chunk of the `write_document` tool's `content` argument updates the `document` state key.
-- **Char counter**: a running character count shows the document growing.
+- **Document panel**: `state.document` is shown in a document view with a "LIVE" badge while the agent runs.
+- **Final commit**: the complete `write_document` result replaces the document once, in one state snapshot.
+- **Char counter**: shows the length of the committed document.
 
 ## How to Interact
 
@@ -16,12 +16,14 @@ Click a suggestion chip, or try:
 - "Draft a polite email declining a meeting next Tuesday afternoon."
 - "Write a 2-paragraph explanation of quantum computing for a curious teenager."
 
-Watch the document panel fill in as the agent writes.
+The document appears when the agent finishes writing it.
 
 ## Technical Details
 
 The runtime route (`/api/copilotkit`) sends the `shared-state-streaming` agent to the Java `SharedStateStreamingController` at `/shared-state-streaming/run`. It streams the model call with `ChatClient.stream()` and does not let Spring AI run the tool.
 
-Since Spring AI 2, each raw tool-call argument delta arrives as a partial `ToolCallPart` (attribute `partial=true`); the merged tool call only arrives in the final chunk. The controller appends the `write_document` deltas and parses the partial value of `content`. Drafts go out as a `STATE_DELTA` that patches only `/documentDraft` (never the committed `document`), after each 32 new characters, and never end on a cut-off escape sequence. The complete arguments of the merged call give the final document, sent once as a full `STATE_SNAPSHOT`. Drafts are never promoted: if the run fails, or ends without valid complete arguments, the prior state is restored. The page shows `documentDraft` only while a run is live; if the connection drops mid-stream it shows the committed `document` and removes the leftover draft from agent state, so the next turn does not send it back (the server also ignores it). (Spring AI 1.0.1 merged the deltas before the controller could see them, so this demo did not stream before the Spring AI 2 upgrade.)
+When the merged `write_document` call arrives with valid complete arguments (JSON with a string `content`, including an empty or blank value), the controller sends one full `STATE_SNAPSHOT` with that document. Invalid or missing arguments change nothing, and the tool result says the document was not written. A run that fails or times out also changes nothing.
+
+Spring AI 2 exposes each raw tool-call argument delta (a partial `ToolCallPart`), so the controller could stream a draft. It does not: this demo's frontend is shared across integrations and renders only the committed `document`, with no way to keep a separate draft or clear it after a lost connection. Live previews would need a shared frontend contract. The server also ignores a `documentDraft` key sent as input state.
 
 On the frontend, `useAgent` subscribes to `UseAgentUpdate.OnStateChanged` and `UseAgentUpdate.OnRunStatusChanged`, which re-render the document panel and the run indicator.

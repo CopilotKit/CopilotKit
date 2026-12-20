@@ -126,6 +126,13 @@ class SharedStateStreamingAgentTest {
         out.flush();
     }
 
+    /**
+     * The internal live-preview option for the agent under test. The draft-path
+     * tests keep it on; the production default (off) is covered by the
+     * defaultPath* tests, which set it to false.
+     */
+    private boolean livePreviews = true;
+
     private List<Event> run(Map<String, Object> priorState) throws Exception {
         return run(priorState, java.time.Duration.ofSeconds(120));
     }
@@ -156,7 +163,7 @@ class SharedStateStreamingAgentTest {
             }
         };
         var agent = new SharedStateStreamingController.SharedStateStreamingAgent(
-                observedChatModel(), timeout);
+                observedChatModel(), timeout, livePreviews);
         configure.accept(agent);
         agent.runAgent(new RunAgentInput("t1", "r1", priorState,
                 List.of(new UserMessage("u1", "write something")), List.of(), List.of(), null),
@@ -445,5 +452,110 @@ class SharedStateStreamingAgentTest {
             released.set(true);
             releaseLateCallback.countDown();
         }
+    }
+
+    // ---- Production default: live previews off -------------------------
+
+    private List<StateDeltaEvent> runDefaultAndCheckNoDrafts(List<Event> events) {
+        List<StateDeltaEvent> drafts = deltas(events);
+        assertThat(drafts).as("no partial value leaves the server by default").isEmpty();
+        return drafts;
+    }
+
+    private static List<String> toolResults(List<Event> events) {
+        return events.stream()
+                .filter(com.agui.community.core.event.ToolCallResultEvent.class::isInstance)
+                .map(e -> ((com.agui.community.core.event.ToolCallResultEvent) e).content())
+                .toList();
+    }
+
+    @Test
+    void defaultPathValidWriteSendsOnlyTheExactFinalDocument() throws Exception {
+        livePreviews = false;
+        String body = "p".repeat(70);
+        fragments = List.of("{\"content\":\"", body.substring(0, 35), body.substring(35), "hello \\", "\"\"}");
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("document", "OLD", "other", "keep")));
+
+        runDefaultAndCheckNoDrafts(events);
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        Map<?, ?> finalState = (Map<?, ?>) snapshots.get(0).snapshot();
+        assertThat(finalState.get("document")).isEqualTo(body + "hello \"");
+        assertThat(finalState.get("other")).isEqualTo("keep");
+        assertThat(toolResults(events)).containsExactly("Document written to shared state.");
+        assertThat(events.get(events.size() - 1).type()).isEqualTo(EventType.RUN_FINISHED);
+    }
+
+    @Test
+    void defaultPathEmptyWriteClearsThePriorDocument() throws Exception {
+        livePreviews = false;
+        fragments = List.of("{\"content\":\"\"}");
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("document", "OLD")));
+
+        runDefaultAndCheckNoDrafts(events);
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        assertThat(((Map<?, ?>) snapshots.get(0).snapshot()).get("document")).isEqualTo("");
+    }
+
+    @Test
+    void defaultPathInvalidWriteChangesNothing() throws Exception {
+        livePreviews = false;
+        fragments = List.of("{\"content\":\"", "i".repeat(80)); // cut-off JSON, normal end
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("document", "OLD")));
+
+        runDefaultAndCheckNoDrafts(events);
+        // No draft was sent, so there is nothing to restore and no snapshot:
+        // the client keeps its committed "OLD".
+        assertThat(snapshots(events)).isEmpty();
+        assertThat(toolResults(events)).singleElement().asString().startsWith("Document not written");
+        assertThat(events.stream().map(Event::type)).doesNotContain(EventType.RUN_ERROR);
+    }
+
+    @Test
+    void defaultPathStreamFailureSendsNoDraftAndNoSnapshot() throws Exception {
+        livePreviews = false;
+        fragments = List.of("{\"content\":\"", "j".repeat(80));
+        failAfterFragments = true;
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("document", "OLD")));
+
+        runDefaultAndCheckNoDrafts(events);
+        assertThat(snapshots(events)).isEmpty();
+        assertThat(events.stream().map(Event::type)).contains(EventType.RUN_ERROR);
+    }
+
+    @Test
+    void defaultPathTimeoutSendsNoDraftAndNoSnapshot() throws Exception {
+        livePreviews = false;
+        fragments = List.of("{\"content\":\"", "k".repeat(40), "k".repeat(40), "\"}");
+        pauseAfterFirstFragmentMillis = 2500;
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("document", "OLD")), java.time.Duration.ofSeconds(1));
+        assertThat(stubFinished.tryAcquire(15, TimeUnit.SECONDS)).isTrue();
+        assertThat(clientStreamFinished.tryAcquire(15, TimeUnit.SECONDS)).isTrue();
+
+        runDefaultAndCheckNoDrafts(events);
+        assertThat(snapshots(events)).isEmpty();
+        assertThat(events.stream().map(Event::type)).contains(EventType.RUN_ERROR);
+    }
+
+    @Test
+    void defaultPathStripsAStaleDraftFromInput() throws Exception {
+        livePreviews = false;
+        fragments = List.of("{\"content\":\"", "q".repeat(40), "\"}");
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of(
+                "document", "OLD", SharedStateStreamingController.DRAFT_KEY, "STALE DRAFT")));
+
+        runDefaultAndCheckNoDrafts(events);
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        Map<?, ?> state = (Map<?, ?>) snapshots.get(0).snapshot();
+        assertThat(state.get("document")).isEqualTo("q".repeat(40));
+        assertThat(state.containsKey(SharedStateStreamingController.DRAFT_KEY)).isFalse();
     }
 }

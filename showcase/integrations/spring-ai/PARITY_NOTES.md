@@ -65,26 +65,22 @@ below are the ones where those primitives are genuinely unavailable.
   partial JSON; the Zod schemas accept partials so the chart components
   can render once enough fields are present.
 
-- **shared-state-streaming** — Ported (since the Spring AI 2.1 upgrade).
-  The page's `shared-state-streaming` agent is routed to
-  `SharedStateStreamingController` (`/shared-state-streaming/run`). It
-  streams the model call and reads the raw `write_document` argument
-  deltas, which Spring AI 2 exposes as partial `ToolCallPart`s (attribute
-  `partial=true`) before the final merged tool call. Drafts of
-  the document go out as `STATE_DELTA` patches of `/documentDraft` only
-  (never the committed `document`),
-  after each 32 new characters, and never end on a cut-off escape
-  sequence. The complete arguments of the merged call give the final
-  document, sent once as a full `STATE_SNAPSHOT` (it replaces the last
-  draft even when it is equal, shorter or blank). Drafts are never
-  promoted: if the run fails, or ends without valid complete
-  arguments, the caller's prior state is restored. If the browser loses
-  the connection mid-stream, the page shows the committed `document`
-  (not the draft) once no run is active and drops the leftover
-  `documentDraft` from agent state, and the server ignores a
-  `documentDraft` sent back as input. Spring AI 1.0.1 merged
-  the deltas inside `OpenAiApi.chatCompletionStream(...)`, so this demo
-  could not stream before.
+- **shared-state-streaming** — Final document supported, live previews
+  not supported (listed in `not_supported_features`). The page's
+  `shared-state-streaming` agent is routed to
+  `SharedStateStreamingController` (`/shared-state-streaming/run`). When
+  the merged `write_document` call completes with valid arguments (JSON
+  with a string `content`; empty or blank values included), the
+  controller commits that document in one full `STATE_SNAPSHOT`; invalid
+  or missing arguments change nothing, and the tool result says the
+  document was not written. Partial documents are not published: Spring
+  AI 2 does expose the raw argument deltas (partial `ToolCallPart`s), but
+  the shared demo frontend renders only the committed `document` and
+  cannot keep a separate draft or clear one after a lost connection, so
+  a streamed draft could be sent back as state by a client that lost the
+  stream. The server also strips any `documentDraft` key from input
+  state. Live previews would need a shared frontend contract across
+  integrations.
 
 - **reasoning-custom**, **reasoning-default** — Ported through the
   dedicated `ReasoningController` at `/reasoning/`. It calls the OpenAI
@@ -129,5 +125,4 @@ agentic-chat, tool-rendering (default + custom + catchall), frontend-tools
 headless-complete, beautiful-chat, auth, readonly-state-agent-context,
 open-gen-ui (+ advanced), voice, agent-config, a2ui-fixed-schema,
 declarative-gen-ui, multimodal, gen-ui-tool-based, mcp-apps,
-byoc-hashbrown, shared-state-streaming, and the reasoning-custom /
-reasoning-default variants.
+byoc-hashbrown, and the reasoning-custom / reasoning-default variants.

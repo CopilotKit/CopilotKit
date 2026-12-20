@@ -58,28 +58,23 @@ import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEv
  * Shared State Streaming demo — dedicated controller at
  * {@code /shared-state-streaming/run}.
  *
- * Demonstrates per-token state streaming for Spring AI, mirroring the
- * LangGraph Python reference's {@code StateStreamingMiddleware} pattern.
- * The agent has a {@code write_document} tool. As the LLM streams the
- * tool-call arguments for {@code write_document.content}, this controller
- * detects the growing argument string, extracts the partial content value,
- * and emits {@code STATE_SNAPSHOT} events with the growing document text.
- * The frontend's {@code useAgent({ updates: [OnStateChanged] })} subscription
- * re-renders on each snapshot, producing per-token document updates.
+ * Shared State Streaming demo backend. The agent has a {@code write_document}
+ * tool; this controller commits the document that tool writes into
+ * {@code state.document}.
  *
- * <p><b>Implementation approach:</b> Spring AI 2's {@code ChatClient.stream()}
- * delivers each raw tool-call argument delta as a partial
- * {@link ToolCallPart}. {@link DocumentStream} appends the deltas for
- * {@code write_document} and decodes the partial {@code content} value. Drafts
- * go out as a {@code STATE_DELTA} that patches only {@code /documentDraft}
- * (never the committed {@code /document}), and only
- * after the draft has grown by {@link DocumentStream#MIN_PREVIEW_STEP}
- * characters. The complete arguments of the merged tool call give the final
- * document, sent once as a full {@code STATE_SNAPSHOT}. Drafts are never
- * promoted: if the run fails, or ends without valid complete arguments, the
- * caller's prior state is restored with a snapshot. (Spring AI
- * 1.0.1 merged the deltas before the controller saw them, so this demo could
- * not stream until the Spring AI 2 upgrade.)
+ * <p><b>Implementation approach:</b> the model call is streamed with
+ * {@code ChatClient.stream()} and Spring AI does not run the tool. The complete
+ * arguments of the merged {@code write_document} call give the final document,
+ * sent once as a full {@code STATE_SNAPSHOT} (only valid arguments commit;
+ * equal, shorter, empty or blank values included). Live previews are off by
+ * default and unsupported: the shared demo frontend renders only the committed
+ * {@code document} and cannot keep or clear a separate draft, so partial
+ * documents are not published. The internal live-preview option (used by
+ * tests) sends drafts through {@link DocumentStream} as {@code STATE_DELTA}
+ * patches of {@code /documentDraft}, with the prior state restored if the run
+ * fails, times out or ends without valid complete arguments. Spring AI 2
+ * exposes the raw argument deltas as partial {@link ToolCallPart}s; Spring AI
+ * 1.0.1 merged them before the controller could see them.
  */
 @RestController
 public class SharedStateStreamingController {
@@ -125,6 +120,7 @@ public class SharedStateStreamingController {
 
         private final ChatClient chatClient;
         private final java.time.Duration streamTimeout;
+        private final boolean livePreviews;
         /**
          * Test hooks run on the stream callback thread right before and right
          * after an argument delta is handed to {@link DocumentStream#publishPartial}.
@@ -134,14 +130,29 @@ public class SharedStateStreamingController {
         volatile java.util.function.Consumer<String> afterDraftPublish = delta -> { };
 
         SharedStateStreamingAgent(ChatModel chatModel) throws AGUIException {
-            this(chatModel, java.time.Duration.ofSeconds(120));
+            this(chatModel, java.time.Duration.ofSeconds(120), false);
         }
 
         SharedStateStreamingAgent(ChatModel chatModel, java.time.Duration streamTimeout)
                 throws AGUIException {
+            this(chatModel, streamTimeout, false);
+        }
+
+        /**
+         * @param livePreviews internal option, off in production: when on, drafts
+         *        are sent as {@code STATE_DELTA} patches of {@code /documentDraft}.
+         *        The shared demo frontend does not show or clear that key, so with
+         *        previews on, a client that lost the stream would send a stale
+         *        draft back with its next turn. Live previews are therefore
+         *        unsupported and stay off; tests turn them on to cover the
+         *        draft path.
+         */
+        SharedStateStreamingAgent(ChatModel chatModel, java.time.Duration streamTimeout,
+                boolean livePreviews) throws AGUIException {
             super(AGENT_ID, new State(), new ArrayList<>());
             this.chatClient = ShowcaseChatClients.builder(chatModel).build();
             this.streamTimeout = streamTimeout;
+            this.livePreviews = livePreviews;
         }
 
         @Override
@@ -323,6 +334,12 @@ public class SharedStateStreamingController {
                                     }
                                     var tc = tcp.toolCall();
                                     if (!"write_document".equals(tc.name()) || tc.arguments() == null) {
+                                        continue;
+                                    }
+                                    if (!livePreviews) {
+                                        // Live previews are off (the default): no
+                                        // partial value leaves the server. The final
+                                        // document comes from the complete call below.
                                         continue;
                                     }
                                     String key = tc.id() != null ? tc.id() : "index-" + tcp.attributes().get("partIndex");

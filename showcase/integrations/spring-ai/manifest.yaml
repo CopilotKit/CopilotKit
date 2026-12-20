@@ -47,6 +47,14 @@ not_supported_features:
   - reasoning-default-render
   - agentic-chat-reasoning
   - tool-rendering-reasoning-chain
+  # Live document previews are not supported. The dedicated controller
+  # (/shared-state-streaming/run) commits the final write_document result as
+  # one validated STATE_SNAPSHOT, but it does not publish partial documents:
+  # the shared demo frontend renders only the committed `document` and has no
+  # way to keep a separate draft or clear it after a lost connection, so a
+  # streamed draft could survive as committed data. Supporting live previews
+  # would need a shared frontend contract across integrations.
+  - shared-state-streaming
 features:
   - cli-start
   - agentic-chat
@@ -69,7 +77,6 @@ features:
   - beautiful-chat
   - readonly-state-agent-context
   - shared-state-read-write
-  - shared-state-streaming
   - subagents
   - auth
   - voice
@@ -364,10 +371,10 @@ demos:
   - id: shared-state-streaming
     name: Shared State Streaming
     description:
-      The agent streams write_document's content argument; the controller
-      reads Spring AI 2's partial tool-call argument deltas and copies the
-      growing value into state.document, so the document view fills in
-      while the model writes.
+      The agent writes the document with write_document; the dedicated
+      controller commits the final, validated document to state.document in
+      one snapshot when the tool call completes. Live in-progress previews of
+      the document are not supported.
     tags:
       - agent-state
     route: /demos/shared-state-streaming
