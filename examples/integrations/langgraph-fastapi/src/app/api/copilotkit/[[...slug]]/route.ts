@@ -30,9 +30,12 @@ const defaultAgent = new LangGraphHttpAgent({
 
 const runtime = new CopilotRuntime({
   agents: { default: defaultAgent },
-  // Local threads: nobody may list or clear them without a caller identity.
-  // A thread id is the only key to its own thread.
-  threads: { access: "owner" },
+  // Owner-only is the runtime default; it is set here on purpose. A thread id
+  // is a bearer secret: anyone who holds it can read, continue or stop that
+  // thread. "open" is unsafe for multi-user deployments.
+  ...(process.env.CPK_INTELLIGENCE_API_KEY
+    ? {}
+    : { threads: { access: "owner" } }),
   // --- copilotkit:intelligence (remove this block to opt out) ---
   ...(process.env.CPK_INTELLIGENCE_API_KEY
     ? {
