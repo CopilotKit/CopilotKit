@@ -51,7 +51,6 @@
       "packages/runtime/src/agent/__tests__/agent-test-helpers.ts": 1,
       "packages/runtime/src/runtime/handlers/shared/intelligence-utils.ts": 1,
       "packages/vue/src/__tests__/utils/agents.ts": 1,
-      "packages/web-inspector/src/domains/learning/view.ts": 1,
       "packages/web-inspector/src/domains/threads/view.ts": 2
     },
     "knip(files)": {

@@ -860,16 +860,31 @@ describe("useThreads", () => {
     // We fire all errors inside a single act to keep the rxjs cleanup
     // synchronous with the assertions, then check the pre-threshold and
     // post-threshold states by inspecting the socket between iterations.
-    act(() => {
-      for (let index = 0; index < ɵMAX_SOCKET_RETRIES - 1; index += 1) {
+    // Teardown also needs the errors to span a minimum outage (a few
+    // minutes, so a deploy does not end realtime), so the test moves the
+    // clock an hour forward before the last error.
+    const start = Date.now();
+    let now = start;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      act(() => {
+        for (let index = 0; index < ɵMAX_SOCKET_RETRIES - 1; index += 1) {
+          socket.triggerError();
+        }
+        // Pre-threshold: teardown must NOT be premature.
+        expect(channel.left).toBe(false);
+        expect(socket.disconnected).toBe(false);
+        // The Nth error inside a short outage must not tear down either.
         socket.triggerError();
-      }
-      // Pre-threshold: teardown must NOT be premature.
-      expect(channel.left).toBe(false);
-      expect(socket.disconnected).toBe(false);
-      // The Nth error crosses the threshold and triggers teardown.
-      socket.triggerError();
-    });
+        expect(channel.left).toBe(false);
+        expect(socket.disconnected).toBe(false);
+        // Once the outage has lasted long enough, the next error tears down.
+        now = start + 60 * 60_000;
+        socket.triggerError();
+      });
+    } finally {
+      nowSpy.mockRestore();
+    }
 
     expect(channel.left).toBe(true);
     expect(socket.disconnected).toBe(true);
