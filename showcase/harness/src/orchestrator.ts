@@ -325,6 +325,33 @@ export function loadOpsTriggerToken(
 }
 
 /**
+ * Resolve `OPS_READ_TOKEN`, the bearer token for the read surface (GET/HEAD
+ * on `/api/*` and `/metrics`). Same discipline as `loadOpsTriggerToken`: a
+ * set-but-empty value is a misconfiguration and throws. Unset does NOT
+ * throw: the read surface fails closed (every read gets 401) and the
+ * service keeps running with `/health` public, so this is logged as an
+ * error rather than crash-looping the deploy.
+ */
+export function loadOpsReadToken(
+  logger_: typeof logger = logger,
+): string | undefined {
+  const rawReadToken = process.env.OPS_READ_TOKEN;
+  if (rawReadToken === undefined) {
+    logger_.error("orchestrator.read-auth-unconfigured", {
+      msg: "OPS_READ_TOKEN unset — every /api/* and /metrics read returns 401",
+    });
+    return undefined;
+  }
+  if (rawReadToken.trim() === "") {
+    logger_.error("orchestrator.FATAL-CONFIG", {
+      msg: "OPS_READ_TOKEN set but empty — refusing to boot",
+    });
+    throw new Error("OPS_READ_TOKEN is set but empty — refusing to boot");
+  }
+  return rawReadToken.trim();
+}
+
+/**
  * Subscribe to `deploy.result` events on the given bus, routing each event
  * through `writer.write(deployEventToProbeResult(...))` so the deploy
  * webhook POST emits a `status.changed` row on the dashboard.
@@ -425,6 +452,7 @@ export async function boot(opts: BootOptions = {}): Promise<{
   const pbUrl = loadPocketbaseUrl(logger);
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
+  const readToken = loadOpsReadToken(logger);
   // These authenticate against `/api/collections/_superusers/auth-with-password`
   // in pb-client, so the env var names intentionally mirror "superuser" —
   // previously `POCKETBASE_WRITER_*`, renamed to eliminate the naming drift
@@ -1065,6 +1093,7 @@ export async function boot(opts: BootOptions = {}): Promise<{
     webhookSecrets,
     metrics,
     probes: probesDeps,
+    readToken,
   });
 
   // S3 backup — cron 0 3 * * * (daily 03:00 UTC). Retention handled via
@@ -2673,6 +2702,7 @@ export async function runControlPlane(
   // `OPS_TRIGGER_TOKEN=` allocated all of those before throwing.
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
+  const readToken = loadOpsReadToken(logger);
   const pbCfg = resolveFleetPbConfig();
 
   const env = process.env;
@@ -3507,8 +3537,9 @@ export async function runControlPlane(
     // POST /api/runs/:family/trigger route so EVERY fleet/D6 probe is
     // on-demand fireable — it enqueues an operator-triggered run through the
     // producer this CP already owns. The three GETs stay unconditionally
-    // mounted regardless; only the trigger route is token-gated (and skipped
-    // when the token is unset, mirroring probesDeps).
+    // mounted regardless (behind the `readToken` read auth); only the trigger
+    // route is token-gated (and skipped when the token is unset, mirroring
+    // probesDeps).
     fleetRuns: {
       summary: familySummary,
       pb,
@@ -3521,6 +3552,7 @@ export async function runControlPlane(
     // §9 compensating control: stamp the monitor's last evaluation cycle into
     // /health so an external poll can detect a wedged monitor.
     fleetRunsLastEvaluatedAt: () => familySilence.lastEvaluatedAt(),
+    readToken,
   });
 
   scheduler.start();

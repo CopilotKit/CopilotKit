@@ -21,7 +21,7 @@ This section is for everyone who needs to add an alert rule, rotate a secret, or
 Production URL: `https://showcase-harness-production.up.railway.app`
 
 - **`GET /health`** — JSON: `{status, pb, loop, rules, schedulerJobs}`. `pb:"ok"` means PocketBase reachable; `loop:"ok"` means the scheduler tick has advanced in the last interval; `rules` is the count of successfully compiled YAMLs; `schedulerJobs` is the count of registered cron entries.
-- **`GET /metrics`** — Prometheus exposition. Key counters:
+- **`GET /metrics`** — Prometheus exposition (needs `Authorization: Bearer $OPS_READ_TOKEN`, like every `/api/*` read). Key counters:
   - `showcase_harness_probe_runs{dimension=...}` — per-dimension probe executions
   - `showcase_harness_alert_matches{rule=...}` — rule match count
   - `showcase_harness_alert_sends{target=...}` — successful target deliveries
@@ -487,7 +487,7 @@ There is no CI workflow that auto-builds showcase-harness. Deploys are manual un
 - **PocketBase 0.22 auth** — superuser auth uses `/api/admins` (pre-0.23 endpoint); a warn-once log calls this out at boot. Upgrade path: drop the legacy fallback once deployed PB is 0.23+.
 - **No integration tests** — `test/integration/` and `test/e2e/` dirs exist but are empty. Unit coverage is dense (675 tests across 37 files) but no test hits a live PB or posts a real Slack webhook end-to-end.
 - **No auto-build workflow** — push to main does not produce a new `ghcr.io/copilotkit/showcase-harness:latest`; deploys are manual via §2.5.
-- **`/metrics` is unauthenticated** — intentional, gated by Railway private networking. If the service ever moves to a public mesh, add a scraper token.
+- **Read auth** — every GET/HEAD on `/api/*` and `/metrics` needs `Authorization: Bearer $OPS_READ_TOKEN`. When `OPS_READ_TOKEN` is unset, those reads return 401. `/health` stays public. Writes keep their own gates (`OPS_TRIGGER_TOKEN`, HMAC).
 - **Bootstrap window is 15m and not env-overridable** — shift requires a code change to `AlertEngineDeps.bootstrapWindowMs`.
 
 ## 2.8 Related

@@ -97,15 +97,53 @@ export function bearerAuth(opts: BearerAuthOptions = {}): MiddlewareHandler {
   }
 
   return async (c, next) => {
-    const header = c.req.header("Authorization") ?? "";
-    // RFC 6750 §2.1: the auth-scheme is case-insensitive. Be lenient on
-    // "Bearer "/"bearer " etc., strict on the token portion.
-    const match = /^Bearer\s+(.+)$/i.exec(header);
-    if (!match) {
+    if (!presentedTokenMatches(c.req.header("Authorization"), expectedToken)) {
       return c.json({ error: "unauthorized" }, 401);
     }
-    const presented = match[1].trim();
-    if (!constantTimeEqual(presented, expectedToken)) {
+    await next();
+  };
+}
+
+/**
+ * True when `header` is `Bearer <token>` and the token matches `expected`
+ * (constant-time). RFC 6750 §2.1: the auth-scheme is case-insensitive. Be
+ * lenient on "Bearer "/"bearer " etc., strict on the token portion.
+ */
+function presentedTokenMatches(
+  header: string | undefined,
+  expected: string,
+): boolean {
+  const match = /^Bearer\s+(.+)$/i.exec(header ?? "");
+  if (!match) return false;
+  return constantTimeEqual(match[1].trim(), expected);
+}
+
+/**
+ * Bearer auth for the read surface (GET/HEAD on `/api/*` and `/metrics`).
+ *
+ * Other methods pass through untouched: the mutating routes keep their own
+ * gates (trigger bearer token, HMAC), so this middleware never changes who
+ * can write.
+ *
+ * Fails closed: when `expectedToken` is undefined or blank (OPS_READ_TOKEN
+ * unset), every read gets 401. The service still boots and `/health` stays
+ * public, so a missing variable hides the read data instead of exposing it
+ * or crash-looping the deploy.
+ */
+export function readBearerAuth(
+  expectedToken: string | undefined,
+): MiddlewareHandler {
+  const expected = expectedToken?.trim() ?? "";
+  return async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      await next();
+      return;
+    }
+    if (
+      !expected ||
+      !presentedTokenMatches(c.req.header("Authorization"), expected)
+    ) {
       return c.json({ error: "unauthorized" }, 401);
     }
     await next();

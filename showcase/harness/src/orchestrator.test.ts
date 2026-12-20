@@ -1,4 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import yaml from "js-yaml";
 import { promises as fs } from "node:fs";
@@ -1733,6 +1742,20 @@ describe("orchestrator webhook secrets fail-loud in production (R5-G4 D5)", () =
   });
 });
 
+// The read surface (GET /api/* and /metrics) requires `OPS_READ_TOKEN`,
+// which both boot paths read from env. Booted-server GETs below send it.
+const TEST_READ_TOKEN = "test-read-token";
+const READ_AUTH = { Authorization: `Bearer ${TEST_READ_TOKEN}` };
+let prevReadToken: string | undefined;
+beforeAll(() => {
+  prevReadToken = process.env.OPS_READ_TOKEN;
+  process.env.OPS_READ_TOKEN = TEST_READ_TOKEN;
+});
+afterAll(() => {
+  if (prevReadToken === undefined) delete process.env.OPS_READ_TOKEN;
+  else process.env.OPS_READ_TOKEN = prevReadToken;
+});
+
 /**
  * F1: end-to-end wiring test for the /api/probes router. Pre-fix, the
  * orchestrator built `buildProbeInvoker` without a scheduler / runWriter and
@@ -1810,7 +1833,9 @@ describe("orchestrator /api/probes wiring (F1)", () => {
     });
     stopFn = booted.stop;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       probes: Array<{
@@ -2038,7 +2063,9 @@ describe("orchestrator probe unregister failure preserves config (CR-A2.2)", () 
     stopFn = booted.stop;
 
     // Sanity: probe shows with proper kind + config initially.
-    const beforeRes = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const beforeRes = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(beforeRes.status).toBe(200);
     const beforeBody = (await beforeRes.json()) as {
       probes: Array<{
@@ -2070,7 +2097,9 @@ describe("orchestrator probe unregister failure preserves config (CR-A2.2)", () 
     // is preserved (kind: "smoke", timeout_ms: 12345). Pre-fix, the
     // sync probeConfigs.delete would have nuked the config so kind
     // would render as "unknown" with timeout_ms: null.
-    const afterRes = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const afterRes = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(afterRes.status).toBe(200);
     const afterBody = (await afterRes.json()) as {
       probes: Array<{
@@ -2146,7 +2175,9 @@ describe("orchestrator OPS_TRIGGER_TOKEN empty-string handling (R2-B.3)", () => 
     });
     stopFn = booted.stop;
     // Router NOT mounted → /api/probes 404s.
-    const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(res.status).toBe(404);
   });
 
@@ -2159,7 +2190,9 @@ describe("orchestrator OPS_TRIGGER_TOKEN empty-string handling (R2-B.3)", () => 
     });
     stopFn = booted.stop;
     // Router mounted → /api/probes 200s (no probes registered → empty list).
-    const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(res.status).toBe(200);
   });
 
@@ -2178,9 +2211,8 @@ describe("orchestrator OPS_TRIGGER_TOKEN empty-string handling (R2-B.3)", () => 
       bootstrapWindowMs: 0,
     });
     stopFn = booted.stop;
-    // GET /api/probes is unauthenticated (the bearer-auth middleware only
-    // mounts on the trigger sub-routes), so 200 there only proves the
-    // router was mounted. Hit a trigger endpoint with the trimmed value
+    // GET /api/probes is gated by the read token, not the trigger token,
+    // so 200 there only proves the router was mounted. Hit a trigger endpoint with the trimmed value
     // and assert a non-401 response — the body may be 404 (no such probe)
     // but it MUST NOT be 401, which is the symptom the fix prevents.
     const res = await fetch(
@@ -2253,6 +2285,43 @@ describe("orchestrator R3-F1: loadOpsTriggerToken fail-loud helper", () => {
     process.env.OPS_TRIGGER_TOKEN = "real-token";
     const orchMod = await import("./orchestrator.js");
     expect(orchMod.loadOpsTriggerToken()).toBe("real-token");
+  });
+});
+
+describe("orchestrator loadOpsReadToken", () => {
+  let prevToken: string | undefined;
+
+  beforeEach(() => {
+    prevToken = process.env.OPS_READ_TOKEN;
+  });
+
+  afterEach(() => {
+    if (prevToken === undefined) delete process.env.OPS_READ_TOKEN;
+    else process.env.OPS_READ_TOKEN = prevToken;
+  });
+
+  it("returns undefined and logs an error when OPS_READ_TOKEN is unset (reads fail closed)", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    const orchMod = await import("./orchestrator.js");
+    const error = vi.fn();
+    const fakeLogger = { ...logger, error };
+    expect(orchMod.loadOpsReadToken(fakeLogger)).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(
+      "orchestrator.read-auth-unconfigured",
+      expect.anything(),
+    );
+  });
+
+  it("throws fail-loud when OPS_READ_TOKEN is whitespace-only", async () => {
+    process.env.OPS_READ_TOKEN = "   ";
+    const orchMod = await import("./orchestrator.js");
+    expect(() => orchMod.loadOpsReadToken()).toThrow(/OPS_READ_TOKEN.*empty/i);
+  });
+
+  it("returns the trimmed token", async () => {
+    process.env.OPS_READ_TOKEN = "  read-abc  ";
+    const orchMod = await import("./orchestrator.js");
+    expect(orchMod.loadOpsReadToken()).toBe("read-abc");
   });
 });
 
@@ -5301,7 +5370,9 @@ describe("orchestrator runControlPlane in-process HTTP probes", () => {
         { port, configDir: alertsDir, fleetEnumerate: async () => [] },
       );
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+        const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+          headers: READ_AUTH,
+        });
         expect(res.status).toBe(200);
         const body = (await res.json()) as { probes: Array<{ id: string }> };
         const ids = body.probes.map((p) => p.id).sort();
@@ -5444,7 +5515,9 @@ describe("orchestrator runControlPlane in-process HTTP probes", () => {
       );
       try {
         // Router not mounted → /api/probes returns Hono's default 404.
-        const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+        const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+          headers: READ_AUTH,
+        });
         expect(res.status).toBe(404);
       } finally {
         await handle.stop();

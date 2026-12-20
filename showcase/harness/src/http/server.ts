@@ -12,6 +12,7 @@ import { registerMatrixRoute } from "./matrix.js";
 import { registerCompatibilityRoutes } from "./compatibility.js";
 import { loadRegistryDoc } from "../fleet/control-plane/d0-gone-monitor.js";
 import { renderPrometheus } from "./metrics.js";
+import { readBearerAuth } from "./auth.js";
 import type { MetricsRegistry } from "./metrics.js";
 
 export interface ServerDeps {
@@ -100,6 +101,13 @@ export interface ServerDeps {
    * of the already-exposed health surface can detect a wedged monitor.
    */
   fleetRunsLastEvaluatedAt?: () => number | null;
+  /**
+   * Bearer token for the read surface: GET/HEAD on `/api/*` and `/metrics`
+   * (production: `OPS_READ_TOKEN`). Unset means every read gets 401 — the
+   * read surface fails closed. `/health` and the write routes are not
+   * affected.
+   */
+  readToken?: string;
 }
 
 export function buildServer(deps: ServerDeps): Hono {
@@ -118,6 +126,14 @@ export function buildServer(deps: ServerDeps): Hono {
   }
 
   const app = new Hono();
+
+  // Read auth MUST be registered before any route: Hono runs handlers in
+  // registration order, so a middleware added after a route never guards it.
+  // `/api/*` covers every current and future API read; `/health` stays
+  // public for the platform health check.
+  const readAuth = readBearerAuth(deps.readToken);
+  app.use("/api/*", readAuth);
+  app.use("/metrics", readAuth);
 
   if (deps.bus && deps.webhookSecrets && deps.webhookSecrets.length > 0) {
     registerDeployWebhook(app, {
@@ -158,14 +174,10 @@ export function buildServer(deps: ServerDeps): Hono {
 
   if (deps.metrics) {
     const registry = deps.metrics;
-    // NOTE: `/metrics` is intentionally unauthenticated so in-cluster
-    // Prometheus scrapers can reach it without credential plumbing. If
-    // this service is ever exposed directly to the public internet, this
-    // route leaks internal counters (probe cadence, alert volume, HMAC
-    // failure rate) and must be locked down (e.g. private network ACL,
-    // reverse-proxy basic auth, or token-based auth). Tracked as a
-    // hardening item post-v1 rather than a default; until then, operators
-    // must keep this service behind Railway's private network.
+    // `/metrics` is behind the read bearer token (see readAuth above): the
+    // service has a public domain, and these counters (probe cadence, alert
+    // volume, HMAC failure rate) are internal. A scraper sends
+    // `Authorization: Bearer $OPS_READ_TOKEN`.
     app.get("/metrics", (c) => {
       const body = renderPrometheus(registry);
       return c.body(body, 200, { "Content-Type": "text/plain; version=0.0.4" });

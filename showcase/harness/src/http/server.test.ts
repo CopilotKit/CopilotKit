@@ -3,6 +3,10 @@ import { buildServer } from "./server.js";
 import { logger } from "../logger.js";
 import { createMetricsRegistry } from "./metrics.js";
 import type { PbClient } from "../storage/pb-client.js";
+import { canonicalPayload, computeSignature } from "./hmac.js";
+
+const READ_TOKEN = "test-read-token";
+const READ_AUTH = { Authorization: `Bearer ${READ_TOKEN}` };
 
 function fakePb(healthy: boolean): PbClient {
   return {
@@ -301,8 +305,9 @@ describe("http/server", () => {
       loopAlive: () => true,
       schedulerJobCount: () => 1,
       metrics,
+      readToken: READ_TOKEN,
     });
-    const res = await app.request("/metrics");
+    const res = await app.request("/metrics", { headers: READ_AUTH });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/plain");
     const body = await res.text();
@@ -317,8 +322,9 @@ describe("http/server", () => {
       ruleCount: () => 1,
       loopAlive: () => true,
       schedulerJobCount: () => 1,
+      readToken: READ_TOKEN,
     });
-    const res = await app.request("/metrics");
+    const res = await app.request("/metrics", { headers: READ_AUTH });
     expect(res.status).toBe(404);
   });
 
@@ -330,6 +336,7 @@ describe("http/server", () => {
       ruleCount: () => 1,
       loopAlive: () => true,
       schedulerJobCount: () => 1,
+      readToken: READ_TOKEN,
     };
     const withRoutes = buildServer({
       ...base,
@@ -342,11 +349,13 @@ describe("http/server", () => {
         logger,
       },
     });
-    const mounted = await withRoutes.request("/api/runs");
+    const mounted = await withRoutes.request("/api/runs", {
+      headers: READ_AUTH,
+    });
     expect(mounted.status).toBe(200);
     expect(await mounted.json()).toEqual(summaryBody);
     const without = buildServer(base);
-    const absent = await without.request("/api/runs");
+    const absent = await without.request("/api/runs", { headers: READ_AUTH });
     expect(absent.status).toBe(404);
   });
 
@@ -385,6 +394,106 @@ describe("http/server", () => {
       fleetRuns?: unknown;
     };
     expect(plainBody.fleetRuns).toBeUndefined();
+  });
+
+  describe("read auth (GET /api/* and /metrics)", () => {
+    const summaryBody = { families: [], workers: [] };
+    function readApp(readToken: string | undefined) {
+      return buildServer({
+        pb: fakePb(true),
+        logger,
+        ruleCount: () => 1,
+        loopAlive: () => true,
+        schedulerJobCount: () => 1,
+        metrics: createMetricsRegistry(),
+        webhookSecrets: ["test-shared-secret"],
+        fleetRuns: {
+          summary: { get: async () => summaryBody },
+          pb: fakePb(true),
+          schedules: [],
+          scheduler: { nextRunAt: () => null },
+          workerStaleAfterMs: 180_000,
+          logger,
+        },
+        readToken,
+      });
+    }
+    const READ_PATHS = [
+      "/metrics",
+      "/api/runs",
+      "/api/matrix",
+      "/api/compatibility",
+    ];
+
+    it.each(READ_PATHS)("GET %s without a token returns 401", async (path) => {
+      const res = await readApp(READ_TOKEN).request(path);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "unauthorized" });
+    });
+
+    it.each(READ_PATHS)(
+      "GET %s with a wrong token returns 401",
+      async (path) => {
+        const res = await readApp(READ_TOKEN).request(path, {
+          headers: { Authorization: "Bearer not-the-read-token" },
+        });
+        expect(res.status).toBe(401);
+      },
+    );
+
+    it.each(READ_PATHS)(
+      "GET %s with the read token returns 200",
+      async (path) => {
+        const res = await readApp(READ_TOKEN).request(path, {
+          headers: READ_AUTH,
+        });
+        expect(res.status).toBe(200);
+      },
+    );
+
+    it("HEAD on a read route needs the token too", async () => {
+      const res = await readApp(READ_TOKEN).request("/api/runs", {
+        method: "HEAD",
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it.each(READ_PATHS)(
+      "GET %s fails closed (401) when no read token is configured",
+      async (path) => {
+        const app = readApp(undefined);
+        expect((await app.request(path)).status).toBe(401);
+        expect((await app.request(path, { headers: READ_AUTH })).status).toBe(
+          401,
+        );
+      },
+    );
+
+    it("GET /health stays public", async () => {
+      const res = await readApp(READ_TOKEN).request("/health");
+      expect(res.status).toBe(200);
+    });
+
+    it("POST /api/compatibility stays on HMAC only (no bearer needed)", async () => {
+      const body = JSON.stringify({});
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = computeSignature(
+        "test-shared-secret",
+        canonicalPayload("POST", "/api/compatibility", timestamp, body),
+      );
+      const res = await readApp(READ_TOKEN).request("/api/compatibility", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Ops-Timestamp": timestamp,
+          "X-Ops-Signature": `sha256=${signature}`,
+        },
+        body,
+      });
+      // Past the HMAC gate: a valid signature is not rejected as
+      // unauthorized even without a bearer token.
+      expect(res.status).not.toBe(401);
+    });
   });
 
   it("buildServer throws synchronously when schedulerJobCount is not supplied", () => {
