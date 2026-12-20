@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { MiddlewareHandler } from "hono";
+import type { Logger } from "../types/index.js";
 
 /**
  * Thrown at construction time when no expected token is available.
@@ -118,6 +119,8 @@ function presentedTokenMatches(
   return constantTimeEqual(match[1].trim(), expected);
 }
 
+const READ_TOKEN_ENV_VAR = "OPS_READ_TOKEN";
+
 /**
  * Bearer auth for the read surface (GET/HEAD on `/api/*` and `/metrics`).
  *
@@ -125,27 +128,69 @@ function presentedTokenMatches(
  * gates (trigger bearer token, HMAC), so this middleware never changes who
  * can write.
  *
- * Fails closed: when `expectedToken` is undefined or blank (OPS_READ_TOKEN
- * unset), every read gets 401. The service still boots and `/health` stays
- * public, so a missing variable hides the read data instead of exposing it
- * or crash-looping the deploy.
+ * `expectedToken` has three accepted states:
+ *   - a non-blank string: reads need `Bearer <token>`. The token is trimmed,
+ *     the same as `bearerAuth` trims its expected token.
+ *   - `undefined` (the orchestrator passes this when OPS_READ_TOKEN is
+ *     unset): fails closed. Every read gets the same 401 as a wrong token,
+ *     so the client cannot tell the two cases apart. The first rejected read
+ *     logs `http.read-auth-unconfigured` once per middleware instance (one
+ *     per process in production), so operators can. The service still boots
+ *     and `/health` stays public.
+ *   - a blank or whitespace-only string: throws `MissingAuthTokenError` at
+ *     construction, the same as `bearerAuth`. (The orchestrator already
+ *     refuses to boot on a set-but-blank OPS_READ_TOKEN.)
+ *
+ * Any other runtime type (a number, a boxed `String`, null) is outside the
+ * declared type and throws a `TypeError` at construction.
  */
 export function readBearerAuth(
   expectedToken: string | undefined,
+  logger: Logger,
 ): MiddlewareHandler {
-  const expected = expectedToken?.trim() ?? "";
+  const rawToken: unknown = expectedToken;
+  if (rawToken !== undefined && typeof rawToken !== "string") {
+    throw new TypeError(
+      `readBearerAuth: expected token must be a string or undefined, got ${Object.prototype.toString.call(rawToken)}`,
+    );
+  }
+  if (rawToken === undefined) {
+    let unconfiguredLogged = false;
+    return async (c, next) => {
+      if (!isReadMethod(c.req.method)) {
+        await next();
+        return;
+      }
+      if (!unconfiguredLogged) {
+        unconfiguredLogged = true;
+        // No `msg` key in meta: the logger spreads meta after `msg`, so a
+        // `msg` here would overwrite the event name.
+        logger.error("http.read-auth-unconfigured", {
+          detail: `${READ_TOKEN_ENV_VAR} unset — every /api/* and /metrics read returns 401`,
+          method: c.req.method,
+          path: c.req.path,
+        });
+      }
+      return c.json({ error: "unauthorized" }, 401);
+    };
+  }
+  const expected = rawToken.trim();
+  if (!expected) {
+    throw new MissingAuthTokenError(READ_TOKEN_ENV_VAR);
+  }
   return async (c, next) => {
-    const method = c.req.method.toUpperCase();
-    if (method !== "GET" && method !== "HEAD") {
+    if (!isReadMethod(c.req.method)) {
       await next();
       return;
     }
-    if (
-      !expected ||
-      !presentedTokenMatches(c.req.header("Authorization"), expected)
-    ) {
+    if (!presentedTokenMatches(c.req.header("Authorization"), expected)) {
       return c.json({ error: "unauthorized" }, 401);
     }
     await next();
   };
+}
+
+function isReadMethod(method: string): boolean {
+  const upper = method.toUpperCase();
+  return upper === "GET" || upper === "HEAD";
 }

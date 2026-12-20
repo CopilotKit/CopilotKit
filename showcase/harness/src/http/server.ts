@@ -82,16 +82,19 @@ export interface ServerDeps {
    * Optional `/api/probes` wiring. When supplied, the three probe routes
    * (list / detail / trigger) are mounted; absent, the routes return
    * Hono's default 404 so older test setups that only need `/health`
-   * don't have to thread the full scheduler through. The orchestrator
-   * always supplies this in production.
+   * don't have to thread the full scheduler through. The 404 is seen only
+   * after read auth: a GET without a valid read token gets 401 first. The
+   * orchestrator always supplies this in production.
    */
   probes?: ProbesRouteDeps;
   /**
    * Optional `/api/runs*` wiring (§5.2). Optional at the TYPE level only
    * because worker-role/boot callers omit it — the CP role ALWAYS supplies
-   * it, and unlike `probes` there is deliberately NO token coupling: the
-   * fleet-runs router has no mutating route, so the §5.2 unconditional-mount
-   * guarantee is enforced at the orchestrator's CP call site.
+   * it, and unlike `probes` there is deliberately no coupling to the
+   * trigger token (OPS_TRIGGER_TOKEN): the fleet-runs router has no
+   * mutating route, so the §5.2 unconditional-mount guarantee is enforced
+   * at the orchestrator's CP call site. Its GETs still sit behind
+   * `readToken` like every other `/api/*` read.
    */
   fleetRuns?: FleetRunsRouteDeps;
   /**
@@ -104,7 +107,9 @@ export interface ServerDeps {
   /**
    * Bearer token for the read surface: GET/HEAD on `/api/*` and `/metrics`
    * (production: `OPS_READ_TOKEN`). Unset means every read gets 401 — the
-   * read surface fails closed. `/health` and the write routes are not
+   * read surface fails closed — and the first rejected read logs
+   * `http.read-auth-unconfigured`. A blank string or a non-string value
+   * makes `buildServer` throw. `/health` and the write routes are not
    * affected.
    */
   readToken?: string;
@@ -131,7 +136,7 @@ export function buildServer(deps: ServerDeps): Hono {
   // registration order, so a middleware added after a route never guards it.
   // `/api/*` covers every current and future API read; `/health` stays
   // public for the platform health check.
-  const readAuth = readBearerAuth(deps.readToken);
+  const readAuth = readBearerAuth(deps.readToken, deps.logger);
   app.use("/api/*", readAuth);
   app.use("/metrics", readAuth);
 
