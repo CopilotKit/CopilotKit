@@ -16,6 +16,27 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.93.1 - 2026-12-19
+
+This release fixes a realtime reconnection bug that caused CopilotKit clients to repeatedly fail reconnecting to the realtime gateway, keeping memory, thread, and agent realtime channels alive through gateway and runtime deploys.
+
+### Fixes
+
+- **Mint a fresh join token before every realtime reconnect** (#8869). The realtime gateway consumes a join token on its first handshake, but `@copilotkit/core` previously reused a fixed token on every reconnect. Phoenix auto-reconnects therefore resent the already-spent token and were refused (`join_token_spent_or_expired`). Sockets whose connection parameters carry a join token now request a fresh token before each reconnect attempt, with jittered backoff so clients that lose the gateway together don't all return at once.
+
+  This change also makes realtime connections resilient to transient outages:
+  - **Realtime survives deploys.** A failed token refresh no longer counts as a failed connection; it's retried with capped, jittered backoff. Memory and thread channels now give up only after both repeated errors _and_ a sustained outage, so a gateway or runtime deploy no longer ends realtime for good. Give-up errors and logs now name the underlying failure.
+  - **Project memory channel recovers on its own.** The memory project channel now has its own health check. When it goes down while the user channel stays up, `realtimeStatus` reports a new `"degraded"` state and the channel restarts with a fresh token after a backoff; once it rejoins, the status returns to `"connected"`.
+  - **Accurate connection status.** A dropped memory socket now reports `"connecting"` (and returns to `"connected"` when it reopens) instead of continuing to show `"connected"` during an outage.
+  - **Agent runs no longer hang.** The agent's join-token refresh now aborts a stalled `/connect` request after 15s and retries, and ends the run immediately when the reconnect finds nothing to restore, instead of retrying for minutes.
+  - **Hidden pages stay quiet.** A `pagehide` now cancels any in-flight token refresh or pending retry so a backgrounded page doesn't open a new socket; `pageshow` resumes with a freshly minted token.
+
+The web inspector's realtime indicator now shows `"degraded"` as its own state.
+
+If you use CopilotKit's realtime features (memory, threads, or agent sessions), upgrading is recommended to stop reconnect loops and keep realtime connected through outages.
+
+**Note:** `MemoryRealtimeStatus` gains a new `"degraded"` value. If you exhaustively handle its states, add a case for `"degraded"`.
+
 ## 1.93.0 - 2026-12-16
 
 This release updates the MCP Apps widget sandbox in `@copilotkit/mcp-apps-renderer` ([#8830](https://github.com/CopilotKit/CopilotKit/pull/8830)). We recommend upgrading.
