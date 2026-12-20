@@ -205,7 +205,9 @@ INTELLIGENCE_API_URL=http://localhost:4201
 INTELLIGENCE_GATEWAY_WS_URL=ws://localhost:4401
 ```
 
-Then start the dev server as usual (`npm run dev`). Thread history and memory
+Then start the dev server as usual (`npm run dev`). If it is already running,
+restart it (or rebuild for production), so `next.config.ts` reads the new key.
+Thread history and memory
 features are activated automatically when `CPK_INTELLIGENCE_API_KEY` is set.
 
 ### Stop / reset
