@@ -259,18 +259,13 @@ describe("/api/ops proxy read token", () => {
     ["probes/a/b", ["probes", "a", "b"]],
     ["runs/a/b/c", ["runs", "a", "b", "c"]],
     ["Probes", ["Probes"]],
-    ["runs/../matrix", ["runs", "..", "matrix"]],
-    ["probes/..", ["probes", ".."]],
-    ["probes/.", ["probes", "."]],
     ["runs/..%2Fmatrix", ["runs", "../matrix"]],
     ["runs/%2E%2E%2Fmatrix", ["runs", "../matrix"]],
     ["runs/d6%2Fx", ["runs", "d6/x"]],
     ["runs/a%5Cb", ["runs", "a\\b"]],
     ["probes/..%5Cmatrix", ["probes", "..\\matrix"]],
-    ["runs/%252e%252e/matrix", ["runs", "%2e%2e", "matrix"]],
     ["runs/d6%252Fx", ["runs", "d6%2Fx"]],
     ["runs/d6%255cx", ["runs", "d6%5cx"]],
-    ["runs/%252E./matrix", ["runs", "%2E.", "matrix"]],
   ])(
     "does not attach the read token on GET /api/ops/%s",
     async (urlPath, path) => {
@@ -399,6 +394,81 @@ describe("/api/ops proxy read token", () => {
       ctx(["probes", "smoke", "trigger"]),
     );
     expect(sentAuthorization()).toBe("Bearer trigger-token");
+  });
+});
+
+describe("/api/ops proxy dot segments", () => {
+  beforeEach(() => {
+    process.env.OPS_BASE_URL = "https://harness.example.com";
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
+  });
+
+  // These params do not come from real Next for the plain forms (it resolves
+  // `.`/`..` and `%2E%2E` before routing; see the real-decoding tests), so
+  // the 400 is a second line of defense. `%2e%2e` does reach the handler:
+  // Next turns `%252e%252e` into it.
+  const DOT_PATHS: string[][] = [
+    ["..", "webhooks", "deploy"],
+    ["probes", "..", "..", "webhooks", "deploy"],
+    [".", "probes"],
+    ["probes", "."],
+    ["runs", "", "x"],
+    ["%2E%2E", "webhooks", "deploy"],
+    ["runs", "%2e%2e", "matrix"],
+    ["runs", "%2E.", "matrix"],
+  ];
+
+  it.each(DOT_PATHS.map((path) => [path]))(
+    "answers 400 and never calls upstream for POST %j",
+    async (path) => {
+      const res = await POST(
+        makeRequest("http://dashboard.local/api/ops/x", {
+          method: "POST",
+          headers: { authorization: "Bearer trigger-token" },
+          body: "{}",
+        }),
+        ctx(path),
+      );
+      expect(res.status).toBe(400);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(DOT_PATHS.map((path) => [path]))(
+    "answers 400 and never calls upstream for GET %j",
+    async (path) => {
+      const res = await GET(
+        makeRequest("http://dashboard.local/api/ops/x"),
+        ctx(path),
+      );
+      expect(res.status).toBe(400);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers 400 for PUT with a dot segment", async () => {
+    const res = await PUT(
+      makeRequest("http://dashboard.local/api/ops/x", {
+        method: "PUT",
+        body: "{}",
+      }),
+      ctx(["..", "metrics"]),
+    );
+    expect(res.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("still proxies a write whose segment only contains dots", async () => {
+    await POST(
+      makeRequest("http://dashboard.local/api/ops/probes/a..b/trigger", {
+        method: "POST",
+        body: "{}",
+      }),
+      ctx(["probes", "a..b", "trigger"]),
+    );
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe(
+      "https://harness.example.com/api/probes/a..b/trigger",
+    );
   });
 });
 

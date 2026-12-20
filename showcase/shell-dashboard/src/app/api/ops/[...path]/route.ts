@@ -100,7 +100,8 @@ const DOT_SEGMENTS = new Set(["", ".", ".."]);
 /**
  * True for an empty or dot segment, and for a segment that one more decode
  * of `%2e` turns into a dot segment (`%2e%2e`). A dot segment would be
- * resolved upstream (`runs/../matrix` -> `/api/matrix`).
+ * resolved upstream (`runs/../matrix` -> `/api/matrix`, or `../webhooks` ->
+ * outside `/api`), so `proxy()` refuses it for every method.
  */
 function isDotSegment(segment: string): boolean {
   return (
@@ -221,6 +222,17 @@ async function proxy(
   req: NextRequest,
   pathSegments: string[],
 ): Promise<Response> {
+  // Every method: `encodeURIComponent` keeps `.` and `..` as they are, so a
+  // dot segment would be resolved by fetch's URL parser and could leave
+  // `${OPS_BASE_URL}/api` (`../webhooks/deploy`). Real Next resolves dot
+  // segments before routing, so this is a second line of defense.
+  if (pathSegments.some(isDotSegment)) {
+    return Response.json(
+      { error: "ops proxy path has an empty or dot segment" },
+      { status: 400 },
+    );
+  }
+
   const base = resolveOpsBaseUrl();
   if (!base) {
     return Response.json(
