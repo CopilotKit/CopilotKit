@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import os from "node:os";
 import {
@@ -7,8 +9,10 @@ import {
   loadBaseline,
   saveBaseline,
   captureBaseline,
-  type EvalBaseline,
+  pullBaseline,
+  BaselineAuthError,
 } from "./baseline.js";
+import type { EvalBaseline } from "./baseline.js";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -540,4 +544,144 @@ describe("captureBaseline", () => {
     expect(captured.branch).toBe("new");
     expect(captured.results).toEqual(newer.results);
   });
+});
+
+// ---------------------------------------------------------------------------
+// pullBaseline — read-token handling against a real local HTTP server
+// ---------------------------------------------------------------------------
+
+describe("pullBaseline", () => {
+  const TOKEN = "test-read-token-abc";
+  let dir: string;
+  let server: http.Server;
+  let port: number;
+  let seenAuth: (string | undefined)[];
+  let status: number;
+
+  beforeEach(async () => {
+    dir = tmpDir();
+    seenAuth = [];
+    status = 200;
+    server = http.createServer((req, res) => {
+      seenAuth.push(req.headers["authorization"]);
+      res.statusCode = status;
+      res.setHeader("content-type", "application/json");
+      res.end(
+        status === 200
+          ? JSON.stringify({ probes: [] })
+          : JSON.stringify({ error: "unauthorized" }),
+      );
+    });
+    // Bind 127.0.0.1 explicitly: a wildcard (::) listener can share its port
+    // number with another process's 127.0.0.1-only listener, and then
+    // requests to 127.0.0.1 reach the wrong server.
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    port = (server.address() as AddressInfo).port;
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("sends Authorization: Bearer <OPS_READ_TOKEN> when the variable is set", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", `  ${TOKEN}  `);
+    await pullBaseline(`http://127.0.0.1:${port}`, path.join(dir, "b.json"));
+    expect(seenAuth).toEqual([`Bearer ${TOKEN}`]);
+  });
+
+  it("sends no Authorization header when OPS_READ_TOKEN is unset", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", undefined);
+    await pullBaseline(`http://127.0.0.1:${port}`, path.join(dir, "b.json"));
+    expect(seenAuth).toEqual([undefined]);
+  });
+
+  it("throws BaselineAuthError naming OPS_READ_TOKEN on 401 when the variable is unset", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", undefined);
+    status = 401;
+    const err = await pullBaseline(
+      `http://127.0.0.1:${port}`,
+      path.join(dir, "b.json"),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BaselineAuthError);
+    expect((err as Error).message).toMatch(/OPS_READ_TOKEN is not set/);
+    expect((err as Error).message).toMatch(/401/);
+  });
+
+  it("throws BaselineAuthError naming OPS_READ_TOKEN (without its value) on 401/403 when the variable is set", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+    for (const code of [401, 403]) {
+      status = code;
+      const err = await pullBaseline(
+        `http://127.0.0.1:${port}`,
+        path.join(dir, "b.json"),
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BaselineAuthError);
+      expect((err as Error).message).toMatch(/OPS_READ_TOKEN was rejected/);
+      expect((err as Error).message).toContain(String(code));
+      expect((err as Error).message).not.toContain(TOKEN);
+    }
+  });
+
+  it("keeps non-auth HTTP failures as a plain Error (not BaselineAuthError)", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+    status = 503;
+    const err = await pullBaseline(
+      `http://127.0.0.1:${port}`,
+      path.join(dir, "b.json"),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(BaselineAuthError);
+    expect((err as Error).message).toMatch(/503/);
+  });
+
+  it("refuses to send the token over plain http:// to a non-loopback host", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const err = await pullBaseline(
+        "http://harness.example.com",
+        path.join(dir, "b.json"),
+      ).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BaselineAuthError);
+      expect((err as Error).message).toMatch(/OPS_READ_TOKEN/);
+      expect((err as Error).message).toMatch(/http:\/\//);
+      expect((err as Error).message).toContain("harness.example.com");
+      expect((err as Error).message).not.toContain(TOKEN);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("allows the token over plain http:// to loopback host 127.0.0.1", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+    await pullBaseline(`http://127.0.0.1:${port}`, path.join(dir, "b.json"));
+    expect(seenAuth).toEqual([`Bearer ${TOKEN}`]);
+  });
+
+  // localhost and ::1 may resolve to a different stack than the 127.0.0.1
+  // test server, so check the allow decision at the fetch boundary.
+  it.each(["localhost", "[::1]"])(
+    "allows the token over plain http:// to loopback host %s",
+    async (host) => {
+      vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(
+          new Response(JSON.stringify({ probes: [] }), { status: 200 }),
+        );
+      try {
+        await pullBaseline(`http://${host}:1234`, path.join(dir, "b.json"));
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        const init = fetchSpy.mock.calls[0]?.[1];
+        expect(init?.headers).toEqual({ Authorization: `Bearer ${TOKEN}` });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+  );
 });
