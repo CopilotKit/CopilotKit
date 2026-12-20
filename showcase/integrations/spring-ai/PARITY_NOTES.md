@@ -71,13 +71,18 @@ below are the ones where those primitives are genuinely unavailable.
   streams the model call and reads the raw `write_document` argument
   deltas, which Spring AI 2 exposes as partial `ToolCallPart`s (attribute
   `partial=true`) before the final merged tool call. Drafts of
-  `state.document` go out as `STATE_DELTA` patches of `/document` only,
+  the document go out as `STATE_DELTA` patches of `/documentDraft` only
+  (never the committed `document`),
   after each 32 new characters, and never end on a cut-off escape
   sequence. The complete arguments of the merged call give the final
   document, sent once as a full `STATE_SNAPSHOT` (it replaces the last
   draft even when it is equal, shorter or blank). Drafts are never
   promoted: if the run fails, or ends without valid complete
-  arguments, the caller's prior state is restored. Spring AI 1.0.1 merged
+  arguments, the caller's prior state is restored. If the browser loses
+  the connection mid-stream, the page shows the committed `document`
+  (not the draft) once no run is active and drops the leftover
+  `documentDraft` from agent state, and the server ignores a
+  `documentDraft` sent back as input. Spring AI 1.0.1 merged
   the deltas inside `OpenAiApi.chatCompletionStream(...)`, so this demo
   could not stream before.
 

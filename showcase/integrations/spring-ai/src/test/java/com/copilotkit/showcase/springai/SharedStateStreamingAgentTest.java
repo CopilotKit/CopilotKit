@@ -149,12 +149,46 @@ class SharedStateStreamingAgentTest {
             }
         };
         var agent = new SharedStateStreamingController.SharedStateStreamingAgent(
-                context.getBean(ChatModel.class), timeout);
+                observedChatModel(), timeout);
         agent.runAgent(new RunAgentInput("t1", "r1", priorState,
                 List.of(new UserMessage("u1", "write something")), List.of(), List.of(), null),
                 subscriber);
         assertThat(done.await(30, TimeUnit.SECONDS)).isTrue();
         return events;
+    }
+
+    /**
+     * Released when the client side of the model stream has finished: after its
+     * last element was processed (normal or error end) or after it was
+     * cancelled. Waiting on it is a bounded, client-side synchronization point.
+     */
+    private final java.util.concurrent.Semaphore clientStreamFinished = new java.util.concurrent.Semaphore(0);
+
+    private ChatModel observedChatModel() {
+        ChatModel real = context.getBean(ChatModel.class);
+        return new ChatModel() {
+            @Override
+            public org.springframework.ai.chat.model.ChatResponse call(
+                    org.springframework.ai.chat.prompt.Prompt prompt) {
+                return real.call(prompt);
+            }
+
+            @Override
+            public reactor.core.publisher.Flux<org.springframework.ai.chat.model.ChatResponse> stream(
+                    org.springframework.ai.chat.prompt.Prompt prompt) {
+                return real.stream(prompt).doFinally(signal -> clientStreamFinished.release());
+            }
+
+            @Override
+            public org.springframework.ai.chat.prompt.ChatOptions getDefaultOptions() {
+                return real.getDefaultOptions();
+            }
+
+            @Override
+            public org.springframework.ai.chat.prompt.ChatOptions getOptions() {
+                return real.getOptions();
+            }
+        };
     }
 
     private static List<StateDeltaEvent> deltas(List<Event> events) {
@@ -183,7 +217,7 @@ class SharedStateStreamingAgentTest {
         for (StateDeltaEvent delta : deltas) {
             assertThat(delta.delta()).hasSize(1);
             JsonPatchOperation op = delta.delta().get(0);
-            assertThat(op.path()).isEqualTo("/document");
+            assertThat(op.path()).isEqualTo("/documentDraft");
             assertThat((String) op.value()).doesNotContain("\\");
         }
         List<StateSnapshotEvent> snapshots = snapshots(events);
@@ -259,7 +293,10 @@ class SharedStateStreamingAgentTest {
         // Wait until the stub has tried its late writes (after the stall), so
         // the "drafts after the timeout" part of the scenario really ran.
         assertThat(stubFinished.tryAcquire(15, TimeUnit.SECONDS)).isTrue();
-        Thread.sleep(200); // let a late client callback, if any, run
+        // And until the client side of the model stream has finished: every
+        // late chunk it received was processed, or the subscription was
+        // cancelled. No fixed sleep.
+        assertThat(clientStreamFinished.tryAcquire(15, TimeUnit.SECONDS)).isTrue();
 
         List<EventType> types = events.stream().map(Event::type).toList();
         assertThat(types).contains(EventType.STATE_DELTA, EventType.RUN_ERROR);
@@ -268,5 +305,35 @@ class SharedStateStreamingAgentTest {
         assertThat(snapshots(events).get(0).snapshot()).isEqualTo(prior);
         assertThat(types.lastIndexOf(EventType.STATE_DELTA)).isLessThan(restore);
         assertThat(types.subList(restore + 1, types.size())).doesNotContain(EventType.STATE_DELTA);
+    }
+
+    @Test
+    void staleDraftInInputIsNeverCommitted() throws Exception {
+        // The client lost the previous stream and sent its leftover draft back.
+        fragments = List.of("{\"content\":\"", "n".repeat(40), "\"}");
+        Map<String, Object> input = new LinkedHashMap<>(Map.of(
+                "document", "OLD", SharedStateStreamingController.DRAFT_KEY, "STALE DRAFT"));
+
+        List<Event> events = run(input);
+
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        Map<?, ?> state = (Map<?, ?>) snapshots.get(0).snapshot();
+        assertThat(state.get("document")).isEqualTo("n".repeat(40));
+        assertThat(state.containsKey(SharedStateStreamingController.DRAFT_KEY)).isFalse();
+    }
+
+    @Test
+    void failureRestoresCommittedStateWithoutTheStaleDraft() throws Exception {
+        fragments = List.of("{\"content\":\"", "s".repeat(80));
+        failAfterFragments = true;
+        Map<String, Object> input = new LinkedHashMap<>(Map.of(
+                "document", "OLD", SharedStateStreamingController.DRAFT_KEY, "STALE DRAFT"));
+
+        List<Event> events = run(input);
+
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        assertThat(snapshots.get(0).snapshot()).isEqualTo(Map.of("document", "OLD"));
     }
 }

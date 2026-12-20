@@ -61,6 +61,23 @@
           }
         ]
       }
+    },
+    {
+      "match": {
+        "userMessage": "Write a long draft that the connection will interrupt",
+        "context": "spring-ai"
+      },
+      "response": {
+        "toolCalls": [
+          {
+            "id": "call_d6_spring_write_document_interrupt",
+            "name": "write_document",
+            "arguments": "{\"content\": \"INTERRUPTED DRAFT MARKER. This sentence is part of a long document that streams slowly so the test can cut the browser connection in the middle. INTERRUPTED DRAFT MARKER. This sentence is part of a long document that streams slowly so the test can cut the browser connection in the middle. INTERRUPTED DRAFT MARKER. This sentence is part of a long document that streams slowly so the test can cut the browser connection in the middle. INTERRUPTED DRAFT MARKER. This sentence is part of a long document that streams slowly so the test can cut the browser connection in the middle. INTERRUPTED DRAFT MARKER. This sentence is part of a long document that streams slowly so the test can cut the browser connection in the middle. INTERRUPTED DRAFT MARKER. This sentence is part of a long document that streams slowly so the test can cut the browser connection in the middle. \"}"
+          }
+        ]
+      },
+      "latency": 150,
+      "chunkSize": 12
     }
   ]
 }

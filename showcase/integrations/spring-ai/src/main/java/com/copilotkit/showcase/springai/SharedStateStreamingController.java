@@ -71,7 +71,8 @@ import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEv
  * delivers each raw tool-call argument delta as a partial
  * {@link ToolCallPart}. {@link DocumentStream} appends the deltas for
  * {@code write_document} and decodes the partial {@code content} value. Drafts
- * go out as a {@code STATE_DELTA} that patches only {@code /document}, and only
+ * go out as a {@code STATE_DELTA} that patches only {@code /documentDraft}
+ * (never the committed {@code /document}), and only
  * after the draft has grown by {@link DocumentStream#MIN_PREVIEW_STEP}
  * characters. The complete arguments of the merged tool call give the final
  * document, sent once as a full {@code STATE_SNAPSHOT}. Drafts are never
@@ -87,6 +88,14 @@ public class SharedStateStreamingController {
             LoggerFactory.getLogger(SharedStateStreamingController.class);
 
     private static final String AGENT_ID = "shared-state-streaming";
+
+    /**
+     * State key for the in-progress draft. Kept apart from {@code document} so
+     * an interrupted stream cannot leave a draft in committed state. The final
+     * or restoring snapshot is the full state without this key, so it clears
+     * the draft.
+     */
+    static final String DRAFT_KEY = "documentDraft";
 
     private final AgUiService agUiService;
     private final ChatModel chatModel;
@@ -137,6 +146,9 @@ public class SharedStateStreamingController {
             String runId = input.runId();
 
             State runState = State.from(input.state());
+            // A draft left over from an interrupted run (the client lost the
+            // stream before the final snapshot) is never committed state.
+            runState.getState().remove(DRAFT_KEY);
             this.state = runState;
             // The caller's state before this run, restored if the run fails
             // after document previews were published.
@@ -228,7 +240,7 @@ public class SharedStateStreamingController {
          * Streams the LLM response with tool execution disabled. When the model
          * generates a {@code write_document} tool call, the argument deltas go to
          * {@link DocumentStream}, which returns drafts to publish as
-         * {@code STATE_DELTA} patches of {@code /document}. The final document is
+         * {@code STATE_DELTA} patches of {@code /documentDraft}. The final document is
          * sent as a full {@code STATE_SNAPSHOT} at the end.
          */
         private void streamWithStateUpdates(
@@ -307,12 +319,13 @@ public class SharedStateStreamingController {
                                         continue;
                                     }
                                     String key = tc.id() != null ? tc.id() : "index-" + tcp.attributes().get("partIndex");
-                                    // Draft update: patch only /document, not the
-                                    // whole state. runState keeps the caller's value
-                                    // until the complete call arrives.
+                                    // Draft update: patch only /documentDraft, never
+                                    // /document. The committed document changes only
+                                    // with the final snapshot, so a client that loses
+                                    // the stream keeps the committed value.
                                     documentStream.publishPartial(key, tc.arguments(),
                                             preview -> this.emitEvent(new StateDeltaEvent(List.of(
-                                                    new JsonPatchOperation("add", "/document", preview))),
+                                                    new JsonPatchOperation("add", "/" + DRAFT_KEY, preview))),
                                                     subscriber));
                                 }
 
