@@ -323,7 +323,14 @@ export async function runEval(opts: EvalOptions): Promise<void> {
   const baselinePath = path.join(config.showcaseDir, ".eval-baseline.json");
   let baseline: EvalBaseline | null = null;
 
-  if (opts.baseline === "compare") {
+  // --json prints only the raw results and exits on `summary.fail`; it never
+  // reads the baseline. So skip the pull there: it would send the harness
+  // read token for nothing.
+  if (opts.baseline === "compare" && opts.json) {
+    log.warn(
+      "--baseline compare has no effect with --json; skipping baseline pull",
+    );
+  } else if (opts.baseline === "compare") {
     baseline = loadBaseline(baselinePath);
     if (!baseline) {
       log.info("no local baseline, pulling from harness");
@@ -331,8 +338,9 @@ export async function runEval(opts: EvalOptions): Promise<void> {
         baseline = await pullBaseline(undefined, baselinePath);
       } catch (err) {
         // Auth / credential-safety failures are fatal: downgrading them to
-        // "no baseline" lets CI run evals with no comparison and report
-        // SAFE TO MERGE. Only transient failures (network, 5xx) stay a warning.
+        // "no baseline" would print a verdict with no regression comparison,
+        // so a regression could pass as SAFE TO MERGE. Only transient
+        // failures (network, 5xx) stay a warning.
         if (err instanceof BaselineAuthError) {
           console.error(`\x1b[31mBaseline pull failed:\x1b[0m ${err.message}`);
           await cleanup(worktreeDir, originalCwd, originalShowcaseDir);
