@@ -4,7 +4,6 @@
     "knip(devDependencies)": {
       "packages/angular/package.json": 3,
       "packages/channels-ui/package.json": 2,
-      "packages/mcp-apps-renderer/package.json": 1,
       "packages/react-core/package.json": 5,
       "packages/runtime/package.json": 8,
       "packages/sdk-js/package.json": 6,

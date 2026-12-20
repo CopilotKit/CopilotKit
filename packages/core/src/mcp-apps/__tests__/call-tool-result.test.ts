@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolResultSchema } from "@modelcontextprotocol/core";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import { MCPAppsActivityContentSchema } from "../content-schema";
 
 const base = { resourceUri: "ui://test/app", serverHash: "test" };
@@ -39,6 +39,9 @@ describe("CallToolResult contract", () => {
   it.each([
     {},
     { structuredContent: { items: [1] } },
+    // SDK 2 accepts non-object structured results as well.
+    { structuredContent: "string" },
+    { structuredContent: [1, 2] },
     { isError: true, _meta: { reason: "test" } },
   ])("normalizes an omitted content array: %j", (result) => {
     const input = { ...base, result };
@@ -79,7 +82,6 @@ describe("CallToolResult contract", () => {
     { content: [{ type: "resource", resource: { uri: "ui://empty" } }] },
     { content: [{ type: "resource_link", uri: "ui://link" }] },
     { content: [{ type: "unknown" }] },
-    { structuredContent: "string" },
     { _meta: [] },
     { content: [{ type: "text", text: "ok", annotations: { priority: 2 } }] },
   ])("rejects a malformed result: %j", (result) => {

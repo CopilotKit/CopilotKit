@@ -11,38 +11,28 @@ import type { AbstractAgent } from "@ag-ui/client";
 import type { ɵCopilotKitProviderBaseOptions } from "@copilotkit/core";
 import { useCopilotKit } from "../providers/CopilotKitProvider";
 
-// The app<->host protocol (ext-apps AppBridge, sandbox proxy, request queue,
-// ui/message + open-link handlers, tool input/result, request-display-mode)
-// lives in the shared, framework-agnostic package. This file is a THIN React
-// adapter over it: it draws the display surface (a native <dialog> for
-// inline/fullscreen) and the state around the iframe; the shared host owns
-// the iframe and all protocol logic is `bindMcpApp`.
-//
-// The lightweight activity surface (type + content schema + follow-up runner)
-// is re-exported from the package's bridge-free `/activity` entry, so importing
-// it (for the activity registry) does NOT pull the ext-apps bundle. The bridge
-// itself is loaded lazily via a dynamic `import("@copilotkit/mcp-apps-renderer")`
-// inside the effect, so a `<CopilotKitProvider>` app only pays for it when it actually
-// renders an MCP App.
+// Core manages the iframe and the MCP Apps protocol. Register the activity
+// eagerly and import the bridge only when the widget mounts. The adapter
+// draws the inline or fullscreen dialog and reflects the host state.
 export {
   MCPAppsActivityType,
   MCPAppsActivityContentSchema,
   ɵrunMcpFollowUp,
-} from "@copilotkit/mcp-apps-renderer/activity";
+} from "@copilotkit/core/mcp-apps/activity";
 export type {
   MCPAppsActivityContent,
   ɵMcpFollowUpHost,
-} from "@copilotkit/mcp-apps-renderer/activity";
+} from "@copilotkit/core/mcp-apps/activity";
 
 import type {
   MCPAppsActivityContent,
   McpAppsDisplayMode,
-} from "@copilotkit/mcp-apps-renderer/activity";
+} from "@copilotkit/core/mcp-apps/activity";
 import {
   ɵMcpAppHost,
   ɵdialogRoleForMode,
   ɵshowDialogForMode,
-} from "@copilotkit/mcp-apps-renderer/activity";
+} from "@copilotkit/core/mcp-apps/activity";
 
 /**
  * Host-side options for MCP Apps, set on `<CopilotKitProvider mcpApps={...}>`.
@@ -190,7 +180,7 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
         new ɵMcpAppHost({
           host: copilotkit,
           sessionOptions,
-          importRenderer: () => import("@copilotkit/mcp-apps-renderer"),
+          importRenderer: () => import("@copilotkit/core/mcp-apps"),
         }),
       // oxlint-disable-next-line react-hooks/exhaustive-deps -- mcpAppsKey stands for sessionOptions, which is a new object on each render
       [copilotkit, mcpAppsKey],

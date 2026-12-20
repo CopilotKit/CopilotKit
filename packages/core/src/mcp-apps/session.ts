@@ -1,10 +1,20 @@
 import {
   AppBridge,
+  MESSAGE_METHOD,
+  McpUiMessageRequestSchema,
+  McpUiMessageResultSchema,
   LATEST_PROTOCOL_VERSION,
   PostMessageTransport,
 } from "@modelcontextprotocol/ext-apps/app-bridge";
+import type {
+  McpUiResourceMeta,
+  McpUiHostCapabilities,
+} from "@modelcontextprotocol/ext-apps/app-bridge";
 import type { AbstractAgent } from "@ag-ui/client";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type {
+  CallToolResult,
+  Implementation,
+} from "@modelcontextprotocol/client";
 import * as z from "zod";
 import { randomUUID } from "@copilotkit/shared";
 import { buildSandboxHTML, ɵmcpAppSandboxFlags } from "./sandbox";
@@ -128,31 +138,20 @@ function identityKeyOf(content: {
  * here (a bridge-side module) rather than in the bridge-free `./constants` /
  * `./activity` entry so the lightweight activity-registration surface stays free
  * of the ext-apps bundle; consumers that need the version import it from the
- * package root, which already loads the bridge.
+ * `@copilotkit/core/mcp-apps` entry, which already loads the bridge.
  */
 export const MCP_APPS_PROTOCOL_VERSION = LATEST_PROTOCOL_VERSION;
 
-/**
- * Permissive `ui/message` schema. ext-apps restricts the request to
- * `role: "user"` with no `followUp`, but CopilotKit intentionally extends
- * `ui/message` with `role` ("user" | "assistant") and `followUp` (documented
- * behavior with dedicated tests). We register our own handler (instead of the
- * bridge's strict `onmessage`) so those extensions survive.
- *
- * Going forward, widgets SHOULD pass the extensions under
- * `params._meta.copilotkit`; the top-level `role`/`followUp` fields are the
- * legacy channel, kept for backward compatibility and slated for deprecation.
- */
-const CopilotKitUiMessageSchema = z.object({
-  method: z.literal("ui/message"),
-  params: z
-    .object({
-      role: z.string().optional(),
-      content: z.array(z.any()).optional(),
-      followUp: z.boolean().optional(),
-      _meta: z.record(z.string(), z.any()).optional(),
-    })
-    .loose(),
+// Keep the SDK's message content contract. CopilotKit also accepts assistant
+// messages and follow-up controls, preferably under _meta.copilotkit. Older
+// widgets send these fields directly or omit the role.
+const messageOptions = z.object({
+  role: z.enum(["user", "assistant"]).optional(),
+  followUp: z.boolean().optional(),
+});
+const messageParams = McpUiMessageRequestSchema.shape.params.extend({
+  ...messageOptions.shape,
+  _meta: z.object({ copilotkit: messageOptions.optional() }).optional(),
 });
 
 /** A resource fetched from the MCP server via the agent proxy. */
@@ -161,16 +160,7 @@ export interface FetchedResource {
   mimeType?: string;
   text?: string;
   blob?: string;
-  _meta?: {
-    ui?: {
-      prefersBorder?: boolean;
-      csp?: {
-        connectDomains?: string[];
-        resourceDomains?: string[];
-        frameDomains?: string[];
-      };
-    };
-  };
+  _meta?: { ui?: McpUiResourceMeta };
 }
 
 /** Reactive callbacks the framework adapter wires to its own state. */
@@ -276,10 +266,7 @@ export interface BindMcpAppOptions {
 }
 
 /** Host identity announced during the initialization handshake. */
-export interface McpAppHostInfo {
-  name: string;
-  version: string;
-}
+export type McpAppHostInfo = Implementation;
 
 export interface McpAppSessionOptions {
   /** Maximum time a queued request waits for a busy agent. Default 30s. */
@@ -295,7 +282,7 @@ export interface McpAppSessionOptions {
   /** Host identity announced during the initialization handshake. */
   hostInfo?: McpAppHostInfo;
   /** Protocol capabilities announced to embedded MCP Apps. */
-  hostCapabilities?: Record<string, unknown>;
+  hostCapabilities?: McpUiHostCapabilities & Record<string, unknown>;
   /** Non-secret UI context announced to embedded MCP Apps. */
   hostContext?: Record<string, unknown>;
   /**
@@ -328,7 +315,12 @@ export const MCP_APPS_SESSION_DEFAULTS: Readonly<
   idleTimeoutMs: MCP_APPS_QUEUE_IDLE_TIMEOUT_MS,
   initializationTimeoutMs: 30_000,
   hostInfo: { name: "CopilotKit MCP Apps Host", version: "1.0.0" },
-  hostCapabilities: { openLinks: {}, logging: {}, message: { text: {} } },
+  hostCapabilities: {
+    openLinks: {},
+    serverTools: {},
+    logging: {},
+    message: { text: {} },
+  },
   hostContext: { platform: "web" },
   allowSameOriginFallback: false,
   modelContext: false,
@@ -459,7 +451,14 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   } = opts;
   // Frontend-supplied options merged over the shared defaults, so a host only
   // overrides what it actually exposes (Angular's provideMCPApps merge, lifted).
-  const settings = { ...MCP_APPS_SESSION_DEFAULTS, ...options };
+  const settings = {
+    ...MCP_APPS_SESSION_DEFAULTS,
+    ...options,
+    hostCapabilities: {
+      ...MCP_APPS_SESSION_DEFAULTS.hostCapabilities,
+      ...options?.hostCapabilities,
+    },
+  };
 
   // The widget resource identity this session is bound to, captured once at bind
   // time. The store subscription refuses to forward content for any other
@@ -645,7 +644,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
    * the identity guard and recoverable-error reporting behave identically
    * whichever one produced the content.
    */
-  const pushFromContent = (content: MCPAppsActivityContent) => {
+  const pushFromContent = (content: unknown) => {
     // Identity guard: only forward tool input/result for the resource this
     // session is bound to. If the store activity for this messageId has been
     // replaced by a different widget (resourceUri/serverHash/serverId), pushing
@@ -667,8 +666,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     }
     const validated = parsedContent.data;
     if (identityKeyOf(validated) !== boundIdentity) return;
-    const { toolInput } = validated;
-    const validResult = validated.result as CallToolResult | undefined;
+    const { toolInput, result } = validated;
     clearContentRejection();
 
     if (toolInput !== undefined) {
@@ -679,13 +677,11 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         flushPending();
       }
     }
-    if (validResult !== undefined) {
-      const key = keyOf(validResult);
-      if (key !== lastToolResultKey) {
-        lastToolResultKey = key;
-        pendingToolResult = validResult;
-        flushPending();
-      }
+    const resultKey = keyOf(result);
+    if (resultKey !== lastToolResultKey) {
+      lastToolResultKey = resultKey;
+      pendingToolResult = result;
+      flushPending();
     }
   };
 
@@ -699,28 +695,19 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
    */
   const pushFromMessages = (messages?: readonly ActivityLike[]) => {
     if (disposed || !messageId) return;
-    const list = (messages ??
-      (getAgent()?.messages as readonly ActivityLike[] | undefined)) as
-      | readonly ActivityLike[]
-      | undefined;
-    const msg = list?.find((m) => m?.id === messageId);
-    if (!msg || msg.activityType !== MCPAppsActivityType) return;
-    const parsed = MCPAppsActivityContentSchema.safeParse(msg.content);
-    if (!parsed.success) {
-      // Rejected content is NOT forwarded, but the failure must be observable
-      // rather than a silent no-op: otherwise the widget simply never receives
-      // its result and nothing says why.
-      reportContentRejected(msg.content, parsed.error);
-      return;
-    }
-    // pushFromContent clears the rejection once it has validated the result.
-    pushFromContent(parsed.data);
+    const list: readonly ActivityLike[] | undefined =
+      messages ?? getAgent()?.messages;
+    const msg = list?.find((m) => m.id === messageId);
+    if (msg?.activityType === MCPAppsActivityType) pushFromContent(msg.content);
   };
 
   /** True when this activity currently lives in the agent's message store. */
   const activityInStore = (): boolean =>
-    !!(getAgent()?.messages as readonly ActivityLike[] | undefined)?.some(
-      (m) => m?.id === messageId && m?.activityType === MCPAppsActivityType,
+    !!getAgent()?.messages?.some(
+      (m) =>
+        m.id === messageId &&
+        "activityType" in m &&
+        m.activityType === MCPAppsActivityType,
     );
 
   /** Fetch the widget resource (`resources/read`) through the agent proxy queue. */
@@ -875,7 +862,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         closeSession();
       }, settings.initializationTimeoutMs);
 
-      bridge.onsandboxready = () => {
+      bridge.addEventListener("sandboxready", () => {
         if (sandboxTimedOut) {
           console.warn(
             "[MCPAppsRenderer] Ignoring a sandbox handshake that arrived after the initialization timeout.",
@@ -890,81 +877,71 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         void bridge?.sendSandboxResourceReady({ html, sandbox }).then(() => {
           if (!disposed) hooks?.onSandboxReady?.();
         });
-      };
-
-      // --- App -> host requests ---
-      // ui/message: custom handler preserving CopilotKit role/followUp extensions
-      // (via _meta.copilotkit first, then legacy top-level fields).
-      bridge.setRequestHandler(CopilotKitUiMessageSchema, async (req) => {
-        const currentAgent = getAgent();
-        if (!currentAgent) {
-          console.warn("[MCPAppsRenderer] ui/message: No agent available");
-          return { isError: false };
-        }
-        try {
-          const params = req.params;
-          const ck = (params._meta?.copilotkit ?? {}) as {
-            role?: string;
-            followUp?: boolean;
-          };
-          const role =
-            (ck.role as "user" | "assistant") ||
-            (params.role as "user" | "assistant") ||
-            "user";
-          const textContent =
-            (
-              params.content as
-                | Array<{ type: string; text?: string }>
-                | undefined
-            )
-              ?.filter((c) => c.type === "text" && c.text)
-              .map((c) => c.text)
-              .join("\n") || "";
-          if (textContent) {
-            currentAgent.addMessage({
-              id: randomUUID(),
-              role,
-              content: textContent,
-            });
-          }
-          const followUp = ck.followUp ?? params.followUp;
-          const shouldFollowUp = followUp ?? role === "user";
-          if (shouldFollowUp && textContent) {
-            const capturedThreadId = currentAgent.threadId || "default";
-            mcpAppsRequestQueue
-              .enqueue(
-                currentAgent,
-                () =>
-                  ɵrunMcpFollowUp({
-                    host,
-                    agent: currentAgent,
-                    capturedThreadId,
-                  }),
-                {
-                  // Honour the configured wait like the other proxied requests.
-                  // Ownership is deliberate policy, see cancelFollowUpsOnTeardown.
-                  timeoutMs: settings.idleTimeoutMs,
-                  owner: cancelFollowUpsOnTeardown ? queueOwner : undefined,
-                  cancelRunningWait: opts.cancelRunningWaitOnTeardown,
-                },
-              )
-              .catch((err) => {
-                if (disposed && cancelFollowUpsOnTeardown) return;
-                console.error(
-                  "[MCPAppsRenderer] ui/message agent run failed:",
-                  err,
-                );
-                hooks?.onFollowUpError?.(
-                  err instanceof Error ? err : new Error(String(err)),
-                );
-              });
-          }
-          return { isError: false };
-        } catch (err) {
-          console.error("[MCPAppsRenderer] ui/message error:", err);
-          return { isError: true };
-        }
       });
+
+      bridge.setRequestHandler(
+        MESSAGE_METHOD,
+        { params: messageParams, result: McpUiMessageResultSchema },
+        (params) => {
+          const currentAgent = getAgent();
+          if (!currentAgent) {
+            console.warn("[MCPAppsRenderer] ui/message: No agent available");
+            return { isError: false };
+          }
+          try {
+            const ck = params._meta?.copilotkit;
+            const role = ck?.role ?? params.role ?? "user";
+            const textContent = params.content
+              .flatMap((block) =>
+                block.type === "text" && block.text ? [block.text] : [],
+              )
+              .join("\n");
+            if (textContent) {
+              currentAgent.addMessage({
+                id: randomUUID(),
+                role,
+                content: textContent,
+              });
+            }
+            const followUp = ck?.followUp ?? params.followUp;
+            const shouldFollowUp = followUp ?? role === "user";
+            if (shouldFollowUp && textContent) {
+              const capturedThreadId = currentAgent.threadId || "default";
+              mcpAppsRequestQueue
+                .enqueue(
+                  currentAgent,
+                  () =>
+                    ɵrunMcpFollowUp({
+                      host,
+                      agent: currentAgent,
+                      capturedThreadId,
+                    }),
+                  {
+                    // Honour the configured wait like the other proxied requests.
+                    // Ownership is deliberate policy, see cancelFollowUpsOnTeardown.
+                    timeoutMs: settings.idleTimeoutMs,
+                    owner: cancelFollowUpsOnTeardown ? queueOwner : undefined,
+                    cancelRunningWait: opts.cancelRunningWaitOnTeardown,
+                  },
+                )
+                .catch((err) => {
+                  if (disposed && cancelFollowUpsOnTeardown) return;
+                  console.error(
+                    "[MCPAppsRenderer] ui/message agent run failed:",
+                    err,
+                  );
+                  hooks?.onFollowUpError?.(
+                    err instanceof Error ? err : new Error(String(err)),
+                  );
+                });
+            }
+            return { isError: false };
+          } catch (err) {
+            console.error("[MCPAppsRenderer] ui/message error:", err);
+            return { isError: true };
+          }
+        },
+      );
 
       bridge.onopenlink = async ({ url }) => {
         // The bridge validates `url` as a string but not its scheme. The policy
@@ -1104,18 +1081,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       }
 
       // --- App -> host notifications ---
-      bridge.onsizechange = (p) => {
-        if (disposed) return;
-        const { width, height } = (p || {}) as {
-          width?: number;
-          height?: number;
-        };
-        hooks?.onSizeChanged?.({
-          width: typeof width === "number" ? width : undefined,
-          height: typeof height === "number" ? height : undefined,
-        });
-      };
-      bridge.oninitialized = () => {
+      bridge.addEventListener("sizechange", ({ width, height }) => {
+        if (!disposed) hooks?.onSizeChanged?.({ width, height });
+      });
+      bridge.addEventListener("initialized", () => {
         if (disposed) return;
         ready = true;
         hooks?.onInitialized?.();
@@ -1135,10 +1104,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
           pushFromMessages();
         }
         flushPending();
-      };
-      bridge.onloggingmessage = (p) => {
+      });
+      bridge.addEventListener("loggingmessage", (p) => {
         console.log("[MCPAppsRenderer] App log:", p);
-      };
+      });
 
       const transport = new PostMessageTransport(win, win);
       await bridge.connect(transport);
@@ -1161,8 +1130,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       if (messageId) {
         activitySub =
           getAgent()?.subscribe({
-            onMessagesChanged: ({ messages }) =>
-              pushFromMessages(messages as readonly ActivityLike[]),
+            onMessagesChanged: ({ messages }) => pushFromMessages(messages),
           }) ?? null;
       }
     } catch (err) {

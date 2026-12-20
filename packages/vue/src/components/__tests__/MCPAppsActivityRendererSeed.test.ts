@@ -27,9 +27,9 @@ const { bindMcpAppSpy, sessionSpy } = vi.hoisted(() => {
   return { bindMcpAppSpy: bind, sessionSpy: session };
 });
 
-// Only the bridge-carrying root entry is mocked; the bridge-free `/activity`
+// Only the bridge-carrying MCP Apps entry is mocked; the bridge-free `/activity`
 // entry (activity type + content schema) stays real, as in the React test.
-vi.mock("@copilotkit/mcp-apps-renderer", () => ({
+vi.mock("@copilotkit/core/mcp-apps", () => ({
   bindMcpApp: bindMcpAppSpy,
 }));
 

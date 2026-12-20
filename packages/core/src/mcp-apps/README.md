@@ -1,23 +1,25 @@
-# @copilotkit/mcp-apps-renderer
+# @copilotkit/core/mcp-apps
 
-Framework-agnostic MCP Apps host for CopilotKit: the app↔host protocol on top of
+React, Vue, and Angular share the same MCP Apps host. The official
 [`@modelcontextprotocol/ext-apps`](https://www.npmjs.com/package/@modelcontextprotocol/ext-apps)
-(AppBridge + PostMessage transport, sandbox proxy, per-thread request queue,
-`ui/message` / `ui/open-link` / `tools/call` proxy, tool input/result forwarding,
-`ui/update-model-context`,
-`ui/request-display-mode`). The React / Vue / Angular renderers consume it as thin
-adapters: they create the sandbox iframe and wire reactive state, while all
-protocol logic lives in `bindMcpApp`.
+SDK handles the protocol through `AppBridge` and `PostMessageTransport`.
+CopilotKit manages the sandbox iframe, routes tool calls through the active
+agent, and keeps requests and model context scoped to the conversation.
+
+Activity registration uses the schemas from `@modelcontextprotocol/core`.
+CopilotKit validates content blocks with the SDK and forwards the original
+blocks so widgets keep their custom fields. The client and bridge load only
+when a widget mounts.
 
 ## Entry points
 
-| Import                                   | Contents                                                                 | Bundle                                                                                                           |
-| ---------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `@copilotkit/mcp-apps-renderer`          | `bindMcpApp` + the full session API                                      | **ESM only** — it wraps the ESM-only ext-apps bridge, and is meant to be loaded lazily via a dynamic `import()`. |
-| `@copilotkit/mcp-apps-renderer/activity` | `MCPAppsActivityType`, `MCPAppsActivityContentSchema`, `ɵrunMcpFollowUp` | ESM + CJS. Bridge-free: importing it to register the activity does **not** pull the ext-apps bundle.             |
+| Import                               | Contents                                                                 | Bundle                                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `@copilotkit/core/mcp-apps`          | `bindMcpApp` + the full session API                                      | **ESM only** — it wraps the ESM-only ext-apps bridge, and is meant to be loaded lazily via a dynamic `import()`. |
+| `@copilotkit/core/mcp-apps/activity` | `MCPAppsActivityType`, `MCPAppsActivityContentSchema`, `ɵrunMcpFollowUp` | ESM + CJS. Bridge-free: importing it to register the activity does **not** pull the ext-apps bundle.             |
 
-The root is ESM-only on purpose: `@modelcontextprotocol/ext-apps` ships ESM only,
-so a CommonJS root would emit a `require()` of an ES module and fail with
+The `@copilotkit/core/mcp-apps` entry is ESM-only because `@modelcontextprotocol/ext-apps` ships ESM only,
+so a CommonJS entry would emit a `require()` of an ES module and fail with
 `ERR_REQUIRE_ESM`. Consume `bindMcpApp` via a dynamic `import()` (which resolves
 ESM from any module system), and import the bridge-free `/activity` surface for
 synchronous activity registration.
@@ -154,19 +156,19 @@ await app.updateModelContext({
 
 ## Script-tag / UMD usage
 
-This package also ships a UMD build of the bridge-free `/activity` entry:
-`dist/activity.umd.js`, which defines the global
+`@copilotkit/core` also ships a UMD build of the bridge-free `/activity` entry:
+`dist/mcp-apps/activity.umd.js`, which defines the global
 `CopilotKitMcpAppsRendererActivity`.
 
 `@copilotkit/react-core`'s UMD build references that global (it externalizes
-`@copilotkit/mcp-apps-renderer/activity` to register the built-in MCP Apps
+`@copilotkit/core/mcp-apps/activity` to register the built-in MCP Apps
 activity). **Script-tag consumers of react-core's UMD must therefore load
-`activity.umd.js` before `@copilotkit/react-core`'s UMD bundle**, alongside the
+`mcp-apps/activity.umd.js` before `@copilotkit/react-core`'s UMD bundle**, alongside the
 other UMD globals it depends on (React, `CopilotKitCore`, …):
 
 ```html
 <!-- ...React, @copilotkit/core, etc. first... -->
-<script src="https://unpkg.com/@copilotkit/mcp-apps-renderer/dist/activity.umd.js"></script>
+<script src="https://unpkg.com/@copilotkit/core/dist/mcp-apps/activity.umd.js"></script>
 <script src="https://unpkg.com/@copilotkit/react-core/dist/index.umd.js"></script>
 ```
 

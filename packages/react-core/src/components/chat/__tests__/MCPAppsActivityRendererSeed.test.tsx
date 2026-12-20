@@ -49,8 +49,8 @@ const { bindMcpAppSpy, sessionSpy } = vi.hoisted(() => {
 
 // Mock only the bridge entry. The adapter re-exports the activity surface from
 // the separate `/activity` entry (kept real) and loads the bridge lazily via
-// `import("@copilotkit/mcp-apps-renderer")` (intercepted here).
-vi.mock("@copilotkit/mcp-apps-renderer", () => ({
+// `import("@copilotkit/core/mcp-apps")` (intercepted here).
+vi.mock("@copilotkit/core/mcp-apps", () => ({
   bindMcpApp: bindMcpAppSpy,
 }));
 

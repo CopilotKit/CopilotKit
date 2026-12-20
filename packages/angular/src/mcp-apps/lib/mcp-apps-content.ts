@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { MCPAppsActivityContentSchema } from "@copilotkit/mcp-apps-renderer/activity";
+import { MCPAppsActivityContentSchema } from "@copilotkit/core/mcp-apps/activity";
 
 /** Preserve the Angular export while sharing the runtime content contract. */
 export const mcpAppsSnapshotContentSchema = MCPAppsActivityContentSchema;
