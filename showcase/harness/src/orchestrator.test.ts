@@ -2812,6 +2812,128 @@ describe("orchestrator boot read-auth wiring", () => {
 });
 
 /**
+ * The same read-auth checks through the control-plane boot path
+ * (`runControlPlane`), which is the production role that serves the read
+ * surface. Without these, `runControlPlane` could read OPS_READ_TOKEN from
+ * env directly (skipping `loadOpsReadToken`) and every other test would
+ * still pass.
+ */
+describe("orchestrator runControlPlane read-auth wiring", () => {
+  let alertsDir: string;
+  let port = 0;
+  let stopFn: (() => Promise<void>) | null = null;
+
+  beforeEach(async () => {
+    port = await pickPort();
+    alertsDir = await fs.mkdtemp(path.join(os.tmpdir(), "harness-cp-read-"));
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("OPS_TRIGGER_TOKEN", "cp-trigger-tok");
+    vi.stubEnv("SHARED_SECRET", "cp-hmac-secret");
+  });
+
+  afterEach(async () => {
+    if (stopFn) {
+      await stopFn().catch(() => undefined);
+      stopFn = null;
+    }
+    await fs.rm(alertsDir, { recursive: true, force: true });
+    vi.resetModules();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.doUnmock("./storage/pb-client.js");
+  });
+
+  async function startControlPlane(orchMod: OrchestratorModule): Promise<void> {
+    const handle = await orchMod.runControlPlane(
+      { role: "control-plane", poolCount: 1 },
+      { port, configDir: alertsDir, fleetEnumerate: async () => [] },
+    );
+    stopFn = handle.stop;
+  }
+
+  it.each<[string, string, RegExp]>([
+    ["blank", "   ", /OPS_READ_TOKEN.*empty/i],
+    [
+      "equal to OPS_TRIGGER_TOKEN",
+      " cp-trigger-tok ",
+      /OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/,
+    ],
+    [
+      "equal to SHARED_SECRET",
+      "cp-hmac-secret",
+      /OPS_READ_TOKEN must differ from SHARED_SECRET/,
+    ],
+    [
+      "not header-safe (inner LF)",
+      "read-a\nb",
+      /OPS_READ_TOKEN contains characters outside visible/,
+    ],
+    [
+      "Latin-1",
+      "read-tokén",
+      /OPS_READ_TOKEN contains characters outside visible/,
+    ],
+  ])(
+    "refuses to boot when OPS_READ_TOKEN is %s",
+    async (_label, value, pattern) => {
+      vi.stubEnv("OPS_READ_TOKEN", value);
+      const orchMod = await import("./orchestrator.js");
+      await expect(startControlPlane(orchMod)).rejects.toThrow(pattern);
+    },
+  );
+
+  it("boots with OPS_READ_TOKEN unset and answers every read with 401", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", undefined as unknown as string);
+    vi.resetModules();
+    vi.doMock("./storage/pb-client.js", async () => {
+      const actual = await vi.importActual<
+        typeof import("./storage/pb-client.js")
+      >("./storage/pb-client.js");
+      return {
+        ...actual,
+        createPbClient: () => ({
+          health: async () => true,
+          getOne: async () => null,
+          getFirst: async () => null,
+          getList: async () => ({ items: [] }),
+        }),
+      };
+    });
+    // After resetModules, the orchestrator imports a fresh logger module;
+    // spy on that instance, not the file-level `logger` import.
+    const logMod = await import("./logger.js");
+    const errorSpy = vi.spyOn(logMod.logger, "error");
+    const orchMod = await import("./orchestrator.js");
+    await startControlPlane(orchMod);
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "orchestrator.read-auth-unconfigured",
+      expect.anything(),
+    );
+    for (const p of ["/metrics", "/api/runs", "/api/matrix"]) {
+      const noAuth = await fetch(`http://127.0.0.1:${port}${p}`);
+      expect(noAuth.status).toBe(401);
+      const withAuth = await fetch(`http://127.0.0.1:${port}${p}`, {
+        headers: READ_AUTH,
+      });
+      expect(withAuth.status).toBe(401);
+    }
+  });
+
+  it("boots with a valid OPS_READ_TOKEN and gates /metrics on it", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", ` ${TEST_READ_TOKEN} `);
+    const orchMod = await import("./orchestrator.js");
+    await startControlPlane(orchMod);
+    const noAuth = await fetch(`http://127.0.0.1:${port}/metrics`);
+    expect(noAuth.status).toBe(401);
+    const withAuth = await fetch(`http://127.0.0.1:${port}/metrics`, {
+      headers: READ_AUTH,
+    });
+    expect(withAuth.status).toBe(200);
+  });
+});
+
+/**
  * R2-B.1: cron-rule unregister failure must NOT be fire-and-forget. Pre-fix,
  * `diffCronSchedules` called `scheduler.unregister(id)` without awaiting the
  * returned promise — a rejection became an unhandled rejection AND the
