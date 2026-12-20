@@ -148,9 +148,11 @@ function resolveOpsReadToken(): ReadTokenConfig {
   const authorization = `Bearer ${trimmed}`;
   try {
     new Headers().set("authorization", authorization);
-  } catch {
-    // The TypeError message embeds the value, so it is never logged or
-    // returned.
+  } catch (err) {
+    // Only the invalid-header-value TypeError means "invalid"; anything else
+    // is a real fault and propagates. The TypeError message embeds the
+    // value, so it is never logged or returned.
+    if (!(err instanceof TypeError)) throw err;
     return { state: "invalid" };
   }
   return { state: "ok", authorization };
@@ -167,28 +169,42 @@ const READ_TOKEN_PROBLEMS: Record<
     "0xFF, or an inner CR/LF/NUL)",
 };
 
-// Log each misconfiguration once per process, not on every Status-tab poll.
-const loggedReadTokenStates = new Set<string>();
+const READ_TOKEN_FIX =
+  "Set OPS_READ_TOKEN in the dashboard's environment to the harness's " +
+  "value: the Railway service variable on a deploy, or your shell or " +
+  "docker-compose.local.yml when you run it locally (see " +
+  "showcase/harness/README.md).";
+
+// Each kind of proxy problem is logged once per process, not on every
+// dashboard poll.
+type ProxyLogKind =
+  | Exclude<ReadTokenConfig["state"], "ok">
+  | "upstream-rejected-token"
+  | "read-not-allowlisted";
+const loggedKinds = new Set<ProxyLogKind>();
+
+function firstTime(kind: ProxyLogKind): boolean {
+  if (loggedKinds.has(kind)) return false;
+  loggedKinds.add(kind);
+  return true;
+}
 
 function readTokenMisconfigured(
   state: Exclude<ReadTokenConfig["state"], "ok">,
 ): Response {
   const problem = READ_TOKEN_PROBLEMS[state];
-  if (!loggedReadTokenStates.has(state)) {
-    loggedReadTokenStates.add(state);
+  if (firstTime(state)) {
     // eslint-disable-next-line no-console
     console.error(
       `[shell-dashboard ops-proxy] FATAL-CONFIG: ${problem}; harness reads ` +
-        `return 503. Set OPS_READ_TOKEN on the Railway service to the ` +
-        `harness's value (see showcase/harness/README.md).`,
+        `return 503. ${READ_TOKEN_FIX}`,
     );
   }
   return Response.json(
     {
       error:
-        `${problem} on this deploy — the ops proxy cannot authenticate ` +
-        "harness reads. Set OPS_READ_TOKEN on the Railway service to the " +
-        "harness's value (see showcase/harness/README.md).",
+        `${problem} — the ops proxy cannot authenticate harness reads. ` +
+        READ_TOKEN_FIX,
     },
     { status: 503 },
   );
@@ -263,10 +279,11 @@ async function proxy(
 
   // Reads: the proxy, not the browser, decides the credential. Drop any
   // client-sent Authorization and attach the server-side read token only
-  // for the allowlisted Status-tab paths; an allowlisted read with a
-  // misconfigured token is answered 503 here instead of being forwarded.
-  // Writes (POST/PUT/...) keep the caller's own Authorization untouched and
-  // never get the read token.
+  // for the allowlisted dashboard reads (Status and Compatibility tabs); an
+  // allowlisted read with a misconfigured token is answered 503 here
+  // instead of being forwarded. Writes (POST/PUT/...) keep the caller's own
+  // Authorization untouched and never get the read token.
+  let sentReadToken = false;
   if (!hasBody) {
     headers.delete("authorization");
     if (isAllowlistedRead(pathSegments)) {
@@ -275,6 +292,19 @@ async function proxy(
         return readTokenMisconfigured(readToken.state);
       }
       headers.set("authorization", readToken.authorization);
+      sentReadToken = true;
+    } else if (firstTime("read-not-allowlisted")) {
+      // The harness answers this tokenless read with 401, which looks like
+      // a token problem. Say here that the path is the cause.
+      // eslint-disable-next-line no-console
+      console.warn(
+        `[shell-dashboard ops-proxy] ${method} /api/ops/` +
+          `${JSON.stringify(pathSegments.join("/"))} is not on the read ` +
+          `allowlist, so it goes to the harness with no read token and gets ` +
+          `401. Add it to READ_PATH_ALLOWLIST in ` +
+          `src/app/api/ops/[...path]/route.ts if the dashboard needs it. ` +
+          `Logged once; later paths are not logged.`,
+      );
     }
   }
 
@@ -296,6 +326,20 @@ async function proxy(
     return Response.json(
       { error: `ops proxy failed to reach ${upstreamUrl}: ${message}` },
       { status: 502 },
+    );
+  }
+
+  if (
+    sentReadToken &&
+    upstreamResponse.status === 401 &&
+    firstTime("upstream-rejected-token")
+  ) {
+    // eslint-disable-next-line no-console
+    console.error(
+      `[shell-dashboard ops-proxy] FATAL-CONFIG: the harness answered 401 ` +
+        `to the dashboard's OPS_READ_TOKEN (${method} /api/ops/` +
+        `${JSON.stringify(pathSegments.join("/"))}). The two services have different ` +
+        `values, or the harness has none. ${READ_TOKEN_FIX}`,
     );
   }
 

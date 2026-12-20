@@ -545,7 +545,8 @@ describe("/api/ops proxy read token misconfiguration", () => {
     expect(lines[1]).toMatch(/OPS_READ_TOKEN is set but blank/);
   });
 
-  it("does not 503 or log for non-allowlisted reads or writes", async () => {
+  it("does not 503 or log an error for non-allowlisted reads or writes", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     delete process.env.OPS_READ_TOKEN;
     const read = await route.GET(
       makeRequest("http://dashboard.local/api/ops/matrix"),
@@ -563,5 +564,127 @@ describe("/api/ops proxy read token misconfiguration", () => {
     expect(write.status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("tells a local run how to fix the token, not only a Railway deploy", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    const body = (await (await getProbes()).json()) as { error: string };
+    expect(body.error).toMatch(/Railway service variable/);
+    expect(body.error).toMatch(/docker-compose\.local\.yml/);
+    expect(body.error).not.toMatch(/on this deploy/);
+    expect(loggedLines()[0]).toMatch(/docker-compose\.local\.yml/);
+  });
+
+  it("propagates a non-TypeError from the header check instead of calling it invalid", async () => {
+    process.env.OPS_READ_TOKEN = "server-read-token";
+    const req = makeRequest("http://dashboard.local/api/ops/probes");
+    class ThrowingHeaders extends Headers {
+      override set(name: string, value: string): void {
+        if (name === "authorization")
+          throw new RangeError("not a header fault");
+        super.set(name, value);
+      }
+    }
+    vi.stubGlobal("Headers", ThrowingHeaders);
+    await expect(route.GET(req, ctx(["probes"]))).rejects.toThrow(RangeError);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("/api/ops proxy diagnostics for relayed 401s", () => {
+  let errorSpy: MockInstance<typeof console.error>;
+  let warnSpy: MockInstance<typeof console.warn>;
+  let route: typeof RouteModule;
+
+  beforeEach(async () => {
+    process.env.OPS_BASE_URL = "https://harness.example.com";
+    process.env.OPS_READ_TOKEN = "dash-secret-token";
+    fetchSpy.mockImplementation(
+      async () =>
+        new Response('{"error":"unauthorized"}', {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.resetModules();
+    route = await import("./route");
+  });
+
+  function lines(spy: MockInstance<(...args: unknown[]) => void>): string[] {
+    return spy.mock.calls.map((call) => call.map(String).join(" "));
+  }
+
+  it("relays the harness 401 on an allowlisted read and logs the token mismatch once", async () => {
+    const first = await route.GET(
+      makeRequest("http://dashboard.local/api/ops/probes"),
+      ctx(["probes"]),
+    );
+    const second = await route.GET(
+      makeRequest("http://dashboard.local/api/ops/runs/d6"),
+      ctx(["runs", "d6"]),
+    );
+    expect(first.status).toBe(401);
+    expect(second.status).toBe(401);
+    const logged = lines(errorSpy);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(
+      /^\[shell-dashboard ops-proxy\] FATAL-CONFIG: the harness answered 401 to the dashboard's OPS_READ_TOKEN/,
+    );
+    expect(logged[0]).toMatch(/"probes"/);
+    expect(logged[0]).not.toMatch(/dash-secret-token/);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("logs the token mismatch on HEAD too", async () => {
+    await route.GET(
+      makeRequest("http://dashboard.local/api/ops/compatibility", {
+        method: "HEAD",
+      }),
+      ctx(["compatibility"]),
+    );
+    expect(lines(errorSpy)).toHaveLength(1);
+    expect(lines(errorSpy)[0]).toMatch(/HEAD \/api\/ops\/"compatibility"/);
+  });
+
+  it("says a non-allowlisted read is not on the allowlist, once, not a token mismatch", async () => {
+    const first = await route.GET(
+      makeRequest("http://dashboard.local/api/ops/matrix"),
+      ctx(["matrix"]),
+    );
+    await route.GET(
+      makeRequest("http://dashboard.local/api/ops/metrics-x"),
+      ctx(["metrics-x"]),
+    );
+    expect(first.status).toBe(401);
+    const warned = lines(warnSpy);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toMatch(
+      /^\[shell-dashboard ops-proxy\] GET \/api\/ops\/"matrix" is not on the read allowlist/,
+    );
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("escapes an attacker-chosen path in the allowlist log", async () => {
+    await route.GET(
+      makeRequest("http://dashboard.local/api/ops/a%0Afake"),
+      ctx(["a\nfake"]),
+    );
+    expect(lines(warnSpy)[0]).toContain('"a\\nfake"');
+    expect(lines(warnSpy)[0]).not.toContain("a\nfake");
+  });
+
+  it("does not call a 401 on a write a token mismatch", async () => {
+    await route.POST(
+      makeRequest("http://dashboard.local/api/ops/probes/smoke/trigger", {
+        method: "POST",
+        headers: { authorization: "Bearer trigger-token" },
+        body: "{}",
+      }),
+      ctx(["probes", "smoke", "trigger"]),
+    );
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
   });
 });
