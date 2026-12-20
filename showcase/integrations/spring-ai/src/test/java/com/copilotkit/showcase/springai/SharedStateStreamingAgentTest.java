@@ -192,6 +192,10 @@ class SharedStateStreamingAgentTest {
         Map<String, Object> finalState = (Map<String, Object>) snapshots.get(0).snapshot();
         assertThat(finalState).containsEntry("document", body + "hello \"")
                 .containsEntry("other", "keep");
+        assertThat(events.stream()
+                .filter(com.agui.community.core.event.ToolCallResultEvent.class::isInstance)
+                .map(e -> ((com.agui.community.core.event.ToolCallResultEvent) e).content()))
+                .containsExactly("Document written to shared state.");
         assertThat(events.stream().map(Event::type)).doesNotContain(EventType.RUN_ERROR);
     }
 
@@ -236,6 +240,11 @@ class SharedStateStreamingAgentTest {
         assertThat(snapshots).hasSize(1);
         assertThat(snapshots.get(0).snapshot()).isEqualTo(prior);
         assertThat(events.stream().map(Event::type)).doesNotContain(EventType.RUN_ERROR);
+        // The tool result must not claim a write that was rejected.
+        assertThat(events.stream()
+                .filter(com.agui.community.core.event.ToolCallResultEvent.class::isInstance)
+                .map(e -> ((com.agui.community.core.event.ToolCallResultEvent) e).content()))
+                .singleElement().asString().startsWith("Document not written");
     }
 
     @Test

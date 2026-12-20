@@ -373,9 +373,16 @@ public class SharedStateStreamingController {
                 deferredEvents.add(toolCallStartEvent(messageId, dtc.name(), toolCallId));
                 deferredEvents.add(toolCallArgsEvent(args, toolCallId));
                 deferredEvents.add(toolCallEndEvent(toolCallId));
+                // The result follows the same check as the state commit: only
+                // valid complete arguments write the document.
+                boolean written = !"write_document".equals(dtc.name())
+                        || DocumentStream.completeContent(args) != null;
                 deferredEvents.add(toolCallResultEvent(
                         toolCallId,
-                        "Document written to shared state.",
+                        written
+                                ? "Document written to shared state."
+                                : "Document not written: the write_document arguments were not"
+                                        + " valid JSON with a string content.",
                         UUID.randomUUID().toString(),
                         Role.TOOL));
 
