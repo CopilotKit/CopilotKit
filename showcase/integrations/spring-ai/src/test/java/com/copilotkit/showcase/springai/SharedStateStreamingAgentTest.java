@@ -44,12 +44,15 @@ class SharedStateStreamingAgentTest {
     private volatile List<String> fragments = List.of();
     private volatile boolean failAfterFragments;
     private volatile long pauseAfterFirstFragmentMillis;
+    /** Counted down when a stub response handler has finished (or failed) writing. */
+    private final java.util.concurrent.Semaphore stubFinished = new java.util.concurrent.Semaphore(0);
     private ConfigurableApplicationContext context;
 
     @BeforeEach
     void start() throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
+          try {
             exchange.getRequestBody().readAllBytes();
             exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
@@ -75,6 +78,9 @@ class SharedStateStreamingAgentTest {
                                 "finish_reason", "tool_calls"))));
                 out.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
             }
+          } finally {
+            stubFinished.release();
+          }
         });
         server.start();
         context = new SpringApplicationBuilder(Application.class)
@@ -241,7 +247,10 @@ class SharedStateStreamingAgentTest {
         Map<String, Object> prior = new LinkedHashMap<>(Map.of("document", "OLD"));
 
         List<Event> events = run(prior, java.time.Duration.ofSeconds(1));
-        Thread.sleep(3000); // let any late stream callback run
+        // Wait until the stub has tried its late writes (after the stall), so
+        // the "drafts after the timeout" part of the scenario really ran.
+        assertThat(stubFinished.tryAcquire(15, TimeUnit.SECONDS)).isTrue();
+        Thread.sleep(200); // let a late client callback, if any, run
 
         List<EventType> types = events.stream().map(Event::type).toList();
         assertThat(types).contains(EventType.STATE_DELTA, EventType.RUN_ERROR);
