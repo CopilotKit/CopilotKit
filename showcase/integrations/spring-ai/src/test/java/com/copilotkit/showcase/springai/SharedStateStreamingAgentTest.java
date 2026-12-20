@@ -345,6 +345,9 @@ class SharedStateStreamingAgentTest {
         assertThat(snapshots.get(0).snapshot()).isEqualTo(Map.of("document", "OLD"));
     }
 
+    /** How long the held callback waits for the test to release it. */
+    private volatile long lateCallbackGateMillis = 30_000;
+
     @Test
     void lateCallbackHeldPastTheRestoreSendsNoDraft() throws Exception {
         // Fragments 0..2 arrive at once, then the stub stalls past the 1 s
@@ -359,51 +362,73 @@ class SharedStateStreamingAgentTest {
         CountDownLatch lateCallbackArrived = new CountDownLatch(1);
         CountDownLatch releaseLateCallback = new CountDownLatch(1);
         CountDownLatch lateCallbackFinished = new CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
         java.util.concurrent.atomic.AtomicBoolean holding = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        // Set by the callback thread if its gate ended without the test's
+        // release (deadline passed); checked on the test thread.
+        java.util.concurrent.atomic.AtomicReference<String> gateFailure =
+                new java.util.concurrent.atomic.AtomicReference<>();
 
-        List<Event> events = run(prior, java.time.Duration.ofSeconds(1), agent -> {
-            agent.beforeDraftPublish = delta -> {
-                // Hold the callback for fragment 2, which would send a second draft.
-                if (delta.startsWith("g") && calls.incrementAndGet() == 1) {
+        try {
+            List<Event> events = run(prior, java.time.Duration.ofSeconds(1), agent -> {
+                agent.beforeDraftPublish = delta -> {
+                    // Hold the callback for fragment 2, which would send a second draft.
+                    if (!delta.startsWith("g") || calls.incrementAndGet() != 1) {
+                        return;
+                    }
                     holding.set(true);
                     lateCallbackArrived.countDown();
                     // Disposing the stream interrupts this thread; keep holding
                     // until the test releases it, then restore the flag.
                     boolean interrupted = false;
-                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(lateCallbackGateMillis);
                     while (releaseLateCallback.getCount() > 0 && System.nanoTime() < deadline) {
                         try {
-                            releaseLateCallback.await(100, TimeUnit.MILLISECONDS);
+                            releaseLateCallback.await(50, TimeUnit.MILLISECONDS);
                         } catch (InterruptedException e) {
                             interrupted = true;
                         }
                     }
+                    if (!released.get()) {
+                        gateFailure.set("late callback gate expired before the test released it");
+                    }
                     if (interrupted) {
                         Thread.currentThread().interrupt();
                     }
-                }
-            };
-            agent.afterDraftPublish = delta -> {
-                if (holding.compareAndSet(true, false)) {
-                    lateCallbackFinished.countDown();
-                }
-            };
-        });
+                };
+                agent.afterDraftPublish = delta -> {
+                    if (holding.compareAndSet(true, false)) {
+                        lateCallbackFinished.countDown();
+                    }
+                };
+            });
 
-        // run() returned: the restore snapshot and RUN_ERROR were sent while
-        // the late callback was still held.
-        assertThat(lateCallbackArrived.getCount()).isZero();
-        List<EventType> beforeRelease = events.stream().map(Event::type).toList();
-        assertThat(beforeRelease).contains(EventType.STATE_SNAPSHOT, EventType.RUN_ERROR);
+            // run() returned: the restore snapshot and RUN_ERROR were sent.
+            // The late callback must have arrived and must still be held now,
+            // after the restore and before the release.
+            assertThat(lateCallbackArrived.getCount()).isZero();
+            assertThat(gateFailure.get()).isNull();
+            assertThat(holding.get()).as("late callback still held after the restore").isTrue();
+            assertThat(lateCallbackFinished.getCount()).as("late callback not finished before release").isOne();
+            List<EventType> beforeRelease = events.stream().map(Event::type).toList();
+            assertThat(beforeRelease).contains(EventType.STATE_SNAPSHOT, EventType.RUN_ERROR);
 
-        releaseLateCallback.countDown();
-        assertThat(lateCallbackFinished.await(15, TimeUnit.SECONDS)).isTrue();
+            released.set(true);
+            releaseLateCallback.countDown();
+            assertThat(lateCallbackFinished.await(15, TimeUnit.SECONDS))
+                    .as("late callback finished after release").isTrue();
+            assertThat(gateFailure.get()).isNull();
 
-        List<EventType> types = events.stream().map(Event::type).toList();
-        int restore = types.indexOf(EventType.STATE_SNAPSHOT);
-        assertThat(snapshots(events).get(0).snapshot()).isEqualTo(prior);
-        assertThat(types.subList(restore + 1, types.size())).doesNotContain(EventType.STATE_DELTA);
-        assertThat(types).hasSameSizeAs(beforeRelease);
+            List<EventType> types = events.stream().map(Event::type).toList();
+            int restore = types.indexOf(EventType.STATE_SNAPSHOT);
+            assertThat(snapshots(events).get(0).snapshot()).isEqualTo(prior);
+            assertThat(types.subList(restore + 1, types.size())).doesNotContain(EventType.STATE_DELTA);
+            assertThat(types).hasSameSizeAs(beforeRelease);
+        } finally {
+            // Never leave the callback thread blocked, even if an assertion failed.
+            released.set(true);
+            releaseLateCallback.countDown();
+        }
     }
 }
