@@ -128,7 +128,7 @@ const READ_TOKEN_ENV_VAR = "OPS_READ_TOKEN";
  * gates (trigger bearer token, HMAC), so this middleware never changes who
  * can write.
  *
- * `expectedToken` has three accepted states:
+ * `expectedToken` has three handled states:
  *   - a non-blank string: reads need `Bearer <token>`. The token is trimmed,
  *     the same as `bearerAuth` trims its expected token.
  *   - `undefined` (the orchestrator passes this when OPS_READ_TOKEN is
