@@ -154,14 +154,17 @@ pip install -r requirements.txt
 ## CopilotKit Intelligence & Threads (Optional)
 
 CopilotKit Intelligence adds durable thread history and cross-session memory to
-your agent. It requires a `COPILOTKIT_LICENSE_TOKEN`, a
-`CPK_INTELLIGENCE_API_KEY`, and a running local
-Intelligence stack (Docker Desktop + a local Intelligence repo checkout).
+your agent. `CPK_INTELLIGENCE_API_KEY` is the switch: when it is set, the
+starter turns on Threads in the server and the UI. Without it, Threads stay
+off and the thread list endpoint returns HTTP 403.
+
+With managed Intelligence, set only `CPK_INTELLIGENCE_API_KEY` and skip the
+Docker steps below. The steps below run a self-hosted Intelligence stack on
+your machine (Docker Desktop + a local Intelligence repo checkout).
 
 ### Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) running
-- A `COPILOTKIT_LICENSE_TOKEN` (obtain from [CopilotKit Cloud](https://cloud.copilotkit.ai))
 - A `CPK_INTELLIGENCE_API_KEY` for the Intelligence project
 - The [Intelligence repo](https://github.com/CopilotKit/Intelligence) cloned
   locally. The `docker-compose.intelligence.yml` defaults to a sibling
@@ -169,6 +172,11 @@ Intelligence stack (Docker Desktop + a local Intelligence repo checkout).
   the `INTELLIGENCE_REPO` env var if your checkout is elsewhere.
 
 ### Start the intelligence stack
+
+The self-hosted `intelligence` container reads `COPILOTKIT_LICENSE_TOKEN`
+(from [CopilotKit Cloud](https://cloud.copilotkit.ai)) from your shell or from
+`.env` in this directory. Set it before you start the stack. This token is for
+the self-hosted container only. It does not enable Threads.
 
 ```bash
 # From inside this starter directory:
@@ -187,10 +195,10 @@ All three services (`postgres`, `redis`, `intelligence`) should show `healthy`.
 
 ### Set environment variables
 
-Add the following to your `.env` file:
+Add the following to your `.env` file. `CPK_INTELLIGENCE_API_KEY` enables
+Threads. The two URLs point the starter at the self-hosted stack:
 
 ```env
-COPILOTKIT_LICENSE_TOKEN=your-license-token-here
 CPK_INTELLIGENCE_API_KEY=your-project-api-key-here
 INTELLIGENCE_API_URL=http://localhost:4201
 INTELLIGENCE_GATEWAY_WS_URL=ws://localhost:4401
