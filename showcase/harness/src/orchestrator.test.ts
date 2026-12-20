@@ -2400,27 +2400,36 @@ describe("orchestrator loadOpsReadToken", () => {
     // never reach this check. `isHeaderSafe` rejects it all the same.
     ["an inner DEL", "read-a\u007fb"],
     ["an inner C0 control", "read-a\u0001b"],
+    // Latin-1 (0x80-0xFF): Node and fetch can send these, but curl and
+    // Prometheus send UTF-8 bytes, which Node decodes as Latin-1, so the
+    // token never matches on the wire.
+    ["a Latin-1 letter", "read-tok\u00e9n"],
+    ["an inner NBSP (U+00A0)", "read-tok\u00a0n"],
+    ["an inner NEL (U+0085)", "read-tok\u0085n"],
+    ["a trailing NEL (U+0085), which trim() keeps", "read-tok\u0085"],
+    ["an inner space", "read tok"],
+    ["an inner TAB", "read\ttok"],
   ])(
-    "throws fail-loud when OPS_READ_TOKEN contains %s (not sendable as a header)",
+    "throws fail-loud when OPS_READ_TOKEN contains %s (not visible ASCII)",
     async (_label, value) => {
       process.env.OPS_READ_TOKEN = value;
       const orchMod = await import("./orchestrator.js");
       expectRefusal(
         orchMod,
-        /OPS_READ_TOKEN contains characters that cannot be sent in an HTTP header/,
+        /OPS_READ_TOKEN contains characters outside visible ASCII \(0x21-0x7E\)/,
         value.trim(),
       );
     },
   );
 
-  it("accepts Latin-1 and inner space/TAB, which Node and fetch can both send", async () => {
-    process.env.OPS_READ_TOKEN = "read café\ttok";
+  it("accepts every visible ASCII character (0x21-0x7E)", async () => {
+    let all = "";
+    for (let code = 0x21; code <= 0x7e; code++) {
+      all += String.fromCharCode(code);
+    }
+    process.env.OPS_READ_TOKEN = all;
     const orchMod = await import("./orchestrator.js");
-    expect(orchMod.loadOpsReadToken()).toBe("read café\ttok");
-    // Sanity: the accepted value really is a valid header value.
-    expect(
-      () => new Headers({ Authorization: `Bearer read café\ttok` }),
-    ).not.toThrow();
+    expect(orchMod.loadOpsReadToken()).toBe(all);
   });
 
   it("returns undefined and logs an error when OPS_READ_TOKEN is unset (reads fail closed)", async () => {
@@ -2685,12 +2694,18 @@ describe("orchestrator boot read-auth wiring", () => {
     ).rejects.toThrow(/OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/);
   });
 
-  it("refuses to boot when OPS_READ_TOKEN cannot be sent as a header value", async () => {
-    process.env.OPS_READ_TOKEN = "read-a\nb";
-    await expect(
-      boot({ configDir: tempDir, port, bootstrapWindowMs: 0 }),
-    ).rejects.toThrow(/OPS_READ_TOKEN contains characters/);
-  });
+  it.each([
+    ["an inner LF", "read-a\nb"],
+    ["a Latin-1 letter", "read-tok\u00e9n"],
+  ])(
+    "refuses to boot when OPS_READ_TOKEN contains %s",
+    async (_label, value) => {
+      process.env.OPS_READ_TOKEN = value;
+      await expect(
+        boot({ configDir: tempDir, port, bootstrapWindowMs: 0 }),
+      ).rejects.toThrow(/OPS_READ_TOKEN contains characters outside visible/);
+    },
+  );
 });
 
 /**

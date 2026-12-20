@@ -363,6 +363,46 @@ function assertHeaderSafeToken(
 }
 
 /**
+ * True when every character of `value` is visible ASCII (0x21-0x7E).
+ *
+ * The read token is stricter than `isHeaderSafe`. curl and Prometheus send
+ * the header as UTF-8 bytes, and Node decodes header bytes as Latin-1. So a
+ * token with a character in 0x80-0xFF (é, NBSP, NEL U+0085) passes boot but
+ * never matches on the wire: every read gets a silent 401. Inner spaces and
+ * TABs are refused too, because shells, YAML and secret stores often change
+ * or strip them.
+ */
+function isVisibleAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) return false;
+  }
+  return true;
+}
+
+/**
+ * Refuse to boot when the read token has a character outside visible ASCII
+ * (see `isVisibleAscii`). The log and the error name the variable only; the
+ * value is never printed.
+ */
+function assertVisibleAsciiToken(
+  name: string,
+  token: string,
+  logger_: typeof logger,
+): void {
+  if (isVisibleAscii(token)) return;
+  logger_.error("orchestrator.FATAL-CONFIG", {
+    reason: `${name} contains characters outside visible ASCII (0x21-0x7E) — refusing to boot`,
+  });
+  throw new Error(
+    `${name} contains characters outside visible ASCII (0x21-0x7E): ` +
+      "no spaces, TABs, control characters or non-ASCII characters. " +
+      "curl and Prometheus send the token as UTF-8, so such a token would " +
+      "get 401 on every read — refusing to boot",
+  );
+}
+
+/**
  * Resolve `OPS_READ_TOKEN`, the bearer token for the read surface (GET/HEAD
  * on `/api/*` and `/metrics`). Same discipline as `loadOpsTriggerToken`: a
  * set-but-empty value is a misconfiguration and throws. Unset does NOT
@@ -370,8 +410,8 @@ function assertHeaderSafeToken(
  * service keeps running with `/health` public, so this is logged as an
  * error rather than crash-looping the deploy.
  *
- * It also refuses to boot when the token cannot be sent as an HTTP header
- * value (the dashboard and CLI would throw on every request), and when it
+ * It also refuses to boot when the token has a character outside visible
+ * ASCII (curl and Prometheus would get 401 on every read), and when it
  * equals `OPS_TRIGGER_TOKEN` after trimming. The read token goes to the
  * dashboard proxy and other read-only consumers; if it were also the
  * trigger token, every holder of the read credential could trigger runs.
@@ -398,7 +438,7 @@ export function loadOpsReadToken(
     throw new Error("OPS_READ_TOKEN is set but empty — refusing to boot");
   }
   const readToken = rawReadToken.trim();
-  assertHeaderSafeToken("OPS_READ_TOKEN", readToken, logger_);
+  assertVisibleAsciiToken("OPS_READ_TOKEN", readToken, logger_);
   if (readToken === process.env.OPS_TRIGGER_TOKEN?.trim()) {
     logger_.error("orchestrator.FATAL-CONFIG", {
       reason: "OPS_READ_TOKEN equals OPS_TRIGGER_TOKEN — refusing to boot",
