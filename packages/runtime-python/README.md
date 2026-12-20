@@ -1,6 +1,6 @@
 # CopilotKit Intelligence Runtime for Python
 
-Host Python agents and the CopilotKit Intelligence API in an ASGI application.
+Host Python agents and the CopilotKit Platform API in an ASGI application.
 The package requires Python 3.11 or later and an Intelligence project API key.
 
 ## Use Intelligence without a server
@@ -154,7 +154,7 @@ Retryable failures produce an `unavailable` result and an `unknown` compatibilit
 2. Set `CPK_INTELLIGENCE_API_KEY`, `APP_AUTH_TOKEN`, and `APP_USER_ID` in your server environment.
 
    This example binds one private application token to one application user.
-   `APP_AUTH_TOKEN` must differ from the Intelligence API key.
+   `APP_AUTH_TOKEN` must differ from the Platform API key.
 
 3. Save this application as `app.py`:
 
@@ -213,7 +213,7 @@ The callback can be synchronous or asynchronous.
 The user ID identifies your application user, not an API-key owner or a control-plane user.
 The runtime uses this identity for scoped platform requests. Stop requests recheck current ownership and use the platform's canonical thread ID.
 
-Keep the Intelligence API key on the server. Do not accept a user ID from an unverified browser header.
+Keep the Platform API key on the server. Do not accept a user ID from an unverified browser header.
 
 ## Write an async agent
 

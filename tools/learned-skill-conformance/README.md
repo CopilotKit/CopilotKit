@@ -24,6 +24,6 @@ This builds both adapter wheels and the canonical client, installs them outside 
 
 Run `pnpm nx run learned-skill-conformance:test-native-delivery-drivers`.
 
-This checks the LangGraph and Mastra drivers against a local HTTP snapshot fixture and AIMock. It verifies discovery, both native tools, supporting-file content, and authorized snapshot requests. It does not replace acceptance against the real Intelligence API.
+This checks the LangGraph and Mastra drivers against a local HTTP snapshot fixture and AIMock. It verifies discovery, both native tools, supporting-file content, and authorized snapshot requests. It does not replace acceptance against the real Platform API.
 
 The real-delivery harness accepts `mastra` alongside `typescript`, `langgraph`, `adk`, and `dotnet`. The Mastra driver uses the native Agent with the learned-skill processor, its tools, and `skills.wrapAgent(...)`.
