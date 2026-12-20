@@ -352,6 +352,12 @@ jobs:
 
       - name: Run showcase eval
         id: run-eval
+        # `--baseline compare` pulls /api/probes from the production harness,
+        # which requires the read token. A 401/403 now fails the eval loudly
+        # (it used to be swallowed into "no baseline"). Scoped to this step
+        # only, not the job env.
+        env:
+          OPS_READ_TOKEN: ${{ secrets.OPS_READ_TOKEN }}
         run: |
           set -o pipefail
 
