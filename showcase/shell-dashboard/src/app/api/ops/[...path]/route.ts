@@ -98,24 +98,28 @@ const READ_PATH_ALLOWLIST: readonly RegExp[] = [
 const DOT_SEGMENTS = new Set(["", ".", ".."]);
 
 /**
+ * True for an empty or dot segment, and for a segment that one more decode
+ * of `%2e` turns into a dot segment (`%2e%2e`). A dot segment would be
+ * resolved upstream (`runs/../matrix` -> `/api/matrix`).
+ */
+function isDotSegment(segment: string): boolean {
+  return (
+    DOT_SEGMENTS.has(segment) || DOT_SEGMENTS.has(segment.replace(/%2e/gi, "."))
+  );
+}
+
+/**
  * A segment may earn the read token only if it maps one-to-one to a single
  * harness path segment. Next decodes the catch-all once, so `..%2Fmatrix`
  * arrives as the ONE segment `../matrix`: it would match the allowlist's
  * segment count only after a join, so any `/` or `\` in a segment rejects
- * it. A dot segment would be resolved upstream (`runs/../matrix` ->
- * `/api/matrix`), and a segment that decodes once more to a dot segment or a
- * separator (`%2e%2e`, `%2F`) is rejected too, as is malformed
- * percent-encoding.
+ * it. A segment that one more decode turns into a separator (`%2F`, `%5C`)
+ * is rejected too. A literal `%` is allowed (an id like `load-50%` arrives
+ * as `load-50%`), because only the escapes above can decode to a separator
+ * or a dot.
  */
 function isExactSegment(segment: string): boolean {
-  if (DOT_SEGMENTS.has(segment) || /[/\\]/.test(segment)) return false;
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(segment);
-  } catch {
-    return false;
-  }
-  return !DOT_SEGMENTS.has(decoded) && !/[/\\]/.test(decoded);
+  return !isDotSegment(segment) && !/[/\\]|%2f|%5c/i.test(segment);
 }
 
 function isAllowlistedRead(pathSegments: string[]): boolean {

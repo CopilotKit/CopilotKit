@@ -220,6 +220,28 @@ describe("/api/ops proxy read token", () => {
     expect(sentAuthorization()).toBe("Bearer server-read-token");
   });
 
+  // A literal `%` in an id is sent as `%25`; Next decodes it once, so the
+  // segment arrives holding `%`. It cannot decode to a separator or a dot,
+  // so it keeps the token and is re-encoded as `%25` upstream.
+  it.each([
+    ["probes/load-50%25", ["probes", "load-50%"], "probes/load-50%25"],
+    ["runs/d6/frun%25abc", ["runs", "d6", "frun%abc"], "runs/d6/frun%25abc"],
+    ["probes/%25E0%25A4%25A", ["probes", "%E0%A4%A"], "probes/%25E0%25A4%25A"],
+    ["runs/%2525", ["runs", "%25"], "runs/%2525"],
+  ])(
+    "attaches the read token on GET /api/ops/%s (literal %% in an id)",
+    async (urlPath, path, upstreamPath) => {
+      await GET(
+        makeRequest(`http://dashboard.local/api/ops/${urlPath}`),
+        ctx(path),
+      );
+      expect(String(fetchSpy.mock.calls[0]![0])).toBe(
+        `https://harness.example.com/api/${upstreamPath}`,
+      );
+      expect(sentAuthorization()).toBe("Bearer server-read-token");
+    },
+  );
+
   it("trims a padded OPS_READ_TOKEN before sending it", async () => {
     process.env.OPS_READ_TOKEN = "  server-read-token\n";
     await GET(
@@ -247,7 +269,8 @@ describe("/api/ops proxy read token", () => {
     ["probes/..%5Cmatrix", ["probes", "..\\matrix"]],
     ["runs/%252e%252e/matrix", ["runs", "%2e%2e", "matrix"]],
     ["runs/d6%252Fx", ["runs", "d6%2Fx"]],
-    ["probes/%25E0%25A4%25A", ["probes", "%E0%A4%A"]],
+    ["runs/d6%255cx", ["runs", "d6%5cx"]],
+    ["runs/%252E./matrix", ["runs", "%2E.", "matrix"]],
   ])(
     "does not attach the read token on GET /api/ops/%s",
     async (urlPath, path) => {
