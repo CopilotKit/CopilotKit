@@ -36,6 +36,7 @@ import {
   loadBaseline,
   captureBaseline,
   BaselineAuthError,
+  BaselineConfigError,
 } from "./baseline.js";
 import type { EvalBaseline } from "./baseline.js";
 import {
@@ -337,11 +338,14 @@ export async function runEval(opts: EvalOptions): Promise<void> {
       try {
         baseline = await pullBaseline(undefined, baselinePath);
       } catch (err) {
-        // Auth / credential-safety failures are fatal: downgrading them to
-        // "no baseline" would print a verdict with no regression comparison,
-        // so a regression could pass as SAFE TO MERGE. Only transient
-        // failures (network, 5xx) stay a warning.
-        if (err instanceof BaselineAuthError) {
+        // Auth, credential-safety and configuration failures are fatal:
+        // downgrading them to "no baseline" would print a verdict with no
+        // regression comparison, so a regression could pass as SAFE TO
+        // MERGE. Only transient failures (network, 5xx) stay a warning.
+        if (
+          err instanceof BaselineAuthError ||
+          err instanceof BaselineConfigError
+        ) {
           console.error(`\x1b[31mBaseline pull failed:\x1b[0m ${err.message}`);
           await cleanup(worktreeDir, originalCwd, originalShowcaseDir);
           process.exit(1);

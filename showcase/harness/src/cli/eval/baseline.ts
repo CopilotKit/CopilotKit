@@ -137,9 +137,14 @@ export function transformHarnessResponse(
 // Network pull
 // ---------------------------------------------------------------------------
 
-const DEFAULT_HARNESS_URL =
-  process.env["SHOWCASE_HARNESS_URL"] ??
-  "https://showcase-harness-production.up.railway.app";
+// `||`, not `??`: an empty or blank SHOWCASE_HARNESS_URL means "use the
+// default", not "fetch the relative path /api/probes". Read at call time.
+function defaultHarnessUrl(): string {
+  return (
+    process.env["SHOWCASE_HARNESS_URL"]?.trim() ||
+    "https://showcase-harness-production.up.railway.app"
+  );
+}
 
 /**
  * Thrown when the baseline pull fails for an auth or credential-safety
@@ -155,7 +160,25 @@ export class BaselineAuthError extends Error {
   }
 }
 
+/**
+ * Thrown when the baseline pull cannot start because of bad local
+ * configuration: SHOWCASE_HARNESS_URL is not a valid http(s) URL, or
+ * OPS_READ_TOKEN holds characters that are not valid in an HTTP header.
+ * Fatal, like `BaselineAuthError`. The message names the variable and never
+ * includes the token value.
+ */
+export class BaselineConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BaselineConfigError";
+  }
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+// A bearer token goes into an HTTP header verbatim, so allow only printable
+// ASCII with no spaces. Anything else makes fetch throw a TypeError.
+const VALID_TOKEN = /^[\x21-\x7e]+$/;
 
 /**
  * Pull the current probe state from a live harness instance, transform it
@@ -163,16 +186,40 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
  *
  * The harness read surface requires `Authorization: Bearer $OPS_READ_TOKEN`.
  * The token is attached only over https://, or over http:// to a loopback
- * host. A 401/403 throws `BaselineAuthError` naming OPS_READ_TOKEN.
+ * host. A 401/403 throws `BaselineAuthError` naming OPS_READ_TOKEN. A bad
+ * SHOWCASE_HARNESS_URL or token value throws `BaselineConfigError`.
  */
 export async function pullBaseline(
-  harnessUrl: string = DEFAULT_HARNESS_URL,
+  harnessUrl: string = defaultHarnessUrl(),
   outputPath: string,
 ): Promise<EvalBaseline> {
   const url = `${harnessUrl.replace(/\/+$/, "")}/api/probes`;
-  const readToken = process.env["OPS_READ_TOKEN"]?.trim();
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(url);
+  } catch {
+    // Reported as BaselineConfigError just below.
+  }
+  if (
+    !parsed ||
+    (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+  ) {
+    throw new BaselineConfigError(
+      `SHOWCASE_HARNESS_URL is not a valid http(s) URL (${JSON.stringify(harnessUrl)}). ` +
+        "Set it to the harness base URL, e.g. https://showcase-harness-production.up.railway.app, or unset it to use that default.",
+    );
+  }
+  const rawToken = process.env["OPS_READ_TOKEN"];
+  const readToken = rawToken?.trim();
+  if (readToken && !VALID_TOKEN.test(readToken)) {
+    throw new BaselineConfigError(
+      "OPS_READ_TOKEN contains characters that are not valid in an HTTP header " +
+        "(only printable ASCII with no spaces is allowed). Its value is not shown. " +
+        "Re-copy the harness read token into OPS_READ_TOKEN.",
+    );
+  }
   if (readToken) {
-    const { protocol, hostname } = new URL(url);
+    const { protocol, hostname } = parsed;
     if (protocol !== "https:" && !LOOPBACK_HOSTS.has(hostname)) {
       throw new BaselineAuthError(
         `Refusing to send OPS_READ_TOKEN over ${protocol}// to non-loopback host ${hostname} (${url}). ` +
@@ -189,7 +236,9 @@ export async function pullBaseline(
       `Harness baseline pull got ${res.status} ${res.statusText} (${url}): ` +
         (readToken
           ? "OPS_READ_TOKEN was rejected by the harness. Check it matches the harness's OPS_READ_TOKEN."
-          : "OPS_READ_TOKEN is not set. Export the harness read token as OPS_READ_TOKEN."),
+          : rawToken !== undefined && rawToken !== ""
+            ? "OPS_READ_TOKEN is set but holds only whitespace, so no token was sent. Export the harness read token as OPS_READ_TOKEN."
+            : "OPS_READ_TOKEN is not set. Export the harness read token as OPS_READ_TOKEN."),
     );
   }
   if (!res.ok) {

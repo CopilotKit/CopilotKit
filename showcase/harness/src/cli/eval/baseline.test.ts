@@ -11,6 +11,7 @@ import {
   captureBaseline,
   pullBaseline,
   BaselineAuthError,
+  BaselineConfigError,
 } from "./baseline.js";
 import type { EvalBaseline } from "./baseline.js";
 
@@ -638,9 +639,116 @@ describe("pullBaseline", () => {
     expect((err as Error).message).toMatch(/503/);
   });
 
+  it("says the token is blank (not unset) on 401 when OPS_READ_TOKEN is only whitespace", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", "   ");
+    status = 401;
+    const err = await pullBaseline(
+      `http://127.0.0.1:${port}`,
+      path.join(dir, "b.json"),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BaselineAuthError);
+    expect((err as Error).message).toMatch(/holds only whitespace/);
+    expect((err as Error).message).not.toMatch(/is not set/);
+    expect(seenAuth).toEqual([undefined]);
+  });
+
+  it("sends the token over https:// to a non-loopback host", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ probes: [] }), { status: 200 }),
+      );
+    try {
+      await pullBaseline(
+        "https://harness.example.com/",
+        path.join(dir, "b.json"),
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+        "https://harness.example.com/api/probes",
+      );
+      expect(fetchSpy.mock.calls[0]?.[1]?.headers).toEqual({
+        Authorization: `Bearer ${TOKEN}`,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it.each(["", "   "])(
+    "falls back to the default harness URL when SHOWCASE_HARNESS_URL is %j",
+    async (value) => {
+      vi.stubEnv("SHOWCASE_HARNESS_URL", value);
+      vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(
+          new Response(JSON.stringify({ probes: [] }), { status: 200 }),
+        );
+      try {
+        await pullBaseline(undefined, path.join(dir, "b.json"));
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+          "https://showcase-harness-production.up.railway.app/api/probes",
+        );
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["http://[not-a-host", "not a url", "ftp://harness.example.com"])(
+    "throws BaselineConfigError naming SHOWCASE_HARNESS_URL for %j",
+    async (bad) => {
+      vi.stubEnv("SHOWCASE_HARNESS_URL", bad);
+      vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("fetch must not be called"));
+      try {
+        const err = await pullBaseline(
+          undefined,
+          path.join(dir, "b.json"),
+        ).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(BaselineConfigError);
+        expect((err as Error).message).toMatch(/SHOWCASE_HARNESS_URL/);
+        expect((err as Error).message).not.toContain(TOKEN);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+  );
+
+  it.each(["secret-tök€n-value", "secret-line1\nline2", "secret with space"])(
+    "throws BaselineConfigError (without the value) when OPS_READ_TOKEN is not a valid header value: %j",
+    async (badToken) => {
+      vi.stubEnv("OPS_READ_TOKEN", badToken);
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockRejectedValue(new Error("fetch must not be called"));
+      try {
+        const err = await pullBaseline(
+          `http://127.0.0.1:${port}`,
+          path.join(dir, "b.json"),
+        ).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(BaselineConfigError);
+        expect((err as Error).message).toMatch(/OPS_READ_TOKEN/);
+        expect((err as Error).message).not.toContain("secret");
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+  );
+
   it("refuses to send the token over plain http:// to a non-loopback host", async () => {
     vi.stubEnv("OPS_READ_TOKEN", TOKEN);
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    // Reject, so a regression that does call fetch cannot reach the network.
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("fetch must not be called"));
     try {
       const err = await pullBaseline(
         "http://harness.example.com",

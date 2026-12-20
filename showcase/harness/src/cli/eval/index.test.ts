@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { MockInstance } from "vitest";
+import type * as BaselineModule from "./baseline.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,12 +33,16 @@ vi.mock("./runner.js", () => ({
 }));
 
 vi.mock("./baseline.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./baseline.js")>();
+  const actual = await importOriginal<typeof BaselineModule>();
   return { ...actual, pullBaseline: vi.fn() };
 });
 
 import { runEval } from "./index.js";
-import { pullBaseline, BaselineAuthError } from "./baseline.js";
+import {
+  pullBaseline,
+  BaselineAuthError,
+  BaselineConfigError,
+} from "./baseline.js";
 
 class ExitCalled extends Error {
   constructor(readonly code: string | number | null | undefined) {
@@ -75,6 +80,16 @@ describe("runEval baseline handling", () => {
 
   it("exits non-zero when the baseline pull throws BaselineAuthError", async () => {
     pullMock.mockRejectedValue(new BaselineAuthError("401 from harness"));
+    const err = await runEval({ ...base }).catch((e: unknown) => e);
+    expect(pullMock).toHaveBeenCalledTimes(1);
+    expect(err).toBeInstanceOf(ExitCalled);
+    expect((err as ExitCalled).code).toBe(1);
+  });
+
+  it("exits non-zero when the baseline pull throws BaselineConfigError", async () => {
+    pullMock.mockRejectedValue(
+      new BaselineConfigError("SHOWCASE_HARNESS_URL is not a valid URL"),
+    );
     const err = await runEval({ ...base }).catch((e: unknown) => e);
     expect(pullMock).toHaveBeenCalledTimes(1);
     expect(err).toBeInstanceOf(ExitCalled);
