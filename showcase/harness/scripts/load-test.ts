@@ -17,6 +17,9 @@
  *   LOAD_TEST_KEYS       number of simulated keys per burst (default 50)
  *   LOAD_TEST_ITERATIONS number of bursts (default 3)
  *   LOAD_TEST_MAX_MS     fail if p99 exceeds this (default 5000)
+ *   OPS_READ_TOKEN       harness read token; sent as `Authorization: Bearer`
+ *                        on /metrics (the harness gates /metrics on it).
+ *                        Only sent over https:// or to a loopback host.
  */
 
 interface EndpointSpec {
@@ -25,12 +28,9 @@ interface EndpointSpec {
   method?: "GET" | "POST";
   body?: () => string;
   headers?: Record<string, string>;
+  /** True when the harness gates this path on OPS_READ_TOKEN. */
+  readAuth?: boolean;
 }
-
-const ENDPOINTS: EndpointSpec[] = [
-  { label: "GET /health", path: "/health" },
-  { label: "GET /metrics", path: "/metrics" },
-];
 
 const args = process.argv.slice(2);
 const urlFlagIdx = args.indexOf("--url");
@@ -38,6 +38,31 @@ const url =
   (urlFlagIdx !== -1 ? args[urlFlagIdx + 1] : undefined) ??
   process.env.LOAD_TEST_URL ??
   "http://localhost:8080";
+
+const readToken = process.env.OPS_READ_TOKEN?.trim() || undefined;
+if (readToken) {
+  const { protocol, hostname } = new URL(url);
+  if (
+    protocol !== "https:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(hostname)
+  ) {
+    console.error(
+      `load-test: refusing to send OPS_READ_TOKEN over ${protocol}// to non-loopback host ${hostname}. Use an https:// --url or a loopback host.`,
+    );
+    process.exit(2);
+  }
+}
+
+const ENDPOINTS: EndpointSpec[] = [
+  { label: "GET /health", path: "/health" },
+  {
+    label: "GET /metrics",
+    path: "/metrics",
+    readAuth: true,
+    headers: readToken ? { Authorization: `Bearer ${readToken}` } : undefined,
+  },
+];
+
 const keys = Number(process.env.LOAD_TEST_KEYS ?? "50");
 const iterations = Number(process.env.LOAD_TEST_ITERATIONS ?? "3");
 const maxMs = Number(process.env.LOAD_TEST_MAX_MS ?? "5000");
@@ -63,6 +88,13 @@ async function measure(spec: EndpointSpec): Promise<number> {
   });
   // Drain response so the measurement includes body transfer.
   await res.text();
+  if (spec.readAuth && (res.status === 401 || res.status === 403)) {
+    throw new Error(
+      readToken
+        ? `${spec.label} → HTTP ${res.status}: OPS_READ_TOKEN was rejected by the harness`
+        : `${spec.label} → HTTP ${res.status}: OPS_READ_TOKEN is not set (the harness requires it for ${spec.path})`,
+    );
+  }
   if (!res.ok && res.status !== 404) {
     throw new Error(`${spec.label} → HTTP ${res.status}`);
   }
