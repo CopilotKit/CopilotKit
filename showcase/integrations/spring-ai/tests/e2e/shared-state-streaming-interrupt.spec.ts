@@ -13,7 +13,8 @@ import type { AddressInfo } from "node:net";
 // Needs the spring-ai aimock fixture "Write a long draft that the connection
 // will interrupt" (aimock/d6/spring-ai/shared-state-streaming.json), which
 // streams the tool arguments slowly.
-const INTERRUPT_PROMPT = "Write a long draft that the connection will interrupt";
+const INTERRUPT_PROMPT =
+  "Write a long draft that the connection will interrupt";
 const DRAFT_MARKER = "INTERRUPTED DRAFT MARKER";
 
 function startProxy(target: URL) {
@@ -36,7 +37,9 @@ function startProxy(target: URL) {
   return {
     listen: () =>
       new Promise<number>((resolve) =>
-        server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)),
+        server.listen(0, "127.0.0.1", () =>
+          resolve((server.address() as AddressInfo).port),
+        ),
       ),
     // Reset every open connection, like a dropped network link.
     cut: () => {
@@ -69,7 +72,9 @@ test.describe("State Streaming: interrupted connection", () => {
       const content = page.locator('[data-testid="document-content"]');
 
       // Wait until the chat is ready (suggestion pills rendered) before typing.
-      await expect(page.getByRole("button", { name: "Write a short poem" })).toBeVisible({
+      await expect(
+        page.getByRole("button", { name: "Write a short poem" }),
+      ).toBeVisible({
         timeout: 20000,
       });
       await input.fill(INTERRUPT_PROMPT);
@@ -93,7 +98,9 @@ test.describe("State Streaming: interrupted connection", () => {
         (req) =>
           req.method() === "POST" &&
           req.url().includes("/api/copilotkit") &&
-          (req.postData() ?? "").includes("Write a short poem about autumn leaves"),
+          (req.postData() ?? "").includes(
+            "Write a short poem about autumn leaves",
+          ),
         { timeout: 20000 },
       );
       await input.fill("Write a short poem about autumn leaves.");
