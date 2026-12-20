@@ -53,6 +53,19 @@ class InvalidAgUiRequestTest {
                 .andExpect(status().isBadRequest());
     }
 
+    private static final String VALID_BODY =
+            "{\"threadId\":\"t1\",\"runId\":\"r1\",\"messages\":[],\"tools\":[],\"context\":[]}";
+
+    @Test
+    void trailingTokensAfterAValidBodyAre400() throws Exception {
+        for (String path : new String[] {"/byoc-hashbrown/run", "/agent-config/run"}) {
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(VALID_BODY + " junk"))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(VALID_BODY + "{}"))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
     @Test
     void nonObjectBodyIs400() throws Exception {
         mvc.perform(post("/byoc-hashbrown/run").contentType(MediaType.APPLICATION_JSON).content("[1]"))

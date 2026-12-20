@@ -37,7 +37,10 @@ public class AgUiService {
     private static final Set<String> KNOWN_ROLES =
             Set.of("developer", "system", "assistant", "user", "tool", "reasoning");
 
-    private final ObjectMapper mapper = JacksonSerializer.configure(new ObjectMapper());
+    // FAIL_ON_TRAILING_TOKENS: a body such as {...} junk is rejected (HTTP 400)
+    // instead of being read as the first JSON value.
+    private final ObjectMapper mapper = JacksonSerializer.configure(new ObjectMapper())
+            .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private final Serializer serializer = new JacksonSerializer();
 
     /** Parses a raw AG-UI request body into the SDK's {@link RunAgentInput}. */
