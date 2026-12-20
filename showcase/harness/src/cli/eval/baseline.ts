@@ -150,7 +150,12 @@ export async function pullBaseline(
   outputPath: string,
 ): Promise<EvalBaseline> {
   const url = `${harnessUrl.replace(/\/+$/, "")}/api/probes`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  // The harness read surface requires `Authorization: Bearer $OPS_READ_TOKEN`.
+  const readToken = process.env["OPS_READ_TOKEN"]?.trim();
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(10_000),
+    ...(readToken ? { headers: { Authorization: `Bearer ${readToken}` } } : {}),
+  });
   if (!res.ok) {
     throw new Error(
       `Harness fetch failed: ${res.status} ${res.statusText} (${url})`,

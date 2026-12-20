@@ -577,7 +577,8 @@ If a feature flipped red right when a deploy happened and `fail_count=1`, it's d
 **Get per-service flapping rates** from the harness API (last 10 probe runs):
 
 ```sh
-curl -s 'https://showcase-harness-production.up.railway.app/api/probes/probe:d6-all-pills-e2e' | \
+curl -s -H "Authorization: Bearer $OPS_READ_TOKEN" \
+  'https://showcase-harness-production.up.railway.app/api/probes/probe:d6-all-pills-e2e' | \
   python3 -c "
 import json, sys
 data = json.load(sys.stdin)
@@ -612,7 +613,7 @@ So reading ONE PocketBase row (e.g. `chat:<slug>`) is NOT the dashboard's flag �
 
 **Diagnostic checklist** (so the next person doesn't waste a day):
 
-1. Red cell capped at D3 with BE✗ → FIRST check freshness + worker throughput, not the app. Pull `https://showcase-harness-production.up.railway.app/api/runs` (`families[]` gives `lastRun.finishedAt` + `durationMs` + `periodMs` + `workers`). If a family's `durationMs` > its staleness window, you're in the staleness trap.
+1. Red cell capped at D3 with BE✗ → FIRST check freshness + worker throughput, not the app. Pull `https://showcase-harness-production.up.railway.app/api/runs` with `Authorization: Bearer $OPS_READ_TOKEN` (`families[]` gives `lastRun.finishedAt` + `durationMs` + `periodMs` + `workers`). If a family's `durationMs` > its staleness window, you're in the staleness trap.
 2. Compare the failing cell's underlying row `observed_at` age to its `*_STALE_AFTER_MS`. An OLD green folded to stale → throughput/staleness, not a regression.
 3. Only after ruling out staleness, treat BE✗ as a real agent-round-trip failure.
 4. Worker concurrency = `numReplicas × HARNESS_POOL_COUNT` (Railway env on the harness-workers service). The browser-pool `MAX_CONTEXTS` (e.g. 40) is usually NOT the binding constraint.

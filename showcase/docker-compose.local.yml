@@ -190,6 +190,9 @@ services:
       # this points at PocketBase's public domain, not its private hostname.
       - POCKETBASE_URL=http://localhost:8090
       - SHOWCASE_LOCAL=1
+      # Server-side bearer token the /api/ops proxy sends on harness reads.
+      # Must match the harness-control-plane value below.
+      - OPS_READ_TOKEN=${OPS_READ_TOKEN:-showcase-local-read-token}
     ports:
       - "3210:10000"
     depends_on:
@@ -265,6 +268,9 @@ services:
       # explicitly via env, so the gate fires normally there and this flag
       # is never read.
       - HARNESS_ALLOW_NO_SECRET=1
+      # Bearer token for GET /api/* and /metrics (unset = every read 401s).
+      # Must match the dashboard value above.
+      - OPS_READ_TOKEN=${OPS_READ_TOKEN:-showcase-local-read-token}
       # Control-plane needs PocketBase (the work queue + status store) but
       # runs no Chromium, so it does not need demo reachability for browsing.
       - POCKETBASE_URL=http://pocketbase:8090

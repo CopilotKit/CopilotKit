@@ -168,3 +168,85 @@ describe("/api/ops proxy Route Handler", () => {
     expect(body.error).toMatch(/ENOTFOUND/);
   });
 });
+
+describe("/api/ops proxy read token", () => {
+  const ORIGINAL_OPS_READ_TOKEN = process.env.OPS_READ_TOKEN;
+
+  beforeEach(() => {
+    process.env.OPS_BASE_URL = "https://harness.example.com";
+    process.env.OPS_READ_TOKEN = "server-read-token";
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
+  });
+
+  afterEach(() => {
+    if (ORIGINAL_OPS_READ_TOKEN === undefined) {
+      delete process.env.OPS_READ_TOKEN;
+    } else {
+      process.env.OPS_READ_TOKEN = ORIGINAL_OPS_READ_TOKEN;
+    }
+  });
+
+  function sentAuthorization(): string | null {
+    const init = fetchSpy.mock.calls[0]![1] as RequestInit;
+    return new Headers(init.headers).get("authorization");
+  }
+
+  it.each([
+    [["probes"]],
+    [["probes", "probe:smoke"]],
+    [["runs"]],
+    [["runs", "d6"]],
+    [["runs", "d6", "frun_abc"]],
+    [["compatibility"]],
+  ])("attaches the server read token on GET %j", async (path) => {
+    await GET(
+      makeRequest(`http://dashboard.local/api/ops/${path.join("/")}`),
+      ctx(path),
+    );
+    expect(sentAuthorization()).toBe("Bearer server-read-token");
+  });
+
+  it.each([
+    [["matrix"]],
+    [["probes", "a", "b"]],
+    [["runs", "..", "matrix"]],
+    [["probes", ".."]],
+  ])("does not attach the read token on GET %j", async (path) => {
+    await GET(makeRequest("http://dashboard.local/api/ops/x"), ctx(path));
+    expect(sentAuthorization()).toBeNull();
+  });
+
+  it("drops a client-sent Authorization on GET", async () => {
+    await GET(
+      makeRequest("http://dashboard.local/api/ops/matrix", {
+        headers: { authorization: "Bearer from-browser" },
+      }),
+      ctx(["matrix"]),
+    );
+    expect(sentAuthorization()).toBeNull();
+  });
+
+  it("sends no Authorization when OPS_READ_TOKEN is unset", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    await GET(
+      makeRequest("http://dashboard.local/api/ops/probes"),
+      ctx(["probes"]),
+    );
+    expect(sentAuthorization()).toBeNull();
+  });
+
+  it("keeps the caller's Authorization on POST (trigger) and never adds the read token", async () => {
+    await POST(
+      makeRequest("http://dashboard.local/api/ops/probes/smoke/trigger", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer trigger-token",
+        },
+        body: "{}",
+      }),
+      ctx(["probes", "smoke", "trigger"]),
+    );
+    expect(sentAuthorization()).toBe("Bearer trigger-token");
+  });
+});

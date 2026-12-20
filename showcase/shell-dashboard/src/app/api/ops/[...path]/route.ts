@@ -74,6 +74,43 @@ function buildUpstreamUrl(
   return `${base}/api/${encoded}${search}`;
 }
 
+/**
+ * The harness requires `Authorization: Bearer $OPS_READ_TOKEN` on every
+ * GET/HEAD under `/api/*`. The token is server-only: it is read here at
+ * request time and never reaches the browser.
+ *
+ * Only the reads the Status tab actually makes get the token. Any other GET
+ * path is forwarded without it, so the harness answers 401 and this proxy
+ * does not open the rest of the harness read surface to the public.
+ */
+const READ_PATH_ALLOWLIST: readonly RegExp[] = [
+  /^probes$/,
+  /^probes\/[^/]+$/,
+  /^runs$/,
+  /^runs\/[^/]+$/,
+  /^runs\/[^/]+\/[^/]+$/,
+  /^compatibility$/,
+];
+
+function isAllowlistedRead(pathSegments: string[]): boolean {
+  // A dot segment would be resolved by the URL parser upstream
+  // (`runs/../matrix` -> `/api/matrix`), so it must never earn the token.
+  if (
+    pathSegments.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
+  ) {
+    return false;
+  }
+  const joined = pathSegments.join("/");
+  return READ_PATH_ALLOWLIST.some((pattern) => pattern.test(joined));
+}
+
+function resolveOpsReadToken(): string | null {
+  const trimmed = process.env.OPS_READ_TOKEN?.trim();
+  return trimmed ? trimmed : null;
+}
+
 // Hop-by-hop and host-specific headers must NOT be forwarded to the upstream
 // (host would point fetch at the wrong origin; connection/length are managed
 // by the fetch/runtime layer). Everything else (content-type, accept,
@@ -128,6 +165,18 @@ async function proxy(
   // incoming body through to the harness (covers the POST trigger payload).
   const method = req.method.toUpperCase();
   const hasBody = method !== "GET" && method !== "HEAD";
+
+  // Reads: the proxy, not the browser, decides the credential. Drop any
+  // client-sent Authorization and attach the server-side read token only
+  // for the allowlisted Status-tab paths. Writes (POST trigger) keep the
+  // caller's own Authorization untouched.
+  if (!hasBody) {
+    headers.delete("authorization");
+    const readToken = resolveOpsReadToken();
+    if (readToken && isAllowlistedRead(pathSegments)) {
+      headers.set("authorization", `Bearer ${readToken}`);
+    }
+  }
 
   let upstreamResponse: Response;
   try {
