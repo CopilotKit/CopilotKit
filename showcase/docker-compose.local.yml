@@ -172,15 +172,18 @@ services:
         # name on the harness's internal port 8080 (harness/Dockerfile
         # EXPOSEs 8080; orchestrator.ts binds PORT ?? 8080). Mirrors staging,
         # where the dashboard's OPS_BASE_URL points at the harness origin.
-        # Run the harness on this compose network (container_name:
-        # showcase-harness) for the Ops tab's live-probe grid to resolve;
-        # without it the proxy returns 502 (unreachable upstream). A 401
-        # from /api/ops/* means the harness rejected the read token:
-        # OPS_READ_TOKEN differs between this service and
-        # harness-control-plane, or the path is not on the proxy's read
-        # allowlist (see the OPS_READ_TOKEN note below). NOTE: OPS_BASE_URL is read at
-        # REQUEST time by the Route Handler, so it does not need to resolve
-        # at build time — this build arg only seeds the runtime default.
+        # KNOWN GAP (pre-existing): this is only a build arg. The Route
+        # Handler reads OPS_BASE_URL at REQUEST time from the container env,
+        # the Dockerfile declares no ARG/ENV for it, and the `environment:`
+        # list below does not set it. So under this compose file every
+        # /api/ops/* call gets 503 "OPS_BASE_URL is not set" before the
+        # proxy reaches the harness, and the read token is never exercised.
+        # Once OPS_BASE_URL reaches the runtime env: a 502 means the harness
+        # is not running on this network (container_name: showcase-harness);
+        # a 401 on an allowlisted read means the harness rejected the read
+        # token (the dashboard logs `FATAL-CONFIG: the harness answered 401`);
+        # a 401 on any other path means the path is not on the proxy's read
+        # allowlist (the dashboard logs `is not on the read allowlist`).
         OPS_BASE_URL: http://showcase-harness:8080
     image: showcase-dashboard:local
     container_name: showcase-dashboard
@@ -280,8 +283,9 @@ services:
       # empty. It does NOT replace a whitespace-only value from your shell
       # or .env: the harness treats that as blank and refuses to boot.
       # Both services interpolate the same variable and default, so they
-      # match unless someone edits only one of the two lines. A mismatch
-      # shows as 401 (not 502) in the dashboard Ops tab.
+      # match unless someone edits only one of the two lines. The dashboard
+      # cannot show a mismatch under this file yet: it gets no runtime
+      # OPS_BASE_URL and answers 503 first (see the dashboard build arg).
       - OPS_READ_TOKEN=${OPS_READ_TOKEN:-showcase-local-read-token}
       # Control-plane needs PocketBase (the work queue + status store) but
       # runs no Chromium, so it does not need demo reachability for browsing.
