@@ -2,10 +2,11 @@
 # CopilotKit Intelligence local dev stack.
 #
 # Stand up this stack to self-host Intelligence locally for durable thread
-# history / memory. CPK_INTELLIGENCE_API_KEY in the starter's .env is what
-# enables Threads. The `intelligence` container below also reads
-# COPILOTKIT_LICENSE_TOKEN; that token is for this self-hosted container
-# only and does not enable Threads.
+# history. Memory is off in this minimal stack (MEMORY_ENABLED below).
+# CPK_INTELLIGENCE_API_KEY in the starter's .env is what enables Threads.
+# The `intelligence` container below needs COPILOTKIT_LICENSE_TOKEN. The
+# starter's runtime also reads that token from the same .env, for licensing
+# and telemetry. The token does not enable Threads.
 #
 #   docker compose -f docker-compose.intelligence.yml up -d --wait
 #
@@ -73,7 +74,8 @@ services:
       REDIS_URL: redis://redis:6379
       MEMORY_ENABLED: "false"
       SL_ENABLED: "false"
-      # Self-hosted container only. Does not enable Threads in the starter.
+      # Licenses this container. The starter's runtime also reads it; it does
+      # not enable Threads (see the header).
       COPILOTKIT_LICENSE_TOKEN: "${COPILOTKIT_LICENSE_TOKEN:-}"
       AUTH_SECRET: "local-dev-auth-secret-at-least-32-bytes-long-000"
       AUTH_TRUST_HOST: "true"

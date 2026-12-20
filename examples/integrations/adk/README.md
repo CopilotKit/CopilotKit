@@ -175,8 +175,9 @@ your machine (Docker Desktop + a local Intelligence repo checkout).
 
 The self-hosted `intelligence` container reads `COPILOTKIT_LICENSE_TOKEN`
 (from [CopilotKit Cloud](https://cloud.copilotkit.ai)) from your shell or from
-`.env` in this directory. Set it before you start the stack. This token is for
-the self-hosted container only. It does not enable Threads.
+`.env` in this directory. Set it before you start the stack. The starter's
+runtime also reads this token from `.env`, for licensing and telemetry. The
+token does not enable Threads; `CPK_INTELLIGENCE_API_KEY` does.
 
 ```bash
 # From inside this starter directory:
