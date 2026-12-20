@@ -12,6 +12,19 @@ import { canonicalPayload, computeSignature } from "./hmac.js";
 const READ_TOKEN = "test-read-token";
 const READ_AUTH = { Authorization: `Bearer ${READ_TOKEN}` };
 
+// Every string reachable from `value` (logger arguments, counter labels),
+// read raw. A JSON.stringify check would escape control characters and
+// could miss a leaked token that contains one.
+function rawStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value)) {
+    for (const v of value) rawStrings(v, out);
+  } else if (value !== null && typeof value === "object") {
+    for (const v of Object.values(value)) rawStrings(v, out);
+  }
+  return out;
+}
+
 function fakePb(healthy: boolean): PbClient {
   return {
     getOne: async () => null,
@@ -543,19 +556,6 @@ describe("http/server", () => {
         vi.useRealTimers();
       });
 
-      // Every string reachable from the logger arguments, read raw. A
-      // JSON.stringify check would escape control characters and could miss
-      // a leaked token that contains one.
-      function rawStrings(value: unknown, out: string[] = []): string[] {
-        if (typeof value === "string") out.push(value);
-        else if (Array.isArray(value)) {
-          for (const v of value) rawStrings(v, out);
-        } else if (value !== null && typeof value === "object") {
-          for (const v of Object.values(value)) rawStrings(v, out);
-        }
-        return out;
-      }
-
       function countingApp(readToken: string | undefined) {
         const warn = vi.fn();
         const error = vi.fn();
@@ -686,6 +686,42 @@ describe("http/server", () => {
         await app.request("/metrics", { headers: READ_AUTH });
         expect(rejections("unconfigured")).toBe(2);
       });
+    });
+
+    it("a POST to the fleet trigger route with the READ token gets 401", async () => {
+      const app = buildServer({
+        pb: fakePb(true),
+        logger,
+        ruleCount: () => 1,
+        loopAlive: () => true,
+        schedulerJobCount: () => 1,
+        fleetRuns: {
+          summary: { get: async () => summaryBody },
+          pb: fakePb(true),
+          schedules: [],
+          scheduler: { nextRunAt: () => null },
+          workerStaleAfterMs: 180_000,
+          logger,
+          triggerToken: "test-trigger-token",
+        },
+        readToken: READ_TOKEN,
+      });
+      const withRead = await app.request("/api/runs/d6/trigger", {
+        method: "POST",
+        headers: { ...READ_AUTH, "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(withRead.status).toBe(401);
+      // Control: the trigger token gets past auth (404: no schedule wired).
+      const withTrigger = await app.request("/api/runs/d6/trigger", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-trigger-token",
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      });
+      expect(withTrigger.status).toBe(404);
     });
 
     it("a configured read token never logs read-auth-unconfigured", async () => {

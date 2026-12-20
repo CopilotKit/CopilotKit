@@ -144,6 +144,23 @@ afterEach(() => {
   vi.doUnmock("./fleet/control-plane/result-consumer.js");
 });
 
+// The read surface (GET /api/* and /metrics) requires `OPS_READ_TOKEN`,
+// which both boot paths read from env. These hooks are at module scope and
+// apply to the whole file: every booted server in this file has a read
+// token, and booted-server GETs send READ_AUTH. Tests that need a different
+// value override it per test.
+const TEST_READ_TOKEN = "test-read-token";
+const READ_AUTH = { Authorization: `Bearer ${TEST_READ_TOKEN}` };
+let prevReadToken: string | undefined;
+beforeAll(() => {
+  prevReadToken = process.env.OPS_READ_TOKEN;
+  process.env.OPS_READ_TOKEN = TEST_READ_TOKEN;
+});
+afterAll(() => {
+  if (prevReadToken === undefined) delete process.env.OPS_READ_TOKEN;
+  else process.env.OPS_READ_TOKEN = prevReadToken;
+});
+
 async function pickPort(): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     const s = net.createServer();
@@ -1746,23 +1763,6 @@ describe("orchestrator webhook secrets fail-loud in production (R5-G4 D5)", () =
   });
 });
 
-// The read surface (GET /api/* and /metrics) requires `OPS_READ_TOKEN`,
-// which both boot paths read from env. These hooks are at module scope, so
-// they apply to the WHOLE file (tests above this point too): every booted
-// server in this file has a read token, and booted-server GETs send
-// READ_AUTH. Tests that need a different value override it per test.
-const TEST_READ_TOKEN = "test-read-token";
-const READ_AUTH = { Authorization: `Bearer ${TEST_READ_TOKEN}` };
-let prevReadToken: string | undefined;
-beforeAll(() => {
-  prevReadToken = process.env.OPS_READ_TOKEN;
-  process.env.OPS_READ_TOKEN = TEST_READ_TOKEN;
-});
-afterAll(() => {
-  if (prevReadToken === undefined) delete process.env.OPS_READ_TOKEN;
-  else process.env.OPS_READ_TOKEN = prevReadToken;
-});
-
 /**
  * F1: end-to-end wiring test for the /api/probes router. Pre-fix, the
  * orchestrator built `buildProbeInvoker` without a scheduler / runWriter and
@@ -2313,10 +2313,30 @@ describe("orchestrator R3-F1: loadOpsTriggerToken fail-loud helper", () => {
         "orchestrator.FATAL-CONFIG",
         expect.anything(),
       );
-      expect(JSON.stringify(error.mock.calls)).not.toContain(value);
+      expectNotLogged(error.mock.calls, value);
     },
   );
 });
+
+/**
+ * Every string reachable from `value` (logger call arguments), read raw.
+ * "Never logs the token" checks use this instead of
+ * `JSON.stringify(mock.calls)`: stringify escapes control characters, so a
+ * leaked token containing LF, CR or another C0 character would not match.
+ */
+function rawStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value)) {
+    for (const v of value) rawStrings(v, out);
+  } else if (value !== null && typeof value === "object") {
+    for (const v of Object.values(value)) rawStrings(v, out);
+  }
+  return out;
+}
+
+function expectNotLogged(calls: unknown[][], secret: string): void {
+  for (const s of rawStrings(calls)) expect(s).not.toContain(secret);
+}
 
 /**
  * Resolve OPS_READ_TOKEN from env the way both boot paths do: the trigger
@@ -2376,7 +2396,7 @@ describe("orchestrator loadOpsReadToken", () => {
       "orchestrator.FATAL-CONFIG",
       expect.anything(),
     );
-    expect(JSON.stringify(error.mock.calls)).not.toContain(secret);
+    expectNotLogged(error.mock.calls, secret);
   }
 
   it("throws fail-loud when OPS_READ_TOKEN equals OPS_TRIGGER_TOKEN", async () => {
@@ -2602,20 +2622,31 @@ describe("orchestrator config loaders keep their event key in the emitted log li
     }
   });
 
-  function emittedLines(run: () => unknown): Array<Record<string, unknown>> {
+  // Runs `run` with stderr captured and returns the parsed JSON log lines.
+  // `outcome` states whether `run` must throw (a boot refusal) or return;
+  // a refusal that stops throwing fails the test here. Only this helper's
+  // own stderr spy is restored, never other spies.
+  function emittedLines(
+    run: () => unknown,
+    outcome: "throws" | "returns",
+  ): Array<Record<string, unknown>> {
     const chunks: string[] = [];
-    vi.spyOn(process.stderr, "write").mockImplementation(
-      (chunk: string | Uint8Array): boolean => {
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((chunk: string | Uint8Array): boolean => {
         chunks.push(String(chunk));
         return true;
-      },
-    );
+      });
+    let thrown: unknown;
     try {
       run();
-    } catch {
-      // Refusals throw; only the emitted line matters here.
+    } catch (err) {
+      thrown = err;
+    } finally {
+      stderrSpy.mockRestore();
     }
-    vi.restoreAllMocks();
+    if (outcome === "throws") expect(thrown).toBeInstanceOf(Error);
+    else expect(thrown).toBeUndefined();
     return chunks
       .join("")
       .split("\n")
@@ -2626,7 +2657,7 @@ describe("orchestrator config loaders keep their event key in the emitted log li
   it("OPS_READ_TOKEN unset -> msg is orchestrator.read-auth-unconfigured", async () => {
     delete process.env.OPS_READ_TOKEN;
     const orchMod = await import("./orchestrator.js");
-    const lines = emittedLines(() => loadReadTokenFromEnv(orchMod));
+    const lines = emittedLines(() => loadReadTokenFromEnv(orchMod), "returns");
     expect(lines.map((l) => l.msg)).toContain(
       "orchestrator.read-auth-unconfigured",
     );
@@ -2684,7 +2715,8 @@ describe("orchestrator config loaders keep their event key in the emitted log li
   ])("%s -> msg is orchestrator.FATAL-CONFIG", async (_label, arrange, act) => {
     arrange();
     const orchMod = await import("./orchestrator.js");
-    const lines = emittedLines(() => act(orchMod));
+    // Every case here is a boot refusal: it must throw, not only log.
+    const lines = emittedLines(() => act(orchMod), "throws");
     const fatal = lines.filter((l) => l.msg === "orchestrator.FATAL-CONFIG");
     expect(fatal).toHaveLength(1);
     expect(typeof fatal[0]?.reason).toBe("string");
