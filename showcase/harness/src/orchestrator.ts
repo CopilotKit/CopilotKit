@@ -220,7 +220,7 @@ export function loadWebhookSecrets(logger_: typeof logger = logger): string[] {
   }
 
   logger_.error("orchestrator.FATAL-CONFIG", {
-    msg: "SHARED_SECRET required — refusing to boot",
+    reason: "SHARED_SECRET required — refusing to boot",
     nodeEnv: process.env.NODE_ENV ?? "(unset)",
   });
   throw new Error(
@@ -273,7 +273,7 @@ export function loadPocketbaseUrl(logger_: typeof logger = logger): string {
   }
 
   logger_.error("orchestrator.FATAL-CONFIG", {
-    msg: "POCKETBASE_URL required — refusing to boot",
+    reason: "POCKETBASE_URL required — refusing to boot",
     nodeEnv: process.env.NODE_ENV ?? "(unset)",
   });
   throw new Error(
@@ -313,7 +313,7 @@ export function loadOpsTriggerToken(
   if (rawTriggerToken === undefined) return undefined;
   if (rawTriggerToken.trim() === "") {
     logger_.error("orchestrator.FATAL-CONFIG", {
-      msg: "OPS_TRIGGER_TOKEN set but empty — refusing to boot",
+      reason: "OPS_TRIGGER_TOKEN set but empty — refusing to boot",
     });
     throw new Error(
       "OPS_TRIGGER_TOKEN is set but empty — refusing to mount probes router with insecure auth",
@@ -321,7 +321,45 @@ export function loadOpsTriggerToken(
   }
   // R3-A.5: trim defense-in-depth so the value passed downstream matches
   // exactly what the bearer-auth middleware compares against (see auth.ts).
-  return rawTriggerToken.trim();
+  const triggerToken = rawTriggerToken.trim();
+  assertHeaderSafeToken("OPS_TRIGGER_TOKEN", triggerToken, logger_);
+  return triggerToken;
+}
+
+/**
+ * True when every character of `value` can be sent in an HTTP header value
+ * by both clients that send these tokens: Node's `http` module (accepts only
+ * TAB, 0x20-0x7E and 0x80-0xFF) and fetch/undici `Headers` (rejects NUL, CR,
+ * LF and any code point above 0xFF). A token outside that set passes boot
+ * but makes every client throw when it builds the `Authorization` header.
+ */
+function isHeaderSafe(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    const ok = code === 0x09 || (code >= 0x20 && code <= 0xff && code !== 0x7f);
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * Refuse to boot when a bearer token from env cannot be sent as an HTTP
+ * header value (see `isHeaderSafe`). The log and the error name the
+ * variable only; the value is never printed.
+ */
+function assertHeaderSafeToken(
+  name: string,
+  token: string,
+  logger_: typeof logger,
+): void {
+  if (isHeaderSafe(token)) return;
+  logger_.error("orchestrator.FATAL-CONFIG", {
+    reason: `${name} contains characters that cannot be sent in an HTTP header — refusing to boot`,
+  });
+  throw new Error(
+    `${name} contains characters that cannot be sent in an HTTP header ` +
+      "(control characters such as NUL/CR/LF, or code points above 0xFF) — refusing to boot",
+  );
 }
 
 /**
@@ -331,6 +369,16 @@ export function loadOpsTriggerToken(
  * throw: the read surface fails closed (every read gets 401) and the
  * service keeps running with `/health` public, so this is logged as an
  * error rather than crash-looping the deploy.
+ *
+ * It also refuses to boot when the token cannot be sent as an HTTP header
+ * value (the dashboard and CLI would throw on every request), and when it
+ * equals `OPS_TRIGGER_TOKEN` after trimming. The read token goes to the
+ * dashboard proxy and other read-only consumers; if it were also the
+ * trigger token, every holder of the read credential could trigger runs.
+ *
+ * The log metadata uses `reason`, not `msg`: the logger lets a `msg` key in
+ * the metadata replace the event name, which would hide
+ * `orchestrator.read-auth-unconfigured` / `orchestrator.FATAL-CONFIG`.
  */
 export function loadOpsReadToken(
   logger_: typeof logger = logger,
@@ -338,17 +386,29 @@ export function loadOpsReadToken(
   const rawReadToken = process.env.OPS_READ_TOKEN;
   if (rawReadToken === undefined) {
     logger_.error("orchestrator.read-auth-unconfigured", {
-      msg: "OPS_READ_TOKEN unset — every /api/* and /metrics read returns 401",
+      reason:
+        "OPS_READ_TOKEN unset — every /api/* and /metrics read returns 401",
     });
     return undefined;
   }
   if (rawReadToken.trim() === "") {
     logger_.error("orchestrator.FATAL-CONFIG", {
-      msg: "OPS_READ_TOKEN set but empty — refusing to boot",
+      reason: "OPS_READ_TOKEN set but empty — refusing to boot",
     });
     throw new Error("OPS_READ_TOKEN is set but empty — refusing to boot");
   }
-  return rawReadToken.trim();
+  const readToken = rawReadToken.trim();
+  assertHeaderSafeToken("OPS_READ_TOKEN", readToken, logger_);
+  if (readToken === process.env.OPS_TRIGGER_TOKEN?.trim()) {
+    logger_.error("orchestrator.FATAL-CONFIG", {
+      reason: "OPS_READ_TOKEN equals OPS_TRIGGER_TOKEN — refusing to boot",
+    });
+    throw new Error(
+      "OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN — refusing to boot " +
+        "(a read credential must not be able to trigger runs)",
+    );
+  }
+  return readToken;
 }
 
 /**
@@ -3536,10 +3596,10 @@ export async function runControlPlane(
     // (the same token gating /api/probes), `triggerToken` mounts the mutating
     // POST /api/runs/:family/trigger route so EVERY fleet/D6 probe is
     // on-demand fireable — it enqueues an operator-triggered run through the
-    // producer this CP already owns. The three GETs stay unconditionally
-    // mounted regardless (behind the `readToken` read auth); only the trigger
-    // route is token-gated (and skipped when the token is unset, mirroring
-    // probesDeps).
+    // producer this CP already owns. The three GETs are always mounted and
+    // sit behind the `readToken` read auth like every other /api/* read;
+    // only the trigger route depends on OPS_TRIGGER_TOKEN (and is skipped
+    // when it is unset, mirroring probesDeps).
     fleetRuns: {
       summary: familySummary,
       pb,
