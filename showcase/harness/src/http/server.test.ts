@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { buildServer } from "./server.js";
+import { MissingAuthTokenError } from "./auth.js";
 import { logger } from "../logger.js";
 import { createMetricsRegistry } from "./metrics.js";
 import type { PbClient } from "../storage/pb-client.js";
@@ -397,6 +398,9 @@ describe("http/server", () => {
   });
 
   describe("read auth (GET /api/* and /metrics)", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
     const summaryBody = { families: [], workers: [] };
     function readApp(readToken: string | undefined) {
       return buildServer({
@@ -458,6 +462,28 @@ describe("http/server", () => {
       expect(res.status).toBe(401);
     });
 
+    it("HEAD on a read route with the read token returns 200", async () => {
+      const res = await readApp(READ_TOKEN).request("/api/runs", {
+        method: "HEAD",
+        headers: READ_AUTH,
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it("accepts a lowercase `bearer` scheme (RFC 6750 §2.1)", async () => {
+      const res = await readApp(READ_TOKEN).request("/api/runs", {
+        headers: { Authorization: `bearer ${READ_TOKEN}` },
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it("trims a padded configured read token before comparing", async () => {
+      const app = readApp(`  ${READ_TOKEN}\t`);
+      expect(
+        (await app.request("/api/runs", { headers: READ_AUTH })).status,
+      ).toBe(200);
+    });
+
     it.each(READ_PATHS)(
       "GET %s fails closed (401) when no read token is configured",
       async (path) => {
@@ -469,12 +495,106 @@ describe("http/server", () => {
       },
     );
 
+    it("unconfigured read token: same 401 body as a wrong token, logged once", async () => {
+      const errors: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const spyLogger = {
+        ...logger,
+        error: (msg: string, meta?: Record<string, unknown>) => {
+          errors.push({ msg, meta });
+        },
+      };
+      const unconfigured = buildServer({
+        pb: fakePb(true),
+        logger: spyLogger,
+        ruleCount: () => 1,
+        loopAlive: () => true,
+        schedulerJobCount: () => 1,
+        metrics: createMetricsRegistry(),
+      });
+      const first = await unconfigured.request("/api/matrix", {
+        headers: READ_AUTH,
+      });
+      const second = await unconfigured.request("/metrics");
+      const wrong = await readApp(READ_TOKEN).request("/api/matrix", {
+        headers: { Authorization: "Bearer not-the-read-token" },
+      });
+      // The client cannot tell "unconfigured" from "wrong token".
+      expect(first.status).toBe(401);
+      expect(second.status).toBe(401);
+      expect(await first.json()).toEqual(await wrong.json());
+      // The operator can: one log line per process, not one per request.
+      const unconfiguredLogs = errors.filter(
+        (e) => e.msg === "http.read-auth-unconfigured",
+      );
+      expect(unconfiguredLogs).toHaveLength(1);
+      expect(unconfiguredLogs[0].meta).toMatchObject({
+        method: "GET",
+        path: "/api/matrix",
+      });
+      // A `msg` meta key would overwrite the event name in the JSON logger.
+      expect(unconfiguredLogs[0].meta).not.toHaveProperty("msg");
+    });
+
+    it("a configured read token never logs read-auth-unconfigured", async () => {
+      const errors: string[] = [];
+      const app = buildServer({
+        pb: fakePb(true),
+        logger: { ...logger, error: (msg: string) => errors.push(msg) },
+        ruleCount: () => 1,
+        loopAlive: () => true,
+        schedulerJobCount: () => 1,
+        readToken: READ_TOKEN,
+      });
+      expect((await app.request("/api/runs")).status).toBe(401);
+      expect(errors).not.toContain("http.read-auth-unconfigured");
+    });
+
+    it.each(["", "   ", "\t\n"])(
+      "a blank read token (%j) fails closed at construction",
+      (blank) => {
+        expect(() => readApp(blank)).toThrow(MissingAuthTokenError);
+        expect(() => readApp(blank)).toThrow(/OPS_READ_TOKEN/);
+      },
+    );
+
+    it("a numeric read token is rejected at construction with a clear error", () => {
+      expect(() =>
+        buildServer({
+          pb: fakePb(true),
+          logger,
+          ruleCount: () => 1,
+          loopAlive: () => true,
+          schedulerJobCount: () => 1,
+          // @ts-expect-error — outside the declared type; must fail loud.
+          readToken: 123,
+        }),
+      ).toThrow(/string or undefined, got \[object Number\]/);
+    });
+
+    it("a boxed String read token is rejected at construction", () => {
+      expect(() =>
+        buildServer({
+          pb: fakePb(true),
+          logger,
+          ruleCount: () => 1,
+          loopAlive: () => true,
+          schedulerJobCount: () => 1,
+          // @ts-expect-error — a boxed String is not a `string`.
+          readToken: new String(READ_TOKEN),
+        }),
+      ).toThrow(/string or undefined, got \[object String\]/);
+    });
+
     it("GET /health stays public", async () => {
       const res = await readApp(READ_TOKEN).request("/health");
       expect(res.status).toBe(200);
     });
 
     it("POST /api/compatibility stays on HMAC only (no bearer needed)", async () => {
+      // With an environment configured, a validly signed `{}` gets past the
+      // HMAC gate and fails schema validation: an exact 400, not 401, and
+      // not a 5xx from a handler crash.
+      vi.stubEnv("RAILWAY_ENVIRONMENT_ID", "env-test");
       const body = JSON.stringify({});
       const timestamp = String(Math.floor(Date.now() / 1000));
       const signature = computeSignature(
@@ -490,9 +610,10 @@ describe("http/server", () => {
         },
         body,
       });
-      // Past the HMAC gate: a valid signature is not rejected as
-      // unauthorized even without a bearer token.
-      expect(res.status).not.toBe(401);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: "Invalid compatibility publication",
+      });
     });
   });
 
