@@ -44,12 +44,14 @@ public class AgUiService {
     public RunAgentInput parse(final String body) {
         try {
             JsonNode root = mapper.readTree(body);
-            if (root instanceof ObjectNode obj) {
-                clean(obj);
+            if (!(root instanceof ObjectNode obj)) {
+                throw new InvalidAgUiRequestException(
+                        "Invalid AG-UI request: expected a JSON object", null);
             }
-            return mapper.treeToValue(root, RunAgentInput.class);
-        } catch (IOException e) {
-            throw new IllegalArgumentException("Invalid AG-UI request: " + e.getMessage(), e);
+            clean(obj);
+            return mapper.treeToValue(obj, RunAgentInput.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new InvalidAgUiRequestException("Invalid AG-UI request: " + e.getOriginalMessage(), e);
         }
     }
 
