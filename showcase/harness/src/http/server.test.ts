@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { buildServer } from "./server.js";
-import { MissingAuthTokenError } from "./auth.js";
+import {
+  MissingAuthTokenError,
+  READ_AUTH_REJECT_LOG_INTERVAL_MS,
+} from "./auth.js";
 import { logger } from "../logger.js";
 import { createMetricsRegistry } from "./metrics.js";
 import type { PbClient } from "../storage/pb-client.js";
@@ -533,6 +536,156 @@ describe("http/server", () => {
       });
       // A `msg` meta key would overwrite the event name in the JSON logger.
       expect(unconfiguredLogs[0].meta).not.toHaveProperty("msg");
+    });
+
+    describe("rejected reads are counted and logged at a limited rate", () => {
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      // Every string reachable from the logger arguments, read raw. A
+      // JSON.stringify check would escape control characters and could miss
+      // a leaked token that contains one.
+      function rawStrings(value: unknown, out: string[] = []): string[] {
+        if (typeof value === "string") out.push(value);
+        else if (Array.isArray(value)) {
+          for (const v of value) rawStrings(v, out);
+        } else if (value !== null && typeof value === "object") {
+          for (const v of Object.values(value)) rawStrings(v, out);
+        }
+        return out;
+      }
+
+      function countingApp(readToken: string | undefined) {
+        const warn = vi.fn();
+        const error = vi.fn();
+        const metrics = createMetricsRegistry();
+        const app = buildServer({
+          pb: fakePb(true),
+          logger: { ...logger, warn, error },
+          ruleCount: () => 1,
+          loopAlive: () => true,
+          schedulerJobCount: () => 1,
+          metrics,
+          readToken,
+        });
+        const rejections = (reason: string): number =>
+          metrics
+            ._counters()
+            .get("read_auth_rejections")
+            ?.get(`reason=${reason}`)?.value ?? 0;
+        return { app, warn, error, metrics, rejections };
+      }
+
+      it("counts each rejection by reason and exposes it on /metrics", async () => {
+        const { app, rejections } = countingApp(READ_TOKEN);
+        await app.request("/api/runs");
+        await app.request("/metrics", {
+          headers: { Authorization: "Basic dXNlcjpwYXNz" },
+        });
+        await app.request("/api/matrix", {
+          headers: { Authorization: "Bearer wrong-guess" },
+        });
+        await app.request("/api/matrix", {
+          headers: { Authorization: "Bearer wrong-guess-2" },
+        });
+        expect(rejections("missing")).toBe(1);
+        expect(rejections("malformed")).toBe(1);
+        expect(rejections("mismatch")).toBe(2);
+
+        const res = await app.request("/metrics", { headers: READ_AUTH });
+        expect(res.status).toBe(200);
+        const body = await res.text();
+        expect(body).toContain(
+          "# TYPE showcase_harness_read_auth_rejections counter",
+        );
+        expect(body).toContain(
+          'showcase_harness_read_auth_rejections{reason="mismatch"} 2',
+        );
+      });
+
+      it("does not count or log an accepted read", async () => {
+        const { app, warn, metrics } = countingApp(READ_TOKEN);
+        expect(
+          (await app.request("/api/runs", { headers: READ_AUTH })).status,
+        ).not.toBe(401);
+        expect(metrics._counters().get("read_auth_rejections")?.size).toBe(0);
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it("logs the first rejection, then at most one line per interval with a suppressed count", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+        const { app, warn } = countingApp(READ_TOKEN);
+        const reject = () =>
+          app.request("/api/matrix", {
+            headers: { Authorization: "Bearer wrong-guess" },
+          });
+
+        await reject();
+        await reject();
+        await reject();
+        const rejected = () =>
+          warn.mock.calls.filter(
+            (call) => call[0] === "http.read-auth-rejected",
+          );
+        expect(rejected()).toHaveLength(1);
+        expect(rejected()[0][1]).toEqual({
+          reason: "mismatch",
+          method: "GET",
+          path: "/api/matrix",
+          suppressed: 0,
+        });
+
+        // Still inside the interval: no new line.
+        vi.setSystemTime(
+          Date.parse("2026-12-01T00:00:00.000Z") +
+            READ_AUTH_REJECT_LOG_INTERVAL_MS -
+            1,
+        );
+        await reject();
+        expect(rejected()).toHaveLength(1);
+
+        // Interval elapsed: one line that reports the 3 rejections it skipped.
+        vi.setSystemTime(
+          Date.parse("2026-12-01T00:00:00.000Z") +
+            READ_AUTH_REJECT_LOG_INTERVAL_MS,
+        );
+        await reject();
+        expect(rejected()).toHaveLength(2);
+        expect(rejected()[1][1]).toMatchObject({ suppressed: 3 });
+      });
+
+      it("never logs or counts the presented token, even one with control characters", async () => {
+        const { app, warn, error, metrics } = countingApp(READ_TOKEN);
+        const presented = ["guess\u0001with-control", "guess-plain-secret"];
+        for (const token of presented) {
+          await app.request("/api/runs", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+        }
+        const logged = rawStrings([warn.mock.calls, error.mock.calls]);
+        const labels = rawStrings(
+          [
+            ...(metrics._counters().get("read_auth_rejections")?.values() ??
+              []),
+          ].map((s) => s.labels),
+        );
+        for (const token of presented) {
+          for (const s of [...logged, ...labels]) {
+            expect(s).not.toContain(token);
+            expect(s).not.toContain(token.slice(0, 8));
+          }
+        }
+        expect(warn).toHaveBeenCalled();
+      });
+
+      it("counts reads rejected because no token is configured", async () => {
+        const { app, rejections } = countingApp(undefined);
+        await app.request("/api/runs");
+        await app.request("/metrics", { headers: READ_AUTH });
+        expect(rejections("unconfigured")).toBe(2);
+      });
     });
 
     it("a configured read token never logs read-auth-unconfigured", async () => {

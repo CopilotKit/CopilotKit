@@ -136,7 +136,9 @@ export function buildServer(deps: ServerDeps): Hono {
   // registration order, so a middleware added after a route never guards it.
   // `/api/*` covers every current and future API read; `/health` stays
   // public for the platform health check.
-  const readAuth = readBearerAuth(deps.readToken, deps.logger);
+  const readAuth = readBearerAuth(deps.readToken, deps.logger, {
+    metrics: deps.metrics,
+  });
   app.use("/api/*", readAuth);
   app.use("/metrics", readAuth);
 

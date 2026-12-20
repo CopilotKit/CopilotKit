@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { MiddlewareHandler } from "hono";
 import type { Logger } from "../types/index.js";
+import type { MetricsRegistry } from "./metrics.js";
 
 /**
  * Thrown at construction time when no expected token is available.
@@ -114,12 +115,42 @@ function presentedTokenMatches(
   header: string | undefined,
   expected: string,
 ): boolean {
-  const match = /^Bearer\s+(.+)$/i.exec(header ?? "");
-  if (!match) return false;
-  return constantTimeEqual(match[1].trim(), expected);
+  return checkPresentedToken(header, expected) === "ok";
+}
+
+/**
+ * Why a presented `Authorization` header passes or fails. Used as the
+ * `reason` label of `read_auth_rejections` and in the rejection log, so it
+ * must never carry any part of the header value.
+ */
+type PresentedTokenCheck = "ok" | "missing" | "malformed" | "mismatch";
+
+function checkPresentedToken(
+  header: string | undefined,
+  expected: string,
+): PresentedTokenCheck {
+  if (header === undefined || header === "") return "missing";
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  if (!match) return "malformed";
+  return constantTimeEqual(match[1].trim(), expected) ? "ok" : "mismatch";
 }
 
 const READ_TOKEN_ENV_VAR = "OPS_READ_TOKEN";
+
+/**
+ * Minimum gap between two `http.read-auth-rejected` log lines from one
+ * middleware instance. Every rejection still increments
+ * `read_auth_rejections`; the log only samples, so a scanner or a stale
+ * client cannot flood the logs.
+ */
+export const READ_AUTH_REJECT_LOG_INTERVAL_MS = 60_000;
+
+export interface ReadBearerAuthOptions {
+  /** When supplied, every rejected read increments `read_auth_rejections{reason}`. */
+  metrics?: MetricsRegistry;
+  /** Clock for the log rate limit. Defaults to `Date.now`. Injectable for tests. */
+  now?: () => number;
+}
 
 /**
  * Bearer auth for the read surface (GET/HEAD on `/api/*` and `/metrics`).
@@ -143,11 +174,21 @@ const READ_TOKEN_ENV_VAR = "OPS_READ_TOKEN";
  *
  * Any other runtime type (a number, a boxed `String`, null) is outside the
  * declared type and throws a `TypeError` at construction.
+ *
+ * Every rejected read increments `read_auth_rejections{reason}` when
+ * `opts.metrics` is supplied. With a configured token, a rejected read also
+ * logs `http.read-auth-rejected` (warn), at most once per
+ * `READ_AUTH_REJECT_LOG_INTERVAL_MS` per middleware instance; the line
+ * carries `suppressed`, the number of rejections not logged since the last
+ * line. Neither the counter nor the log carries the presented header.
  */
 export function readBearerAuth(
   expectedToken: string | undefined,
   logger: Logger,
+  opts: ReadBearerAuthOptions = {},
 ): MiddlewareHandler {
+  const { metrics } = opts;
+  const now = opts.now ?? Date.now;
   const rawToken: unknown = expectedToken;
   if (rawToken !== undefined && typeof rawToken !== "string") {
     throw new TypeError(
@@ -161,6 +202,7 @@ export function readBearerAuth(
         await next();
         return;
       }
+      metrics?.inc("read_auth_rejections", { reason: "unconfigured" });
       if (!unconfiguredLogged) {
         unconfiguredLogged = true;
         // No `msg` key in meta: the logger spreads meta after `msg`, so a
@@ -178,12 +220,36 @@ export function readBearerAuth(
   if (!expected) {
     throw new MissingAuthTokenError(READ_TOKEN_ENV_VAR);
   }
+  // Rate-limit state for `http.read-auth-rejected`. `lastLoggedAt` starts
+  // as null so the first rejection always logs.
+  let lastLoggedAt: number | null = null;
+  let suppressed = 0;
   return async (c, next) => {
     if (!isReadMethod(c.req.method)) {
       await next();
       return;
     }
-    if (!presentedTokenMatches(c.req.header("Authorization"), expected)) {
+    const check = checkPresentedToken(c.req.header("Authorization"), expected);
+    if (check !== "ok") {
+      metrics?.inc("read_auth_rejections", { reason: check });
+      const at = now();
+      if (
+        lastLoggedAt === null ||
+        at - lastLoggedAt >= READ_AUTH_REJECT_LOG_INTERVAL_MS
+      ) {
+        lastLoggedAt = at;
+        // No `msg` key in meta (see the unconfigured branch above), and
+        // never the presented header: only the reason class.
+        logger.warn("http.read-auth-rejected", {
+          reason: check,
+          method: c.req.method,
+          path: c.req.path,
+          suppressed,
+        });
+        suppressed = 0;
+      } else {
+        suppressed += 1;
+      }
       return c.json({ error: "unauthorized" }, 401);
     }
     await next();
