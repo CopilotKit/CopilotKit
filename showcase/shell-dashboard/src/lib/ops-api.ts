@@ -18,7 +18,11 @@
  *      the Route Handler). It defaults to "" — including in production —
  *      so the client falls through to step 3; the harness URL is never
  *      injected into the client bundle (showcase-harness has no CORS
- *      allowlist, so a direct cross-origin call would be blocked).
+ *      allowlist, so a direct cross-origin call would be blocked). Direct
+ *      READS cannot work at all: the harness requires
+ *      `Authorization: Bearer $OPS_READ_TOKEN` on every GET/HEAD `/api/*`,
+ *      and the browser never has that token, so they always get 401. Use
+ *      the step-3 proxy, which adds the token server-side.
  *   3. `/api/ops` — same-origin path served by the Route Handler in
  *      `src/app/api/ops/[...path]/route.ts`. This is the production
  *      contract, not a guess: the handler forwards `/api/ops/<path>` to
@@ -153,10 +157,13 @@ const FALLBACK_BASE_URL = "/api/ops";
  * Resolve the API base URL with this precedence:
  *  1. explicit `baseUrl` param — used in tests + SSR.
  *  2. `runtimeConfig.opsBaseUrl` — the client DIRECT override, sourced
- *     from `NEXT_PUBLIC_OPS_DIRECT_BASE_URL`, for deploys that want
- *     direct cross-origin calls (e.g. local dev hitting a remote
- *     harness). Production leaves this empty (it is NOT the server proxy
- *     target `OPS_BASE_URL`) so the call stays same-origin via step 3.
+ *     from `NEXT_PUBLIC_OPS_DIRECT_BASE_URL`. Production leaves this
+ *     empty (it is NOT the server proxy target `OPS_BASE_URL`) so the
+ *     call stays same-origin via step 3. Do not set it to a harness
+ *     origin: harness reads need `OPS_READ_TOKEN`, which the browser
+ *     never has, so every direct read gets 401. To use a remote harness
+ *     from local dev, point the server-side `OPS_BASE_URL` at it and set
+ *     `OPS_READ_TOKEN` on the dashboard instead.
  *  3. `/api/ops` — same-origin path served by the Route Handler, which
  *     forwards to `${OPS_BASE_URL}/api/<path>` server-side.
  *
