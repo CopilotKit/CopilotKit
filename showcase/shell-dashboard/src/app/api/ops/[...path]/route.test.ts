@@ -8,12 +8,18 @@
  *     (single `/api`, never doubled/dropped) plus the original query string.
  *   - Upstream status + body are relayed through.
  *   - A missing OPS_BASE_URL yields a clear 503, not a throw/500.
+ *   - The server read token goes only to allowlisted GET/HEAD paths whose
+ *     segments map one-to-one to harness segments; a missing, blank, or
+ *     invalid OPS_READ_TOKEN yields a 503 and one log line, never the value.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { MockInstance } from "vitest";
 import { NextRequest } from "next/server";
-import { GET, POST } from "./route";
+import { GET, POST, PUT } from "./route";
+import type * as RouteModule from "./route";
 
 const ORIGINAL_OPS_BASE_URL = process.env.OPS_BASE_URL;
+const ORIGINAL_OPS_READ_TOKEN = process.env.OPS_READ_TOKEN;
 
 let fetchSpy: ReturnType<typeof vi.fn>;
 
@@ -25,19 +31,27 @@ function ctx(path: string[]): { params: Promise<{ path: string[] }> } {
   return { params: Promise.resolve({ path }) };
 }
 
+function restoreEnv(key: string, original: string | undefined): void {
+  if (original === undefined) {
+    delete process.env[key];
+  } else {
+    process.env[key] = original;
+  }
+}
+
 beforeEach(() => {
   fetchSpy = vi.fn();
   vi.stubGlobal("fetch", fetchSpy);
+  // Allowlisted reads need a configured read token, or the proxy answers 503
+  // without calling upstream. Tests about a missing token delete it.
+  process.env.OPS_READ_TOKEN = "server-read-token";
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  if (ORIGINAL_OPS_BASE_URL === undefined) {
-    delete process.env.OPS_BASE_URL;
-  } else {
-    process.env.OPS_BASE_URL = ORIGINAL_OPS_BASE_URL;
-  }
+  restoreEnv("OPS_BASE_URL", ORIGINAL_OPS_BASE_URL);
+  restoreEnv("OPS_READ_TOKEN", ORIGINAL_OPS_READ_TOKEN);
 });
 
 describe("/api/ops proxy Route Handler", () => {
@@ -170,20 +184,9 @@ describe("/api/ops proxy Route Handler", () => {
 });
 
 describe("/api/ops proxy read token", () => {
-  const ORIGINAL_OPS_READ_TOKEN = process.env.OPS_READ_TOKEN;
-
   beforeEach(() => {
     process.env.OPS_BASE_URL = "https://harness.example.com";
-    process.env.OPS_READ_TOKEN = "server-read-token";
     fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
-  });
-
-  afterEach(() => {
-    if (ORIGINAL_OPS_READ_TOKEN === undefined) {
-      delete process.env.OPS_READ_TOKEN;
-    } else {
-      process.env.OPS_READ_TOKEN = ORIGINAL_OPS_READ_TOKEN;
-    }
   });
 
   function sentAuthorization(): string | null {
@@ -206,19 +209,96 @@ describe("/api/ops proxy read token", () => {
     expect(sentAuthorization()).toBe("Bearer server-read-token");
   });
 
-  it.each([
-    [["matrix"]],
-    [["probes", "a", "b"]],
-    [["runs", "..", "matrix"]],
-    [["probes", ".."]],
-  ])("does not attach the read token on GET %j", async (path) => {
-    await GET(makeRequest("http://dashboard.local/api/ops/x"), ctx(path));
-    expect(sentAuthorization()).toBeNull();
+  it("attaches the server read token on GET /api/ops/probes/:id with a query", async () => {
+    await GET(
+      makeRequest("http://dashboard.local/api/ops/probes/probe%3Asmoke?x=1"),
+      ctx(["probes", "probe:smoke"]),
+    );
+    expect(String(fetchSpy.mock.calls[0]![0])).toBe(
+      "https://harness.example.com/api/probes/probe%3Asmoke?x=1",
+    );
+    expect(sentAuthorization()).toBe("Bearer server-read-token");
   });
 
-  it("drops a client-sent Authorization on GET", async () => {
+  it("trims a padded OPS_READ_TOKEN before sending it", async () => {
+    process.env.OPS_READ_TOKEN = "  server-read-token\n";
+    await GET(
+      makeRequest("http://dashboard.local/api/ops/probes"),
+      ctx(["probes"]),
+    );
+    expect(sentAuthorization()).toBe("Bearer server-read-token");
+  });
+
+  // Each case pairs the URL a browser sends with the `[...path]` params real
+  // Next.js derives from it (the catch-all is decoded once, so `%2F` inside
+  // a segment becomes a literal `/` in that ONE segment).
+  it.each([
+    ["matrix", ["matrix"]],
+    ["probes/a/b", ["probes", "a", "b"]],
+    ["runs/a/b/c", ["runs", "a", "b", "c"]],
+    ["Probes", ["Probes"]],
+    ["runs/../matrix", ["runs", "..", "matrix"]],
+    ["probes/..", ["probes", ".."]],
+    ["probes/.", ["probes", "."]],
+    ["runs/..%2Fmatrix", ["runs", "../matrix"]],
+    ["runs/%2E%2E%2Fmatrix", ["runs", "../matrix"]],
+    ["runs/d6%2Fx", ["runs", "d6/x"]],
+    ["runs/a%5Cb", ["runs", "a\\b"]],
+    ["probes/..%5Cmatrix", ["probes", "..\\matrix"]],
+    ["runs/%252e%252e/matrix", ["runs", "%2e%2e", "matrix"]],
+    ["runs/d6%252Fx", ["runs", "d6%2Fx"]],
+    ["probes/%25E0%25A4%25A", ["probes", "%E0%A4%A"]],
+  ])(
+    "does not attach the read token on GET /api/ops/%s",
+    async (urlPath, path) => {
+      await GET(
+        makeRequest(`http://dashboard.local/api/ops/${urlPath}`, {
+          headers: { authorization: "Bearer from-browser" },
+        }),
+        ctx(path),
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(sentAuthorization()).toBeNull();
+    },
+  );
+
+  it.each([["matrix"], ["probes"]])(
+    "drops a client-sent Authorization on GET /api/ops/%s",
+    async (segment) => {
+      // A browser credential is never relayed: "matrix" (not allowlisted)
+      // goes out with no Authorization, and "probes" (allowlisted) gets the
+      // server token in place of the browser one.
+      await GET(
+        makeRequest(`http://dashboard.local/api/ops/${segment}`, {
+          headers: { authorization: "Bearer from-browser" },
+        }),
+        ctx([segment]),
+      );
+      expect(sentAuthorization()).toBe(
+        segment === "probes" ? "Bearer server-read-token" : null,
+      );
+    },
+  );
+
+  it("attaches the read token on HEAD to an allowlisted path and drops the browser one", async () => {
+    // Next has no HEAD export here; it routes HEAD to GET with method HEAD.
+    await GET(
+      makeRequest("http://dashboard.local/api/ops/probes", {
+        method: "HEAD",
+        headers: { authorization: "Bearer from-browser" },
+      }),
+      ctx(["probes"]),
+    );
+    const init = fetchSpy.mock.calls[0]![1] as RequestInit;
+    expect(init.method).toBe("HEAD");
+    expect(init.body).toBeUndefined();
+    expect(sentAuthorization()).toBe("Bearer server-read-token");
+  });
+
+  it("sends no Authorization on HEAD to a non-allowlisted path", async () => {
     await GET(
       makeRequest("http://dashboard.local/api/ops/matrix", {
+        method: "HEAD",
         headers: { authorization: "Bearer from-browser" },
       }),
       ctx(["matrix"]),
@@ -226,12 +306,60 @@ describe("/api/ops proxy read token", () => {
     expect(sentAuthorization()).toBeNull();
   });
 
-  it("sends no Authorization when OPS_READ_TOKEN is unset", async () => {
-    delete process.env.OPS_READ_TOKEN;
-    await GET(
-      makeRequest("http://dashboard.local/api/ops/probes"),
+  it("keeps the caller's Authorization on PUT and never adds the read token", async () => {
+    await PUT(
+      makeRequest("http://dashboard.local/api/ops/probes", {
+        method: "PUT",
+        headers: { authorization: "Bearer caller-token" },
+        body: "{}",
+      }),
       ctx(["probes"]),
     );
+    expect((fetchSpy.mock.calls[0]![1] as RequestInit).method).toBe("PUT");
+    expect(sentAuthorization()).toBe("Bearer caller-token");
+  });
+
+  it("sends no Authorization on PUT to an allowlisted path without a caller token", async () => {
+    await PUT(
+      makeRequest("http://dashboard.local/api/ops/probes", {
+        method: "PUT",
+        body: "{}",
+      }),
+      ctx(["probes"]),
+    );
+    expect(sentAuthorization()).toBeNull();
+  });
+
+  it("never gives the read token to a POST that carries no Authorization", async () => {
+    await POST(
+      makeRequest("http://dashboard.local/api/ops/probes/smoke/trigger", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      ctx(["probes", "smoke", "trigger"]),
+    );
+    expect(sentAuthorization()).toBeNull();
+  });
+
+  it("never gives the read token to a POST on an allowlisted path", async () => {
+    await POST(
+      makeRequest("http://dashboard.local/api/ops/probes", {
+        method: "POST",
+        body: "{}",
+      }),
+      ctx(["probes"]),
+    );
+    expect(sentAuthorization()).toBeNull();
+  });
+
+  it("forwards a non-allowlisted GET with no token even when OPS_READ_TOKEN is unset", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    const res = await GET(
+      makeRequest("http://dashboard.local/api/ops/matrix"),
+      ctx(["matrix"]),
+    );
+    expect(res.status).toBe(200);
     expect(sentAuthorization()).toBeNull();
   });
 
@@ -248,5 +376,99 @@ describe("/api/ops proxy read token", () => {
       ctx(["probes", "smoke", "trigger"]),
     );
     expect(sentAuthorization()).toBe("Bearer trigger-token");
+  });
+});
+
+describe("/api/ops proxy read token misconfiguration", () => {
+  let errorSpy: MockInstance<typeof console.error>;
+  // A fresh module per test: the "log once" memory is module state.
+  let route: typeof RouteModule;
+
+  beforeEach(async () => {
+    process.env.OPS_BASE_URL = "https://harness.example.com";
+    fetchSpy.mockImplementation(
+      async () => new Response("{}", { status: 200 }),
+    );
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.resetModules();
+    route = await import("./route");
+  });
+
+  async function getProbes(): Promise<Response> {
+    return route.GET(
+      makeRequest("http://dashboard.local/api/ops/probes"),
+      ctx(["probes"]),
+    );
+  }
+
+  function loggedLines(): string[] {
+    return errorSpy.mock.calls.map((call) => call.map(String).join(" "));
+  }
+
+  it.each([
+    ["unset", undefined, /OPS_READ_TOKEN is unset/],
+    ["empty", "", /OPS_READ_TOKEN is set but blank/],
+    ["whitespace", "  \t ", /OPS_READ_TOKEN is set but blank/],
+    ["above 0xFF", "tok€n", /OPS_READ_TOKEN is not a valid HTTP header/],
+    ["inner LF", "tok\nsecretish", /OPS_READ_TOKEN is not a valid HTTP header/],
+    ["inner CR", "tok\rsecretish", /OPS_READ_TOKEN is not a valid HTTP header/],
+    // No inner-NUL case: a process env value cannot carry NUL (Node cuts it
+    // there), so that state is unreachable through OPS_READ_TOKEN.
+  ])(
+    "answers an allowlisted read with 503 and logs once when the token is %s",
+    async (_label, value, problem) => {
+      if (value === undefined) {
+        delete process.env.OPS_READ_TOKEN;
+      } else {
+        process.env.OPS_READ_TOKEN = value;
+      }
+
+      const first = await getProbes();
+      const second = await getProbes();
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      for (const res of [first, second]) {
+        expect(res.status).toBe(503);
+        const body = (await res.json()) as { error: string };
+        expect(body.error).toMatch(problem);
+        expect(body.error).not.toMatch(/secretish|€/);
+      }
+      const lines = loggedLines();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(problem);
+      expect(lines[0]).toMatch(/^\[shell-dashboard ops-proxy\] FATAL-CONFIG:/);
+      expect(lines[0]).not.toMatch(/secretish|€/);
+    },
+  );
+
+  it("logs unset and blank as distinct problems", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    await getProbes();
+    process.env.OPS_READ_TOKEN = " ";
+    await getProbes();
+    const lines = loggedLines();
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/OPS_READ_TOKEN is unset/);
+    expect(lines[1]).toMatch(/OPS_READ_TOKEN is set but blank/);
+  });
+
+  it("does not 503 or log for non-allowlisted reads or writes", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    const read = await route.GET(
+      makeRequest("http://dashboard.local/api/ops/matrix"),
+      ctx(["matrix"]),
+    );
+    const write = await route.POST(
+      makeRequest("http://dashboard.local/api/ops/probes/smoke/trigger", {
+        method: "POST",
+        headers: { authorization: "Bearer trigger-token" },
+        body: "{}",
+      }),
+      ctx(["probes", "smoke", "trigger"]),
+    );
+    expect(read.status).toBe(200);
+    expect(write.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });

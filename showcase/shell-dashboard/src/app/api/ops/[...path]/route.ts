@@ -79,9 +79,12 @@ function buildUpstreamUrl(
  * GET/HEAD under `/api/*`. The token is server-only: it is read here at
  * request time and never reaches the browser.
  *
- * Only the reads the Status tab actually makes get the token. Any other GET
- * path is forwarded without it, so the harness answers 401 and this proxy
- * does not open the rest of the harness read surface to the public.
+ * Only the reads the Status tab actually makes get the token. A GET/HEAD to
+ * any other path is forwarded with no Authorization at all (a browser-sent
+ * one is dropped), so the harness answers 401 and this proxy does not open
+ * the rest of the harness read surface to the public. An allowlisted read
+ * while `OPS_READ_TOKEN` is unset, blank, or not a valid header value gets a
+ * 503 from this proxy (see `readTokenMisconfigured`), not a forwarded 401.
  */
 const READ_PATH_ALLOWLIST: readonly RegExp[] = [
   /^probes$/,
@@ -92,30 +95,106 @@ const READ_PATH_ALLOWLIST: readonly RegExp[] = [
   /^compatibility$/,
 ];
 
-function isAllowlistedRead(pathSegments: string[]): boolean {
-  // A dot segment would be resolved by the URL parser upstream
-  // (`runs/../matrix` -> `/api/matrix`), so it must never earn the token.
-  if (
-    pathSegments.some(
-      (segment) => segment === "" || segment === "." || segment === "..",
-    )
-  ) {
+const DOT_SEGMENTS = new Set(["", ".", ".."]);
+
+/**
+ * A segment may earn the read token only if it maps one-to-one to a single
+ * harness path segment. Next decodes the catch-all once, so `..%2Fmatrix`
+ * arrives as the ONE segment `../matrix`: it would match the allowlist's
+ * segment count only after a join, so any `/` or `\` in a segment rejects
+ * it. A dot segment would be resolved upstream (`runs/../matrix` ->
+ * `/api/matrix`), and a segment that decodes once more to a dot segment or a
+ * separator (`%2e%2e`, `%2F`) is rejected too, as is malformed
+ * percent-encoding.
+ */
+function isExactSegment(segment: string): boolean {
+  if (DOT_SEGMENTS.has(segment) || /[/\\]/.test(segment)) return false;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
     return false;
   }
+  return !DOT_SEGMENTS.has(decoded) && !/[/\\]/.test(decoded);
+}
+
+function isAllowlistedRead(pathSegments: string[]): boolean {
+  if (!pathSegments.every(isExactSegment)) return false;
   const joined = pathSegments.join("/");
   return READ_PATH_ALLOWLIST.some((pattern) => pattern.test(joined));
 }
 
-function resolveOpsReadToken(): string | null {
-  const trimmed = process.env.OPS_READ_TOKEN?.trim();
-  return trimmed ? trimmed : null;
+type ReadTokenConfig =
+  | { state: "ok"; authorization: string }
+  | { state: "unset" | "blank" | "invalid" };
+
+/**
+ * Resolve the read token per request. Unset and set-but-blank are kept apart
+ * so the log says which one it is; the harness refuses to boot on a blank
+ * value, so the dashboard treats blank as misconfigured too, not as "send no
+ * token". "invalid" means the value cannot be an HTTP header value (a code
+ * point above 0xFF, or an inner CR/LF/NUL): `Headers.set` would throw on it.
+ */
+function resolveOpsReadToken(): ReadTokenConfig {
+  const raw = process.env.OPS_READ_TOKEN;
+  if (raw === undefined) return { state: "unset" };
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { state: "blank" };
+  const authorization = `Bearer ${trimmed}`;
+  try {
+    new Headers().set("authorization", authorization);
+  } catch {
+    // The TypeError message embeds the value, so it is never logged or
+    // returned.
+    return { state: "invalid" };
+  }
+  return { state: "ok", authorization };
+}
+
+const READ_TOKEN_PROBLEMS: Record<
+  Exclude<ReadTokenConfig["state"], "ok">,
+  string
+> = {
+  unset: "OPS_READ_TOKEN is unset",
+  blank: "OPS_READ_TOKEN is set but blank",
+  invalid:
+    "OPS_READ_TOKEN is not a valid HTTP header value (a character above " +
+    "0xFF, or an inner CR/LF/NUL)",
+};
+
+// Log each misconfiguration once per process, not on every Status-tab poll.
+const loggedReadTokenStates = new Set<string>();
+
+function readTokenMisconfigured(
+  state: Exclude<ReadTokenConfig["state"], "ok">,
+): Response {
+  const problem = READ_TOKEN_PROBLEMS[state];
+  if (!loggedReadTokenStates.has(state)) {
+    loggedReadTokenStates.add(state);
+    // eslint-disable-next-line no-console
+    console.error(
+      `[shell-dashboard ops-proxy] FATAL-CONFIG: ${problem}; harness reads ` +
+        `return 503. Set OPS_READ_TOKEN on the Railway service to the ` +
+        `harness's value (see showcase/harness/README.md).`,
+    );
+  }
+  return Response.json(
+    {
+      error:
+        `${problem} on this deploy — the ops proxy cannot authenticate ` +
+        "harness reads. Set OPS_READ_TOKEN on the Railway service to the " +
+        "harness's value (see showcase/harness/README.md).",
+    },
+    { status: 503 },
+  );
 }
 
 // Hop-by-hop and host-specific headers must NOT be forwarded to the upstream
 // (host would point fetch at the wrong origin; connection/length are managed
-// by the fetch/runtime layer). Everything else (content-type, accept,
-// authorization, etc.) is forwarded so the trigger token and JSON negotiation
-// reach the harness intact.
+// by the fetch/runtime layer). Everything else (content-type, accept, etc.) is
+// copied so JSON negotiation reaches the harness intact. `authorization` is
+// copied here too, but only writes keep it (the POST trigger token): for
+// GET/HEAD `proxy()` deletes it and attaches the read token itself.
 const STRIPPED_REQUEST_HEADERS = new Set([
   "host",
   "connection",
@@ -168,13 +247,18 @@ async function proxy(
 
   // Reads: the proxy, not the browser, decides the credential. Drop any
   // client-sent Authorization and attach the server-side read token only
-  // for the allowlisted Status-tab paths. Writes (POST trigger) keep the
-  // caller's own Authorization untouched.
+  // for the allowlisted Status-tab paths; an allowlisted read with a
+  // misconfigured token is answered 503 here instead of being forwarded.
+  // Writes (POST/PUT/...) keep the caller's own Authorization untouched and
+  // never get the read token.
   if (!hasBody) {
     headers.delete("authorization");
-    const readToken = resolveOpsReadToken();
-    if (readToken && isAllowlistedRead(pathSegments)) {
-      headers.set("authorization", `Bearer ${readToken}`);
+    if (isAllowlistedRead(pathSegments)) {
+      const readToken = resolveOpsReadToken();
+      if (readToken.state !== "ok") {
+        return readTokenMisconfigured(readToken.state);
+      }
+      headers.set("authorization", readToken.authorization);
     }
   }
 
