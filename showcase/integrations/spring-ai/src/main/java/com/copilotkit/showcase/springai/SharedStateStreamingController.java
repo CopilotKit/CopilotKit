@@ -74,8 +74,9 @@ import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEv
  * go out as a {@code STATE_DELTA} that patches only {@code /document}, and only
  * after the draft has grown by {@link DocumentStream#MIN_PREVIEW_STEP}
  * characters. The complete arguments of the merged tool call give the final
- * document, sent once as a full {@code STATE_SNAPSHOT}. If the run fails after
- * a draft, the caller's prior state is restored with a snapshot. (Spring AI
+ * document, sent once as a full {@code STATE_SNAPSHOT}. Drafts are never
+ * promoted: if the run fails, or ends without valid complete arguments, the
+ * caller's prior state is restored with a snapshot. (Spring AI
  * 1.0.1 merged the deltas before the controller saw them, so this demo could
  * not stream until the Spring AI 2 upgrade.)
  */
@@ -179,7 +180,7 @@ public class SharedStateStreamingController {
 
             try {
                 streamWithStateUpdates(input, userContent, messageId, runState,
-                        documentStream, assistantMessage, deferredEvents, subscriber);
+                        priorState, documentStream, assistantMessage, deferredEvents, subscriber);
             } catch (Exception e) {
                 log.error("Agent run failed", e);
                 // Previews are drafts. If the run fails before the complete
@@ -223,7 +224,8 @@ public class SharedStateStreamingController {
          */
         private void streamWithStateUpdates(
                 RunAgentInput input, String userContent, String messageId,
-                State runState, DocumentStream documentStream,
+                State runState, java.util.Map<String, Object> priorState,
+                DocumentStream documentStream,
                 AssistantMessageDraft assistantMessage,
                 List<Event> deferredEvents, AgentSubscriber subscriber)
                 throws InterruptedException {
@@ -377,13 +379,16 @@ public class SharedStateStreamingController {
                 subscriber.onNewToolCall(call);
             }
 
-            // Final state snapshot with the complete document. Always sent when
-            // there is a document, so it replaces the last preview even when the
-            // complete value is equal in length or shorter.
+            // Final state snapshot with the complete document. Sent whenever a
+            // valid complete write_document call arrived, so it replaces the
+            // last draft even when it is equal in length, shorter or blank.
+            // Without one, drafts were never confirmed: put the prior state back.
             String finalDoc = documentStream.finalDocument();
-            if (StringUtils.hasText(finalDoc)) {
+            if (finalDoc != null) {
                 runState.set("document", finalDoc);
                 this.emitEvent(stateSnapshotEvent(runState), subscriber);
+            } else if (documentStream.previewPublished()) {
+                this.emitEvent(new StateSnapshotEvent(priorState), subscriber);
             }
         }
 

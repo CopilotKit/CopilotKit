@@ -18,9 +18,10 @@ import java.util.Map;
  *   <li>A preview is published only after it has grown by at least
  *       {@link #MIN_PREVIEW_STEP} characters (or no longer extends the last
  *       preview), to limit how many state events one document causes.</li>
- *   <li>The final document comes from the complete arguments of the merged
- *       tool call, parsed as JSON. It replaces any preview, even when it is
- *       equal in length or shorter.</li>
+ *   <li>The final document comes only from the complete arguments of the
+ *       merged tool call, parsed as JSON. It replaces any preview, even when
+ *       it is equal in length, shorter, or blank. Without valid complete
+ *       arguments there is no final document, and previews are discarded.</li>
  * </ul>
  *
  * <p>Thread-safe: the reactive stream may deliver chunks on different threads.
@@ -71,37 +72,31 @@ final class DocumentStream {
     }
 
     /**
-     * The document to store at the end of a successful run: the complete
-     * value when the merged call arrived, else the best partial value.
+     * The document to store at the end of the run: the {@code content} of the
+     * complete {@code write_document} arguments, or {@code null} when no
+     * valid complete call arrived. Drafts are never promoted to the final
+     * document.
      */
     synchronized String finalDocument() {
-        if (finalDocument != null) {
-            return finalDocument;
-        }
-        String best = null;
-        for (StringBuilder args : partialArgs.values()) {
-            String value = partialContent(args.toString());
-            if (value != null) {
-                best = value;
-            }
-        }
-        return best;
+        return finalDocument;
     }
 
-    /** Parses {@code content} from complete arguments JSON; falls back to the partial parser. */
+    /**
+     * Parses {@code content} from complete arguments JSON.
+     *
+     * @return the text value, or {@code null} when the arguments are not valid
+     *         JSON or {@code content} is not a top-level string
+     */
     static String completeContent(String argsJson) {
         if (argsJson == null) {
             return null;
         }
         try {
             JsonNode content = JSON.readTree(argsJson).get("content");
-            if (content != null && content.isTextual()) {
-                return content.asText();
-            }
-        } catch (Exception ignored) {
-            // Not complete JSON: use the partial parser below.
+            return content != null && content.isTextual() ? content.asText() : null;
+        } catch (Exception e) {
+            return null;
         }
-        return partialContent(argsJson);
     }
 
     /**

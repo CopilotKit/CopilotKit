@@ -31,6 +31,8 @@ class InvalidAgUiRequestTest {
 
     private final MockMvc mvc = MockMvcBuilders
             .standaloneSetup(new ByocHashbrownController(new AgUiService(), mock(ChatModel.class)),
+                    new AgentConfigController(new AgUiService(), mock(ChatModel.class),
+                            new com.fasterxml.jackson.databind.ObjectMapper()),
                     new FailingController())
             // Same order as in the app: the 400 advice runs before the
             // CVDIAG catch-all, which would otherwise answer 500.
@@ -40,6 +42,14 @@ class InvalidAgUiRequestTest {
     @Test
     void malformedJsonIs400() throws Exception {
         mvc.perform(post("/byoc-hashbrown/run").contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void malformedJsonOnAgentConfigIs400() throws Exception {
+        // AgentConfigController also reads forwardedProps from the raw body;
+        // the AG-UI parse must run first so this is a 400, not a 500.
+        mvc.perform(post("/agent-config/run").contentType(MediaType.APPLICATION_JSON).content("{"))
                 .andExpect(status().isBadRequest());
     }
 

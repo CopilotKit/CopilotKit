@@ -53,7 +53,24 @@ class DocumentStreamTest {
         assertThat(stream.onPartial("c1", "a")).hasSize(DocumentStream.MIN_PREVIEW_STEP);
         assertThat(stream.onPartial("c1", "bbb")).isNull();
         assertThat(stream.previewPublished()).isTrue();
-        // Without a merged call, the best partial value is the final document.
-        assertThat(stream.finalDocument()).hasSize(DocumentStream.MIN_PREVIEW_STEP + 3);
+        // A draft is never promoted: without a merged call there is no final document.
+        assertThat(stream.finalDocument()).isNull();
+    }
+
+    @Test
+    void invalidCompleteArgumentsGiveNoFinalDocument() {
+        DocumentStream stream = new DocumentStream();
+        stream.onPartial("c1", "{\"content\":\"" + "c".repeat(DocumentStream.MIN_PREVIEW_STEP));
+        stream.onComplete("{\"content\":\"" + "c".repeat(DocumentStream.MIN_PREVIEW_STEP)); // cut off
+        assertThat(stream.finalDocument()).isNull();
+        stream.onComplete("{\"content\":42}");
+        assertThat(stream.finalDocument()).isNull();
+    }
+
+    @Test
+    void whitespaceOnlyCompleteValueIsAFinalDocument() {
+        DocumentStream stream = new DocumentStream();
+        stream.onComplete("{\"content\":\"\\n\\n\"}");
+        assertThat(stream.finalDocument()).isEqualTo("\n\n");
     }
 }

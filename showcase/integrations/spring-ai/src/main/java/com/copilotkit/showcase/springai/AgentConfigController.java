@@ -55,6 +55,9 @@ public class AgentConfigController {
 
     @PostMapping("/agent-config/run")
     public ResponseEntity<SseEmitter> run(@RequestBody String rawBody) throws Exception {
+        // Parse first: a malformed body becomes InvalidAgUiRequestException
+        // (HTTP 400) before the forwardedProps read below.
+        RunAgentInput input = agUiService.parse(rawBody);
         JsonNode root = objectMapper.readTree(rawBody);
         JsonNode forwarded = root.path("forwardedProps");
 
@@ -69,7 +72,6 @@ public class AgentConfigController {
 
         String systemPrompt = buildSystemPrompt(tone, expertise, length);
 
-        RunAgentInput input = agUiService.parse(rawBody);
         StreamingToolAgent perRequestAgent = buildAgent(systemPrompt);
 
         SseEmitter emitter = agUiService.runAgent(perRequestAgent, input);

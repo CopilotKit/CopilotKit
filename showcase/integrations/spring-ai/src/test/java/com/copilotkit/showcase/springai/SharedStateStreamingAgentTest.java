@@ -193,4 +193,30 @@ class SharedStateStreamingAgentTest {
         assertThat(types).contains(EventType.RUN_ERROR);
         assertThat(types.indexOf(EventType.STATE_SNAPSHOT)).isLessThan(types.indexOf(EventType.RUN_ERROR));
     }
+
+    @Test
+    void whitespaceOnlyFinalDocumentReplacesThePriorOne() throws Exception {
+        fragments = List.of("{\"content\":\"\\n\\n\"}");
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("document", "OLD")));
+
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        assertThat(((Map<?, ?>) snapshots.get(0).snapshot()).get("document")).isEqualTo("\n\n");
+    }
+
+    @Test
+    void draftsWithoutValidCompleteArgumentsAreDiscarded() throws Exception {
+        // The stream ends normally, but the merged arguments are cut-off JSON.
+        fragments = List.of("{\"content\":\"", "e".repeat(80));
+        Map<String, Object> prior = new LinkedHashMap<>(Map.of("document", "OLD", "other", "keep"));
+
+        List<Event> events = run(prior);
+
+        assertThat(deltas(events)).isNotEmpty();
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        assertThat(snapshots.get(0).snapshot()).isEqualTo(prior);
+        assertThat(events.stream().map(Event::type)).doesNotContain(EventType.RUN_ERROR);
+    }
 }

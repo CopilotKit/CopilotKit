@@ -75,8 +75,9 @@ below are the ones where those primitives are genuinely unavailable.
   after each 32 new characters, and never end on a cut-off escape
   sequence. The complete arguments of the merged call give the final
   document, sent once as a full `STATE_SNAPSHOT` (it replaces the last
-  draft even when it is equal or shorter). If the run fails after a
-  draft, the caller's prior state is restored. Spring AI 1.0.1 merged
+  draft even when it is equal, shorter or blank). Drafts are never
+  promoted: if the run fails, or ends without valid complete
+  arguments, the caller's prior state is restored. Spring AI 1.0.1 merged
   the deltas inside `OpenAiApi.chatCompletionStream(...)`, so this demo
   could not stream before.
 
