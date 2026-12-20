@@ -1,0 +1,196 @@
+package com.copilotkit.showcase.springai;
+
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.agui.community.core.event.EventType;
+import com.agui.community.core.event.JsonPatchOperation;
+import com.agui.community.core.event.StateDeltaEvent;
+import com.agui.community.core.event.StateSnapshotEvent;
+import com.agui.community.core.message.UserMessage;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Drives the shared-state streaming agent against a stub OpenAI server that
+ * streams write_document argument fragments.
+ */
+class SharedStateStreamingAgentTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private HttpServer server;
+    private volatile List<String> fragments = List.of();
+    private volatile boolean failAfterFragments;
+    private ConfigurableApplicationContext context;
+
+    @BeforeEach
+    void start() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (OutputStream out = exchange.getResponseBody()) {
+                send(out, toolCallChunk("call_1", "write_document", ""));
+                for (String fragment : fragments) {
+                    send(out, toolCallChunk(null, null, fragment));
+                }
+                if (failAfterFragments) {
+                    out.write("data: {not json\n\n".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    return;
+                }
+                send(out, Map.of("id", "c1", "object", "chat.completion.chunk", "created", 1,
+                        "model", "stub", "choices", List.of(Map.of("index", 0, "delta", Map.of(),
+                                "finish_reason", "tool_calls"))));
+                out.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.start();
+        context = new SpringApplicationBuilder(Application.class)
+                .web(WebApplicationType.NONE)
+                .run("--spring.ai.openai.base-url=http://127.0.0.1:" + server.getAddress().getPort(),
+                        "--spring.ai.openai.api-key=test-key-not-used",
+                        "--spring.ai.openai.chat.max-retries=0");
+    }
+
+    @AfterEach
+    void stop() {
+        context.close();
+        server.stop(0);
+    }
+
+    private static Map<String, Object> toolCallChunk(String id, String name, String args) {
+        Map<String, Object> function = new LinkedHashMap<>();
+        if (name != null) {
+            function.put("name", name);
+        }
+        function.put("arguments", args);
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("index", 0);
+        if (id != null) {
+            call.put("id", id);
+            call.put("type", "function");
+        }
+        call.put("function", function);
+        Map<String, Object> delta = new LinkedHashMap<>();
+        delta.put("role", "assistant");
+        delta.put("tool_calls", List.of(call));
+        Map<String, Object> choice = new LinkedHashMap<>();
+        choice.put("index", 0);
+        choice.put("delta", delta);
+        choice.put("finish_reason", null);
+        return Map.of("id", "c1", "object", "chat.completion.chunk", "created", 1,
+                "model", "stub", "choices", List.of(choice));
+    }
+
+    private static void send(OutputStream out, Object chunk) throws java.io.IOException {
+        out.write(("data: " + JSON.writeValueAsString(chunk) + "\n\n").getBytes(StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    private List<Event> run(Map<String, Object> priorState) throws Exception {
+        List<Event> events = new CopyOnWriteArrayList<>();
+        CountDownLatch done = new CountDownLatch(1);
+        AgentSubscriber subscriber = new AgentSubscriber() {
+            @Override
+            public void onEvent(Event event) {
+                events.add(event);
+            }
+
+            @Override
+            public void onRunFinalized(AgentSubscriberParams params) {
+                done.countDown();
+            }
+
+            @Override
+            public void onRunFailed(AgentSubscriberParams params, Throwable throwable) {
+                done.countDown();
+            }
+        };
+        var agent = new SharedStateStreamingController.SharedStateStreamingAgent(
+                context.getBean(ChatModel.class));
+        agent.runAgent(new RunAgentInput("t1", "r1", priorState,
+                List.of(new UserMessage("u1", "write something")), List.of(), List.of(), null),
+                subscriber);
+        assertThat(done.await(30, TimeUnit.SECONDS)).isTrue();
+        return events;
+    }
+
+    private static List<StateDeltaEvent> deltas(List<Event> events) {
+        return events.stream().filter(StateDeltaEvent.class::isInstance)
+                .map(StateDeltaEvent.class::cast).toList();
+    }
+
+    private static List<StateSnapshotEvent> snapshots(List<Event> events) {
+        return events.stream().filter(StateSnapshotEvent.class::isInstance)
+                .map(StateSnapshotEvent.class::cast).toList();
+    }
+
+    @Test
+    void draftsPatchOnlyTheDocumentAndFinalSnapshotHasTheExactDocument() throws Exception {
+        String body = "a".repeat(70);
+        // The escape for the final quote is split after its backslash. A draft
+        // of the same length ("...hello \") must never be shown, and the final
+        // document must end in a quote.
+        fragments = List.of("{\"content\":\"", body.substring(0, 35), body.substring(35),
+                "hello \\", "\"\"}");
+
+        List<Event> events = run(new LinkedHashMap<>(Map.of("other", "keep")));
+
+        List<StateDeltaEvent> deltas = deltas(events);
+        assertThat(deltas).isNotEmpty();
+        for (StateDeltaEvent delta : deltas) {
+            assertThat(delta.delta()).hasSize(1);
+            JsonPatchOperation op = delta.delta().get(0);
+            assertThat(op.path()).isEqualTo("/document");
+            assertThat((String) op.value()).doesNotContain("\\");
+        }
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> finalState = (Map<String, Object>) snapshots.get(0).snapshot();
+        assertThat(finalState).containsEntry("document", body + "hello \"")
+                .containsEntry("other", "keep");
+        assertThat(events.stream().map(Event::type)).doesNotContain(EventType.RUN_ERROR);
+    }
+
+    @Test
+    void failedStreamAfterADraftRestoresThePriorState() throws Exception {
+        fragments = List.of("{\"content\":\"", "d".repeat(80));
+        failAfterFragments = true;
+        Map<String, Object> prior = new LinkedHashMap<>(Map.of("document", "OLD", "other", "keep"));
+
+        List<Event> events = run(prior);
+
+        assertThat(deltas(events)).isNotEmpty();
+        List<StateSnapshotEvent> snapshots = snapshots(events);
+        assertThat(snapshots).hasSize(1);
+        assertThat(snapshots.get(0).snapshot()).isEqualTo(prior);
+        List<EventType> types = new ArrayList<>(events.stream().map(Event::type).toList());
+        assertThat(types).contains(EventType.RUN_ERROR);
+        assertThat(types.indexOf(EventType.STATE_SNAPSHOT)).isLessThan(types.indexOf(EventType.RUN_ERROR));
+    }
+}

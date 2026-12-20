@@ -117,6 +117,12 @@ agents["gen-ui-agent"] = createAgent("/gen-ui-agent/run");
 // no research_agent/writing_agent/critique_agent tools — the run produced a
 // final summary but zero subagent cards. Override to the dedicated controller.
 agents["subagents"] = createAgent("/subagents/run");
+// shared-state-streaming likewise has a dedicated Java controller
+// (SharedStateStreamingController @ /shared-state-streaming/run) that owns the
+// write_document tool and streams the growing document into state. The
+// shared-root registration routed it to the default StreamingToolAgent, which
+// has no write_document tool, so the document panel never filled.
+agents["shared-state-streaming"] = createAgent("/shared-state-streaming/run");
 agents["default"] = createAgent();
 
 console.log(

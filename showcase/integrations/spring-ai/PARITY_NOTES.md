@@ -66,14 +66,19 @@ below are the ones where those primitives are genuinely unavailable.
   can render once enough fields are present.
 
 - **shared-state-streaming** — Ported (since the Spring AI 2.1 upgrade).
-  `SharedStateStreamingController` streams the model call and reads the
-  raw `write_document` argument deltas, which Spring AI 2 exposes as
-  partial `ToolCallPart`s (attribute `partial=true`) before the final
-  merged tool call. It appends the deltas, parses the partial `content`
-  value and emits a `STATE_SNAPSHOT` with the growing `state.document`
-  for each delta. Spring AI 1.0.1 merged the deltas inside
-  `OpenAiApi.chatCompletionStream(...)`, so this demo could not stream
-  before. The controller emits full snapshots, not `STATE_DELTA`.
+  The page's `shared-state-streaming` agent is routed to
+  `SharedStateStreamingController` (`/shared-state-streaming/run`). It
+  streams the model call and reads the raw `write_document` argument
+  deltas, which Spring AI 2 exposes as partial `ToolCallPart`s (attribute
+  `partial=true`) before the final merged tool call. Drafts of
+  `state.document` go out as `STATE_DELTA` patches of `/document` only,
+  after each 32 new characters, and never end on a cut-off escape
+  sequence. The complete arguments of the merged call give the final
+  document, sent once as a full `STATE_SNAPSHOT` (it replaces the last
+  draft even when it is equal or shorter). If the run fails after a
+  draft, the caller's prior state is restored. Spring AI 1.0.1 merged
+  the deltas inside `OpenAiApi.chatCompletionStream(...)`, so this demo
+  could not stream before.
 
 - **reasoning-custom**, **reasoning-default** — Ported through the
   dedicated `ReasoningController` at `/reasoning/`. It calls the OpenAI

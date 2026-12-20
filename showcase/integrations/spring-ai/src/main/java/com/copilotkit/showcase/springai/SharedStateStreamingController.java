@@ -5,6 +5,9 @@ import com.copilotkit.showcase.springai.agui.AgentSubscriber;
 import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
 import com.agui.community.core.agent.RunAgentInput;
 import com.agui.community.core.event.Event;
+import com.agui.community.core.event.JsonPatchOperation;
+import com.agui.community.core.event.StateDeltaEvent;
+import com.agui.community.core.event.StateSnapshotEvent;
 import com.copilotkit.showcase.springai.agui.AGUIException;
 import com.agui.community.core.message.FunctionCall;
 import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
@@ -66,11 +69,15 @@ import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEv
  *
  * <p><b>Implementation approach:</b> Spring AI 2's {@code ChatClient.stream()}
  * delivers each raw tool-call argument delta as a partial
- * {@link ToolCallPart}. We append the deltas for {@code write_document},
- * extract the partial value of the {@code content} JSON key and emit a
- * {@code STATE_SNAPSHOT} with the growing document. (Spring AI 1.0.1 merged
- * the deltas before the controller saw them, so this demo could not stream
- * until the Spring AI 2 upgrade.)
+ * {@link ToolCallPart}. {@link DocumentStream} appends the deltas for
+ * {@code write_document} and decodes the partial {@code content} value. Drafts
+ * go out as a {@code STATE_DELTA} that patches only {@code /document}, and only
+ * after the draft has grown by {@link DocumentStream#MIN_PREVIEW_STEP}
+ * characters. The complete arguments of the merged tool call give the final
+ * document, sent once as a full {@code STATE_SNAPSHOT}. If the run fails after
+ * a draft, the caller's prior state is restored with a snapshot. (Spring AI
+ * 1.0.1 merged the deltas before the controller saw them, so this demo could
+ * not stream until the Spring AI 2 upgrade.)
  */
 @RestController
 public class SharedStateStreamingController {
@@ -123,6 +130,10 @@ public class SharedStateStreamingController {
 
             State runState = State.from(input.state());
             this.state = runState;
+            // The caller's state before this run, restored if the run fails
+            // after document previews were published.
+            java.util.Map<String, Object> priorState = new java.util.LinkedHashMap<>(runState.getState());
+            DocumentStream documentStream = new DocumentStream();
 
             // RUN_STARTED must precede every terminal RUN_ERROR — AG-UI clients
             // drop a RUN_ERROR that arrives without a started run, hanging the
@@ -168,9 +179,15 @@ public class SharedStateStreamingController {
 
             try {
                 streamWithStateUpdates(input, userContent, messageId, runState,
-                        assistantMessage, deferredEvents, subscriber);
+                        documentStream, assistantMessage, deferredEvents, subscriber);
             } catch (Exception e) {
                 log.error("Agent run failed", e);
+                // Previews are drafts. If the run fails before the complete
+                // write_document call, put the caller's prior state back so a
+                // draft is not left in place as the document.
+                if (documentStream.previewPublished()) {
+                    this.emitEvent(new StateSnapshotEvent(priorState), subscriber);
+                }
                 // textMessageStart was already emitted — close the message
                 // before RUN_ERROR so subscribers tear down cleanly, then
                 // finalize so the SSE stream completes (no double textMessageEnd:
@@ -199,17 +216,15 @@ public class SharedStateStreamingController {
 
         /**
          * Streams the LLM response with tool execution disabled. When the model
-         * generates a {@code write_document} tool call, the growing arguments
-         * string is parsed per-chunk to extract the partial {@code content}
-         * value, and a {@code STATE_SNAPSHOT} is emitted for each increment.
-         *
-         * <p>This produces the per-token state-streaming effect: the frontend
-         * sees {@code state.document} grow character-by-character as the LLM
-         * generates the tool call arguments.
+         * generates a {@code write_document} tool call, the argument deltas go to
+         * {@link DocumentStream}, which returns drafts to publish as
+         * {@code STATE_DELTA} patches of {@code /document}. The final document is
+         * sent as a full {@code STATE_SNAPSHOT} at the end.
          */
         private void streamWithStateUpdates(
                 RunAgentInput input, String userContent, String messageId,
-                State runState, AssistantMessageDraft assistantMessage,
+                State runState, DocumentStream documentStream,
+                AssistantMessageDraft assistantMessage,
                 List<Event> deferredEvents, AgentSubscriber subscriber)
                 throws InterruptedException {
 
@@ -217,12 +232,7 @@ public class SharedStateStreamingController {
             AtomicReference<Throwable> streamError = new AtomicReference<>();
             CountDownLatch latch = new CountDownLatch(1);
 
-            // Track the write_document tool call arguments as they accumulate
-            AtomicReference<String> lastDocContent = new AtomicReference<>("");
             CopyOnWriteArrayList<DetectedToolCall> detectedToolCalls = new CopyOnWriteArrayList<>();
-            // Raw write_document argument text built up from the streamed
-            // deltas, keyed by tool call id.
-            java.util.Map<String, StringBuilder> partialArgs = new java.util.concurrent.ConcurrentHashMap<>();
 
             // Register the write_document tool so the model knows about it,
             // but disable internal tool execution so Spring AI doesn't
@@ -269,7 +279,8 @@ public class SharedStateStreamingController {
                                 // StateStreamingMiddleware(StateItem(...)): as the LLM
                                 // streams the `write_document` tool's `content` argument,
                                 // forward the growing partial value into state.document
-                                // and emit a STATE_SNAPSHOT so the UI re-renders per token.
+                                // as a STATE_DELTA draft so the UI re-renders while the
+                                // model writes.
                                 //
                                 // Spring AI 2 emits each raw argument delta as a
                                 // ToolCallPart with attribute partial=true (the merged
@@ -285,14 +296,14 @@ public class SharedStateStreamingController {
                                         continue;
                                     }
                                     String key = tc.id() != null ? tc.id() : "index-" + tcp.attributes().get("partIndex");
-                                    StringBuilder args = partialArgs.computeIfAbsent(key, k -> new StringBuilder());
-                                    args.append(tc.arguments());
-                                    String partialContent = extractContentValue(args.toString());
-                                    if (partialContent != null
-                                            && partialContent.length() > lastDocContent.get().length()) {
-                                        lastDocContent.set(partialContent);
-                                        runState.set("document", partialContent);
-                                        this.emitEvent(stateSnapshotEvent(runState), subscriber);
+                                    String preview = documentStream.onPartial(key, tc.arguments());
+                                    if (preview != null) {
+                                        // Draft update: patch only /document, not the
+                                        // whole state. runState keeps the caller's value
+                                        // until the complete call arrives.
+                                        this.emitEvent(new StateDeltaEvent(List.of(
+                                                new JsonPatchOperation("add", "/document", preview))),
+                                                subscriber);
                                     }
                                 }
 
@@ -305,22 +316,10 @@ public class SharedStateStreamingController {
                                         detectedToolCalls.add(new DetectedToolCall(
                                                 tc.id(), tc.name(), tc.arguments()));
 
-                                        // If this is a write_document call, extract
-                                        // the partial content from the growing args
-                                        if ("write_document".equals(tc.name())
-                                                && tc.arguments() != null) {
-                                            String partialContent = extractContentValue(
-                                                    tc.arguments());
-                                            String prev = lastDocContent.get();
-                                            if (partialContent != null
-                                                    && partialContent.length() > prev.length()) {
-                                                lastDocContent.set(partialContent);
-                                                // Forward tool argument -> state key
-                                                runState.set("document", partialContent);
-                                                this.emitEvent(
-                                                        stateSnapshotEvent(runState),
-                                                        subscriber);
-                                            }
+                                        // The complete arguments are authoritative for
+                                        // the final document (see DocumentStream).
+                                        if ("write_document".equals(tc.name())) {
+                                            documentStream.onComplete(tc.arguments());
                                         }
                                     }
                                 }
@@ -378,8 +377,10 @@ public class SharedStateStreamingController {
                 subscriber.onNewToolCall(call);
             }
 
-            // Final state snapshot with the complete document
-            String finalDoc = lastDocContent.get();
+            // Final state snapshot with the complete document. Always sent when
+            // there is a document, so it replaces the last preview even when the
+            // complete value is equal in length or shorter.
+            String finalDoc = documentStream.finalDocument();
             if (StringUtils.hasText(finalDoc)) {
                 runState.set("document", finalDoc);
                 this.emitEvent(stateSnapshotEvent(runState), subscriber);
@@ -390,70 +391,14 @@ public class SharedStateStreamingController {
         private record DetectedToolCall(String id, String name, String arguments) {}
 
         /**
-         * Extracts the value of the {@code "content"} key from a partial JSON
-         * arguments string. Since the arguments are streamed incrementally, the
-         * JSON may be incomplete (e.g. {@code {"content": "Once upon a ti}).
-         *
-         * <p>Strategy: find {@code "content"} key, skip to the opening quote of
-         * the value, then extract everything up to the closing quote or end of
-         * string. Handles JSON escape sequences (\\, \", \n, \t, etc.) to
-         * reconstruct the actual content string.
+         * Extracts the decoded {@code "content"} value from a possibly
+         * incomplete arguments JSON string. See
+         * {@link DocumentStream#partialContent(String)}.
          *
          * @return the partial content string, or null if not found
          */
         static String extractContentValue(String argsJson) {
-            if (argsJson == null) return null;
-
-            // Find "content" key — look for "content" followed by optional
-            // whitespace and a colon
-            int keyIdx = argsJson.indexOf("\"content\"");
-            if (keyIdx < 0) {
-                // Also try single-key shorthand (some models omit quotes on keys)
-                keyIdx = argsJson.indexOf("content");
-                if (keyIdx < 0) return null;
-            }
-
-            // Skip past the key and find the colon
-            int colonIdx = argsJson.indexOf(':', keyIdx + 7);
-            if (colonIdx < 0) return null;
-
-            // Skip whitespace after colon
-            int valueStart = colonIdx + 1;
-            while (valueStart < argsJson.length()
-                    && Character.isWhitespace(argsJson.charAt(valueStart))) {
-                valueStart++;
-            }
-
-            if (valueStart >= argsJson.length()) return null;
-
-            // The value should start with a quote
-            if (argsJson.charAt(valueStart) != '"') return null;
-            valueStart++; // skip opening quote
-
-            // Extract the value, handling escape sequences
-            StringBuilder value = new StringBuilder();
-            for (int i = valueStart; i < argsJson.length(); i++) {
-                char c = argsJson.charAt(i);
-                if (c == '\\' && i + 1 < argsJson.length()) {
-                    char next = argsJson.charAt(i + 1);
-                    switch (next) {
-                        case '"' -> { value.append('"'); i++; }
-                        case '\\' -> { value.append('\\'); i++; }
-                        case 'n' -> { value.append('\n'); i++; }
-                        case 't' -> { value.append('\t'); i++; }
-                        case 'r' -> { value.append('\r'); i++; }
-                        case '/' -> { value.append('/'); i++; }
-                        default -> value.append(c);
-                    }
-                } else if (c == '"') {
-                    // End of string value
-                    break;
-                } else {
-                    value.append(c);
-                }
-            }
-
-            return value.toString();
+            return DocumentStream.partialContent(argsJson);
         }
 
         private static final String SYSTEM_PROMPT =

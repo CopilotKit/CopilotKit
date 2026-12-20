@@ -20,8 +20,8 @@ Watch the document panel fill in as the agent writes.
 
 ## Technical Details
 
-The Java `SharedStateStreamingController` handles `/shared-state-streaming/run` through `AgUiService`. It streams the model call with `ChatClient.stream()` and does not let Spring AI run the tool.
+The runtime route (`/api/copilotkit`) sends the `shared-state-streaming` agent to the Java `SharedStateStreamingController` at `/shared-state-streaming/run`. It streams the model call with `ChatClient.stream()` and does not let Spring AI run the tool.
 
-Since Spring AI 2, each raw tool-call argument delta arrives as a partial `ToolCallPart` (attribute `partial=true`); the merged tool call only arrives in the final chunk. The controller appends the `write_document` deltas, parses the partial value of `content`, writes it to `state.document` and emits a `STATE_SNAPSHOT` for each delta. (Spring AI 1.0.1 merged the deltas before the controller could see them, so this demo did not stream before the Spring AI 2 upgrade.)
+Since Spring AI 2, each raw tool-call argument delta arrives as a partial `ToolCallPart` (attribute `partial=true`); the merged tool call only arrives in the final chunk. The controller appends the `write_document` deltas and parses the partial value of `content`. Drafts go out as a `STATE_DELTA` that patches only `/document`, after each 32 new characters, and never end on a cut-off escape sequence. The complete arguments of the merged call give the final document, sent once as a full `STATE_SNAPSHOT`. If the run fails after a draft, the prior state is restored. (Spring AI 1.0.1 merged the deltas before the controller could see them, so this demo did not stream before the Spring AI 2 upgrade.)
 
 On the frontend, `useAgent` subscribes to `UseAgentUpdate.OnStateChanged` and `UseAgentUpdate.OnRunStatusChanged`, which re-render the document panel and the run indicator.
