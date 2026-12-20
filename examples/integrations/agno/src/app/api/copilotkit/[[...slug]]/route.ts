@@ -11,10 +11,16 @@ const runtime = new CopilotRuntime({
   agents: {
     default: createDefaultAgent(),
   },
-  // `access: "owner"` (also the default) refuses thread list and clear without `identifyUser`; none is set here, so both return 403.
-  // A thread id stays a bearer secret: its holder can read, continue, stop or connect to it. "open" lets any caller list and clear
-  // every thread: unsafe for any deployment more than one person can reach. Omitted with CPK_INTELLIGENCE_API_KEY (Intelligence
-  // scopes threads per user, warns on `threads`); outside the opt-out block, which the wiring-block check requires verbatim.
+  // Without CPK_INTELLIGENCE_API_KEY, threads use `access: "owner"`. It refuses thread list
+  // and clear when no `identifyUser` is set, and this path sets none, so both return 403.
+  // "owner" is already the default. It is written out to pin it if the default changes,
+  // and so readers see the access model. A thread id stays a bearer secret: its holder
+  // can read, continue, stop or connect to it. "open" lets any caller list and clear
+  // every thread: unsafe for any deployment more than one person can reach.
+  // With CPK_INTELLIGENCE_API_KEY, `threads` is omitted: Intelligence scopes threads per
+  // user through the `identifyUser` below, and warns if `threads` is set. This `threads`
+  // spread sits outside the opt-out block below because CI's wiring-block check requires
+  // that block to be byte-identical across the starters.
   ...(process.env.CPK_INTELLIGENCE_API_KEY
     ? {}
     : { threads: { access: "owner" } }),

@@ -21,10 +21,13 @@ const defaultAgent = new HttpAgent({
 const runtime = new CopilotRuntime({
   agents: { default: defaultAgent },
   runner: new InMemoryAgentRunner(),
-  // `access: "owner"` (also the default) refuses thread list and clear without
-  // `identifyUser`; none is set here, so both return 403. A thread id stays a bearer
-  // secret: its holder can read, continue, stop or connect to it. "open" lets any caller
-  // list and clear every thread: unsafe for any deployment more than one person can reach.
+  // This override never enables Intelligence, so threads use `access: "owner"`. It
+  // refuses thread list and clear when no `identifyUser` is set, and this override
+  // sets none, so both return 403. "owner" is already the default. It is written out
+  // to pin it if the default changes, and so readers see the access model. A thread id
+  // stays a bearer secret: its holder can read, continue, stop or connect to it.
+  // "open" lets any caller list and clear every thread: unsafe for any deployment more
+  // than one person can reach.
   threads: { access: "owner" },
 });
 
