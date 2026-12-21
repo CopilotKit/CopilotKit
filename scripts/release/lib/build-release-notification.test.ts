@@ -28,7 +28,7 @@ function base(
     pyVer: "",
     scope: "monorepo",
     dryRun: false,
-    packageCount: 16,
+    packageCount: 17,
     runUrl: RUN_URL,
     releaseUrl: RELEASE_URL,
     npmUrl: NPM_URL,
@@ -107,7 +107,7 @@ describe("buildReleaseNotification", () => {
     );
     expect(r.shouldPost).toBe(true);
     expect(r.message).toBe(
-      "🚀 *CopilotKit monorepo v1.2.3* published to npm (`latest`, 16 packages) · " +
+      "🚀 *CopilotKit monorepo v1.2.3* published to npm (`latest`, 17 packages) · " +
         `<${RELEASE_URL}|Release notes> · <${NPM_URL}|npm>`,
     );
   });
@@ -124,7 +124,7 @@ describe("buildReleaseNotification", () => {
     );
     expect(r.shouldPost).toBe(true);
     expect(r.message).toBe(
-      "🚀 *CopilotKit monorepo v1.2.3* published to npm (`latest`, 16 packages) · " +
+      "🚀 *CopilotKit monorepo v1.2.3* published to npm (`latest`, 17 packages) · " +
         `<${NPM_URL}|npm>`,
     );
     // The broken "/releases/tag/" empty link must never appear.
@@ -557,7 +557,7 @@ describe("buildReleaseNotification", () => {
     );
     expect(r.shouldPost).toBe(true);
     const expected =
-      "🚀 *CopilotKit monorepo v1.2.3* published to npm (`latest`, 16 packages) · " +
+      "🚀 *CopilotKit monorepo v1.2.3* published to npm (`latest`, 17 packages) · " +
       `<${RELEASE_URL}|Release notes> · <${NPM_URL}|npm>\n` +
       "🐍 *copilotkit (Python SDK) v0.9.0* published to PyPI · " +
       `<${PY_URL}|PyPI>`;
@@ -621,10 +621,10 @@ describe("buildReleaseNotification", () => {
         npmResult: "success",
         npmVer: "1.2.3",
         buildResult: "success",
-        packageCount: 16,
+        packageCount: 17,
       }),
     );
-    expect(r.message).toContain("(`latest`, 16 packages)");
+    expect(r.message).toContain("(`latest`, 17 packages)");
   });
 
   it("packageCount=0 (unknown/degraded) → success line WITHOUT a packages count parenthetical", () => {
@@ -684,7 +684,7 @@ describe("buildReleaseNotification", () => {
     expect(r.shouldPost).toBe(true);
     expect(r.message).not.toContain("  ");
     expect(r.message).toBe(
-      "🚀 *CopilotKit v1.2.3* published to npm (`latest`, 16 packages) · " +
+      "🚀 *CopilotKit v1.2.3* published to npm (`latest`, 17 packages) · " +
         `<${RELEASE_URL}|Release notes> · <${NPM_URL}|npm>`,
     );
   });
