@@ -58,11 +58,13 @@ test("a key is fixtures-only or has a complete upstream policy", () => {
     expect(policy, id).toEqual({
       providers: [expect.stringMatching(/^(openai|anthropic|gemini)$/)],
       models: expect.any(Array),
-      rpm: expect.any(Number),
-      concurrency: expect.any(Number),
+      rpm: 30,
+      concurrency: 6,
     });
     expect(policy.models, id).not.toHaveLength(0);
     // Exact names only: a prefix would admit costlier siblings.
-    expect(policy.models!.join(), id).not.toContain("*");
+    for (const model of policy.models!) {
+      expect(model, id).toMatch(/^(gpt|claude|gemini)-[a-z0-9.-]+$/);
+    }
   }
 });
