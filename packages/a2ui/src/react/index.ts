@@ -9,7 +9,7 @@ import {
 import type { HTMLAttributes, ReactElement } from "react";
 import { basicCatalog } from "../catalogs/basic/catalog";
 import { mountA2ui } from "../dom/mount";
-import type { A2uiClient, MountA2uiOptions } from "../dom/mount";
+import type { MountedA2ui, MountA2uiOptions } from "../dom/mount";
 import type { ProcessableMessagePayload } from "../processing/message-processor";
 import { a2uiInstructions } from "../text/instructions";
 
@@ -40,7 +40,7 @@ export interface UseA2ui {
   /** Processes A2UI messages that arrived as JSON. */
   process: (payload: ProcessableMessagePayload) => void;
   /** The mounted client, once the element is in the page. */
-  client: A2uiClient | undefined;
+  client: MountedA2ui | undefined;
 }
 
 type Input =
@@ -65,8 +65,8 @@ type Input =
 export function useA2ui(options: UseA2uiOptions = {}): UseA2ui {
   const latest = useRef(options);
   latest.current = options;
-  const [client, setClient] = useState<A2uiClient>();
-  const clientRef = useRef<A2uiClient | undefined>(undefined);
+  const [client, setClient] = useState<MountedA2ui>();
+  const clientRef = useRef<MountedA2ui | undefined>(undefined);
   // Every input in order, so a remount (StrictMode, a moved element) renders
   // the same surfaces again. Each reply keeps only its latest text.
   const inputs = useRef<Input[]>([]);
@@ -142,4 +142,44 @@ export function A2uiSurfaces({
   ...props
 }: A2uiSurfacesProps): ReactElement {
   return createElement("div", { ...props, ref: a2ui.ref });
+}
+
+/** Props of {@link A2uiClient}: the options of {@link useA2ui} and the element's attributes. */
+export interface A2uiClientProps
+  extends UseA2uiOptions, Omit<HTMLAttributes<HTMLDivElement>, "onError"> {}
+
+/**
+ * Renders the A2UI in a conversation. Give it the messages and an `onAction`
+ * that sends each action to the agent. Send `a2uiInstructions()` to the agent
+ * so it knows how to answer. For `write`, `process` or the instructions of
+ * your own catalogs, use {@link useA2ui}.
+ *
+ * @example
+ * ```tsx
+ * <A2uiClient
+ *   messages={agent.messages}
+ *   onAction={(message) => send(JSON.stringify(message))}
+ * />
+ * ```
+ */
+export function A2uiClient({
+  messages,
+  catalogs,
+  components,
+  styles,
+  version,
+  onAction,
+  onError,
+  ...props
+}: A2uiClientProps): ReactElement {
+  const a2ui = useA2ui({
+    messages,
+    catalogs,
+    components,
+    styles,
+    version,
+    onAction,
+    onError,
+  });
+  return createElement(A2uiSurfaces, { ...props, a2ui });
 }

@@ -8,7 +8,7 @@ Your agent answers with A2UI, over A2A or your own transport. You want to show t
 
 The package has three entry points:
 
-- `@copilotkit/a2ui/react`: `useA2ui` and `A2uiSurfaces`, for React apps. React is an optional peer dependency.
+- `@copilotkit/a2ui/react`: the `A2uiClient` component and the `useA2ui` hook, for React apps. React is an optional peer dependency.
 - `@copilotkit/a2ui/dom`: `mountA2ui`, the renderers of the basic components, and their styles.
 - `@copilotkit/a2ui`: the engine and the catalogs. It has no DOM code.
 
@@ -35,24 +35,21 @@ These examples post the user text and the A2UI instructions to an agent endpoint
 
 ```tsx title="src/AgentUi.tsx"
 import { useState } from "react";
-import { A2uiSurfaces, useA2ui } from "@copilotkit/a2ui/react";
+import { a2uiInstructions } from "@copilotkit/a2ui";
+import { A2uiClient } from "@copilotkit/a2ui/react";
 import type { A2uiReply } from "@copilotkit/a2ui/react";
 
 const AGENT_URL = "https://agent.example.com/chat";
+const instructions = a2uiInstructions();
 
 export function AgentUi() {
   const [messages, setMessages] = useState<A2uiReply[]>([]);
-
-  const a2ui = useA2ui({
-    messages,
-    onAction: (message) => void send(JSON.stringify(message)),
-  });
 
   async function send(text: string) {
     const response = await fetch(AGENT_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, context: a2ui.instructions }),
+      body: JSON.stringify({ text, context: instructions }),
     });
     const content = await response.text();
     setMessages((list) => [
@@ -66,18 +63,24 @@ export function AgentUi() {
       <button type="button" onClick={() => void send("Help me book a table")}>
         Book a table
       </button>
-      <A2uiSurfaces a2ui={a2ui} />
+      <A2uiClient
+        messages={messages}
+        onAction={(message) => void send(JSON.stringify(message))}
+      />
     </div>
   );
 }
 ```
 
-- `messages` is your chat: `{ id, role, content }` objects. `useA2ui` reads the A2UI of each assistant message that has string `content`.
+- `messages` is your chat: `{ id, role, content }` objects. `A2uiClient` reads the A2UI of each assistant message that has string `content`.
 - To render while a reply streams, keep the same `id` and give the longer `content` each time.
-- `A2uiSurfaces` is the element that the surfaces render into. It takes the props of a `div`, for example `className`.
+- `A2uiClient` renders into a `div` and takes the props of a `div`, for example `className`.
 - `onAction` gets each click as an A2UI action message. Send it back to the agent.
+- `a2uiInstructions()` tells the agent how to answer with the basic catalog.
 
-If your agent runs behind the CopilotKit runtime, pass `agent.messages` from `useAgent` as `messages`. Then send the instructions with `useAgentContext({ description: "A2UI", value: a2ui.instructions })`.
+If your agent runs behind the CopilotKit runtime, pass `agent.messages` from `useAgent` as `messages`. Then send the instructions with `useAgentContext({ description: "A2UI", value: a2uiInstructions() })`.
+
+To call `write` or `process` yourself, use the `useA2ui` hook. It takes the same options as the props of `A2uiClient`, and you render its surfaces with `<A2uiSurfaces a2ui={a2ui} />`.
 
 </Tab>
 <Tab value="Plain DOM">
@@ -199,7 +202,7 @@ The `context` holds the values of the action bindings at the time of the click. 
 
 ## Tell the agent how to answer
 
-The agent must know the fence format and the components that your page can render. `instructions` (`client.instructions` or `a2ui.instructions`) holds that text for the first catalog in `catalogs`. The examples above send it with each request. It tells the agent:
+The agent must know the fence format and the components that your page can render. `a2uiInstructions()` returns that text for the basic catalog. For your own catalogs, `client.instructions` and `a2ui.instructions` hold it for the first catalog in `catalogs`. The examples above send it with each request. It tells the agent:
 
 - to write one A2UI JSON message on each line, inside an `a2ui` code fence.
 - the order of the messages: `createSurface`, `updateComponents`, then `updateDataModel`.
@@ -210,11 +213,11 @@ The agent must know the fence format and the components that your page can rende
 To put the instructions in the system prompt on your server, call `a2uiInstructions` there:
 
 ```ts title="server/prompt.ts"
-import { a2uiInstructions, basicCatalog } from "@copilotkit/a2ui";
+import { a2uiInstructions } from "@copilotkit/a2ui";
 
 export const systemPrompt = [
   "You are a helpful assistant.",
-  a2uiInstructions(basicCatalog),
+  a2uiInstructions(),
 ].join("\n\n");
 ```
 
@@ -355,7 +358,7 @@ Set the `--a2ui-*` CSS variables on `.a2ui-surface`, the element that holds each
 
 The package does not include an icon font. To show `Icon` components by name, load Material Symbols on your page, or set `--a2ui-icon-font-family` to an icon font with the same ligatures.
 
-The style rules have zero specificity, so each of your CSS rules for an `a2ui-*` class wins. To put the styles in your own stylesheet, use the `basicCatalogStyles` string from `@copilotkit/a2ui/dom`, and give `styles: false` to `mountA2ui` or `useA2ui`.
+The style rules have zero specificity, so each of your CSS rules for an `a2ui-*` class wins. To put the styles in your own stylesheet, use the `basicCatalogStyles` string from `@copilotkit/a2ui/dom`, and give `styles: false` to `mountA2ui`, `A2uiClient` or `useA2ui`.
 
 ## Use your own Markdown renderer
 

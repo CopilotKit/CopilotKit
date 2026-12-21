@@ -1,5 +1,5 @@
 export { mountA2ui } from "./mount";
-export type { A2uiClient, MountA2uiOptions } from "./mount";
+export type { MountedA2ui, MountA2uiOptions } from "./mount";
 export { renderSurface } from "./renderer";
 export type {
   ChildOptions,

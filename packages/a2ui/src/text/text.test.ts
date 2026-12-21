@@ -61,12 +61,17 @@ describe("createA2uiTextReader", () => {
 });
 
 describe("a2uiInstructions", () => {
+  it("defaults to the basic catalog", () => {
+    expect(a2uiInstructions()).toBe(a2uiInstructions(basicCatalog));
+  });
+
   it("names the catalog, the v1.0 binding and every component schema", () => {
     const text = a2uiInstructions(basicCatalog);
     expect(text).toContain(`"catalogId":"${basicCatalog.id}"`);
     expect(text).toContain('"version":"1.0"');
     expect(text).toContain('{"@path":"/name"}');
     expect(text).toContain("Text supports Markdown");
+    expect(text).toContain("several updateComponents messages");
     const schemas = JSON.parse(text.slice(text.lastIndexOf("\n") + 1));
     expect(Object.keys(schemas)).toEqual([...basicCatalog.components.keys()]);
   });

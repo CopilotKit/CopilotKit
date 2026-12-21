@@ -2,7 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { StrictMode, createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { basicCatalog } from "../catalogs/basic/catalog";
-import { A2uiSurfaces, useA2ui } from "./index";
+import { A2uiClient, A2uiSurfaces, useA2ui } from "./index";
 import type { A2uiReply, UseA2ui, UseA2uiOptions } from "./index";
 
 const lines = [
@@ -101,5 +101,38 @@ describe("useA2ui", () => {
     const dispose = vi.spyOn(client!, "dispose");
     view.unmount();
     expect(dispose).toHaveBeenCalled();
+  });
+});
+
+describe("A2uiClient", () => {
+  it("renders the conversation's A2UI into a div with the given attributes", async () => {
+    const onAction = vi.fn();
+    const view = render(
+      createElement(A2uiClient, {
+        messages: [reply(2)],
+        onAction,
+        className: "surfaces",
+        "aria-label": "Agent UI",
+      }),
+    );
+    const host = view.getByLabelText("Agent UI");
+    expect(host.className).toBe("surfaces");
+    const button = host.querySelector("button");
+    expect(button?.textContent).toBe("Pick");
+    act(() => button?.click());
+    await vi.waitFor(() => expect(onAction).toHaveBeenCalledTimes(1));
+  });
+
+  it("reports bad A2UI to onError", () => {
+    const onError = vi.fn();
+    const bad: A2uiReply = {
+      id: "m2",
+      role: "assistant",
+      content: "```a2ui\n{oops\n```",
+    };
+    render(createElement(A2uiClient, { messages: [bad], onError }));
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "INVALID_JSON" }),
+    );
   });
 });

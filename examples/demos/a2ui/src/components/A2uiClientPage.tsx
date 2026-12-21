@@ -4,8 +4,12 @@ import {
   useAgentContext,
   useCopilotKit,
 } from "@copilotkit/react-core";
-import { readActionMessage, stripA2uiFences } from "@copilotkit/a2ui";
-import { A2uiSurfaces, useA2ui } from "@copilotkit/a2ui/react";
+import {
+  a2uiInstructions,
+  readActionMessage,
+  stripA2uiFences,
+} from "@copilotkit/a2ui";
+import { A2uiClient } from "@copilotkit/a2ui/react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { A2UI_BASIC_AGENT_ID } from "../lib/agent";
@@ -17,6 +21,9 @@ const STARTERS = [
   "Plan a trip: pick dates, a budget and the kind of stay",
 ];
 
+/** Teaches the agent to answer in A2UI with the basic catalog. */
+const A2UI_CONTEXT = { description: "A2UI", value: a2uiInstructions() };
+
 /**
  * Plain A2UI on both ends: the agent writes A2UI v1.0 with the basic catalog
  * in ```a2ui fences, and `@copilotkit/a2ui` renders it with plain DOM. Clicks
@@ -25,12 +32,12 @@ const STARTERS = [
 export function A2uiClientPage() {
   return (
     <CopilotKitProvider runtimeUrl="/api/copilotkit" useSingleEndpoint={false}>
-      <A2uiClient />
+      <Conversation />
     </CopilotKitProvider>
   );
 }
 
-function A2uiClient() {
+function Conversation() {
   const { agent } = useAgent({ agentId: A2UI_BASIC_AGENT_ID });
   const { copilotkit } = useCopilotKit();
   const [log, setLog] = useState<string[]>([]);
@@ -42,16 +49,7 @@ function A2uiClient() {
     void copilotkit.runAgent({ agent });
   };
 
-  const a2ui = useA2ui({
-    messages: agent.messages,
-    onAction: (message) => {
-      setLog((lines) => [...lines, `action ${message.action.name}`]);
-      send(JSON.stringify(message));
-    },
-    onError: (error) =>
-      setLog((lines) => [...lines, `error ${error.code}: ${error.message}`]),
-  });
-  useAgentContext({ description: "A2UI", value: a2ui.instructions });
+  useAgentContext(A2UI_CONTEXT);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -85,7 +83,17 @@ function A2uiClient() {
         })}
         {agent.isRunning ? <p>Agent is writing…</p> : null}
       </section>
-      <A2uiSurfaces a2ui={a2ui} className="a2ui-client__surfaces" />
+      <A2uiClient
+        className="a2ui-client__surfaces"
+        messages={agent.messages}
+        onAction={(message) => {
+          setLog((lines) => [...lines, `action ${message.action.name}`]);
+          send(JSON.stringify(message));
+        }}
+        onError={(error) =>
+          setLog((lines) => [...lines, `error ${error.code}: ${error.message}`])
+        }
+      />
       {agent.messages.length === 0 ? (
         <div className="a2ui-client__starters">
           {STARTERS.map((starter) => (

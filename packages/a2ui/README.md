@@ -4,7 +4,7 @@ Your agent sends A2UI messages and you want to show that UI in the browser. This
 
 It has no runtime dependencies. It works with any transport.
 
-- `@copilotkit/a2ui/react`: `useA2ui` and `A2uiSurfaces`. React is an optional peer dependency.
+- `@copilotkit/a2ui/react`: the `A2uiClient` component, the `useA2ui` hook and `A2uiSurfaces`. React is an optional peer dependency.
 - `@copilotkit/a2ui/dom`: `mountA2ui`, `renderSurface`, and the basic catalog renderers.
 - `@copilotkit/a2ui`: the engine. It has no DOM code.
 
@@ -22,20 +22,18 @@ The agent writes its UI in an `a2ui` code fence, with one A2UI JSON message on e
 
 ```tsx
 import { useState } from "react";
-import { A2uiSurfaces, useA2ui } from "@copilotkit/a2ui/react";
+import { a2uiInstructions } from "@copilotkit/a2ui";
+import { A2uiClient } from "@copilotkit/a2ui/react";
 import type { A2uiReply } from "@copilotkit/a2ui/react";
+
+// Send this to the agent as context or in the system prompt.
+const instructions = a2uiInstructions();
 
 export function AgentUi() {
   const [messages, setMessages] = useState<A2uiReply[]>([]);
 
-  const a2ui = useA2ui({
-    messages, // { id, role, content }: the A2UI of assistant messages renders
-    onAction: (message) => void send(JSON.stringify(message)),
-  });
-
   async function send(text: string) {
-    // Send the instructions to the agent as context or in the system prompt.
-    const content = await askAgent(text, a2ui.instructions);
+    const content = await askAgent(text, instructions);
     setMessages((list) => [
       ...list,
       { id: crypto.randomUUID(), role: "assistant", content },
@@ -47,13 +45,16 @@ export function AgentUi() {
       <button type="button" onClick={() => void send("Book a table")}>
         Book a table
       </button>
-      <A2uiSurfaces a2ui={a2ui} />
+      <A2uiClient
+        messages={messages} // { id, role, content }: the A2UI of assistant messages renders
+        onAction={(message) => void send(JSON.stringify(message))}
+      />
     </div>
   );
 }
 ```
 
-`askAgent` is your transport. To render while a reply streams, keep the same message `id` and give the longer `content` each time.
+`askAgent` is your transport. To render while a reply streams, keep the same message `id` and give the longer `content` each time. `A2uiClient` takes the props of a `div`, for example `className`. To call `write` or `process` yourself, use `useA2ui` with the same options and render `<A2uiSurfaces a2ui={a2ui} />`.
 
 ### Plain DOM
 
@@ -103,14 +104,14 @@ A bad message never stops the stream. The client skips the invalid component, ca
 - the order of the messages, data binding, and how actions come back.
 - the JSON Schema of each component of the catalog.
 
-`instructions` from `useA2ui` and `mountA2ui` is this text for the first catalog in `catalogs`. To put it in the system prompt on your server, call it there:
+`a2uiInstructions()` gives this text for the basic catalog. `instructions` from `useA2ui` and `mountA2ui` is this text for the first catalog in `catalogs`. To put it in the system prompt on your server, call it there:
 
 ```ts
-import { a2uiInstructions, basicCatalog } from "@copilotkit/a2ui";
+import { a2uiInstructions } from "@copilotkit/a2ui";
 
 export const systemPrompt = [
   "You are a helpful assistant.",
-  a2uiInstructions(basicCatalog),
+  a2uiInstructions(),
 ].join("\n\n");
 ```
 
@@ -169,13 +170,13 @@ mountA2ui(document.body, {
 });
 ```
 
-`useA2ui` takes the same `catalogs` and `components` options. `ctx.prop` calls your callback now and again each time the bound data changes.
+`A2uiClient` and `useA2ui` take the same `catalogs` and `components` options. `ctx.prop` calls your callback now and again each time the bound data changes.
 
 For full control, use `MessageProcessor` and `renderSurface` directly: `mountA2ui` is built from them. A framework app can also use the engine alone and render surfaces with its own components.
 
 ## Styles
 
-`mountA2ui` and `useA2ui` add one `<style>` element to the page. To put the `basicCatalogStyles` string in your own CSS, pass `styles: false`. The rules have zero specificity, so your CSS wins. Theme them with CSS custom properties:
+`mountA2ui`, `A2uiClient` and `useA2ui` add one `<style>` element to the page. To put the `basicCatalogStyles` string in your own CSS, pass `styles: false`. The rules have zero specificity, so your CSS wins. Theme them with CSS custom properties:
 
 ```css
 :root {
@@ -201,7 +202,7 @@ This package adds its own names on top:
 
 - `@copilotkit/a2ui`: `a2uiInstructions`, `createA2uiTextReader`, `splitA2uiText`, `stripA2uiFences`, `readActionMessage`.
 - `@copilotkit/a2ui/dom`: `mountA2ui`.
-- `@copilotkit/a2ui/react`: `useA2ui`, `A2uiSurfaces`.
+- `@copilotkit/a2ui/react`: `A2uiClient`, `useA2ui`, `A2uiSurfaces`.
 
 ## Size
 

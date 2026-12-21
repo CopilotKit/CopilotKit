@@ -15,7 +15,7 @@ import type { DomCatalog } from "./renderer";
 export interface MountA2uiOptions {
   /**
    * The catalogs surfaces can use. Defaults to the basic catalog, v1.0 and
-   * v0.9. The first one is the catalog of {@link A2uiClient.instructions}.
+   * v0.9. The first one is the catalog of {@link MountedA2ui.instructions}.
    */
   catalogs?: readonly Catalog[];
   /** The DOM renderers, by component type. Defaults to `basicDomCatalog`. */
@@ -29,12 +29,12 @@ export interface MountA2uiOptions {
   onError?: (error: A2uiErrorPayload) => void;
   /** Adds the basic catalog's styles to the document. Defaults to `true`. */
   styles?: boolean;
-  /** The A2UI version that {@link A2uiClient.instructions} teach. Defaults to `"v1.0"`. */
+  /** The A2UI version that {@link MountedA2ui.instructions} teach. Defaults to `"v1.0"`. */
   version?: ProtocolVersion;
 }
 
 /** A mounted A2UI client. Every surface renders in its own element. */
-export interface A2uiClient {
+export interface MountedA2ui {
   /** The message processor, for anything the client does not cover. */
   readonly processor: MessageProcessor;
   /** Instructions for the agent: the fence format and the catalog's components. */
@@ -73,7 +73,7 @@ export interface A2uiClient {
 export function mountA2ui(
   container: HTMLElement,
   options: MountA2uiOptions = {},
-): A2uiClient {
+): MountedA2ui {
   const doc = container.ownerDocument;
   const catalogs = options.catalogs ?? [basicCatalog, basicCatalogV09];
   const components = options.components ?? basicDomCatalog;
