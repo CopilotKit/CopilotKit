@@ -25,6 +25,11 @@ const services: { name: string; runtimeDeps?: string[] }[] = readJson(
 ).services;
 
 const FIXTURES_ONLY = ["harness", "harness-workers", "omnara"];
+const FAMILY: Record<string, string> = {
+  openai: "gpt",
+  anthropic: "claude",
+  gemini: "gemini",
+};
 
 test("every aimock caller has exactly one named key", () => {
   const demos = services
@@ -61,9 +66,11 @@ test("a key is fixtures-only or has a complete upstream policy", () => {
       concurrency: 6,
     });
     expect(policy.models, id).not.toHaveLength(0);
-    // Exact names only: a prefix would admit costlier siblings.
+    // Exact names from the key's own provider: a prefix would admit costlier
+    // siblings, and another provider's model could never be served.
+    const family = FAMILY[policy.providers![0]];
     for (const model of policy.models!) {
-      expect(model, id).toMatch(/^(gpt|claude|gemini)-[a-z0-9.-]+$/);
+      expect(model, id).toMatch(new RegExp(`^${family}-[a-z0-9.-]+$`));
     }
   }
 });
