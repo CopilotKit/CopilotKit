@@ -6,6 +6,12 @@
     "notice": "LICENSE"
   },
   {
+    "directory": "packages/a2ui",
+    "names": ["@copilotkit/a2ui"],
+    "license": "MIT",
+    "notice": "LICENSE"
+  },
+  {
     "directory": "packages/agentcore-runner",
     "names": ["@copilotkit/agentcore-runner"],
     "license": "MIT",

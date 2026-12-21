@@ -24,6 +24,16 @@ For the API changes, the codemod adds a `TODO(copilotkit-2.0)` comment above eac
 
 See [Adopt from A2UI](/generative-ui/components/from-a2ui) for the steps.
 
+### Render A2UI without the CopilotKit frontend
+
+This section is for you if your 1.x code used `@a2ui/web_core` or `@copilotkit/a2ui-renderer` to render A2UI on a page that has no CopilotKit provider. In 2.0, use `@copilotkit/a2ui`:
+
+1. Install it: `npm install @copilotkit/a2ui`.
+2. Create a `MessageProcessor` with `basicCatalog` and `basicCatalogV09`, and give it the messages from your agent.
+3. Render each surface with `renderSurface` from `@copilotkit/a2ui/dom`.
+
+`MessageProcessor`, `SurfaceModel`, `DataModel`, `Catalog`, and the basic functions keep the names they have in `@a2ui/web_core`. The package reads A2UI v0.9 and v1.0, not v0.8. See [Render A2UI in the browser](/generative-ui/a2ui/client-renderer) for the full setup, and [Add your own components](/generative-ui/a2ui/client-renderer-components) to move a custom catalog.
+
 ## Open Generative UI schemas
 
 This section is for you if your Vue or Angular code uses `OpenGenerativeUIContentSchema` or `GenerateSandboxedUiArgsSchema` as a zod schema. That is, the code:

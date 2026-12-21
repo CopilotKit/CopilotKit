@@ -114,6 +114,8 @@
       // intelligence-delivery-core). Each entry replaces kiira's generated
       // entry for the same key. A new export that is missing here fails loudly
       // with "Cannot find module", so add it here when that happens.
+      "@copilotkit/a2ui": ["./packages/a2ui/src/index.ts"],
+      "@copilotkit/a2ui/dom": ["./packages/a2ui/src/dom/index.ts"],
       "@copilotkit/agentcore-runner": [
         "./packages/agentcore-runner/src/index.ts"
       ],

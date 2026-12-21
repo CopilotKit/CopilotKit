@@ -1,0 +1,304 @@
+---
+title: "Render A2UI in the browser"
+icon: "lucide/Monitor"
+description: "Render A2UI v0.9 and v1.0 surfaces with plain DOM, from any transport, with @copilotkit/a2ui."
+---
+
+Your agent sends A2UI messages over A2A or your own transport, and you want to show that UI in a web page with no CopilotKit frontend. `@copilotkit/a2ui` reads A2UI v0.9 and v1.0 messages, keeps the state of each surface, and renders the 18 basic components with plain DOM.
+
+The package has two entry points:
+
+- `@copilotkit/a2ui`: the message processor and the catalogs. It has no DOM code.
+- `@copilotkit/a2ui/dom`: `renderSurface`, the renderers of the basic components, and their styles.
+
+## Render your first surface
+
+<Steps>
+<Step>
+### Install the package
+
+```bash
+npm install @copilotkit/a2ui
+```
+
+The package has no runtime dependencies.
+</Step>
+
+<Step>
+### Connect your transport
+
+The processor needs two functions from you: one that gets messages from the agent, and one that sends messages to the agent. This example uses server-sent events and `fetch`. Change the URLs to the endpoints of your agent.
+
+```ts title="src/agent-transport.ts"
+import type {
+  A2uiMessage,
+  ClientDataModel,
+  OutboundMessage,
+} from "@copilotkit/a2ui";
+
+const AGENT_URL = "https://agent.example.com";
+
+/** Calls `onMessages` with each batch of A2UI messages from the agent. */
+export function listenToAgent(onMessages: (messages: A2uiMessage[]) => void) {
+  const stream = new EventSource(`${AGENT_URL}/a2ui/stream`);
+  stream.onmessage = (event) => onMessages(JSON.parse(event.data));
+  return () => stream.close();
+}
+
+/** Sends an action or an error message to the agent. */
+export async function sendToAgent(
+  message: OutboundMessage,
+  dataModel: ClientDataModel | undefined,
+) {
+  await fetch(`${AGENT_URL}/a2ui/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message, dataModel }),
+  });
+}
+```
+
+`dataModel` has a value only when a surface asks for it with `sendDataModel: true`. Send it in the metadata of your transport. In A2A, the metadata key is `a2uiClientDataModel`.
+</Step>
+
+<Step>
+### Render the surfaces
+
+Create a `MessageProcessor` with the basic catalogs. Render each surface when the agent creates it, and remove it when the agent deletes it:
+
+```ts title="src/main.ts"
+import {
+  MessageProcessor,
+  basicCatalog,
+  basicCatalogV09,
+} from "@copilotkit/a2ui";
+import {
+  basicDomCatalog,
+  injectBasicCatalogStyles,
+  renderSurface,
+} from "@copilotkit/a2ui/dom";
+import { listenToAgent, sendToAgent } from "./agent-transport";
+
+injectBasicCatalogStyles();
+
+const container = document.body;
+const views = new Map<string, { dispose(): void }>();
+
+export const processor = new MessageProcessor(
+  [basicCatalog, basicCatalogV09],
+  undefined,
+  {
+    outboundListener: (message, dataModel) =>
+      void sendToAgent(message, dataModel),
+  },
+);
+
+processor.onSurfaceCreated((surface) => {
+  const view = renderSurface(surface, container, {
+    components: basicDomCatalog,
+  });
+  views.set(surface.id, view);
+});
+
+processor.onSurfaceDeleted((id) => {
+  views.get(id)?.dispose();
+  views.delete(id);
+});
+
+listenToAgent((messages) => processor.processMessages(messages));
+```
+
+- `basicCatalog` reads A2UI v1.0 surfaces. `basicCatalogV09` reads A2UI v0.9 surfaces.
+- `injectBasicCatalogStyles()` adds the styles of the basic components to the page, one time.
+- `outboundListener` gets each user action and each error, ready to send to the agent.
+</Step>
+</Steps>
+
+## Try it without an agent
+
+Give messages to `processMessages` directly. Add this to the end of `src/main.ts`:
+
+```ts title="src/main.ts"
+processor.processMessages([
+  {
+    version: "1.0",
+    createSurface: { surfaceId: "hello", dataModel: { name: "" } },
+  },
+  {
+    version: "1.0",
+    updateComponents: {
+      surfaceId: "hello",
+      components: [
+        { id: "root", component: "Column", children: ["title", "name", "send"] },
+        { id: "title", component: "Text", text: "## Say hello" },
+        {
+          id: "name",
+          component: "TextField",
+          label: "Name",
+          value: { "@path": "/name" },
+        },
+        {
+          id: "send",
+          component: "Button",
+          child: "send-label",
+          variant: "primary",
+          action: {
+            event: {
+              name: "greet",
+              context: { name: { "@path": "/name" } },
+            },
+          },
+        },
+        { id: "send-label", component: "Text", text: "Send" },
+      ],
+    },
+  },
+]);
+```
+
+Open the page. It shows a heading, a **Name** field, and a **Send** button. Type `Ada` and click **Send**. `sendToAgent` gets this message:
+
+```json
+{
+  "version": "1.0",
+  "action": {
+    "name": "greet",
+    "surfaceId": "hello",
+    "sourceComponentId": "send",
+    "timestamp": "2026-12-21T10:00:00.000Z",
+    "context": { "name": "Ada" },
+    "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  }
+}
+```
+
+The `context` holds the values of the action bindings at the time of the click. A v0.9 surface gets the same message with `"version": "v0.9"`.
+
+## Handle an action in the browser
+
+Some actions do not need the agent, for example a link to a help page. Give an action handler as the second argument of `MessageProcessor`. The handler gets every action. The agent also gets every action through `outboundListener`.
+
+Change the `processor` in `src/main.ts` to:
+
+```ts title="src/main.ts"
+export const processor = new MessageProcessor(
+  [basicCatalog, basicCatalogV09],
+  (action) => {
+    if (action.name === "openHelp") window.open("/help", "_blank");
+  },
+  {
+    outboundListener: (message, dataModel) =>
+      void sendToAgent(message, dataModel),
+  },
+);
+```
+
+## Errors go back to the agent
+
+A bad message does not stop the stream. The processor skips the invalid component, renders the valid ones, and sends an error message to `outboundListener`:
+
+```json
+{
+  "version": "1.0",
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "surfaceId": "hello",
+    "path": "/components/1/color",
+    "message": "Component 'title' (Text) is invalid: /color: Property is not allowed."
+  }
+}
+```
+
+The agent can read `path` and send a correct component. To reject the whole `updateComponents` when one component is invalid, add `strict: true` to the options.
+
+## Tell the agent what you can render
+
+The agent picks a catalog in `createSurface`. To tell the agent which catalogs this page has, get the client capabilities:
+
+```ts title="src/main.ts"
+const capabilities = processor.getClientCapabilities({
+  versions: ["v0.9", "v1.0"],
+});
+```
+
+Send `capabilities` to the agent in the metadata of your transport. It lists the id of each catalog for each protocol version:
+
+```json
+{
+  "v0.9": {
+    "supportedCatalogIds": [
+      "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    ]
+  },
+  "1.0": {
+    "supportedCatalogIds": [
+      "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    ]
+  }
+}
+```
+
+## Change the colors and the shape
+
+Set the `--a2ui-*` CSS variables on `.a2ui-surface`, the element that holds each surface:
+
+```css title="src/a2ui-theme.css"
+.a2ui-surface {
+  --a2ui-color-primary: #5057cc;
+  --a2ui-color-on-primary: #ffffff;
+  --a2ui-radius: 12px;
+  --a2ui-font-family: system-ui, sans-serif;
+}
+```
+
+| Variable                  | Default                                         | Used for                                                       |
+| ------------------------- | ----------------------------------------------- | -------------------------------------------------------------- |
+| `--a2ui-font-family`      | `inherit`                                       | The surface, text, and fields                                  |
+| `--a2ui-color-text`       | `inherit`                                       | Text and fields                                                |
+| `--a2ui-color-muted`      | The text color at 72%                           | Captions                                                       |
+| `--a2ui-color-primary`    | The system link color                           | Primary buttons, selected chips, links, check boxes, sliders, focus rings |
+| `--a2ui-color-on-primary` | The system background color                     | Text on primary buttons and selected chips                     |
+| `--a2ui-color-surface`    | The system background color                     | The background of buttons and fields                           |
+| `--a2ui-color-border`     | The text color at 25% or 60%                    | Borders of cards, fields, buttons, dividers, tabs, and dialogs |
+| `--a2ui-color-error`      | `#b3261e`                                       | Error notes and invalid fields                                 |
+| `--a2ui-radius`           | Set for each component                          | Corners of cards, buttons, fields, dialogs, and videos         |
+| `--a2ui-gap`              | `.5rem`                                         | The space between items of `Row`, `Column`, and `List`         |
+| `--a2ui-icon-size`        | `1.5rem`                                        | Icons                                                          |
+| `--a2ui-icon-font-family` | `"Material Symbols Outlined", "Material Icons"` | Icons                                                          |
+
+The package does not include an icon font. To show `Icon` components by name, load Material Symbols on your page, or set `--a2ui-icon-font-family` to an icon font with the same ligatures.
+
+The style rules have zero specificity, so each of your CSS rules for an `a2ui-*` class wins. To put the styles in your own stylesheet, use the `basicCatalogStyles` string from `@copilotkit/a2ui/dom` and do not call `injectBasicCatalogStyles()`.
+
+## Use your own Markdown renderer
+
+In A2UI v1.0, the `text` of a `Text` component is Markdown. The default renderer supports headings, lists, bold, italic, inline code, and links. It builds DOM nodes and never parses agent text as HTML.
+
+To use your own renderer, call `setMarkdownRenderer` before the first surface renders:
+
+```ts title="src/markdown.ts"
+import { setMarkdownRenderer } from "@copilotkit/a2ui/dom";
+
+setMarkdownRenderer((doc, markdown) => {
+  const fragment = doc.createDocumentFragment();
+  for (const block of markdown.split(/\n{2,}/)) {
+    const paragraph = doc.createElement("p");
+    paragraph.textContent = block;
+    fragment.append(paragraph);
+  }
+  return fragment;
+});
+```
+
+Your renderer gets the document and the Markdown text, and returns a DOM node. It is responsible for the safety of what it builds:
+
+- Build nodes. Do not parse agent text as HTML.
+- Give each link URL to `safeUrl(url, "link")` from `@copilotkit/a2ui/dom`. It returns `undefined` for an unsafe URL.
+
+To go back to the default renderer, call `setMarkdownRenderer(undefined)`. A v0.9 `Text` is plain text, so it does not use the Markdown renderer.
+
+## Your page now renders A2UI
+
+The agent creates surfaces, your page shows them, and each click goes back to the agent with its context. To draw with components from your own design system, see [Add your own components](/generative-ui/a2ui/client-renderer-components).
