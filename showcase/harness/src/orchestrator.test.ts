@@ -2299,15 +2299,24 @@ describe("orchestrator R3-F1: loadOpsTriggerToken fail-loud helper", () => {
     ["a code point above 0xFF", "trig☃x"],
     ["an inner LF", "trig-a\nb"],
     ["an inner CR", "trig-a\rb"],
+    // 0x80-0xFF boots under a "header-safe" rule, but curl sends UTF-8 and
+    // Node decodes Latin-1, so curl would get 401 on every trigger.
+    ["Latin-1 ö", "trig-tök"],
+    ["0x80", "trig-a\u0080b"],
+    ["NBSP 0xA0", "trig-a b"],
+    ["DEL 0x7F", "trig-a\u007fb"],
+    ["0x01", "trig-a\u0001b"],
+    ["an inner space", "trig-a b"],
+    ["an inner TAB", "trig-a\tb"],
   ])(
-    "throws fail-loud when OPS_TRIGGER_TOKEN contains %s (not sendable as a header)",
+    "throws fail-loud when OPS_TRIGGER_TOKEN contains %s (outside visible ASCII)",
     async (_label, value) => {
       process.env.OPS_TRIGGER_TOKEN = value;
       const orchMod = await import("./orchestrator.js");
       const error = vi.fn();
       const fakeLogger = { ...logger, error };
       expect(() => orchMod.loadOpsTriggerToken(fakeLogger)).toThrow(
-        /OPS_TRIGGER_TOKEN contains characters that cannot be sent in an HTTP header/,
+        /OPS_TRIGGER_TOKEN contains characters outside visible ASCII \(0x21-0x7E\)/,
       );
       expect(error).toHaveBeenCalledWith(
         "orchestrator.FATAL-CONFIG",

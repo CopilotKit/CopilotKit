@@ -303,6 +303,11 @@ export function loadPocketbaseUrl(logger_: typeof logger = logger): string {
  * Hoisting via this helper puts the check next to the other fail-loud
  * predicates at the top of each boot path.
  *
+ * A token with a character outside visible ASCII (0x21-0x7E) also refuses
+ * to boot: the same rule as OPS_READ_TOKEN (see `isVisibleAsciiToken`).
+ * A 0x80-0xFF character would boot but curl, which sends UTF-8, would get
+ * 401 on every trigger.
+ *
  * Returns the trimmed token string, or `undefined` when the env var is
  * unset (intentional disable — callers log "router-disabled" and omit
  * the /api/probes router).
@@ -323,50 +328,15 @@ export function loadOpsTriggerToken(
   // R3-A.5: trim defense-in-depth so the value passed downstream matches
   // exactly what the bearer-auth middleware compares against (see auth.ts).
   const triggerToken = rawTriggerToken.trim();
-  assertHeaderSafeToken("OPS_TRIGGER_TOKEN", triggerToken, logger_);
+  assertVisibleAsciiToken("OPS_TRIGGER_TOKEN", triggerToken, logger_);
   return triggerToken;
 }
 
 /**
- * True when every character of `value` can be sent in an HTTP header value
- * by both clients that send these tokens: Node's `http` module (accepts only
- * TAB, 0x20-0x7E and 0x80-0xFF) and fetch/undici `Headers` (rejects NUL, CR,
- * LF and any code point above 0xFF). A token outside that set passes boot
- * but makes every client throw when it builds the `Authorization` header.
- */
-function isHeaderSafe(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    const ok = code === 0x09 || (code >= 0x20 && code <= 0xff && code !== 0x7f);
-    if (!ok) return false;
-  }
-  return true;
-}
-
-/**
- * Refuse to boot when a bearer token from env cannot be sent as an HTTP
- * header value (see `isHeaderSafe`). The log and the error name the
+ * Refuse to boot when a bearer token from env (OPS_READ_TOKEN or
+ * OPS_TRIGGER_TOKEN) has a character outside visible ASCII (see
+ * `isVisibleAsciiToken` in http/auth.ts). The log and the error name the
  * variable only; the value is never printed.
- */
-function assertHeaderSafeToken(
-  name: string,
-  token: string,
-  logger_: typeof logger,
-): void {
-  if (isHeaderSafe(token)) return;
-  logger_.error("orchestrator.FATAL-CONFIG", {
-    reason: `${name} contains characters that cannot be sent in an HTTP header — refusing to boot`,
-  });
-  throw new Error(
-    `${name} contains characters that cannot be sent in an HTTP header ` +
-      "(control characters such as NUL/CR/LF, or code points above 0xFF) — refusing to boot",
-  );
-}
-
-/**
- * Refuse to boot when the read token has a character outside visible ASCII
- * (see `isVisibleAsciiToken` in http/auth.ts). The log and the error name
- * the variable only; the value is never printed.
  */
 function assertVisibleAsciiToken(
   name: string,
@@ -381,7 +351,7 @@ function assertVisibleAsciiToken(
     `${name} contains characters outside visible ASCII (0x21-0x7E): ` +
       "no spaces, TABs, control characters or non-ASCII characters. " +
       "curl and Prometheus send the token as UTF-8, so such a token would " +
-      "get 401 on every read — refusing to boot",
+      "get 401 on every request — refusing to boot",
   );
 }
 
