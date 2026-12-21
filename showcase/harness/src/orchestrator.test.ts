@@ -15,6 +15,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 import net from "node:net";
+import http from "node:http";
+import { execFile } from "node:child_process";
+import { isVisibleAsciiToken } from "./http/auth.js";
 import {
   boot,
   buildCronProbeResolver,
@@ -2364,6 +2367,160 @@ function loadReadTokenFromEnv(
     logger_,
   );
 }
+
+/**
+ * Cross-surface token contract: one table, every surface that consumes a
+ * bearer token from env must give the same accept/refuse verdict.
+ *
+ * Surfaces checked here: isVisibleAsciiToken (http/auth.ts, the rule),
+ * OPS_READ_TOKEN boot, OPS_TRIGGER_TOKEN boot, and scripts/load-test.ts run
+ * as a real subprocess. The shell-dashboard ops proxy is a separate package;
+ * it keeps a COPY of this table in
+ * shell-dashboard/src/app/api/ops/[...path]/route.test.ts
+ * ("cross-surface token contract"). Keep the two in step.
+ *
+ * A refusing surface must name the variable and never print the value.
+ * There is no NUL row: a process env value cannot carry NUL.
+ */
+const TOKEN_CONTRACT: readonly [
+  label: string,
+  value: string,
+  accepted: boolean,
+][] = [
+  ["valid", "good-token", true],
+  ["padded", "  good-token  ", true],
+  ["blank", "   ", false],
+  ["inner SP", "SECRETHEAD SECRETTAIL", false],
+  ["inner TAB", "SECRETHEAD\tSECRETTAIL", false],
+  ["LF", "SECRETHEAD\nSECRETTAIL", false],
+  ["CR", "SECRETHEAD\rSECRETTAIL", false],
+  ["0x01", "SECRETHEAD\u0001SECRETTAIL", false],
+  ["DEL", "SECRETHEAD\u007fSECRETTAIL", false],
+  ["Latin-1 é", "SECRETHEADéSECRETTAIL", false],
+  ["NEL U+0085", "SECRETHEAD\u0085SECRETTAIL", false],
+  ["above 0xFF €", "SECRETHEAD€SECRETTAIL", false],
+];
+
+const HARNESS_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+
+function expectNoTokenText(text: string): void {
+  expect(text).not.toContain("SECRETHEAD");
+  expect(text).not.toContain("SECRETTAIL");
+}
+
+function runLoadTest(
+  token: string,
+  url: string,
+): Promise<{ code: number; output: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      path.join(HARNESS_ROOT, "node_modules/.bin/tsx"),
+      ["scripts/load-test.ts", "--url", url],
+      {
+        cwd: HARNESS_ROOT,
+        env: {
+          ...process.env,
+          OPS_READ_TOKEN: token,
+          LOAD_TEST_KEYS: "1",
+          LOAD_TEST_ITERATIONS: "1",
+        },
+        timeout: 60_000,
+      },
+      (err, stdout, stderr) => {
+        const code =
+          err && typeof err.code === "number" ? err.code : err ? -1 : 0;
+        resolve({ code, output: `${stdout}${stderr}` });
+      },
+    );
+  });
+}
+
+describe("cross-surface token contract", () => {
+  let prevRead: string | undefined;
+  let prevTrigger: string | undefined;
+  let server: http.Server;
+  let url: string;
+
+  beforeAll(async () => {
+    server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("ok");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  beforeEach(() => {
+    prevRead = process.env.OPS_READ_TOKEN;
+    prevTrigger = process.env.OPS_TRIGGER_TOKEN;
+  });
+
+  afterEach(() => {
+    if (prevRead === undefined) delete process.env.OPS_READ_TOKEN;
+    else process.env.OPS_READ_TOKEN = prevRead;
+    if (prevTrigger === undefined) delete process.env.OPS_TRIGGER_TOKEN;
+    else process.env.OPS_TRIGGER_TOKEN = prevTrigger;
+  });
+
+  it.each(TOKEN_CONTRACT)(
+    "%s: the rule, both boots and load-test agree",
+    async (_label, value, accepted) => {
+      expect(isVisibleAsciiToken(value.trim())).toBe(accepted);
+
+      const orchMod = await import("./orchestrator.js");
+
+      // Read token boot.
+      process.env.OPS_READ_TOKEN = value;
+      const readError = vi.fn();
+      let readThrown = "";
+      try {
+        orchMod.loadOpsReadToken(
+          { triggerToken: undefined, webhookSecrets: [] },
+          { ...logger, error: readError },
+        );
+      } catch (err) {
+        readThrown = (err as Error).message;
+      }
+      expect(readThrown === "").toBe(accepted);
+
+      // Trigger token boot.
+      process.env.OPS_TRIGGER_TOKEN = value;
+      const triggerError = vi.fn();
+      let triggerThrown = "";
+      try {
+        orchMod.loadOpsTriggerToken({ ...logger, error: triggerError });
+      } catch (err) {
+        triggerThrown = (err as Error).message;
+      }
+      expect(triggerThrown === "").toBe(accepted);
+
+      // load-test, as a real subprocess against a loopback 200 stub.
+      const run = await runLoadTest(value, url);
+      expect(run.code).toBe(accepted ? 0 : 2);
+
+      if (!accepted) {
+        expect(readThrown).toMatch(/OPS_READ_TOKEN/);
+        expect(triggerThrown).toMatch(/OPS_TRIGGER_TOKEN/);
+        expect(run.output).toMatch(/OPS_READ_TOKEN is set but invalid/);
+        expectNoTokenText(readThrown);
+        expectNoTokenText(triggerThrown);
+        expectNoTokenText(run.output);
+        expectNotLogged(readError.mock.calls, "SECRETHEAD");
+        expectNotLogged(triggerError.mock.calls, "SECRETHEAD");
+      }
+    },
+    90_000,
+  );
+});
 
 describe("orchestrator loadOpsReadToken", () => {
   let prevToken: string | undefined;
