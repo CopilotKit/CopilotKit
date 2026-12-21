@@ -35,8 +35,7 @@ import {
   pullBaseline,
   loadBaseline,
   captureBaseline,
-  BaselineAuthError,
-  BaselineConfigError,
+  classifyPullFailure,
 } from "./baseline.js";
 import type { EvalBaseline } from "./baseline.js";
 import {
@@ -338,21 +337,16 @@ export async function runEval(opts: EvalOptions): Promise<void> {
       try {
         baseline = await pullBaseline(undefined, baselinePath);
       } catch (err) {
-        // Auth, credential-safety and configuration failures are fatal:
-        // downgrading them to "no baseline" would print a verdict with no
-        // regression comparison, so a regression could pass as SAFE TO
-        // MERGE. Only transient failures (network, 5xx) stay a warning.
-        if (
-          err instanceof BaselineAuthError ||
-          err instanceof BaselineConfigError
-        ) {
-          console.error(`\x1b[31mBaseline pull failed:\x1b[0m ${err.message}`);
+        // Fatal by default (see classifyPullFailure): only an unreachable
+        // harness or a 5xx stays a warning. Anything else would print a
+        // verdict with no regression comparison.
+        const message = err instanceof Error ? err.message : String(err);
+        if (classifyPullFailure(err) === "fatal") {
+          console.error(`\x1b[31mBaseline pull failed:\x1b[0m ${message}`);
           await cleanup(worktreeDir, originalCwd, originalShowcaseDir);
           process.exit(1);
         }
-        log.warn("failed to pull baseline", {
-          err: err instanceof Error ? err.message : String(err),
-        });
+        log.warn("failed to pull baseline", { err: message });
       }
     } else {
       log.info("loaded local baseline", {
@@ -362,7 +356,7 @@ export async function runEval(opts: EvalOptions): Promise<void> {
 
     if (!baseline) {
       console.warn(
-        "  \x1b[33mWarning: no baseline found for comparison, proceeding without\x1b[0m\n",
+        "  \x1b[33mWarning: the harness is unreachable, so NO BASELINE WAS COMPARED. Regressions are not checked in this run.\x1b[0m\n",
       );
     }
   }
@@ -535,7 +529,11 @@ export async function runEval(opts: EvalOptions): Promise<void> {
       }
     }
 
-    const verdict = formatVerdict(evalResults, baselineAsResults ?? undefined);
+    // With no baseline, formatVerdict finds 0 regressions and would print
+    // SAFE TO MERGE without having compared anything. Say so instead.
+    const verdict = baselineAsResults
+      ? formatVerdict(evalResults, baselineAsResults)
+      : "\n  \x1b[33m? NO BASELINE COMPARED\x1b[0m  \x1b[2m(regressions not checked; not a merge verdict)\x1b[0m\n";
     console.log(verdict);
   }
 

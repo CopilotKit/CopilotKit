@@ -10,8 +10,12 @@ import {
   saveBaseline,
   captureBaseline,
   pullBaseline,
+  classifyPullFailure,
   BaselineAuthError,
   BaselineConfigError,
+  BaselineFileError,
+  BaselineResponseError,
+  BaselineUnreachableError,
 } from "./baseline.js";
 import type { EvalBaseline } from "./baseline.js";
 
@@ -22,6 +26,35 @@ import type { EvalBaseline } from "./baseline.js";
 function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "baseline-test-"));
 }
+
+// A minimal /api/probes body that yields a one-slug baseline. A body with no
+// probe results is refused (it would make every comparison pass).
+const VALID_PROBES_BODY = JSON.stringify({
+  probes: [
+    {
+      id: "e2e-deep",
+      kind: "e2e",
+      lastRun: {
+        startedAt: "2025-06-01T00:00:00Z",
+        finishedAt: "2025-06-01T00:01:00Z",
+        durationMs: 60000,
+        state: "completed",
+        summary: {
+          total: 1,
+          passed: 1,
+          failed: 0,
+          services: [
+            {
+              slug: "e2e-deep:showcase-mastra",
+              result: "green",
+              state: "completed",
+            },
+          ],
+        },
+      },
+    },
+  ],
+});
 
 // ---------------------------------------------------------------------------
 // transformHarnessResponse
@@ -441,6 +474,63 @@ describe("loadBaseline", () => {
     const loaded = loadBaseline(filePath);
     expect(loaded).toEqual(baseline);
   });
+
+  it.each([
+    [
+      "truncated JSON",
+      '{"version": 1, "results": {"mastra": ',
+      /not valid JSON/,
+    ],
+    [
+      "a JSON array",
+      "[]",
+      /not a valid eval baseline: it is not a JSON object/,
+    ],
+    [
+      "results that are not an object",
+      JSON.stringify({
+        version: 1,
+        timestamp: "t",
+        branch: "",
+        base: "",
+        level: "deep",
+        results: [],
+        summary: { total: 0, pass: 0, fail: 0, skip: 0 },
+      }),
+      /results is not an object/,
+    ],
+    [
+      "an entry with no status",
+      JSON.stringify({
+        version: 1,
+        timestamp: "t",
+        branch: "",
+        base: "",
+        level: "deep",
+        results: { mastra: { _status: {} } },
+        summary: { total: 1, pass: 1, fail: 0, skip: 0 },
+      }),
+      /results\.mastra\._status has no string status/,
+    ],
+  ])(
+    "throws BaselineFileError naming the file for %s",
+    (_label, content, problem) => {
+      const filePath = path.join(dir, "corrupt.json");
+      fs.writeFileSync(filePath, content);
+      const err = (() => {
+        try {
+          loadBaseline(filePath);
+        } catch (e) {
+          return e;
+        }
+        return null;
+      })();
+      expect(err).toBeInstanceOf(BaselineFileError);
+      expect((err as Error).message).toContain(filePath);
+      expect((err as Error).message).toMatch(problem);
+      expect(classifyPullFailure(err)).toBe("fatal");
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -569,7 +659,7 @@ describe("pullBaseline", () => {
       res.setHeader("content-type", "application/json");
       res.end(
         status === 200
-          ? JSON.stringify({ probes: [] })
+          ? VALID_PROBES_BODY
           : JSON.stringify({ error: "unauthorized" }),
       );
     });
@@ -627,14 +717,14 @@ describe("pullBaseline", () => {
     }
   });
 
-  it("keeps non-auth HTTP failures as a plain Error (not BaselineAuthError)", async () => {
+  it("keeps a 5xx as BaselineUnreachableError (not BaselineAuthError)", async () => {
     vi.stubEnv("OPS_READ_TOKEN", TOKEN);
     status = 503;
     const err = await pullBaseline(
       `http://127.0.0.1:${port}`,
       path.join(dir, "b.json"),
     ).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
+    expect(err).toBeInstanceOf(BaselineUnreachableError);
     expect(err).not.toBeInstanceOf(BaselineAuthError);
     expect((err as Error).message).toMatch(/503/);
   });
@@ -656,9 +746,7 @@ describe("pullBaseline", () => {
     vi.stubEnv("OPS_READ_TOKEN", TOKEN);
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        new Response(JSON.stringify({ probes: [] }), { status: 200 }),
-      );
+      .mockResolvedValue(new Response(VALID_PROBES_BODY, { status: 200 }));
     try {
       await pullBaseline(
         "https://harness.example.com/",
@@ -683,9 +771,7 @@ describe("pullBaseline", () => {
       vi.stubEnv("OPS_READ_TOKEN", TOKEN);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValue(
-          new Response(JSON.stringify({ probes: [] }), { status: 200 }),
-        );
+        .mockResolvedValue(new Response(VALID_PROBES_BODY, { status: 200 }));
       try {
         await pullBaseline(undefined, path.join(dir, "b.json"));
         expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -779,9 +865,7 @@ describe("pullBaseline", () => {
       vi.stubEnv("OPS_READ_TOKEN", TOKEN);
       const fetchSpy = vi
         .spyOn(globalThis, "fetch")
-        .mockResolvedValue(
-          new Response(JSON.stringify({ probes: [] }), { status: 200 }),
-        );
+        .mockResolvedValue(new Response(VALID_PROBES_BODY, { status: 200 }));
       try {
         await pullBaseline(`http://${host}:1234`, path.join(dir, "b.json"));
         expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -792,4 +876,217 @@ describe("pullBaseline", () => {
       }
     },
   );
+});
+
+// ---------------------------------------------------------------------------
+// classifyPullFailure — every pull failure kind, through the real
+// pullBaseline and a real local HTTP server (no fetch stub)
+// ---------------------------------------------------------------------------
+
+describe("classifyPullFailure over real pullBaseline failures", () => {
+  const TOKEN = "test-read-token-abc";
+  let dir: string;
+  let server: http.Server;
+  let base: string;
+  let closedBase: string;
+
+  // The first path segment picks the reply: /<mode>/api/probes.
+  const replies: Record<string, [number, string, string]> = {
+    s400: [400, "application/json", '{"error":"bad request"}'],
+    s401: [401, "application/json", '{"error":"unauthorized"}'],
+    s403: [403, "application/json", '{"error":"forbidden"}'],
+    s404: [404, "application/json", '{"error":"not found"}'],
+    s429: [429, "application/json", '{"error":"slow down"}'],
+    s500: [500, "application/json", '{"error":"boom"}'],
+    s503: [503, "application/json", '{"error":"unavailable"}'],
+    html: [200, "text/html", "<html>not the harness</html>"],
+    errbody: [200, "application/json", '{"error":"wrong service"}'],
+    empty: [200, "application/json", '{"probes":[]}'],
+    valid: [200, "application/json", VALID_PROBES_BODY],
+  };
+
+  beforeEach(async () => {
+    dir = tmpDir();
+    vi.stubEnv("OPS_READ_TOKEN", TOKEN);
+    server = http.createServer((req, res) => {
+      const mode = (req.url ?? "").split("/")[1] ?? "";
+      if (mode === "hang") return; // never answers: exercises the timeout
+      const [code, type, body] = replies[mode] ?? replies["s404"]!;
+      res.statusCode = code;
+      res.setHeader("content-type", type);
+      res.end(body);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    // A port that was just bound and released: connecting is refused.
+    const probe = http.createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    closedBase = `http://127.0.0.1:${(probe.address() as AddressInfo).port}`;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  type Row = {
+    name: string;
+    url: () => string;
+    out?: () => string;
+    setup?: () => void;
+    want: "ok" | "fatal" | "transient";
+    cls?: new (...args: never[]) => Error;
+  };
+
+  // Rule: only an unreachable harness (network error, timeout) or a 5xx is
+  // transient. Everything else is fatal, and nothing but "valid" saves.
+  const rows: Row[] = [
+    {
+      name: "401",
+      url: () => `${base}/s401`,
+      want: "fatal",
+      cls: BaselineAuthError,
+    },
+    {
+      name: "403",
+      url: () => `${base}/s403`,
+      want: "fatal",
+      cls: BaselineAuthError,
+    },
+    {
+      name: "400",
+      url: () => `${base}/s400`,
+      want: "fatal",
+      cls: BaselineResponseError,
+    },
+    {
+      name: "404",
+      url: () => `${base}/s404`,
+      want: "fatal",
+      cls: BaselineResponseError,
+    },
+    {
+      name: "429",
+      url: () => `${base}/s429`,
+      want: "fatal",
+      cls: BaselineResponseError,
+    },
+    {
+      name: "500",
+      url: () => `${base}/s500`,
+      want: "transient",
+      cls: BaselineUnreachableError,
+    },
+    {
+      name: "503",
+      url: () => `${base}/s503`,
+      want: "transient",
+      cls: BaselineUnreachableError,
+    },
+    {
+      name: "network reject",
+      url: () => closedBase,
+      want: "transient",
+      cls: BaselineUnreachableError,
+    },
+    {
+      name: "TimeoutError",
+      url: () => `${base}/hang`,
+      setup: () => {
+        const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+        vi.spyOn(AbortSignal, "timeout").mockImplementation(() =>
+          realTimeout(100),
+        );
+      },
+      want: "transient",
+      cls: BaselineUnreachableError,
+    },
+    {
+      name: "200 HTML",
+      url: () => `${base}/html`,
+      want: "fatal",
+      cls: BaselineResponseError,
+    },
+    {
+      name: "200 {error}",
+      url: () => `${base}/errbody`,
+      want: "fatal",
+      cls: BaselineResponseError,
+    },
+    {
+      name: "200 {probes:[]}",
+      url: () => `${base}/empty`,
+      want: "fatal",
+      cls: BaselineResponseError,
+    },
+    { name: "200 valid", url: () => `${base}/valid`, want: "ok" },
+    {
+      name: "URL with ?q",
+      url: () => `${base}/valid?q=1`,
+      want: "fatal",
+      cls: BaselineConfigError,
+    },
+    {
+      name: "URL with #f",
+      url: () => `${base}/valid#f`,
+      want: "fatal",
+      cls: BaselineConfigError,
+    },
+    {
+      name: "URL with u:p@",
+      url: () => base.replace("http://", "http://user:hunter2@") + "/valid",
+      want: "fatal",
+      cls: BaselineConfigError,
+    },
+    {
+      name: "save failure",
+      url: () => `${base}/valid`,
+      // The parent "directory" is a regular file, so mkdir/write fails.
+      out: () => {
+        const blocker = path.join(dir, "not-a-dir");
+        fs.writeFileSync(blocker, "x");
+        return path.join(blocker, "b.json");
+      },
+      want: "fatal",
+      cls: BaselineFileError,
+    },
+  ];
+
+  it("has the 17 rows the classification contract names", () => {
+    expect(rows).toHaveLength(17);
+  });
+
+  it.each(rows)("$name -> $want", async (row) => {
+    row.setup?.();
+    const out = row.out ? row.out() : path.join(dir, "b.json");
+    const result = await pullBaseline(row.url(), out).then(
+      (b) => ({ ok: true as const, b }),
+      (err: unknown) => ({ ok: false as const, err }),
+    );
+    if (row.want === "ok") {
+      expect(result.ok).toBe(true);
+      expect(fs.existsSync(out)).toBe(true);
+      return;
+    }
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.err).toBeInstanceOf(row.cls!);
+    expect(classifyPullFailure(result.err)).toBe(row.want);
+    expect(fs.existsSync(out)).toBe(false);
+    const message = (result.err as Error).message;
+    expect(message).not.toContain(TOKEN);
+    expect(message).not.toContain("hunter2");
+  });
+
+  it("is fatal for an error type the module never names", () => {
+    expect(classifyPullFailure(new Error("x"))).toBe("fatal");
+    expect(classifyPullFailure(new TypeError("x"))).toBe("fatal");
+    expect(classifyPullFailure("a string")).toBe("fatal");
+  });
 });
