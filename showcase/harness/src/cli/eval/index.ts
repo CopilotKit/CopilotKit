@@ -331,27 +331,31 @@ export async function runEval(opts: EvalOptions): Promise<void> {
       "--baseline compare has no effect with --json; skipping baseline pull",
     );
   } else if (opts.baseline === "compare") {
-    baseline = loadBaseline(baselinePath);
-    if (!baseline) {
-      log.info("no local baseline, pulling from harness");
-      try {
+    // The local load is inside the try too: a corrupt .eval-baseline.json
+    // must fail with the file named AND remove the PR/branch worktree.
+    let phase: "load" | "pull" = "load";
+    try {
+      baseline = loadBaseline(baselinePath);
+      if (!baseline) {
+        log.info("no local baseline, pulling from harness");
+        phase = "pull";
         baseline = await pullBaseline(undefined, baselinePath);
-      } catch (err) {
-        // Fatal by default (see classifyPullFailure): only an unreachable
-        // harness or a 5xx stays a warning. Anything else would print a
-        // verdict with no regression comparison.
-        const message = err instanceof Error ? err.message : String(err);
-        if (classifyPullFailure(err) === "fatal") {
-          console.error(`\x1b[31mBaseline pull failed:\x1b[0m ${message}`);
-          await cleanup(worktreeDir, originalCwd, originalShowcaseDir);
-          process.exit(1);
-        }
-        log.warn("failed to pull baseline", { err: message });
+      } else {
+        log.info("loaded local baseline", {
+          slugCount: Object.keys(baseline.results).length,
+        });
       }
-    } else {
-      log.info("loaded local baseline", {
-        slugCount: Object.keys(baseline.results).length,
-      });
+    } catch (err) {
+      // Fatal by default (see classifyPullFailure): only an unreachable
+      // harness or a 5xx stays a warning. Anything else would print a
+      // verdict with no regression comparison.
+      const message = err instanceof Error ? err.message : String(err);
+      if (classifyPullFailure(err) === "fatal") {
+        console.error(`\x1b[31mBaseline ${phase} failed:\x1b[0m ${message}`);
+        await cleanup(worktreeDir, originalCwd, originalShowcaseDir);
+        process.exit(1);
+      }
+      log.warn("failed to pull baseline", { err: message });
     }
 
     if (!baseline) {

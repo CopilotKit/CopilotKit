@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import type * as BaselineModule from "./baseline.js";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -154,6 +155,82 @@ describe("runEval baseline handling", () => {
     expect(out).toMatch(/NO BASELINE WAS COMPARED/);
     expect(out).toMatch(/NO BASELINE COMPARED/);
     expect(out).not.toMatch(/SAFE TO MERGE/);
+  });
+
+  describe("a corrupt local .eval-baseline.json", () => {
+    const CORRUPT = '{"version": 1, "results": {"mastra": ';
+
+    it("is fatal before start-up and tests, and names the file", async () => {
+      const file = path.join(state.showcaseDir, ".eval-baseline.json");
+      fs.writeFileSync(file, CORRUPT);
+      const errors = await expectFatalBeforeStartup();
+      expect(errors).toContain(file);
+      expect(errors).toMatch(/not valid JSON/);
+      expect(pullMock).not.toHaveBeenCalled();
+    });
+
+    it("removes the --branch worktree (real git) before exiting", async () => {
+      // A real repo whose branch carries the corrupt baseline file. runEval
+      // makes the worktree at <showcaseDir>/../.eval-branch-<branch>.
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "eval-index-git-"));
+      const git = (...args: string[]) =>
+        execFileSync(
+          "git",
+          [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "core.hooksPath=/dev/null",
+            ...args,
+          ],
+          { cwd: root, stdio: "pipe", encoding: "utf-8" },
+        );
+      const cwd = process.cwd();
+      const ownDir = state.showcaseDir;
+      try {
+        fs.mkdirSync(path.join(root, "showcase/shared"), { recursive: true });
+        fs.writeFileSync(
+          path.join(root, "showcase/shared/local-ports.json"),
+          '{"mastra":1}',
+        );
+        fs.writeFileSync(
+          path.join(root, "showcase/.eval-baseline.json"),
+          CORRUPT,
+        );
+        git("init", "-q", "-b", "main");
+        git("add", "-A");
+        git("commit", "-q", "-m", "fixture");
+        git("branch", "eval-corrupt");
+        state.showcaseDir = path.join(root, "showcase");
+        const worktree = path.join(root, ".eval-branch-eval-corrupt");
+
+        const err = await runEval({
+          ...base,
+          branch: "eval-corrupt",
+        }).catch((e: unknown) => e);
+
+        expect(err).toBeInstanceOf(ExitCalled);
+        expect((err as ExitCalled).code).toBe(1);
+        expect(runTieredMock).not.toHaveBeenCalled();
+        const errors = errorSpy.mock.calls
+          .map((c) => c.map(String).join(" "))
+          .join("\n");
+        expect(errors).toContain(
+          path.join(worktree, "showcase/.eval-baseline.json"),
+        );
+        expect(fs.existsSync(worktree)).toBe(false);
+        expect(git("worktree", "list", "--porcelain")).not.toContain(
+          ".eval-branch-eval-corrupt",
+        );
+        expect(process.cwd()).toBe(cwd);
+      } finally {
+        process.chdir(cwd);
+        state.showcaseDir = ownDir; // afterEach removes it
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 
   describe("through the real pullBaseline and a real local HTTP server", () => {
