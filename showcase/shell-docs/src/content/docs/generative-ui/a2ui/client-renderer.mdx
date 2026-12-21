@@ -85,7 +85,7 @@ To call `write` or `process` yourself, use the `useA2ui` hook. It takes the same
 </Tab>
 <Tab value="Plain DOM">
 
-```ts title="src/main.ts"
+```ts title="src/main.ts" group=client-renderer
 import { mountA2ui } from "@copilotkit/a2ui/dom";
 
 const AGENT_URL = "https://agent.example.com/chat";
@@ -131,7 +131,7 @@ void send("Help me book a table");
 
 Some agents send A2UI messages as JSON, for example in A2A data parts. Give each batch to `process` (`client.process` or `a2ui.process`):
 
-```ts title="src/main.ts"
+```ts title="src/main.ts" group=client-renderer
 const stream = new EventSource("https://agent.example.com/a2ui/stream");
 stream.onmessage = (event) => client.process(JSON.parse(event.data));
 ```
@@ -144,7 +144,7 @@ stream.onmessage = (event) => client.process(JSON.parse(event.data));
 
 Give messages to `process` directly. Add this to the end of `src/main.ts`. In React, call `a2ui.process` with the same messages, for example from a button.
 
-```ts title="src/main.ts"
+```ts title="src/main.ts" group=client-renderer
 client.process([
   {
     version: "1.0",
@@ -227,7 +227,7 @@ For an agent that writes A2UI v0.9, put `basicCatalogV09` first in `catalogs` an
 
 An A2A agent picks a catalog in `createSurface`. To tell it which catalogs this page has, get the client capabilities:
 
-```ts title="src/main.ts"
+```ts title="src/main.ts" group=client-renderer
 const capabilities = client.processor.getClientCapabilities({
   versions: ["v0.9", "v1.0"],
 });

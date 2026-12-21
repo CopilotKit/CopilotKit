@@ -262,8 +262,9 @@ export const ChoicePickerRenderer: DomComponentRenderer = (ctx) => {
 
   ctx.prop("value", (value) => {
     selected = typeof value === "string" ? [value] : asStringArray(value);
+    const chosen = new Set(selected);
     for (const input of inputs) {
-      const isChecked = selected.includes(input.value);
+      const isChecked = chosen.has(input.value);
       if (input.checked !== isChecked) input.checked = isChecked;
     }
   });

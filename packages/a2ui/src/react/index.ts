@@ -2,6 +2,7 @@ import {
   createElement,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -64,7 +65,10 @@ type Input =
  */
 export function useA2ui(options: UseA2uiOptions = {}): UseA2ui {
   const latest = useRef(options);
-  latest.current = options;
+  // Before refs attach, so a mount in `ref` reads this render's options.
+  useInsertionEffect(() => {
+    latest.current = options;
+  });
   const [client, setClient] = useState<MountedA2ui>();
   const clientRef = useRef<MountedA2ui | undefined>(undefined);
   // Every input in order, so a remount (StrictMode, a moved element) renders
@@ -72,6 +76,9 @@ export function useA2ui(options: UseA2uiOptions = {}): UseA2ui {
   const inputs = useRef<Input[]>([]);
   const texts = useRef(new Map<string, string>());
 
+  // React calls this with null on unmount, which disposes the client. An
+  // unmount effect would also run in StrictMode's simulated unmount, which
+  // React 18 follows with no new ref call, so the client would stay gone.
   const ref = useCallback((element: HTMLElement | null) => {
     clientRef.current?.dispose();
     clientRef.current = undefined;
@@ -113,14 +120,6 @@ export function useA2ui(options: UseA2uiOptions = {}): UseA2ui {
       }
     }
   });
-
-  useEffect(
-    () => () => {
-      clientRef.current?.dispose();
-      clientRef.current = undefined;
-    },
-    [],
-  );
 
   const instructions = useMemo(() => {
     const catalog = latest.current.catalogs?.[0] ?? basicCatalog;

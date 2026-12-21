@@ -40,7 +40,9 @@ export function A2uiClientPage() {
 function Conversation() {
   const { agent } = useAgent({ agentId: A2UI_BASIC_AGENT_ID });
   const { copilotkit } = useCopilotKit();
-  const [log, setLog] = useState<string[]>([]);
+  const [log, setLog] = useState<{ id: string; text: string }[]>([]);
+  const addLog = (text: string) =>
+    setLog((lines) => [...lines, { id: crypto.randomUUID(), text }]);
   const [draft, setDraft] = useState("");
 
   const send = (text: string) => {
@@ -87,12 +89,10 @@ function Conversation() {
         className="a2ui-client__surfaces"
         messages={agent.messages}
         onAction={(message) => {
-          setLog((lines) => [...lines, `action ${message.action.name}`]);
+          addLog(`action ${message.action.name}`);
           send(JSON.stringify(message));
         }}
-        onError={(error) =>
-          setLog((lines) => [...lines, `error ${error.code}: ${error.message}`])
-        }
+        onError={(error) => addLog(`error ${error.code}: ${error.message}`)}
       />
       {agent.messages.length === 0 ? (
         <div className="a2ui-client__starters">
@@ -117,9 +117,9 @@ function Conversation() {
       <section className="a2ui-client__log" aria-label="Actions and errors">
         <h2>Actions and errors</h2>
         <ol>
-          {log.map((line, index) => (
-            <li key={index}>
-              <code>{line}</code>
+          {log.map((line) => (
+            <li key={line.id}>
+              <code>{line.text}</code>
             </li>
           ))}
         </ol>

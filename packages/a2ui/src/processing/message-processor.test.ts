@@ -41,6 +41,7 @@ function setup(options: Omit<MessageProcessorOptions, "errorHandler"> = {}) {
 
 /** A message as it arrives from the network: parsed JSON, not yet trusted. */
 function fromWire(value: unknown) {
+  // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- the round trip is the point: a message as it arrives over the wire
   return JSON.parse(JSON.stringify(value));
 }
 

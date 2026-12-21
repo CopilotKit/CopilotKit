@@ -375,6 +375,7 @@ function numberFormat(locale: string, options: Intl.NumberFormatOptions) {
   return getOrCreate(
     numberFormats,
     `${locale}:${JSON.stringify(options)}`,
+    // react-doctor-disable-next-line react-doctor/js-hoist-intl -- built once per locale and options, then cached
     () => new Intl.NumberFormat(locale, options),
   );
 }
@@ -502,6 +503,7 @@ function createFormatDate(locale: string) {
     getOrCreate(
       dateFormats,
       `${locale}:${JSON.stringify(options)}`,
+      // react-doctor-disable-next-line react-doctor/js-hoist-intl -- built once per locale and options, then cached
       () => new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }),
     ).format(date);
   return {
@@ -575,6 +577,7 @@ function createPluralize(locale: string) {
             ? getOrCreate(
                 pluralRules,
                 locale,
+                // react-doctor-disable-next-line react-doctor/js-hoist-intl -- built once per locale and options, then cached
                 () => new Intl.PluralRules(locale),
               ).select(number)
             : "other";
