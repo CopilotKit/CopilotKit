@@ -20,22 +20,10 @@ const headers = {
   "x-snapshot-sha256": sha256(bytes),
   "x-policy-sha256": sha256(JSON.stringify(DISPOSABLE_LIFECYCLE_POLICY)),
 };
-const predecessorPolicySha256 =
+// The policy that the removed staging runner published.
+const removedRunnerPolicySha256 =
   "4ded223bb02ea0cdf7ffed4fb8f78b70fbb50c9f74ae82d34addfc94f712c751";
-// Superseded intermediate policies; none is a valid publisher any more.
-// docs-preview only:
-const docsPreviewOnlyPolicySha256 =
-  "d3a7fe0c6eeda2fce0dc73779d2e19fdfbf9174abeaa07468b3aca21bd097410";
-// docs-preview and showcase-openai-agents-python:
-const openaiAgentsPolicySha256 =
-  "5c3ba2cd4f895fb8051a7e33eb55e2cda04bd3ac0b56acc2c205a442815e1b0b";
-// ... plus showcase-omnara:
-const omnaraPolicySha256 =
-  "9af76d9d5bb610b0380890dec0eb0e8f20cdd03163e6d3be824d2aecdd515c59";
-// ... plus showcase-cloudflare-agents instead of showcase-omnara:
-const cloudflareAgentsPolicySha256 =
-  "6480978aceb99b57e1d03763615960e48106dec5564dc87a520a8b643679e06a";
-const bridgedPermanentNames = [
+const protectedNames = [
   "docs-preview",
   "showcase-openai-agents-python",
   "showcase-omnara",
@@ -58,7 +46,6 @@ const recoveryRun: RunRecord = {
   ],
   resources: [{ kind: "environment", id: "disposable-env" }],
 };
-const recoveryBytes = JSON.stringify({ schemaVersion: 1, runs: [recoveryRun] });
 
 beforeEach(() => {
   vi.stubEnv("SHOWCASE_DISPOSABLE_RUN_RECORDS_TOKEN", "test-only-token");
@@ -148,112 +135,63 @@ it("authenticates a fresh snapshot and acknowledges its exact bytes and policy",
   );
 });
 
-it.each(["image-gate", "ruby-promotion", "harness"])(
-  "recovers the reviewed permanent-services policy transition for %s",
-  async (consumer) => {
-    vi.stubEnv("SHOWCASE_REGISTRY_CONSUMER", consumer);
-    // Any future policy change must make this recovery test fail for review.
-    const predecessor = {
-      ...DISPOSABLE_LIFECYCLE_POLICY,
-      permanentServices: DISPOSABLE_LIFECYCLE_POLICY.permanentServices.filter(
-        ({ name }) => !bridgedPermanentNames.includes(name),
-      ),
-    };
-    expect(sha256(JSON.stringify(predecessor))).toBe(predecessorPolicySha256);
-    const fetcher = vi.fn(async (_url: unknown, options?: RequestInit) =>
-      options?.method === "POST"
-        ? new Response("{}")
-        : new Response(recoveryBytes, {
-            headers: {
-              "x-snapshot-sha256": sha256(recoveryBytes),
-              "x-policy-sha256": predecessorPolicySha256,
-            },
-          }),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    await expect(
-      readRailwayLifecycleEvidence(endpoint, DISPOSABLE_LIFECYCLE_POLICY, now),
-    ).resolves.toEqual({
-      status: "valid",
-      snapshot: { schemaVersion: 1, runs: [recoveryRun] },
-    });
-    expect(fetcher).toHaveBeenNthCalledWith(
-      2,
-      new URL(`/consumers/${consumer}`, endpoint),
-      expect.objectContaining({
-        body: JSON.stringify({
-          reader: "railway-lifecycle-records-v1",
-          recordsFile: endpoint,
-          sha256: sha256(recoveryBytes),
-          policySha256: predecessorPolicySha256,
-        }),
-      }),
-    );
-  },
-);
-
 it.each(
-  bridgedPermanentNames.flatMap((permanentName) => [
+  protectedNames.flatMap((permanentName) => [
     [permanentName, "name", "permanent-collision"],
     [permanentName, "serviceId", "permanent-collision"],
     [permanentName, "image", "unapproved-image"],
     [permanentName, "environment", "forbidden-environment"],
   ]),
-)(
-  "still enforces current %s %s protection during recovery",
-  async (permanentName, collision, code) => {
-    const permanent = DISPOSABLE_LIFECYCLE_POLICY.permanentServices.find(
-      ({ name }) => name === permanentName,
-    )!;
-    expect(permanent).toBeDefined();
-    const snapshot = JSON.stringify({
-      schemaVersion: 1,
-      runs: [
-        {
-          ...recoveryRun,
-          environmentId:
-            collision === "environment"
-              ? DISPOSABLE_LIFECYCLE_POLICY.forbiddenEnvironmentIds[0]
-              : "disposable-env",
-          services: [
-            {
-              name: collision === "name" ? permanent.name : "disposable-app",
-              serviceId:
-                collision === "serviceId"
-                  ? permanent.serviceId
-                  : "disposable-id",
-              expectedImage:
-                collision === "image"
-                  ? `ghcr.io/copilotkit/unapproved@sha256:${"f".repeat(64)}`
-                  : DISPOSABLE_LIFECYCLE_POLICY.approvedImages[0],
-            },
-          ],
-        },
-      ],
-    });
-    const fetcher = vi.fn(
-      async () =>
-        new Response(snapshot, {
-          headers: {
-            "x-snapshot-sha256": sha256(snapshot),
-            "x-policy-sha256": predecessorPolicySha256,
+)("enforces %s %s protection", async (permanentName, collision, code) => {
+  const permanent = DISPOSABLE_LIFECYCLE_POLICY.permanentServices.find(
+    ({ name }) => name === permanentName,
+  )!;
+  expect(permanent).toBeDefined();
+  const snapshot = JSON.stringify({
+    schemaVersion: 1,
+    runs: [
+      {
+        ...recoveryRun,
+        environmentId:
+          collision === "environment"
+            ? DISPOSABLE_LIFECYCLE_POLICY.forbiddenEnvironmentIds[0]
+            : "disposable-env",
+        services: [
+          {
+            name: collision === "name" ? permanent.name : "disposable-app",
+            serviceId:
+              collision === "serviceId" ? permanent.serviceId : "disposable-id",
+            expectedImage:
+              collision === "image"
+                ? `ghcr.io/copilotkit/unapproved@sha256:${"f".repeat(64)}`
+                : DISPOSABLE_LIFECYCLE_POLICY.approvedImages[0],
           },
-        }),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    await expect(
-      readRailwayLifecycleEvidence(
-        endpoint,
-        DISPOSABLE_LIFECYCLE_POLICY,
-        new Date("2026-11-05T12:20:00.000Z"),
-      ),
-    ).resolves.toMatchObject({
-      status: "invalid",
-      issues: [expect.objectContaining({ code })],
-    });
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  },
-);
+        ],
+      },
+    ],
+  });
+  const fetcher = vi.fn(
+    async () =>
+      new Response(snapshot, {
+        headers: {
+          ...headers,
+          "x-snapshot-sha256": sha256(snapshot),
+        },
+      }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    readRailwayLifecycleEvidence(
+      endpoint,
+      DISPOSABLE_LIFECYCLE_POLICY,
+      new Date("2026-11-05T12:20:00.000Z"),
+    ),
+  ).resolves.toMatchObject({
+    status: "invalid",
+    issues: [expect.objectContaining({ code })],
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
 
 it.each([
   {
@@ -272,14 +210,9 @@ it.each([
     ],
   },
 ] satisfies RailwayLifecyclePolicy[])(
-  "refuses the predecessor publisher when the local policy changes: %#",
+  "refuses a publisher when the local policy changes: %#",
   async (policy) => {
-    const fetcher = vi.fn(
-      async () =>
-        new Response(bytes, {
-          headers: { ...headers, "x-policy-sha256": predecessorPolicySha256 },
-        }),
-    );
+    const fetcher = vi.fn(async () => new Response(bytes, { headers }));
     vi.stubGlobal("fetch", fetcher);
     await expect(
       readRailwayLifecycleEvidence(endpoint, policy, new Date()),
@@ -288,16 +221,11 @@ it.each([
   },
 );
 
-it.each([
-  ["docs-preview-only", docsPreviewOnlyPolicySha256],
-  ["openai-agents-python", openaiAgentsPolicySha256],
-  ["omnara", omnaraPolicySha256],
-  ["cloudflare-agents", cloudflareAgentsPolicySha256],
-])("refuses the superseded %s publisher", async (_label, policySha256) => {
+it("refuses the policy of the removed staging runner", async () => {
   const fetcher = vi.fn(
     async () =>
       new Response(bytes, {
-        headers: { ...headers, "x-policy-sha256": policySha256 },
+        headers: { ...headers, "x-policy-sha256": removedRunnerPolicySha256 },
       }),
   );
   vi.stubGlobal("fetch", fetcher);
@@ -314,29 +242,9 @@ it.each([
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it("refuses the reverse direction: current publisher, predecessor validator", async () => {
-  const predecessor = {
-    ...DISPOSABLE_LIFECYCLE_POLICY,
-    permanentServices: DISPOSABLE_LIFECYCLE_POLICY.permanentServices.filter(
-      ({ name }) => !bridgedPermanentNames.includes(name),
-    ),
-  };
-  expect(sha256(JSON.stringify(predecessor))).toBe(predecessorPolicySha256);
-  const fetcher = vi.fn(async () => new Response(bytes, { headers }));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(
-    readRailwayLifecycleEvidence(endpoint, predecessor, new Date()),
-  ).resolves.toMatchObject({
-    status: "invalid",
-    issues: [{ code: "records-policy-mismatch" }],
-  });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-});
-
 it.each([
   [headers["x-policy-sha256"], "x-policy-sha256"],
   [headers["x-policy-sha256"], "x-snapshot-sha256"],
-  [predecessorPolicySha256, "x-snapshot-sha256"],
 ])(
   "refuses mismatched %s / %s without acknowledging",
   async (policySha256, header) => {
@@ -386,27 +294,22 @@ it("refuses missing authentication before any network request", async () => {
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it.each([headers["x-policy-sha256"], predecessorPolicySha256])(
-  "fails closed when the acknowledgment is rejected for %s",
-  async (policySha256) => {
-    const fetcher = vi.fn(async (_url: unknown, options?: RequestInit) =>
-      options?.method === "POST"
-        ? new Response("", { status: 503 })
-        : new Response(bytes, {
-            headers: { ...headers, "x-policy-sha256": policySha256 },
-          }),
-    );
-    vi.stubGlobal("fetch", fetcher);
-    await expect(
-      readRailwayLifecycleEvidence(
-        endpoint,
-        DISPOSABLE_LIFECYCLE_POLICY,
-        new Date(),
-      ),
-    ).resolves.toMatchObject({ status: "invalid" });
-    expect(fetcher).toHaveBeenCalledTimes(2);
-  },
-);
+it("fails closed when the acknowledgment is rejected", async () => {
+  const fetcher = vi.fn(async (_url: unknown, options?: RequestInit) =>
+    options?.method === "POST"
+      ? new Response("", { status: 503 })
+      : new Response(bytes, { headers }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  await expect(
+    readRailwayLifecycleEvidence(
+      endpoint,
+      DISPOSABLE_LIFECYCLE_POLICY,
+      new Date(),
+    ),
+  ).resolves.toMatchObject({ status: "invalid" });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
 
 it("cancels oversized response streams and never acknowledges them", async () => {
   const cancelled = vi.fn();
