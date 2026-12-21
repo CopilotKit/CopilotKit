@@ -1,7 +1,7 @@
 {
   "name": "@copilotkit/a2ui",
   "version": "1.92.0",
-  "description": "Zero-dependency A2UI client: message processing, data binding and a vanilla-DOM basic catalog",
+  "description": "Zero-dependency A2UI client: message processing, data binding, a vanilla-DOM basic catalog and React bindings",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -16,6 +16,9 @@
     "*": {
       "dom": [
         "./dist/dom/index.d.cts"
+      ],
+      "react": [
+        "./dist/react/index.d.cts"
       ]
     }
   },
@@ -27,6 +30,10 @@
     "./dom": {
       "import": "./dist/dom/index.mjs",
       "require": "./dist/dom/index.cjs"
+    },
+    "./react": {
+      "import": "./dist/react/index.mjs",
+      "require": "./dist/react/index.cjs"
     },
     "./package.json": "./package.json"
   },
@@ -58,10 +65,22 @@
       }
     }
   },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@copilotkit/typescript-config": "workspace:*",
+    "@testing-library/react": "^16.1.0",
     "@types/node": "^22.15.3",
+    "@types/react": "^19",
     "jsdom": "^25.0.1",
+    "react": "^19",
+    "react-dom": "^19",
     "tsdown": "^0.20.3",
     "typescript": "5.8.2",
     "vitest": "^3.2.4"

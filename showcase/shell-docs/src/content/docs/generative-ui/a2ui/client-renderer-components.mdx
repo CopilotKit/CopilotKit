@@ -1,7 +1,7 @@
 ---
 title: "Add your own components"
 icon: "lucide/Puzzle"
-description: "Register your own components in an A2UI catalog, bind them to the data model, and render them with @copilotkit/a2ui/dom."
+description: "Register your own components in an A2UI catalog, bind them to the data model, and render them with @copilotkit/a2ui."
 ---
 
 Your app has its own design system, and you want the agent to draw with your components, not only the basic ones. Declare each component in a catalog with a JSON Schema for its props. Then write a renderer that builds its DOM. The engine checks each instance against the schema before your renderer gets it.
@@ -101,37 +101,26 @@ export const Rating: DomComponentRenderer = (ctx) => {
 <Step>
 ### Register the catalog and the renderer
 
-Give the catalog to the processor, and the renderer to `renderSurface`, next to the basic renderers:
+Give the catalog to `catalogs`, and the renderer to `components`, next to the basic renderers:
 
 ```ts title="src/main.ts"
-import { MessageProcessor } from "@copilotkit/a2ui";
-import {
-  basicDomCatalog,
-  injectBasicCatalogStyles,
-  renderSurface,
-} from "@copilotkit/a2ui/dom";
+import { basicCatalog } from "@copilotkit/a2ui";
+import { basicDomCatalog, mountA2ui } from "@copilotkit/a2ui/dom";
 import { Rating } from "./rating";
 import { shopCatalog } from "./shop-catalog";
 
-injectBasicCatalogStyles();
-
-const components = { ...basicDomCatalog, Rating };
-const views = new Map<string, { dispose(): void }>();
-
-export const processor = new MessageProcessor([shopCatalog], undefined, {
-  outboundListener: (message) => console.log("to agent", message),
-});
-
-processor.onSurfaceCreated((surface) => {
-  views.set(surface.id, renderSurface(surface, document.body, { components }));
-});
-processor.onSurfaceDeleted((id) => {
-  views.get(id)?.dispose();
-  views.delete(id);
+export const client = mountA2ui(document.body, {
+  catalogs: [shopCatalog, basicCatalog],
+  components: { ...basicDomCatalog, Rating },
+  onAction: (message) => console.log("to agent", message),
 });
 ```
 
-The name in `components` must be the name in the catalog. Change `console.log` to your transport, as in [Connect your transport](/generative-ui/a2ui/client-renderer#connect-your-transport).
+- The name in `components` must be the name in the catalog.
+- The first catalog in `catalogs` is the one that `instructions` teaches the agent. So the agent learns about `Rating`.
+- Change `console.log` to your transport, as in [Render the replies of the agent](/generative-ui/a2ui/client-renderer#render-the-replies-of-the-agent).
+
+In React, give the same `catalogs` and `components` options to `useA2ui`.
 </Step>
 
 <Step>
@@ -140,10 +129,10 @@ The name in `components` must be the name in the catalog. Change `console.log` t
 The agent names your catalog in `createSurface`. Send the same messages from a test file:
 
 ```ts title="src/try-rating.ts"
-import { processor } from "./main";
+import { client } from "./main";
 import { SHOP_CATALOG_ID } from "./shop-catalog";
 
-processor.processMessages([
+client.process([
   {
     version: "1.0",
     createSurface: {
@@ -193,19 +182,22 @@ The page shows **Rate your order** and five buttons. Buttons 1 to 3 are pressed.
 
 ## What happens with a bad prop
 
-If the agent sends a prop that the schema does not allow, the engine skips that component and sends an error to the agent. The other components still render. For `{ "id": "rating", "component": "Rating", "label": "Rate", "value": 3, "color": "red" }`, the agent gets:
+If the agent sends a prop that the schema does not allow, the engine skips that component. The other components still render. For `{ "id": "rating", "component": "Rating", "label": "Rate", "value": 3, "color": "red" }`, `onError` gets:
 
 ```json
 {
-  "version": "1.0",
-  "error": {
-    "code": "VALIDATION_FAILED",
-    "surfaceId": "review",
-    "path": "/components/1/color",
-    "message": "Component 'rating' (Rating) is invalid: /color: Property is not allowed."
-  }
+  "code": "VALIDATION_FAILED",
+  "message": "Component 'rating' (Rating) is invalid: /color: Property is not allowed.",
+  "path": "/components/1/color",
+  "details": {
+    "componentId": "rating",
+    "issues": [{ "path": "/color", "message": "Property is not allowed." }]
+  },
+  "surfaceId": "review"
 }
 ```
+
+To let the agent correct it, send the error back: see [Bad messages do not stop the stream](/generative-ui/a2ui/client-renderer#bad-messages-do-not-stop-the-stream).
 
 Your renderer never gets props that break the schema.
 
@@ -312,8 +304,8 @@ For an agent that writes A2UI v0.9, build the catalog from `BASIC_COMPONENTS_V09
 | `ctx.checks(callback)`              | Gives the result of the component's checks, now and on each change   |
 | `ctx.uniqueId(suffix)`              | An id that is unique on the page, for `id` and `for` attributes      |
 | `ctx.setAccessibilityTarget(el)`    | The element that gets `aria-label` from the `accessibility` prop     |
-| `ctx.reportError(error)`            | Reports an error on `processor.model.onError`                        |
+| `ctx.reportError(error)`            | Reports an error to `onError`                                        |
 
 ## The agent now draws with your components
 
-The agent can put `Rating` next to the basic components. Each click updates the data model and reaches the agent. To let the agent know that your catalog exists, send the client capabilities: see [Tell the agent what you can render](/generative-ui/a2ui/client-renderer#tell-the-agent-what-you-can-render).
+The agent can put `Rating` next to the basic components. Each click updates the data model and reaches the agent. `instructions` already lists `Rating` for the agent. For an A2A agent that picks a catalog, also send the client capabilities: see [Tell the agent which catalogs you have](/generative-ui/a2ui/client-renderer#tell-the-agent-which-catalogs-you-have).

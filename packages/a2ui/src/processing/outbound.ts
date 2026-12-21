@@ -10,7 +10,7 @@ import {
 } from "../errors";
 import type { ActionPayload, SurfaceModel } from "../state/surface-model";
 import type { A2uiMetadata, ProtocolVersion } from "../types";
-import { cloneJson } from "../utils";
+import { cloneJson, isRecord } from "../utils";
 
 /** The `version` field of a renderer-to-agent message. */
 export type WireVersion = "v0.9" | "1.0";
@@ -173,4 +173,26 @@ export function buildClientDataModel(
     dataModel.surfaces[surface.id] = cloneJson(surface.dataModel.get("/"));
   }
   return dataModel;
+}
+
+/**
+ * Reads an action message back from text, for example to show a user
+ * message that holds one as the action it stands for.
+ *
+ * @param text - A message's text.
+ * @returns The action message, or `undefined` when the text is not one.
+ */
+export function readActionMessage(text: string): ActionMessage | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.action)) return undefined;
+  const { version, action } = parsed;
+  if (version !== "v0.9" && version !== "1.0") return undefined;
+  if (typeof action.name !== "string") return undefined;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the checks above cover the fields a reader relies on
+  return parsed as unknown as ActionMessage;
 }

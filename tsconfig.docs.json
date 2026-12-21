@@ -116,6 +116,7 @@
       // with "Cannot find module", so add it here when that happens.
       "@copilotkit/a2ui": ["./packages/a2ui/src/index.ts"],
       "@copilotkit/a2ui/dom": ["./packages/a2ui/src/dom/index.ts"],
+      "@copilotkit/a2ui/react": ["./packages/a2ui/src/react/index.ts"],
       "@copilotkit/agentcore-runner": [
         "./packages/agentcore-runner/src/index.ts"
       ],

@@ -4,8 +4,9 @@ Your agent sends A2UI messages and you want to show that UI in the browser. This
 
 It has no runtime dependencies. It works with any transport.
 
+- `@copilotkit/a2ui/react`: `useA2ui` and `A2uiSurfaces`. React is an optional peer dependency.
+- `@copilotkit/a2ui/dom`: `mountA2ui`, `renderSurface`, and the basic catalog renderers.
 - `@copilotkit/a2ui`: the engine. It has no DOM code.
-- `@copilotkit/a2ui/dom`: `renderSurface` and the basic catalog renderers.
 
 ## Install
 
@@ -15,45 +16,68 @@ npm install @copilotkit/a2ui
 
 ## Quick start
 
-```ts
-import {
-  MessageProcessor,
-  basicCatalog,
-  basicCatalogV09,
-} from "@copilotkit/a2ui";
-import {
-  basicDomCatalog,
-  injectBasicCatalogStyles,
-  renderSurface,
-} from "@copilotkit/a2ui/dom";
+The agent writes its UI in an `a2ui` code fence, with one A2UI JSON message on each line. The client renders each line when the line is complete, so the UI builds up while the reply streams.
 
-injectBasicCatalogStyles();
-const views = new Map<string, { dispose(): void }>();
+### React
 
-const processor = new MessageProcessor(
-  [basicCatalog, basicCatalogV09],
-  undefined,
-  {
-    // User actions and processing errors, ready to send back to the agent.
-    outboundListener: (message) => sendToAgent(message),
-  },
-);
-processor.onSurfaceCreated((surface) => {
-  const view = renderSurface(surface, document.body, {
-    components: basicDomCatalog,
+```tsx
+import { useState } from "react";
+import { A2uiSurfaces, useA2ui } from "@copilotkit/a2ui/react";
+import type { A2uiReply } from "@copilotkit/a2ui/react";
+
+export function AgentUi() {
+  const [messages, setMessages] = useState<A2uiReply[]>([]);
+
+  const a2ui = useA2ui({
+    messages, // { id, role, content }: the A2UI of assistant messages renders
+    onAction: (message) => void send(JSON.stringify(message)),
   });
-  views.set(surface.id, view);
-});
-processor.onSurfaceDeleted((id) => {
-  views.get(id)?.dispose();
-  views.delete(id);
-});
 
-// Call this for each batch of messages from the agent.
-processor.processMessages(messagesFromAgent);
+  async function send(text: string) {
+    // Send the instructions to the agent as context or in the system prompt.
+    const content = await askAgent(text, a2ui.instructions);
+    setMessages((list) => [
+      ...list,
+      { id: crypto.randomUUID(), role: "assistant", content },
+    ]);
+  }
+
+  return (
+    <div>
+      <button type="button" onClick={() => void send("Book a table")}>
+        Book a table
+      </button>
+      <A2uiSurfaces a2ui={a2ui} />
+    </div>
+  );
+}
 ```
 
-`sendToAgent` and `messagesFromAgent` are your transport. When the user clicks a button, `sendToAgent` gets the action with its context resolved:
+`askAgent` is your transport. To render while a reply streams, keep the same message `id` and give the longer `content` each time.
+
+### Plain DOM
+
+```ts
+import { mountA2ui } from "@copilotkit/a2ui/dom";
+
+const client = mountA2ui(document.body, {
+  // User actions, ready to send back to the agent.
+  onAction: (message) => sendToAgent(JSON.stringify(message)),
+  onError: (error) => console.warn(error),
+});
+
+// Send client.instructions to the agent as context or in the system prompt.
+
+// Call it with the whole reply each time the reply grows.
+client.write(reply.id, reply.text);
+
+// A2UI that arrives as JSON, for example in A2A data parts.
+client.process(messagesFromAgent);
+```
+
+`sendToAgent`, `reply`, and `messagesFromAgent` are your transport. `mountA2ui` gives each surface its own element in the container, and adds the styles of the basic components to the page.
+
+When the user clicks a button, `onAction` gets the action with its context resolved:
 
 ```json
 {
@@ -69,27 +93,51 @@ processor.processMessages(messagesFromAgent);
 }
 ```
 
-A bad message never stops the stream. The processor sends an error message to `sendToAgent` and keeps the valid components on the page.
+A bad message never stops the stream. The client skips the invalid component, calls `onError`, and keeps the valid components on the page.
+
+## Tell the agent how to answer
+
+`a2uiInstructions(catalog)` returns the text that teaches an agent to answer for this client:
+
+- the fence format: one A2UI JSON message on each line, inside an `a2ui` code fence.
+- the order of the messages, data binding, and how actions come back.
+- the JSON Schema of each component of the catalog.
+
+`instructions` from `useA2ui` and `mountA2ui` is this text for the first catalog in `catalogs`. To put it in the system prompt on your server, call it there:
+
+```ts
+import { a2uiInstructions, basicCatalog } from "@copilotkit/a2ui";
+
+export const systemPrompt = [
+  "You are a helpful assistant.",
+  a2uiInstructions(basicCatalog),
+].join("\n\n");
+```
+
+For A2UI v0.9, call `a2uiInstructions(basicCatalogV09, { version: "v0.9" })`.
+
+To work with the text of a reply yourself:
+
+- `createA2uiTextReader()`: `read(replyId, text)` returns `{ messages, errors }` for the lines that completed since the last call.
+- `splitA2uiText(text)`: the prose and the A2UI lines of a reply.
+- `stripA2uiFences(text)`: the prose only, for a transcript.
+- `readActionMessage(text)`: the action message in a user message, or `undefined`.
 
 ## Add your own component
 
 1. Declare the props of the component with a JSON Schema in a `Catalog`. The engine validates every instance against it.
 2. Write a renderer that returns an element.
-3. Pass the renderer to `renderSurface` next to the basic ones.
+3. Give the catalog to `catalogs` and the renderer to `components`, next to the basic ones.
 
 ```ts
 import {
   BASIC_COMPONENTS,
   BASIC_FUNCTIONS,
   Catalog,
+  basicCatalog,
   commonTypeRef,
 } from "@copilotkit/a2ui";
-import {
-  basicDomCatalog,
-  el,
-  renderSurface,
-  setText,
-} from "@copilotkit/a2ui/dom";
+import { basicDomCatalog, el, mountA2ui, setText } from "@copilotkit/a2ui/dom";
 import type { DomComponentRenderer } from "@copilotkit/a2ui/dom";
 
 const shopCatalog = new Catalog(
@@ -115,16 +163,19 @@ const Badge: DomComponentRenderer = (ctx) => {
   return badge;
 };
 
-renderSurface(surface, container, {
+mountA2ui(document.body, {
+  catalogs: [shopCatalog, basicCatalog],
   components: { ...basicDomCatalog, Badge },
 });
 ```
 
-`ctx.prop` calls your callback now and again each time the bound data changes. A framework app can use the engine alone and render surfaces with its own components.
+`useA2ui` takes the same `catalogs` and `components` options. `ctx.prop` calls your callback now and again each time the bound data changes.
+
+For full control, use `MessageProcessor` and `renderSurface` directly: `mountA2ui` is built from them. A framework app can also use the engine alone and render surfaces with its own components.
 
 ## Styles
 
-`injectBasicCatalogStyles()` adds one `<style>` element to the page. You can also put the `basicCatalogStyles` string in your own CSS. The rules have zero specificity, so your CSS wins. Theme them with CSS custom properties:
+`mountA2ui` and `useA2ui` add one `<style>` element to the page. To put the `basicCatalogStyles` string in your own CSS, pass `styles: false`. The rules have zero specificity, so your CSS wins. Theme them with CSS custom properties:
 
 ```css
 :root {
@@ -146,9 +197,16 @@ The engine uses the names of `@a2ui/web_core` for the parts that it has.
 | The basic functions (`BASIC_FUNCTIONS`, `formatString`, `required`, and more)                       | Agent functions and RPC calls     |
 | `injectBasicCatalogStyles`, `setMarkdownRenderer`                                                   | A2UI v0.8 messages                |
 
+This package adds its own names on top:
+
+- `@copilotkit/a2ui`: `a2uiInstructions`, `createA2uiTextReader`, `splitA2uiText`, `stripA2uiFences`, `readActionMessage`.
+- `@copilotkit/a2ui/dom`: `mountA2ui`.
+- `@copilotkit/a2ui/react`: `useA2ui`, `A2uiSurfaces`.
+
 ## Size
 
 Measured minified and gzipped:
 
-- `@copilotkit/a2ui`: about 18 kB.
-- `@copilotkit/a2ui/dom`: about 10 kB, and it uses the engine above.
+- `@copilotkit/a2ui`: about 19.1 kB.
+- `@copilotkit/a2ui/dom`: about 10.7 kB, and it uses the engine above.
+- `@copilotkit/a2ui/react`: 641 bytes, and it uses the two entries above.

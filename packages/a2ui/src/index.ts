@@ -170,6 +170,7 @@ export {
   buildActionMessage,
   buildErrorMessage,
   buildClientDataModel,
+  readActionMessage,
   toWireVersion,
 } from "./processing/outbound";
 export type {
@@ -181,3 +182,18 @@ export type {
   OutboundMessage,
   ClientDataModel,
 } from "./processing/outbound";
+
+export {
+  A2UI_FENCE_LANGUAGE,
+  createA2uiTextReader,
+  splitA2uiText,
+  stripA2uiFences,
+} from "./text/fences";
+export type {
+  A2uiTextLineError,
+  A2uiTextParts,
+  A2uiTextReader,
+  A2uiTextReadResult,
+} from "./text/fences";
+export { a2uiInstructions } from "./text/instructions";
+export type { A2uiInstructionsOptions } from "./text/instructions";

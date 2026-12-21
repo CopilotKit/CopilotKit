@@ -60,17 +60,47 @@
             "path": "packages/a2ui/package.json",
             "selector": "exports[\"./package.json\"]"
           }
+        },
+        {
+          "importPath": "@copilotkit/a2ui/react",
+          "exportKey": "./react",
+          "kind": "code",
+          "conditions": {
+            "import": "./dist/react/index.mjs",
+            "require": "./dist/react/index.cjs"
+          },
+          "provenance": {
+            "kind": "package-json",
+            "path": "packages/a2ui/package.json",
+            "selector": "exports[\"./react\"]"
+          }
         }
       ],
       "compatibility": {
         "engines": {
           "node": ">=20"
         },
+        "peerDependencies": {
+          "react": ">=18"
+        },
+        "optionalPeerDependencies": [
+          "react"
+        ],
         "provenance": [
           {
             "kind": "package-json",
             "path": "packages/a2ui/package.json",
             "selector": "engines"
+          },
+          {
+            "kind": "package-json",
+            "path": "packages/a2ui/package.json",
+            "selector": "peerDependencies"
+          },
+          {
+            "kind": "package-json",
+            "path": "packages/a2ui/package.json",
+            "selector": "peerDependenciesMeta.*.optional"
           }
         ]
       },
