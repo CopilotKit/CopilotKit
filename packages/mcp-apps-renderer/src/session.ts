@@ -738,6 +738,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   /** Fetch the widget resource (`resources/read`) through the agent proxy queue. */
   const fetchResource = async (
     downloadUri?: string,
+    signal?: AbortSignal,
   ): Promise<FetchedResource> => {
     const agent = getAgent();
     if (!agent) {
@@ -749,34 +750,42 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     const readOnlyAgent = agent as AbstractAgent & {
       ɵrunMcpResourceRead?: AbstractAgent["runAgent"];
     };
-    const runResult = await mcpAppsRequestQueue.enqueue(
-      agent,
-      () => {
-        const parameters = {
-          forwardedProps: {
-            __proxiedMCPRequest: {
-              serverHash,
-              serverId,
-              method: "resources/read",
-              params: { uri: requestedUri },
+    // A cancelled download must release only its own queued/executing wait.
+    // Session teardown also reaches this signal through the download handler.
+    if (signal?.aborted) throw new Error("Download cancelled");
+    const owner = signal ? {} : queueOwner;
+    const cancel = () => mcpAppsRequestQueue.cancelOwner(owner);
+    signal?.addEventListener("abort", cancel, { once: true });
+    const runResult = await mcpAppsRequestQueue
+      .enqueue(
+        agent,
+        () => {
+          const parameters = {
+            forwardedProps: {
+              __proxiedMCPRequest: {
+                serverHash,
+                serverId,
+                method: "resources/read",
+                params: { uri: requestedUri },
+              },
             },
-          },
-        };
-        return readOnlyAgent.ɵrunMcpResourceRead
-          ? readOnlyAgent.ɵrunMcpResourceRead(parameters)
-          : agent.runAgent(parameters);
-      },
-      {
-        owner: queueOwner,
-        timeoutMs: settings.idleTimeoutMs,
-        cancelRunningWait:
-          downloadUri !== undefined || opts.cancelRunningWaitOnTeardown,
-        // The widget belongs to the thread it was rendered in: running its fetch
-        // against a thread the host switched to would load it into the wrong
-        // conversation.
-        dropAfterThreadSwitch: true,
-      },
-    );
+          };
+          return readOnlyAgent.ɵrunMcpResourceRead
+            ? readOnlyAgent.ɵrunMcpResourceRead(parameters)
+            : agent.runAgent(parameters);
+        },
+        {
+          owner,
+          timeoutMs: settings.idleTimeoutMs,
+          cancelRunningWait:
+            downloadUri !== undefined || opts.cancelRunningWaitOnTeardown,
+          // The widget belongs to the thread it was rendered in: running its fetch
+          // against a thread the host switched to would load it into the wrong
+          // conversation.
+          dropAfterThreadSwitch: true,
+        },
+      )
+      .finally(() => signal?.removeEventListener("abort", cancel));
     const resultData = runResult.result as
       | { contents?: FetchedResource[] }
       | undefined;

@@ -101,7 +101,7 @@ async function mount(options?: McpAppSessionOptions) {
       { uri, text: "<p>Widget</p>", mimeType: "text/html" },
     ],
   );
-  const runAgent = vi.fn(
+  const runAgent = vi.fn<AbstractAgent["runAgent"]>(
     async (input?: Parameters<AbstractAgent["runAgent"]>[0]) => ({
       result: {
         contents: await read(
@@ -165,6 +165,7 @@ async function mount(options?: McpAppSessionOptions) {
     runAgent,
     agent,
     content,
+    request,
     capabilities: replies.find((reply) => reply.id === init)?.result
       ?.hostCapabilities,
     download: (contents: Contents) => request("ui/download-file", { contents }),
@@ -441,6 +442,139 @@ describe("ui/download-file through the real AppBridge", () => {
     });
     await vi.advanceTimersByTimeAsync(1);
     expect(dialog()).toBeNull();
+    expect(saved).toHaveLength(0);
+  });
+
+  it.each(["cancelled", "timed out"])(
+    "releases a %s running download read without cancelling other widget work",
+    async (reason) => {
+      const app = await mount();
+      let finish!: (resources: FetchedResource[]) => void;
+      app.read.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const id = await app.download([linkedFile]);
+      await approve();
+      app.runAgent.mockResolvedValueOnce({
+        result: { content: [] },
+        newMessages: [],
+      });
+      const tool = await app.request("tools/call", {
+        name: "next",
+        arguments: {},
+      });
+      expect(app.reply(tool)).toBeUndefined();
+      if (reason === "cancelled") {
+        fromIframe(app.iframe, {
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: id },
+        });
+      } else {
+        await vi.advanceTimersByTimeAsync(60_000);
+      }
+      await vi.advanceTimersByTimeAsync(1);
+      expect(app.reply(tool)?.result).toEqual({ content: [] });
+      if (reason === "timed out")
+        expect(app.reply(id)?.result?.isError).toBe(true);
+      expect(saved).toHaveLength(0);
+      const next = await app.download([linkedFile]);
+      await approve();
+      expect(app.reply(next)?.result?.isError).toBe(false);
+      expect(saved).toHaveLength(1);
+      finish([{ uri: linkedFile.uri, text: "late result" }]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(saved).toHaveLength(1);
+    },
+  );
+
+  it.each(["cancelled", "timed out"])(
+    "never executes a %s queued download read or cancels neighboring tools",
+    async (reason) => {
+      const app = await mount();
+      let finish!: (
+        result: Awaited<ReturnType<AbstractAgent["runAgent"]>>,
+      ) => void;
+      app.runAgent.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const first = await app.request("tools/call", {
+        name: "first",
+        arguments: {},
+      });
+      const id = await app.download([linkedFile]);
+      await approve();
+      app.runAgent.mockResolvedValueOnce({
+        result: { content: [] },
+        newMessages: [],
+      });
+      const next = await app.request("tools/call", {
+        name: "next",
+        arguments: {},
+      });
+      if (reason === "cancelled") {
+        fromIframe(app.iframe, {
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: id },
+        });
+      } else {
+        await vi.advanceTimersByTimeAsync(60_000);
+      }
+      await vi.advanceTimersByTimeAsync(1);
+      finish({ result: { content: [] }, newMessages: [] });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(app.reply(first)?.result).toEqual({ content: [] });
+      expect(app.reply(next)?.result).toEqual({ content: [] });
+      expect(
+        app.runAgent.mock.calls.map(
+          ([input]) => input?.forwardedProps?.__proxiedMCPRequest?.method,
+        ),
+      ).toEqual(["resources/read", "tools/call", "tools/call"]);
+      expect(app.read).toHaveBeenCalledTimes(1);
+      expect(saved).toHaveLength(0);
+    },
+  );
+
+  it("still waits for an active agent after cancelling the download's wait", async () => {
+    const app = await mount();
+    let finish!: (resources: FetchedResource[]) => void;
+    app.read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const id = await app.download([linkedFile]);
+    await approve();
+    Object.defineProperty(app.agent, "isRunning", { value: true });
+    app.runAgent.mockResolvedValueOnce({
+      result: { content: [] },
+      newMessages: [],
+    });
+    const next = await app.request("tools/call", {
+      name: "next",
+      arguments: {},
+    });
+    fromIframe(app.iframe, {
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: id },
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(app.runAgent).toHaveBeenCalledTimes(2);
+    expect(app.reply(next)).toBeUndefined();
+    Object.defineProperty(app.agent, "isRunning", { value: false });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(app.reply(next)?.result).toEqual({ content: [] });
+    finish([{ uri: linkedFile.uri, text: "late result" }]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(saved).toHaveLength(0);
   });
 

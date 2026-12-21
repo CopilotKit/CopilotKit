@@ -151,7 +151,10 @@ export async function downloadMcpFiles(
     source: string;
     signals: AbortSignal[];
     isActive: () => boolean;
-    readResource: (uri: string) => Promise<FetchedResource>;
+    readResource: (
+      uri: string,
+      signal: AbortSignal,
+    ) => Promise<FetchedResource>;
   },
 ): Promise<McpUiDownloadFileResult> {
   const { document, signals, isActive } = context;
@@ -202,7 +205,7 @@ export async function downloadMcpFiles(
       if (!active()) return { isError: true };
       if (file.uri !== undefined) {
         const resource = await abortableRead(
-          context.readResource(file.uri),
+          context.readResource(file.uri, controller.signal),
           controller.signal,
         );
         if (!active() || resource.uri !== file.uri) return { isError: true };
