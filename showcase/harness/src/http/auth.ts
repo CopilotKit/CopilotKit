@@ -56,6 +56,31 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+/**
+ * True when `value` is non-empty and every character is visible ASCII
+ * (0x21-0x7E). This is the one character rule for every bearer token the
+ * harness and its clients use (OPS_READ_TOKEN, OPS_TRIGGER_TOKEN).
+ *
+ * Anything else fails somewhere on the path. Control characters and DEL are
+ * refused by fetch/undici when it sends the header, and CR/LF make it throw
+ * an error whose message holds the whole value. curl and Prometheus send
+ * the header as UTF-8 bytes while Node decodes header bytes as Latin-1, so
+ * a token with a character in 0x80-0xFF (é, NBSP, NEL U+0085) never matches
+ * on the wire. Inner spaces and TABs are refused too, because shells, YAML
+ * and secret stores often change or strip them.
+ *
+ * The shell-dashboard ops proxy keeps a copy of this predicate (it is a
+ * separate package); change both together.
+ */
+export function isVisibleAsciiToken(value: string): boolean {
+  if (value.length === 0) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) return false;
+  }
+  return true;
+}
+
 export interface BearerAuthOptions {
   /**
    * Explicit expected token. When provided, takes priority over the env

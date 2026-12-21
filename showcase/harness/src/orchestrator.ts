@@ -2,6 +2,7 @@ import path from "node:path";
 import url from "node:url";
 import { serve } from "@hono/node-server";
 import { buildServer } from "./http/server.js";
+import { isVisibleAsciiToken } from "./http/auth.js";
 import { createPbClient } from "./storage/pb-client.js";
 import type { DiagSinkClient } from "./storage/diag-sink.js";
 import { CvdiagPbWriter } from "./cvdiag/pb-writer.js";
@@ -363,34 +364,16 @@ function assertHeaderSafeToken(
 }
 
 /**
- * True when every character of `value` is visible ASCII (0x21-0x7E).
- *
- * The read token is stricter than `isHeaderSafe`. curl and Prometheus send
- * the header as UTF-8 bytes, and Node decodes header bytes as Latin-1. So a
- * token with a character in 0x80-0xFF (é, NBSP, NEL U+0085) passes boot but
- * never matches on the wire: every read gets a silent 401. Inner spaces and
- * TABs are refused too, because shells, YAML and secret stores often change
- * or strip them.
- */
-function isVisibleAscii(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 0x21 || code > 0x7e) return false;
-  }
-  return true;
-}
-
-/**
  * Refuse to boot when the read token has a character outside visible ASCII
- * (see `isVisibleAscii`). The log and the error name the variable only; the
- * value is never printed.
+ * (see `isVisibleAsciiToken` in http/auth.ts). The log and the error name
+ * the variable only; the value is never printed.
  */
 function assertVisibleAsciiToken(
   name: string,
   token: string,
   logger_: typeof logger,
 ): void {
-  if (isVisibleAscii(token)) return;
+  if (isVisibleAsciiToken(token)) return;
   logger_.error("orchestrator.FATAL-CONFIG", {
     reason: `${name} contains characters outside visible ASCII (0x21-0x7E) — refusing to boot`,
   });
