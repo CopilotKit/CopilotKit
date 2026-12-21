@@ -20,7 +20,11 @@
  *   OPS_READ_TOKEN       harness read token; sent as `Authorization: Bearer`
  *                        on /metrics (the harness gates /metrics on it).
  *                        Only sent over https:// or to a loopback host.
+ *                        Must be visible ASCII (0x21-0x7E), the same rule
+ *                        the harness applies at boot; otherwise exit 2.
  */
+
+import { isVisibleAsciiToken } from "../src/http/auth.js";
 
 interface EndpointSpec {
   label: string;
@@ -42,7 +46,26 @@ const url = (
   "http://localhost:8080"
 ).replace(/\/+$/, "");
 
-const readToken = process.env.OPS_READ_TOKEN?.trim() || undefined;
+const rawReadToken = process.env.OPS_READ_TOKEN;
+const readToken = rawReadToken?.trim() || undefined;
+
+/**
+ * Refuse a set OPS_READ_TOKEN that the harness itself would refuse at boot:
+ * blank, or any character outside visible ASCII (see `isVisibleAsciiToken`).
+ * Without this, fetch throws on a CR/LF token with an error whose message
+ * holds the whole token, and main().catch prints it. The message names the
+ * variable only, never the value.
+ */
+function checkReadToken(): void {
+  if (rawReadToken === undefined) return;
+  if (readToken === undefined || !isVisibleAsciiToken(readToken)) {
+    throw new Error(
+      "OPS_READ_TOKEN is set but invalid: it must be non-blank visible ASCII " +
+        "(0x21-0x7E) — no spaces, TABs, control characters or non-ASCII " +
+        "characters. Fix the value or unset it.",
+    );
+  }
+}
 
 const ENDPOINTS: EndpointSpec[] = [
   { label: "GET /health", path: "/health" },
@@ -136,6 +159,7 @@ async function runBurst(spec: EndpointSpec, count: number): Promise<number[]> {
 }
 
 async function main(): Promise<void> {
+  checkReadToken();
   checkTarget();
   console.log(
     `load-test against ${url}: ${iterations} iterations × ${keys} keys`,
