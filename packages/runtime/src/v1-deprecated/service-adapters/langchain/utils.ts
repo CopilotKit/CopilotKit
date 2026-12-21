@@ -13,6 +13,7 @@ import {
   SystemMessage,
   ToolMessage,
 } from "@langchain/core/messages";
+import type { ToolCallChunk } from "@langchain/core/messages/tool";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import { ActionInput } from "../../graphql/inputs/action.input";
@@ -237,41 +238,65 @@ export async function streamLangChainResponse({
     let currentMessageId: string;
     // The tool call that was started and not yet ended. `toolCallId` below is
     // the id of the chunk being read, which has already moved on to the next
-    // call when the index changes, or is undefined once the stream is done.
+    // call when a new id arrives, or is undefined once the stream is done.
     let openToolCallId: string | undefined;
 
     const toolCallDetails = {
       name: null,
       id: null,
       index: null,
-      prevIndex: null,
     };
+
+    // Some models (e.g. Gemini) put several parallel tool calls into one
+    // chunk. They are handled one per pass before the next chunk is read.
+    let pendingToolCallChunks: ToolCallChunk[] = [];
+    let done: boolean | undefined;
+    let value: Awaited<ReturnType<typeof reader.read>>["value"];
 
     while (true) {
       try {
-        const { done, value } = await reader.read();
+        // Text content belongs to the chunk, so it is only sent on its first pass.
+        let content = "";
+        if (pendingToolCallChunks.length === 0) {
+          ({ done, value } = await reader.read());
+          content = contentToText(value?.content);
+          if (isAIMessageChunk(value) && value.tool_call_chunks?.length > 1) {
+            // Without an index, the calls would share one action execution.
+            pendingToolCallChunks = value.tool_call_chunks.map((chunk, i) => ({
+              ...chunk,
+              index: chunk.index ?? i,
+            }));
+          }
+        }
 
         let toolCallName: string | undefined = undefined;
         let toolCallId: string | undefined = undefined;
         let toolCallArgs: string | undefined = undefined;
         let hasToolCall: boolean = false;
-        const content = contentToText(value?.content);
 
         if (isAIMessageChunk(value)) {
-          let chunk = value.tool_call_chunks?.[0];
+          let chunk =
+            pendingToolCallChunks.shift() ?? value.tool_call_chunks?.[0];
           toolCallArgs = chunk?.args;
           hasToolCall = chunk != undefined;
           if (chunk?.name) toolCallDetails.name = chunk.name;
-          // track different index on the same tool cool
-          if (chunk?.index != null) {
-            toolCallDetails.index = chunk.index; // 1
-            if (toolCallDetails.prevIndex == null)
-              toolCallDetails.prevIndex = chunk.index;
-          }
           // Differentiate when calling the same tool but with different index
-          if (chunk?.id)
+          if (chunk?.id) {
             toolCallDetails.id =
               chunk.index != null ? `${chunk.id}-idx-${chunk.index}` : chunk.id;
+            toolCallDetails.index = chunk.index ?? null;
+          } else if (
+            chunk?.index != null &&
+            toolCallDetails.index != null &&
+            chunk.index !== toolCallDetails.index
+          ) {
+            // A new index without an id is a call that started with no tool
+            // call chunk (e.g. Anthropic server tools, OpenAI custom tools).
+            // It is not an action, so its deltas are dropped.
+            toolCallDetails.id = null;
+            toolCallDetails.name = null;
+            toolCallDetails.index = chunk.index;
+          }
 
           // Assign to internal variables that the entire script here knows how to work with
           toolCallName = toolCallDetails.name;
@@ -302,6 +327,23 @@ export async function streamLangChainResponse({
           break;
         }
 
+        // A chunk with a new id (or the cleared id of a non-action call) ends
+        // the open call, even if more of its chunks were expected (parallel
+        // calls, possibly split across chunks).
+        if (
+          mode === "function" &&
+          hasToolCall &&
+          toolCallId !== openToolCallId &&
+          // Legacy additional_kwargs deltas carry no id after the first one.
+          (toolCallId || isAIMessageChunk(value))
+        ) {
+          mode = null;
+          eventStream$.sendActionExecutionEnd({
+            actionExecutionId: openToolCallId,
+          });
+          openToolCallId = undefined;
+        }
+
         // If we send a new message type, send the appropriate start event.
         if (mode === null) {
           if (hasToolCall && toolCallId && toolCallName) {
@@ -326,19 +368,6 @@ export async function streamLangChainResponse({
             content,
           });
         } else if (mode === "function" && toolCallArgs) {
-          // For calls of the same tool with different index, we seal last tool call and register a new one
-          if (toolCallDetails.index !== toolCallDetails.prevIndex) {
-            eventStream$.sendActionExecutionEnd({
-              actionExecutionId: openToolCallId,
-            });
-            openToolCallId = toolCallId;
-            eventStream$.sendActionExecutionStart({
-              actionExecutionId: toolCallId,
-              actionName: toolCallName,
-              parentMessageId: value.lc_kwargs?.id,
-            });
-            toolCallDetails.prevIndex = toolCallDetails.index;
-          }
           eventStream$.sendActionExecutionArgs({
             actionExecutionId: toolCallId,
             args: toolCallArgs,
