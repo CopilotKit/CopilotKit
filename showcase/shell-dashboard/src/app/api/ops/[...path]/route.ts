@@ -138,28 +138,40 @@ type ReadTokenConfig =
   | { state: "unset" | "blank" | "invalid" };
 
 /**
+ * True when `value` is non-empty and every character is visible ASCII
+ * (0x21-0x7E).
+ *
+ * COPY of `isVisibleAsciiToken` in showcase/harness/src/http/auth.ts, the
+ * source of truth for the token character rule. The dashboard is a separate
+ * package, so it cannot import it; change both together. The harness
+ * refuses to boot with a token outside this rule, so a dashboard value
+ * outside it can never match: Latin-1, NEL and inner SP/TAB would be sent
+ * and get 401, and control characters and DEL make undici's fetch throw at
+ * send time.
+ */
+function isVisibleAsciiToken(value: string): boolean {
+  if (value.length === 0) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x21 || code > 0x7e) return false;
+  }
+  return true;
+}
+
+/**
  * Resolve the read token per request. Unset and set-but-blank are kept apart
  * so the log says which one it is; the harness refuses to boot on a blank
  * value, so the dashboard treats blank as misconfigured too, not as "send no
- * token". "invalid" means the value cannot be an HTTP header value (a code
- * point above 0xFF, or an inner CR/LF/NUL): `Headers.set` would throw on it.
+ * token". "invalid" means the trimmed value has a character outside visible
+ * ASCII, the rule the harness applies at boot (see `isVisibleAsciiToken`).
  */
 function resolveOpsReadToken(): ReadTokenConfig {
   const raw = process.env.OPS_READ_TOKEN;
   if (raw === undefined) return { state: "unset" };
   const trimmed = raw.trim();
   if (trimmed.length === 0) return { state: "blank" };
-  const authorization = `Bearer ${trimmed}`;
-  try {
-    new Headers().set("authorization", authorization);
-  } catch (err) {
-    // Only the invalid-header-value TypeError means "invalid"; anything else
-    // is a real fault and propagates. The TypeError message embeds the
-    // value, so it is never logged or returned.
-    if (!(err instanceof TypeError)) throw err;
-    return { state: "invalid" };
-  }
-  return { state: "ok", authorization };
+  if (!isVisibleAsciiToken(trimmed)) return { state: "invalid" };
+  return { state: "ok", authorization: `Bearer ${trimmed}` };
 }
 
 const READ_TOKEN_PROBLEMS: Record<
@@ -169,8 +181,9 @@ const READ_TOKEN_PROBLEMS: Record<
   unset: "OPS_READ_TOKEN is unset",
   blank: "OPS_READ_TOKEN is set but blank",
   invalid:
-    "OPS_READ_TOKEN is not a valid HTTP header value (a character above " +
-    "0xFF, or an inner CR/LF/NUL)",
+    "OPS_READ_TOKEN is invalid: it has a character outside visible ASCII " +
+    "(0x21-0x7E), such as a space, TAB, control character or non-ASCII " +
+    "character, which the harness also refuses",
 };
 
 const READ_TOKEN_FIX =

@@ -12,6 +12,8 @@
  *     segments map one-to-one to harness segments; a missing, blank, or
  *     invalid OPS_READ_TOKEN yields a 503 and one log line, never the value.
  */
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { MockInstance } from "vitest";
 import { NextRequest } from "next/server";
@@ -636,9 +638,13 @@ describe("/api/ops proxy read token misconfiguration", () => {
     ["unset", undefined, /OPS_READ_TOKEN is unset/],
     ["empty", "", /OPS_READ_TOKEN is set but blank/],
     ["whitespace", "  \t ", /OPS_READ_TOKEN is set but blank/],
-    ["above 0xFF", "tok€n", /OPS_READ_TOKEN is not a valid HTTP header/],
-    ["inner LF", "tok\nsecretish", /OPS_READ_TOKEN is not a valid HTTP header/],
-    ["inner CR", "tok\rsecretish", /OPS_READ_TOKEN is not a valid HTTP header/],
+    ["above 0xFF", "tok€n", /OPS_READ_TOKEN is invalid/],
+    ["inner LF", "tok\nsecretish", /OPS_READ_TOKEN is invalid/],
+    ["inner CR", "tok\rsecretish", /OPS_READ_TOKEN is invalid/],
+    ["Latin-1", "tokésecretish", /OPS_READ_TOKEN is invalid/],
+    ["inner space", "tok secretish", /OPS_READ_TOKEN is invalid/],
+    ["inner TAB", "tok\tsecretish", /OPS_READ_TOKEN is invalid/],
+    ["inner DEL", "tok\u007fsecretish", /OPS_READ_TOKEN is invalid/],
     // No inner-NUL case: a process env value cannot carry NUL (Node cuts it
     // there), so that state is unreachable through OPS_READ_TOKEN.
   ])(
@@ -713,7 +719,7 @@ describe("/api/ops proxy read token misconfiguration", () => {
     }
     const lines = loggedLines();
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/OPS_READ_TOKEN is not a valid HTTP header/);
+    expect(lines[0]).toMatch(/OPS_READ_TOKEN is invalid/);
     expect(lines[0]).not.toMatch(/secretish/);
   });
 
@@ -757,21 +763,84 @@ describe("/api/ops proxy read token misconfiguration", () => {
     expect(body.error).not.toMatch(/on this deploy/);
     expect(loggedLines()[0]).toMatch(/docker-compose\.local\.yml/);
   });
+});
 
-  it("propagates a non-TypeError from the header check instead of calling it invalid", async () => {
-    process.env.OPS_READ_TOKEN = "server-read-token";
-    const req = makeRequest("http://dashboard.local/api/ops/probes");
-    class ThrowingHeaders extends Headers {
-      override set(name: string, value: string): void {
-        if (name === "authorization")
-          throw new RangeError("not a header fault");
-        super.set(name, value);
-      }
-    }
-    vi.stubGlobal("Headers", ThrowingHeaders);
-    await expect(route.GET(req, ctx(["probes"]))).rejects.toThrow(RangeError);
-    expect(errorSpy).not.toHaveBeenCalled();
+/**
+ * Cross-surface token contract, dashboard side.
+ *
+ * COPY of the token table in showcase/harness/src/orchestrator.test.ts
+ * ("cross-surface token contract"); keep the two in step. `accepted` is the
+ * harness boot verdict (isVisibleAsciiToken in harness/src/http/auth.ts). A
+ * row the harness refuses must get the 503 "invalid" (or "blank") answer
+ * here, never a 401 or a 502. Unlike the tests above, this drives the real
+ * route with the real undici `fetch` against a loopback stub harness, so
+ * undici's send-time header check runs too.
+ */
+const TOKEN_CONTRACT: readonly [
+  label: string,
+  value: string,
+  accepted: boolean,
+][] = [
+  ["valid", "good-token", true],
+  ["padded", "  good-token  ", true],
+  ["blank", "   ", false],
+  ["inner SP", "SECRETHEAD SECRETTAIL", false],
+  ["inner TAB", "SECRETHEAD\tSECRETTAIL", false],
+  ["LF", "SECRETHEAD\nSECRETTAIL", false],
+  ["CR", "SECRETHEAD\rSECRETTAIL", false],
+  ["0x01", "SECRETHEAD\u0001SECRETTAIL", false],
+  ["DEL", "SECRETHEAD\u007fSECRETTAIL", false],
+  ["Latin-1 é", "SECRETHEADéSECRETTAIL", false],
+  ["NEL U+0085", "SECRETHEAD\u0085SECRETTAIL", false],
+  ["above 0xFF €", "SECRETHEAD€SECRETTAIL", false],
+  // No NUL row: a process env value cannot carry NUL (Node cuts it there).
+];
+
+describe("/api/ops proxy cross-surface token contract (real fetch)", () => {
+  let server: http.Server;
+  let route: typeof RouteModule;
+
+  beforeEach(async () => {
+    // Real fetch: undo the file-wide stub for this block.
+    vi.unstubAllGlobals();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    server = http.createServer((req, res) => {
+      const ok = req.headers.authorization === "Bearer good-token";
+      res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
+      res.end(ok ? '{"probes":[]}' : '{"error":"unauthorized"}');
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const { port } = server.address() as AddressInfo;
+    process.env.OPS_BASE_URL = `http://127.0.0.1:${port}`;
+    vi.resetModules();
+    route = await import("./route");
   });
+
+  afterEach(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it.each(TOKEN_CONTRACT)(
+    "%s: agrees with the harness boot verdict",
+    async (_label, value, accepted) => {
+      process.env.OPS_READ_TOKEN = value;
+      const res = await route.GET(
+        makeRequest("http://dashboard.local/api/ops/probes"),
+        ctx(["probes"]),
+      );
+      const body = (await res.json()) as { error?: string };
+      if (accepted) {
+        expect(res.status).toBe(200);
+        return;
+      }
+      expect(res.status).toBe(503);
+      expect(body.error).toMatch(/OPS_READ_TOKEN is (invalid|set but blank)/);
+      expect(body.error).not.toMatch(/SECRETHEAD|SECRETTAIL/);
+    },
+  );
 });
 
 describe("/api/ops proxy diagnostics for relayed 401s", () => {
