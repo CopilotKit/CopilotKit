@@ -20,24 +20,21 @@ interface NamedKey {
 }
 
 const keys: NamedKey[] = readJson("aimock/keys.json");
-const services: string[] = readJson(
+const services: { name: string; runtimeDeps?: string[] }[] = readJson(
   "scripts/railway-envs.generated.json",
-).services.map((service: { name: string }) => service.name);
-
-// Services that make no aimock call of their own.
-const NOT_A_CALLER = /^showcase-(omnara|intelligence-.+)$/;
+).services;
 
 const FIXTURES_ONLY = ["harness", "harness-workers", "omnara"];
 
 test("every aimock caller has exactly one named key", () => {
-  const callers = services.filter(
-    (name) =>
-      /^(showcase-|starter-|harness|shell$)/.test(name) &&
-      !NOT_A_CALLER.test(name),
-  );
-  // omnara is an external caller, not a Railway service that calls aimock.
+  const demos = services
+    .filter((service) => service.runtimeDeps?.includes("aimock"))
+    .map((service) => service.name);
+  // The harness reads the aimock journal, and omnara is an external caller.
+  // The docs help chat in shell calls aimock directly. None of them is wired
+  // to aimock as a runtime dependency.
   expect(keys.map((key) => key.id).sort()).toEqual(
-    [...callers, "omnara"].sort(),
+    [...demos, "shell", ...FIXTURES_ONLY].sort(),
   );
 });
 
