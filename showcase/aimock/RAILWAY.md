@@ -211,8 +211,8 @@ its own upstream policy. See
 | `AIMOCK_TRUST_PROXY`    | `1`                                | Logs the client IP from `X-Forwarded-For`, one hop for Railway's edge. Callers on the private network show their own private IP. |
 | `AIMOCK_PROVIDER_*_KEY` | 1Password secret, sealed           | The upstream provider keys. aimock strips the caller's credential and sends these instead. Only aimock may use them.             |
 
-Do not set `AIMOCK_API_KEYS`. Its keys have no policy, so they can reach any
-model on any provider.
+Do not set `AIMOCK_API_KEYS`, except during the switch below. Its keys have no
+policy, so they can reach any model on any provider.
 
 Seal the provider keys in Railway. Railway does not copy sealed variables to PR
 environments, so the aimock copy in `CopilotKit-pr-*` then has no provider key
@@ -225,6 +225,8 @@ Callers:
   the key in `Authorization`, `x-api-key` or `x-goog-api-key`. aimock accepts
   all of these headers. When a request carries more than one of them, they must
   all hold the same key.
+- `showcase-google-antigravity` uses `GEMINI_API_KEY` before `GOOGLE_API_KEY`.
+  Leave `GEMINI_API_KEY` unset there, or set it to the same named key.
 - `harness` and `harness-workers` set `AIMOCK_API_KEY` to their own key for the
   D6 journal read. They never need a provider, so their keys are fixtures-only.
 - `shell` runs the Showcase help chat. It sets `OPENAI_API_KEY` to
@@ -245,6 +247,17 @@ Callers:
 - Railway callers use the private URL
   `http://showcase-aimock.railway.internal:4010`.
 - Every key also opens the `/__aimock/*` control API. Keys have no roles there.
+
+Switch an environment from the shared key to named keys, in this order, so that
+no caller is locked out:
+
+1. Keep `AIMOCK_API_KEYS` as it is. Add the other variables in the table and
+   redeploy aimock. It now accepts the shared key and the named keys.
+2. Set each caller to its own named key and redeploy it. Send one request from
+   each caller, and check that its access or fixture line shows its own `keyId`.
+3. When no new line shows `"keyId":"anonymous"`, remove `AIMOCK_API_KEYS` and
+   `AIMOCK_CLIENT_KEY` and redeploy aimock. The shared key has no policy until
+   you do this, so do not stop at step 2.
 
 Change the policy:
 
