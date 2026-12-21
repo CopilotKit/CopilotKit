@@ -229,6 +229,15 @@ Callers:
   D6 journal read. They never need a provider, so their keys are fixtures-only.
 - `omnara` is an external partner that calls the public domain. Its key is
   fixtures-only: a request with no fixture gets a 404 and nothing goes upstream.
+- The three Gemini callers may use only `gemini-3.1-flash-lite`, at 5 requests
+  a minute, because the Google project has the same limit for all of them
+  together. Two callers default to other models, so set the model on each
+  service:
+  - `starter-adk`: `COPILOTKIT_AGENT_MODEL=google:gemini-3.1-flash-lite`
+  - `showcase-google-antigravity`: `ANTIGRAVITY_MODEL` and
+    `ANTIGRAVITY_REASONING_MODEL`, both `gemini-3.1-flash-lite`
+- Google may shut down `gemini-3.1-flash-lite` from May 7, 2027. Move the
+  Gemini callers and their `models` to a newer model before then.
 - Railway callers use the private URL
   `http://showcase-aimock.railway.internal:4010`.
 - Every key also opens the `/__aimock/*` control API. Keys have no roles there.

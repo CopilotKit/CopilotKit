@@ -136,16 +136,16 @@
     "id": "showcase-google-adk",
     "secretEnv": "AIMOCK_KEY_SHOWCASE_GOOGLE_ADK",
     "providers": ["gemini"],
-    "models": ["gemini-3.1-flash-lite", "gemini-3.8-flash"],
-    "rpm": 30,
+    "models": ["gemini-3.1-flash-lite"],
+    "rpm": 5,
     "concurrency": 6
   },
   {
     "id": "showcase-google-antigravity",
     "secretEnv": "AIMOCK_KEY_SHOWCASE_GOOGLE_ANTIGRAVITY",
     "providers": ["gemini"],
-    "models": ["gemini-3.6-flash"],
-    "rpm": 30,
+    "models": ["gemini-3.1-flash-lite"],
+    "rpm": 5,
     "concurrency": 6
   },
   {
@@ -390,8 +390,8 @@
     "id": "starter-adk",
     "secretEnv": "AIMOCK_KEY_STARTER_ADK",
     "providers": ["gemini"],
-    "models": ["gemini-3.8-flash", "gemini-2.5-flash"],
-    "rpm": 30,
+    "models": ["gemini-3.1-flash-lite"],
+    "rpm": 5,
     "concurrency": 6
   },
   {
