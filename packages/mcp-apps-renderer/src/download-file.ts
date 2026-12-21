@@ -32,8 +32,11 @@ function filename(value: string): string {
   }
   name = name
     .replace(/[\\/<>:"|?*\p{Cc}\p{Cf}]/gu, "_")
-    .replace(/^[.\s]+|[.\s]+$/g, "")
-    .slice(0, 200);
+    .replace(/^[.\s]+/, "")
+    // Bound the suffix scan: an internal whitespace run followed by text can
+    // otherwise cause quadratic backtracking before the prompt is displayed.
+    .slice(0, 200)
+    .replace(/[.\s]+$/, "");
   return !name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)
     ? "download"
     : name;

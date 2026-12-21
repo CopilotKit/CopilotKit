@@ -257,6 +257,27 @@ describe("ui/download-file through the real AppBridge", () => {
     expect(blobs.map((blob) => blob.size)).toEqual([0, 0]);
   });
 
+  it("bounds long filenames before trimming their suffix", async () => {
+    const app = await mount();
+    const id = await app.download([
+      textFile("", "file:///a" + "%20".repeat(32_000) + "b.txt"),
+      textFile("", "file:///" + "b".repeat(300) + ".txt"),
+      textFile("", "file:///%20.%20"),
+      textFile("", "file:///CON.txt"),
+    ]);
+    expect(
+      Array.from(dialog()!.querySelectorAll("li"), (item) => item.textContent),
+    ).toEqual(["a", "b".repeat(200), "download", "download"]);
+    await approve();
+    expect(app.reply(id)?.result?.isError).toBe(false);
+    expect(saved.map((file) => file.name)).toEqual([
+      "a",
+      "b".repeat(200),
+      "download",
+      "download",
+    ]);
+  });
+
   it.each(["cancel", "escape", "close"])(
     "returns isError on %s without reading linked resources",
     async (action) => {
@@ -342,8 +363,12 @@ describe("ui/download-file through the real AppBridge", () => {
 
   it("bounds the combined decoded size", async () => {
     const app = await mount();
-    const text = "x".repeat(25 * 1024 * 1024 + 1);
-    const id = await app.download([textFile(text), textFile(text)]);
+    // Exceed 50 MiB across ten individually valid files. Multibyte text also
+    // exercises decoded byte accounting without huge single-string copies.
+    const text = "🌍".repeat((5 * 1024 * 1024) / 4 + 1);
+    const id = await app.download(
+      Array.from({ length: 10 }, () => textFile(text)),
+    );
     expect(app.reply(id)?.result).toEqual({ isError: true });
     expect(dialog()).toBeNull();
     expect(saved).toHaveLength(0);
