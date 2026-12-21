@@ -15,6 +15,14 @@
     "upstream": false
   },
   {
+    "id": "shell",
+    "secretEnv": "AIMOCK_KEY_SHELL",
+    "providers": ["openai"],
+    "models": ["gpt-6-luna"],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
     "id": "showcase-ag2",
     "secretEnv": "AIMOCK_KEY_SHOWCASE_AG2",
     "providers": ["openai"],

@@ -227,6 +227,10 @@ Callers:
   all hold the same key.
 - `harness` and `harness-workers` set `AIMOCK_API_KEY` to their own key for the
   D6 journal read. They never need a provider, so their keys are fixtures-only.
+- `shell` runs the Showcase help chat. It sets `OPENAI_API_KEY` to
+  `${{aimock.AIMOCK_KEY_SHELL}}` and `OPENAI_BASE_URL` to
+  `http://showcase-aimock.railway.internal:4010/v1`. Help questions have no
+  fixtures, so the chat works only while aimock holds a valid OpenAI key.
 - `omnara` is an external partner that calls the public domain. Its key is
   fixtures-only: a request with no fixture gets a 404 and nothing goes upstream.
 - Railway callers use the private URL

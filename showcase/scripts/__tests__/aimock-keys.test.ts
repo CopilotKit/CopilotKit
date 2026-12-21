@@ -32,7 +32,8 @@ const FIXTURES_ONLY = ["harness", "harness-workers", "omnara"];
 test("every aimock caller has exactly one named key", () => {
   const callers = services.filter(
     (name) =>
-      /^(showcase-|starter-|harness)/.test(name) && !NOT_A_CALLER.test(name),
+      /^(showcase-|starter-|harness|shell$)/.test(name) &&
+      !NOT_A_CALLER.test(name),
   );
   // omnara is an external caller, not a Railway service that calls aimock.
   expect(keys.map((key) => key.id).sort()).toEqual(
