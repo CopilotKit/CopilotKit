@@ -282,6 +282,9 @@ importers:
       '@composio/core':
         specifier: 0.27.0
         version: 0.27.0(@aws-sdk/credential-provider-node@3.972.29)(effect@3.21.0)(google-auth-library@10.6.2)(ws@8.23.1)(zod@4.6.7)
+      '@copilotkit/a2ui':
+        specifier: workspace:*
+        version: link:../../../packages/a2ui
       '@copilotkit/react-core':
         specifier: workspace:*
         version: link:../../../packages/react-core

@@ -1,0 +1,105 @@
+/* The /a2ui-client page. The A2UI views wear the desk's tokens. */
+.a2ui-client {
+  --a2ui-font-family: var(--font-sans);
+  --a2ui-color-text: var(--ink);
+  --a2ui-color-muted: var(--ink-muted);
+  --a2ui-color-primary: var(--desk-accent);
+  --a2ui-color-on-primary: var(--on-accent);
+  --a2ui-color-surface: var(--paper-raised);
+  --a2ui-color-border: var(--rule-strong);
+  --a2ui-color-error: var(--edge-red);
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+  display: grid;
+  gap: 1.25rem;
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.a2ui-client__header h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.5rem;
+}
+.a2ui-client__header p,
+.a2ui-client__status {
+  margin: 0;
+  color: var(--ink-muted);
+}
+.a2ui-client__transcript {
+  display: grid;
+  gap: 0.5rem;
+}
+.a2ui-client__message {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.a2ui-client__message--user {
+  justify-self: end;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.75rem;
+  background: var(--sand);
+}
+.a2ui-client__surfaces {
+  display: grid;
+  gap: 1rem;
+}
+.a2ui-client__surface {
+  padding: 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.75rem;
+  background: var(--paper-raised);
+}
+.a2ui-client__surface:empty {
+  display: none;
+}
+.a2ui-client__starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.a2ui-client__starters button,
+.a2ui-client__composer button {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.a2ui-client__composer {
+  display: flex;
+  gap: 0.5rem;
+}
+.a2ui-client__composer input {
+  flex: 1;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 0.5rem;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+}
+.a2ui-client__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.a2ui-client__log {
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+.a2ui-client__log h2 {
+  font-size: 1rem;
+  margin: 0 0 0.5rem;
+}
+.a2ui-client__log li[data-kind="error"] strong {
+  color: var(--edge-red);
+}
+.a2ui-client__log code {
+  word-break: break-word;
+}
