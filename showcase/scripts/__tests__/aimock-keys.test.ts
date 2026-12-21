@@ -56,10 +56,12 @@ test("a key is fixtures-only or has a complete upstream policy", () => {
       expect(policy, id).toEqual({ upstream: false });
       continue;
     }
+    // The Google project behind the Gemini key is capped at 5 requests a minute.
+    const gemini = policy.providers?.[0] === "gemini";
     expect(policy, id).toEqual({
       providers: [expect.stringMatching(/^(openai|anthropic|gemini)$/)],
-      models: expect.any(Array),
-      rpm: 30,
+      models: gemini ? ["gemini-3.1-flash-lite"] : expect.any(Array),
+      rpm: gemini ? 5 : 30,
       concurrency: 6,
     });
     expect(policy.models, id).not.toHaveLength(0);
