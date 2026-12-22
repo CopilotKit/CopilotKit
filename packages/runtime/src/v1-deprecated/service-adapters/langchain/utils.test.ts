@@ -123,6 +123,11 @@ async function streamToolCallEvents(
   return events;
 }
 
+// A chunk with a piece of the args of the call at `index`, without its id.
+const delta = (index: number, args: string): ToolCallChunk[] => [
+  { index, args, type: "tool_call_chunk" },
+];
+
 describe("streamLangChainResponse", () => {
   // Gemini tool call ids are uuids.
   const A = "0e9b4f6a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -275,6 +280,71 @@ describe("streamLangChainResponse", () => {
       'args call_P7mR2a-idx-1 {"city":"Rome"}',
       "end call_P7mR2a-idx-1",
     ]);
+  });
+
+  // Both calls start in one chunk with empty args, which then arrive as id-less
+  // deltas that only carry the index of their call.
+  describe("parallel calls whose args are split across later chunks", () => {
+    const start: ToolCallChunk[] = ["call_A", "call_B"].map((id, index) => ({
+      index,
+      id,
+      name: "getWeather",
+      args: "",
+      type: "tool_call_chunk",
+    }));
+
+    it("gives each call its own args when the deltas are interleaved", async () => {
+      const events = await streamToolCallEvents([
+        start,
+        delta(0, '{"city":'),
+        delta(1, '{"town":'),
+        // No call has this index, so the delta is dropped.
+        delta(7, "print(1)"),
+        delta(0, '"Paris"}'),
+        delta(1, '"Rome"}'),
+      ]);
+
+      expect(events).toEqual([
+        "start call_A-idx-0 getWeather",
+        'args call_A-idx-0 {"city":',
+        'args call_A-idx-0 "Paris"}',
+        "end call_A-idx-0",
+        "start call_B-idx-1 getWeather",
+        'args call_B-idx-1 {"town":',
+        'args call_B-idx-1 "Rome"}',
+        "end call_B-idx-1",
+      ]);
+    });
+
+    it("sends the held calls before following text or a new call", async () => {
+      const chunks = [start, delta(0, '{"a":1}'), delta(1, '{"b":2}')];
+      const calls = [
+        "start call_A-idx-0 getWeather",
+        'args call_A-idx-0 {"a":1}',
+        "end call_A-idx-0",
+        "start call_B-idx-1 getWeather",
+        'args call_B-idx-1 {"b":2}',
+        "end call_B-idx-1",
+      ];
+
+      expect(
+        await streamToolCallEvents([...chunks, []], ["", "", "", "Done."]),
+      ).toEqual([...calls, "text start", "text Done.", "text end"]);
+
+      const later: ToolCallChunk = {
+        index: 2,
+        id: "call_C",
+        name: "getHotel",
+        args: "{}",
+        type: "tool_call_chunk",
+      };
+      expect(await streamToolCallEvents([...chunks, [later]])).toEqual([
+        ...calls,
+        "start call_C-idx-2 getHotel",
+        "args call_C-idx-2 {}",
+        "end call_C-idx-2",
+      ]);
+    });
   });
 
   // The OpenAI Responses API sends no chunk when a custom tool call starts,

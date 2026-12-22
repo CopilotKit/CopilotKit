@@ -13,7 +13,6 @@ import {
   SystemMessage,
   ToolMessage,
 } from "@langchain/core/messages";
-import type { ToolCallChunk } from "@langchain/core/messages/tool";
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import { ActionInput } from "../../graphql/inputs/action.input";
@@ -241,66 +240,101 @@ export async function streamLangChainResponse({
     // call when a new id arrives, or is undefined once the stream is done.
     let openToolCallId: string | undefined;
 
-    const toolCallDetails = {
-      name: null,
-      id: null,
-      index: null,
-    };
+    // The call being streamed, followed by the calls held back behind it. Some
+    // models start several parallel calls in one chunk and then mix their args,
+    // but the events of one call must end before the next call starts. `args`
+    // are the pieces that were not sent yet.
+    let toolCalls: {
+      id: string;
+      index: number | undefined;
+      name: string | undefined;
+      args: string[];
+      parentMessageId: string | undefined;
+    }[] = [];
 
-    // Some models (e.g. Gemini) put several parallel tool calls into one
-    // chunk. They are handled one per pass before the next chunk is read.
-    let pendingToolCallChunks: ToolCallChunk[] = [];
-    let done: boolean | undefined;
-    let value: Awaited<ReturnType<typeof reader.read>>["value"];
+    const endToolCalls = () => {
+      if (mode === "function") {
+        mode = null;
+        eventStream$.sendActionExecutionEnd({
+          actionExecutionId: openToolCallId,
+        });
+        openToolCallId = undefined;
+      }
+      for (const { id, name, args, parentMessageId } of toolCalls.splice(1)) {
+        if (!name) continue;
+        eventStream$.sendActionExecutionStart({
+          actionExecutionId: id,
+          actionName: name,
+          parentMessageId,
+        });
+        for (const piece of args) {
+          eventStream$.sendActionExecutionArgs({
+            actionExecutionId: id,
+            args: piece,
+          });
+        }
+        eventStream$.sendActionExecutionEnd({ actionExecutionId: id });
+      }
+    };
 
     while (true) {
       try {
-        // Text content belongs to the chunk, so it is only sent on its first pass.
-        let content = "";
-        if (pendingToolCallChunks.length === 0) {
-          ({ done, value } = await reader.read());
-          content = contentToText(value?.content);
-          if (isAIMessageChunk(value) && value.tool_call_chunks?.length > 1) {
-            // Without an index, the calls would share one action execution.
-            pendingToolCallChunks = value.tool_call_chunks.map((chunk, i) => ({
-              ...chunk,
-              index: chunk.index ?? i,
-            }));
-          }
-        }
+        const { done, value } = await reader.read();
 
         let toolCallName: string | undefined = undefined;
         let toolCallId: string | undefined = undefined;
         let toolCallArgs: string | undefined = undefined;
         let hasToolCall: boolean = false;
+        let content = contentToText(value?.content);
 
         if (isAIMessageChunk(value)) {
-          let chunk =
-            pendingToolCallChunks.shift() ?? value.tool_call_chunks?.[0];
-          toolCallArgs = chunk?.args;
-          hasToolCall = chunk != undefined;
-          if (chunk?.name) toolCallDetails.name = chunk.name;
-          // Differentiate when calling the same tool but with different index
-          if (chunk?.id) {
-            toolCallDetails.id =
-              chunk.index != null ? `${chunk.id}-idx-${chunk.index}` : chunk.id;
-            toolCallDetails.index = chunk.index ?? null;
-          } else if (
-            chunk?.index != null &&
-            toolCallDetails.index != null &&
-            chunk.index !== toolCallDetails.index
-          ) {
-            // A new index without an id is a call that started with no tool
-            // call chunk (e.g. Anthropic server tools, OpenAI custom tools).
-            // It is not an action, so its deltas are dropped.
-            toolCallDetails.id = null;
-            toolCallDetails.name = null;
-            toolCallDetails.index = chunk.index;
+          const chunks = value.tool_call_chunks ?? [];
+          for (const [i, chunk] of chunks.entries()) {
+            // Without an index, parallel calls could not be told apart.
+            const index = chunk.index ?? (chunks.length > 1 ? i : undefined);
+            // Differentiate when calling the same tool but with different index
+            const id =
+              chunk.id && index != null ? `${chunk.id}-idx-${index}` : chunk.id;
+            // The newest match, because an index can be used again by a later call.
+            let call = toolCalls
+              .filter((c) =>
+                id
+                  ? c.id === id
+                  : index == null || c.index == null || c.index === index,
+              )
+              .at(-1);
+            if (!call) {
+              // An index that no call has belongs to a call that started with
+              // no tool call chunk (e.g. Anthropic server tools, OpenAI custom
+              // tools). It is not an action, so its deltas are dropped.
+              if (!id) continue;
+              call = {
+                id,
+                index,
+                name: undefined,
+                args: [],
+                parentMessageId: value.lc_kwargs?.id,
+              };
+              // A call without a name is never started, so nothing waits for it.
+              if (hasToolCall && toolCalls[0].name) {
+                toolCalls.push(call);
+              } else {
+                endToolCalls();
+                toolCalls = [call];
+              }
+            }
+            hasToolCall = true;
+            if (chunk.name) call.name = chunk.name;
+            if (chunk.args) call.args.push(chunk.args);
           }
-
-          // Assign to internal variables that the entire script here knows how to work with
-          toolCallName = toolCallDetails.name;
-          toolCallId = toolCallDetails.id;
+          if (hasToolCall) {
+            toolCallName = toolCalls[0].name;
+            toolCallId = toolCalls[0].id;
+            if (toolCallName)
+              toolCallArgs = toolCalls[0].args.splice(0).join("");
+          }
+          // Only dropped deltas: the open call may still get more args.
+          if (chunks.length > 0 && !hasToolCall && !content) continue;
         } else if (isBaseMessageChunk(value)) {
           let chunk = value.additional_kwargs?.tool_calls?.[0];
           toolCallName = chunk?.function?.name;
@@ -323,33 +357,22 @@ export async function streamLangChainResponse({
           }
           mode = null;
           eventStream$.sendTextMessageEnd({ messageId: currentMessageId });
-        } else if (mode === "function" && (!hasToolCall || done)) {
-          mode = null;
-          eventStream$.sendActionExecutionEnd({
-            actionExecutionId: openToolCallId,
-          });
-          openToolCallId = undefined;
+        } else if (!hasToolCall || done) {
+          endToolCalls();
         }
 
         if (done) {
           break;
         }
 
-        // A chunk with a new id (or the cleared id of a non-action call) ends
-        // the open call, even if more of its chunks were expected (parallel
-        // calls, possibly split across chunks).
+        // A legacy additional_kwargs chunk with a new id ends the open call. Its
+        // deltas carry no id after the first one.
         if (
           mode === "function" &&
-          hasToolCall &&
-          toolCallId !== openToolCallId &&
-          // Legacy additional_kwargs deltas carry no id after the first one.
-          (toolCallId || isAIMessageChunk(value))
+          toolCallId &&
+          toolCallId !== openToolCallId
         ) {
-          mode = null;
-          eventStream$.sendActionExecutionEnd({
-            actionExecutionId: openToolCallId,
-          });
-          openToolCallId = undefined;
+          endToolCalls();
         }
 
         // If we send a new message type, send the appropriate start event.
@@ -385,6 +408,7 @@ export async function streamLangChainResponse({
         }
       } catch (error) {
         console.error("Error reading from stream", error);
+        // Held calls are not sent, since their args may be incomplete.
         break;
       }
     }
