@@ -1075,6 +1075,34 @@ describe("thread handlers", () => {
     });
   });
 
+  it.each([
+    ["non-numeric", "abc"],
+    ["zero", "0"],
+    ["negative", "-1"],
+    ["decimal", "1.5"],
+    ["trailing garbage", "10px"],
+  ])(
+    "returns 400 for a %s limit query param instead of forwarding it",
+    async (_label, rawLimit) => {
+      const intelligence = {
+        listThreads: vi.fn().mockResolvedValue({ threads: [], joinCode: "jc-1" }),
+      };
+      const identifyUser = createIdentifyUser();
+      const runtime = createIntelligenceRuntime({ intelligence, identifyUser });
+      const request = new Request(
+        `https://example.com/threads?agentId=agent-1&limit=${encodeURIComponent(rawLimit)}`,
+      );
+
+      const response = await handleListThreads({ runtime, request });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: "Valid limit query param must be a positive integer",
+      });
+      expect(intelligence.listThreads).not.toHaveBeenCalled();
+    },
+  );
+
   describe("handleGetThreadEvents", () => {
     it("returns events from the in-memory runner for a known thread", async () => {
       const runner = new InMemoryAgentRunner();
