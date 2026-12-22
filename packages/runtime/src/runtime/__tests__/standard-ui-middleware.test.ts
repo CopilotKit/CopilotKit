@@ -7,7 +7,7 @@ import type {
   RunAgentInput,
 } from "@ag-ui/client";
 import { firstValueFrom, toArray } from "rxjs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createHashbrownAdapter } from "@standard_ui/hashbrown";
 import { jsonRender } from "@standard_ui/json-render";
 import { createOpenUI } from "@standard_ui/openui";
@@ -34,6 +34,17 @@ type Format = StandardUIV1 | GenerativeUIAdapterFactory;
 
 const markdownProps = () =>
   uiProps({ extensions: { copilotkit_transport: "markdown" } });
+/**
+ * The forwardedProps of a run whose client sets `includeCatalog: false`:
+ * the inline catalog has no `components`.
+ */
+function noCatalogProps(transport: "tool" | "markdown" = "tool") {
+  const props = uiProps({ extensions: { copilotkit_transport: transport } });
+  const [catalog] = props.copilotkit.ui["1.0"].inlineCatalogs ?? [];
+  delete catalog?.components;
+  return props;
+}
+
 const sidebarProps = () =>
   uiProps({
     extensions: {
@@ -185,6 +196,8 @@ async function run(
     tools?: RunAgentInput["tools"];
     context?: RunAgentInput["context"];
     threads?: StandardUIThreads;
+    agentId?: string;
+    logger?: { warn: (message: string) => void };
   } = {},
 ) {
   const agent = new ScriptedAgent([
@@ -203,8 +216,9 @@ async function run(
   };
   const middleware = new CopilotKitStandardUIMiddleware({
     format,
-    agentId: "agent-1",
+    agentId: options.agentId ?? "agent-1",
     threads: options.threads ?? new StandardUIThreads(),
+    logger: options.logger ?? { warn: () => undefined },
   });
   const output = await firstValueFrom(
     middleware.run(input, agent).pipe(toArray()),
@@ -507,6 +521,92 @@ describe("CopilotKitStandardUIMiddleware", () => {
     expect(result.input.tools).toEqual([]);
     expect(result.input.context).toEqual([]);
     expect(componentsOf(result, "backend-1")).toContainEqual(productCard);
+  });
+
+  describe("a run without the client's catalog (includeCatalog: false)", () => {
+    const hashbrown = libraries.find((l) => l.name === "Hashbrown")!;
+
+    it("warns and adds no tool when the format builds its adapter from the client's catalog", async () => {
+      const logger = { warn: vi.fn() };
+      const result = await run(format, [backendResult()], {
+        forwardedProps: noCatalogProps(),
+        agentId: "shop-agent",
+        logger,
+      });
+
+      expect(result.input.tools).toEqual([]);
+      expect(result.input.context).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      const [message] = logger.warn.mock.calls[0];
+      expect(message).toContain('Agent "shop-agent"');
+      expect(message).toContain("includeCatalog: false");
+      expect(message).toContain(
+        "but generativeUI.format builds its adapter from that catalog",
+      );
+      expect(message).toContain("no render_ui tool");
+      expect(message).toContain("Backend tool results still show.");
+      expect(message).toContain("a Standard UI adapter with its own catalog");
+      expect(message).toContain("remove includeCatalog: false from the client");
+      // Backend tool results still show.
+      expect(componentsOf(result, "backend-1")).toContainEqual(productCard);
+    });
+
+    it("warns once for each agent of a runtime", async () => {
+      const logger = { warn: vi.fn() };
+      const threads = new StandardUIThreads();
+      const options = { forwardedProps: noCatalogProps(), threads, logger };
+
+      await run(format, [], options);
+      await run(format, [], options);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+
+      await run(format, [], { ...options, agentId: "other-agent" });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn.mock.calls[1][0]).toContain('Agent "other-agent"');
+
+      await run(format, [], { ...options, threads: new StandardUIThreads() });
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+    });
+
+    it("gives the render tool and shows its surfaces with an adapter that has its own catalog", async () => {
+      const logger = { warn: vi.fn() };
+      const result = await run(hashbrown.format, renderCall(hashbrown.args), {
+        forwardedProps: noCatalogProps(),
+        logger,
+      });
+
+      expect(result.input.tools.map((t) => t.name)).toEqual(["render_ui"]);
+      expect(guideOf(result.input)).toContain("Call render_ui");
+      expect(snapshotOf(result.output, "call-1").content).toMatchObject({
+        surfaceId: "call-1",
+        target: "chat",
+        catalog: { id: "shop" },
+      });
+      expect(componentsOf(result, "call-1")).toContainEqual(productCard);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("adds no tool and no guide, and does not warn, on the markdown transport", async () => {
+      const logger = { warn: vi.fn() };
+      for (const library of [format, hashbrown.format]) {
+        const { input } = await run(library, [], {
+          forwardedProps: noCatalogProps("markdown"),
+          logger,
+        });
+
+        expect(input.tools).toEqual([]);
+        expect(input.context).toEqual([]);
+      }
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it("does not warn when the client sends its catalog", async () => {
+      const logger = { warn: vi.fn() };
+      const { input } = await run(format, [], { logger });
+
+      expect(input.tools.map((t) => t.name)).toEqual(["render_ui"]);
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
   });
 
   describe("targets", () => {

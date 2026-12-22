@@ -205,6 +205,7 @@ export function configureAgentForRequest(params: {
         format,
         agentId,
         threads: standardUIThreadsOf(runtime),
+        logger: getRuntimeLogger(runtime),
       }),
     );
   }

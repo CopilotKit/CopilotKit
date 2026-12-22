@@ -27,6 +27,7 @@ import {
   GENERATIVE_UI_MARKDOWN_SCHEMA_CONTEXT_DESCRIPTION,
   GENERATIVE_UI_RENDER_TOOL,
   envelopeToManifest,
+  logger as consoleLogger,
   readCopilotKitUIEnvelope,
 } from "@copilotkit/shared";
 import type { GenerativeUITarget } from "@copilotkit/shared";
@@ -99,6 +100,25 @@ export interface CopilotKitStandardUIMiddlewareOptions {
   agentId: string;
   /** The surfaces of each thread. Use one store for each runtime. */
   threads: StandardUIThreads;
+  /** Gets the warnings of the middleware. Default: the console. */
+  logger?: { warn(message: string): void };
+}
+
+/** The agents of each thread store that got the no-catalog warning. */
+const warnedAgents = new WeakMap<StandardUIThreads, Set<string>>();
+
+/**
+ * The warning for a tool-transport run without the client's catalog, when
+ * the format builds its adapter from that catalog.
+ */
+function noCatalogWarning(agentId: string) {
+  return (
+    `[CopilotKit] Agent "${agentId}": the client sent generative UI without its catalog ` +
+    "(includeCatalog: false), but generativeUI.format builds its adapter from that catalog. " +
+    "The agent gets no render_ui tool. Backend tool results still show. " +
+    "Give generativeUI.format a Standard UI adapter with its own catalog, " +
+    "or remove includeCatalog: false from the client."
+  );
 }
 
 /** The setup of one run. */
@@ -256,20 +276,40 @@ function withGuide(input: RunAgentInput, parts: (string | undefined)[]) {
 }
 
 /**
- * The setup of one run. With no catalog of components in the envelope, the
- * run gets no tool and no guide. The producer still turns backend tool
- * results (`{ "standard-ui": [messages] }`) into surfaces.
+ * The setup of one run. Without an envelope, the run gets no tool and no
+ * guide. The producer still turns backend tool results
+ * (`{ "standard-ui": [messages] }`) into surfaces.
+ *
+ * An envelope with no components (`includeCatalog: false` on the client):
+ *
+ * - Markdown transport: no tool and no guide. The client reads the fences.
+ * - Tool transport with an adapter: the adapter has its own catalog, so the
+ *   run gets the render tool and the guide.
+ * - Tool transport with a factory: there is no catalog to make the adapter
+ *   from. The run gets no tool, and `onNoCatalog` is called.
  */
 async function planRun(
   input: RunAgentInput,
   format: StandardUIV1 | GenerativeUIAdapterFactory,
+  onNoCatalog: () => void,
 ) {
   const targetIds = new Set<string>();
   const surfaceTargets = new Map<string, string>();
   const envelope = readCopilotKitUIEnvelope(input.forwardedProps);
   const manifest = envelope && envelopeToManifest(envelope);
-  if (!manifest?.hasComponents) {
-    return { input, options: {}, targetIds, surfaceTargets } satisfies RunPlan;
+  const passThrough = {
+    input,
+    options: {},
+    targetIds,
+    surfaceTargets,
+  } satisfies RunPlan;
+  if (!manifest) return passThrough;
+  if (!manifest.hasComponents) {
+    if (manifest.transport === "markdown") return passThrough;
+    if (typeof format === "function") {
+      onNoCatalog();
+      return passThrough;
+    }
   }
   const adapter =
     typeof format === "function" ? await format(manifest) : format;
@@ -556,12 +596,25 @@ export class CopilotKitStandardUIMiddleware extends StandardUIMiddleware {
   private readonly agentId: string;
   // Not `threads`: the base class has a private field of that name.
   private readonly threadStore: StandardUIThreads;
+  private readonly logger: { warn(message: string): void };
 
   constructor(options: CopilotKitStandardUIMiddlewareOptions) {
     super();
     this.format = options.format;
     this.agentId = options.agentId;
     this.threadStore = options.threads;
+    this.logger = options.logger ?? consoleLogger;
+  }
+
+  /** Warns once for each agent of the thread store. */
+  private warnNoCatalog() {
+    // A destructuring default, not `??`: this package is not strict, so
+    // the lint gate counts every nullish check.
+    const [warned = new Set<string>()] = [warnedAgents.get(this.threadStore)];
+    warnedAgents.set(this.threadStore, warned);
+    if (warned.has(this.agentId)) return;
+    warned.add(this.agentId);
+    this.logger.warn(noCatalogWarning(this.agentId));
   }
 
   /** The encoder of a thread of this agent, from the runtime store. */
@@ -572,9 +625,9 @@ export class CopilotKitStandardUIMiddleware extends StandardUIMiddleware {
   override run(input: RunAgentInput, next: AbstractAgent) {
     const encoder = this.encoder(input.threadId);
     encoder.read(input);
-    return defer(() => planRun(input, this.format)).pipe(
-      concatMap((plan) => this.runPlan(plan, encoder, next)),
-    );
+    return defer(() =>
+      planRun(input, this.format, () => this.warnNoCatalog()),
+    ).pipe(concatMap((plan) => this.runPlan(plan, encoder, next)));
   }
 
   private runPlan(

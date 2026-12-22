@@ -18,6 +18,22 @@ interface GenerativeUIBaseConfig {
    */
   agentIds?: string[];
   /**
+   * Send the component schemas of the catalog with each run, in
+   * `forwardedProps.copilotkit.ui` (`components` of the inline catalog).
+   * Default `true`.
+   *
+   * Set `false` when the backend has its own catalog and the request must
+   * stay small. The envelope then keeps the catalog id, the functions, the
+   * targets and the surfaces. On the tool transport, give the runtime a
+   * format with its own catalog (a Standard UI adapter in
+   * `generativeUI.format`). The default format builds its adapter from
+   * this catalog: without it, the runtime warns and adds no `render_ui`
+   * tool.
+   *
+   * To send no envelope at all to some agents, use `agentIds`.
+   */
+  includeCatalog?: boolean;
+  /**
    * Values for the `--a2ui-*` CSS variables and the map style. Top-level
    * values apply in both modes. `dark` changes them in dark mode, which is
    * on under a `.dark` class, like the CopilotKit chat. A signal makes the
@@ -48,10 +64,9 @@ interface GenerativeUIBaseConfig {
 export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
   /** Leave it out, or set "tool". */
   transport?: "tool";
-  // Markdown-only options. `never` makes them a type error here, also when
+  // A markdown-only option. `never` makes it a type error here, also when
   // `transport` is left out.
   sendContext?: never;
-  includeCatalog?: never;
 }
 
 /**
@@ -66,11 +81,6 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
    * Default `true`.
    */
   sendContext?: boolean;
-  /**
-   * Send the component schemas in the envelope (`catalog.components`).
-   * Default `true`.
-   */
-  includeCatalog?: boolean;
 }
 
 /**

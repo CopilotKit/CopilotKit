@@ -125,8 +125,10 @@ export function buildGenerativeUIManifest(
 export interface GenerativeUIEnvelopeOptions {
   transport: CopilotKitUIEnvelope["metadata"]["extensions"]["copilotkit_transport"];
   /**
-   * Send the component schemas. The tool transport always sends them,
-   * because the runtime validates operations with them.
+   * Send the component schemas (`components` of the inline catalog). With
+   * `false`, the envelope keeps the catalog id, the functions, the targets
+   * and the surfaces. On the tool transport, the runtime then needs a format
+   * that has its own catalog.
    */
   includeCatalog: boolean;
   /** True when the client also sends the guide as context entries. */
@@ -146,7 +148,7 @@ export interface GenerativeUITransportConfig {
   transport?: "tool" | "markdown";
   /** Markdown only. Default `true`. */
   sendContext?: boolean;
-  /** Markdown only. Default `true`. */
+  /** Both transports. Default `true`. */
   includeCatalog?: boolean;
 }
 
@@ -161,7 +163,11 @@ export function envelopeOptionsFor(
       contextSent: config.sendContext !== false,
     };
   }
-  return { transport: "tool", includeCatalog: true, contextSent: false };
+  return {
+    transport: "tool",
+    includeCatalog: config.includeCatalog !== false,
+    contextSent: false,
+  };
 }
 
 /**
@@ -170,9 +176,10 @@ export function envelopeOptionsFor(
  * shape: one inline catalog with the id of the UI, and the CopilotKit data
  * in `metadata.extensions`.
  *
- * The inline catalog has no `components` only for the markdown transport
- * with `includeCatalog: false`. It has `instructions` for the markdown
- * transport, or when given.
+ * The inline catalog has no `components` when `includeCatalog` is false, on
+ * either transport. The catalog id, the functions, the targets and the
+ * surfaces stay. It has `instructions` for the markdown transport, or when
+ * given.
  *
  * @param runtime - The generative UI runtime of the provider.
  * @param threadId - The thread of the run. Its surfaces go in `copilotkit_surfaces`.
@@ -201,7 +208,6 @@ export function buildGenerativeUIEnvelope(
     (transport === "markdown"
       ? buildGenerativeUIMarkdownGuidelines(generativeUIGuideFeatures(manifest))
       : undefined);
-  const omitComponents = transport === "markdown" && !includeCatalog;
   const envelope: CopilotKitUIEnvelope = {
     "1.0": {
       supportedCatalogIds: manifest.catalogIds ?? [manifest.catalogId],
@@ -209,7 +215,7 @@ export function buildGenerativeUIEnvelope(
         {
           catalogId: manifest.catalogId,
           protocolVersion: "1.0",
-          ...(omitComponents ? {} : { components: manifest.components }),
+          ...(includeCatalog ? { components: manifest.components } : {}),
           functions: manifest.functions,
           ...(instructions === undefined ? {} : { instructions }),
         },
