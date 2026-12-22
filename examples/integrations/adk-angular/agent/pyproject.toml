@@ -14,5 +14,5 @@ dependencies = [
   "a2ui-agent-sdk==0.10.0",
   "a2ui-core==0.5.0",
   "ag-ui-protocol==1.0.0",
-  "litellm>=1.84,<2",
+  "litellm>=1.114.1,<2",
 ]

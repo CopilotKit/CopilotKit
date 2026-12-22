@@ -8,7 +8,7 @@ dependencies = [
   "ag-ui-crewai==0.3.0",
   "ag-ui-protocol==0.1.19",
   "fastapi==0.115.12",
-  "litellm==1.79.3",
+  "litellm==1.112.9",
   "python-dotenv==1.2.2",
   "typing-extensions>=4.6; python_version < '3.11'",
   "uvicorn==0.34.3",

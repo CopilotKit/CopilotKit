@@ -27,7 +27,7 @@ a2a-sdk[http-server]
 # Used by: Orchestrator, Budget Agent, Weather Agent, Restaurant Agent
 # litellm: Unified interface for multiple LLM providers (used by ADK)
 google-adk>=0.1.0
-litellm>=1.0.0
+litellm>=1.114.1
 
 # ============================================================================
 # LangGraph Framework
