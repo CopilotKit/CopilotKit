@@ -297,7 +297,7 @@ import { shopUI } from "./shop-ui";
   </PropertyReference>
 
   <PropertyReference name="includeCatalog" type="boolean" default="true">
-    Markdown transport only. Sends the component schemas in the envelope (`catalog.components`).
+    Sends the component schemas in the envelope (`catalog.components`), on both transports. Set `false` when your backend has its own catalog. See [Leave out the catalog](/generative-ui/components/transports#leave-out-the-catalog).
   </PropertyReference>
 
 For a full walkthrough, see [Surfaces](/generative-ui/components/surfaces) and [State and actions](/generative-ui/components/state-and-actions).
