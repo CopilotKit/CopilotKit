@@ -313,6 +313,14 @@ export async function streamLangChainResponse({
         // send the respective end event.
         // If toolCallName is defined, it means a new tool call starts.
         if (mode === "message" && (toolCallId || done)) {
+          // Text that shares its chunk with a new tool call ends this message.
+          if (hasToolCall && content) {
+            eventStream$.sendTextMessageContent({
+              messageId: currentMessageId,
+              content,
+            });
+            content = "";
+          }
           mode = null;
           eventStream$.sendTextMessageEnd({ messageId: currentMessageId });
         } else if (mode === "function" && (!hasToolCall || done)) {
@@ -347,6 +355,8 @@ export async function streamLangChainResponse({
         // If we send a new message type, send the appropriate start event.
         if (mode === null) {
           if (hasToolCall && toolCallId && toolCallName) {
+            // The text of this chunk would be lost once the call is open.
+            if (content) eventStream$.sendTextMessage(randomId(), content);
             mode = "function";
             openToolCallId = toolCallId;
             eventStream$.sendActionExecutionStart({

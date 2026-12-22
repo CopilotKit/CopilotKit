@@ -83,8 +83,12 @@ describe("convertMessageToLangChainMessage", () => {
 });
 
 // Streams one AIMessageChunk per entry of `chunks` and returns the action
-// execution events as "start <id> <name>", "args <id> <args>" and "end <id>".
-async function streamToolCallEvents(chunks: ToolCallChunk[][]) {
+// execution events as "start <id> <name>", "args <id> <args>" and "end <id>",
+// and the text message events as "text start", "text <content>" and "text end".
+async function streamToolCallEvents(
+  chunks: ToolCallChunk[][],
+  contents: string[] = [],
+) {
   const eventStream$ = new RuntimeEventSubject();
   const events: string[] = [];
   eventStream$.subscribe((e: any) => {
@@ -94,15 +98,23 @@ async function streamToolCallEvents(chunks: ToolCallChunk[][]) {
       events.push(`args ${e.actionExecutionId} ${e.args}`);
     if (e.type === RuntimeEventTypes.ActionExecutionEnd)
       events.push(`end ${e.actionExecutionId}`);
+    if (e.type === RuntimeEventTypes.TextMessageStart)
+      events.push("text start");
+    if (e.type === RuntimeEventTypes.TextMessageContent)
+      events.push(`text ${e.content}`);
+    if (e.type === RuntimeEventTypes.TextMessageEnd) events.push("text end");
   });
   await streamLangChainResponse({
     result: new ReadableStream({
       start(controller) {
-        for (const tool_call_chunks of chunks) {
+        chunks.forEach((tool_call_chunks, i) => {
           controller.enqueue(
-            new AIMessageChunk({ content: "", tool_call_chunks }),
+            new AIMessageChunk({
+              content: contents[i] ?? "",
+              tool_call_chunks,
+            }),
           );
-        }
+        });
         controller.close();
       },
     }) as never,
@@ -288,6 +300,36 @@ describe("streamLangChainResponse", () => {
       'args call_A-idx-0 {"city":"Paris"}',
       "end call_A-idx-0",
     ]);
+  });
+
+  // Gemini can put text and function calls into the same chunk.
+  it("sends the text of a chunk before the tool calls in the same chunk", async () => {
+    const parallelCalls: ToolCallChunk[] = [A, B].map((id) => ({
+      id,
+      name: "getWeather",
+      args: "{}",
+      type: "tool_call_chunk",
+    }));
+    const calls = [
+      `start ${A}-idx-0 getWeather`,
+      `args ${A}-idx-0 {}`,
+      `end ${A}-idx-0`,
+      `start ${B}-idx-1 getWeather`,
+      `args ${B}-idx-1 {}`,
+      `end ${B}-idx-1`,
+    ];
+
+    expect(await streamToolCallEvents([parallelCalls], ["Checking."])).toEqual([
+      "text start",
+      "text Checking.",
+      "text end",
+      ...calls,
+    ]);
+
+    // The text joins a message that is already open.
+    expect(
+      await streamToolCallEvents([[], parallelCalls], ["Check", "ing."]),
+    ).toEqual(["text start", "text Check", "text ing.", "text end", ...calls]);
   });
 
   it("reaches AG-UI as one tool call per parallel call", async () => {
