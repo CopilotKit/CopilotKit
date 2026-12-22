@@ -37,12 +37,15 @@ import {
   markdownFunctionCalls,
   surfaceLabelResolver,
   watchGenerativeUISurfaces,
+  ɵacceptedCatalogIds,
+  ɵgenerativeUIForHost,
 } from "@copilotkit/core/generative-ui";
 import type {
   StandardUISession,
   FunctionCallRunner,
   GenerativeUIDispatcher,
   GenerativeUIEngine,
+  GenerativeUIRenderer,
   ReadonlyMessages,
 } from "@copilotkit/core/generative-ui";
 import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
@@ -51,7 +54,6 @@ import type {
   GenerativeUITheme,
 } from "@copilotkit/shared/generative-ui";
 import { z } from "zod";
-import { catalogIdsOf } from "./catalog";
 import type { GenerativeUI } from "./catalog";
 import { CopilotGenerativeUIRenderToolCall } from "./chat";
 import { GENERATIVE_UI_CONFIG } from "./config";
@@ -81,6 +83,11 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
   readonly #config: GenerativeUIConfig;
 
   readonly ui: GenerativeUI;
+  /**
+   * The outside renderer of `provideGenerativeUI({ renderer })`, if any. It
+   * draws the surfaces in place of the Standard UI components.
+   */
+  readonly renderer: GenerativeUIRenderer | undefined;
   readonly transport: "tool" | "markdown";
   readonly theme: Signal<GenerativeUITheme | undefined>;
   readonly manager: GenerativeUISurfaceManager;
@@ -108,6 +115,9 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
   #started = false;
 
   usesStandardUI(threadId: string, surfaceId?: string): boolean {
+    // A renderer run skips Standard UI on the runtime: the client reads the
+    // fences itself.
+    if (this.renderer) return false;
     return (
       this.#copilotkit.core.generativeUIEnabled ||
       (surfaceId !== undefined && !!this.#session?.owns(threadId, surfaceId))
@@ -122,14 +132,20 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
       );
     }
     this.#config = config;
-    this.ui = config.ui;
+    this.renderer = config.renderer;
+    // With a renderer, its A2UI catalog checks the operations and goes in
+    // the envelope. A renderer catalog that is not valid is reported, not
+    // thrown from the constructor.
+    this.ui = config.renderer
+      ? ɵgenerativeUIForHost(config.renderer, this.reportError)
+      : config.ui;
     this.transport = config.transport ?? "tool";
     this.theme = isSignal(config.theme)
       ? config.theme
       : signal(config.theme).asReadonly();
     this.errorFallback = config.errorFallback;
     this.version = this.#version.asReadonly();
-    const { ui } = config;
+    const { ui } = this;
     this.manager = new GenerativeUISurfaceManager(ui, {
       onUserWrite: (write) => this.#session?.onUserWrite(write),
       onOperationRejected: ({ surfaceId, index, reason }) =>
@@ -160,7 +176,8 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
       dispatcher: this.dispatcher,
       manifest: {
         catalogId: ui.id,
-        catalogIds: catalogIdsOf(ui),
+        // With a renderer, the A2UI basic catalog ids too.
+        catalogIds: ɵacceptedCatalogIds(ui),
         components: ui.manifestComponents,
       },
       // A change detection tick runs the effects that connect app state, so
@@ -279,11 +296,10 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
     this.#started = true;
     const core = this.#copilotkit.core;
     const { manager } = this;
-    this.#session = createStandardUISession({
-      copilotkit: core,
-      manager,
-      ui: this.ui,
-    });
+    // A renderer draws plain A2UI, so no Standard UI session runs.
+    this.#session = this.renderer
+      ? undefined
+      : createStandardUISession({ copilotkit: core, manager, ui: this.ui });
     const unsubscribeManager = manager.subscribe(() =>
       this.#version.update((n) => n + 1),
     );
@@ -373,8 +389,9 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
         // must show the surfaces of the thread that the messages belong to.
         manager.setActiveThread(threadId);
         // Older runtimes leave the A2UI fences for the client. Standard UI
-        // runtimes already turn them into activities, including user actions.
-        if (!core.generativeUIEnabled) {
+        // runtimes already turn them into activities, including user actions,
+        // except in a renderer run.
+        if (this.renderer || !core.generativeUIEnabled) {
           const calls = getMarkdownSurfaceSource(this).sync(
             threadId,
             agent.agentId,
@@ -413,10 +430,15 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
       },
     });
     const config = this.#config;
-    const removeMarkdownContext =
-      config.transport === "markdown" && config.sendContext !== false
-        ? registerGenerativeUIMarkdownContext(core, this, config.agentIds)
-        : undefined;
+    // The context describes Standard UI. A renderer run gets the A2UI guide
+    // from the runtime.
+    const sendsMarkdownContext =
+      config.transport === "markdown" &&
+      config.sendContext !== false &&
+      !config.renderer;
+    const removeMarkdownContext = sendsMarkdownContext
+      ? registerGenerativeUIMarkdownContext(core, this, config.agentIds)
+      : undefined;
 
     this.#stop = () => {
       this.#session?.dispose();

@@ -137,7 +137,7 @@ function columnSurface(
 type CopilotKit = ReturnType<typeof useCopilotKit>["copilotkit"];
 
 function setup(
-  config: Partial<GenerativeUIMarkdownConfig> = {},
+  config: Partial<Omit<GenerativeUIMarkdownConfig, "renderer">> = {},
   extra?: React.ReactNode,
 ) {
   CapturingAgent.inputs = [];

@@ -3,6 +3,9 @@
   "icon": "lucide/FileJson",
   "pages": [
     "dynamic-schema",
-    "fixed-schema"
+    "fixed-schema",
+    "renderer",
+    "client-renderer",
+    "client-renderer-components"
   ]
 }

@@ -48,7 +48,6 @@ function attributesOf(startTag: Node) {
  * Returns the new file, or `null` when no block changed.
  */
 const codemod: Codemod<HTML> = async (root) => {
-  const filename = root.filename();
   // Vue reads only top-level blocks. A `<script>` in the template or in a
   // custom block such as `<docs>` is not one. When a template expression has
   // the text `<script>`, the grammar reads from there to the next `</script>`
@@ -66,7 +65,7 @@ const codemod: Codemod<HTML> = async (root) => {
     const attributes = attributesOf(startTag);
     const grammar = grammarOf(attributes.get("lang") ?? "");
     if (!grammar || attributes.has("src")) continue;
-    const migrated = migrateSource(code.text(), { ...grammar, filename });
+    const migrated = migrateSource(code.text(), grammar);
     // `replace` and `commitEdits` both count in bytes, so text with
     // non-ASCII characters before the block keeps its place.
     if (migrated !== null) edits.push(code.replace(migrated));

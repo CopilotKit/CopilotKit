@@ -178,6 +178,7 @@ export {
   COPILOTKIT_UI_ENVELOPE_FORMAT,
   envelopeToManifest,
   readCopilotKitUIEnvelope,
+  readCopilotKitUIRenderer,
 } from "./a2ui-envelope";
 export type { CopilotKitUIEnvelope } from "./a2ui-envelope";
 

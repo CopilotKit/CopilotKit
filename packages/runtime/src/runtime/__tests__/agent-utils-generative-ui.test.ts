@@ -4,7 +4,12 @@ import { RENDER_A2UI_TOOL_NAME } from "@ag-ui/a2ui-middleware";
 import { from } from "rxjs";
 import type { Observable } from "rxjs";
 import { describe, expect, test, vi } from "vitest";
-import { GENERATIVE_UI_RENDER_TOOL } from "@copilotkit/shared";
+import {
+  GENERATIVE_UI_ACTIVITY_TYPE,
+  GENERATIVE_UI_CONTEXT_DESCRIPTION,
+  GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
+  GENERATIVE_UI_RENDER_TOOL,
+} from "@copilotkit/shared";
 import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
 import { CopilotKitRuntime } from "../core/runtime";
 import type { CopilotKitRuntimeOptions } from "../core/runtime";
@@ -18,6 +23,7 @@ import {
 
 type RuntimeOption = CopilotKitRuntimeOptions["generativeUI"];
 type Transport = "tool" | "markdown" | undefined;
+type Renderer = "a2ui" | undefined;
 
 /** Sends its events in one run on `thread-1`. */
 class ScriptedAgent extends AbstractAgent {
@@ -88,13 +94,33 @@ const envelope: CopilotKitUIEnvelope = {
   },
 };
 
+/**
+ * The envelope of a run whose client draws plain A2UI
+ * (`generativeUI.renderer`), on the given transport.
+ */
+function rendererEnvelope(transport: "tool" | "markdown") {
+  const props: CopilotKitUIEnvelope = {
+    ...envelope,
+    metadata: {
+      extensions: {
+        ...envelope.metadata.extensions,
+        copilotkit_transport: transport,
+        copilotkit_contextSent: transport === "markdown",
+        copilotkit_renderer: "a2ui",
+      },
+    },
+  };
+  return { copilotkit: { ui: props } };
+}
+
 /** Configures one agent of a runtime with two agents, `current` and `legacy`. */
 function configure(
   generativeUI: RuntimeOption,
   transport: Transport,
   agentId = "current",
+  renderer?: Renderer,
+  agent: AbstractAgent = new RecordingAgent(),
 ) {
-  const agent = new RecordingAgent();
   const runtime = new CopilotKitRuntime({
     agents: { current: agent, legacy: agent },
     generativeUI,
@@ -106,6 +132,7 @@ function configure(
     agentId,
     request: new Request("http://localhost/run"),
     providerGenerativeUITransport: transport,
+    providerGenerativeUIRenderer: renderer,
   });
   return { agent, use };
 }
@@ -122,23 +149,29 @@ function genUICount(
   ).length;
 }
 
+/** The render tools of a run input, with the names of their args. */
+function renderToolsIn(input: RunAgentInput) {
+  const renderToolNames = [GENERATIVE_UI_RENDER_TOOL, RENDER_A2UI_TOOL_NAME];
+  return input.tools
+    .filter((tool) => renderToolNames.includes(tool.name))
+    .map((tool) => ({
+      name: tool.name,
+      args: Object.keys(tool.parameters.properties),
+    }));
+}
+
 /**
  * Runs one "tool" run of `agentId` and returns the render tools that the
  * agent got, with the names of their args.
  */
 async function renderToolsOf(generativeUI: RuntimeOption, agentId: string) {
-  const { agent } = configure(generativeUI, "tool", agentId);
+  const agent = new RecordingAgent();
+  configure(generativeUI, "tool", agentId, undefined, agent);
   await agent.runAgent({
     runId: "run-1",
     forwardedProps: { copilotkit: { ui: envelope } },
   });
-  const renderToolNames = [GENERATIVE_UI_RENDER_TOOL, RENDER_A2UI_TOOL_NAME];
-  return agent
-    .input!.tools.filter((tool) => renderToolNames.includes(tool.name))
-    .map((tool) => ({
-      name: tool.name,
-      args: Object.keys(tool.parameters.properties),
-    }));
+  return renderToolsIn(agent.input!);
 }
 
 const cases: [string, RuntimeOption, Transport, number][] = [
@@ -300,5 +333,119 @@ describe("the format of an agent", () => {
     ],
   ])("%s", async (_case, generativeUI, agentId, expected) => {
     expect(await renderToolsOf(generativeUI, agentId)).toEqual([expected]);
+  });
+});
+
+describe("a run whose client draws plain A2UI", () => {
+  const passThroughTool = { name: "render_ui", args: ["target", "operations"] };
+  const v09Tool = { name: "render_a2ui", args: expect.any(Array) };
+
+  /** Runs one renderer run and returns the input that the agent got. */
+  async function rendererRun(
+    generativeUI: RuntimeOption,
+    transport: "tool" | "markdown",
+  ) {
+    const agent = new RecordingAgent();
+    const { use } = configure(
+      generativeUI,
+      transport,
+      "current",
+      "a2ui",
+      agent,
+    );
+    await agent.runAgent({
+      runId: "run-1",
+      forwardedProps: rendererEnvelope(transport),
+    });
+    const standardUI = use.mock.calls.filter(
+      ([m]) => m instanceof CopilotKitStandardUIMiddleware,
+    );
+    return { input: agent.input!, standardUI };
+  }
+
+  test("gives a 1.0 agent render_ui with A2UI operations, and no Standard UI", async () => {
+    const { input, standardUI } = await rendererRun(undefined, "tool");
+    expect(renderToolsIn(input)).toEqual([passThroughTool]);
+    expect(standardUI).toEqual([]);
+  });
+
+  test("sends the A2UI 1.0 operations of a 1.0 agent as generative-ui-surface activities", async () => {
+    const createSurface = {
+      version: "1.0",
+      createSurface: { surfaceId: "s1", catalogId: "shop" },
+    };
+    const agent = new ScriptedAgent([
+      {
+        type: EventType.TOOL_CALL_START,
+        toolCallId: "call-1",
+        toolCallName: "render_ui",
+      },
+      {
+        type: EventType.TOOL_CALL_ARGS,
+        toolCallId: "call-1",
+        delta: JSON.stringify({ target: "chat", operations: [createSurface] }),
+      },
+      { type: EventType.TOOL_CALL_END, toolCallId: "call-1" },
+    ]);
+    configure(undefined, "tool", "current", "a2ui", agent);
+    const activities: unknown[] = [];
+    await agent.runAgent(
+      { runId: "run-1", forwardedProps: rendererEnvelope("tool") },
+      {
+        onActivitySnapshotEvent: ({ event }) => {
+          activities.push({
+            activityType: event.activityType,
+            content: event.content,
+          });
+        },
+      },
+    );
+
+    expect(activities).toEqual([
+      {
+        activityType: GENERATIVE_UI_ACTIVITY_TYPE,
+        content: {
+          surfaceId: "s1",
+          target: "chat",
+          catalogId: "shop",
+          operations: [createSurface],
+          status: "streaming",
+          rejected: [],
+        },
+      },
+    ]);
+  });
+
+  test("gives a v0.9 agent render_a2ui, and no Standard UI", async () => {
+    const { input, standardUI } = await rendererRun(
+      { format: a2uiV09() },
+      "tool",
+    );
+    expect(renderToolsIn(input)).toEqual([v09Tool]);
+    expect(standardUI).toEqual([]);
+  });
+
+  test.each<[string, RuntimeOption]>([
+    ["a 1.0 agent", undefined],
+    ["a v0.9 agent", { format: a2uiV09() }],
+  ])(
+    "gives %s on markdown the fence guide, and no Standard UI",
+    async (_case, generativeUI) => {
+      const { input, standardUI } = await rendererRun(generativeUI, "markdown");
+      const descriptions = input.context.map((c) => c.description);
+      expect(descriptions).toContain(
+        GENERATIVE_UI_MARKDOWN_GUIDELINES_DESCRIPTION,
+      );
+      // The Standard UI guide has this description.
+      expect(descriptions).not.toContain(GENERATIVE_UI_CONTEXT_DESCRIPTION);
+      expect(renderToolsIn(input)).toEqual([]);
+      expect(standardUI).toEqual([]);
+    },
+  );
+
+  test("adds nothing when the runtime turns generative UI off", async () => {
+    const { input, standardUI } = await rendererRun(false, "tool");
+    expect(renderToolsIn(input)).toEqual([]);
+    expect(standardUI).toEqual([]);
   });
 });

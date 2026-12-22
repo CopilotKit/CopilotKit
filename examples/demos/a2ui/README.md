@@ -57,6 +57,8 @@ Useful URLs:
 
 - `http://localhost:3014/?thread=<id>` opens a thread directly (the address bar follows the open thread, so prepared threads can be bookmarked).
 - `http://localhost:3014/?catalog` opens the component catalog, and `?connections` the reader's connected apps.
+- `http://localhost:3014/a2ui-client` is plain A2UI on both ends: a second agent writes A2UI v1.0 with the A2UI basic catalog, and `@copilotkit/a2ui` renders it with plain DOM, with no CopilotKit renderer in between. Clicks go back to the agent as A2UI action messages.
+- `http://localhost:3014/a2ui-renderer` is `CopilotChat` with `generativeUI={{ renderer: a2uiRenderer({ catalog }) }}`. The agent calls `render_ui` with A2UI v1.0, and `@copilotkit/a2ui` draws the basic catalog plus one React component, `StatusBadge` (`src/components/A2uiRendererPage.tsx`).
 - `http://localhost:3014/?inspector` turns on the CopilotKit Inspector, whose Generative UI pane shows surfaces, the catalog, and the prompt.
 
 ## A demo in five minutes

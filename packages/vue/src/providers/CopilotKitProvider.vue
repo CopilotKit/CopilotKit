@@ -42,6 +42,7 @@ import {
   ɵwithHeaderDefaults,
 } from "@copilotkit/core";
 import { shouldEnableInspector } from "@copilotkit/shared";
+import { isGenerativeUIRenderer } from "@copilotkit/core/generative-ui";
 import { CopilotKitCoreVue } from "../lib/vue-core";
 import {
   OpenGenerativeUIActivityRenderer,
@@ -299,13 +300,25 @@ const openGenerativeUIActive = computed(() =>
   }),
 );
 // The deprecated `a2ui` prop goes to `generativeUI`, which wins for an
-// option that both set. Without a `ui` from either prop, `a2ui.theme` goes to
-// the standard UI below.
+// option that both set. Its `catalog` is the `renderer` when it is one, else
+// the `ui`. Without a catalog from either prop, `a2ui.theme` goes to the
+// standard UI below.
 const generativeUIProp = computed<GenerativeUIConfig | undefined>(() => {
   const { generativeUI, a2ui } = props;
-  const ui = generativeUI?.ui ?? a2ui?.catalog;
-  if (!a2ui || !ui) return generativeUI;
-  return { ...generativeUI, ui, theme: generativeUI?.theme ?? a2ui.theme };
+  if (!a2ui) return generativeUI;
+  if (generativeUI) {
+    return { ...generativeUI, theme: generativeUI.theme ?? a2ui.theme };
+  }
+  const { catalog, theme } = a2ui;
+  if (!catalog) return undefined;
+  return isGenerativeUIRenderer(catalog)
+    ? { renderer: catalog, theme }
+    : { ui: catalog, theme };
+});
+// The provider has generative UI of the app: its components or a renderer.
+const hasAppGenerativeUI = computed(() => {
+  const config = generativeUIProp.value;
+  return !!(config?.ui || config?.renderer);
 });
 // Without a `generativeUI` UI of the app, the provider falls back to the
 // standard UI when the runtime turns generative UI on (rule from core).
@@ -313,7 +326,7 @@ const generativeUIDefault = computed(() =>
   ɵresolveGenerativeUIDefault({
     runtimeEnabled: runtimeInfo.value?.generativeUIEnabled ?? false,
     runtimeAgents: runtimeInfo.value?.generativeUIAgents,
-    hasUI: !!generativeUIProp.value?.ui,
+    hasUI: hasAppGenerativeUI.value,
   }),
 );
 // The standard UI is loaded only for the fallback, so an app that does not
@@ -346,7 +359,10 @@ const generativeUIConfig = computed<GenerativeUIConfig | undefined>(() => {
     theme: props.a2ui?.theme,
   };
 });
-const generativeUIActive = computed(() => !!generativeUIConfig.value?.ui);
+const generativeUIActive = computed(() => {
+  const config = generativeUIConfig.value;
+  return !!(config?.ui || config?.renderer);
+});
 const resolvedProperties = computed(() => resolvedConfig.value.properties);
 const sandboxFunctions = computed<readonly SandboxFunction[]>(() =>
   rawEntries(props.openGenerativeUI?.sandboxFunctions),

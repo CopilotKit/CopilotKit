@@ -1,0 +1,39 @@
+/* The /a2ui-renderer page: a header over CopilotChat, which fills the rest. */
+.a2ui-renderer {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  height: 100dvh;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1rem 1rem;
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.a2ui-renderer h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.5rem;
+}
+.a2ui-renderer header p {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+/* The custom React component of the catalog. */
+.status-badge {
+  --tone: var(--signal-ok);
+  display: inline-block;
+  width: fit-content;
+  padding: 0.125rem 0.625rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  color: var(--tone);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.status-badge[data-tone="warn"] {
+  --tone: var(--signal-warn);
+}
+.status-badge[data-tone="danger"] {
+  --tone: var(--signal-danger);
+}

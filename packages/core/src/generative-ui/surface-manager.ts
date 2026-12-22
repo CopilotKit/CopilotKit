@@ -1,3 +1,4 @@
+import { ɵacceptedCatalogIds } from "./renderer";
 import { containsDynamicValue } from "./resolve";
 import { ComponentModel, DataModel, SurfaceModel } from "./surface-model";
 import {
@@ -18,7 +19,7 @@ import type {
   GenerativeUISurfaceSummary,
   OperationKind,
 } from "@copilotkit/shared";
-import { catalogIdsOf, hasOwnKey } from "@copilotkit/shared/generative-ui";
+import { hasOwnKey } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
 import {
   formatIssues,
@@ -934,7 +935,7 @@ export class GenerativeUISurfaceManager {
     const validation = validateOperation(op, {
       manifest: {
         catalogId: this.ui.id,
-        catalogIds: catalogIdsOf(this.ui),
+        catalogIds: ɵacceptedCatalogIds(this.ui),
         components: this.ui.manifestComponents,
       },
       ...this.surfacesFor(surface, kind, position),

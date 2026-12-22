@@ -63,13 +63,6 @@ const KIT_NAMES: Record<string, Record<string, string>> = {
   },
 };
 
-/** `@copilotkit/a2ui-renderer` is gone in 2.0: generative UI replaces it. */
-const A2UI_GUIDE =
-  "https://docs.copilotkit.ai/generative-ui/components/from-a2ui";
-const A2UI_CATALOG_NOTE = `Declare the components with \`createGenerativeUI({ id, components })\` from "@copilotkit/react-core/generative-ui": one entry per component with \`component\`, \`description\` and \`props\`. See ${A2UI_GUIDE}#convert-a-custom-catalog`;
-const A2UI_STORE_NOTE =
-  'Generative UI has no A2UI store. Declare app state as `state` on `createGenerativeUI`, set it with `useGenerativeUIState(ui, key, value)` from "@copilotkit/react-core/generative-ui", and components read it as bound props. See https://docs.copilotkit.ai/generative-ui/components/state-and-actions';
-
 /**
  * Exports that were deprecated in 1.x and removed in 2.0 without a same-API
  * replacement. The import gets a TODO comment that names the 2.0 way.
@@ -78,17 +71,6 @@ const REMOVED: Record<string, Record<string, string>> = {
   "@copilotkit/runtime": {
     CopilotKitRequestHandler:
       "Use `CopilotKitRuntimeFetchHandler`. It takes the `Request` directly, not `{ request }`.",
-  },
-  "@copilotkit/a2ui-renderer": {
-    useA2UIStore: A2UI_STORE_NOTE,
-    useA2UIStoreSelector: A2UI_STORE_NOTE,
-    createA2UICatalog: A2UI_CATALOG_NOTE,
-    extractA2UISchema: `Use \`exportA2UICatalog(ui)\` from "@copilotkit/react-core/generative-ui", with a UI from \`createGenerativeUI\`. See ${A2UI_GUIDE}`,
-    A2UIComponentDefinition: A2UI_CATALOG_NOTE,
-    A2UIComponentMap: A2UI_CATALOG_NOTE,
-    A2UIComponentProps: A2UI_CATALOG_NOTE,
-    ComponentLoader: A2UI_CATALOG_NOTE,
-    ComponentRegistration: A2UI_CATALOG_NOTE,
   },
   "@copilotkit/shared": {
     ImageData:

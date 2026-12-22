@@ -297,217 +297,156 @@ const content = result.value;
 
 If the code composed the schema into a zod schema, write those fields in zod in the app.
 
-```text
-TODO(copilotkit-2.0): `filterCatalog` was removed with `@copilotkit/a2ui-renderer` in 2.0. To drop standard components, use `extends: [standardUI.omit(["Name"])]` in `createGenerativeUI`. To limit your own components, pass `createGenerativeUI` only the components you want. See https://docs.copilotkit.ai/generative-ui/components/standard-catalog#drop-components
-```
-
-`@copilotkit/a2ui-renderer` is gone, so `filterCatalog` is too. Find what the filtered catalog was for:
-
-- It dropped components of the basic catalog: use `extends: [standardUI.omit(["Map", "Video"])]` in `createGenerativeUI`, with the names the filter removed. The names are typed.
-- It picked some of your own components: pass `createGenerativeUI` only those components, or build two UIs that share the component definitions.
-- It depended on runtime data (a predicate on user settings): build the UI once per case at module level, and pick the one to pass to `generativeUI={{ ui }}`.
-
-See "A2UI v0.9 to generative UI" below.
-
 Angular `CopilotA2UIRecovery` is removed in 2.0, with `readA2UILifecycleContent` and the other A2UI exports of `@copilotkit/angular`. Its members (`lifecycle`, `retryRevealed`, `debugExposure`, `label`, `phase`, `failureDiagnostics`, `retryDiagnostics`) are gone with it. Generative UI shows no A2UI v0.9 progress or retry UI. When the agent's recovery stops after its last attempt, the runtime sends a surface with status `"error"`. The agent's error is the one `rejected` entry of that surface. Delete the code that read the recovery. To show that state, pass a `chatCard` component to `provideGenerativeUI` from `@copilotkit/angular/generative-ui`: it gets the `surface`, `surfaceId`, `isStreaming`, `error`, and `rejected` inputs. To log each failure, pass `onError` to `provideGenerativeUI`.
 
 The Open Generative UI placeholder element (test id `open-generative-ui-placeholder`) was removed. While the agent generates, tests can query `open-generative-ui-progress-overlay` and `open-generative-ui-spinner`. Once generation ends, neither shows.
 
-## A2UI v0.9 to generative UI
+## A2UI
 
-Docs: https://docs.copilotkit.ai/generative-ui/components/from-a2ui
+Docs: https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
 
-2.0 has no A2UI v0.9 client: `@copilotkit/a2ui-renderer` and `@copilotkit/angular/a2ui` are gone, and the `a2ui` provider option is deprecated. Generative UI (A2UI 1.0) replaces them. The codemod already did the mechanical part:
+A 1.x A2UI app keeps its catalog in 2.0. `@copilotkit/a2ui` replaces `@copilotkit/a2ui-renderer`, and `generativeUI.renderer` draws the A2UI surfaces in the chat. The codemod already did the mechanical part:
 
-| v0.9                                                                           | 2.0                                                                                                               |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `createCatalog(definitions, renderers, options)` (`@copilotkit/a2ui-renderer`) | `createGenerativeUI({ id, extends, components })` from `@copilotkit/react-core/generative-ui`                     |
-| `createAngularCatalog(...)` (`@copilotkit/angular/a2ui`)                       | `createGenerativeUI(...)` from `@copilotkit/angular/generative-ui`                                                |
-| `catalogId: "x"`                                                               | `id: "x"`                                                                                                         |
-| `includeBasicCatalog: true`                                                    | `extends: [standardUI]`                                                                                           |
-| `DynamicStringSchema`, `DynamicNumberSchema`, `DynamicBooleanSchema`           | `z.string()`, `z.number()`, `z.boolean()`                                                                         |
-| `DynamicStringListSchema`, `ChildListSchema`                                   | `z.array(z.string())`, `childList()`                                                                              |
-| `z.union([z.string(), z.object({ path: z.string() })])`                        | `z.string()`                                                                                                      |
-| `children: z.array(z.string())` in a definition                                | `children: childList()`                                                                                           |
-| `child: z.string()` in a definition                                            | `child: child()`                                                                                                  |
-| `action: ActionSchema` (or `z.unknown()`, `z.any()`) in a definition           | `events: { action: { parameters: z.object({}) } }` on the entry (`onClick` on a `Button`); the component calls it |
-| `{ ... } satisfies CatalogDefinitions`, `: CatalogRenderers<T>`                | Deleted                                                                                                           |
-| `import { z } from "zod-v3"`                                                   | `import { z } from "zod"`                                                                                         |
-| `<CopilotKitProvider a2ui={{ catalog: myCatalog }}>`                           | `<CopilotKitProvider generativeUI={{ ui: myCatalog }}>`                                                           |
-| `a2ui={{}}`, `a2ui={{ catalog: basicCatalog }}`                                | Deleted. The client uses the standard catalog when the runtime enables generative UI.                             |
-| `provideCopilotKit({ ..., a2ui: { catalog } })`                                | `provideCopilotKit({ ... })` and `provideGenerativeUI({ ui: catalog })` from `@copilotkit/angular/generative-ui`  |
-| `new CopilotRuntime({ a2ui: { agents, injectA2UITool } })`                     | `new CopilotKitRuntime({ generativeUI: { a2uiVersion: "0.9", agents, injectA2UITool } })`                         |
-| `new CopilotRuntime({ a2ui: { enabled: false } })`                             | Deleted.                                                                                                          |
+| 1.x                                                                               | 2.0                                                                                                                                             |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createCatalog`, `CatalogDefinitions`, `CatalogRenderers`, `RendererProps`        | The same names, from `@copilotkit/a2ui/react-catalog`                                                                                           |
+| `DynamicStringSchema`, `DataBindingSchema`, `ChildListSchemaV1`, `ActionSchemaV1` | The same names, from `@copilotkit/a2ui/react-catalog`                                                                                           |
+| `<CopilotKitProvider a2ui={{ catalog, theme }}>`                                  | `<CopilotKitProvider generativeUI={{ renderer: a2uiRenderer({ catalog, theme }) }}>`, with `a2uiRenderer` from `@copilotkit/a2ui/dom`           |
+| `a2ui={{}}`, `a2ui={{ catalog: basicCatalog }}`                                   | `generativeUI={{ renderer: a2uiRenderer() }}`. It draws the basic components.                                                                   |
+| `generativeUI={{ theme }}` and `a2ui={{ catalog }}` on one provider               | `generativeUI={{ renderer: a2uiRenderer({ catalog }), theme }}`                                                                                 |
+| `provideCopilotKit({ ..., a2ui: { catalog, theme } })`                            | `provideCopilotKit({ ... })` and `provideGenerativeUI({ renderer: a2uiRenderer({ catalog, theme }) })` from `@copilotkit/angular/generative-ui` |
+| `import { z } from "zod-v3"`, `z.record(value)`                                   | `import { z } from "zod"`, `z.record(z.string(), value)`                                                                                        |
+| `new CopilotRuntime({ a2ui: { agents, injectA2UITool } })`                        | `new CopilotKitRuntime({ generativeUI: { a2uiVersion: "0.9", agents, injectA2UITool } })`                                                       |
+| `new CopilotRuntime({ a2ui: { enabled: false } })`                                | Deleted.                                                                                                                                        |
 
-When the definitions and the renderers are in their own modules (`./definitions`, `./renderers`), the catalog reads them by name (`component: renderers.Card`, `...definitions.Card`), and each renderer gets its TODO in the renderers module.
+The definitions and the renderers do not change. A renderer still gets `{ props, children, dispatch }`. Do not rewrite them as `createGenerativeUI` components.
 
-A converted catalog looks like this. Each component keeps its old renderer under a TODO:
+A finished React provider:
 
 ```tsx
-import { z } from "zod";
-import {
-  createGenerativeUI,
-  standardUI,
-} from "@copilotkit/react-core/generative-ui";
+import { CopilotKitProvider } from "@copilotkit/react-core";
+import { a2uiRenderer } from "@copilotkit/a2ui/dom";
+import { myCatalog } from "./catalog";
 
-export const appUI = createGenerativeUI({
-  id: "acme/flights",
-  extends: [standardUI],
-  components: {
-    // TODO(copilotkit-2.0): This was a v0.9 renderer, ...
-    Airport: {
-      component: ({ props }) => <strong>{props.code}</strong>,
-      description: "An airport by IATA code.",
-      props: z.object({ code: z.string() }),
-    },
-  },
-});
-```
-
-The finished entry:
-
-```tsx
-function Airport({ code }: { code: string }) {
-  return <strong>{code}</strong>;
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      generativeUI={{ renderer: a2uiRenderer({ catalog: myCatalog }) }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
 }
-
-// in components:
-Airport: {
-  component: Airport,
-  description: "An airport by IATA code.",
-  props: z.object({ code: z.string() }),
-},
 ```
-
-`createGenerativeUI` throws when a name comes from two places. The codemod already extends `standardUI.omit([...])` for the custom components that have a standard name. If you add a component with the name of a standard component (`Text`, `Button`, `Row`, ...) and the catalog has `extends: [standardUI]`, rename it, drop the standard one with `extends: [standardUI.omit(["Button"])]`, or replace only its component with `overrides: { Button: { component } }`. See https://docs.copilotkit.ai/generative-ui/components/standard-catalog#replace-a-component
-
-### Rewrite a renderer
-
-```text
-TODO(copilotkit-2.0): This was a v0.9 renderer, which got `{ props, children, dispatch }`. A 2.0 component gets its resolved props directly, child components as slots or `child()` / `childList()` props, and calls an event or a function instead of `dispatch`. Rewrite it. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#convert-a-custom-catalog
-```
-
-A v0.9 renderer got `{ props, children, dispatch }`. A 2.0 component gets its props directly. Rewrite the body:
-
-- **Props.** `({ props }) => props.code` becomes `({ code }) => code`. Each value arrives resolved: a component never sees `{ path }`, `{ "@path" }` or `{ "@call" }`. Delete any code that resolved a binding by hand. Type the props with `GenerativeUIComponentProps<typeof appUI, "Airport">`.
-- **Children.** `children(id)` and `props.children.map(...)` go. Declare `slots: { children: "multiple" }` (or `{ child: "single" }`) on the entry, and render the `children` prop: it is a React node (a Vue named slot). For references inside the props, put `child()` or `childList()` in the schema (`ChildListSchema` already became `childList()`); the component gets rendered nodes in place of the ids. Delete the old `children` union from `props` when it becomes a slot.
-- **`dispatch`.** A v0.9 action becomes an event prop. Declare it on the entry, then call the prop:
-  - The action should reach the agent (a v0.9 `{ name, context }` action): declare `events: { onBuy: { description: "...", parameters: z.object({ ... }) } }`. The model sets `onBuy` to `{ "event": { "name": "buy", "userMessage": "...", "context": { ... } } }`, and a call of `onBuy(args)` sends the event to the agent as a user message.
-  - The action should run app code: declare `functions: { addToCart: { parameters: z.object({ productId: z.string() }) } }` on `createGenerativeUI`, and `events: { onAddToCart: {} }` on the component (an event binds to the function with its name, or the name without `on`). Register the handler in a component inside the provider with `useGenerativeUIFunction(appUI, "addToCart", (args) => ...)` (React and Vue). The component calls `await onAddToCart?.({ productId })`; the result is `{ ok: true }` or `{ ok: false, error }`.
-- **Local writes** (`set(path, value)` in v0.9) become `writable: ["value"]` on the entry: the component gets a `setValue` prop.
-
-See https://docs.copilotkit.ai/generative-ui/components/state-and-actions
-
-```text
-TODO(copilotkit-2.0): This was a v0.9 Angular component. In 2.0 it gets each prop as an input with its resolved value, child components as `GenerativeUIChildren` inputs, and an event input or a `registerGenerativeUIFunction` function replaces `dispatch` from `injectA2UIComponentContext()`. Update the component. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#convert-a-custom-catalog
-```
-
-In Angular the component stays a standalone component, and the same rules apply to its inputs:
-
-- Each key of `props` is an input with its resolved value: `readonly code = input<string>()`. Delete `injectA2UIComponentContext()` and the reads of `dataContext`.
-- A slot (`slots: { children: "multiple" }`) or a `child()` / `childList()` prop is an input of type `GenerativeUIChildren`. Render it with `CopilotGenerativeUIChildren` (`*copilotGenerativeUIChildren`). `CopilotA2UIChild` is gone.
-- `dispatch(...)` becomes an event input: declare `events: { onBuy: { ... } }` and read `readonly onBuy = input<GenerativeUIEventHandler<typeof appUI, "onBuy">>()`, then call it. For app code, declare `functions` and register the handler with `registerGenerativeUIFunction` from `@copilotkit/angular/generative-ui`.
-- A Custom Element entry (`{ tagName, element }`) has no 2.0 form. Wrap the element in an Angular component.
-
-### Write a description
-
-```text
-TODO(copilotkit-2.0): Add a `description` to this component. The agent reads it to choose the component. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#convert-a-custom-catalog
-```
-
-Add `description` to the entry: one or two sentences that say what the component shows and when to use it, for example `"A flight from one airport to another, with times and price. Use one per flight."` Read the renderer and the call sites to learn its purpose. Ask the user when it is not clear.
-
-### Imports of the removed v0.9 client
-
-```text
-TODO(copilotkit-2.0): The A2UI v0.9 client (`@copilotkit/a2ui-renderer`, `@copilotkit/angular/a2ui`) was removed in 2.0. Use generative UI from the framework's `/generative-ui` entry: `createGenerativeUI` and `standardUI` for catalogs, `GenerativeUISurface` for a surface, and `useGenerativeUIState` and `useGenerativeUIFunction` for state and actions. Then delete this import. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui
-```
-
-An import from `@copilotkit/a2ui-renderer` or `@copilotkit/angular/a2ui` is left after the conversion. Replace each name, then delete the import:
-
-| v0.9                                                           | 2.0                                                                                                                                     |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `A2UIRenderer`, `A2UIProvider`, `CopilotA2UISurface`           | The chat renders surfaces by itself. For an area of the page, `<GenerativeUISurface id="...">` (Angular: `CopilotGenerativeUISurface`). |
-| `basicCatalog`, `vueBasicCatalog`                              | `standardUI`, in `extends` of `createGenerativeUI`.                                                                                     |
-| `Catalog`, `CatalogDefinitions`, `CatalogRenderers`, `PropsOf` | `GenerativeUI`, and `GenerativeUIComponentProps<typeof ui, "Name">` for the props of a component.                                       |
-| `useA2UIContext`, `useA2UIState`, `useA2UIActions`             | `state` with `useGenerativeUIState`, and `functions` with `useGenerativeUIFunction`.                                                    |
-| `extractSchema`                                                | `exportA2UICatalog(ui)`.                                                                                                                |
-| `injectA2UIComponentContext`, `CopilotA2UIChild` (Angular)     | Inputs, and `GenerativeUIChildren` with `CopilotGenerativeUIChildren`.                                                                  |
-
-The removed 1.x deprecations get their own TODO with the same advice:
-
-```text
-TODO(copilotkit-2.0): `createA2UICatalog` was removed in 2.0. Declare the components with `createGenerativeUI({ id, components })` from "@copilotkit/react-core/generative-ui": one entry per component with `component`, `description` and `props`. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#convert-a-custom-catalog
-TODO(copilotkit-2.0): `useA2UIStore` was removed in 2.0. Generative UI has no A2UI store. Declare app state as `state` on `createGenerativeUI`, set it with `useGenerativeUIState(ui, key, value)` from "@copilotkit/react-core/generative-ui", and components read it as bound props. See https://docs.copilotkit.ai/generative-ui/components/state-and-actions
-TODO(copilotkit-2.0): `extractA2UISchema` was removed in 2.0. Use `exportA2UICatalog(ui)` from "@copilotkit/react-core/generative-ui", with a UI from `createGenerativeUI`. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui
-```
-
-`useA2UIStoreSelector` gets the `useA2UIStore` advice, and `A2UIComponentDefinition`, `A2UIComponentMap`, `A2UIComponentProps`, `ComponentLoader` and `ComponentRegistration` get the `createA2UICatalog` advice.
-
-### A catalog the codemod could not convert
-
-```text
-TODO(copilotkit-2.0): This v0.9 catalog could not be converted automatically. Rewrite it with `createGenerativeUI({ id, extends: [standardUI], components })`, one entry per component with `component`, `description` and plain `props`. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#convert-a-custom-catalog
-```
-
-The call has a spread, a computed key, options other than `catalogId` and `includeBasicCatalog` (for example Angular `functions`), or both arguments are imported. Open the definitions and the renderers, and write one entry per component as in the table above. In Angular, the basic A2UI functions are part of `standardUI`; declare your own under `functions`.
-
-### Binding and action schemas
-
-```text
-TODO(copilotkit-2.0): This v0.9 binding or action schema has no 2.0 equivalent. A bound prop takes its plain type (the engine resolves `{ "@path" }` before the component renders), and an action becomes an event that the component calls. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#bindings-and-actions
-```
-
-- `DataBindingSchema`: use the plain type of the value (`z.string()`, `z.number()`, ...). The model can still bind the prop with `{ "@path": "/x" }`.
-- `ActionSchema`: delete the prop from `props`. Declare an event (`events: { onClick: { parameters: z.object({}) } }`) and call it from the component, as in "Rewrite a renderer".
-
-Delete the import from `@copilotkit/a2ui-renderer` or `@copilotkit/angular/a2ui` when nothing uses it.
-
-A definitions file that imports neither package (plain zod, with its own `z.union([z.string(), z.object({ path: z.string() })])` helpers) was not changed. Make its prop types plain there too.
 
 ### Provider
 
 ```text
-TODO(copilotkit-2.0): The `a2ui` option is deprecated in 2.0. Pass `generativeUI={{ ui }}` with a UI from `createGenerativeUI`, or delete it to use the standard catalog. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#before-and-after
+TODO(copilotkit-2.0): The `a2ui` option is deprecated in 2.0. Pass its catalog and theme to the A2UI renderer: `generativeUI={{ renderer: a2uiRenderer({ catalog, theme }) }}`, with `a2uiRenderer` from "@copilotkit/a2ui/dom". If the provider already has `generativeUI`, add `renderer` to it. `renderer` does not go with `ui` or `map`, so keep one of them. Then delete `a2ui`. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
 ```
 
-The `a2ui` value is a variable, or the provider already has `generativeUI`. Find the catalog in the value and pass it as `generativeUI={{ ui: catalog }}` (merge it into the existing `generativeUI`). If it had no catalog, or `basicCatalog` / `vueBasicCatalog`, delete `a2ui`.
+The codemod did not move this `a2ui` for one of these reasons:
+
+- **The value is a variable.** Find `catalog` and `theme` in it. Pass them to `a2uiRenderer({ catalog, theme })` in `generativeUI`.
+- **`generativeUI` has `ui` or `map`.** The app also uses Standard UI. Ask the user which one to keep.
+- **`generativeUI` has `renderer`.** Keep one renderer. Pass the catalog of `a2ui` to it.
+
+Then delete `a2ui`.
 
 ```text
-TODO(copilotkit-2.0): The `a2ui` option is deprecated in 2.0, and these options have no 1:1 equivalent: `theme` becomes the `theme` of the generative UI config (CSS variables), `onAction` becomes events or functions on the components, and `loadingComponent`, `recovery` and `includeSchema` are gone. Move what you need, then delete `a2ui`. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui
+TODO(copilotkit-2.0): These `a2ui` options have no 2.0 equivalent: actions go to the agent (`onAction`), and `loadingComponent`, `recovery` and `includeSchema` are gone (the renderer always sends its catalog). Delete them, then delete `a2ui`. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
 ```
 
-The codemod left the options it could not move in `a2ui`, so the type check points at them:
+The codemod moved `catalog` and `theme` to the renderer. The options it left in `a2ui` have no 2.0 equivalent:
 
-| v0.9 `a2ui` option | 2.0                                                                                                                                                                                                                        |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `theme`            | `generativeUI={{ ui, theme }}` (Angular: `provideGenerativeUI({ ui, theme })`). It takes values for the `--a2ui-*` CSS variables, not a v0.9 theme object. See https://docs.copilotkit.ai/generative-ui/components/theming |
-| `onAction`         | Events and functions on the components (see "Rewrite a renderer"). 2.0 has no hook that sees every action, so move each case to the component that raises it.                                                              |
-| `loadingComponent` | Removed. Ask the user whether the default progress UI is fine.                                                                                                                                                             |
-| `recovery`         | Removed.                                                                                                                                                                                                                   |
-| `includeSchema`    | Removed. Generative UI always sends the catalog with the run.                                                                                                                                                              |
+| 1.x `a2ui` option  | 2.0                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `onAction`         | Removed. Each action goes to the agent. If `onAction` ran app code (analytics, navigation), ask the user where that code must go. |
+| `loadingComponent` | Removed. Ask the user whether the default progress UI is fine.                                                                    |
+| `recovery`         | Removed.                                                                                                                          |
+| `includeSchema`    | Removed. The renderer sends its catalog with each run.                                                                            |
 
-Then delete `a2ui`. In a `.vue` template, the codemod did not change `:a2ui`. Replace it with `:generativeUI="{ ui: appUI }"` by hand.
+Then delete `a2ui`. In a `.vue` template, the codemod did not change `:a2ui`. Replace it with `:generativeUI="{ renderer: a2uiRenderer({ catalog, theme }) }"` by hand.
 
 ```text
-TODO(copilotkit-2.0): The `a2ui` option is deprecated in 2.0. Add `provideGenerativeUI({ ui })` from "@copilotkit/angular/generative-ui" next to `provideCopilotKit`, with a UI from `createGenerativeUI`, and delete `a2ui`. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui#before-and-after
+TODO(copilotkit-2.0): The `a2ui` option is deprecated in 2.0. Add `provideGenerativeUI({ renderer: a2uiRenderer({ catalog, theme }) })` next to `provideCopilotKit`, with `provideGenerativeUI` from "@copilotkit/angular/generative-ui" and `a2uiRenderer` from "@copilotkit/a2ui/dom", and delete `a2ui`. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
 ```
 
-The `provideCopilotKit` call is not in a providers array, or `a2ui` is not an object literal. Add `provideGenerativeUI({ ui: appUI })` next to `provideCopilotKit` wherever the app collects its providers:
+The `provideCopilotKit` call is not in a providers array, `a2ui` is not an object literal, or the array already has `provideGenerativeUI`. Add the renderer wherever the app collects its providers. If `provideGenerativeUI` is already there, add `renderer` to it:
 
 ```ts
 import type { ApplicationConfig } from "@angular/core";
 import { provideCopilotKit } from "@copilotkit/angular";
 import { provideGenerativeUI } from "@copilotkit/angular/generative-ui";
-import { appUI } from "./app-ui";
+import { a2uiRenderer } from "@copilotkit/a2ui/dom";
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
-    provideGenerativeUI({ ui: appUI }),
+    provideGenerativeUI({ renderer: a2uiRenderer() }),
   ],
 };
 ```
+
+### Angular and Vue custom catalogs
+
+```text
+TODO(copilotkit-2.0): Angular custom A2UI components are not supported yet in 2.0. `a2uiRenderer` draws the basic A2UI components. Take this catalog out of `a2uiRenderer({ catalog })` until custom components are supported. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+TODO(copilotkit-2.0): Vue custom A2UI components are not supported yet in 2.0. `a2uiRenderer` draws the basic A2UI components. Take a Vue catalog out of `a2uiRenderer({ catalog })` until custom components are supported. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+TODO(copilotkit-2.0): `@copilotkit/angular/a2ui` was removed in 2.0. `provideGenerativeUI({ renderer: a2uiRenderer() })` draws the basic A2UI components, and Angular custom A2UI components are not supported yet. Delete this import when nothing needs it. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+```
+
+`a2uiRenderer` takes `@copilotkit/a2ui` catalogs only. A catalog from `createAngularCatalog`, or one built from `createVueComponent`, does not fit, and the build fails on it. The basic components still render without it.
+
+1. Tell the user that their custom components do not render in 2.0 yet. Ask before you delete them.
+2. Delete `catalog` from `a2uiRenderer({ catalog })`.
+3. Delete the code that builds the custom catalog, and its imports of `@copilotkit/angular/a2ui` or `createVueComponent`.
+
+### Names that left `@copilotkit/a2ui-renderer`
+
+```text
+TODO(copilotkit-2.0): `Name` was removed with `@copilotkit/a2ui-renderer` in 2.0. <what to use instead> See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+```
+
+The codemod deleted the name from the import, so the code that uses it does not compile. Replace it:
+
+| 1.x name                                                                           | 2.0                                                                                                                                           |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `A2UIRenderer`, `A2UIProvider`, and other names that render surfaces               | The chat draws the surfaces with `generativeUI.renderer`. Delete the code.                                                                    |
+| `viewerTheme`, `defaultTheme`, `injectStyles`, `Theme`, `ThemeProvider`            | `a2uiRenderer` adds its own styles. Pass colors as `theme` (`--a2ui-*` CSS variables) to `a2uiRenderer({ catalog, theme })`. Delete the code. |
+| `createA2UICatalog`, `Catalog`, `A2UIComponentDefinition`, `ComponentRegistration` | `createCatalog(definitions, renderers, { catalogId, includeBasicCatalog })` from `@copilotkit/a2ui/react-catalog`.                            |
+| `filterCatalog`                                                                    | Pass `createCatalog` only the components you want. `includeBasicCatalog: true` adds the basic components.                                     |
+| `basicCatalog`, `initializeDefaultCatalog`                                         | `a2uiRenderer()` draws the basic components. Delete the code.                                                                                 |
+| `ChildListSchema`, `ActionSchema`, `DynamicString`, `DataBinding`                  | `ChildListSchemaV1`, `ActionSchemaV1`, or a zod schema. For a type, use `z.infer<typeof DynamicStringSchema>`.                                |
+| `extractSchema`, `extractA2UISchema`                                               | The renderer sends its catalog with each run. Delete the code.                                                                                |
+| `useA2UIContext`, `useA2UIState`, `useA2UIActions`, `useA2UIStore`, `useA2UIError` | In a renderer, use `props` (with `set<Prop>` setters) and `dispatch`. For errors, pass `onError` to `a2uiRenderer`.                           |
+
+```text
+TODO(copilotkit-2.0): `@copilotkit/a2ui-renderer` was replaced by `@copilotkit/a2ui` in 2.0. `createCatalog` and the schema helpers are in "@copilotkit/a2ui/react-catalog", and `a2uiRenderer` from "@copilotkit/a2ui/dom" draws the surfaces in the chat. Import those names from there, and delete the rest. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+```
+
+A namespace import, or a re-export with a name that left the package. Import `createCatalog` and the schema helpers from `@copilotkit/a2ui/react-catalog`, and replace the other names as in the table above.
+
+### Chat renderer, activities, and `@a2ui/*` imports
+
+```text
+TODO(copilotkit-2.0): The 1.x chat renderer (`createA2UIMessageRenderer`, its option and action types, `A2UITheme`, `a2uiDefaultTheme`) was removed in 2.0. Pass `generativeUI={{ renderer: a2uiRenderer({ catalog, theme }) }}`, with `a2uiRenderer` from "@copilotkit/a2ui/dom", to the provider instead: the chat draws the A2UI surfaces itself. Delete the renderer and its `renderActivityMessages` entry. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+```
+
+Move the catalog and theme of `createA2UIMessageRenderer({ ... })` to `a2uiRenderer({ catalog, theme })` on the provider. Then delete the renderer and its entry in `renderActivityMessages`.
+
+```text
+TODO(copilotkit-2.0): 2.0 sends A2UI surfaces as `generative-ui-surface` activities, with the A2UI 1.0 operations in `content.operations` (not `a2ui_operations`), and `generativeUI.renderer` draws them. When the runtime has generative UI on, `a2ui-surface` activities no longer reach the client, so this code never runs. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+```
+
+If the code only drew the surface, delete it. If it read the operations for another reason, read `content.operations` of the `generative-ui-surface` activity.
+
+```text
+TODO(copilotkit-2.0): CopilotKit 2.0 draws A2UI with `@copilotkit/a2ui` and does not use the `@a2ui/*` renderers or their themes. Delete this import if it served the 1.x client, and pass colors as `theme` to `a2uiRenderer`. See https://docs.copilotkit.ai/migrate/generative-ui-2.0#keep-rendering-a2ui
+```
+
+Delete the import when it served only the 1.x client. Keep it when the app uses the package for something else.
 
 ### Runtime
 

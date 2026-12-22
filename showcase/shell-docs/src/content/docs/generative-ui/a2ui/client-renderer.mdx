@@ -1,0 +1,455 @@
+---
+title: "Render A2UI in the browser"
+icon: "lucide/Monitor"
+description: "Render A2UI v0.9 and v1.0 surfaces in any web page, from any transport, with @copilotkit/a2ui."
+---
+
+Your agent answers with A2UI, over A2A or your own transport. You want to show that UI in a web page with no CopilotKit frontend. `@copilotkit/a2ui` reads A2UI v0.9 and v1.0 messages, keeps the state of each surface, and renders the 18 basic components with plain DOM. It has no runtime dependencies.
+
+The package has three entry points:
+
+- `@copilotkit/a2ui/react`: the `A2uiClient` component and the `useA2ui` hook, for React apps. React is an optional peer dependency.
+- `@copilotkit/a2ui/dom`: `mountA2ui`, the renderers of the basic components, and their styles.
+- `@copilotkit/a2ui`: the engine and the catalogs. It has no DOM code.
+
+## Render your first surface
+
+<Steps>
+<Step>
+### Install the package
+
+```bash
+npm install @copilotkit/a2ui
+```
+</Step>
+
+<Step>
+### Render the replies of the agent
+
+The agent writes one short sentence, then its UI in an `a2ui` code fence, with one A2UI JSON message on each line. The client reads each line when the line is complete. So the UI builds up while the reply streams.
+
+These examples post the user text and the A2UI instructions to an agent endpoint, and read the reply text. Change `send` to your transport.
+
+<Tabs groupId="a2ui-client" items={["React", "Plain DOM"]} persist>
+<Tab value="React">
+
+```tsx title="src/AgentUi.tsx"
+import { useState } from "react";
+import { a2uiInstructions } from "@copilotkit/a2ui";
+import { A2uiClient } from "@copilotkit/a2ui/react";
+import type { A2uiReply } from "@copilotkit/a2ui/react";
+
+const AGENT_URL = "https://agent.example.com/chat";
+const instructions = a2uiInstructions();
+
+export function AgentUi() {
+  const [messages, setMessages] = useState<A2uiReply[]>([]);
+
+  async function send(text: string) {
+    const response = await fetch(AGENT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, context: instructions }),
+    });
+    const content = await response.text();
+    setMessages((list) => [
+      ...list,
+      { id: crypto.randomUUID(), role: "assistant", content },
+    ]);
+  }
+
+  return (
+    <div>
+      <button type="button" onClick={() => void send("Help me book a table")}>
+        Book a table
+      </button>
+      <A2uiClient
+        messages={messages}
+        onAction={(message) => void send(JSON.stringify(message))}
+      />
+    </div>
+  );
+}
+```
+
+- `messages` is your chat: `{ id, role, content }` objects. `A2uiClient` reads the A2UI of each assistant message that has string `content`.
+- To render while a reply streams, keep the same `id` and give the longer `content` each time.
+- `A2uiClient` renders into a `div` and takes the props of a `div`, for example `className`.
+- `onAction` gets each click as an A2UI action message. Send it back to the agent.
+- `a2uiInstructions()` tells the agent how to answer with the basic catalog.
+
+If your agent runs behind the CopilotKit runtime, pass `agent.messages` from `useAgent` as `messages`. Then send the instructions with `useAgentContext({ description: "A2UI", value: a2uiInstructions() })`.
+
+To call `write` or `process` yourself, use the `useA2ui` hook. It takes the same options as the props of `A2uiClient`, and you render its surfaces with `<A2uiSurfaces a2ui={a2ui} />`.
+
+</Tab>
+<Tab value="Plain DOM">
+
+```ts title="src/main.ts" group=client-renderer
+import { mountA2ui } from "@copilotkit/a2ui/dom";
+
+const AGENT_URL = "https://agent.example.com/chat";
+
+const client = mountA2ui(document.body, {
+  onAction: (message) => void send(JSON.stringify(message)),
+});
+
+async function send(text: string) {
+  const response = await fetch(AGENT_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, context: client.instructions }),
+  });
+  if (!response.body) return;
+  const replyId = crypto.randomUUID();
+  const chunks = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let reply = "";
+  for (;;) {
+    const { done, value } = await chunks.read();
+    if (done) break;
+    reply += value;
+    client.write(replyId, reply);
+  }
+}
+
+void send("Help me book a table");
+```
+
+- `mountA2ui` renders each surface in its own element inside the container. It also adds the styles of the basic components to the page.
+- `client.write(replyId, text)` takes the whole reply so far. Call it each time the reply grows. Each line renders one time.
+- `onAction` gets each click as an A2UI action message. Send it back to the agent.
+- `client.dispose()` removes the surfaces and stops the client.
+
+</Tab>
+</Tabs>
+
+`instructions` teaches the agent the format and your components. See [Tell the agent how to answer](#tell-the-agent-how-to-answer).
+</Step>
+
+<Step>
+### Read A2UI that arrives as JSON
+
+Some agents send A2UI messages as JSON, for example in A2A data parts. Give each batch to `process` (`client.process` or `a2ui.process`):
+
+```ts title="src/main.ts" group=client-renderer
+const stream = new EventSource("https://agent.example.com/a2ui/stream");
+stream.onmessage = (event) => client.process(JSON.parse(event.data));
+```
+
+`process` takes one message, a list of messages, or `{ messages: [...] }`.
+</Step>
+</Steps>
+
+## Try it without an agent
+
+Give messages to `process` directly. Add this to the end of `src/main.ts`. In React, call `a2ui.process` with the same messages, for example from a button.
+
+```ts title="src/main.ts" group=client-renderer
+client.process([
+  {
+    version: "1.0",
+    createSurface: { surfaceId: "hello", dataModel: { name: "" } },
+  },
+  {
+    version: "1.0",
+    updateComponents: {
+      surfaceId: "hello",
+      components: [
+        { id: "root", component: "Column", children: ["title", "name", "send"] },
+        { id: "title", component: "Text", text: "## Say hello" },
+        {
+          id: "name",
+          component: "TextField",
+          label: "Name",
+          value: { "@path": "/name" },
+        },
+        {
+          id: "send",
+          component: "Button",
+          child: "send-label",
+          variant: "primary",
+          action: {
+            event: {
+              name: "greet",
+              context: { name: { "@path": "/name" } },
+            },
+          },
+        },
+        { id: "send-label", component: "Text", text: "Send" },
+      ],
+    },
+  },
+]);
+```
+
+Open the page. It shows a heading, a **Name** field, and a **Send** button. Type `Ada` and click **Send**. `onAction` gets this message:
+
+```json
+{
+  "version": "1.0",
+  "action": {
+    "name": "greet",
+    "surfaceId": "hello",
+    "sourceComponentId": "send",
+    "timestamp": "2026-12-21T10:00:00.000Z",
+    "context": { "name": "Ada" },
+    "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+  }
+}
+```
+
+The `context` holds the values of the action bindings at the time of the click. A v0.9 surface gets the same message with `"version": "v0.9"`.
+
+## Tell the agent how to answer
+
+The agent must know the fence format and the components that your page can render. `a2uiInstructions()` returns that text for the basic catalog. For your own catalogs, `client.instructions` and `a2ui.instructions` hold it for the first catalog in `catalogs`. The examples above send it with each request. It tells the agent:
+
+- to write one A2UI JSON message on each line, inside an `a2ui` code fence.
+- the order of the messages: `createSurface`, `updateComponents`, then `updateDataModel`.
+- how to bind values to the data model.
+- how a click comes back as an action message.
+- the JSON Schema of each component of the catalog.
+
+To put the instructions in the system prompt on your server, call `a2uiInstructions` there:
+
+```ts title="server/prompt.ts"
+import { a2uiInstructions } from "@copilotkit/a2ui";
+
+export const systemPrompt = [
+  "You are a helpful assistant.",
+  a2uiInstructions(),
+].join("\n\n");
+```
+
+For an agent that writes A2UI v0.9, put `basicCatalogV09` first in `catalogs` and add `version: "v0.9"`. `a2uiInstructions` takes the same `version` option.
+
+### Tell the agent which catalogs you have
+
+An A2A agent picks a catalog in `createSurface`. To tell it which catalogs this page has, get the client capabilities:
+
+```ts title="src/main.ts" group=client-renderer
+const capabilities = client.processor.getClientCapabilities({
+  versions: ["v0.9", "v1.0"],
+});
+```
+
+Send `capabilities` to the agent in the metadata of your transport. It lists the id of each catalog for each protocol version:
+
+```json
+{
+  "v0.9": {
+    "supportedCatalogIds": [
+      "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    ]
+  },
+  "1.0": {
+    "supportedCatalogIds": [
+      "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+    ]
+  }
+}
+```
+
+## Show the text of the conversation
+
+A reply holds prose and A2UI. A click goes to the agent as an action message in JSON. To show a readable transcript, use `stripA2uiFences` and `readActionMessage`:
+
+```ts title="src/transcript.ts"
+import { readActionMessage, stripA2uiFences } from "@copilotkit/a2ui";
+
+/** The text to show for a chat message, without its A2UI. */
+export function transcriptText(content: string) {
+  const action = readActionMessage(content);
+  if (action) return `Clicked: ${action.action.name}`;
+  return stripA2uiFences(content);
+}
+```
+
+`readActionMessage` returns `undefined` when the text is not an action message. To get the prose and the A2UI lines together, use `splitA2uiText(text)`.
+
+## Handle an action in the browser
+
+Some actions do not need the agent, for example a link to a help page. `onAction` gets every action, so handle it there:
+
+```ts title="src/main.ts"
+import { mountA2ui } from "@copilotkit/a2ui/dom";
+
+const client = mountA2ui(document.body, {
+  onAction: (message, dataModel) => {
+    if (message.action.name === "openHelp") {
+      window.open("/help", "_blank");
+      return;
+    }
+    void fetch("https://agent.example.com/a2ui/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, dataModel }),
+    });
+  },
+});
+```
+
+`dataModel` has a value only when a surface asks for it with `sendDataModel: true`. Send it in the metadata of your transport. In A2A, the metadata key is `a2uiClientDataModel`.
+
+## Bad messages do not stop the stream
+
+When a component is invalid, the client skips it and renders the valid ones. A fence line that is not JSON is skipped too. Each error goes to `onError`:
+
+```json
+{
+  "code": "VALIDATION_FAILED",
+  "message": "Component 'title' (Text) is invalid: /color: Property is not allowed.",
+  "path": "/components/1/color",
+  "details": {
+    "componentId": "title",
+    "issues": [{ "path": "/color", "message": "Property is not allowed." }]
+  },
+  "surfaceId": "hello"
+}
+```
+
+A bad fence line gives the code `INVALID_JSON`.
+
+To let the agent correct the component, send the error back as an A2UI error message:
+
+```ts title="src/main.ts"
+import { mountA2ui } from "@copilotkit/a2ui/dom";
+
+const client = mountA2ui(document.body, {
+  onError: (error) => {
+    void fetch("https://agent.example.com/a2ui/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: { version: "1.0", error } }),
+    });
+  },
+});
+```
+
+## Change the colors and the shape
+
+Set the `--a2ui-*` CSS variables on `.a2ui-surface`, the element that holds each surface:
+
+```css title="src/a2ui-theme.css"
+.a2ui-surface {
+  --a2ui-color-primary: #5057cc;
+  --a2ui-color-on-primary: #ffffff;
+  --a2ui-radius: 12px;
+  --a2ui-font-family: system-ui, sans-serif;
+}
+```
+
+| Variable                  | Default                                         | Used for                                                       |
+| ------------------------- | ----------------------------------------------- | -------------------------------------------------------------- |
+| `--a2ui-font-family`      | `inherit`                                       | The surface, text, and fields                                  |
+| `--a2ui-color-text`       | `inherit`                                       | Text and fields                                                |
+| `--a2ui-color-muted`      | The text color at 72%                           | Captions                                                       |
+| `--a2ui-color-primary`    | The system link color                           | Primary buttons, selected chips, links, check boxes, sliders, focus rings |
+| `--a2ui-color-on-primary` | The system background color                     | Text on primary buttons and selected chips                     |
+| `--a2ui-color-surface`    | The system background color                     | The background of buttons and fields                           |
+| `--a2ui-color-border`     | The text color at 25% or 60%                    | Borders of cards, fields, buttons, dividers, tabs, and dialogs |
+| `--a2ui-color-error`      | `#b3261e`                                       | Error notes and invalid fields                                 |
+| `--a2ui-radius`           | Set for each component                          | Corners of cards, buttons, fields, dialogs, and videos         |
+| `--a2ui-gap`              | `.5rem`                                         | The space between items of `Row`, `Column`, and `List`         |
+| `--a2ui-icon-size`        | `1.5rem`                                        | Icons                                                          |
+| `--a2ui-icon-font-family` | `"Material Symbols Outlined", "Material Icons"` | Icons                                                          |
+
+The package does not include an icon font. To show `Icon` components by name, load Material Symbols on your page, or set `--a2ui-icon-font-family` to an icon font with the same ligatures.
+
+The style rules have zero specificity, so each of your CSS rules for an `a2ui-*` class wins. To put the styles in your own stylesheet, use the `basicCatalogStyles` string from `@copilotkit/a2ui/dom`, and give `styles: false` to `mountA2ui`, `A2uiClient` or `useA2ui`.
+
+## Use your own Markdown renderer
+
+In A2UI v1.0, the `text` of a `Text` component is Markdown. The default renderer supports headings, lists, bold, italic, inline code, and links. It builds DOM nodes and never parses agent text as HTML.
+
+To use your own renderer, call `setMarkdownRenderer` before the first surface renders:
+
+```ts title="src/markdown.ts"
+import { setMarkdownRenderer } from "@copilotkit/a2ui/dom";
+
+setMarkdownRenderer((doc, markdown) => {
+  const fragment = doc.createDocumentFragment();
+  for (const block of markdown.split(/\n{2,}/)) {
+    const paragraph = doc.createElement("p");
+    paragraph.textContent = block;
+    fragment.append(paragraph);
+  }
+  return fragment;
+});
+```
+
+Your renderer gets the document and the Markdown text, and returns a DOM node. It is responsible for the safety of what it builds:
+
+- Build nodes. Do not parse agent text as HTML.
+- Give each link URL to `safeUrl(url, "link")` from `@copilotkit/a2ui/dom`. It returns `undefined` for an unsafe URL.
+
+To go back to the default renderer, call `setMarkdownRenderer(undefined)`. A v0.9 `Text` is plain text, so it does not use the Markdown renderer.
+
+## Control every step
+
+`mountA2ui` covers most pages. To control each part yourself, build the client from the engine. For example, you can render each surface in a place that you choose, or reject a whole `updateComponents` when one component is invalid.
+
+```ts title="src/main.ts"
+import {
+  MessageProcessor,
+  basicCatalog,
+  basicCatalogV09,
+  createA2uiTextReader,
+} from "@copilotkit/a2ui";
+import type { A2uiMessage } from "@copilotkit/a2ui";
+import {
+  basicDomCatalog,
+  injectBasicCatalogStyles,
+  renderSurface,
+} from "@copilotkit/a2ui/dom";
+
+injectBasicCatalogStyles();
+
+const views = new Map<string, { dispose(): void }>();
+
+export const processor = new MessageProcessor(
+  [basicCatalog, basicCatalogV09],
+  (action) => {
+    if (action.name === "openHelp") window.open("/help", "_blank");
+  },
+  {
+    outboundListener: (message, dataModel) =>
+      void fetch("https://agent.example.com/a2ui/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message, dataModel }),
+      }),
+  },
+);
+
+processor.onSurfaceCreated((surface) => {
+  const view = renderSurface(surface, document.body, {
+    components: basicDomCatalog,
+  });
+  views.set(surface.id, view);
+});
+
+processor.onSurfaceDeleted((id) => {
+  views.get(id)?.dispose();
+  views.delete(id);
+});
+
+const reader = createA2uiTextReader();
+
+/** Call it with the whole reply each time the reply grows. */
+export function readReply(replyId: string, text: string) {
+  const { messages } = reader.read(replyId, text);
+  processor.processMessages(messages as A2uiMessage[]);
+}
+```
+
+- The second argument of `MessageProcessor` gets every action in the browser.
+- `outboundListener` gets each action and each error, ready to send to the agent.
+- To reject a whole `updateComponents` when one component is invalid, add `strict: true` to the options.
+- `reader.read` returns the messages of the lines that completed since the last call. `processMessages` checks each message.
+
+## Your page now renders A2UI
+
+The agent creates surfaces, your page shows them, and each click goes back to the agent with its context. To draw with components from your own design system, see [Add your own components](/generative-ui/a2ui/client-renderer-components).

@@ -1,0 +1,70 @@
+/* The /a2ui-client page. The A2UI views wear the desk's tokens. */
+.a2ui-client {
+  --a2ui-font-family: var(--font-sans);
+  --a2ui-color-text: var(--ink);
+  --a2ui-color-muted: var(--ink-muted);
+  --a2ui-color-primary: var(--desk-accent);
+  --a2ui-color-on-primary: var(--on-accent);
+  --a2ui-color-surface: var(--paper-raised);
+  --a2ui-color-border: var(--rule-strong);
+  --a2ui-color-error: var(--edge-red);
+  display: grid;
+  gap: 1.25rem;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.a2ui-client h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.5rem;
+}
+.a2ui-client h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+.a2ui-client header p,
+.a2ui-client__log {
+  margin: 0;
+  color: var(--ink-muted);
+}
+.a2ui-client__transcript p {
+  margin: 0 0 0.5rem;
+  white-space: pre-wrap;
+}
+.a2ui-client__transcript [data-role="user"] {
+  width: fit-content;
+  margin-left: auto;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.75rem;
+  background: var(--sand);
+}
+.a2ui-client__surfaces {
+  display: grid;
+  gap: 1rem;
+}
+.a2ui-client__starters,
+.a2ui-client__composer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.a2ui-client__starters button,
+.a2ui-client__composer button,
+.a2ui-client__composer input {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+}
+.a2ui-client__composer input {
+  flex: 1;
+  border-radius: 0.5rem;
+}
+.a2ui-client__log code {
+  word-break: break-word;
+}

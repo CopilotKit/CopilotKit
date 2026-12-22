@@ -3,13 +3,19 @@ import type { ReactNode } from "react";
 import type { GenerativeUIUserEvent } from "@copilotkit/shared";
 import type { GenerativeUIAccessibility } from "./accessibility";
 import type { GenerativeUI } from "./catalog";
-import type { GenerativeUIDispatcher } from "@copilotkit/core/generative-ui";
+import type {
+  GenerativeUIDispatcher,
+  GenerativeUIRenderer,
+} from "@copilotkit/core/generative-ui";
 import type {
   GenerativeUIErrorInfo,
   GenerativeUIInvokeResult,
 } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUISurfaceManager } from "@copilotkit/core/generative-ui";
-import type { GenerativeUITheme } from "@copilotkit/shared/generative-ui";
+import type {
+  GenerativeUI as SharedGenerativeUI,
+  GenerativeUITheme,
+} from "@copilotkit/shared/generative-ui";
 
 export type { GenerativeUITheme };
 
@@ -38,14 +44,8 @@ export interface GenerativeUIErrorBoundaryConfig {
   onError?: (info: GenerativeUIErrorInfo) => void;
 }
 
-interface GenerativeUIBaseConfig {
-  /**
-   * The result of `createGenerativeUI`: the components the model can render,
-   * the app state they read and the functions they call. Leave it out to
-   * use `standardUI` when the runtime turns generative UI on; the other
-   * options (such as `map` or `theme`) still apply.
-   */
-  ui?: GenerativeUI;
+/** The options of every `generativeUI` config. */
+interface GenerativeUISharedConfig {
   /**
    * The agents that get the generative UI. When omitted, every agent gets
    * it. Other agents get no envelope.
@@ -58,6 +58,19 @@ interface GenerativeUIBaseConfig {
    * Native ignores it.
    */
   theme?: GenerativeUITheme;
+  /** Fallback UI and error reporting for generated UI. */
+  errorBoundary?: GenerativeUIErrorBoundaryConfig;
+}
+
+/** Surfaces drawn with the components of `ui`, or of `standardUI`. */
+interface GenerativeUIComponentsConfig extends GenerativeUISharedConfig {
+  /**
+   * The result of `createGenerativeUI`: the components the model can render,
+   * the app state they read and the functions they call. Leave it out to
+   * use `standardUI` when the runtime turns generative UI on; the other
+   * options (such as `map` or `theme`) still apply.
+   */
+  ui?: GenerativeUI;
   /**
    * Web only. Loads `maplibre-gl` for the standard `Map` component. Pass
    * `loadMapLibre` from `@copilotkit/react-core/generative-ui/map` and
@@ -65,9 +78,40 @@ interface GenerativeUIBaseConfig {
    * the app builds without `maplibre-gl`. React Native ignores it.
    */
   map?: GenerativeUILibraryLoader;
-  /** Fallback UI and error reporting for generated UI. */
-  errorBoundary?: GenerativeUIErrorBoundaryConfig;
+  /** Not with `ui` or `map`: a renderer draws the surfaces itself. */
+  renderer?: never;
 }
+
+/** Surfaces drawn by an A2UI renderer, in place of the components. */
+interface GenerativeUIRendererConfig extends GenerativeUISharedConfig {
+  /**
+   * Web only. Draws the surfaces with plain A2UI, for example
+   * `a2uiRenderer()` from `@copilotkit/a2ui/dom`. The client sends the
+   * renderer's A2UI catalog to the runtime, and the renderer draws every
+   * surface: in the chat, in `<GenerativeUISurface id>` and in markdown
+   * fences. `theme` reaches the renderer as flat `--a2ui-*` values, with
+   * the `dark` values in dark mode.
+   *
+   * @example
+   * ```tsx
+   * import { a2uiRenderer } from "@copilotkit/a2ui/dom";
+   *
+   * const renderer = a2uiRenderer();
+   *
+   * <CopilotKitProvider generativeUI={{ renderer }} />
+   * ```
+   */
+  renderer: GenerativeUIRenderer;
+  /** Not with `renderer`: the renderer's catalog is the UI. */
+  ui?: never;
+  /** Not with `renderer`: it loads a library for a Standard UI component. */
+  map?: never;
+}
+
+/** The options of the `generativeUI` config that are not about transport. */
+type GenerativeUIBaseConfig =
+  | GenerativeUIComponentsConfig
+  | GenerativeUIRendererConfig;
 
 /**
  * Loads an optional library for a standard component, such as
@@ -76,11 +120,7 @@ interface GenerativeUIBaseConfig {
  */
 export type GenerativeUILibraryLoader = () => Promise<unknown>;
 
-/**
- * The tool transport: the model calls the `render_ui` tool, and the runtime
- * validates each operation before it streams it to the client.
- */
-export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
+interface GenerativeUIToolTransport {
   /** Leave it out, or set "tool". */
   transport?: "tool";
   // Markdown-only options. `never` makes them a type error here, also when
@@ -89,12 +129,7 @@ export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
   includeCatalog?: never;
 }
 
-/**
- * The markdown transport: the model writes the UI in code fences in its
- * reply (```a2ui for A2UI). The runtime gives the model the guide, reads
- * the fences, and sends each one as a surface.
- */
-export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
+interface GenerativeUIMarkdownTransport {
   transport: "markdown";
   /**
    * @deprecated It does nothing. The runtime gives the model the markdown
@@ -110,24 +145,72 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
 }
 
 /**
+ * The tool transport: the model calls the `render_ui` tool, and the runtime
+ * validates each operation before it streams it to the client.
+ */
+export type GenerativeUIToolConfig = GenerativeUIBaseConfig &
+  GenerativeUIToolTransport;
+
+/**
+ * The markdown transport: the model writes the UI in code fences in its
+ * reply (```a2ui for A2UI). The runtime gives the model the guide, reads
+ * the fences, and sends each one as a surface. With a `renderer`, the
+ * client reads the ```a2ui fences itself.
+ */
+export type GenerativeUIMarkdownConfig = GenerativeUIBaseConfig &
+  GenerativeUIMarkdownTransport;
+
+/**
  * Experimental. The `generativeUI` prop of `CopilotKitProvider`. Set
- * `transport: "markdown"` to get the markdown options.
+ * `transport: "markdown"` to get the markdown options. Give `ui` (or
+ * nothing, for `standardUI`) to draw the surfaces with React components, or
+ * `renderer` to draw them with an A2UI renderer. `ui` and `map` are a type
+ * error with `renderer`.
  *
  * @example
  * ```tsx
  * <CopilotKitProvider generativeUI={{ ui }} />
  * <CopilotKitProvider generativeUI={{ ui, transport: "markdown" }} />
+ * <CopilotKitProvider generativeUI={{ renderer: a2uiRenderer() }} />
  * ```
  */
 export type GenerativeUIConfig =
   | GenerativeUIToolConfig
   | GenerativeUIMarkdownConfig;
 
-export interface GenerativeUIRuntime {
+/**
+ * True when the config gives the provider its own generative UI: a `ui` or
+ * a `renderer`. Without one, the provider falls back to `standardUI` when
+ * the runtime turns generative UI on.
+ */
+export function hasOwnGenerativeUI(config: GenerativeUIConfig | undefined) {
+  return !!config?.ui || !!config?.renderer;
+}
+
+/**
+ * What draws the surfaces: the React components of `ui`, or a renderer. With
+ * a renderer, `ui` is built from its A2UI catalog: the manager checks the
+ * operations with it, and its components draw nothing.
+ */
+export type GenerativeUIDrawing =
+  | {
+      /** The UI given as `generativeUI.ui`, or `standardUI`. */
+      ui: GenerativeUI;
+      renderer?: undefined;
+    }
+  | {
+      /** The UI of the renderer catalog, from `generativeUIFromRenderer`. */
+      ui: SharedGenerativeUI;
+      /** The `generativeUI.renderer`. It draws every surface. */
+      renderer: GenerativeUIRenderer;
+    };
+
+export type GenerativeUIRuntime = GenerativeUIDrawing &
+  GenerativeUIRuntimeServices;
+
+interface GenerativeUIRuntimeServices {
   manager: GenerativeUISurfaceManager;
   dispatcher: GenerativeUIDispatcher;
-  /** The generative UI given to the provider as `generativeUI={{ ui }}`. */
-  ui: GenerativeUI;
   /** How the model sends operations. "tool" when the config leaves it out. */
   transport: "tool" | "markdown";
   /** The latest `generativeUI` config of the provider. */

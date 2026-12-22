@@ -6,13 +6,18 @@ description: "Move an app from the a2ui provider option to components and surfac
 
 ## What is this?
 
-CopilotKit 2.0 renders A2UI 1.0 only, with components and surfaces. `@copilotkit/angular/a2ui` and `@copilotkit/a2ui-renderer` are removed. The `a2ui` provider option, the `a2ui` option of `provideCopilotKit` and the runtime option `a2ui` are deprecated. They still work, and they pass their options on to `generativeUI`: `catalog` becomes the `ui`, which must come from `createGenerativeUI`. Move them to `generativeUI` as this page shows.
+Your app renders A2UI with the `a2ui` provider option. CopilotKit 2.0 gives you two ways to render it:
+
+- **Keep plain A2UI.** [`a2uiRenderer`](/generative-ui/a2ui/renderer) from `@copilotkit/a2ui` draws the surfaces, and your catalog stays an A2UI catalog. The codemod moves your app to it. See [Keep rendering A2UI](/migrate/generative-ui-2.0#keep-rendering-a2ui).
+- **Move to components and surfaces.** Your components render in React, Angular, React Native, or Vue, with typed catalogs. This page shows the move.
+
+`@copilotkit/angular/a2ui` and `@copilotkit/a2ui-renderer` are removed. The `a2ui` provider option, the `a2ui` option of `provideCopilotKit` and the runtime option `a2ui` are deprecated. They still work, and they pass their options on to `generativeUI`. A `catalog` from `createGenerativeUI` becomes the `ui`. A `catalog` that is an A2UI renderer becomes the `renderer`.
 
 The idea stays the same: the agent writes operations, and the browser renders your components. Components and surfaces adds typed catalogs, the [standard catalog](/generative-ui/components/standard-catalog), areas of the page as targets, two transports, dynamic values that compute in the browser, and functions the agent can call.
 
 Your agent does not have to change. The runtime converts A2UI v0.9 to 1.0, and it passes A2UI 1.0 operations through as they are. See [Keep a v0.9 agent](#keep-a-v09-agent) and [Keep an agent that sends A2UI 1.0](#keep-an-agent-that-sends-a2ui-10).
 
-Start with the codemod. It does most of this move, and it leaves a `TODO(copilotkit-2.0)` comment where you must finish by hand:
+Start with the codemod. It moves the runtime option to `generativeUI`, and the provider option to `a2uiRenderer`. It leaves a `TODO(copilotkit-2.0)` comment where you must finish by hand. To use components and surfaces, then replace the `renderer` with a `ui`, as the next section shows:
 
 ```bash
 npx copilotkit@latest migrate

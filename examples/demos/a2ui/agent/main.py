@@ -18,6 +18,7 @@ from ag_ui_adk import add_adk_fastapi_endpoint  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 
 from research_desk.agent import create_agent  # noqa: E402
+from research_desk.basic_ui import create_basic_ui_agent  # noqa: E402
 from research_desk.identity import verified_user_state  # noqa: E402
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -29,6 +30,9 @@ app = FastAPI(title="Research desk agent")
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
+
+# The `/a2ui-client` page: plain A2UI with the basic catalog.
+add_adk_fastapi_endpoint(app, create_basic_ui_agent(), path="/a2ui-basic")
 
 add_adk_fastapi_endpoint(
     app,

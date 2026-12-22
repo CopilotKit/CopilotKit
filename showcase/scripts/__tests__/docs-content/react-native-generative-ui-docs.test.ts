@@ -428,13 +428,15 @@ describe("(b) claims pinned to the code", () => {
         `${RN_GENUI}/GenerativeUIProvider.tsx`,
         "export type GenerativeUIProviderProps",
       ),
+      // The shared, components and renderer options, up to the next export.
       ...declaredProps(
         "packages/react-core/src/generative-ui/runtime-context.ts",
-        "interface GenerativeUIBaseConfig",
+        "interface GenerativeUISharedConfig",
       ),
+      // The tool and markdown transport options.
       ...declaredProps(
         "packages/react-core/src/generative-ui/runtime-context.ts",
-        "export interface GenerativeUIToolConfig",
+        "interface GenerativeUIToolTransport",
       ),
     ]);
     const { top, nested } = documentedProps(

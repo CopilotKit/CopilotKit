@@ -1,4 +1,7 @@
-import { readCopilotKitUIEnvelope } from "@copilotkit/shared";
+import {
+  readCopilotKitUIEnvelope,
+  readCopilotKitUIRenderer,
+} from "@copilotkit/shared";
 import { isIntelligenceRuntime } from "../core/runtime";
 import { getRuntimeLogger } from "../core/logger";
 import { telemetry } from "../telemetry";
@@ -93,10 +96,13 @@ export async function handleRunAgent({
     }
 
     // The generative UI envelope (`forwardedProps.copilotkit.ui`) picks the
-    // transport of this run.
+    // transport of this run, and whether the client draws plain A2UI.
     const providerGenerativeUITransport = readCopilotKitUIEnvelope(
       input.forwardedProps,
     )?.metadata.extensions.copilotkit_transport;
+    const providerGenerativeUIRenderer = readCopilotKitUIRenderer(
+      input.forwardedProps,
+    );
 
     configureAgentForRequest({
       runtime,
@@ -104,6 +110,7 @@ export async function handleRunAgent({
       agentId,
       agent,
       providerGenerativeUITransport,
+      providerGenerativeUIRenderer,
       isMcpProxyRequest: Object.prototype.hasOwnProperty.call(
         input.forwardedProps ?? {},
         "__proxiedMCPRequest",
