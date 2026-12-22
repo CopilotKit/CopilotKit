@@ -27,12 +27,16 @@ const mountedRoots = new WeakMap<object, number>();
 
 /**
  * The generative UI config of React Native: the web tool transport's config
- * without `theme`. On the web, `theme` sets the `--a2ui-*` CSS variables of
- * the surfaces. React Native has no CSS variables, so the option is left out
- * of the type rather than silently ignored. Style your catalog's components
- * directly.
+ * without `theme` and `renderer`. On the web, `theme` sets the `--a2ui-*`
+ * CSS variables of the surfaces. React Native has no CSS variables, so the
+ * option is left out of the type rather than silently ignored. Style your
+ * catalog's components directly. A `renderer` draws into a DOM element, which
+ * React Native does not have.
  */
-export type GenerativeUIToolConfig = Omit<WebGenerativeUIToolConfig, "theme">;
+export type GenerativeUIToolConfig = Omit<
+  WebGenerativeUIToolConfig,
+  "theme" | "renderer"
+>;
 
 /**
  * The props of {@link GenerativeUIProvider}: {@link GenerativeUIToolConfig},

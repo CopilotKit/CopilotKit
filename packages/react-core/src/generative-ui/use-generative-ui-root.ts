@@ -23,15 +23,19 @@ import { createGenerativeUIDispatcher } from "@copilotkit/core/generative-ui";
 import { GenerativeUIError } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUIErrorInfo } from "@copilotkit/shared/generative-ui";
 import { parseGenerativeUISurfaceContent } from "./activity";
-import { catalogIdsOf } from "./catalog";
 import { buildGenerativeUIEnvelope } from "@copilotkit/core/generative-ui";
 import type {
   GenerativeUIConfig,
+  GenerativeUIDrawing,
   GenerativeUIRuntime,
 } from "./runtime-context";
 import {
   activityFunctionCalls,
   createFunctionCallRunner,
+  getMarkdownSurfaceSource,
+  markdownFunctionCalls,
+  ɵacceptedCatalogIds,
+  ɵgenerativeUIForHost,
 } from "@copilotkit/core/generative-ui";
 import type {
   ReadonlyMessages,
@@ -109,14 +113,14 @@ export function useGenerativeUIRoot(
 ): GenerativeUIRuntime | null {
   const configRef = useRef(config);
   configRef.current = config;
-  const ui = config?.ui;
+  const renderer = config?.renderer;
+  const componentsUI = config?.ui;
   const transport = config?.transport ?? "tool";
   const theme = useShallowStableRef(config?.theme);
 
   // The parts that live as long as `ui`. The surfaces are in the manager, so
   // a new theme or transport does not remount them.
   const core = useMemo(() => {
-    if (!ui) return null;
     // Never throws: it is called from rendering, ingestion and event handlers,
     // and a throwing host `onError` must not break any of them.
     const reportError = (info: GenerativeUIErrorInfo) => {
@@ -136,6 +140,18 @@ export function useGenerativeUIRoot(
         );
       }
     };
+    // With a renderer, its A2UI catalog is the UI: the manager checks the
+    // operations with it, and the envelope describes it. A renderer catalog
+    // that is not valid is reported, not thrown from rendering.
+    const drawing: GenerativeUIDrawing | undefined = renderer
+      ? { ui: ɵgenerativeUIForHost(renderer, reportError), renderer }
+      : componentsUI && { ui: componentsUI };
+    if (!drawing) return null;
+    const { ui } = drawing;
+    /** The config that the runtime reports once the provider has none. */
+    const configWithoutProps: GenerativeUIConfig = drawing.renderer
+      ? { renderer: drawing.renderer }
+      : { ui: drawing.ui };
     // The Standard UI session of the root. The root effect makes it and
     // disposes it, so it is undefined while the root is not mounted.
     const standardUI: { session: StandardUISession | undefined } = {
@@ -173,7 +189,8 @@ export function useGenerativeUIRoot(
       dispatcher,
       manifest: {
         catalogId: ui.id,
-        catalogIds: catalogIdsOf(ui),
+        // With a renderer, the A2UI basic catalog ids too.
+        catalogIds: ɵacceptedCatalogIds(ui),
         components: ui.manifestComponents,
       },
       // As for a frontend-tool follow-up: let React commit the state that
@@ -327,8 +344,11 @@ export function useGenerativeUIRoot(
       refreshActions,
       dropAllActions,
       standardUI,
+      renderer,
+      drawing,
+      configWithoutProps,
     };
-  }, [ui, copilotkit]);
+  }, [componentsUI, renderer, copilotkit]);
 
   // A new object when the theme or the transport changes, so that the
   // components that read them render again.
@@ -336,9 +356,9 @@ export function useGenerativeUIRoot(
     if (!core) return null;
     const { manager, dispatcher, forwardEvent, reportError } = core;
     return {
+      ...core.drawing,
       manager,
       dispatcher,
-      ui: core.ui,
       forwardEvent,
       reportError,
       transport,
@@ -346,7 +366,7 @@ export function useGenerativeUIRoot(
       get config() {
         // `core` exists only while the provider has a config. After the
         // config is removed, nothing reads this runtime again.
-        return configRef.current ?? { ui: core.ui };
+        return configRef.current ?? core.configWithoutProps;
       },
       get errorFallback() {
         return configRef.current?.errorBoundary?.fallback;
@@ -359,15 +379,20 @@ export function useGenerativeUIRoot(
     const watched = new WeakSet<AbstractAgent>();
     const agentSubscriptions: Array<{ unsubscribe(): void }> = [];
     let envelopeId: string | undefined;
-    const session = createStandardUISession({
-      copilotkit,
-      manager: core.manager,
-      ui: core.ui,
-    });
+    // A renderer draws plain A2UI, so it gets no Standard UI session: its
+    // surfaces come from `generative-ui-surface` activities and, in the
+    // markdown transport, from the ```a2ui fences of the replies.
+    const session = core.renderer
+      ? undefined
+      : createStandardUISession({
+          copilotkit,
+          manager: core.manager,
+          ui: core.ui,
+        });
     core.standardUI.session = session;
     // The inspector reads the catalog, the surfaces, and the runs from it.
     const debug = createGenerativeUIDebugSource(core, () => {
-      const latest = configRef.current ?? { ui: core.ui };
+      const latest = configRef.current ?? core.configWithoutProps;
       return {
         options: runEnvelopeOptions(latest),
         agentIds: latest.agentIds,
@@ -412,7 +437,9 @@ export function useGenerativeUIRoot(
      * bridge of the runtime) and gives their function calls to the runner.
      * The `standard-ui` activities reach the manager through the session.
      * In the markdown transport, the runtime also makes the surfaces of the
-     * fences, as `standard-ui` activities.
+     * fences, as `standard-ui` activities. With a renderer, the runtime
+     * leaves the ```a2ui fences to the client: the markdown source builds
+     * their surfaces, and their function calls go to the runner too.
      */
     const readMessages = (
       agent: AbstractAgent,
@@ -427,12 +454,18 @@ export function useGenerativeUIRoot(
         core.manager.setActiveThread(threadId);
       }
       ingestMessages(core.manager, agent, messages);
-      core.functionCalls.run(
-        agent,
-        activityFunctionCalls(messages),
-        messages,
-        running,
-      );
+      const requests = activityFunctionCalls(messages);
+      const readsFences = isMarkdown && core.renderer !== undefined;
+      if (readsFences && threadId) {
+        const calls = getMarkdownSurfaceSource(core).sync(
+          threadId,
+          agent.agentId,
+          messages,
+          { running },
+        );
+        requests.push(...markdownFunctionCalls(calls));
+      }
+      core.functionCalls.run(agent, requests, messages, running);
     };
     const subscription = copilotkit.subscribe({
       // Core awaits this before it reads the properties for the run, so the
@@ -447,7 +480,9 @@ export function useGenerativeUIRoot(
         if (latest) setEnvelope(agent, latest);
         // Attach before the run streams: the session reads the
         // `standard-ui` activities of the agent from now on.
-        if (latest && isGenerativeUIAgent(latest, agent)) session.attach(agent);
+        if (latest && isGenerativeUIAgent(latest, agent)) {
+          session?.attach(agent);
+        }
         if (!watched.has(agent)) {
           watched.add(agent);
           agentSubscriptions.push(
@@ -472,7 +507,7 @@ export function useGenerativeUIRoot(
       // Stop advertising a generative UI that is no longer mounted.
       core.dropAllActions();
       removeEnvelope();
-      session.dispose();
+      session?.dispose();
       if (core.standardUI.session === session) {
         core.standardUI.session = undefined;
       }

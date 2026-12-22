@@ -61,8 +61,12 @@ import {
 import type { GenerativeUIAccessibility } from "./accessibility";
 import type { GenerativeUIInvokeResult } from "@copilotkit/shared/generative-ui";
 import {
+  createRendererSurfaceHost,
   invokeBoundEvent,
   invokeMatchedEvent,
+  ɵisInDarkMode,
+  ɵrendererTheme,
+  ɵwatchDarkMode,
 } from "@copilotkit/core/generative-ui";
 import {
   GenerativeUINodeContext,
@@ -72,6 +76,7 @@ import {
 import type { GenerativeUIRuntime } from "./runtime-context";
 import type {
   ComponentModel,
+  GenerativeUIRenderer,
   GenerativeUISurfaceManager,
   ManagedSurface,
   SurfaceModel,
@@ -82,6 +87,9 @@ const NO_ANCESTORS: readonly string[] = [];
 const undefinedSnapshot = () => undefined;
 const noopSubscribe = () => () => {};
 const zeroSnapshot = () => 0;
+const falseSnapshot = () => false;
+type RendererSurfaceHost = ReturnType<typeof createRendererSurfaceHost>;
+const noopUnsubscribe = () => {};
 
 /** A "multiple" slot value that repeats a component for each list item. */
 function isTemplateChildren(
@@ -97,8 +105,117 @@ function isTemplateChildren(
   );
 }
 
+/**
+ * Renders one surface. With a `generativeUI.renderer`, the renderer draws
+ * it; else the components of `ui` do. Chat cards, `<GenerativeUISurface id>`
+ * and markdown fences all render their surfaces with it.
+ */
 export function SurfaceView({ surface }: { surface: ManagedSurface }) {
   const runtime = useRequiredGenerativeUIRuntime();
+  if (runtime.renderer) {
+    return (
+      <RendererSurfaceView
+        surface={surface}
+        runtime={runtime}
+        renderer={runtime.renderer}
+      />
+    );
+  }
+  return <ComponentsSurfaceView surface={surface} runtime={runtime} />;
+}
+
+/**
+ * True while `element` or one of its ancestors has the `dark` class. The
+ * class can move to any ancestor at any time, so every class change of the
+ * document is checked.
+ */
+function useIsDarkMode(element: HTMLElement | null) {
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      element ? ɵwatchDarkMode(element, onChange) : noopUnsubscribe,
+    [element],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => (element ? ɵisInDarkMode(element) : false),
+    falseSnapshot,
+  );
+}
+
+/**
+ * Draws one surface with the `generativeUI.renderer`, in an element of its
+ * own inside the themed surface root. The core host mounts the renderer once
+ * the element is in the page, gives it each new operation of the surface,
+ * and disposes it on unmount. Its errors go to `errorBoundary.onError`, and
+ * its actions to the agent.
+ */
+function RendererSurfaceView({
+  surface,
+  runtime,
+  renderer,
+}: {
+  surface: ManagedSurface;
+  runtime: GenerativeUIRuntime;
+  renderer: GenerativeUIRenderer;
+}) {
+  const { SurfaceRoot } = useGenerativeUIHost();
+  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const isDark = useIsDarkMode(element);
+  const { manager, forwardEvent, reportError, theme: sourceTheme } = runtime;
+  const { threadId, surfaceId, agentId } = surface;
+  // A stable object: the host updates the renderer when the theme changes.
+  const theme = useMemo(
+    () => ɵrendererTheme(sourceTheme, isDark),
+    [sourceTheme, isDark],
+  );
+  const options = useMemo(
+    () => ({
+      getSurface: () => manager.getSurface(threadId, surfaceId),
+      forwardEvent,
+      reportError,
+      theme,
+      agentId,
+    }),
+    [manager, threadId, surfaceId, forwardEvent, reportError, theme, agentId],
+  );
+  const optionsRef = useRef(options);
+  const hostRef = useRef<RendererSurfaceHost | null>(null);
+  // Declared before the mount effect, so that a new mount reads the latest
+  // options. A change of the options updates the host: it does not mount
+  // the renderer again.
+  useEffect(() => {
+    optionsRef.current = options;
+    hostRef.current?.update(options);
+  }, [options]);
+  useEffect(() => {
+    if (!element) return;
+    const host = createRendererSurfaceHost({
+      element,
+      renderer,
+      subscribe: manager.subscribe,
+      ...optionsRef.current,
+    });
+    hostRef.current = host;
+    return () => {
+      host.dispose();
+      if (hostRef.current === host) hostRef.current = null;
+    };
+  }, [element, renderer, manager]);
+  return (
+    <SurfaceRoot surfaceId={surfaceId} theme={sourceTheme}>
+      <div ref={setElement} data-generative-ui-renderer={surfaceId} />
+    </SurfaceRoot>
+  );
+}
+
+/** Draws one surface with the components of `ui`. */
+function ComponentsSurfaceView({
+  surface,
+  runtime,
+}: {
+  surface: ManagedSurface;
+  runtime: GenerativeUIRuntime;
+}) {
   // The host draws the root (on the web, a DOM element that carries the
   // theme's stylesheet). It is always there, so a theme change does not
   // remount the surface.
@@ -326,7 +443,10 @@ const NodeView = memo(function NodeView({
   }
   if (!component || !properties)
     return <NodePlaceholder componentId={componentId} />;
-  const definition = runtime.ui.components.get(component.type);
+  // A renderer draws its surfaces itself, so this view never renders then.
+  const definition = runtime.renderer
+    ? undefined
+    : runtime.ui.components.get(component.type);
   const { visible } = readComponentExtensions(properties) ?? {};
   if (!definition) {
     return (

@@ -11,6 +11,7 @@ import {
   ɵCOPILOTKIT_BUILT_IN_ACTIVITY_RENDERERS,
   ɵsetA2UIGenerativeUIProviders,
 } from "@copilotkit/angular";
+import { isGenerativeUIRenderer } from "@copilotkit/core/generative-ui";
 import { generativeUIActivityRenderers } from "./chat";
 import { GENERATIVE_UI_CONFIG } from "./config";
 import type { GenerativeUIConfig } from "./config";
@@ -26,22 +27,33 @@ const APP_GENERATIVE_UI_CONFIG = new InjectionToken<GenerativeUIConfig>(
 /**
  * The config of `provideGenerativeUI`, with the options of the deprecated
  * `a2ui` option of `provideCopilotKit` that it leaves out: `a2ui.catalog` is
- * the `ui` and `a2ui.theme` the `theme`.
+ * the `ui`, or the `renderer` when it is one, and `a2ui.theme` the `theme`.
  */
 function resolveGenerativeUIConfig() {
   const app = inject(APP_GENERATIVE_UI_CONFIG, { optional: true });
   const a2ui = inject(ɵCOPILOTKIT_A2UI_CONFIG, { optional: true });
   if (app && !a2ui) return app;
-  const ui = app?.ui ?? a2ui?.catalog;
-  if (!ui) {
+  const theme = app?.theme ?? a2ui?.theme;
+  const fromApp = app?.renderer ?? app?.ui;
+  const rendering = fromApp ?? a2ui?.catalog;
+  if (!rendering) {
     throw new Error(
-      "Generative UI needs provideGenerativeUI({ ui }) in the application providers.",
+      "Generative UI needs provideGenerativeUI({ ui }) or provideGenerativeUI({ renderer }) in the application providers.",
     );
+  }
+  if (isGenerativeUIRenderer(rendering)) {
+    return {
+      ...app,
+      ui: undefined,
+      renderer: rendering,
+      theme,
+    } satisfies GenerativeUIConfig;
   }
   return {
     ...app,
-    ui,
-    theme: app?.theme ?? a2ui?.theme,
+    ui: rendering,
+    renderer: undefined,
+    theme,
   } satisfies GenerativeUIConfig;
 }
 
@@ -82,12 +94,17 @@ function generativeUIProviders(transport: GenerativeUIConfig["transport"]) {
  * `provideCopilotKit`. It must be at the root: the chat resolves its
  * renderers from the root injector.
  *
+ * With `renderer` in place of `ui`, an outside A2UI renderer (for example
+ * `a2uiRenderer()` from `@copilotkit/a2ui/dom`) draws the surfaces, and the
+ * agent gets the renderer's A2UI catalog.
+ *
  * @example
  * ```ts
  * bootstrapApplication(App, {
  *   providers: [
  *     provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
  *     provideGenerativeUI({ ui: standardUI }),
+ *     // or: provideGenerativeUI({ renderer: a2uiRenderer() }),
  *   ],
  * });
  * ```

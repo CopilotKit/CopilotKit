@@ -11,6 +11,8 @@ import type {
   VueToolCallRenderer,
 } from "../types";
 import type { MarkdownRendererValue } from "./markdown-renderer";
+import type { GenerativeUIRenderer } from "@copilotkit/core/generative-ui";
+import type { GenerativeUI } from "../generative-ui/catalog";
 import type { GenerativeUIConfig } from "../generative-ui/runtime-context";
 
 /**
@@ -76,6 +78,9 @@ export interface CopilotKitProviderProps extends ɵCopilotKitProviderBaseOptions
    * Bind it in camelCase, as `:generativeUI`. Vue reads the kebab-case
    * `:generative-ui` as a different prop (`generativeUi`).
    *
+   * To draw the surfaces with plain A2UI instead, pass a `renderer`, for
+   * example `a2uiRenderer()` from `@copilotkit/a2ui/dom`, in place of `ui`.
+   *
    * When you leave it out and the runtime turns generative UI on, the
    * provider uses `standardUI` for the agents of the runtime. It loads the
    * standard components only then.
@@ -91,14 +96,19 @@ export interface CopilotKitProviderProps extends ɵCopilotKitProviderBaseOptions
   /**
    * @deprecated Use `generativeUI`. The provider passes `a2ui` on to
    * `generativeUI`: `:a2ui="{ catalog, theme }"` works as
-   * `:generativeUI="{ ui: catalog, theme }"`. When both props set the same
-   * option, `generativeUI` wins. The other v0.9 options (`onAction`,
+   * `:generativeUI="{ ui: catalog, theme }"`, or as
+   * `:generativeUI="{ renderer: catalog, theme }"` when `catalog` is a
+   * renderer. When both props are set, `generativeUI` wins, and `a2ui`
+   * gives only a `theme` that it leaves out. The other v0.9 options (`onAction`,
    * `loadingComponent`, `recovery`, `includeSchema`) have no 2.0 equivalent.
    * See https://docs.copilotkit.ai/generative-ui/components/from-a2ui
    */
   a2ui?: {
-    /** A UI from `createGenerativeUI`. It is the `ui` of `generativeUI`. */
-    catalog?: GenerativeUIConfig["ui"];
+    /**
+     * A UI from `createGenerativeUI`, which is the `ui` of `generativeUI`,
+     * or a renderer, which is its `renderer`.
+     */
+    catalog?: GenerativeUI | GenerativeUIRenderer;
     /** Values for the `--a2ui-*` CSS variables. It is the `theme` of `generativeUI`. */
     theme?: GenerativeUIConfig["theme"];
   };

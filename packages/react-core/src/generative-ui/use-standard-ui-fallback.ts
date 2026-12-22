@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ɵresolveGenerativeUIDefault } from "@copilotkit/core";
 import type { GenerativeUI } from "./catalog";
+import { hasOwnGenerativeUI } from "./runtime-context";
 import type { GenerativeUIConfig } from "./runtime-context";
 
 /**
@@ -31,7 +32,7 @@ export interface StandardUIFallbackRuntimeInfo {
 
 /**
  * The generative UI config of the provider. That is the `generativeUI` prop
- * when it has a `ui`. Otherwise, when the runtime turns generative UI on, it
+ * when it has a `ui` or a `renderer`. Otherwise, when the runtime turns generative UI on, it
  * is the standard UI for the agents of the runtime, once the standard UI has
  * loaded, with the other options of the prop (such as `map` or `theme`).
  * `undefined` while generative UI is off, or still loading.
@@ -43,7 +44,7 @@ export function useStandardUIFallback(
   const fallback = ɵresolveGenerativeUIDefault({
     runtimeEnabled: runtimeInfo?.generativeUIEnabled ?? false,
     runtimeAgents: runtimeInfo?.generativeUIAgents,
-    hasUI: !!generativeUI?.ui,
+    hasUI: hasOwnGenerativeUI(generativeUI),
   });
   const active = fallback.active;
   const agentIds = fallback.active ? fallback.agentIds : undefined;
@@ -69,6 +70,7 @@ export function useStandardUIFallback(
   }, [active, standardUI]);
 
   return useMemo(() => {
+    if (generativeUI?.renderer !== undefined) return generativeUI;
     if (generativeUI?.ui) return generativeUI;
     if (!active || !standardUI) return undefined;
     return {

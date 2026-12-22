@@ -73,6 +73,7 @@ export type {
 export type {
   GenerativeUIAccessibility,
   GenerativeUIAriaAttributes,
+  GenerativeUIRenderer,
 } from "@copilotkit/core/generative-ui";
 
 // ---- The standard catalog ----

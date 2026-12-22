@@ -4,6 +4,8 @@ import {
   defineComponent,
   h,
   inject,
+  onBeforeUnmount,
+  onMounted,
   provide,
   shallowRef,
   watch,
@@ -37,6 +39,10 @@ import type {
 } from "@copilotkit/shared/generative-ui";
 import {
   accessibilityAttributes,
+  createRendererSurfaceHost,
+  ɵisInDarkMode,
+  ɵrendererTheme,
+  ɵwatchDarkMode,
   invokeBoundEvent,
   invokeMatchedEvent,
   joinPath,
@@ -48,6 +54,7 @@ import {
 import type {
   DataModel,
   GenerativeUIAccessibility,
+  GenerativeUIRenderer,
   ManagedSurface,
 } from "@copilotkit/core/generative-ui";
 import { setterNameOf } from "./catalog";
@@ -996,6 +1003,81 @@ const ResolvedNode = defineComponent({
 });
 
 /**
+ * Draws one surface with the `generativeUI.renderer`, in an element of its
+ * own. The core host mounts the renderer when the element is in the page,
+ * gives it each new operation of the surface, and disposes it on unmount.
+ * Its errors go to `errorBoundary.onError`, and its actions to the agent.
+ */
+const RendererSurfaceView = defineComponent({
+  name: "GenerativeUIRendererSurfaceView",
+  props: {
+    surface: nodeProps.surface,
+    renderer: {
+      type: Object as PropType<GenerativeUIRenderer>,
+      required: true,
+    },
+  },
+  setup(props) {
+    const runtime = useRequiredGenerativeUIRuntime();
+    const element = shallowRef<HTMLElement | null>(null);
+    const isDark = shallowRef(false);
+    // A computed keeps its value when the runtime is rebuilt with the same
+    // theme, so the renderer is not updated for nothing.
+    const sourceTheme = computed(() => runtime.value.theme);
+    const theme = computed(() =>
+      ɵrendererTheme(sourceTheme.value, isDark.value),
+    );
+    const options = () => {
+      const { manager, forwardEvent, reportError } = runtime.value;
+      const { threadId, surfaceId, agentId } = props.surface;
+      return {
+        getSurface: () => manager.getSurface(threadId, surfaceId),
+        forwardEvent,
+        reportError,
+        theme: theme.value,
+        agentId,
+      };
+    };
+    let host: ReturnType<typeof createRendererSurfaceHost> | undefined;
+    let stopWatchingDarkMode: (() => void) | undefined;
+    // A new renderer, or a new manager (a new `ui`), mounts the surface
+    // again: the host keeps the renderer and the manager it listens to.
+    const mountHost = () => {
+      host?.dispose();
+      const hostElement = element.value;
+      if (!hostElement) return;
+      host = createRendererSurfaceHost({
+        element: hostElement,
+        renderer: props.renderer,
+        subscribe: runtime.value.manager.subscribe,
+        ...options(),
+      });
+    };
+    onMounted(() => {
+      const hostElement = element.value;
+      if (!hostElement) return;
+      isDark.value = ɵisInDarkMode(hostElement);
+      stopWatchingDarkMode = ɵwatchDarkMode(hostElement, (next) => {
+        isDark.value = next;
+      });
+      mountHost();
+    });
+    watch([() => props.renderer, () => runtime.value.manager], mountHost);
+    watch([runtime, () => props.surface, theme], () => host?.update(options()));
+    onBeforeUnmount(() => {
+      stopWatchingDarkMode?.();
+      host?.dispose();
+      host = undefined;
+    });
+    return () =>
+      h("div", {
+        ref: element,
+        "data-generative-ui-renderer": props.surface.surfaceId,
+      });
+  },
+});
+
+/**
  * Experimental. Renders one surface: its root component and everything
  * under it. The chat card and `GenerativeUISurface` use it.
  *
@@ -1014,6 +1096,9 @@ const ResolvedNode = defineComponent({
  * The root element has `display: contents`, so it stays out of the layout,
  * and the `--a2ui-*` variables of the theme still reach every component.
  * The `a2ui-surface` class scopes the standard stylesheet.
+ *
+ * With a `generativeUI.renderer`, the renderer draws the surface in an
+ * element inside the same root, in place of the components.
  *
  * @throws Error in setup when it is rendered outside a `CopilotKitProvider`
  *   with a `generativeUI` config.
@@ -1058,17 +1143,10 @@ export const SurfaceView = defineComponent({
     return () => {
       const { surfaceId } = props.surface;
       const theme = sheet.value;
-      return h(
-        "div",
-        {
-          class: "a2ui-surface",
-          "data-generative-ui-root": surfaceId,
-          "data-a2ui-theme": theme?.id,
-          style: ROOT_STYLE,
-        },
-        [
-          theme ? h("style", { innerHTML: theme.css }) : null,
-          h(
+      const { renderer } = runtime.value;
+      const content = renderer
+        ? h(RendererSurfaceView, { surface: props.surface, renderer })
+        : h(
             SurfaceBoundary,
             { surfaceId, revision: revision.value },
             {
@@ -1080,8 +1158,16 @@ export const SurfaceView = defineComponent({
                   ancestors: NO_ANCESTORS,
                 }),
             },
-          ),
-        ],
+          );
+      return h(
+        "div",
+        {
+          class: "a2ui-surface",
+          "data-generative-ui-root": surfaceId,
+          "data-a2ui-theme": theme?.id,
+          style: ROOT_STYLE,
+        },
+        [theme ? h("style", { innerHTML: theme.css }) : null, content],
       );
     };
   },
