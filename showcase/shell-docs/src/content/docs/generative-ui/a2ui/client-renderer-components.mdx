@@ -8,6 +8,8 @@ Your app has its own design system, and you want the agent to draw with your com
 
 This page builds a `Rating` component: five buttons, bound to a number in the data model, that send an action on click. It continues from [Render A2UI in the browser](/generative-ui/a2ui/client-renderer).
 
+In a CopilotKit app, give the same catalog and renderers to [`a2uiRenderer`](/generative-ui/a2ui/renderer). Is your design system in React? Then write the components in React: see [Write the components in React](#write-the-components-in-react).
+
 ## Build the Rating component
 
 <Steps>
@@ -121,6 +123,21 @@ export const client = mountA2ui(document.body, {
 - Change `console.log` to your transport, as in [Render the replies of the agent](/generative-ui/a2ui/client-renderer#render-the-replies-of-the-agent).
 
 In React, give the same `catalogs` and `components` props to `A2uiClient`, or the same options to `useA2ui`.
+
+In a CopilotKit app, give the catalog and the renderers to `a2uiRenderer`, and pass it as `generativeUI.renderer`:
+
+```ts title="src/renderer.ts"
+import { a2uiRenderer, basicDomCatalog } from "@copilotkit/a2ui/dom";
+import { Rating } from "./rating";
+import { shopCatalog } from "./shop-catalog";
+
+export const renderer = a2uiRenderer({
+  catalog: shopCatalog,
+  components: { ...basicDomCatalog, Rating },
+});
+```
+
+This works in React, Angular, and Vue. See [Draw surfaces with an A2UI renderer](/generative-ui/a2ui/renderer).
 </Step>
 
 <Step>
@@ -179,6 +196,83 @@ The page shows **Rate your order** and five buttons. Buttons 1 to 3 are pressed.
 ```
 </Step>
 </Steps>
+
+## Write the components in React
+
+Your app uses CopilotKit with React, and your design system is React components. Declare each component with a zod schema, and render it with React. `createCatalog` from `@copilotkit/a2ui/react-catalog` makes the catalog:
+
+```bash
+npm install @copilotkit/a2ui zod
+```
+
+```tsx title="src/shop-catalog.tsx"
+import { z } from "zod";
+import {
+  ActionSchemaV1,
+  DynamicNumberSchemaV1,
+  DynamicStringSchemaV1,
+  createCatalog,
+} from "@copilotkit/a2ui/react-catalog";
+
+export const shopCatalog = createCatalog(
+  {
+    Rating: {
+      description: "Five buttons that rate an order from 1 to 5.",
+      props: z.object({
+        label: DynamicStringSchemaV1,
+        value: DynamicNumberSchemaV1,
+        action: ActionSchemaV1.optional(),
+      }),
+    },
+  },
+  {
+    Rating: ({ props }) => (
+      <div className="rating" role="group">
+        <span>{props.label}</span>
+        {[1, 2, 3, 4, 5].map((score) => (
+          <button
+            key={score}
+            type="button"
+            aria-pressed={score <= props.value}
+            onClick={() => {
+              props.setValue(score);
+              void props.action?.();
+            }}
+          >
+            {score}
+          </button>
+        ))}
+      </div>
+    ),
+  },
+  { catalogId: "https://example.com/catalogs/shop.json", includeBasicCatalog: true },
+);
+```
+
+- `DynamicNumberSchemaV1` lets the agent send a number or a data binding. `props.value` is the current value.
+- `props.setValue` writes the value to the data model. Each bindable prop gets a `set<Prop>` setter.
+- `ActionSchemaV1` arrives as a function. Call it to send the action.
+- `includeBasicCatalog: true` keeps the basic components in the catalog.
+
+A container component gets `children(id)`, which renders one child component.
+
+The catalog is a renderer. Pass it to the provider:
+
+```tsx title="app/providers.tsx"
+"use client";
+import { CopilotKitProvider } from "@copilotkit/react-core";
+import { shopCatalog } from "../src/shop-catalog";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" generativeUI={{ renderer: shopCatalog }}>
+      {children}
+    </CopilotKitProvider>
+  );
+}
+```
+
+For more options, such as a `theme`, call `shopCatalog.renderer({ theme })`. The agent now gets `Rating` in its catalog, and the chat draws it with your React component.
 
 ## What happens with a bad prop
 

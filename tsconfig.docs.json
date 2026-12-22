@@ -117,6 +117,9 @@
       "@copilotkit/a2ui": ["./packages/a2ui/src/index.ts"],
       "@copilotkit/a2ui/dom": ["./packages/a2ui/src/dom/index.ts"],
       "@copilotkit/a2ui/react": ["./packages/a2ui/src/react/index.ts"],
+      "@copilotkit/a2ui/react-catalog": [
+        "./packages/a2ui/src/react-catalog/index.ts"
+      ],
       "@copilotkit/agentcore-runner": [
         "./packages/agentcore-runner/src/index.ts"
       ],

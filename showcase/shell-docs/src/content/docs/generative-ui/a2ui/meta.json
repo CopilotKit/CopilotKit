@@ -4,6 +4,7 @@
   "pages": [
     "dynamic-schema",
     "fixed-schema",
+    "renderer",
     "client-renderer",
     "client-renderer-components"
   ]
