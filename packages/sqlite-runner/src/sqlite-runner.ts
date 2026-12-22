@@ -268,6 +268,15 @@ export class SqliteAgentRunner extends AgentRunner {
     stmt.run(threadId, isRunning ? 1 : 0, runId ?? null, Date.now());
   }
 
+  private clearRunStateIfOwner(threadId: string, runId: string): void {
+    const stmt = this.db.prepare(`
+      UPDATE run_state
+      SET is_running = 0, current_run_id = NULL, updated_at = ?
+      WHERE thread_id = ? AND (current_run_id IS NULL OR current_run_id = ?)
+    `);
+    stmt.run(Date.now(), threadId, runId);
+  }
+
   private getRunState(threadId: string): {
     isRunning: boolean;
     currentRunId: string | null;
@@ -527,7 +536,7 @@ export class SqliteAgentRunner extends AgentRunner {
         // Mark run as complete and release active connection before completing
         // subjects so a synchronous completion callback can start the next run.
         if (ownsConnection) {
-          this.setRunState(request.threadId, false);
+          this.clearRunStateIfOwner(request.threadId, request.input.runId);
           this.activeConnections.delete(request.threadId);
         }
 
@@ -575,7 +584,7 @@ export class SqliteAgentRunner extends AgentRunner {
         // Mark run as complete and release active connection before completing
         // subjects so a synchronous completion callback can start the next run.
         if (ownsConnection) {
-          this.setRunState(request.threadId, false);
+          this.clearRunStateIfOwner(request.threadId, request.input.runId);
           this.activeConnections.delete(request.threadId);
         }
 
@@ -613,13 +622,7 @@ export class SqliteAgentRunner extends AgentRunner {
         error,
       );
       try {
-        const state = this.getRunState(request.threadId);
-        if (
-          state.currentRunId === null ||
-          state.currentRunId === request.input.runId
-        ) {
-          this.setRunState(request.threadId, false);
-        }
+        this.clearRunStateIfOwner(request.threadId, request.input.runId);
       } catch (stateError) {
         console.error("Failed to reset sqlite run state", stateError);
       }

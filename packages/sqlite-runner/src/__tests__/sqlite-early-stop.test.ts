@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   AbstractAgent,
   EventType,
@@ -241,6 +244,57 @@ describe("SqliteAgentRunner stop before the first event", () => {
       agent1.finishAbort?.();
       agent2.abortRun();
       runner.close();
+    }
+  });
+
+  it("does not clear another runner instance's active run_state when a stopped run settles", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sqlite-runner-cross-"));
+    const dbPath = path.join(dir, "runner.db");
+    const runnerA = new SqliteAgentRunner({ dbPath });
+    const runnerB = new SqliteAgentRunner({ dbPath });
+    const threadId = crypto.randomUUID();
+    const agent1 = new DeferredAbortAgent();
+    const agent2 = new ResolvingAbortAgent();
+    const makeInput = (runId: string): RunAgentInput => ({
+      threadId,
+      runId,
+      messages: [],
+      tools: [],
+      context: [],
+      state: {},
+      forwardedProps: {},
+    });
+
+    try {
+      const run1Done = firstValueFrom(
+        runnerA
+          .run({ threadId, input: makeInput("run-1"), agent: agent1 })
+          .pipe(toArray()),
+      );
+
+      expect(await runnerA.stop({ threadId })).toBe(true);
+
+      // Instance B starts a new run on the same DB file before instance A's run-1 settles.
+      const run2Done = firstValueFrom(
+        runnerB
+          .run({ threadId, input: makeInput("run-2"), agent: agent2 })
+          .pipe(toArray()),
+      );
+
+      // Now instance A's run-1 finishes unwinding; it must not clear run-2's DB run_state.
+      agent1.finishAbort?.();
+      await run1Done;
+
+      expect(await runnerB.isRunning({ threadId })).toBe(true);
+      expect(await runnerB.stop({ threadId })).toBe(true);
+      await run2Done;
+      expect(await runnerB.isRunning({ threadId })).toBe(false);
+    } finally {
+      agent1.finishAbort?.();
+      agent2.abortRun();
+      runnerA.close();
+      runnerB.close();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
