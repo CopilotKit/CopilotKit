@@ -36,9 +36,10 @@ test("every aimock caller has exactly one named key", () => {
     .filter((service) => service.runtimeDeps?.includes("aimock"))
     .map((service) => service.name);
   // The harness reads the aimock journal, and omnara is an external caller.
-  // Neither is wired to aimock as a runtime dependency.
+  // The docs help chat in shell calls aimock directly. None of them is wired
+  // to aimock as a runtime dependency.
   expect(keys.map((key) => key.id).sort()).toEqual(
-    [...demos, ...FIXTURES_ONLY].sort(),
+    [...demos, "shell", ...FIXTURES_ONLY].sort(),
   );
 });
 
