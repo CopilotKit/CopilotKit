@@ -283,6 +283,7 @@ export class CopilotGenerativeUI implements GenerativeUIRuntime {
       copilotkit: core,
       manager,
       ui: this.ui,
+      reportError: this.reportError,
     });
     const unsubscribeManager = manager.subscribe(() =>
       this.#version.update((n) => n + 1),

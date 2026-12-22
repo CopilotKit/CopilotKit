@@ -135,7 +135,12 @@ function createRootCore(
   });
   // The `standard-ui` surfaces of the agents: the session shows them in
   // the manager, and sends the user edits and actions back to the agent.
-  const session = createStandardUISession({ copilotkit, manager, ui });
+  const session = createStandardUISession({
+    copilotkit,
+    manager,
+    ui,
+    reportError,
+  });
   const dispatcher = createGenerativeUIDispatcher({
     getDeclared: () => ui.functions,
     onError: ({ name, origin, error }) => {

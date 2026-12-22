@@ -4,7 +4,10 @@
 import type { AbstractAgent } from "@ag-ui/client";
 import { DEFAULT_AGENT_ID, randomUUID } from "@copilotkit/shared";
 import type { GenerativeUIUserEvent } from "@copilotkit/shared";
-import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
+import type {
+  GenerativeUI,
+  GenerativeUIErrorInfo,
+} from "@copilotkit/shared/generative-ui";
 import { STANDARD_UI_KEY } from "@standard_ui/ag-ui";
 import { createClient } from "@standard_ui/client";
 import type { StandardUIClient } from "@standard_ui/client";
@@ -31,6 +34,12 @@ export interface StandardUISessionOptions {
   ui: GenerativeUI;
   /** Shows the surfaces. Defaults to {@link createA2UIRenderBridge}. */
   bridge?: StandardUIRenderBridge;
+  /**
+   * Gets the errors of the default bridge: each issue with severity
+   * `error`, for example a component that the catalog does not have. Pass
+   * the `reportError` of the root.
+   */
+  reportError?: (info: GenerativeUIErrorInfo) => void;
   /** Makes message, action and call ids. Defaults to `randomUUID`. */
   createId?: () => string;
 }
@@ -88,7 +97,8 @@ export function createStandardUISession({
   copilotkit,
   manager,
   ui,
-  bridge = createA2UIRenderBridge({ manager, ui }),
+  reportError,
+  bridge = createA2UIRenderBridge({ manager, ui, reportError }),
   createId = randomUUID,
 }: StandardUISessionOptions) {
   /** The clients of each agent instance, by thread id. */

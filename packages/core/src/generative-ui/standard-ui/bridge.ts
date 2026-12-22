@@ -10,13 +10,17 @@ import type {
   GenerativeUISurfaceStatus,
 } from "@copilotkit/shared";
 import { exportA2UICatalog, isRecord } from "@copilotkit/shared/generative-ui";
-import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
+import type {
+  GenerativeUI,
+  GenerativeUIErrorInfo,
+} from "@copilotkit/shared/generative-ui";
 import { diffDocuments } from "@standard_ui/ag-ui";
 import { managerComponent, projectDocument } from "./project-document";
 import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
 import type { A2uiFromCoreConverter, A2uiMessage } from "@standard_ui/a2ui";
 import type {
   ClientEvent,
+  IssueMessage,
   SurfaceEvent,
   SurfaceState,
   SurfaceStatus,
@@ -48,6 +52,13 @@ export interface A2UIRenderBridgeOptions {
   manager: GenerativeUISurfaceManager;
   /** The generative UI of the app. Its A2UI catalog reads the documents. */
   ui: GenerativeUI;
+  /**
+   * Gets each issue with severity `error`, once: for example a component or
+   * a function that the catalog does not have. The roots pass their
+   * `reportError`, which calls `errorBoundary.onError` and warns in
+   * development.
+   */
+  reportError?: (info: GenerativeUIErrorInfo) => void;
 }
 
 /** The state of one surface in the bridge. */
@@ -184,6 +195,16 @@ function catalogIdOf(state: SurfaceState, ui: GenerativeUI) {
   return first?.id ?? ui.id;
 }
 
+/** True for an issue that stops a part of the UI: severity `error`. */
+function isError(issue: IssueMessage) {
+  return issue.severity === "error";
+}
+
+/** The text of an issue: its code and its message. */
+function issueText(issue: IssueMessage) {
+  return `${issue.code}: ${issue.message}`;
+}
+
 /**
  * The producer issues of a surface with severity `error`, as rejections. A
  * Standard UI issue does not point at one A2UI operation, so `index` is the
@@ -193,9 +214,9 @@ function rejectionsOf(
   state: SurfaceState,
   bridged: BridgedSurface,
 ): GenerativeUIRejectedOperation[] {
-  const errors = state.issues.filter((issue) => issue.severity === "error");
+  const errors = state.issues.filter(isError);
   const reasons = [
-    ...errors.map((issue) => `${issue.code}: ${issue.message}`),
+    ...errors.map(issueText),
     ...bridged.projection.errors,
     ...bridged.conversionErrors,
   ];
@@ -242,8 +263,11 @@ function needsRebuild(event: SurfaceEvent) {
  *   `error`, and `closed` becomes `ready`.
  * - The producer issues with severity `error` become `rejected` (see
  *   `rejectionsOf` for the index).
+ * - Each issue with severity `error` also goes to `reportError`, once for
+ *   each thread. An issue with no surface has the surface id "".
  *
- * @param options - The surface manager and the generative UI of the app.
+ * @param options - The surface manager, the generative UI of the app, and
+ *   where the errors go.
  *
  * @example
  * ```ts
@@ -254,11 +278,33 @@ function needsRebuild(event: SurfaceEvent) {
 export function createA2UIRenderBridge({
   manager,
   ui,
+  reportError,
 }: A2UIRenderBridgeOptions): StandardUIRenderBridge {
   const adapter = createA2uiAdapter({
     catalogs: [toA2uiCatalog(exportA2UICatalog(ui))],
   });
   const surfaces = new Map<string, BridgedSurface>();
+  /**
+   * The issues already reported, by thread. A client that restores a thread
+   * from its messages gets the stored issues again.
+   */
+  const reported = new Set<string>();
+
+  /** Reports an error issue the first time that the thread gets it. */
+  const reportIssue = (issue: IssueMessage, scope: StandardUIRenderScope) => {
+    if (!isError(issue) || reportError === undefined) return;
+    const key = JSON.stringify([scope.threadId, issue]);
+    if (reported.has(key)) return;
+    reported.add(key);
+    reportError({
+      kind: "operation",
+      surfaceId: issue.surfaceId ?? "",
+      ...(issue.componentId === undefined
+        ? {}
+        : { componentId: issue.componentId }),
+      error: new Error(issueText(issue)),
+    });
+  };
 
   /** A new converter and operation list for the surface, from its state. */
   const rebuild = (key: string, state: SurfaceState) => {
@@ -309,7 +355,10 @@ export function createA2UIRenderBridge({
   };
 
   const receive = (event: ClientEvent, scope: StandardUIRenderScope) => {
-    if (event.type === "issue") return;
+    if (event.type === "issue") {
+      reportIssue(event.issue, scope);
+      return;
+    }
     if (isUserWrite(event)) return;
     const state = event.surface;
     const key = surfaceKey(scope.threadId, event.surfaceId);
@@ -374,6 +423,9 @@ export function createA2UIRenderBridge({
 
   return {
     receive,
-    dispose: () => surfaces.clear(),
+    dispose: () => {
+      surfaces.clear();
+      reported.clear();
+    },
   };
 }

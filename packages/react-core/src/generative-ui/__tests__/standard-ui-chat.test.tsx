@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { RunAgentInput } from "@ag-ui/client";
 import { CopilotKitProvider } from "../../providers/CopilotKitProvider";
@@ -214,5 +214,42 @@ describe("standard-ui activities in the chat", () => {
     const message = document.querySelector('[data-message-id="m1"]');
     expect(message?.contains(surface)).toBe(true);
     expect(within(surface).getByRole("button").textContent).toBe("Buy");
+  });
+});
+
+describe("standard-ui issues", () => {
+  it("reports a producer error issue to errorBoundary.onError and warns", async () => {
+    const onError = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { agent } = setup({ ui, errorBoundary: { onError } });
+    const snapshot = standardUISnapshot({
+      surfaceId: "s1",
+      document: offerDocument,
+      toolCallId: "s1",
+    });
+    const issue = {
+      type: "issue",
+      surfaceId: "s1",
+      code: "UNKNOWN_COMPONENT",
+      message: 'Component "Chart" is not in catalog shop.',
+      severity: "error",
+    };
+    Object.assign(snapshot.content as Record<string, unknown>, {
+      issues: [issue],
+    });
+
+    await send("show the offer");
+    await finishRun(agent, 0, [snapshot]);
+
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    const [info] = onError.mock.calls[0]!;
+    expect(info).toMatchObject({ kind: "operation", surfaceId: "s1" });
+    expect(info.error.message).toBe(
+      'UNKNOWN_COMPONENT: Component "Chart" is not in catalog shop.',
+    );
+    expect(warn).toHaveBeenCalledWith(
+      '[generativeUI] operation error in s1: UNKNOWN_COMPONENT: Component "Chart" is not in catalog shop.',
+    );
+    warn.mockRestore();
   });
 });

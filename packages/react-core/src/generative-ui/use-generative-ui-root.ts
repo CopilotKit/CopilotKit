@@ -363,6 +363,7 @@ export function useGenerativeUIRoot(
       copilotkit,
       manager: core.manager,
       ui: core.ui,
+      reportError: core.reportError,
     });
     core.standardUI.session = session;
     // The inspector reads the catalog, the surfaces, and the runs from it.

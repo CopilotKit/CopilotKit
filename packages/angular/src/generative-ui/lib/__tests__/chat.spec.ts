@@ -13,6 +13,7 @@ import {
   provideCopilotChatConfiguration,
   provideCopilotKit,
 } from "@copilotkit/angular";
+import type { GenerativeUIErrorInfo } from "@copilotkit/shared/generative-ui";
 import type {
   A2UIComponentNode,
   GenerativeUIRejectedOperation,
@@ -239,6 +240,7 @@ describe("generative UI integration: the chat card", () => {
   function setupChat(
     chatCard?: typeof Wrapper,
     transport: "markdown" | "tool" = "tool",
+    onError?: (info: GenerativeUIErrorInfo) => void,
   ) {
     CapturingAgent.inputs = [];
     seen.length = 0;
@@ -250,7 +252,7 @@ describe("generative UI integration: the chat card", () => {
           licenseKey: "ck_pub_000000000000000000000000",
           agents: { default: agent },
         }),
-        provideGenerativeUI({ ui: shopUI, chatCard, transport }),
+        provideGenerativeUI({ ui: shopUI, chatCard, transport, onError }),
         provideCopilotChatConfiguration({ agentId: "default", threadId: T }),
       ],
     });
@@ -335,6 +337,37 @@ describe("generative UI integration: the chat card", () => {
       action: { surfaceId: "cmp", name: "buy", params: { sku: "lamp" } },
       sync: { surfaces: { cmp: { data: { name: "Ada" } } } },
     });
+  });
+
+  it("reports a producer error issue of a Standard UI surface to onError", async () => {
+    const onError = vi.fn<(info: GenerativeUIErrorInfo) => void>();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { agent, send } = setupChat(undefined, "tool", onError);
+    const snapshot = standardSnapshot() as BaseEvent & {
+      content: Record<string, unknown>;
+    };
+    snapshot.content.issues = [
+      {
+        type: "issue",
+        surfaceId: "cmp",
+        code: "UNKNOWN_FUNCTION",
+        message: 'Function "price" is not in catalog shop.',
+        severity: "error",
+      },
+    ];
+
+    await send("compare", () => agent.emit(snapshot));
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    const [info] = onError.mock.calls[0]!;
+    expect(info).toMatchObject({ kind: "operation", surfaceId: "cmp" });
+    expect(info.error.message).toBe(
+      'UNKNOWN_FUNCTION: Function "price" is not in catalog shop.',
+    );
+    expect(warn).toHaveBeenCalledWith(
+      '[generativeUI] operation error in cmp: UNKNOWN_FUNCTION: Function "price" is not in catalog shop.',
+    );
+    warn.mockRestore();
   });
 
   it("shows a Standard UI fence once in the assistant message", async () => {
