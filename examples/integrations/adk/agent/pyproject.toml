@@ -16,5 +16,5 @@ dependencies = [
   "ag-ui-protocol==1.0.0",
   # uv skips transitive prereleases, and the only stable release was yanked.
   "opentelemetry-resourcedetector-gcp==1.12.0a0",
-  "litellm>=1.84,<2",
+  "litellm>=1.114.1,<2",
 ]
