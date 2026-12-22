@@ -1,0 +1,584 @@
+[
+  {
+    "id": "harness",
+    "secretEnv": "AIMOCK_KEY_HARNESS",
+    "upstream": false
+  },
+  {
+    "id": "harness-workers",
+    "secretEnv": "AIMOCK_KEY_HARNESS_WORKERS",
+    "upstream": false
+  },
+  {
+    "id": "omnara",
+    "secretEnv": "AIMOCK_KEY_OMNARA",
+    "upstream": false
+  },
+  {
+    "id": "showcase-ag2",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_AG2",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-agno",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_AGNO",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-built-in-agent",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_BUILT_IN_AGENT",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-claude-sdk-python",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_CLAUDE_SDK_PYTHON",
+    "providers": ["anthropic"],
+    "models": ["claude-opus-4-8", "claude-sonnet-4-6"],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-claude-sdk-typescript",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_CLAUDE_SDK_TYPESCRIPT",
+    "providers": ["anthropic"],
+    "models": ["claude-opus-4-8", "claude-sonnet-4-6"],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-cloudflare-agents",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_CLOUDFLARE_AGENTS",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-crewai-conversational-flows",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_CREWAI_CONVERSATIONAL_FLOWS",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-crewai-crews",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_CREWAI_CREWS",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-google-adk",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_GOOGLE_ADK",
+    "providers": ["gemini"],
+    "models": ["gemini-3.1-flash-lite"],
+    "rpm": 5,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-google-antigravity",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_GOOGLE_ANTIGRAVITY",
+    "providers": ["gemini"],
+    "models": ["gemini-3.1-flash-lite"],
+    "rpm": 5,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-langgraph-fastapi",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_LANGGRAPH_FASTAPI",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-langgraph-python",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_LANGGRAPH_PYTHON",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-langgraph-typescript",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_LANGGRAPH_TYPESCRIPT",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-langroid",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_LANGROID",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-llamaindex",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_LLAMAINDEX",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-mastra",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_MASTRA",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-ms-agent-dotnet",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_MS_AGENT_DOTNET",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-ms-agent-harness-dotnet",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_MS_AGENT_HARNESS_DOTNET",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-ms-agent-python",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_MS_AGENT_PYTHON",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-openai-agents-python",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_OPENAI_AGENTS_PYTHON",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-pydantic-ai",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_PYDANTIC_AI",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-spring-ai",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_SPRING_AI",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-strands",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_STRANDS",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "showcase-strands-typescript",
+    "secretEnv": "AIMOCK_KEY_SHOWCASE_STRANDS_TYPESCRIPT",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-adk",
+    "secretEnv": "AIMOCK_KEY_STARTER_ADK",
+    "providers": ["gemini"],
+    "models": ["gemini-3.1-flash-lite"],
+    "rpm": 5,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-agno",
+    "secretEnv": "AIMOCK_KEY_STARTER_AGNO",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-crewai-crews",
+    "secretEnv": "AIMOCK_KEY_STARTER_CREWAI_CREWS",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-langgraph-fastapi",
+    "secretEnv": "AIMOCK_KEY_STARTER_LANGGRAPH_FASTAPI",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-langgraph-js",
+    "secretEnv": "AIMOCK_KEY_STARTER_LANGGRAPH_JS",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-langgraph-python",
+    "secretEnv": "AIMOCK_KEY_STARTER_LANGGRAPH_PYTHON",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-llamaindex",
+    "secretEnv": "AIMOCK_KEY_STARTER_LLAMAINDEX",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-mastra",
+    "secretEnv": "AIMOCK_KEY_STARTER_MASTRA",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-ms-agent-framework-dotnet",
+    "secretEnv": "AIMOCK_KEY_STARTER_MS_AGENT_FRAMEWORK_DOTNET",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-ms-agent-framework-python",
+    "secretEnv": "AIMOCK_KEY_STARTER_MS_AGENT_FRAMEWORK_PYTHON",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-pydantic-ai",
+    "secretEnv": "AIMOCK_KEY_STARTER_PYDANTIC_AI",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  },
+  {
+    "id": "starter-strands-python",
+    "secretEnv": "AIMOCK_KEY_STARTER_STRANDS_PYTHON",
+    "providers": ["openai"],
+    "models": [
+      "gpt-6-luna",
+      "gpt-5.4",
+      "gpt-5.2",
+      "gpt-5-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-mini"
+    ],
+    "rpm": 30,
+    "concurrency": 6
+  }
+]
