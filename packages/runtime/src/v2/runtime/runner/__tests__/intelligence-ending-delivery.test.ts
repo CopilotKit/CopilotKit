@@ -465,6 +465,54 @@ test("a stopped run keeps its events while a full gateway still takes them", asy
   }
 }, 60_000);
 
+test("a stop during a stall gives the gateway the full deadline from the stop", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  const gateway = await setup();
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+    gateway.setMode("stalled");
+    agent.output.next({
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "m1",
+      role: "assistant",
+    });
+    agent.output.next({
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m1",
+      delta: "answer",
+    });
+    await gateway.advance(30_000);
+    gateway.runner.stop({ threadId: "thread-1" }).catch(() => undefined);
+
+    // 70 s after the last acknowledgement, 40 s after the stop.
+    await gateway.advance(40_000);
+    gateway.setMode("up");
+    await gateway.advanceUntil(
+      () => outcome.errors.length + outcome.completions > 0,
+      60_000,
+    );
+
+    expect(gateway.stored.map((event) => event.type)).toContain(
+      EventType.TEXT_MESSAGE_CONTENT,
+    );
+    expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+    expect(outcome.errors).toEqual([]);
+    expect(outcome.completions).toBe(1);
+  } finally {
+    await gateway.teardown();
+  }
+}, 60_000);
+
 test("a stopped run gives up once a gateway that was still taking events takes none", async () => {
   vi.useFakeTimers({
     toFake: [

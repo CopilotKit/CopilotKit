@@ -679,7 +679,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
     // Fence output before abort: adapters may emit synchronously, throw, or
     // ignore cancellation. Finalization must not depend on their cooperation.
     state.cancelRun();
-    this.scheduleStopDeadline(state, Date.now());
+    // Both deadlines measure from the stop, so an event deadline already
+    // running cannot drop the queue before the stop's own deadline.
+    state.durableProgressAt = Date.now();
+    this.scheduleStopDeadline(state, state.durableProgressAt);
 
     // Direct local abort — the runtime is the authority.
     if (state.agent) {
@@ -720,7 +723,8 @@ export class IntelligenceAgentRunner extends AgentRunner {
   /**
    * Gives up on a stopped run once Intelligence has acknowledged nothing for
    * the durability deadline, measured from the stop or the last
-   * acknowledgement, whichever is later.
+   * acknowledgement, whichever is later. If the queue was empty at the stop,
+   * the run's ending gets the full deadline from when it is queued.
    *
    * This needs no overall limit: a stopped run's output is fenced, so its
    * queue only shrinks, and every acknowledgement that moves the deadline also
