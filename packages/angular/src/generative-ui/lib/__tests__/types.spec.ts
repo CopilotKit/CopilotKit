@@ -183,20 +183,20 @@ describe("GenerativeUIConfig", () => {
     expectTypeOf(markdown).toMatchTypeOf<GenerativeUIConfig>();
 
     typeOnly(() => {
-      // tsc reports these two on the declaration line, not on the property.
+      // tsc reports this on the declaration line, not on the property.
       // @ts-expect-error sendContext exists only on the markdown transport
       const tool: GenerativeUIConfig = {
         ui,
         transport: "tool",
         sendContext: false,
       };
-      // @ts-expect-error includeCatalog exists only on the markdown transport
-      const toolWithoutTransport: GenerativeUIConfig = {
+      // Both transports take includeCatalog.
+      const toolWithoutCatalog: GenerativeUIToolConfig = {
         ui,
         includeCatalog: false,
       };
       void tool;
-      void toolWithoutTransport;
+      void toolWithoutCatalog;
     });
   });
 

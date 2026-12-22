@@ -10,6 +10,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AbstractAgent } from "@ag-ui/client";
 import { COPILOTKIT_FORWARDED_PROPS_KEY } from "@copilotkit/shared";
+import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
 import type {
   A2UIOperation,
   GenerativeUIRejectedOperation,
@@ -762,6 +763,38 @@ describe("agentIds", () => {
       ]?.ui;
     expect(uiOf(agent)).toBeUndefined();
     expect(uiOf(other)).toBeDefined();
+  });
+});
+
+describe("includeCatalog", () => {
+  it("sends the envelope without the component schemas when it is false", async () => {
+    const agent = new RunnableAgent();
+    const coreRef = {
+      current: null,
+    } as React.MutableRefObject<CopilotKitCore | null>;
+    function Probe() {
+      coreRef.current = useCopilotKit().copilotkit;
+      return null;
+    }
+    render(
+      <TestCopilotKit messages={[]} agent={agent}>
+        <Probe />
+        <GenerativeUIProvider ui={ui} includeCatalog={false}>
+          {null}
+        </GenerativeUIProvider>
+      </TestCopilotKit>,
+    );
+    await startRun(coreRef.current!, agent);
+    const envelope = (
+      agent.inputs[0]?.forwardedProps as Record<
+        string,
+        { ui?: CopilotKitUIEnvelope }
+      >
+    )?.[COPILOTKIT_FORWARDED_PROPS_KEY]?.ui;
+    expect(envelope?.metadata.extensions.copilotkit_transport).toBe("tool");
+    const catalog = envelope?.["1.0"].inlineCatalogs?.[0];
+    expect(catalog?.catalogId).toBe(ui.id);
+    expect(catalog && "components" in catalog).toBe(false);
   });
 });
 

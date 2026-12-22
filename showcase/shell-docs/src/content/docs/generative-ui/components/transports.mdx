@@ -223,10 +223,99 @@ By default every agent gets generative UI. To give it only to some of them, list
   </Tab>
 </Tabs>
 
-The other agents get no catalog, no guide, and no `render_ui` tool.
+The other agents get no catalog, no guide, and no `render_ui` tool. Their requests carry no generative UI at all.
+
+## Leave out the catalog
+
+Each run sends your component schemas in `forwardedProps.copilotkit.ui`. With a large catalog, that is a large part of every request. If your backend already has its own catalog, it does not need them.
+
+Set `includeCatalog: false` on the provider:
+
+<Tabs groupId="frontend_framework" items={["React", "Angular", "React Native", "Vue"]} persist>
+  <Tab value="React">
+    ```tsx
+    "use client";
+    import { CopilotKitProvider } from "@copilotkit/react-core";
+    import { standardUI } from "@copilotkit/react-core/generative-ui";
+
+    export function Providers({ children }: { children: React.ReactNode }) {
+      return (
+        <CopilotKitProvider runtimeUrl="/api/copilotkit" generativeUI={{ ui: standardUI, includeCatalog: false }}>
+          {children}
+        </CopilotKitProvider>
+      );
+    }
+    ```
+  </Tab>
+  <Tab value="Angular">
+    ```ts
+    import type { ApplicationConfig } from "@angular/core";
+    import { provideCopilotKit } from "@copilotkit/angular";
+    import { provideGenerativeUI, standardUI } from "@copilotkit/angular/generative-ui";
+
+    export const appConfig: ApplicationConfig = {
+      providers: [
+        provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
+        provideGenerativeUI({ ui: standardUI, includeCatalog: false }),
+      ],
+    };
+    ```
+  </Tab>
+  <Tab value="React Native">
+    ```tsx
+    import type { ReactNode } from "react";
+    import { GenerativeUIProvider } from "@copilotkit/react-native/generative-ui";
+    import { shopUI } from "./shopUI";
+
+    export function Providers({ children }: { children: ReactNode }) {
+      return (
+        <GenerativeUIProvider ui={shopUI} includeCatalog={false}>
+          {children}
+        </GenerativeUIProvider>
+      );
+    }
+    ```
+  </Tab>
+  <Tab value="Vue">
+    ```vue
+    <CopilotKitProvider
+      runtime-url="/api/copilotkit"
+      :generativeUI="{ ui: standardUI, includeCatalog: false }"
+    >
+    ```
+  </Tab>
+</Tabs>
+
+The run still sends what the runtime needs to route the UI:
+
+- The catalog id.
+- The functions of the catalog.
+- The targets and the surfaces on screen.
+
+On the tool transport, the runtime makes the `render_ui` tool from a catalog. Give the runtime a catalog of its own: set a Standard UI adapter in `generativeUI.format`. This one is the OpenUI adapter from [Agent UI libraries](/generative-ui/components/formats#use-another-library-for-one-agent):
+
+{/* kiira: ignore, imports the reader's own adapter file and the preview @standard_ui/openui package */}
+
+```ts ignore title="app/api/copilotkit/[[...slug]]/route.ts"
+import { CopilotKitRuntime } from "@copilotkit/runtime";
+import { BuiltInAgent } from "@copilotkit/runtime/agent";
+import { openaiText } from "@tanstack/ai-openai";
+import { shopOpenUI } from "../openui";
+
+const runtime = new CopilotKitRuntime({
+  agents: { default: new BuiltInAgent({ model: openaiText("gpt-6-luna") }) },
+  generativeUI: { format: shopOpenUI },
+});
+```
+
+The default format builds its adapter from the catalog of the client. Without that catalog, the runtime adds no `render_ui` tool and logs a warning that names `includeCatalog: false`. Tool results of your backend still show as surfaces.
+
+On the markdown transport, the runtime gives the agent no guide. Build the prompt of your agent yourself. See [Markdown mode](/generative-ui/components/markdown-mode).
+
+Your requests now carry the catalog id and the targets, and your backend supplies the components.
 
 ## Cost in tokens
 
-Each run carries the catalog and a guide. The guide has only the rules that your catalog needs, so a small catalog gets a short guide. The full standard catalog is the largest part. To keep runs small, drop the components that you do not need with [`omit`](/generative-ui/components/standard-catalog#drop-components).
+Each run carries the catalog and a guide. The guide has only the rules that your catalog needs, so a small catalog gets a short guide. The full standard catalog is the largest part. To keep runs small, drop the components that you do not need with [`omit`](/generative-ui/components/standard-catalog#drop-components). If your backend has its own catalog, [leave out the catalog](#leave-out-the-catalog).
 
 Your agent now gets the UI tools it needs, in the transport that fits it.

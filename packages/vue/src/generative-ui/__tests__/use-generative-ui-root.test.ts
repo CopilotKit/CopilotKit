@@ -404,6 +404,23 @@ describe("useGenerativeUIRoot", () => {
       ).toBe(false);
     });
 
+    it("leaves out the components on the tool transport when includeCatalog is false", async () => {
+      const { copilotkit, agent } = setup({ ui, includeCatalog: false });
+
+      const input = await runOnce(copilotkit, agent);
+
+      expect(envelopeOf(input)?.metadata.extensions.copilotkit_transport).toBe(
+        "tool",
+      );
+      expect(catalogOf(input)).toStrictEqual({
+        catalogId: "shop",
+        protocolVersion: "1.0",
+        functions: expect.objectContaining({
+          formatCurrency: expect.any(Object),
+        }),
+      });
+    });
+
     it("adds the function rules to the markdown guideline only while a function is mounted", async () => {
       const { copilotkit, agent, setHandler } = setup({
         ui,

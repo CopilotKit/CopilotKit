@@ -47,6 +47,11 @@ import { GenerativeUIProvider } from "@copilotkit/react-native/generative-ui";
   agents get no catalog and no `render_ui` tool.
 </PropertyReference>
 
+<PropertyReference name="includeCatalog" type="boolean" default="true">
+  Sends the component schemas with each run. Set `false` when your backend
+  has its own catalog. See [Leave out the catalog](/generative-ui/components/transports#leave-out-the-catalog).
+</PropertyReference>
+
 <PropertyReference name="errorBoundary" type="GenerativeUIErrorBoundaryConfig">
   Fallback UI and error reporting for generated UI.
 

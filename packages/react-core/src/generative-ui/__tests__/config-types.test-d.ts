@@ -21,7 +21,7 @@ export const markdown: GenerativeUIConfig = {
   includeCatalog: false,
 };
 
-// tsc reports these two on the declaration line, not on the property.
+// tsc reports this on the declaration line, not on the property.
 // @ts-expect-error sendContext exists only on the markdown transport
 export const tool: GenerativeUIConfig = {
   ui,
@@ -29,8 +29,8 @@ export const tool: GenerativeUIConfig = {
   sendContext: false,
 };
 
-// @ts-expect-error includeCatalog exists only on the markdown transport
-export const toolWithoutTransport: GenerativeUIConfig = {
+// Both transports take includeCatalog.
+export const toolWithoutCatalog: GenerativeUIToolConfig = {
   ui,
   includeCatalog: false,
 };

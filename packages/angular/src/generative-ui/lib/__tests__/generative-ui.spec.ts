@@ -239,6 +239,23 @@ describe("CopilotGenerativeUI", () => {
       ).toBe(false);
     });
 
+    it("leaves out the components on the tool transport when includeCatalog is false", async () => {
+      const { core, agent } = setup({ includeCatalog: false });
+
+      const input = await runOnce(core, agent);
+
+      expect(envelopeOf(input)?.metadata.extensions.copilotkit_transport).toBe(
+        "tool",
+      );
+      expect(catalogOf(input)).toStrictEqual({
+        catalogId: "shop",
+        protocolVersion: "1.0",
+        functions: expect.objectContaining({
+          formatCurrency: expect.any(Object),
+        }),
+      });
+    });
+
     it("adds the function rules to the markdown guideline only while a function is mounted", async () => {
       const { core, agent, setHandler } = setup({ transport: "markdown" });
 
