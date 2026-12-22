@@ -1,11 +1,14 @@
-"""The agent of the `/a2ui-client` page.
+"""The agent of the `/a2ui-client` and `/a2ui-renderer` pages.
 
-The page renders A2UI with `@copilotkit/a2ui` and sends the A2UI
+`/a2ui-client` renders A2UI with `@copilotkit/a2ui` and sends the A2UI
 instructions (the fence format and the basic catalog's components) as
 context, so this agent only needs to follow its App Context.
+
+`/a2ui-renderer` sets `generativeUI.renderer`, so the runtime sends the
+`render_ui` tool with the run. `AGUIToolset` declares that tool to the model.
 """
 
-from ag_ui_adk import CONTEXT_STATE_KEY, ADKAgent
+from ag_ui_adk import CONTEXT_STATE_KEY, ADKAgent, AGUIToolset
 from google.adk.agents import Agent
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.sessions import InMemorySessionService
@@ -24,7 +27,10 @@ def instruction(context: ReadonlyContext) -> str:
 def create_basic_ui_agent() -> ADKAgent:
     return ADKAgent(
         adk_agent=Agent(
-            name="a2ui_basic", model=DEFAULT_MODEL, instruction=instruction
+            name="a2ui_basic",
+            model=DEFAULT_MODEL,
+            instruction=instruction,
+            tools=[AGUIToolset()],
         ),
         app_name="a2ui_basic",
         user_id="a2ui-client",
