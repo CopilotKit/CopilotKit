@@ -208,7 +208,7 @@ its own upstream policy. See
 | `AIMOCK_KEYS_JSON`      | Contents of [keys.json](keys.json) | Names each key and sets its policy. Holds variable names, not secrets.                                                           |
 | `AIMOCK_KEY_<CALLER>`   | Random secret, one per caller      | The aimock key for one caller, for example `AIMOCK_KEY_SHOWCASE_AGNO`. Startup fails if `keys.json` names one that is not set.   |
 | `AIMOCK_ACCESS_LOG`     | `1`                                | Writes an `[aimock] access` line for each upstream or denied request, and an `[aimock] fixture` line for each fixture answer.    |
-| `AIMOCK_TRUST_PROXY`    | `1`                                | Logs the client IP from `X-Forwarded-For`, one hop for Railway's edge. Callers on the private network show their own private IP. |
+| `AIMOCK_TRUST_PROXY`    | `2`                                | Logs the client IP from `X-Forwarded-For`. Railway adds two hops; `1` logs a Railway address. Private callers show a private IP. |
 | `AIMOCK_PROVIDER_*_KEY` | 1Password secret, sealed           | The upstream provider keys. aimock strips the caller's credential and sends these instead. Only aimock may use them.             |
 
 Do not set `AIMOCK_API_KEYS`, except during the switch below. Its keys have no
