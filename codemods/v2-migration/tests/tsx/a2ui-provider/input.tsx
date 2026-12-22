@@ -48,3 +48,53 @@ export function FromVariable({ children }: { children: React.ReactNode }) {
     </CopilotKitProvider>
   );
 }
+
+export function ThemeOnly({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" a2ui={{ theme: myTheme }}>
+      {children}
+    </CopilotKitProvider>
+  );
+}
+
+export function WithGenerativeUI({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      generativeUI={{ errorBoundary: false }}
+      a2ui={{ catalog: myCatalog, theme: myTheme }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}
+
+export function WithEmptyGenerativeUI({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" generativeUI={{}} a2ui={{ catalog: basicCatalog }}>
+      {children}
+    </CopilotKitProvider>
+  );
+}
+
+export function WithStandardUI({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" generativeUI={{ ui: myCatalog }} a2ui={{ catalog: myCatalog }}>
+      {children}
+    </CopilotKitProvider>
+  );
+}
+
+export function WithOtherOptions({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      generativeUI={{
+        errorBoundary: false,
+      }}
+      a2ui={{ catalog: myCatalog, loadingComponent: () => null, includeSchema: true }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}

@@ -1,12 +1,21 @@
 import { z } from "zod";
-import { childList, child } from "@copilotkit/react-core/generative-ui";
 
 /** A literal string or a data-model path binding. */
-const DynString = z.string();
+const DynString = z
+  .union([z.string(), z.object({ path: z.string() })])
+  .describe("REF:common_types.json#/$defs/DynamicString");
+
+/** The v0.9 action of the interactive components. */
+const ActionSchema = z
+  .union([z.object({ event: z.object({ name: z.string() }) }), z.null()])
+  .optional();
 
 /** Child ids, or a template, shared by the containers. */
-const childrenRef = childList();
-const childRef = child();
+const childrenRef = z.union([
+  z.array(z.string()),
+  z.object({ componentId: z.string(), path: z.string() }),
+]);
+const childRef = z.string();
 
 export const demoDefinitions = {
   Row: {
@@ -14,7 +23,10 @@ export const demoDefinitions = {
     props: z.object({
       gap: z.number().optional(),
       // Union with { componentId, path } for template children.
-      children: childList(),
+      children: z.union([
+        z.array(z.string()),
+        z.object({ componentId: z.string(), path: z.string() }),
+      ]),
     }),
   },
   Column: {
@@ -28,8 +40,10 @@ export const demoDefinitions = {
   Card: {
     description: "A card with one child.",
     props: z.object({
-      child: child("The card body."),
-      footer: child(),
+      child: z
+        .string()
+        .describe("REF:common_types.json#/$defs/ComponentId|The card body."),
+      footer: z.string().describe("REF:common_types.json#/$defs/ComponentId"),
     }),
   },
   DataTable: {
@@ -45,9 +59,9 @@ export const demoDefinitions = {
       price: DynString.optional(),
       note: z
         .string()
-        .describe("A short note."),
+        .describe("REF:common_types.json#/$defs/DynamicString|A short note."),
+      action: ActionSchema,
     }),
-    events: { action: { parameters: z.object({}) } },
   },
 };
 
