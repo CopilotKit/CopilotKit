@@ -367,9 +367,12 @@ export class SqliteAgentRunner extends AgentRunner {
       throw new ThreadAccessDeniedError();
     }
 
-    // Check if thread is already running in database
+    // Check if thread is already running or still finalizing after stop()
     const runState = this.getRunState(request.threadId);
-    if (runState.isRunning) {
+    if (
+      runState.isRunning ||
+      this.activeConnections.get(request.threadId)?.stopRequested
+    ) {
       throw new ThreadAlreadyRunningError();
     }
 
@@ -498,10 +501,10 @@ export class SqliteAgentRunner extends AgentRunner {
           },
         });
 
-        const connection = this.activeConnections.get(request.threadId);
-        ensureStoppedRunStarted(connection?.stopRequested ?? false);
+        const stopRequested = runConnection.stopRequested ?? false;
+        ensureStoppedRunStarted(stopRequested);
         const appendedEvents = finalizeRunEvents(currentRunEvents, {
-          stopRequested: connection?.stopRequested ?? false,
+          stopRequested,
           protocolVersion: request.input.protocolVersion,
         });
         for (const event of appendedEvents) {
@@ -518,33 +521,38 @@ export class SqliteAgentRunner extends AgentRunner {
           parentRunId,
         );
 
-        // Mark run as complete in database
-        this.setRunState(request.threadId, false);
+        const ownsConnection =
+          this.activeConnections.get(request.threadId) === runConnection;
 
-        if (connection) {
-          connection.agent = undefined;
-          connection.runSubject = undefined;
-          connection.currentEvents = undefined;
-          connection.stopRequested = false;
+        // Mark run as complete in database only if this run still owns the thread
+        if (ownsConnection) {
+          this.setRunState(request.threadId, false);
         }
+
+        runConnection.agent = undefined;
+        runConnection.runSubject = undefined;
+        runConnection.currentEvents = undefined;
+        runConnection.stopRequested = false;
 
         // Complete the subjects
         runSubject.complete();
         nextSubject.complete();
 
-        this.activeConnections.delete(request.threadId);
+        if (ownsConnection) {
+          this.activeConnections.delete(request.threadId);
+        }
       } catch (error) {
-        const connection = this.activeConnections.get(request.threadId);
-        if (!connection?.stopRequested) {
+        const stopRequested = runConnection.stopRequested ?? false;
+        if (!stopRequested) {
           console.error(
             "Sqlite agent run failed",
             { threadId: request.threadId, runId: request.input.runId },
             error,
           );
         }
-        ensureStoppedRunStarted(connection?.stopRequested ?? false);
+        ensureStoppedRunStarted(stopRequested);
         const appendedEvents = finalizeRunEvents(currentRunEvents, {
-          stopRequested: connection?.stopRequested ?? false,
+          stopRequested,
           protocolVersion: request.input.protocolVersion,
         });
         for (const event of appendedEvents) {
@@ -563,22 +571,27 @@ export class SqliteAgentRunner extends AgentRunner {
           );
         }
 
-        // Mark run as complete in database
-        this.setRunState(request.threadId, false);
+        const ownsConnection =
+          this.activeConnections.get(request.threadId) === runConnection;
 
-        if (connection) {
-          connection.agent = undefined;
-          connection.runSubject = undefined;
-          connection.currentEvents = undefined;
-          connection.stopRequested = false;
+        // Mark run as complete in database only if this run still owns the thread
+        if (ownsConnection) {
+          this.setRunState(request.threadId, false);
         }
+
+        runConnection.agent = undefined;
+        runConnection.runSubject = undefined;
+        runConnection.currentEvents = undefined;
+        runConnection.stopRequested = false;
 
         // Don't emit error to the subject, just complete it
         // This allows subscribers to get events emitted before the error
         runSubject.complete();
         nextSubject.complete();
 
-        this.activeConnections.delete(request.threadId);
+        if (ownsConnection) {
+          this.activeConnections.delete(request.threadId);
+        }
       }
     };
 

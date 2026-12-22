@@ -8,7 +8,27 @@ import {
 import type { RunAgentInput, RunAgentResult } from "@ag-ui/client";
 import { EMPTY, firstValueFrom, from, toArray } from "rxjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThreadAlreadyRunningError } from "@copilotkit/runtime/v2";
 import { SqliteAgentRunner } from "../sqlite-runner";
+
+class DeferredAbortAgent extends AbstractAgent {
+  public finishAbort: (() => void) | undefined;
+
+  run() {
+    return EMPTY;
+  }
+
+  override runAgent(): Promise<RunAgentResult> {
+    return new Promise((_resolve, reject) => {
+      this.finishAbort = () =>
+        reject(new DOMException("Aborted", "AbortError"));
+    });
+  }
+
+  override abortRun(): void {
+    // Abort settles asynchronously when finishAbort() is called.
+  }
+}
 
 class ResolvingAbortAgent extends AbstractAgent {
   private finish: (() => void) | undefined;
@@ -118,4 +138,61 @@ describe("SqliteAgentRunner stop before the first event", () => {
       }
     },
   );
+
+  it("rejects a concurrent run while a stopped run is still finalizing, then allows a new run once teardown finishes", async () => {
+    const runner = new SqliteAgentRunner();
+    const threadId = crypto.randomUUID();
+    const agent1 = new DeferredAbortAgent();
+    const agent2 = new ResolvingAbortAgent();
+    const makeInput = (runId: string): RunAgentInput => ({
+      threadId,
+      runId,
+      messages: [],
+      tools: [],
+      context: [],
+      state: {},
+      forwardedProps: {},
+    });
+
+    try {
+      const run1Done = firstValueFrom(
+        runner
+          .run({ threadId, input: makeInput("run-1"), agent: agent1 })
+          .pipe(toArray()),
+      );
+
+      expect(await runner.stop({ threadId })).toBe(true);
+
+      // Run 1 has been asked to stop, but its async teardown has not finished yet.
+      expect(() =>
+        runner.run({ threadId, input: makeInput("run-2"), agent: agent2 }),
+      ).toThrow(ThreadAlreadyRunningError);
+
+      agent1.finishAbort?.();
+      const run1Events = await run1Done;
+      expect(run1Events.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_FINISHED,
+      ]);
+
+      // Once run 1 finishes finalizing, a new run on the same thread succeeds cleanly.
+      const run2Done = firstValueFrom(
+        runner
+          .run({ threadId, input: makeInput("run-2"), agent: agent2 })
+          .pipe(toArray()),
+      );
+      expect(await runner.isRunning({ threadId })).toBe(true);
+      expect(await runner.stop({ threadId })).toBe(true);
+      const run2Events = await run2Done;
+      expect(run2Events.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_FINISHED,
+      ]);
+      expect(await runner.isRunning({ threadId })).toBe(false);
+    } finally {
+      agent1.finishAbort?.();
+      agent2.abortRun();
+      runner.close();
+    }
+  });
 });
