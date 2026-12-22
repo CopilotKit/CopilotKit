@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from "./routes/__root";
 import { Route as IndexRouteImport } from "./routes/index";
 import { Route as A2uiClientRouteImport } from "./routes/a2ui-client";
+import { Route as A2uiRendererRouteImport } from "./routes/a2ui-renderer";
 import { Route as ApiConnectionsRouteImport } from "./routes/api/connections";
 import { Route as SignInSplatRouteImport } from "./routes/sign-in.$";
 import { Route as SignUpSplatRouteImport } from "./routes/sign-up.$";
@@ -24,6 +25,11 @@ const IndexRoute = IndexRouteImport.update({
 const A2uiClientRoute = A2uiClientRouteImport.update({
   id: "/a2ui-client",
   path: "/a2ui-client",
+  getParentRoute: () => rootRouteImport,
+} as any);
+const A2uiRendererRoute = A2uiRendererRouteImport.update({
+  id: "/a2ui-renderer",
+  path: "/a2ui-renderer",
   getParentRoute: () => rootRouteImport,
 } as any);
 const ApiConnectionsRoute = ApiConnectionsRouteImport.update({
@@ -50,6 +56,7 @@ const ApiCopilotkitSplatRoute = ApiCopilotkitSplatRouteImport.update({
 export interface FileRoutesByFullPath {
   "/": typeof IndexRoute;
   "/a2ui-client": typeof A2uiClientRoute;
+  "/a2ui-renderer": typeof A2uiRendererRoute;
   "/api/connections": typeof ApiConnectionsRoute;
   "/sign-in/$": typeof SignInSplatRoute;
   "/sign-up/$": typeof SignUpSplatRoute;
@@ -58,6 +65,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   "/": typeof IndexRoute;
   "/a2ui-client": typeof A2uiClientRoute;
+  "/a2ui-renderer": typeof A2uiRendererRoute;
   "/api/connections": typeof ApiConnectionsRoute;
   "/sign-in/$": typeof SignInSplatRoute;
   "/sign-up/$": typeof SignUpSplatRoute;
@@ -67,6 +75,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport;
   "/": typeof IndexRoute;
   "/a2ui-client": typeof A2uiClientRoute;
+  "/a2ui-renderer": typeof A2uiRendererRoute;
   "/api/connections": typeof ApiConnectionsRoute;
   "/sign-in/$": typeof SignInSplatRoute;
   "/sign-up/$": typeof SignUpSplatRoute;
@@ -77,6 +86,7 @@ export interface FileRouteTypes {
   fullPaths:
     | "/"
     | "/a2ui-client"
+    | "/a2ui-renderer"
     | "/api/connections"
     | "/sign-in/$"
     | "/sign-up/$"
@@ -85,6 +95,7 @@ export interface FileRouteTypes {
   to:
     | "/"
     | "/a2ui-client"
+    | "/a2ui-renderer"
     | "/api/connections"
     | "/sign-in/$"
     | "/sign-up/$"
@@ -93,6 +104,7 @@ export interface FileRouteTypes {
     | "__root__"
     | "/"
     | "/a2ui-client"
+    | "/a2ui-renderer"
     | "/api/connections"
     | "/sign-in/$"
     | "/sign-up/$"
@@ -102,6 +114,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute;
   A2uiClientRoute: typeof A2uiClientRoute;
+  A2uiRendererRoute: typeof A2uiRendererRoute;
   ApiConnectionsRoute: typeof ApiConnectionsRoute;
   SignInSplatRoute: typeof SignInSplatRoute;
   SignUpSplatRoute: typeof SignUpSplatRoute;
@@ -122,6 +135,13 @@ declare module "@tanstack/react-router" {
       path: "/a2ui-client";
       fullPath: "/a2ui-client";
       preLoaderRoute: typeof A2uiClientRouteImport;
+      parentRoute: typeof rootRouteImport;
+    };
+    "/a2ui-renderer": {
+      id: "/a2ui-renderer";
+      path: "/a2ui-renderer";
+      fullPath: "/a2ui-renderer";
+      preLoaderRoute: typeof A2uiRendererRouteImport;
       parentRoute: typeof rootRouteImport;
     };
     "/api/connections": {
@@ -158,6 +178,7 @@ declare module "@tanstack/react-router" {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   A2uiClientRoute: A2uiClientRoute,
+  A2uiRendererRoute: A2uiRendererRoute,
   ApiConnectionsRoute: ApiConnectionsRoute,
   SignInSplatRoute: SignInSplatRoute,
   SignUpSplatRoute: SignUpSplatRoute,
