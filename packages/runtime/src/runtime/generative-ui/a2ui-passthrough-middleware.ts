@@ -9,6 +9,7 @@ import type {
 } from "@ag-ui/client";
 import { Observable } from "rxjs";
 import {
+  A2UI_VERSION,
   GENERATIVE_UI_ACTIVITY_TYPE,
   GENERATIVE_UI_CONTEXT_DESCRIPTION,
   GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
@@ -106,6 +107,24 @@ function withMarkdownGuide(input: RunAgentInput, manifest: EnvelopeManifest) {
   return { ...input, context };
 }
 
+/**
+ * One A2UI v1.0 operation, as the render_ui tool declares it. It names the
+ * operation keys: with a bare `{ type: "object" }`, some models (Gemini) drop
+ * the key and write its fields at the top level.
+ */
+const OPERATION_SCHEMA = {
+  type: "object",
+  properties: {
+    version: { type: "string", enum: [A2UI_VERSION] },
+    createSurface: { type: "object" },
+    updateComponents: { type: "object" },
+    updateDataModel: { type: "object" },
+    deleteSurface: { type: "object" },
+    callRendererFunction: { type: "object" },
+  },
+  required: ["version"],
+};
+
 function prepareInput(input: RunAgentInput, manifest: GenerativeUIManifest) {
   const { tools: clientTools = [], context: clientContext = [] } = input;
   const tools = clientTools.filter((t) => t.name !== GENERATIVE_UI_RENDER_TOOL);
@@ -124,8 +143,9 @@ function prepareInput(input: RunAgentInput, manifest: GenerativeUIManifest) {
         },
         operations: {
           type: "array",
-          description: "A2UI v1.0 operations, applied in order.",
-          items: { type: "object" },
+          description:
+            "A2UI v1.0 operations, applied in order. Each one has the version and exactly one operation key.",
+          items: OPERATION_SCHEMA,
         },
       },
       required: ["target", "operations"],
@@ -265,7 +285,12 @@ function processStream(
       let surfaceId: string | undefined;
       try {
         surfaceId = getOperationSurfaceId(op);
-        applyOperation(state, withCatalogId(op), surfaceId, reject);
+        applyOperation(
+          state,
+          withCatalogId(withVersion(op)),
+          surfaceId,
+          reject,
+        );
       } catch (error) {
         // Never let one bad operation take down the run: report it to the
         // model through the tool result instead.
@@ -275,6 +300,14 @@ function processStream(
         );
       }
     };
+
+    /**
+     * render_ui takes A2UI v1.0 only, so an operation without a version is a
+     * v1.0 operation. Models often leave the version out. Any other version
+     * stays as written, and validation rejects it.
+     */
+    const withVersion = (op: Record<string, unknown>) =>
+      op.version === undefined ? { ...op, version: A2UI_VERSION } : op;
 
     /**
      * The model does not have to name the catalog. A createSurface keeps a

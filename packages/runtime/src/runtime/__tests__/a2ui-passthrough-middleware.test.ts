@@ -392,8 +392,20 @@ describe("A2UIPassThroughMiddleware", () => {
           },
           operations: {
             type: "array",
-            description: "A2UI v1.0 operations, applied in order.",
-            items: { type: "object" },
+            description:
+              "A2UI v1.0 operations, applied in order. Each one has the version and exactly one operation key.",
+            items: {
+              type: "object",
+              properties: {
+                version: { type: "string", enum: ["1.0"] },
+                createSurface: { type: "object" },
+                updateComponents: { type: "object" },
+                updateDataModel: { type: "object" },
+                deleteSurface: { type: "object" },
+                callRendererFunction: { type: "object" },
+              },
+              required: ["version"],
+            },
           },
         },
         required: ["target", "operations"],
@@ -902,6 +914,53 @@ describe("A2UIPassThroughMiddleware", () => {
     expect(toolResult(output).rejected).toEqual([
       { index: 0, reason: 'unsupported version "v0.9"; use "1.0"' },
     ]);
+  });
+
+  it("treats an operation without a version as A2UI 1.0", async () => {
+    const withoutVersion = ({
+      version: _version,
+      ...op
+    }: {
+      version: string;
+    }) => op;
+    const ops = [
+      withoutVersion(create("recs")),
+      withoutVersion(
+        components("recs", {
+          id: "root",
+          component: "ProductGrid",
+          children: [],
+        }),
+      ),
+    ];
+    const { output } = await run(
+      renderCall({ target: "recommendations", operations: ops }),
+    );
+    const events = activity(output);
+    expect(events[0]).toMatchObject({
+      content: {
+        operations: [
+          {
+            ...ops[0],
+            version: "1.0",
+            createSurface: { surfaceId: "recs", catalogId: "shop" },
+          },
+        ],
+      },
+    });
+    expect(patchOf(events[1])).toEqual([
+      {
+        op: "add",
+        path: "/operations/-",
+        value: { ...ops[1], version: "1.0" },
+      },
+    ]);
+    expect(toolResult(output)).toEqual({
+      status: "rendered",
+      applied: 2,
+      calls: 0,
+      rejected: [],
+    });
   });
 
   it.each([
