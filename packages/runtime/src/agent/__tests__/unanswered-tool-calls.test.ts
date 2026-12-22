@@ -154,6 +154,23 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       ["assistant: call a lookup", 'tool: result a lookup "ok"', "user: next"],
     ],
     [
+      "names each result after its own call when two tools share an id",
+      [
+        calls(["a"]),
+        result("a"),
+        calls(["a"], "", "confirm"),
+        result("a"),
+        user("next"),
+      ],
+      [
+        "assistant: call a lookup",
+        'tool: result a lookup "ok"',
+        "assistant: call a confirm",
+        'tool: result a confirm "ok"',
+        "user: next",
+      ],
+    ],
+    [
       "does not let a later result answer an abandoned call with the same id",
       [calls(["a"]), user("next"), calls(["a"]), result("a")],
       ["user: next", "assistant: call a lookup", 'tool: result a lookup "ok"'],
@@ -205,7 +222,9 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
     );
 
     expect(last).toBe(EventType.RUN_FINISHED);
-    expect(prompt.slice(-2)).toEqual([
+    expect(prompt).toEqual([
+      "assistant: call a lookup",
+      'tool: result a lookup "ok"',
       "assistant: call a confirm",
       'tool: result a confirm {"approved":true}',
     ]);

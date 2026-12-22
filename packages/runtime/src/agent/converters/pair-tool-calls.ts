@@ -40,17 +40,22 @@ export function pairToolCalls(messages: ModelMessage[]): ModelMessage[] {
   for (const message of messages) {
     if (message.role === "tool") {
       for (const part of message.content) {
-        const issued =
-          part.type === "tool-result"
-            ? openCalls.get(part.toolCallId)?.pop()
-            : undefined;
-        const single = { ...message, content: [part] };
-        if (issued) {
-          answered.add(issued.call);
-          issued.step.results.push(single);
-        } else {
-          steps.push({ messages: [single], results: [] });
+        if (part.type === "tool-result") {
+          const issued = openCalls.get(part.toolCallId)?.pop();
+          if (issued) {
+            const { toolName } = issued.call;
+            answered.add(issued.call);
+            issued.step.results.push({
+              ...message,
+              content: [{ ...part, toolName }],
+            });
+            continue;
+          }
         }
+        steps.push({
+          messages: [{ ...message, content: [part] }],
+          results: [],
+        });
       }
       continue;
     }
