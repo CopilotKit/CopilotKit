@@ -209,6 +209,44 @@ describe("runtime construction", () => {
     expect(runtime.lockHeartbeatIntervalSeconds).toBe(3000);
   });
 
+  it.each([0, -1, NaN, Infinity])(
+    "rejects a non-positive or non-finite lockTtlSeconds (%p)",
+    (lockTtlSeconds) => {
+      const sdk = createMockIntelligence();
+
+      expect(
+        () =>
+          new CopilotIntelligenceRuntime({
+            agents,
+            intelligence: sdk,
+            identifyUser,
+            lockTtlSeconds,
+          }),
+      ).toThrow(
+        "Intelligence Runtime `lockTtlSeconds` must be a positive, finite number of seconds",
+      );
+    },
+  );
+
+  it.each([0, -1, NaN, Infinity])(
+    "rejects a non-positive or non-finite lockHeartbeatIntervalSeconds (%p)",
+    (lockHeartbeatIntervalSeconds) => {
+      const sdk = createMockIntelligence();
+
+      expect(
+        () =>
+          new CopilotIntelligenceRuntime({
+            agents,
+            intelligence: sdk,
+            identifyUser,
+            lockHeartbeatIntervalSeconds,
+          }),
+      ).toThrow(
+        "Intelligence Runtime `lockHeartbeatIntervalSeconds` must be a positive, finite number of seconds",
+      );
+    },
+  );
+
   it("uses provided values when they are within allowed range", () => {
     const sdk = createMockIntelligence();
 
