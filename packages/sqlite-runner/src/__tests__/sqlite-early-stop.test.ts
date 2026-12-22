@@ -195,4 +195,52 @@ describe("SqliteAgentRunner stop before the first event", () => {
       runner.close();
     }
   });
+
+  it("preserves a successor run started synchronously from a completion callback", async () => {
+    const runner = new SqliteAgentRunner();
+    const threadId = crypto.randomUUID();
+    const agent1 = new DeferredAbortAgent();
+    const agent2 = new ResolvingAbortAgent();
+    const makeInput = (runId: string): RunAgentInput => ({
+      threadId,
+      runId,
+      messages: [],
+      tools: [],
+      context: [],
+      state: {},
+      forwardedProps: {},
+    });
+
+    let run2Done: Promise<unknown[]> | undefined;
+    try {
+      const run1Done = new Promise<void>((resolve) => {
+        runner
+          .run({ threadId, input: makeInput("run-1"), agent: agent1 })
+          .subscribe({
+            complete: () => {
+              run2Done = firstValueFrom(
+                runner
+                  .run({ threadId, input: makeInput("run-2"), agent: agent2 })
+                  .pipe(toArray()),
+              );
+              resolve();
+            },
+          });
+      });
+
+      expect(await runner.stop({ threadId })).toBe(true);
+      agent1.finishAbort?.();
+      await run1Done;
+
+      expect(run2Done).toBeDefined();
+      expect(await runner.isRunning({ threadId })).toBe(true);
+      expect(await runner.stop({ threadId })).toBe(true);
+      await run2Done;
+      expect(await runner.isRunning({ threadId })).toBe(false);
+    } finally {
+      agent1.finishAbort?.();
+      agent2.abortRun();
+      runner.close();
+    }
+  });
 });

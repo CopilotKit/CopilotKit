@@ -524,9 +524,11 @@ export class SqliteAgentRunner extends AgentRunner {
         const ownsConnection =
           this.activeConnections.get(request.threadId) === runConnection;
 
-        // Mark run as complete in database only if this run still owns the thread
+        // Mark run as complete and release active connection before completing
+        // subjects so a synchronous completion callback can start the next run.
         if (ownsConnection) {
           this.setRunState(request.threadId, false);
+          this.activeConnections.delete(request.threadId);
         }
 
         runConnection.agent = undefined;
@@ -537,10 +539,6 @@ export class SqliteAgentRunner extends AgentRunner {
         // Complete the subjects
         runSubject.complete();
         nextSubject.complete();
-
-        if (ownsConnection) {
-          this.activeConnections.delete(request.threadId);
-        }
       } catch (error) {
         const stopRequested = runConnection.stopRequested ?? false;
         if (!stopRequested) {
@@ -574,9 +572,11 @@ export class SqliteAgentRunner extends AgentRunner {
         const ownsConnection =
           this.activeConnections.get(request.threadId) === runConnection;
 
-        // Mark run as complete in database only if this run still owns the thread
+        // Mark run as complete and release active connection before completing
+        // subjects so a synchronous completion callback can start the next run.
         if (ownsConnection) {
           this.setRunState(request.threadId, false);
+          this.activeConnections.delete(request.threadId);
         }
 
         runConnection.agent = undefined;
@@ -588,10 +588,6 @@ export class SqliteAgentRunner extends AgentRunner {
         // This allows subscribers to get events emitted before the error
         runSubject.complete();
         nextSubject.complete();
-
-        if (ownsConnection) {
-          this.activeConnections.delete(request.threadId);
-        }
       }
     };
 
