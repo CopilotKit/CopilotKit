@@ -32,7 +32,9 @@ const baseStyles = `
  * The CSS of the basic catalog: the surface, the unknown-component and error
  * notes, and every component. Zero specificity, so your own rules win.
  * Theme it with the `--a2ui-*` custom properties, for example
- * `--a2ui-color-primary` and `--a2ui-radius`.
+ * `--a2ui-color-primary` and `--a2ui-radius`. A theme given to
+ * `a2uiRenderer` can also use the CopilotKit names of these variables; see
+ * {@link basicCatalogThemeVariables}.
  */
 export const basicCatalogStyles = [
   baseStyles,
@@ -64,4 +66,62 @@ export function injectBasicCatalogStyles(doc: Document = document) {
   style.textContent = basicCatalogStyles;
   doc.head.append(style);
   return style;
+}
+
+const THEME_VARIABLE = /^--a2ui-[a-z0-9-]+$/;
+
+/**
+ * The CopilotKit `generativeUI.theme` variables that the basic catalog
+ * styles read under their own name, as CopilotKit name to catalog name.
+ */
+const COPILOTKIT_THEME_NAMES: Readonly<Record<string, string>> = {
+  "--a2ui-color-accent": "--a2ui-color-primary",
+  "--a2ui-color-on-accent": "--a2ui-color-on-primary",
+  "--a2ui-color-text-default": "--a2ui-color-text",
+  "--a2ui-color-text-secondary": "--a2ui-color-muted",
+  "--a2ui-color-text-danger": "--a2ui-color-error",
+  "--a2ui-color-border-default": "--a2ui-color-border",
+  "--a2ui-radius-md": "--a2ui-radius",
+};
+
+/**
+ * The CSS custom properties that a theme sets on a basic catalog surface.
+ *
+ * - A key that is an `--a2ui-*` variable name with a string value applies
+ *   as is. Other keys, such as the `components` of a 1.x theme, are
+ *   ignored.
+ * - A CopilotKit name that the catalog styles read under another name
+ *   also sets that name: `--a2ui-color-accent` sets `--a2ui-color-primary`,
+ *   `--a2ui-color-on-accent` sets `--a2ui-color-on-primary`,
+ *   `--a2ui-color-text-default` sets `--a2ui-color-text`,
+ *   `--a2ui-color-text-secondary` sets `--a2ui-color-muted`,
+ *   `--a2ui-color-text-danger` sets `--a2ui-color-error`,
+ *   `--a2ui-color-border-default` sets `--a2ui-color-border` and
+ *   `--a2ui-radius-md` sets `--a2ui-radius`. A catalog name in the same
+ *   theme wins over the CopilotKit name.
+ *
+ * @param theme - The theme, for example a CopilotKit `generativeUI.theme`.
+ * @returns Variable name to value.
+ * @example
+ * ```ts
+ * basicCatalogThemeVariables({ "--a2ui-color-accent": "#5057cc" });
+ * // Map { "--a2ui-color-primary" => "#5057cc", "--a2ui-color-accent" => "#5057cc" }
+ * ```
+ */
+export function basicCatalogThemeVariables(
+  theme: Readonly<Record<string, unknown>>,
+) {
+  const entries = Object.entries(theme).filter(
+    (entry): entry is [string, string] =>
+      THEME_VARIABLE.test(entry[0]) && typeof entry[1] === "string",
+  );
+  const variables = new Map<string, string>();
+  for (const [name, value] of entries) {
+    const catalogName = Object.hasOwn(COPILOTKIT_THEME_NAMES, name)
+      ? COPILOTKIT_THEME_NAMES[name]
+      : undefined;
+    if (catalogName !== undefined) variables.set(catalogName, value);
+  }
+  for (const [name, value] of entries) variables.set(name, value);
+  return variables;
 }

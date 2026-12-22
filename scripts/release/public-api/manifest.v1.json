@@ -74,6 +74,20 @@
             "path": "packages/a2ui/package.json",
             "selector": "exports[\"./react\"]"
           }
+        },
+        {
+          "importPath": "@copilotkit/a2ui/react-catalog",
+          "exportKey": "./react-catalog",
+          "kind": "code",
+          "conditions": {
+            "import": "./dist/react-catalog/index.mjs",
+            "require": "./dist/react-catalog/index.cjs"
+          },
+          "provenance": {
+            "kind": "package-json",
+            "path": "packages/a2ui/package.json",
+            "selector": "exports[\"./react-catalog\"]"
+          }
         }
       ],
       "compatibility": {
@@ -81,10 +95,14 @@
           "node": ">=20"
         },
         "peerDependencies": {
-          "react": ">=18"
+          "react": ">=18",
+          "react-dom": ">=18",
+          "zod": "^4.2.0"
         },
         "optionalPeerDependencies": [
-          "react"
+          "react",
+          "react-dom",
+          "zod"
         ],
         "provenance": [
           {

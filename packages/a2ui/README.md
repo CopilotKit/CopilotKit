@@ -5,6 +5,7 @@ Your agent sends A2UI messages and you want to show that UI in the browser. This
 It has no runtime dependencies. It works with any transport.
 
 - `@copilotkit/a2ui/react`: the `A2uiClient` component, the `useA2ui` hook and `A2uiSurfaces`. React is an optional peer dependency.
+- `@copilotkit/a2ui/react-catalog`: `createCatalog` and the Zod prop schemas, for your own React components. React, React DOM and Zod are optional peer dependencies.
 - `@copilotkit/a2ui/dom`: `mountA2ui`, `renderSurface`, and the basic catalog renderers.
 - `@copilotkit/a2ui`: the engine. It has no DOM code.
 
@@ -174,6 +175,76 @@ mountA2ui(document.body, {
 
 For full control, use `MessageProcessor` and `renderSurface` directly: `mountA2ui` is built from them. A framework app can also use the engine alone and render surfaces with its own components.
 
+## Custom React components (createCatalog)
+
+You have React components and you want the agent to use them. `createCatalog` makes a catalog from Zod props and your components. It needs `react`, `react-dom` and `zod` 4.
+
+```sh
+npm install @copilotkit/a2ui react react-dom zod
+```
+
+```tsx
+import { z } from "zod";
+import { A2uiClient } from "@copilotkit/a2ui/react";
+import type { A2uiReply } from "@copilotkit/a2ui/react";
+import {
+  ActionSchemaV1,
+  DynamicStringSchemaV1,
+  createCatalog,
+} from "@copilotkit/a2ui/react-catalog";
+
+const catalog = createCatalog(
+  {
+    Badge: {
+      description: "A short status label that the user can click",
+      props: z.object({
+        label: DynamicStringSchemaV1,
+        action: ActionSchemaV1.optional(),
+      }),
+    },
+  },
+  {
+    Badge: ({ props }) => (
+      <button
+        type="button"
+        className="badge"
+        onClick={() => void props.action?.()}
+      >
+        {props.label}
+      </button>
+    ),
+  },
+  { includeBasicCatalog: true },
+);
+
+export function AgentUi(props: {
+  messages: A2uiReply[];
+  onAction: (message: unknown) => void;
+}) {
+  return (
+    <A2uiClient
+      messages={props.messages}
+      onAction={props.onAction}
+      catalogs={[catalog]}
+      components={catalog.domComponents}
+    />
+  );
+}
+```
+
+Send `a2uiInstructions(catalog)` to the agent, so that it knows `Badge`. With `includeBasicCatalog: true`, the agent can also use the basic components. If a custom component has the name of a basic one, the custom component is used.
+
+Your component gets `props`, `children(id, basePath?)` and `dispatch(action)`. The prop schemas control what `props` holds:
+
+- `DynamicStringSchemaV1`, `DynamicNumberSchemaV1`, `DynamicBooleanSchemaV1`, `DynamicStringListSchemaV1`: the agent can bind the prop to data. You get the current value, and a `set<Prop>` setter (for example `setLabel`) that writes the data.
+- `ActionSchemaV1`: a function that sends the action.
+- `ChildListSchemaV1`: a list of ids and `{ id, basePath }` items. Render each one with `children(item.id, item.basePath)`.
+- Other Zod types: the value as the agent wrote it.
+
+In a CopilotKit app, the catalog is also a renderer: pass `generativeUI={{ renderer: catalog }}`. For a theme or `onError`, pass `catalog.renderer({ theme })`.
+
+Upgrading from `@copilotkit/a2ui-renderer`? Import `createCatalog` and the schema helpers from `@copilotkit/a2ui/react-catalog`. The names do not change. `copilotkit migrate` changes the imports for you.
+
 ## Styles
 
 `mountA2ui`, `A2uiClient` and `useA2ui` add one `<style>` element to the page. To put the `basicCatalogStyles` string in your own CSS, pass `styles: false`. The rules have zero specificity, so your CSS wins. Theme them with CSS custom properties:
@@ -201,13 +272,15 @@ The engine uses the names of `@a2ui/web_core` for the parts that it has.
 This package adds its own names on top:
 
 - `@copilotkit/a2ui`: `a2uiInstructions`, `createA2uiTextReader`, `splitA2uiText`, `stripA2uiFences`, `readActionMessage`.
-- `@copilotkit/a2ui/dom`: `mountA2ui`.
+- `@copilotkit/a2ui/dom`: `mountA2ui`, `a2uiRenderer`.
 - `@copilotkit/a2ui/react`: `A2uiClient`, `useA2ui`, `A2uiSurfaces`.
+- `@copilotkit/a2ui/react-catalog`: `createCatalog` and the Zod prop schemas.
 
 ## Size
 
 Measured minified and gzipped:
 
 - `@copilotkit/a2ui`: about 19.1 kB.
-- `@copilotkit/a2ui/dom`: about 10.7 kB, and it uses the engine above.
-- `@copilotkit/a2ui/react`: 641 bytes, and it uses the two entries above.
+- `@copilotkit/a2ui/dom`: about 11.8 kB, and it uses the engine above.
+- `@copilotkit/a2ui/react`: 702 bytes, and it uses the two entries above.
+- `@copilotkit/a2ui/react-catalog`: about 2.9 kB, and it uses the engine, the DOM entry, React, React DOM and Zod.

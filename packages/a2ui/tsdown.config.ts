@@ -5,11 +5,12 @@ import { defineConfig } from "tsdown";
 const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "src");
 const domDir = resolve(srcDir, "dom");
 const reactDir = resolve(srcDir, "react");
+const reactCatalogDir = resolve(srcDir, "react-catalog");
 
 const isIn = (dir: string, path: string) => path.startsWith(dir + sep);
 
 /**
- * The dom and react entries import the rest of the package through relative
+ * The dom, react and react-catalog entries import the rest of the package through relative
  * paths. This plugin turns each import that leaves the entry's folder into
  * an import of the package itself (`@copilotkit/a2ui` for the engine,
  * `@copilotkit/a2ui/dom` for the renderer), so no entry holds a second copy
@@ -42,10 +43,17 @@ const shared = {
   dts: true,
   sourcemap: true,
   target: "es2022",
-  external: ["@copilotkit/a2ui", "@copilotkit/a2ui/dom", "react"],
+  external: [
+    "@copilotkit/a2ui",
+    "@copilotkit/a2ui/dom",
+    "react",
+    "react-dom",
+    "react-dom/client",
+    "zod",
+  ],
 };
 
-function entry(name: "dom" | "react", dir: string) {
+function entry(name: "dom" | "react" | "react-catalog", dir: string) {
   return {
     ...shared,
     entry: { index: `src/${name}/index.ts` },
@@ -63,4 +71,5 @@ export default defineConfig([
   { ...shared, entry: { index: "src/index.ts" }, outDir: "dist", clean: true },
   entry("dom", domDir),
   entry("react", reactDir),
+  entry("react-catalog", reactCatalogDir),
 ]);

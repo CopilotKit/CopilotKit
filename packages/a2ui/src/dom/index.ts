@@ -1,5 +1,17 @@
 export { mountA2ui } from "./mount";
 export type { MountedA2ui, MountA2uiOptions } from "./mount";
+export { a2uiRenderer } from "./generative-ui-renderer";
+export type {
+  A2uiCatalogFunctionJson,
+  A2uiCatalogJson,
+  A2uiGenerativeUIRenderer,
+  A2uiRendererCatalog,
+  A2uiRendererAction,
+  A2uiRendererError,
+  A2uiRendererOptions,
+  A2uiRendererProps,
+  A2uiRendererView,
+} from "./generative-ui-renderer";
 export { renderSurface } from "./renderer";
 export type {
   ChildOptions,
@@ -13,6 +25,7 @@ export type { AttrValue, ElChild, UrlKind } from "./bind";
 export {
   basicDomCatalog,
   basicCatalogStyles,
+  basicCatalogThemeVariables,
   injectBasicCatalogStyles,
 } from "./basic-catalog";
 export {

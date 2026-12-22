@@ -19,6 +19,9 @@
       ],
       "react": [
         "./dist/react/index.d.cts"
+      ],
+      "react-catalog": [
+        "./dist/react-catalog/index.d.cts"
       ]
     }
   },
@@ -34,6 +37,10 @@
     "./react": {
       "import": "./dist/react/index.mjs",
       "require": "./dist/react/index.cjs"
+    },
+    "./react-catalog": {
+      "import": "./dist/react-catalog/index.mjs",
+      "require": "./dist/react-catalog/index.cjs"
     },
     "./package.json": "./package.json"
   },
@@ -66,10 +73,18 @@
     }
   },
   "peerDependencies": {
-    "react": ">=18"
+    "react": ">=18",
+    "react-dom": ">=18",
+    "zod": "^4.2.0"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "zod": {
       "optional": true
     }
   },
@@ -78,12 +93,14 @@
     "@testing-library/react": "^16.1.0",
     "@types/node": "^22.15.3",
     "@types/react": "^19",
+    "@types/react-dom": "^19.0.2",
     "jsdom": "^25.0.1",
     "react": "^19",
     "react-dom": "^19",
     "tsdown": "^0.20.3",
     "typescript": "5.8.2",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "zod": "^4.2.0"
   },
   "engines": {
     "node": ">=20"
