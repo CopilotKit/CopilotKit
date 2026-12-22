@@ -787,6 +787,15 @@ describe("image gate runner lifecycle orchestration", () => {
     );
   });
 
+  it("rejects a cut-off instance list instead of reporting missing services", async () => {
+    const data = permanentInventory();
+    const { node } = data.project!.services.edges[0];
+    node.serviceInstances = { pageInfo: { hasNextPage: true }, edges: [] };
+    await expect(runRailwayImageGate({ data, now: NOW })).rejects.toThrow(
+      `incomplete instance list for: ${node.name}`,
+    );
+  });
+
   it("rejects contradictory permanent flags at runner entry", async () => {
     const entry = SERVICES["showcase-mastra"];
     try {
