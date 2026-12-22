@@ -1,6 +1,10 @@
 import React, { useContext, useInsertionEffect, useMemo } from "react";
 import type { ComponentType } from "react";
-import { ɵsplitMessageFences } from "@copilotkit/core/generative-ui";
+import { splitA2UIMarkdown } from "@copilotkit/core";
+import {
+  getMarkdownSurfaceSource,
+  ɵsplitMessageFences,
+} from "@copilotkit/core/generative-ui";
 import {
   GENERATIVE_UI_CHAT_TARGET,
   GENERATIVE_UI_ROOT_ID,
@@ -133,6 +137,56 @@ function ChatSurface({
   );
 }
 
+/** One part of a message: prose, or the surface of a fence. */
+type MessagePart =
+  | { kind: "markdown"; key: string; text: string }
+  | { kind: "surface"; surfaceId: string };
+
+/**
+ * The parts of a message whose surfaces the runtime made: each UI fence is
+ * one surface, found by the id that `ɵsplitMessageFences` gives it.
+ */
+function runtimeFenceParts(content: string, messageId: string) {
+  return ɵsplitMessageFences(content, messageId).map<MessagePart>(
+    (part, index) =>
+      part.kind === "markdown"
+        ? { kind: "markdown", key: `md-${index}`, text: part.text }
+        : { kind: "surface", surfaceId: part.surfaceId },
+  );
+}
+
+/**
+ * The parts of a message whose ```a2ui fences the client reads, as it does
+ * for a `generativeUI.renderer`. The markdown source of the root built the
+ * surfaces of the fences, and lifted prose out of them. A fence renders the
+ * blocks it created: nothing when it updates a surface of an earlier fence,
+ * or writes to a named target.
+ */
+function clientFenceParts(
+  runtime: GenerativeUIRuntime,
+  threadId: string,
+  content: string,
+  messageId: string,
+) {
+  const source = getMarkdownSurfaceSource(runtime);
+  const segments = splitA2UIMarkdown(content);
+  return segments.flatMap<MessagePart>((segment, index) => {
+    if (segment.type === "markdown") {
+      return [{ kind: "markdown", key: `md-${index}`, text: segment.text }];
+    }
+    const blocks = source.getFenceBlocks(threadId, messageId, segment.index);
+    return (blocks ?? []).map<MessagePart>((block, blockIndex) =>
+      block.kind === "markdown"
+        ? {
+            kind: "markdown",
+            key: `md-${index}-${blockIndex}`,
+            text: block.markdown,
+          }
+        : block,
+    );
+  });
+}
+
 /**
  * Experimental. Renders an assistant message of the markdown transport.
  * Prose renders as markdown. In place of each UI fence (```a2ui, or
@@ -159,14 +213,22 @@ export function MarkdownSurfaces({
 }: MarkdownSurfacesProps) {
   const runtime = useRequiredGenerativeUIRuntime();
   const chatThreadId = useCopilotChatConfiguration()?.threadId;
+  // Renders again when the manager changes: the markdown source changes the
+  // fence blocks of a message when it gives the manager new surfaces.
   useManagerVersion(runtime);
   const Wrapper =
     useContext(GenerativeUIChatSlotContext) ?? DefaultMarkdownChatSurface;
-  const parts = useMemo(
-    () => ɵsplitMessageFences(content, messageId),
-    [content, messageId],
-  );
   const threadId = chatThreadId ?? runtime.manager.getActiveThread();
+  // With a renderer, the runtime leaves the fences to the client.
+  const readsFences = runtime.renderer !== undefined;
+  const runtimeParts = useMemo(
+    () => (readsFences ? undefined : runtimeFenceParts(content, messageId)),
+    [readsFences, content, messageId],
+  );
+  let parts = runtimeParts ?? [];
+  if (readsFences && threadId) {
+    parts = clientFenceParts(runtime, threadId, content, messageId);
+  }
 
   return (
     <>
@@ -175,7 +237,7 @@ export function MarkdownSurfaces({
         if (part.kind === "markdown") {
           return (
             <ProviderMarkdown
-              key={`md-${index}`}
+              key={part.key}
               {...markdownProps}
               content={part.text}
               isStreaming={isStreaming && isLast}

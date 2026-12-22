@@ -352,7 +352,9 @@ const textChunk = (messageId: string, delta: string): BaseEvent =>
   ({ type: EventType.TEXT_MESSAGE_CHUNK, messageId, delta }) as BaseEvent;
 
 describe("markdown transport context", () => {
-  function setup(config: Partial<GenerativeUIMarkdownConfig> = {}) {
+  function setup(
+    config: Partial<Omit<GenerativeUIMarkdownConfig, "renderer">> = {},
+  ) {
     CapturingAgent.inputs = [];
     const agent = new CapturingAgent("default");
     const other = new CapturingAgent("other");

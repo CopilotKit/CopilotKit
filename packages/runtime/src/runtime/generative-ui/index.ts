@@ -1,3 +1,4 @@
+export { A2UIPassThroughMiddleware } from "./a2ui-passthrough-middleware";
 export {
   CopilotKitStandardUIMiddleware,
   StandardUIThreads,

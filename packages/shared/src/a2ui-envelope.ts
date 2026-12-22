@@ -61,6 +61,12 @@ export interface CopilotKitUIEnvelope {
        * structured form of the user message that the event added.
        */
       copilotkit_action?: A2UIActionMessage;
+      /**
+       * "a2ui": the client draws plain A2UI with its own renderer, and the
+       * catalog is that renderer's A2UI catalog. The runtime must pass the
+       * A2UI through as it is, with no Standard UI. Not there: Standard UI.
+       */
+      copilotkit_renderer?: "a2ui";
     };
   };
 }
@@ -216,7 +222,9 @@ function isExtensions(value: unknown): value is Extensions {
     Array.isArray(value.copilotkit_targets) &&
     value.copilotkit_targets.every(isTarget) &&
     isRecordOf(value.copilotkit_surfaces, isSurfaceEntry) &&
-    typeof value.copilotkit_contextSent === "boolean"
+    typeof value.copilotkit_contextSent === "boolean" &&
+    (value.copilotkit_renderer === undefined ||
+      value.copilotkit_renderer === "a2ui")
   );
 }
 
@@ -253,6 +261,28 @@ export function readCopilotKitUIEnvelope(forwardedProps: unknown) {
   if (!isRecord(namespace)) return undefined;
   const envelope = namespace.ui;
   return isEnvelope(envelope) ? envelope : undefined;
+}
+
+/**
+ * Reads the renderer flag from the generative UI envelope of a run.
+ *
+ * Returns `"a2ui"` when the client draws plain A2UI with its own renderer.
+ * Then the runtime passes the A2UI through, with no Standard UI. Returns
+ * `undefined` when there is no flag, no envelope, or a malformed envelope
+ * (see `readCopilotKitUIEnvelope`).
+ *
+ * @param forwardedProps - The `forwardedProps` of the run input.
+ *
+ * @example
+ * ```ts
+ * if (readCopilotKitUIRenderer(input.forwardedProps) === "a2ui") {
+ *   // Pass the A2UI operations through. Do not convert to Standard UI.
+ * }
+ * ```
+ */
+export function readCopilotKitUIRenderer(forwardedProps: unknown) {
+  return readCopilotKitUIEnvelope(forwardedProps)?.metadata.extensions
+    .copilotkit_renderer;
 }
 
 /**

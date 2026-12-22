@@ -1,0 +1,164 @@
+---
+title: "Draw surfaces with an A2UI renderer"
+icon: "lucide/Brush"
+description: "Render the A2UI of your agent in the CopilotKit chat with a2uiRenderer from @copilotkit/a2ui, in React, Angular, and Vue."
+---
+
+Your agent writes A2UI, and you want the CopilotKit chat to show it as A2UI. Pass `a2uiRenderer()` from `@copilotkit/a2ui` to `generativeUI` as the `renderer`. CopilotKit then sends the A2UI catalog of the renderer to the agent, and the renderer draws every surface that the agent sends.
+
+Is your agent new, with no A2UI of its own? Use [Components and surfaces](/generative-ui/components) instead. That is what CopilotKit uses when you give no `renderer`.
+
+## Set up the renderer
+
+<Steps>
+<Step>
+### Install the package
+
+```bash
+npm install @copilotkit/a2ui
+```
+</Step>
+
+<Step>
+### Pass the renderer to the provider
+
+<Tabs groupId="frontend_framework" items={["React", "Angular", "Vue"]} persist>
+  <Tab value="React">
+    ```tsx title="app/providers.tsx"
+    "use client";
+    import { CopilotKitProvider } from "@copilotkit/react-core";
+    import { a2uiRenderer } from "@copilotkit/a2ui/dom";
+
+    const renderer = a2uiRenderer();
+
+    export function Providers({ children }: { children: React.ReactNode }) {
+      return (
+        <CopilotKitProvider runtimeUrl="/api/copilotkit" generativeUI={{ renderer }}>
+          {children}
+        </CopilotKitProvider>
+      );
+    }
+    ```
+  </Tab>
+  <Tab value="Angular">
+    ```ts title="src/app/app.config.ts"
+    import type { ApplicationConfig } from "@angular/core";
+    import { provideCopilotKit } from "@copilotkit/angular";
+    import { provideGenerativeUI } from "@copilotkit/angular/generative-ui";
+    import { a2uiRenderer } from "@copilotkit/a2ui/dom";
+
+    export const appConfig: ApplicationConfig = {
+      providers: [
+        provideCopilotKit({ runtimeUrl: "/api/copilotkit" }),
+        provideGenerativeUI({ renderer: a2uiRenderer() }),
+      ],
+    };
+    ```
+  </Tab>
+  <Tab value="Vue">
+    ```vue title="src/App.vue"
+    <script setup lang="ts">
+    import { CopilotChat, CopilotKitProvider } from "@copilotkit/vue";
+    import { a2uiRenderer } from "@copilotkit/a2ui/dom";
+
+    const renderer = a2uiRenderer();
+    </script>
+
+    <template>
+      <CopilotKitProvider runtime-url="/api/copilotkit" :generativeUI="{ renderer }">
+        <CopilotChat />
+      </CopilotKitProvider>
+    </template>
+    ```
+  </Tab>
+</Tabs>
+
+Create the renderer one time, outside of a component, so that each render gets the same renderer.
+
+`a2uiRenderer()` with no options draws the 18 basic A2UI components.
+</Step>
+
+<Step>
+### Set the A2UI version of the agent
+
+An agent that writes A2UI 1.0 needs no runtime option. If the agent writes A2UI v0.9, set `format: a2uiV09()` on the runtime:
+
+```ts title="app/api/copilotkit/route.ts"
+import { HttpAgent } from "@ag-ui/client";
+import { CopilotKitRuntime, a2uiV09 } from "@copilotkit/runtime";
+
+const runtime = new CopilotKitRuntime({
+  agents: { default: new HttpAgent({ url: "http://localhost:8000/" }) },
+  generativeUI: { format: a2uiV09() },
+});
+```
+</Step>
+</Steps>
+
+Ask the agent for UI, for example "Show me a form to book a table". The chat shows the surface with the basic A2UI components. When you click a button that has an action, the agent gets the action.
+
+## What the runtime does
+
+The client tells the runtime that it has an A2UI renderer. The runtime then gives the agent A2UI:
+
+- **An agent that calls tools** gets the `render_ui` tool and the catalog of your renderer. It writes A2UI 1.0 operations.
+- **An agent on `a2uiV09()`** gets the `render_a2ui` tool and a v0.9 schema of the catalog. The runtime converts its surfaces to A2UI 1.0.
+- **An agent that sends its own A2UI surfaces**, for example a Google ADK agent, needs no tool. The runtime converts v0.9 surfaces to 1.0 and passes 1.0 surfaces through.
+- **An agent on the [markdown transport](/generative-ui/components/markdown-mode)** writes ` ```a2ui ` fences in its reply.
+
+The renderer draws every surface: in the chat, in a [named area of the page](/generative-ui/components/surfaces), and in markdown fences. A user action goes back to the agent. A v0.9 agent gets the action in the v0.9 form.
+
+## Theme the surfaces
+
+Pass a `theme` to `generativeUI`. It takes the same variable names as [Theme the components](/generative-ui/components/theming):
+
+```tsx title="app/providers.tsx"
+"use client";
+import { CopilotKitProvider } from "@copilotkit/react-core";
+import { a2uiRenderer } from "@copilotkit/a2ui/dom";
+
+const renderer = a2uiRenderer();
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="/api/copilotkit"
+      generativeUI={{
+        renderer,
+        theme: {
+          "--a2ui-color-accent": "#d97706",
+          "--a2ui-font-family": "Inter, sans-serif",
+          "--a2ui-radius-md": "10px",
+          dark: { "--a2ui-color-surface": "#1f2937" },
+        },
+      }}
+    >
+      {children}
+    </CopilotKitProvider>
+  );
+}
+```
+
+The basic A2UI components read these variables:
+
+| Variable | What it sets |
+| --- | --- |
+| `--a2ui-color-accent`, `--a2ui-color-on-accent` | The main color (buttons, links, checkboxes), and the text on it |
+| `--a2ui-color-text-default`, `--a2ui-color-text-secondary` | Text and muted text |
+| `--a2ui-color-text-danger` | Error text |
+| `--a2ui-color-surface`, `--a2ui-color-border-default` | Input and button backgrounds, and borders |
+| `--a2ui-radius-md`, `--a2ui-font-family` | Corner radius and font |
+
+The `dark` values apply in dark mode. In Angular and Vue, pass the same `theme` next to `renderer`.
+
+## Options of `a2uiRenderer`
+
+- `catalog` or `catalogs`: your own components. See [Add your own components](/generative-ui/a2ui/client-renderer-components).
+- `components`: the DOM renderers by component name. The default is `basicDomCatalog`.
+- `styles`: set `false` to keep the CSS of the basic components out of the page.
+- `theme`: variable values for every surface. The `theme` of `generativeUI` wins over it.
+- `onError`: gets each validation and render error. `errorBoundary.onError` of `generativeUI` also gets them.
+
+## Your agent's A2UI renders in the chat
+
+The agent writes A2UI, CopilotKit sends it the catalog, and the renderer draws each surface in your app. To draw your own design system, continue with [Add your own components](/generative-ui/a2ui/client-renderer-components).

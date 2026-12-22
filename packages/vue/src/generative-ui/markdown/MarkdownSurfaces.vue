@@ -24,6 +24,10 @@ export interface MarkdownSurfacesProps {
  * - a surface for a named target renders nothing here:
  *   `<GenerativeUISurface id>` renders it.
  *
+ * With a `generativeUI.renderer`, the client reads the ```a2ui fences
+ * itself (the root syncs them into the manager), and the renderer draws
+ * their surfaces in the same places.
+ *
  * Use it inside `<CopilotKitProvider :generativeUI="{ ui, transport: 'markdown' }">`.
  * `CopilotChatAssistantMessage` uses it there on its own.
  *
@@ -33,13 +37,18 @@ export interface MarkdownSurfacesProps {
  * ```
  */
 import { computed } from "vue";
-import { ɵsplitMessageFences } from "@copilotkit/core/generative-ui";
+import { splitA2UIMarkdown } from "@copilotkit/core";
+import {
+  getMarkdownSurfaceSource,
+  ɵsplitMessageFences,
+} from "@copilotkit/core/generative-ui";
 import type { ManagedSurface } from "@copilotkit/core/generative-ui";
 import {
   GENERATIVE_UI_CHAT_TARGET,
   GENERATIVE_UI_ROOT_ID,
 } from "@copilotkit/shared";
 import type { GenerativeUIRejectedOperation } from "@copilotkit/shared";
+import type { AnyGenerativeUI } from "@copilotkit/shared/generative-ui";
 import { useCopilotChatConfiguration } from "../../providers/useCopilotChatConfiguration";
 import { GenerativeUIChatSurfaceOutlet } from "../chat";
 import { useManagerVersion } from "../hooks";
@@ -97,10 +106,52 @@ function surfacePart(
   return part;
 }
 
+/**
+ * The parts of a message whose ```a2ui fences the client reads: each fence
+ * gives the blocks of its latest sync, prose split off around a surface
+ * included. Keys follow the surfaces, so a surface keeps its element when
+ * prose splits off around it during streaming.
+ */
+function clientFenceParts(current: GenerativeUIRuntime, threadId: string) {
+  // The engine types `ui` with function and class components. The source
+  // never reads the components.
+  const ui: AnyGenerativeUI = current.ui;
+  const source = getMarkdownSurfaceSource({ manager: current.manager, ui });
+  const result: Part[] = [];
+  const segments = splitA2UIMarkdown(props.content);
+  segments.forEach((segment, index) => {
+    if (segment.type === "markdown") {
+      result.push({ kind: "markdown", key: `md-${index}`, text: segment.text });
+      return;
+    }
+    const blocks = source.getFenceBlocks(
+      threadId,
+      props.messageId,
+      segment.index,
+    );
+    let surfaceCount = 0;
+    for (const block of blocks ?? []) {
+      if (block.kind === "markdown") {
+        result.push({
+          kind: "markdown",
+          key: `md-${index}-${surfaceCount}`,
+          text: block.markdown,
+        });
+        continue;
+      }
+      surfaceCount += 1;
+      const part = surfacePart(current, threadId, block.surfaceId);
+      if (part) result.push(part);
+    }
+  });
+  return result;
+}
+
 const parts = computed(() => {
   void version.value;
   const current = runtime.value;
   const threadId = chat.value?.threadId ?? current.manager.getActiveThread();
+  if (current.renderer && threadId) return clientFenceParts(current, threadId);
   const result: Part[] = [];
   fences.value.forEach((fence, index) => {
     if (fence.kind === "markdown") {

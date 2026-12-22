@@ -23,6 +23,7 @@ import type {
   ɵCopilotKitLearningOptions,
   ɵCopilotKitProviderBaseOptions,
 } from "@copilotkit/core";
+import type { GenerativeUIRenderer } from "@copilotkit/core/generative-ui";
 import type {
   GenerativeUI,
   GenerativeUIDefinitions,
@@ -122,18 +123,24 @@ export interface CopilotKitConfig extends Pick<
    * @deprecated Use `provideGenerativeUI` from
    * `@copilotkit/angular/generative-ui`. `provideCopilotKit` passes `a2ui` on
    * to generative UI: `a2ui: { catalog, theme }` works as
-   * `provideGenerativeUI({ ui: catalog, theme })`. When the app also calls
+   * `provideGenerativeUI({ ui: catalog, theme })`, or as
+   * `provideGenerativeUI({ renderer: catalog, theme })` when `catalog` is a
+   * renderer. When the app also calls
    * `provideGenerativeUI`, its options win. The other v0.9 options
    * (`onAction`, `loadingComponent`, `recovery`, `includeSchema`) have no 2.0
    * equivalent. See https://docs.copilotkit.ai/generative-ui/components/from-a2ui
    */
   a2ui?: {
     /**
-     * A UI from `createGenerativeUI` of `@copilotkit/angular/generative-ui`.
-     * It is the `ui` of `provideGenerativeUI`. Without it, generative UI
-     * stays off, unless the app calls `provideGenerativeUI`.
+     * A UI from `createGenerativeUI` of `@copilotkit/angular/generative-ui`,
+     * which is the `ui` of `provideGenerativeUI`. Or a renderer such as
+     * `a2uiRenderer()` from `@copilotkit/a2ui/dom`, which is the `renderer`
+     * of `provideGenerativeUI`. Without it, generative UI stays off, unless
+     * the app calls `provideGenerativeUI`.
      */
-    catalog?: GenerativeUI<GenerativeUIDefinitions, Type<unknown>>;
+    catalog?:
+      | GenerativeUI<GenerativeUIDefinitions, Type<unknown>>
+      | GenerativeUIRenderer;
     /**
      * Values for the `--a2ui-*` CSS variables, or a signal of them. It is the
      * `theme` of `provideGenerativeUI`.
@@ -164,7 +171,8 @@ export const ɵCOPILOTKIT_A2UI_CONFIG = new InjectionToken<
  * option. `@copilotkit/angular/generative-ui` sets them when it loads: this
  * entry cannot import that one, not even lazily (ng-packagr rejects the
  * cycle). An app that passes a catalog has loaded it, because the catalog
- * comes from its `createGenerativeUI`.
+ * comes from its `createGenerativeUI`. An app that passes a renderer must
+ * import the entry itself.
  */
 let a2uiGenerativeUIProviders: (() => EnvironmentProviders) | undefined;
 
@@ -184,7 +192,7 @@ function a2uiCatalogProviders() {
   if (isDevMode()) {
     console.warn(
       "[CopilotKit] The `a2ui.catalog` of `provideCopilotKit` renders with `@copilotkit/angular/generative-ui`, which the app did not load. " +
-        "Create the catalog with `createGenerativeUI` from `@copilotkit/angular/generative-ui`, or add `provideGenerativeUI({ ui })` to the application providers.",
+        "Create the catalog with `createGenerativeUI` from `@copilotkit/angular/generative-ui`, or add `provideGenerativeUI({ ui })` (or `provideGenerativeUI({ renderer })` for an A2UI renderer) to the application providers.",
     );
   }
   return [];

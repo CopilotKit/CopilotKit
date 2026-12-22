@@ -557,8 +557,6 @@ interface MigrateSourceOptions {
    * JavaScript. In "tsx", `<T>value` parses as JSX.
    */
   language: string;
-  /** The file the code is in. A2UI reads the modules it imports from there. */
-  filename: string;
   /**
    * Whether the code can have JSX. Must be `false` for "typescript": that
    * grammar has no JSX node kinds, and a rule that names one throws.
@@ -594,7 +592,7 @@ interface MigrateSourceOptions {
  * code is kept.
  *
  * ```ts
- * migrateSource(code, { language: "typescript", filename, jsx: false });
+ * migrateSource(code, { language: "typescript", jsx: false });
  * ```
  */
 export function migrateSource(code: string, options: MigrateSourceOptions) {
@@ -895,7 +893,6 @@ export function migrateSource(code: string, options: MigrateSourceOptions) {
   const a2ui = migrateA2UI(
     afterAngular === null ? rootNode : reparse(afterAngular),
     reparse,
-    options.filename,
   );
   const afterA2UI = a2ui ?? afterAngular;
   const kitNames = migrateKitNames(
@@ -917,7 +914,6 @@ export function migrateSource(code: string, options: MigrateSourceOptions) {
 const codemod: Codemod<Lang> = async (root, options) =>
   migrateSource(root.root().text(), {
     language: options.language,
-    filename: root.filename(),
     // `.ts` files use the typescript grammar, which has no JSX node kinds.
     jsx: !/\.[mc]?ts$/.test(root.filename()),
   });

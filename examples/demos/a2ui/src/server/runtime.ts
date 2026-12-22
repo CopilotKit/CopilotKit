@@ -5,7 +5,7 @@ import {
   CopilotKitRuntime,
   createCopilotKitRuntimeHandler,
 } from "@copilotkit/runtime";
-import { AGENT_ID } from "../lib/agent";
+import { A2UI_BASIC_AGENT_ID, AGENT_ID } from "../lib/agent";
 import { serverFeatures } from "../lib/features";
 
 /** Clerk and Intelligence keys all set: readers sign in and keep threads. */
@@ -52,6 +52,12 @@ function deskAgent(userId: string | null) {
   });
 }
 
+/** The agent of the `/a2ui-client` page; see `agent/src/research_desk/basic_ui.py`. */
+const basicAgent = new HttpAgent({
+  url: new URL("a2ui-basic", agentUrl).toString(),
+  headers: agentSecret ? { "x-desk-agent-secret": agentSecret } : {},
+});
+
 /**
  * For signed-in readers: Intelligence keeps the threads. `identifyUser`
  * gives Intelligence the Clerk user, so each reader sees only their own
@@ -64,7 +70,10 @@ function deskAgent(userId: string | null) {
  */
 const readerRuntime = stateful
   ? new CopilotKitRuntime({
-      agents: async () => ({ [AGENT_ID]: deskAgent(await readerId()) }),
+      agents: async () => ({
+        [AGENT_ID]: deskAgent(await readerId()),
+        [A2UI_BASIC_AGENT_ID]: basicAgent,
+      }),
       intelligence: new CopilotKitIntelligence({
         apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
       }),
@@ -82,7 +91,10 @@ const readerRuntime = stateful
  * visit, and the agent has no reader, so no connected apps.
  */
 const signedOutRuntime = new CopilotKitRuntime({
-  agents: { [AGENT_ID]: deskAgent(null) },
+  agents: {
+    [AGENT_ID]: deskAgent(null),
+    [A2UI_BASIC_AGENT_ID]: basicAgent,
+  },
 });
 
 /** Stateless there is no reader runtime; `readerId()` is always null then. */

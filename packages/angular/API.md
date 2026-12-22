@@ -409,6 +409,7 @@ engine from `@copilotkit/core/generative-ui`.
 - `GenerativeUILightbox`
 - `GenerativeUIMarkdownConfig`
 - `GenerativeUINodeContext`
+- `GenerativeUIRenderer`
 - `GenerativeUIRuntime`
 - `GenerativeUISlotKind`
 - `GenerativeUIStateOf`

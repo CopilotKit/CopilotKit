@@ -6,6 +6,7 @@ import { OpenGenerativeUIMiddleware } from "../../event-transforms";
 import { MCPAppsMiddleware } from "@ag-ui/mcp-apps-middleware";
 import { MCPMiddleware } from "@ag-ui/mcp-middleware";
 import {
+  A2UIPassThroughMiddleware,
   A2UIV09BridgeMiddleware,
   CopilotKitStandardUIMiddleware,
   StandardUIThreads,
@@ -112,6 +113,13 @@ export function configureAgentForRequest(params: {
    * run (`forwardedProps.copilotkit.ui`). Not set when the run has no envelope.
    */
   providerGenerativeUITransport?: CopilotKitUIEnvelope["metadata"]["extensions"]["copilotkit_transport"];
+  /**
+   * The renderer flag of the generative UI envelope of this run. `"a2ui"`:
+   * the client draws plain A2UI with its own renderer, so the run gets the
+   * A2UI pass-through and no Standard UI. Not set for Standard UI, and when
+   * the run has no envelope.
+   */
+  providerGenerativeUIRenderer?: CopilotKitUIEnvelope["metadata"]["extensions"]["copilotkit_renderer"];
   /** Retain proxy rejection even when no server is available to this agent. */
   isMcpProxyRequest?: boolean;
 }): void {
@@ -136,6 +144,17 @@ export function configureAgentForRequest(params: {
   const isA2UIBridgeRun = isGenerativeUIRun && transport !== "markdown";
   const format = resolveGenerativeUIFormat(generativeUI, agentId);
   const isV09Agent = isA2UIV09Format(format);
+  // The client draws plain A2UI (`generativeUI.renderer`): no Standard UI.
+  // A v0.9 agent on the tool transport has the bridge and `A2UIMiddleware`
+  // (below). Every other renderer run gets the A2UI pass-through: render_ui
+  // with A2UI 1.0 operations, or the ```a2ui fence guide.
+  const isRendererRun =
+    isGenerativeUIRun &&
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- the package compiles without strictNullChecks, so the type leaves out undefined
+    params.providerGenerativeUIRenderer === "a2ui";
+  const isA2UIPassThroughRun =
+    isRendererRun && (transport === "markdown" || !isV09Agent);
+  const isStandardUIRun = isGenerativeUIRun && !isV09Agent && !isRendererRun;
 
   if (isA2UIBridgeRun) {
     // The bridge comes first, so it is the outermost middleware: it changes
@@ -197,9 +216,12 @@ export function configureAgentForRequest(params: {
     }
   }
 
-  // A v0.9 agent gets `render_a2ui` (above). Every other agent gets the
-  // Standard UI middleware: `render_ui` or fences, and backend tool results.
-  if (isGenerativeUIRun && !isA2UIV09Format(format)) {
+  // A v0.9 agent gets `render_a2ui` (above). A renderer run gets the A2UI
+  // pass-through. Every other agent gets the Standard UI middleware:
+  // `render_ui` or fences, and backend tool results.
+  if (isA2UIPassThroughRun) {
+    agent.use(new A2UIPassThroughMiddleware());
+  } else if (isStandardUIRun) {
     agent.use(
       new CopilotKitStandardUIMiddleware({
         format,

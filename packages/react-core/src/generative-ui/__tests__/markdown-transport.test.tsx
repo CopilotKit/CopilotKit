@@ -98,7 +98,9 @@ function AddToCart() {
 
 type CopilotKit = ReturnType<typeof useCopilotKit>["copilotkit"];
 
-function setup(config: Partial<GenerativeUIMarkdownConfig> = {}) {
+function setup(
+  config: Partial<Omit<GenerativeUIMarkdownConfig, "renderer">> = {},
+) {
   CapturingAgent.inputs = [];
   const agent = new CapturingAgent();
   const other = new CapturingAgent();

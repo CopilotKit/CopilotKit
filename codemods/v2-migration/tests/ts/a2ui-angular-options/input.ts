@@ -13,3 +13,10 @@ export const noCatalog = [
     a2ui: { theme: myTheme },
   }),
 ];
+
+export const unmappedOptions = [
+  provideCopilotKit({
+    runtimeUrl: "/api/copilotkit",
+    a2ui: { catalog: appUI, recovery: true },
+  }),
+];

@@ -23,7 +23,7 @@ In a Vue app, the codemod changed the `.ts` and `.js` files and the `<script>` b
 - **Read the docs link in the TODO** before you rewrite a call. The link points at the exact 2.0 API.
 - **Delete each TODO comment once its code is fixed.** A TODO left in the file means the work is not done.
 - **Markdown lost features by default.** The built-in renderer does no syntax highlighting, math, or mermaid diagrams. Before you delete a Streamdown prop, read the "Markdown rendering" section of `references/mappings.md`.
-- **A converted A2UI catalog still needs its components rewritten.** Each component under a renderer TODO still reads `props.x`, calls `children(id)` or calls `dispatch`. Rewrite it to take plain props, slots and events, as the "A2UI v0.9 to generative UI" section of `references/mappings.md` shows. Write a real `description` for each component: the agent reads it to choose components.
+- **An A2UI app keeps its catalog.** `createCatalog` from `@copilotkit/a2ui/react-catalog` takes the same definitions and renderers as in 1.x, and `generativeUI={{ renderer: a2uiRenderer({ catalog }) }}` draws it. Do not rewrite the components for `createGenerativeUI`. Fix the A2UI TODOs as the "A2UI" section of `references/mappings.md` shows.
 - **Keep behavior the same.** If a v1 feature has no 2.0 equivalent, stop and ask the user before you drop it.
 - **A model adapter reads its API key when it is created.** `openaiText("gpt-5")` and the other TanStack AI adapters throw without the key. A `BuiltInAgent` that a Next.js route creates at module level then fails `next build` on a machine without the key. Create the runtime on the first request instead: `let handler; export const POST = (req) => (handler ??= createCopilotKitRuntimeHandler({ runtime: createRuntime(), ... }))(req);`.
 
@@ -33,7 +33,8 @@ In a Vue app, the codemod changed the `.ts` and `.js` files and the `<script>` b
 2. Fix each TODO with `references/mappings.md`, then delete the comment.
 3. Update `package.json`:
    - set every `@copilotkit/*` dependency to the same 2.x version;
-   - remove `@copilotkit/react-ui`, `@copilotkit/react-textarea`, `@copilotkit/runtime-client-gql`, and `@copilotkit/a2ui-renderer` (2.0 has no v0.9 client). Remove a `zod-v3` alias if the code no longer imports it;
+   - remove `@copilotkit/react-ui`, `@copilotkit/react-textarea`, `@copilotkit/runtime-client-gql`, and `@copilotkit/a2ui-renderer`. Remove a `zod-v3` alias if the code no longer imports it;
+   - add `@copilotkit/a2ui` (same version as the other `@copilotkit/*` packages) if the code imports from `@copilotkit/a2ui` or one of its entries (`/dom`, `/react`, `/react-catalog`). `@copilotkit/a2ui/react-catalog` also needs `react-dom` and `zod` 4;
    - use `zod` 4 (`^4.2.0`): add it if the code imports it and `package.json` does not list it (the codemod writes the tool schemas with Zod), and move an app on zod 3 to zod 4 (Zod's v3-to-v4 guide covers the API changes). Keep one zod major in the tree, with an override if a dependency pulls zod 3: `@ag-ui/client` has zod as a peer, so a second zod installs a second `AbstractAgent`;
    - add `@ag-ui/langgraph` if the code now imports from it;
    - set `@ag-ui/client`, `@ag-ui/core` and `@ag-ui/encoder` to the version the `@copilotkit/*` packages depend on (`npm ls @ag-ui/client` shows it). If an agent integration brings its own `@ag-ui/client`, force one version with `pnpm.overrides`, npm `overrides` or yarn `resolutions`: two copies of `AbstractAgent` make every agent fail to type-check ("missing the following properties: \_threadId, ...");

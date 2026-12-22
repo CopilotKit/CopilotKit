@@ -3,6 +3,7 @@ import type { Component, InjectionKey, Ref } from "vue";
 import type { GenerativeUIUserEvent } from "@copilotkit/shared";
 import type {
   GenerativeUIDispatcher,
+  GenerativeUIRenderer,
   GenerativeUISurfaceManager,
 } from "@copilotkit/core/generative-ui";
 import type {
@@ -34,12 +35,7 @@ export interface GenerativeUIErrorBoundaryConfig {
   onError?: (info: GenerativeUIErrorInfo) => void;
 }
 
-interface GenerativeUIBaseConfig {
-  /**
-   * The result of `createGenerativeUI`: the components the model can render,
-   * the app state they read and the functions they call.
-   */
-  ui: GenerativeUI;
+interface GenerativeUISharedConfig {
   /**
    * The agents that get the generative UI. When omitted, every agent gets
    * it. Other agents get no envelope.
@@ -71,11 +67,36 @@ interface GenerativeUIBaseConfig {
   errorBoundary?: GenerativeUIErrorBoundaryConfig;
 }
 
-/**
- * The tool transport: the model calls the `render_ui` tool, and the runtime
- * validates each operation before it streams it to the client.
- */
-export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
+/** The surfaces are drawn by the components of `ui`. */
+interface GenerativeUIComponentsConfig extends GenerativeUISharedConfig {
+  /**
+   * The result of `createGenerativeUI`: the components the model can render,
+   * the app state they read and the functions they call.
+   */
+  ui: GenerativeUI;
+  renderer?: never;
+}
+
+/** The surfaces are drawn with plain A2UI by `renderer`. */
+interface GenerativeUIRendererConfig extends GenerativeUISharedConfig {
+  /**
+   * Draws the surfaces with plain A2UI, in place of the components of a
+   * `ui`, for example `a2uiRenderer()` from `@copilotkit/a2ui/dom`. The
+   * client sends its A2UI catalog to the runtime. `theme` reaches it as
+   * flat `--a2ui-*` values: the `dark` values are applied under a `.dark`
+   * class. `errorBoundary.onError` gets its errors.
+   */
+  renderer: GenerativeUIRenderer;
+  /** Not with `renderer`: the renderer brings its own catalog. */
+  ui?: never;
+}
+
+type GenerativeUIBaseConfig =
+  | GenerativeUIComponentsConfig
+  | GenerativeUIRendererConfig;
+
+/** The options of the tool transport. */
+interface GenerativeUIToolOptions {
   /** Leave it out, or set "tool". */
   transport?: "tool";
   // A markdown-only option. `never` makes it a type error here, also when
@@ -83,12 +104,8 @@ export interface GenerativeUIToolConfig extends GenerativeUIBaseConfig {
   sendContext?: never;
 }
 
-/**
- * The markdown transport: the model writes the UI in code fences in its
- * reply (```a2ui for A2UI). The runtime gives the model the guide, reads
- * the fences, and sends each one as a surface.
- */
-export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
+/** The options of the markdown transport. */
+interface GenerativeUIMarkdownOptions {
   transport: "markdown";
   /**
    * @deprecated It does nothing. The runtime gives the model the markdown
@@ -99,13 +116,33 @@ export interface GenerativeUIMarkdownConfig extends GenerativeUIBaseConfig {
 }
 
 /**
+ * The tool transport: the model calls the `render_ui` tool, and the runtime
+ * validates each operation before it streams it to the client.
+ */
+export type GenerativeUIToolConfig = GenerativeUIBaseConfig &
+  GenerativeUIToolOptions;
+
+/**
+ * The markdown transport: the model writes the UI in code fences in its
+ * reply (```a2ui for A2UI). The runtime gives the model the guide. With a
+ * `ui`, the runtime reads the fences and sends each one as a surface. With
+ * a `renderer`, the client reads the ```a2ui fences.
+ */
+export type GenerativeUIMarkdownConfig = GenerativeUIBaseConfig &
+  GenerativeUIMarkdownOptions;
+
+/**
  * Experimental. The `generativeUI` prop of `CopilotKitProvider`. Set
  * `transport: "markdown"` to get the markdown options.
+ *
+ * Give `ui` to draw the surfaces with your Vue components, or `renderer`
+ * to draw them with plain A2UI. Not both.
  *
  * @example
  * ```vue
  * <CopilotKitProvider :generativeUI="{ ui }" />
  * <CopilotKitProvider :generativeUI="{ ui, transport: 'markdown' }" />
+ * <CopilotKitProvider :generativeUI="{ renderer: a2uiRenderer() }" />
  * ```
  */
 export type GenerativeUIConfig =
@@ -115,8 +152,17 @@ export type GenerativeUIConfig =
 export interface GenerativeUIRuntime {
   manager: GenerativeUISurfaceManager;
   dispatcher: GenerativeUIDispatcher;
-  /** The generative UI given to the provider as `:generativeUI="{ ui }"`. */
+  /**
+   * The generative UI given to the provider as `:generativeUI="{ ui }"`.
+   * With a `renderer`, the UI built from its A2UI catalog: the manager
+   * checks the operations with it, and its components draw nothing.
+   */
   ui: GenerativeUI;
+  /**
+   * The `generativeUI.renderer`, if any. Each surface view then draws its
+   * surface with it, in place of the components of `ui`.
+   */
+  renderer?: GenerativeUIRenderer;
   /** How the model sends operations. "tool" when the config leaves it out. */
   transport: "tool" | "markdown";
   /** The latest `generativeUI` config of the provider. */

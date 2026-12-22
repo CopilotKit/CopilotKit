@@ -67,7 +67,11 @@ import {
 } from "../components/OpenGenerativeUIRenderer";
 import { useGenerativeUIRoot } from "../generative-ui/use-generative-ui-root";
 import { useStandardUIFallback } from "../generative-ui/use-standard-ui-fallback";
+import { hasOwnGenerativeUI } from "../generative-ui/runtime-context";
 import type { GenerativeUIConfig } from "../generative-ui/runtime-context";
+import type { GenerativeUI } from "../generative-ui/catalog";
+import { isGenerativeUIRenderer } from "@copilotkit/core/generative-ui";
+import type { GenerativeUIRenderer } from "@copilotkit/core/generative-ui";
 import {
   createGenerativeUIActivityRenderer,
   createStandardUIActivityRenderer,
@@ -213,14 +217,21 @@ export interface CopilotKitProviderProps extends ɵCopilotKitProviderBaseOptions
   /**
    * @deprecated Use `generativeUI`. The provider passes `a2ui` on to
    * `generativeUI`: `a2ui={{ catalog, theme }}` works as
-   * `generativeUI={{ ui: catalog, theme }}`. When both props set the same
-   * option, `generativeUI` wins. The other v0.9 options (`onAction`,
+   * `generativeUI={{ ui: catalog, theme }}`, or as
+   * `generativeUI={{ renderer: catalog, theme }}` when `catalog` is a
+   * renderer such as `a2uiRenderer()`. When both props set the same
+   * option, `generativeUI` wins, and its own `ui` or `renderer` wins over
+   * `catalog`. The other v0.9 options (`onAction`,
    * `loadingComponent`, `recovery`, `includeSchema`) have no 2.0 equivalent.
    * See https://docs.copilotkit.ai/generative-ui/components/from-a2ui
    */
   a2ui?: {
-    /** A UI from `createGenerativeUI`. It is the `ui` of `generativeUI`. */
-    catalog?: GenerativeUIConfig["ui"];
+    /**
+     * A UI from `createGenerativeUI`, which is the `ui` of `generativeUI`, or
+     * a renderer such as `a2uiRenderer()` from `@copilotkit/a2ui/dom`, which
+     * is the `renderer` of `generativeUI`.
+     */
+    catalog?: GenerativeUI | GenerativeUIRenderer;
     /** Values for the `--a2ui-*` CSS variables. It is the `theme` of `generativeUI`. */
     theme?: GenerativeUIConfig["theme"];
   };
@@ -228,20 +239,29 @@ export interface CopilotKitProviderProps extends ɵCopilotKitProviderBaseOptions
 
 /**
  * The `generativeUI` prop with the options of the deprecated `a2ui` prop:
- * `a2ui.catalog` is the `ui` and `a2ui.theme` the `theme`, unless
- * `generativeUI` sets them.
+ * `a2ui.catalog` is the `renderer` when it is a renderer, else the `ui`,
+ * and `a2ui.theme` the `theme`, unless `generativeUI` sets them.
  */
 function withA2UIOptions(
   generativeUI: GenerativeUIConfig | undefined,
   a2ui: NonNullable<CopilotKitProviderProps["a2ui"]>,
 ) {
-  const hasA2UIOptions = a2ui.catalog !== undefined || a2ui.theme !== undefined;
+  const { catalog } = a2ui;
+  const hasA2UIOptions = catalog !== undefined || a2ui.theme !== undefined;
   if (!hasA2UIOptions) return generativeUI;
-  return {
-    ...generativeUI,
-    ui: generativeUI?.ui ?? a2ui.catalog,
-    theme: generativeUI?.theme ?? a2ui.theme,
-  };
+  const theme = generativeUI?.theme ?? a2ui.theme;
+  const keepsOwnUI = hasOwnGenerativeUI(generativeUI) || catalog === undefined;
+  if (keepsOwnUI) return { ...generativeUI, theme };
+  if (isGenerativeUIRenderer(catalog)) {
+    return {
+      ...generativeUI,
+      ui: undefined,
+      map: undefined,
+      renderer: catalog,
+      theme,
+    };
+  }
+  return { ...generativeUI, renderer: undefined, ui: catalog, theme };
 }
 
 // Normalize an array prop to a stable reference, and warn (rule from core)
@@ -347,7 +367,10 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
     generativeUIProp,
     runtimeInfo,
   );
-  const generativeUIActive = !!generativeUIConfig?.ui;
+  const generativeUIActive = hasOwnGenerativeUI(generativeUIConfig);
+  // A renderer draws plain A2UI: no Standard UI activities reach it.
+  const standardUIActive =
+    generativeUIActive && generativeUIConfig?.renderer === undefined;
   const runtimeLicenseStatus = runtimeInfo?.licenseStatus;
   const runtimeEntitlements = runtimeInfo?.runtimeEntitlements;
   const runtimeEntitlementRetryPending =
@@ -415,12 +438,17 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
             render: OpenGenerativeUIActivityRenderer,
           },
           generativeUIActive && createGenerativeUIActivityRenderer(),
-          generativeUIActive && createStandardUIActivityRenderer(),
+          standardUIActive && createStandardUIActivityRenderer(),
           generativeUIActive &&
             createGenerativeUIFunctionCallActivityRenderer(),
         ],
       }),
-    [renderActivityMessagesList, openGenUIActive, generativeUIActive],
+    [
+      renderActivityMessagesList,
+      openGenUIActive,
+      generativeUIActive,
+      standardUIActive,
+    ],
   );
 
   // Key fallback, Copilot Cloud URL, transport and agent merge all come from

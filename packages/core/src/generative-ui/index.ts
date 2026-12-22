@@ -20,6 +20,27 @@ export type {
 export * from "./dispatcher";
 export * from "./events";
 export * from "./manifest";
+export {
+  createRendererSurfaceHost,
+  generativeUIFromRenderer,
+  isGenerativeUIRenderer,
+  ɵacceptedCatalogIds,
+  ɵgenerativeUIForHost,
+} from "./renderer";
+export {
+  ɵisInDarkMode,
+  ɵrendererTheme,
+  ɵwatchDarkMode,
+} from "./renderer-theme";
+export type {
+  GenerativeUIRenderer,
+  GenerativeUIRendererAction,
+  GenerativeUIRendererError,
+  GenerativeUIRendererProps,
+  GenerativeUIRendererView,
+  RendererSurfaceHostOptions,
+  RendererSurfaceHostUpdate,
+} from "./renderer";
 export * from "./markdown-source";
 export * from "./action-message";
 export * from "./debug-source";

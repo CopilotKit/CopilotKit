@@ -15,8 +15,13 @@ import type {
   GenerativeUISurfaceSummary,
   GenerativeUITarget,
 } from "@copilotkit/shared";
-import { catalogIdsOf } from "@copilotkit/shared/generative-ui";
 import type { GenerativeUI } from "@copilotkit/shared/generative-ui";
+import {
+  generativeUIFromRenderer,
+  ɵacceptedCatalogIds,
+  ɵrendererCatalogFunctions,
+} from "./renderer";
+import type { GenerativeUIRenderer } from "./renderer";
 import type { GenerativeUIEngine } from "./runtime";
 
 /**
@@ -72,7 +77,7 @@ export function buildCatalogManifest(
 ): GenerativeUIManifest {
   return {
     catalogId: ui.id,
-    catalogIds: catalogIdsOf(ui),
+    catalogIds: ɵacceptedCatalogIds(ui),
     // The description overrides of the default prompt spec (none today), so
     // the client sends the descriptions that evaluations measure.
     components: applyDescriptionOverrides(
@@ -104,21 +109,39 @@ export function buildCatalogManifest(
  *   exactly one mounted handler.
  * - `targets`: the chat first, then each mounted `<GenerativeUISurface>`,
  *   with its `description` and its `components` when it has them.
+ *
+ * With a `renderer`, the catalog is the renderer's A2UI catalog: its id
+ * (the A2UI basic catalog ids are accepted too), its components and its
+ * functions.
+ *
+ * @param runtime - The generative UI runtime of the provider.
+ * @param threadId - The thread of the run. Its surfaces go in `surfaces`.
+ * @param renderer - The `generativeUI.renderer`, if any.
  */
 export function buildGenerativeUIManifest(
   runtime: Pick<GenerativeUIEngine, "ui" | "manager" | "dispatcher">,
   threadId: string | undefined,
+  renderer?: GenerativeUIRenderer,
 ) {
   const { ui, manager, dispatcher } = runtime;
   const inlineTargets = manager
     .getMountedTargets()
     .filter((target) => target.id !== GENERATIVE_UI_CHAT_TARGET)
     .map(({ id, ...rest }) => ({ id, kind: "inline" as const, ...rest }));
-  return buildCatalogManifest(ui, {
-    functions: dispatcher.listExposed(),
+  const options = {
     targets: inlineTargets,
     surfaces: threadId ? manager.describeSurfaces(threadId) : {},
-  });
+  };
+  if (!renderer) {
+    return buildCatalogManifest(ui, {
+      ...options,
+      functions: dispatcher.listExposed(),
+    });
+  }
+  return {
+    ...buildCatalogManifest(generativeUIFromRenderer(renderer), options),
+    functions: ɵrendererCatalogFunctions(renderer),
+  };
 }
 
 /** How to build the envelope of one run. */
@@ -141,6 +164,11 @@ export interface GenerativeUIEnvelopeOptions {
   instructions?: string;
   /** The user action that starts this run, when one does. */
   action?: A2UIActionMessage;
+  /**
+   * The `generativeUI.renderer`, if any. The envelope then sends its A2UI
+   * catalog and `copilotkit_renderer: "a2ui"`.
+   */
+  renderer?: GenerativeUIRenderer;
 }
 
 /** The transport options of a framework's generative UI config. */
@@ -150,23 +178,29 @@ export interface GenerativeUITransportConfig {
   sendContext?: boolean;
   /** Both transports. Default `true`. */
   includeCatalog?: boolean;
+  /** Draws the surfaces with plain A2UI. See `GenerativeUIRenderer`. */
+  renderer?: GenerativeUIRenderer;
 }
 
 /** What the envelope of a run says, from the provider config. */
 export function envelopeOptionsFor(
   config: GenerativeUITransportConfig,
 ): GenerativeUIEnvelopeOptions {
+  const { renderer } = config;
+  const withRenderer = renderer ? { renderer } : {};
   if (config.transport === "markdown") {
     return {
       transport: "markdown",
       includeCatalog: config.includeCatalog !== false,
       contextSent: config.sendContext !== false,
+      ...withRenderer,
     };
   }
   return {
     transport: "tool",
     includeCatalog: config.includeCatalog !== false,
     contextSent: false,
+    ...withRenderer,
   };
 }
 
@@ -180,6 +214,11 @@ export function envelopeOptionsFor(
  * either transport. The catalog id, the functions, the targets and the
  * surfaces stay. It has `instructions` for the markdown transport, or when
  * given.
+ *
+ * With `options.renderer`, the inline catalog is the renderer's A2UI
+ * catalog, and `metadata.extensions.copilotkit_renderer` is `"a2ui"`. The
+ * markdown transport then sends no built guideline: the runtime gives the
+ * model the A2UI guide.
  *
  * @param runtime - The generative UI runtime of the provider.
  * @param threadId - The thread of the run. Its surfaces go in `copilotkit_surfaces`.
@@ -200,12 +239,14 @@ export function buildGenerativeUIEnvelope(
   threadId: string | undefined,
   options: GenerativeUIEnvelopeOptions,
 ) {
-  const { transport, includeCatalog, contextSent, action } = options;
-  const manifest = buildGenerativeUIManifest(runtime, threadId);
+  const { transport, includeCatalog, contextSent, action, renderer } = options;
+  const manifest = buildGenerativeUIManifest(runtime, threadId, renderer);
   // The markdown guideline has only the rule groups that this manifest uses.
+  // It describes Standard UI, so a renderer run gets the runtime's A2UI guide.
+  const buildsGuideline = transport === "markdown" && !renderer;
   const instructions =
     options.instructions ??
-    (transport === "markdown"
+    (buildsGuideline
       ? buildGenerativeUIMarkdownGuidelines(generativeUIGuideFeatures(manifest))
       : undefined);
   const envelope: CopilotKitUIEnvelope = {
@@ -229,6 +270,7 @@ export function buildGenerativeUIEnvelope(
         copilotkit_surfaces: manifest.surfaces,
         copilotkit_contextSent: contextSent,
         ...(action === undefined ? {} : { copilotkit_action: action }),
+        ...(renderer ? { copilotkit_renderer: "a2ui" } : {}),
       },
     },
   };

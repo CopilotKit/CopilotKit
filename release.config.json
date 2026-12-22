@@ -3,6 +3,7 @@
   "scopes": {
     "monorepo": {
       "packages": [
+        "@copilotkit/a2ui",
         "@copilotkit/agentcore-runner",
         "@copilotkit/angular",
         "@copilotkit/core",

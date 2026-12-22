@@ -1,0 +1,405 @@
+---
+title: "Add your own components"
+icon: "lucide/Puzzle"
+description: "Register your own components in an A2UI catalog, bind them to the data model, and render them with @copilotkit/a2ui."
+---
+
+Your app has its own design system, and you want the agent to draw with your components, not only the basic ones. Declare each component in a catalog with a JSON Schema for its props. Then write a renderer that builds its DOM. The engine checks each instance against the schema before your renderer gets it.
+
+This page builds a `Rating` component: five buttons, bound to a number in the data model, that send an action on click. It continues from [Render A2UI in the browser](/generative-ui/a2ui/client-renderer).
+
+In a CopilotKit app, give the same catalog and renderers to [`a2uiRenderer`](/generative-ui/a2ui/renderer). Is your design system in React? Then write the components in React: see [Write the components in React](#write-the-components-in-react).
+
+## Build the Rating component
+
+<Steps>
+<Step>
+### Declare the component in a catalog
+
+```ts title="src/shop-catalog.ts"
+import {
+  BASIC_COMPONENTS,
+  BASIC_FUNCTIONS,
+  Catalog,
+  commonTypeRef,
+} from "@copilotkit/a2ui";
+
+export const SHOP_CATALOG_ID = "https://example.com/catalogs/shop.json";
+
+export const shopCatalog = new Catalog(
+  SHOP_CATALOG_ID,
+  [
+    ...BASIC_COMPONENTS,
+    {
+      name: "Rating",
+      schema: {
+        type: "object",
+        properties: {
+          label: commonTypeRef("DynamicString"),
+          value: commonTypeRef("DynamicNumber"),
+          action: commonTypeRef("Action"),
+        },
+        required: ["label", "value"],
+        additionalProperties: false,
+      },
+    },
+  ],
+  BASIC_FUNCTIONS,
+);
+```
+
+- `commonTypeRef("DynamicNumber")` accepts a number, a data binding, or a function call.
+- `...BASIC_COMPONENTS` and `BASIC_FUNCTIONS` keep the basic components and functions in your catalog.
+- `additionalProperties: false` makes the engine reject props that the schema does not list.
+
+You do not list `id`, `component`, `accessibility`, or `weight`. The engine accepts them on every component.
+</Step>
+
+<Step>
+### Write the renderer
+
+A renderer gets a context and returns an element:
+
+```ts title="src/rating.ts"
+import { asNumber, el, setAttr, setText } from "@copilotkit/a2ui/dom";
+import type { DomComponentRenderer } from "@copilotkit/a2ui/dom";
+
+export const Rating: DomComponentRenderer = (ctx) => {
+  const doc = ctx.document;
+  const label = el(doc, "span", { class: "rating__label" });
+  const buttons = [1, 2, 3, 4, 5].map((score) => {
+    const button = el(doc, "button", { type: "button", class: "rating__star" }, [
+      String(score),
+    ]);
+    button.addEventListener("click", () => {
+      ctx.write(ctx.props.value, score);
+      if (ctx.props.action) void ctx.dispatch(ctx.props.action);
+    });
+    return button;
+  });
+
+  ctx.prop("label", (text) => setText(label, text));
+  ctx.prop("value", (value) => {
+    const current = asNumber(value) ?? 0;
+    buttons.forEach((button, index) => {
+      setAttr(button, "aria-pressed", String(index < current));
+    });
+  });
+
+  return el(doc, "div", { class: "rating", role: "group" }, [
+    label,
+    ...buttons,
+  ]);
+};
+```
+
+- `ctx.prop(name, callback)` calls the callback now with the resolved value. It calls it again each time the bound data changes.
+- `ctx.write(binding, value)` writes the value to the data path of a binding. For a literal value, it does nothing.
+- `ctx.dispatch(action)` resolves the action context and sends the action to the processor.
+
+`el` creates elements and `setText` sets text. Both never parse agent data as HTML.
+</Step>
+
+<Step>
+### Register the catalog and the renderer
+
+Give the catalog to `catalogs`, and the renderer to `components`, next to the basic renderers:
+
+```ts title="src/main.ts"
+import { basicCatalog } from "@copilotkit/a2ui";
+import { basicDomCatalog, mountA2ui } from "@copilotkit/a2ui/dom";
+import { Rating } from "./rating";
+import { shopCatalog } from "./shop-catalog";
+
+export const client = mountA2ui(document.body, {
+  catalogs: [shopCatalog, basicCatalog],
+  components: { ...basicDomCatalog, Rating },
+  onAction: (message) => console.log("to agent", message),
+});
+```
+
+- The name in `components` must be the name in the catalog.
+- The first catalog in `catalogs` is the one that `instructions` teaches the agent. So the agent learns about `Rating`.
+- Change `console.log` to your transport, as in [Render the replies of the agent](/generative-ui/a2ui/client-renderer#render-the-replies-of-the-agent).
+
+In React, give the same `catalogs` and `components` props to `A2uiClient`, or the same options to `useA2ui`.
+
+In a CopilotKit app, give the catalog and the renderers to `a2uiRenderer`, and pass it as `generativeUI.renderer`:
+
+```ts title="src/renderer.ts"
+import { a2uiRenderer, basicDomCatalog } from "@copilotkit/a2ui/dom";
+import { Rating } from "./rating";
+import { shopCatalog } from "./shop-catalog";
+
+export const renderer = a2uiRenderer({
+  catalog: shopCatalog,
+  components: { ...basicDomCatalog, Rating },
+});
+```
+
+This works in React, Angular, and Vue. See [Draw surfaces with an A2UI renderer](/generative-ui/a2ui/renderer).
+</Step>
+
+<Step>
+### Send a test surface
+
+The agent names your catalog in `createSurface`. Send the same messages from a test file:
+
+```ts title="src/try-rating.ts"
+import { client } from "./main";
+import { SHOP_CATALOG_ID } from "./shop-catalog";
+
+client.process([
+  {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "review",
+      catalogId: SHOP_CATALOG_ID,
+      dataModel: { stars: 3 },
+    },
+  },
+  {
+    version: "1.0",
+    updateComponents: {
+      surfaceId: "review",
+      components: [
+        { id: "root", component: "Column", children: ["rating"] },
+        {
+          id: "rating",
+          component: "Rating",
+          label: "Rate your order",
+          value: { "@path": "/stars" },
+          action: {
+            event: { name: "rate", context: { stars: { "@path": "/stars" } } },
+          },
+        },
+      ],
+    },
+  },
+]);
+```
+
+The page shows **Rate your order** and five buttons. Buttons 1 to 3 are pressed. Click **5**. The data model changes `/stars` to `5`, and the console shows the action for the agent:
+
+```json
+{
+  "version": "1.0",
+  "action": {
+    "name": "rate",
+    "surfaceId": "review",
+    "sourceComponentId": "rating",
+    "timestamp": "2026-12-21T10:00:00.000Z",
+    "context": { "stars": 5 },
+    "catalogId": "https://example.com/catalogs/shop.json"
+  }
+}
+```
+</Step>
+</Steps>
+
+## Write the components in React
+
+Your app uses CopilotKit with React, and your design system is React components. Declare each component with a zod schema, and render it with React. `createCatalog` from `@copilotkit/a2ui/react-catalog` makes the catalog:
+
+```bash
+npm install @copilotkit/a2ui zod
+```
+
+```tsx title="src/shop-catalog.tsx"
+import { z } from "zod";
+import {
+  ActionSchemaV1,
+  DynamicNumberSchemaV1,
+  DynamicStringSchemaV1,
+  createCatalog,
+} from "@copilotkit/a2ui/react-catalog";
+
+export const shopCatalog = createCatalog(
+  {
+    Rating: {
+      description: "Five buttons that rate an order from 1 to 5.",
+      props: z.object({
+        label: DynamicStringSchemaV1,
+        value: DynamicNumberSchemaV1,
+        action: ActionSchemaV1.optional(),
+      }),
+    },
+  },
+  {
+    Rating: ({ props }) => (
+      <div className="rating" role="group">
+        <span>{props.label}</span>
+        {[1, 2, 3, 4, 5].map((score) => (
+          <button
+            key={score}
+            type="button"
+            aria-pressed={score <= props.value}
+            onClick={() => {
+              props.setValue(score);
+              void props.action?.();
+            }}
+          >
+            {score}
+          </button>
+        ))}
+      </div>
+    ),
+  },
+  { catalogId: "https://example.com/catalogs/shop.json", includeBasicCatalog: true },
+);
+```
+
+- `DynamicNumberSchemaV1` lets the agent send a number or a data binding. `props.value` is the current value.
+- `props.setValue` writes the value to the data model. Each bindable prop gets a `set<Prop>` setter.
+- `ActionSchemaV1` arrives as a function. Call it to send the action.
+- `includeBasicCatalog: true` keeps the basic components in the catalog.
+
+A container component gets `children(id)`, which renders one child component.
+
+The catalog is a renderer. Pass it to the provider:
+
+```tsx title="app/providers.tsx"
+"use client";
+import { CopilotKitProvider } from "@copilotkit/react-core";
+import { shopCatalog } from "../src/shop-catalog";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit" generativeUI={{ renderer: shopCatalog }}>
+      {children}
+    </CopilotKitProvider>
+  );
+}
+```
+
+For more options, such as a `theme`, call `shopCatalog.renderer({ theme })`. The agent now gets `Rating` in its catalog, and the chat draws it with your React component.
+
+## What happens with a bad prop
+
+If the agent sends a prop that the schema does not allow, the engine skips that component. The other components still render. For `{ "id": "rating", "component": "Rating", "label": "Rate", "value": 3, "color": "red" }`, `onError` gets:
+
+```json
+{
+  "code": "VALIDATION_FAILED",
+  "message": "Component 'rating' (Rating) is invalid: /color: Property is not allowed.",
+  "path": "/components/1/color",
+  "details": {
+    "componentId": "rating",
+    "issues": [{ "path": "/color", "message": "Property is not allowed." }]
+  },
+  "surfaceId": "review"
+}
+```
+
+To let the agent correct it, send the error back: see [Bad messages do not stop the stream](/generative-ui/a2ui/client-renderer#bad-messages-do-not-stop-the-stream).
+
+Your renderer never gets props that break the schema.
+
+## Common types for props
+
+Use `commonTypeRef(name)` for the A2UI types in your schema:
+
+| Name                | Accepts                                                    |
+| ------------------- | ---------------------------------------------------------- |
+| `DynamicString`     | A string, a data binding, or a function call               |
+| `DynamicNumber`     | A number, a data binding, or a function call               |
+| `DynamicBoolean`    | A boolean, a data binding, or a function call              |
+| `DynamicStringList` | A list of strings, a data binding, or a function call      |
+| `Action`            | An event for the agent, or a function call in the browser  |
+| `ComponentId`       | The id of one child component                              |
+| `ChildList`         | A list of child ids, or a template that repeats one child  |
+
+For plain values, write normal JSON Schema, for example `{ "type": "string", "enum": ["small", "large"] }`.
+
+## Render children
+
+A container lists its children with `ChildList`. Render them with `ctx.renderChildList`:
+
+```ts title="src/panel.ts"
+import { commonTypeRef } from "@copilotkit/a2ui";
+import type { ComponentApi } from "@copilotkit/a2ui";
+import { el } from "@copilotkit/a2ui/dom";
+import type { DomComponentRenderer } from "@copilotkit/a2ui/dom";
+
+export const PanelApi: ComponentApi = {
+  name: "Panel",
+  schema: {
+    type: "object",
+    properties: {
+      title: commonTypeRef("DynamicString"),
+      children: commonTypeRef("ChildList"),
+    },
+    required: ["children"],
+    additionalProperties: false,
+  },
+};
+
+export const Panel: DomComponentRenderer = (ctx) => {
+  const heading = el(ctx.document, "h3");
+  ctx.prop("title", (title) => {
+    heading.textContent = typeof title === "string" ? title : "";
+  });
+  return el(ctx.document, "section", { class: "panel" }, [
+    heading,
+    ...ctx.renderChildList(ctx.props.children),
+  ]);
+};
+```
+
+Add `PanelApi` to the components of your catalog, and `Panel` to `components`. For one child (`ComponentId`), use `ctx.renderChild(id)`.
+
+When `children` is a template, `renderChildList` renders one child for each item of the array in the data model. It renders the list again when the array length changes.
+
+## Clean up timers and listeners
+
+The subscriptions of `ctx.prop` and `ctx.bind` stop when the component renders again or goes away. For your own timers, use `ctx.onDispose`:
+
+```ts title="src/clock.ts"
+import { el, setText } from "@copilotkit/a2ui/dom";
+import type { DomComponentRenderer } from "@copilotkit/a2ui/dom";
+
+export const Clock: DomComponentRenderer = (ctx) => {
+  const time = el(ctx.document, "time");
+  const tick = () => setText(time, new Date().toLocaleTimeString());
+  tick();
+  const timer = setInterval(tick, 1000);
+  ctx.onDispose(() => clearInterval(timer));
+  return time;
+};
+```
+
+## Replace a basic component
+
+To draw a basic component with your design system, put your renderer under the same name. The catalog stays the same:
+
+```ts title="src/components.ts"
+import { basicDomCatalog, el } from "@copilotkit/a2ui/dom";
+import type { DomComponentRenderer } from "@copilotkit/a2ui/dom";
+
+const Card: DomComponentRenderer = (ctx) => {
+  const { child } = ctx.props;
+  return el(ctx.document, "article", { class: "my-card" }, [
+    typeof child === "string" ? ctx.renderChild(child) : null,
+  ]);
+};
+
+export const components = { ...basicDomCatalog, Card };
+```
+
+## Catalogs for A2UI v0.9
+
+For an agent that writes A2UI v0.9, build the catalog from `BASIC_COMPONENTS_V09` and `BASIC_FUNCTIONS_V09`. A v0.9 binding is `{ "path": "/stars" }`. A v1.0 binding is `{ "@path": "/stars" }`. `ctx.prop` and `ctx.write` read both forms, so one renderer works for both versions.
+
+## More from the context
+
+| Member                              | What it does                                                         |
+| ----------------------------------- | -------------------------------------------------------------------- |
+| `ctx.bind(value, callback)`         | Same as `ctx.prop`, for any value, for example one item of a prop     |
+| `ctx.checks(callback)`              | Gives the result of the component's checks, now and on each change   |
+| `ctx.uniqueId(suffix)`              | An id that is unique on the page, for `id` and `for` attributes      |
+| `ctx.setAccessibilityTarget(el)`    | The element that gets `aria-label` from the `accessibility` prop     |
+| `ctx.reportError(error)`            | Reports an error to `onError`                                        |
+
+## The agent now draws with your components
+
+The agent can put `Rating` next to the basic components. Each click updates the data model and reaches the agent. `instructions` already lists `Rating` for the agent. For an A2A agent that picks a catalog, also send the client capabilities: see [Tell the agent which catalogs you have](/generative-ui/a2ui/client-renderer#tell-the-agent-which-catalogs-you-have).

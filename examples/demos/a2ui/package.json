@@ -20,6 +20,7 @@
     "@ag-ui/client": "1.0.5",
     "@clerk/tanstack-react-start": "1.7.6",
     "@composio/core": "0.27.0",
+    "@copilotkit/a2ui": "workspace:*",
     "@copilotkit/react-core": "workspace:*",
     "@copilotkit/runtime": "workspace:*",
     "@fontsource-variable/atkinson-hyperlegible-mono": "5.3.0",
