@@ -66,6 +66,7 @@ import {
   resolveStreamPartMessageId,
   toolCallThoughtSignatureEvent,
 } from "./converters/aisdk";
+import { pairToolCalls } from "./converters/pair-tool-calls";
 import { convertTanStackStream } from "./converters/tanstack";
 import {
   accruedUsage,
@@ -1542,10 +1543,12 @@ export class BuiltInAgent extends AbstractAgent {
         // Skip those so we don't answer the same tool call twice.
         const alreadyAnswered = new Set<string>();
         for (const m of messages) {
-          if (m.role !== "tool" || !Array.isArray(m.content)) continue;
+          if (typeof m.content === "string") continue;
           for (const part of m.content) {
-            if (part && typeof part === "object" && "toolCallId" in part) {
-              alreadyAnswered.add((part as { toolCallId: string }).toolCallId);
+            if (part.type === "tool-call") {
+              alreadyAnswered.delete(part.toolCallId);
+            } else if (part.type === "tool-result") {
+              alreadyAnswered.add(part.toolCallId);
             }
           }
         }
@@ -1569,6 +1572,7 @@ export class BuiltInAgent extends AbstractAgent {
           messages.push(toolResultMessage);
         }
       }
+      const pairedMessages = pairToolCalls(messages);
 
       // Merge tools from input and config
       let allTools: ToolSet = convertToolsToVercelAITools(input.tools);
@@ -1579,7 +1583,7 @@ export class BuiltInAgent extends AbstractAgent {
 
       const streamTextParams: Parameters<typeof streamText>[0] = {
         model,
-        messages,
+        messages: pairedMessages,
         tools: allTools,
         toolChoice: config.toolChoice,
         stopWhen: config.maxSteps ? stepCountIs(config.maxSteps) : undefined,
@@ -1935,7 +1939,7 @@ export class BuiltInAgent extends AbstractAgent {
           // system messages as the conversation instead.
           const response = streamText({
             ...streamTextParams,
-            ...(messages.length > 0
+            ...(pairedMessages.length > 0
               ? {
                   system:
                     systemMessages.length > 0 ? systemMessages : undefined,
