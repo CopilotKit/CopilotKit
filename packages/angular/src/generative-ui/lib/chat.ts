@@ -207,7 +207,7 @@ export class CopilotGenerativeUIFunctionCallRenderer implements ActivityRenderer
   selector: "copilot-a2ui-surface-activity",
   template: "",
 })
-export class CopilotA2UISurfaceActivityRenderer implements ActivityRenderer<unknown> {
+export class CopilotA2UISurfaceActivityRenderer implements ActivityRenderer {
   readonly activityType = input.required<string>();
   readonly content = input.required<unknown>();
   readonly message = input.required<ActivityMessage>();

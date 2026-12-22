@@ -120,11 +120,14 @@ describe("exportA2UICatalog", () => {
     expect(length.args.properties.min).toEqual(ref("DynamicNumber"));
     expect(length.args.required).toEqual(["value"]);
     const calc = catalog.functions.calc!.properties as Record<string, any>;
+    // A union lists its literal types, then one binding and one call.
     expect(calc.args.additionalProperties).toEqual({
       anyOf: [
-        ref("DynamicNumber"),
-        ref("DynamicString"),
-        ref("DynamicBoolean"),
+        { type: "number" },
+        { type: "string" },
+        { type: "boolean" },
+        ref("DataBinding"),
+        ref("FunctionCall"),
       ],
     });
     expect(catalog.functions.series!.returnType).toBe("array");
@@ -437,7 +440,14 @@ describe("argsSchemaFromSignature", () => {
     ).toEqual({
       type: "object",
       properties: {
-        value: { anyOf: [ref("DynamicString"), ref("DynamicNumber")] },
+        value: {
+          anyOf: [
+            { type: "string" },
+            { type: "number" },
+            ref("DataBinding"),
+            ref("FunctionCall"),
+          ],
+        },
         format: ref("DynamicString"),
         values: {
           anyOf: [
@@ -464,6 +474,30 @@ describe("argsSchemaFromSignature", () => {
       type: "object",
       properties: {},
       additionalProperties: false,
+    });
+  });
+
+  it("writes a union with a list or unknown as literal forms with one binding and one call", () => {
+    expect(
+      argsSchemaFromSignature("{ v: boolean[] | number; w: string | unknown }")
+        .properties,
+    ).toEqual({
+      v: {
+        anyOf: [
+          { type: "array", items: ref("DynamicBoolean") },
+          { type: "number" },
+          ref("DataBinding"),
+          ref("FunctionCall"),
+        ],
+      },
+      w: {
+        anyOf: [
+          { type: "string" },
+          ref("DynamicValue"),
+          ref("DataBinding"),
+          ref("FunctionCall"),
+        ],
+      },
     });
   });
 });

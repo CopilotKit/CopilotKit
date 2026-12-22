@@ -554,10 +554,13 @@ export function argsSchemaFromSignature(
   };
 }
 
+/** The signature types that are one JSON type. */
+const PLAIN_TYPES = new Set(["string", "number", "boolean"]);
+
 function typeSchema(type: string): GenerativeUIJSONSchema {
   const trimmed = type.trim();
   const alternatives = trimmed.split("|").map((part) => part.trim());
-  if (alternatives.length > 1) return { anyOf: alternatives.map(typeSchema) };
+  if (alternatives.length > 1) return unionSchema(alternatives);
   if (trimmed in DYNAMIC_REFS) return { $ref: DYNAMIC_REFS[trimmed] };
   if (trimmed.endsWith("[]")) {
     // The whole list can be bound or computed, like any other arg.
@@ -570,4 +573,27 @@ function typeSchema(type: string): GenerativeUIJSONSchema {
     };
   }
   return { $ref: DYNAMIC_REFS.unknown };
+}
+
+/**
+ * A union (`string | number`): the literal schema of each alternative, then
+ * one binding and one function call, as a prop has them. It takes the same
+ * values as an `anyOf` of the dynamic types. The A2UI validator of
+ * `@standard_ui/a2ui` rejects every literal of an `anyOf` of dynamic types:
+ * each dynamic type that does not match reports an error.
+ */
+function unionSchema(alternatives: string[]): GenerativeUIJSONSchema {
+  const literals = alternatives.map((alternative) => {
+    if (PLAIN_TYPES.has(alternative)) return { type: alternative };
+    const schema = typeSchema(alternative);
+    // A list: its literal form, without its own binding and call.
+    return Array.isArray(schema.anyOf) ? schema.anyOf[0] : schema;
+  });
+  return {
+    anyOf: [
+      ...literals,
+      { $ref: DATA_BINDING_REF },
+      { $ref: FUNCTION_CALL_REF },
+    ],
+  };
 }

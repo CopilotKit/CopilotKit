@@ -9,14 +9,23 @@ import type {
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceStatus,
 } from "@copilotkit/shared";
-import { exportA2UICatalog, isRecord } from "@copilotkit/shared/generative-ui";
+import {
+  exportA2UICatalog,
+  isRecord,
+  ɵapplyA2UIBasicCatalogChanges,
+} from "@copilotkit/shared/generative-ui";
 import type {
   GenerativeUI,
   GenerativeUIErrorInfo,
 } from "@copilotkit/shared/generative-ui";
 import { diffDocuments } from "@standard_ui/ag-ui";
 import { managerComponent, projectDocument } from "./project-document";
-import { createA2uiAdapter, toA2uiCatalog } from "@standard_ui/a2ui";
+import {
+  BASIC_CATALOG_ID,
+  META_KEY,
+  createA2uiAdapter,
+  toA2uiCatalog,
+} from "@standard_ui/a2ui";
 import type { A2uiFromCoreConverter, A2uiMessage } from "@standard_ui/a2ui";
 import type {
   ClientEvent,
@@ -134,8 +143,11 @@ function managerStatus(status: SurfaceStatus): GenerativeUISurfaceStatus {
  * its components is wrong (for example, a type that the catalog does not
  * have). One component per operation means that it drops only that
  * component, and draws the others.
+ *
+ * With `basic`, each component gets the changes of the A2UI basic catalog
+ * (see `ɵapplyA2UIBasicCatalogChanges`).
  */
-function toOperations(message: A2uiMessage): A2UIOperation[] {
+function toOperations(message: A2uiMessage, basic: boolean): A2UIOperation[] {
   if ("createSurface" in message) {
     const create = message.createSurface;
     const surface: A2UIOperation = {
@@ -156,7 +168,12 @@ function toOperations(message: A2uiMessage): A2UIOperation[] {
     const components = create.components ?? [];
     return [
       surface,
-      ...componentOperations(message.version, create.surfaceId, components),
+      ...componentOperations(
+        message.version,
+        create.surfaceId,
+        components,
+        basic,
+      ),
     ];
   }
   if ("updateComponents" in message) {
@@ -165,6 +182,7 @@ function toOperations(message: A2uiMessage): A2UIOperation[] {
       message.version,
       update.surfaceId,
       update.components,
+      basic,
     );
   }
   if ("updateDataModel" in message) return [message];
@@ -177,16 +195,28 @@ function componentOperations(
   version: A2uiMessage["version"],
   surfaceId: string,
   components: readonly A2UIComponentNode[],
+  basic: boolean,
 ) {
-  return components.map(
-    (component): A2UIOperation => ({
+  return components.map((component): A2UIOperation => {
+    const node = managerComponent(component);
+    return {
       version,
       updateComponents: {
         surfaceId,
-        components: [managerComponent(component)],
+        components: [basic ? ɵapplyA2UIBasicCatalogChanges(node) : node],
       },
-    }),
-  );
+    };
+  });
+}
+
+/**
+ * True when the surface came from A2UI written for the A2UI basic catalog:
+ * the A2UI adapter keeps the `catalogId` of the agent in the document meta.
+ */
+function isBasicCatalogSurface(state: SurfaceState) {
+  const meta = state.document?.meta;
+  const a2ui = isRecord(meta) ? meta[META_KEY] : undefined;
+  return isRecord(a2ui) && a2ui.catalogId === BASIC_CATALOG_ID;
 }
 
 /** The id of the first catalog of a surface, else the id of the app catalog. */
@@ -326,7 +356,9 @@ export function createA2UIRenderBridge({
       conversionErrors: create.issues.map(
         (issue) => `${issue.code}: ${issue.message}`,
       ),
-      operations: create.messages.flatMap(toOperations),
+      operations: create.messages.flatMap((message) =>
+        toOperations(message, isBasicCatalogSurface(state)),
+      ),
       documentData: documentDataOf(state),
     };
     surfaces.set(key, bridged);
@@ -375,7 +407,9 @@ export function createA2UIRenderBridge({
         type: "surface.delete",
         surfaceId: state.surfaceId,
       });
-      bridged.operations.push(...removal.messages.flatMap(toOperations));
+      bridged.operations.push(
+        ...removal.messages.flatMap((removed) => toOperations(removed, false)),
+      );
     }
     if (!isRebuilt && event.message !== undefined) {
       let message: Record<string, unknown> = event.message;
@@ -399,7 +433,10 @@ export function createA2UIRenderBridge({
       for (const issue of converted.issues) {
         bridged.conversionErrors.push(`${issue.code}: ${issue.message}`);
       }
-      bridged.operations.push(...converted.messages.flatMap(toOperations));
+      const basic = isBasicCatalogSurface(state);
+      bridged.operations.push(
+        ...converted.messages.flatMap((part) => toOperations(part, basic)),
+      );
       const documentData = documentDataOf(state);
       bridged.operations.push(
         ...documentDataOperations(
