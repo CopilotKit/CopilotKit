@@ -14,6 +14,7 @@ import {
   combineLatest,
   defer,
   dematerialize,
+  firstValueFrom,
   merge,
   of,
   switchMap,
@@ -57,6 +58,7 @@ import {
   ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixEvent$,
 } from "./utils/phoenix-observable";
+import { ɵJoinTokenRefreshStoppedError } from "./utils/join-token-refresh";
 import type {
   ɵPhoenixChannelLike,
   ɵPhoenixChannelSession,
@@ -87,6 +89,8 @@ const CONNECT_IDLE_WARNING_MS = 30_000;
 // Credential refreshes allowed in a row for sockets that never opened. Past this,
 // the run fails instead of waiting on a realtime endpoint that is not answering.
 const MAX_UNOPENED_CREDENTIAL_REFRESHES = 2;
+// A join-token refresh for a socket reconnect is aborted after this long.
+const JOIN_TOKEN_REFRESH_TIMEOUT_MS = 15_000;
 // A connect whose history fails to load (`replay_failed`) is tried again from
 // the same cursor this many times, waiting 1 s, 2 s and 4 s, then fails.
 const MAX_REPLAY_RETRIES = 3;
@@ -606,11 +610,13 @@ export class IntelligenceAgent extends AbstractAgent {
     mode: "connect",
     input: RunAgentInput,
     replayCursor?: string | null,
+    signal?: AbortSignal,
   ): Observable<ThreadJoinCredentials | null>;
   private requestJoinCredentials$(
     mode: "run" | "connect",
     input: RunAgentInput,
     replayCursor?: string | null,
+    signal?: AbortSignal,
   ): Observable<ThreadJoinCredentials | McpResourceReadResponse | null> {
     return defer(async () => {
       try {
@@ -648,6 +654,7 @@ export class IntelligenceAgent extends AbstractAgent {
                 : body,
             ),
             ...(this.credentials ? { credentials: this.credentials } : {}),
+            ...(signal ? { signal } : {}),
           },
         );
 
@@ -926,6 +933,10 @@ export class IntelligenceAgent extends AbstractAgent {
           reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
           rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
         },
+        // The gateway consumes a join token on first use, so each reconnect
+        // mints a fresh one. The channel rejoins in connect mode from the
+        // cursor, so the token is minted for connect mode too.
+        refreshJoinToken: () => this.refreshJoinToken(input),
       }).pipe(
         tap(({ socket }) => {
           ownSocket = socket as Socket;
@@ -1617,6 +1628,50 @@ export class IntelligenceAgent extends AbstractAgent {
       threadId: credentials.threadId,
       ...(runId === null ? {} : { runId }),
     };
+  }
+
+  /**
+   * Mints a fresh connect-mode join token for a socket reconnect.
+   *
+   * The request is aborted after {@link JOIN_TOKEN_REFRESH_TIMEOUT_MS}, so a
+   * hung runtime cannot hold the reconnect forever; the socket retries it.
+   * A 204 means there is nothing to restore (the run ended while the socket
+   * was down): the socket stops retrying at once, and the session ends the way
+   * a connect with nothing to restore does.
+   */
+  private async refreshJoinToken(input: RunAgentInput): Promise<string> {
+    const controller = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timeout = setTimeout(() => {
+        const error = new Error(
+          `REST connect request timed out after ${JOIN_TOKEN_REFRESH_TIMEOUT_MS / 1000}s`,
+        );
+        controller.abort(error);
+        reject(error);
+      }, JOIN_TOKEN_REFRESH_TIMEOUT_MS);
+    });
+    try {
+      const credentials = await Promise.race([
+        firstValueFrom(
+          this.requestJoinCredentials$(
+            "connect",
+            input,
+            this.getReconnectCursor(input),
+            controller.signal,
+          ),
+        ),
+        timedOut,
+      ]);
+      if (credentials === null) {
+        throw new ɵJoinTokenRefreshStoppedError(
+          "No realtime connection to restore for this thread",
+        );
+      }
+      return credentials.joinToken;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   private isSocketReconnectExhaustedError(error: unknown): boolean {

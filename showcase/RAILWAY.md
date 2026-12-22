@@ -180,7 +180,7 @@ flipping the SSOT gate.
    aimock (the `serviceRefs: [{ key: "OPENAI_BASE_URL", target: "aimock" }]`
    case), `OPENAI_BASE_URL` points at the **prod** aimock origin and the
    `OPENAI_API_KEY` (and any `ANTHROPIC_API_KEY` / `GOOGLE_API_KEY`) is the
-   reference `${{aimock.AIMOCK_CLIENT_KEY}}`, the aimock inbound credential
+   reference `${{aimock.AIMOCK_KEY_<CALLER>}}`, the aimock inbound credential
    (see `showcase/aimock/RAILWAY.md` section 6). No provider secret is sourced,
    but a fixed placeholder no longer works: aimock rejects it with a 401. The `OPENAI_BASE_URL` service-ref is asserted
    prod→prod by the promote preflight (never copied across envs).
