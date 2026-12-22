@@ -79,4 +79,21 @@ describe("MemoryStore list expiry", () => {
       vi.useRealTimers();
     }
   });
+
+  it("preserves the existing TTL when appending to a live list without ttlMs", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = new MemoryStore();
+      await s.list.append("k", "first", { ttlMs: 1_000 });
+      vi.advanceTimersByTime(500);
+
+      await s.list.append("k", "second");
+      expect(await s.list.range("k")).toEqual(["first", "second"]);
+
+      vi.advanceTimersByTime(501);
+      expect(await s.list.range("k")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
