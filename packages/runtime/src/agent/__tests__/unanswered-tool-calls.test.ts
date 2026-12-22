@@ -107,6 +107,25 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       ],
     ],
     [
+      "keeps parallel calls together when text sits between them",
+      [calls(["a"]), text("and"), calls(["b"]), result("a"), result("b")],
+      [
+        "assistant: call a lookup",
+        "assistant: and",
+        "assistant: call b lookup",
+        'tool: result a lookup "ok", result b lookup "ok"',
+      ],
+    ],
+    [
+      "keeps a result beside its call when text and an open call follow",
+      [calls(["a"]), text("and"), calls(["b"]), result("a")],
+      [
+        "assistant: call a lookup",
+        'tool: result a lookup "ok"',
+        "assistant: and",
+      ],
+    ],
+    [
       "drops the open call from the reported sequence",
       [calls(["a"]), calls(["b"], "", "show_card"), result("b"), user("next")],
       [
