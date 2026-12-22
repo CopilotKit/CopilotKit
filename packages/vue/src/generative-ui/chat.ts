@@ -23,6 +23,7 @@ import type {
 } from "@copilotkit/shared";
 import {
   GenerativeUISurfaceContentSchema,
+  ɵa2uiSurfaceActivityRenderer,
   ɵisMessageFenceSurfaceId,
   ɵstandardUIActivityRenderer,
 } from "@copilotkit/core/generative-ui";
@@ -318,6 +319,16 @@ export function createGenerativeUIFunctionCallActivityRenderer() {
     content: z.unknown(),
     render: () => null,
   };
+}
+
+/**
+ * Shows nothing in the chat for the `a2ui-surface` activity of a plain A2UI
+ * agent: a `standard-ui` or `generative-ui-surface` activity draws its
+ * surface (see `ɵa2uiSurfaceActivityRenderer`). It keeps a wildcard ("*")
+ * activity renderer from showing the raw operations.
+ */
+export function createA2UISurfaceActivityRenderer() {
+  return { ...ɵa2uiSurfaceActivityRenderer, render: () => null };
 }
 
 /**

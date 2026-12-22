@@ -44,8 +44,10 @@ export type {
   ɵMessageFencePart,
 } from "./standard-ui";
 export {
+  A2UI_SURFACE_ACTIVITY_TYPE,
   STANDARD_UI_ACTIVITY_TYPE,
   StandardUIActivityContentSchema,
+  ɵa2uiSurfaceActivityRenderer,
   ɵstandardUIActivityRenderer,
 } from "../chat/standard-ui-activity";
 export type { StandardUIActivityContent } from "../chat/standard-ui-activity";

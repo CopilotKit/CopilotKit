@@ -28,6 +28,7 @@ import {
   GenerativeUISurfaceContentSchema,
   parseGenerativeUISurfaceContent,
   STANDARD_UI_ACTIVITY_TYPE,
+  ɵa2uiSurfaceActivityRenderer,
   ɵstandardUIActivityRenderer,
   ɵisMessageFenceSurfaceId,
 } from "@copilotkit/core/generative-ui";
@@ -197,6 +198,24 @@ export class CopilotGenerativeUIFunctionCallRenderer implements ActivityRenderer
 
 /**
  * @internal
+ * Shows nothing in the chat for the `a2ui-surface` activity of a plain A2UI
+ * agent: a `standard-ui` or `generative-ui-surface` activity draws its
+ * surface (see `ɵa2uiSurfaceActivityRenderer`). It keeps a wildcard ("*")
+ * activity renderer from showing the raw operations.
+ */
+@Component({
+  selector: "copilot-a2ui-surface-activity",
+  template: "",
+})
+export class CopilotA2UISurfaceActivityRenderer implements ActivityRenderer<unknown> {
+  readonly activityType = input.required<string>();
+  readonly content = input.required<unknown>();
+  readonly message = input.required<ActivityMessage>();
+  readonly agent = input<AbstractAgent | undefined>();
+}
+
+/**
+ * @internal
  * Renders nothing for `render_ui`: the surface activity owns the UX.
  * Registering it still keeps a wildcard tool renderer from showing the raw
  * arguments.
@@ -229,5 +248,9 @@ export const generativeUIActivityRenderers: RenderActivityMessageConfig[] = [
     activityType: GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
     content: z.unknown(),
     component: CopilotGenerativeUIFunctionCallRenderer,
+  },
+  {
+    ...ɵa2uiSurfaceActivityRenderer,
+    component: CopilotA2UISurfaceActivityRenderer,
   },
 ];

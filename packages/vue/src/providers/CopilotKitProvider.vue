@@ -57,6 +57,7 @@ import {
 import {
   createGenerativeUIActivityRenderer,
   createGenerativeUIFunctionCallActivityRenderer,
+  createA2UISurfaceActivityRenderer,
   createStandardUIActivityRenderer,
   registerGenerativeUIToolCallRenderer,
 } from "../generative-ui/chat";
@@ -384,6 +385,7 @@ const allRenderActivityMessages = computed(() =>
       generativeUIActive.value && createStandardUIActivityRenderer(),
       generativeUIActive.value &&
         createGenerativeUIFunctionCallActivityRenderer(),
+      generativeUIActive.value && createA2UISurfaceActivityRenderer(),
     ],
   }),
 );
