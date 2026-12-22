@@ -8,6 +8,7 @@ export * from "./validate-operation";
 export * from "./render-ui-args";
 export { normalizeJsonPointer, parseJsonPointer } from "./json-pointer";
 export * from "./basic-functions";
+export { ɵapplyA2UIBasicCatalogChanges } from "./a2ui-basic-catalog";
 export * from "./child-refs";
 export * from "./prompt";
 export { buildCompactGenerativeUISchema } from "./compact-schema";

@@ -72,6 +72,7 @@ import {
   createGenerativeUIActivityRenderer,
   createStandardUIActivityRenderer,
   createGenerativeUIFunctionCallActivityRenderer,
+  createA2UISurfaceActivityRenderer,
   GenerativeUIToolCallRenderer,
 } from "../generative-ui/chat";
 import { GenerativeUIRuntimeContext } from "../generative-ui/runtime-context";
@@ -418,6 +419,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
           generativeUIActive && createStandardUIActivityRenderer(),
           generativeUIActive &&
             createGenerativeUIFunctionCallActivityRenderer(),
+          generativeUIActive && createA2UISurfaceActivityRenderer(),
         ],
       }),
     [renderActivityMessagesList, openGenUIActive, generativeUIActive],

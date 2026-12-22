@@ -845,6 +845,33 @@ describe("upgradeA2UIV09Operations: native 1.0 operations", () => {
     expectValid(operations);
   });
 
+  it("renders Markdown blocks in basic Text as Markdown", () => {
+    const { operations, dropped } = upgradeA2UIV09Operations([
+      {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "s",
+          catalogId: V10_BASIC_CATALOG_ID,
+          components: [
+            { id: "root", component: "Column", children: ["title", "list"] },
+            { id: "title", component: "Text", text: "## Your flights" },
+            { id: "list", component: "Text", text: "- One\n- Two" },
+          ],
+        },
+      },
+    ]);
+
+    expect(dropped).toEqual([]);
+    const created = (
+      operations[0] as { createSurface: { components: unknown[] } }
+    ).createSurface;
+    expect(created.components.slice(1)).toEqual([
+      { id: "title", component: "Markdown", text: "## Your flights" },
+      { id: "list", component: "Markdown", text: "- One\n- Two" },
+    ]);
+    expectValid(operations);
+  });
+
   it("keeps another catalog id and its components", () => {
     const native = {
       version: "1.0",

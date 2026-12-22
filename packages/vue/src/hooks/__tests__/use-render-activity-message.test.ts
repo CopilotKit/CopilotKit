@@ -16,6 +16,7 @@ import type {
   VueActivityMessageRendererProps,
 } from "../../types";
 import { renderWithCopilotKit } from "../../__tests__/utils/mount";
+import { createGenerativeUI } from "../../generative-ui/catalog";
 
 const ProgressRenderer = defineComponent({
   props: { content: { type: Object, required: true } },
@@ -102,5 +103,63 @@ describe("useRenderActivityMessage", () => {
       "[CopilotKit] Failed to parse content for activity message 'progress':",
       expect.any(Array),
     );
+  });
+});
+
+describe("useRenderActivityMessage: the a2ui-surface activity", () => {
+  const Wildcard = defineComponent({ setup: () => () => null });
+  const OwnA2ui = defineComponent({ setup: () => () => null });
+  const wildcard = {
+    activityType: "*",
+    content: z.unknown(),
+    render: Wildcard,
+  };
+  const a2uiActivity: ActivityMessage = {
+    id: "a2ui-1",
+    role: "activity",
+    activityType: "a2ui-surface",
+    content: { a2ui_operations: [] },
+  };
+  const ui = createGenerativeUI({ id: "app", components: {} });
+
+  function renderedBy(
+    renderers: VueActivityMessageRenderer<unknown>[],
+    withGenerativeUI: boolean,
+  ) {
+    let helpers: ReturnType<typeof useRenderActivityMessage> | undefined;
+    const Probe = defineComponent({
+      setup() {
+        helpers = useRenderActivityMessage();
+        return () => null;
+      },
+    });
+    renderWithCopilotKit(() => h(Probe), {
+      providerProps: {
+        renderActivityMessages: renderers,
+        ...(withGenerativeUI ? { generativeUI: { ui } } : {}),
+      },
+    });
+    return toRaw(helpers?.renderActivityMessage(a2uiActivity)?.renderer);
+  }
+
+  it("is not drawn by a wildcard renderer when generative UI is on", () => {
+    const renderer = renderedBy([wildcard], true);
+
+    expect(renderer).toBeDefined();
+    expect(renderer).not.toBe(Wildcard);
+  });
+
+  it("is drawn by an app renderer for a2ui-surface", () => {
+    const own = {
+      activityType: "a2ui-surface",
+      content: z.unknown(),
+      render: OwnA2ui,
+    };
+
+    expect(renderedBy([wildcard, own], true)).toBe(OwnA2ui);
+  });
+
+  it("is left to the wildcard renderer when generative UI is off", () => {
+    expect(renderedBy([wildcard], false)).toBe(Wildcard);
   });
 });

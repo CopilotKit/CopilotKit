@@ -1,5 +1,6 @@
 import { createClient } from "@standard_ui/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { GenerativeUIErrorInfo } from "@copilotkit/shared/generative-ui";
 import { GenerativeUISurfaceManager } from "../../surface-manager";
 import { createA2UIRenderBridge } from "../bridge";
 import { textOf, titleDocument, ui } from "./fixtures";
@@ -425,5 +426,96 @@ describe("createA2UIRenderBridge", () => {
     expect(surface()?.serverRejected).toEqual([
       { index: 0, reason: "UNKNOWN_COMPONENT: No Chart" },
     ]);
+  });
+});
+
+describe("createA2UIRenderBridge: reportError", () => {
+  /** A bridge with a `reportError` spy, and a client per thread. */
+  function setupReporting() {
+    const reportError = vi.fn<(info: GenerativeUIErrorInfo) => void>();
+    const manager = new GenerativeUISurfaceManager(ui);
+    const bridge = createA2UIRenderBridge({ manager, ui, reportError });
+    const connect = (threadId: string) => {
+      const client = createClient({ binding: { send: async () => undefined } });
+      client.subscribe((event) =>
+        bridge.receive(event, { threadId, agentId: "chat" }),
+      );
+      return (message: Record<string, unknown>) =>
+        client.receive({ standardUI: "0.1", ...message });
+    };
+    return { reportError, bridge, connect };
+  }
+
+  const missingChart = {
+    type: "issue",
+    surfaceId: "s1",
+    code: "UNKNOWN_COMPONENT",
+    message: 'Component "Chart" is not in catalog app.',
+    severity: "error",
+  };
+
+  it("reports a producer error issue with its surface", () => {
+    const { reportError, connect } = setupReporting();
+    const receive = connect("t1");
+    receive({ ...create("Hello"), surfaceId: "s1" });
+
+    receive(missingChart);
+
+    expect(reportError).toHaveBeenCalledTimes(1);
+    const [info] = reportError.mock.calls[0]!;
+    expect(info.kind).toBe("operation");
+    expect(info.surfaceId).toBe("s1");
+    expect(info.componentId).toBeUndefined();
+    expect(info.error.message).toBe(
+      'UNKNOWN_COMPONENT: Component "Chart" is not in catalog app.',
+    );
+  });
+
+  it('reports an issue with no surface with the surface id ""', () => {
+    const { reportError, connect } = setupReporting();
+
+    connect("t1")({
+      type: "issue",
+      code: "SURFACE_EXISTS",
+      message: "Delete it first.",
+      severity: "error",
+      componentId: "chart",
+    });
+
+    expect(reportError.mock.calls[0]?.[0]).toMatchObject({
+      surfaceId: "",
+      componentId: "chart",
+    });
+  });
+
+  it("does not report a warning", () => {
+    const { reportError, connect } = setupReporting();
+
+    connect("t1")({ ...missingChart, severity: "warning" });
+
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it("reports an issue once for each thread", () => {
+    const { reportError, connect } = setupReporting();
+
+    connect("t1")(missingChart);
+    // A client that restores the thread gets the stored issue again.
+    connect("t1")(missingChart);
+    expect(reportError).toHaveBeenCalledTimes(1);
+
+    connect("t2")(missingChart);
+    expect(reportError).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports an issue again after dispose", () => {
+    const { reportError, bridge, connect } = setupReporting();
+    const receive = connect("t1");
+    receive(missingChart);
+
+    bridge.dispose();
+    receive(missingChart);
+
+    expect(reportError).toHaveBeenCalledTimes(2);
   });
 });

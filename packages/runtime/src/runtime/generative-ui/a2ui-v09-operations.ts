@@ -18,7 +18,10 @@ import type {
   GenerativeUIRejectedOperation,
   GenerativeUISurfaceContent,
 } from "@copilotkit/shared";
-import { STANDARD_CATALOG_ID } from "@copilotkit/shared/generative-ui";
+import {
+  STANDARD_CATALOG_ID,
+  ɵapplyA2UIBasicCatalogChanges,
+} from "@copilotkit/shared/generative-ui";
 import { isRecord } from "../../agent/converters/usage";
 
 /**
@@ -59,15 +62,6 @@ const V10_BASIC_CATALOG_IDS: ReadonlySet<string> = new Set([
 
 /** The A2UI version that an `a2ui-surface` operation was written in. */
 type SourceVersion = "0.9" | "1.0";
-
-/** v0.9 `Text` heading variants as 1.0 `Title` sizes, largest first. */
-const HEADING_SIZES: Readonly<Record<string, string>> = {
-  h1: "2xl",
-  h2: "xl",
-  h3: "lg",
-  h4: "md",
-  h5: "sm",
-};
 
 /** The one v0.9 operation key of `op`, when it has exactly one. */
 function v09Kind(op: Record<string, unknown>): V09Kind | undefined {
@@ -178,52 +172,6 @@ function convertAction(action: unknown): Converted<unknown> {
   });
 }
 
-/**
- * The basic-catalog changes of one component. Every other prop keeps its
- * name; the 1.0 standard catalog uses the v0.9 names.
- *
- * - `Text` with a heading `variant` becomes `Title` (h1 "2xl" to h5 "sm"),
- *   with `caption` it becomes `Caption`; `variant` goes. Title and Caption
- *   have no `weight`, so it goes too.
- * - `Button.action` becomes `onClick`.
- * - `TextField.validationRegexp` becomes a `regex` check on its value.
- */
-function applyBasicCatalogChanges(node: Record<string, unknown>) {
-  if (node.component === "Text" && "variant" in node) {
-    const { variant, ...rest } = node;
-    const size =
-      typeof variant === "string" ? HEADING_SIZES[variant] : undefined;
-    if (size !== undefined) {
-      const { weight: _weight, ...title } = rest;
-      return { ...title, component: "Title", size };
-    }
-    if (variant === "caption") {
-      const { weight: _weight, ...caption } = rest;
-      return { ...caption, component: "Caption" };
-    }
-    return rest;
-  }
-  if (node.component === "Button" && "action" in node) {
-    const { action, ...rest } = node;
-    return { ...rest, onClick: action };
-  }
-  if (node.component === "TextField" && "validationRegexp" in node) {
-    const { validationRegexp, ...rest } = node;
-    if (typeof validationRegexp !== "string" || rest.value === undefined) {
-      return rest;
-    }
-    const check = {
-      condition: {
-        "@call": "regex",
-        args: { value: rest.value, pattern: validationRegexp },
-      },
-    };
-    const checks = Array.isArray(rest.checks) ? rest.checks : [];
-    return { ...rest, checks: [...checks, check] };
-  }
-  return node;
-}
-
 /** One v0.9 component (flat format) as a 1.0 component node. */
 function convertComponent(node: unknown): Converted<A2UIComponentNode> {
   if (!isRecord(node) || typeof node.id !== "string" || !node.id) {
@@ -248,7 +196,7 @@ function convertComponent(node: unknown): Converted<A2UIComponentNode> {
       converted[key] = convertValue(value);
     }
   }
-  return ok(applyBasicCatalogChanges(converted) as A2UIComponentNode);
+  return ok(ɵapplyA2UIBasicCatalogChanges(converted) as A2UIComponentNode);
 }
 
 function convertUpdateComponents(
@@ -324,7 +272,7 @@ function convertCreateSurface(
 function standardComponents(components: unknown) {
   return Array.isArray(components)
     ? components.map((node) =>
-        isRecord(node) ? applyBasicCatalogChanges(node) : node,
+        isRecord(node) ? ɵapplyA2UIBasicCatalogChanges(node) : node,
       )
     : components;
 }
@@ -333,7 +281,7 @@ function standardComponents(components: unknown) {
  * A native A2UI 1.0 operation, for the standard catalog: the 1.0 basic
  * catalog id becomes the standard catalog id, and the basic catalog
  * components (inline in createSurface, or in updateComponents) get the
- * changes of {@link applyBasicCatalogChanges}. Bindings are already 1.0.
+ * changes of {@link ɵapplyA2UIBasicCatalogChanges}. Bindings are already 1.0.
  * Everything else stays; the client validates the operation.
  */
 function upgradeV10Operation(op: Record<string, unknown>): A2UIOperation {
@@ -418,7 +366,7 @@ function upgradeOperation(op: unknown): Converted<A2UIOperation> {
  * - updateComponents: `{ path }` becomes `{ "@path" }` and `{ call, args }`
  *   becomes `{ "@call", args }` at any depth; an action becomes an
  *   `{ event }` or `{ functionCall }` binding; child lists and templates
- *   stay. See {@link applyBasicCatalogChanges} for the props that change.
+ *   stay. See {@link ɵapplyA2UIBasicCatalogChanges} for the props that change.
  * - updateDataModel: a left-out `value` (remove) becomes `null`, or `{}` at
  *   the root.
  * - deleteSurface: unchanged.
