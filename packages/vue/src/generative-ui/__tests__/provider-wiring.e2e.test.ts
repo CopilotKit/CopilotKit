@@ -19,7 +19,10 @@ import {
   isA2UIBasicFunction,
   readCopilotKitUIEnvelope,
 } from "@copilotkit/shared";
-import { STANDARD_UI_ACTIVITY_TYPE } from "@copilotkit/core/generative-ui";
+import {
+  A2UI_SURFACE_ACTIVITY_TYPE,
+  STANDARD_UI_ACTIVITY_TYPE,
+} from "@copilotkit/core/generative-ui";
 import CopilotKitProvider from "../../providers/CopilotKitProvider.vue";
 import CopilotChatConfigurationProvider from "../../providers/CopilotChatConfigurationProvider.vue";
 import { useCopilotKit } from "../../providers/useCopilotKit";
@@ -598,6 +601,7 @@ describe("generative UI integration (Vue-specific semantics)", () => {
       GENERATIVE_UI_ACTIVITY_TYPE,
       STANDARD_UI_ACTIVITY_TYPE,
       GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
+      A2UI_SURFACE_ACTIVITY_TYPE,
     ]);
     expect(toolNames).toEqual([GENERATIVE_UI_RENDER_TOOL]);
   });
