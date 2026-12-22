@@ -75,6 +75,33 @@ export class RunnerEventQueueFullError extends Error {
   }
 }
 
+/**
+ * A run produced one event that does not fit in a message to Intelligence.
+ * Sending it again cannot succeed, so the run is failed and its agent aborted.
+ */
+export class RunnerEventTooLargeError extends Error {
+  readonly threadId: string;
+  readonly runId: string;
+  readonly eventType: string;
+  readonly eventBytes: number;
+
+  constructor(
+    threadId: string,
+    runId: string,
+    eventType: string,
+    eventBytes: number,
+  ) {
+    super(
+      `Run ${runId} on thread ${threadId} produced a ${eventType} event of ${eventBytes} bytes. One message to Intelligence holds at most ${MAX_RUNNER_MESSAGE_BYTES} bytes, so the run was ended.`,
+    );
+    this.name = "RunnerEventTooLargeError";
+    this.threadId = threadId;
+    this.runId = runId;
+    this.eventType = eventType;
+    this.eventBytes = eventBytes;
+  }
+}
+
 export interface RunnerEventDeliveryStats {
   threadId: string;
   runId: string;
@@ -91,6 +118,13 @@ export interface RunnerEventDeliveryStats {
 export interface RunnerStartupBoundary {
   events: Observable<BaseEvent>;
   startup: Promise<void>;
+}
+
+interface PendingEvent {
+  payload: Record<string, unknown>;
+  /** Size of `payload` as it is sent: UTF-8 bytes of its JSON. */
+  bytes: number;
+  queuedAt: number;
 }
 
 interface ThreadState {
@@ -118,10 +152,7 @@ interface ThreadState {
   recordStop?: (signal: AbortSignal) => Promise<void>;
   /** Settles once a runtime-side stop is recorded, failed or timed out. */
   stopRecorded: Promise<void> | null;
-  pendingEvents: Map<
-    string,
-    { payload: Record<string, unknown>; queuedAt: number }
-  >;
+  pendingEvents: Map<string, PendingEvent>;
   /**
    * When the queue last became non-empty or last had a batch acknowledged.
    *
@@ -168,6 +199,14 @@ const EVENT_RETRY_BASE_MS = 100;
 const EVENT_RETRY_MAX_MS = 2_000;
 const RUNNER_EVENT_BATCH_CAPABILITY = "runner_event_batch_v1";
 const MAX_RUNNER_EVENT_BATCH_SIZE = 32;
+/**
+ * Most bytes one WebSocket message to Intelligence may have, envelope included.
+ * Intelligence closes the connection on a message over 10,000,000 bytes without
+ * answering it, so the same message would be resent and refused again. It also
+ * stores at most 8 MiB of events at once, counted after it adds its own fields;
+ * this stays below both.
+ */
+const MAX_RUNNER_MESSAGE_BYTES = 8_000_000;
 const RUNNER_EVENT_BATCH_FLUSH_MS = 5;
 const EVENT_DURABILITY_DEADLINE_MS = 60_000;
 /**
@@ -924,6 +963,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
       state.lastQueuedEventSeq = Math.max(state.lastQueuedEventSeq, eventSeq);
       state.pendingEvents.set(eventId, {
         payload: structuredClone(payload),
+        bytes: Buffer.byteLength(JSON.stringify(payload)),
         queuedAt,
       });
       if (wasEmpty) {
@@ -939,7 +979,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
   private oldestPendingEvents(
     state: ThreadState,
     limit: number,
-  ): Array<[string, { payload: Record<string, unknown>; queuedAt: number }]> {
+  ): Array<[string, PendingEvent]> {
     // Guard for the invariant in queueRunnerEvent: should another path ever
     // queue an event behind a higher sequence number, fall back to sorting
     // until the queue drains rather than send out of order.
@@ -952,9 +992,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         )
         .slice(0, limit);
     }
-    const oldest: Array<
-      [string, { payload: Record<string, unknown>; queuedAt: number }]
-    > = [];
+    const oldest: Array<[string, PendingEvent]> = [];
     for (const entry of state.pendingEvents) {
       if (oldest.length >= limit) break;
       oldest.push(entry);
@@ -962,28 +1000,83 @@ export class IntelligenceAgentRunner extends AgentRunner {
     return oldest;
   }
 
+  /** Bytes a message to Intelligence has around its events. */
+  private messageEnvelopeBytes(state: ThreadState): number {
+    // Phoenix counts its join and message references up from 1; sixteen digits
+    // are more than either ever has.
+    const ref = "0".repeat(16);
+    return Buffer.byteLength(
+      JSON.stringify([ref, ref, state.channel.topic, "events", { events: [] }]),
+    );
+  }
+
+  private fitsInOneMessage(state: ThreadState, event: PendingEvent): boolean {
+    return (
+      this.messageEnvelopeBytes(state) + event.bytes <= MAX_RUNNER_MESSAGE_BYTES
+    );
+  }
+
   /**
-   * The next batch to send: the oldest `limit` pending events, except that the
-   * run's ending always travels alone. Once Intelligence has stored the ending
-   * it releases the run's lock, and a rejoined channel then accepts only that
-   * exact event again. Sent alone, a resend after a lost acknowledgement is
-   * recognised as the same ending instead of refused.
+   * The next batch to send: the oldest `limit` pending events that fit in one
+   * message together, and at least one. The run's ending always travels alone:
+   * once Intelligence has stored the ending it releases the run's lock, and a
+   * rejoined channel then accepts only that exact event again. Sent alone, a
+   * resend after a lost acknowledgement is recognised as the same ending
+   * instead of refused.
    */
   private nextEventBatch(
     state: ThreadState,
     limit: number,
-  ): Array<[string, { payload: Record<string, unknown>; queuedAt: number }]> {
-    const batch = this.oldestPendingEvents(state, limit);
-    const terminalIndex = batch.findIndex(([, event]) =>
-      isTerminalEventType(event.payload.type),
+  ): Array<[string, PendingEvent]> {
+    const batch: Array<[string, PendingEvent]> = [];
+    let messageBytes = this.messageEnvelopeBytes(state);
+    for (const entry of this.oldestPendingEvents(state, limit)) {
+      const [, event] = entry;
+      const isTerminal = isTerminalEventType(event.payload.type);
+      // One more byte for the comma between two events.
+      messageBytes += event.bytes + 1;
+      if (
+        batch.length > 0 &&
+        (isTerminal || messageBytes > MAX_RUNNER_MESSAGE_BYTES)
+      ) {
+        break;
+      }
+      batch.push(entry);
+      if (isTerminal) break;
+    }
+    return batch;
+  }
+
+  /**
+   * Sends the next batch. An event that is too big for a message by itself ends
+   * the run once it is the oldest one, so everything before it is delivered.
+   */
+  private sendNextEventBatch(state: ThreadState, limit: number): void {
+    const batch = this.nextEventBatch(state, limit);
+    const [[, oldest]] = batch;
+    if (!this.fitsInOneMessage(state, oldest)) {
+      this.deliverEndingOnly(
+        state,
+        new RunnerEventTooLargeError(
+          state.threadId,
+          state.runId,
+          String(oldest.payload.type),
+          oldest.bytes,
+        ),
+        "RUNNER_EVENT_TOO_LARGE",
+      );
+      return;
+    }
+    this.pushPendingEventBatch(
+      batch.map(([eventId]) => eventId),
+      batch.map(([, event]) => event),
+      state,
     );
-    if (terminalIndex === -1) return batch;
-    return batch.slice(0, terminalIndex === 0 ? 1 : terminalIndex);
   }
 
   private pushPendingEventBatch(
     eventIds: string[],
-    events: Array<{ payload: Record<string, unknown>; queuedAt: number }>,
+    events: PendingEvent[],
     state: ThreadState,
   ): void {
     if (
@@ -1197,12 +1290,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
       state.pendingEvents.size >= batchSize
     ) {
       this.clearPendingEventFlush(state);
-      const batch = this.nextEventBatch(state, batchSize);
-      this.pushPendingEventBatch(
-        batch.map(([eventId]) => eventId),
-        batch.map(([, event]) => event),
-        state,
-      );
+      this.sendNextEventBatch(state, batchSize);
       return;
     }
 
@@ -1218,12 +1306,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
       return;
     }
 
-    const batch = this.nextEventBatch(state, MAX_RUNNER_EVENT_BATCH_SIZE);
-    this.pushPendingEventBatch(
-      batch.map(([eventId]) => eventId),
-      batch.map(([, event]) => event),
-      state,
-    );
+    this.sendNextEventBatch(state, MAX_RUNNER_EVENT_BATCH_SIZE);
   }
 
   private retryActiveEventBatch(state: ThreadState): void {
@@ -1241,12 +1324,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
 
     const events = activeBatch.eventIds
       .map((eventId) => state.pendingEvents.get(eventId))
-      .filter(
-        (
-          event,
-        ): event is { payload: Record<string, unknown>; queuedAt: number } =>
-          event !== undefined,
-      );
+      .filter((event): event is PendingEvent => event !== undefined);
     if (events.length !== activeBatch.eventIds.length) {
       state.activeEventBatch = null;
       this.replayPendingEvents(state);
@@ -1398,12 +1476,14 @@ export class IntelligenceAgentRunner extends AgentRunner {
    * Gives up on live delivery without giving up the run's ending.
    *
    * The agent is aborted and every event still waiting is dropped except the
-   * run's RUN_STARTED and its ending (RUN_FINISHED or RUN_ERROR). A run with
-   * no ending yet gets a RUN_ERROR carrying `code`. Those events keep being
-   * resent with backoff, under the same event ids so Intelligence stores each
-   * once, for up to {@link ENDING_DELIVERY_DEADLINE_MS}. The run's stream stays
-   * open meanwhile, so its request handler keeps the thread lock renewed, but
-   * the run leaves its thread slot at once: a new run is never blocked by it.
+   * run's RUN_STARTED and its ending (RUN_FINISHED or RUN_ERROR). Those are
+   * dropped too if they are too big for a message, and the ending also if an
+   * event before it was. A run with no ending left gets a RUN_ERROR carrying
+   * `code`. What is kept is resent with backoff, under the same event ids so
+   * Intelligence stores each once, for up to
+   * {@link ENDING_DELIVERY_DEADLINE_MS}. The run's stream stays open meanwhile,
+   * so its request handler keeps the thread lock renewed, but the run leaves its
+   * thread slot at once: a new run is never blocked by it.
    *
    * The stream completes once the ending is acknowledged, if it is the agent's
    * own and nothing was dropped, and otherwise fails with `error`, then or at
@@ -1440,13 +1520,22 @@ export class IntelligenceAgentRunner extends AgentRunner {
     // did deliver is stored once, by its event id.
     this.resetPendingEventRetry(state);
 
+    // An ending the agent queued behind an event that is too big would make the
+    // run look complete, so the RUN_ERROR below takes its place.
+    const keepsAgentEnding = !(error instanceof RunnerEventTooLargeError);
     let dropped = 0;
     for (const [eventId, event] of state.pendingEvents) {
       const type = event.payload.type;
-      if (type !== EventType.RUN_STARTED && !isTerminalEventType(type)) {
-        state.pendingEvents.delete(eventId);
-        dropped += 1;
+      const isTerminal = isTerminalEventType(type);
+      if (
+        (type === EventType.RUN_STARTED || (isTerminal && keepsAgentEnding)) &&
+        this.fitsInOneMessage(state, event)
+      ) {
+        continue;
       }
+      state.pendingEvents.delete(eventId);
+      dropped += 1;
+      if (isTerminal) state.terminalQueued = false;
     }
     if (!state.terminalQueued) {
       ending.clean = false;
@@ -1499,7 +1588,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
 
     logger.warn(
       { err: error, threadId, runId: state.runId, droppedEvents: dropped },
-      "Intelligence stopped acknowledging runner events; delivering only the run's ending",
+      "Gave up live delivery of runner events; delivering only the run's ending",
     );
 
     this.replayPendingEvents(state);
