@@ -138,15 +138,14 @@ describe("Vue generative UI docs", () => {
   test("CopilotKitProvider reference names only keys of the generativeUI config", () => {
     const runtimeContext = `${VUE_GENUI}/runtime-context.ts`;
     const declared = new Set([
-      ...declaredProps(runtimeContext, "interface GenerativeUIBaseConfig"),
+      ...declaredProps(runtimeContext, "interface GenerativeUISharedConfig"),
       ...declaredProps(
         runtimeContext,
-        "export interface GenerativeUIToolConfig",
+        "interface GenerativeUIComponentsConfig",
       ),
-      ...declaredProps(
-        runtimeContext,
-        "export interface GenerativeUIMarkdownConfig",
-      ),
+      ...declaredProps(runtimeContext, "interface GenerativeUIRendererConfig"),
+      ...declaredProps(runtimeContext, "interface GenerativeUIToolOptions"),
+      ...declaredProps(runtimeContext, "interface GenerativeUIMarkdownOptions"),
     ]);
     const { nested } = documentedProps(
       `${REFERENCE}/components/CopilotKitProvider.mdx`,

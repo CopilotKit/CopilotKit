@@ -240,6 +240,7 @@ function propsSchema(props: z.ZodType, description: string | undefined) {
     },
   });
   // A plain JSON copy, typed as the catalog's schema subset.
+  // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- converts zod's output (which carries a hidden `~standard` key) to plain JSON once per component, not in a render
   const parsed: JsonSchema & { $schema?: string } = JSON.parse(
     JSON.stringify(json),
   );
