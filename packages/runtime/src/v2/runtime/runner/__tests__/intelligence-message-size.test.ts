@@ -174,6 +174,12 @@ const rows = (count: number) =>
 /** 7.8 MB on the wire, which fits in a message, and 8.8 MB when stored. */
 const TOO_MANY_ROWS_TO_STORE = 124_000;
 
+/** A browser gets a run from Intelligence only if its numbers have no gap. */
+const expectNoGap = (stored: StoredEvent[]) =>
+  expect(stored.map((event) => event.metadata.cpki_event_seq)).toEqual(
+    stored.map((_, index) => index + 1),
+  );
+
 beforeEach(() => {
   if (typeof globalThis.WebSocket === "undefined")
     vi.stubGlobal("WebSocket", WebSocket);
@@ -215,10 +221,7 @@ test("events that are too big for one message together are sent in several, comp
         .filter((event) => event.type === EventType.TEXT_MESSAGE_CONTENT)
         .map((event) => event.delta),
     ).toEqual(deltas);
-    // Every event once, numbered without a gap, the ending last.
-    expect(
-      gateway.stored.map((event) => event.metadata.cpki_event_seq),
-    ).toEqual(gateway.stored.map((_, index) => index + 1));
+    expectNoGap(gateway.stored);
     expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
     expect(Math.max(...gateway.messageBytes)).toBeGreaterThan(3_000_000);
     expect(Math.max(...gateway.messageBytes)).toBeLessThanOrEqual(4_000_000);
@@ -314,6 +317,7 @@ test.each([
         EventType.TEXT_MESSAGE_CONTENT,
         EventType.RUN_ERROR,
       ]);
+      expectNoGap(gateway.stored);
       expect(gateway.stored.at(-1)).toMatchObject({
         code: "RUNNER_EVENT_TOO_LARGE",
         message: expect.stringMatching(message),
@@ -377,6 +381,7 @@ test.each([
       await gateway.waitForEnd(5_000);
 
       expect(gateway.stored.map((event) => event.type)).toEqual(stored);
+      expectNoGap(gateway.stored);
       expect(gateway.stored.at(-1)?.code).toBe("RUNNER_EVENT_TOO_LARGE");
     } finally {
       await gateway.teardown();

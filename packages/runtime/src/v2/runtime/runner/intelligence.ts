@@ -1078,11 +1078,18 @@ export class IntelligenceAgentRunner extends AgentRunner {
     );
   }
 
-  /** Ends the run because its oldest pending event is too big for Intelligence. */
+  /**
+   * Ends the run because its oldest pending event is too big for Intelligence.
+   * Intelligence has every event before it and none from it on, so the ending
+   * takes its number. Intelligence does not replay a run that skips a number, and
+   * a browser would then never get the ending.
+   */
   private endRunOnTooLargeEvent(
     state: ThreadState,
     oldest: PendingEvent,
   ): void {
+    state.nextEventSeq = this.runnerEventSeq(oldest.payload);
+    state.lastQueuedEventSeq = state.nextEventSeq - 1;
     this.deliverEndingOnly(
       state,
       new RunnerEventTooLargeError(
