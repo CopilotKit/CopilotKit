@@ -280,6 +280,40 @@ describe("BasicAgent", () => {
       });
     });
 
+    it("should emit null content when a tool returns undefined", async () => {
+      const agent = new BasicAgent({
+        model: "openai/gpt-4o",
+      });
+
+      vi.mocked(streamText).mockReturnValue(
+        mockStreamTextResponse([
+          toolCall("call-void", "archiveOrder", { id: "A-1" }),
+          toolResult("call-void", "archiveOrder", undefined),
+          finish(),
+        ]) as any,
+      );
+
+      const input: RunAgentInput = {
+        threadId: "thread1",
+        runId: "run1",
+        messages: [],
+        tools: [],
+        context: [],
+        state: {},
+      };
+
+      const events = await collectEvents(agent["run"](input));
+      const resultEvent = events.find(
+        (event) => event.type === EventType.TOOL_CALL_RESULT,
+      );
+
+      expect(resultEvent).toMatchObject({
+        type: EventType.TOOL_CALL_RESULT,
+        toolCallId: "call-void",
+        content: "null",
+      });
+    });
+
     it("should emit a visible tool result when execution throws", async () => {
       const agent = new BasicAgent({
         model: "openai/gpt-4o",

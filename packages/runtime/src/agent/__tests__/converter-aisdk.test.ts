@@ -331,6 +331,22 @@ describe("AI SDK Converter", () => {
       });
     });
 
+    it("tool result of undefined emits a valid TOOL_CALL_RESULT with null content", async () => {
+      const agent = createAgent("aisdk", [
+        toolCall("tc-void", "voidTool", { id: "A-1" }),
+        toolResult("tc-void", "voidTool", undefined),
+        finish(),
+      ]);
+      const input = createDefaultInput();
+      const events = await collectEvents(agent.run(input));
+
+      const resultEvent = events.find(
+        (e) => e.type === EventType.TOOL_CALL_RESULT,
+      );
+      expect(eventField<string>(resultEvent!, "content")).toBe("null");
+      expect(EventSchemas.safeParse(resultEvent).success).toBe(true);
+    });
+
     it("non-streamed tool call (tool-call with input, no prior tool-input-start) emits START + ARGS + END", async () => {
       const agent = createAgent("aisdk", [
         toolCall("tc-2", "directTool", { foo: "bar" }),
