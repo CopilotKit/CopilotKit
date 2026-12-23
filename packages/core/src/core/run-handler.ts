@@ -1709,7 +1709,11 @@ export class RunHandler {
         messages.splice(insertAt, 0, toolMessage),
       );
 
-      if (!handlerResult.error && tool?.followUp !== false) {
+      // Follow up even when the handler failed: the error tool message above
+      // is the result the model must see to tell the user what went wrong
+      // (or retry), instead of the run ending with no reply. Only an
+      // explicit followUp: false opts out.
+      if (tool?.followUp !== false) {
         return true; // Needs follow-up
       }
     }
@@ -1871,7 +1875,9 @@ export class RunHandler {
         messages.splice(insertAt, 0, toolMessage),
       );
 
-      if (!errorMessage && wildcardTool?.followUp !== false) {
+      // Same as executeSpecificTool: a failed handler still needs the
+      // follow-up so the model receives the error result.
+      if (wildcardTool?.followUp !== false) {
         return true; // Needs follow-up
       }
     }
@@ -1883,8 +1889,8 @@ export class RunHandler {
    * Answer a call to a tool the run was offered but that no frontend tool (and
    * no wildcard) handles any more, e.g. because its component unmounted. Left
    * open, the call has no result, and providers reject every later request in
-   * the thread. Like a failed handler, the error result starts no follow-up:
-   * the model sees it on the next turn.
+   * the thread. The error result starts no follow-up: the model sees it on
+   * the next turn.
    */
   private async rejectUnregisteredTool(
     toolCall: ToolCall,
