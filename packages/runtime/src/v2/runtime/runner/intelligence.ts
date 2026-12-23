@@ -84,6 +84,7 @@ export class RunnerEventTooLargeError extends Error {
   readonly threadId: string;
   readonly runId: string;
   readonly eventType: string;
+  /** Size of the event as it is sent, with the message around it. */
   readonly eventBytes: number;
 
   constructor(
@@ -212,9 +213,10 @@ const MAX_RUNNER_MESSAGE_BYTES = 8_000_000;
  * counts its 8 MiB on the events as it stores them, not as they are sent. Text
  * has the same size there, but structured data, such as a state snapshot, can
  * have up to twice as much. Half the limit leaves room for that, so only an
- * event that is sent alone can be too big to store. It also keeps a message
- * small enough for a slow connection to deliver before the acknowledgement
- * times out.
+ * event that is sent alone can be too big to store. (Many numbers like 1e300 are
+ * an exception, because they are stored with all their digits.) It also keeps a
+ * message small enough for a slow connection to deliver before the
+ * acknowledgement times out.
  */
 const MAX_RUNNER_BATCH_BYTES = 4_000_000;
 const RUNNER_EVENT_BATCH_FLUSH_MS = 5;
@@ -1023,9 +1025,24 @@ export class IntelligenceAgentRunner extends AgentRunner {
     );
   }
 
+  /** Size of a message to Intelligence that has only this event. */
+  private ownMessageBytes(state: ThreadState, event: PendingEvent): number {
+    return this.messageEnvelopeBytes(state) + event.bytes;
+  }
+
   private fitsInOneMessage(state: ThreadState, event: PendingEvent): boolean {
-    return (
-      this.messageEnvelopeBytes(state) + event.bytes <= MAX_RUNNER_MESSAGE_BYTES
+    return this.ownMessageBytes(state, event) <= MAX_RUNNER_MESSAGE_BYTES;
+  }
+
+  private eventTooLargeError(
+    state: ThreadState,
+    event: PendingEvent,
+  ): RunnerEventTooLargeError {
+    return new RunnerEventTooLargeError(
+      state.threadId,
+      state.runId,
+      String(event.payload.type),
+      this.ownMessageBytes(state, event),
     );
   }
 
@@ -1083,18 +1100,16 @@ export class IntelligenceAgentRunner extends AgentRunner {
     state: ThreadState,
     oldest: PendingEvent,
   ): Promise<void> {
-    // A stop the runtime made goes on record before the terminal event. The
-    // wait also lets the call that queued the event return first, so that the
-    // request handler hears of the run's start before its error.
-    await state.stopRecorded;
+    // The call that queued the event returns first. So the request handler hears
+    // of the run's start before its error, and can still stop the run.
+    await Promise.resolve();
+    // A stop the runtime made goes on record before the terminal event.
+    if (state.stopRecorded) {
+      await state.stopRecorded;
+    }
     this.deliverEndingOnly(
       state,
-      new RunnerEventTooLargeError(
-        state.threadId,
-        state.runId,
-        String(oldest.payload.type),
-        oldest.bytes,
-      ),
+      this.eventTooLargeError(state, oldest),
       "RUNNER_EVENT_TOO_LARGE",
     );
   }
@@ -1524,7 +1539,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
    *
    * The stream completes once the ending is acknowledged, if it is the agent's
    * own and nothing was dropped, and otherwise fails with `error`, then or at
-   * the bound.
+   * the bound. An event that is too big is reported instead of `error`.
    */
   private deliverEndingOnly(
     state: ThreadState,
@@ -1532,6 +1547,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
     code: string,
   ): void {
     const { threadId } = state;
+    if (code === "RUNNER_STOP_TIMEOUT") {
+      // Also when the ending is already on its way: the stop() waited long enough.
+      state.resolveCompletion(false);
+    }
     if (
       !this.isCurrentThreadState(threadId, state) ||
       state.endingDelivery !== null
@@ -1567,7 +1586,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
     for (const [eventId, event] of state.pendingEvents) {
       const isStart = event.payload.type === EventType.RUN_STARTED;
       const isTerminal = isTerminalEventType(event.payload.type);
-      reachedTooLarge ||= !this.fitsInOneMessage(state, event);
+      if (!reachedTooLarge && !this.fitsInOneMessage(state, event)) {
+        reachedTooLarge = true;
+        ending.error = this.eventTooLargeError(state, event);
+      }
       if (!reachedTooLarge && (isStart || isTerminal)) continue;
       state.pendingEvents.delete(eventId);
       dropped += 1;
@@ -1605,8 +1627,8 @@ export class IntelligenceAgentRunner extends AgentRunner {
           ? last
           : ({
               type: EventType.RUN_ERROR,
-              message: error.message,
-              code,
+              message: ending.error.message,
+              code: reachedTooLarge ? "RUNNER_EVENT_TOO_LARGE" : code,
             } as BaseEvent),
       );
     }
@@ -1624,18 +1646,13 @@ export class IntelligenceAgentRunner extends AgentRunner {
 
     this.threads.delete(threadId);
     this.endingDeliveries.add(state);
-    if (state.stopTimer !== null) {
-      clearTimeout(state.stopTimer);
-      state.stopTimer = null;
-    }
-    if (eventTooLarge) {
-      // Such an event does not hold up the ending, so a pending stop() still
-      // waits for it, for as long as a stop may take.
-      state.stopTimer = setTimeout(
-        () => state.resolveCompletion(false),
-        EVENT_DURABILITY_DEADLINE_MS,
-      );
-    } else {
+    // An event that is too big does not hold up the ending, so then a pending
+    // stop() waits for it until its own deadline.
+    if (!eventTooLarge) {
+      if (state.stopTimer !== null) {
+        clearTimeout(state.stopTimer);
+        state.stopTimer = null;
+      }
       // A pending stop() learns now that its run did not end in time.
       state.resolveCompletion(false);
     }
@@ -1645,7 +1662,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
     }
     ending.giveUpTimer = setTimeout(() => {
       ending.giveUpTimer = null;
-      this.failThread(threadId, state, error);
+      this.failThread(threadId, state, ending.error);
     }, ENDING_DELIVERY_DEADLINE_MS);
 
     logger.warn(

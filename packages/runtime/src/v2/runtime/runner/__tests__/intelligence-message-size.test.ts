@@ -59,6 +59,7 @@ async function setup({
   input = {},
   batching = true,
   stopRecordMs,
+  onStart = () => undefined,
   beforeRefusal = () => undefined,
 }: {
   input?: Partial<RunAgentInput>;
@@ -66,6 +67,8 @@ async function setup({
   batching?: boolean;
   /** How long it takes to put a stop on record; left out, nothing records it. */
   stopRecordMs?: number;
+  /** Runs when the request handler hears of the run's start. */
+  onStart?: (runner: IntelligenceAgentRunner) => void;
   /** Runs when events are too big to store, before the runner hears of it. */
   beforeRefusal?: (runner: IntelligenceAgentRunner) => void;
 } = {}) {
@@ -155,7 +158,10 @@ async function setup({
       },
     })
     .subscribe({
-      next: ({ type }) => notified.push(type),
+      next: ({ type }) => {
+        notified.push(type);
+        if (type === EventType.RUN_STARTED) onStart(runner);
+      },
       error: (error) => outcome.errors.push(error),
       complete: () => outcome.completions++,
     });
@@ -438,6 +444,28 @@ test("the request handler hears of a start that is too big before the error", as
     expect(gateway.notified[0]).toBe(EventType.RUN_STARTED);
     expect(gateway.notified.at(-1)).toBe(EventType.RUN_ERROR);
     expect(gateway.timeline).toEqual([
+      EventType.RUN_STARTED,
+      EventType.RUN_ERROR,
+    ]);
+  } finally {
+    await gateway.teardown();
+  }
+}, 20_000);
+
+test("a stop made on hearing of a start that is too big is on record before the error", async () => {
+  const gateway = await setup({
+    batching: false,
+    input: { state: "x".repeat(SERVER_LIMIT_BYTES + 1) },
+    stopRecordMs: 300,
+    onStart: (runner) => {
+      runner.stop({ threadId: "thread-1" }).catch(() => undefined);
+    },
+  });
+  try {
+    await gateway.waitForEnd(5_000);
+
+    expect(gateway.timeline).toEqual([
+      "stop recorded",
       EventType.RUN_STARTED,
       EventType.RUN_ERROR,
     ]);

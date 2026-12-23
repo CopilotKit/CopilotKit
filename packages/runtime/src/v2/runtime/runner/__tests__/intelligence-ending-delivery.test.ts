@@ -450,6 +450,7 @@ const tooBigForAMessage = "x".repeat(8_000_000);
 test.each([
   {
     name: "ending is too big",
+    tooBig: EventType.RUN_FINISHED,
     last: [
       {
         type: EventType.RUN_FINISHED,
@@ -461,14 +462,15 @@ test.each([
   },
   {
     name: "event before the ending is too big",
+    tooBig: EventType.CUSTOM,
     last: [
       { type: EventType.CUSTOM, name: "export", value: tooBigForAMessage },
       { type: EventType.RUN_FINISHED, threadId: "thread-1", runId: "run-1" },
     ],
   },
 ])(
-  "a stalled run whose $name ends with an error and no gap",
-  async ({ last }) => {
+  "a stalled run whose $name ends with an error that says so and no gap",
+  async ({ tooBig, last }) => {
     vi.useFakeTimers({
       toFake: [
         "setTimeout",
@@ -506,6 +508,13 @@ test.each([
         [EventType.RUN_STARTED, 1],
         [EventType.CUSTOM, 2],
         [EventType.RUN_ERROR, 3],
+      ]);
+      expect(gateway.stored.at(-1)).toMatchObject({
+        code: "RUNNER_EVENT_TOO_LARGE",
+        message: expect.stringContaining(`a ${tooBig} event of 8000`),
+      });
+      expect(outcome.errors.map((error) => error.name)).toEqual([
+        "RunnerEventTooLargeError",
       ]);
     } finally {
       await gateway.teardown();
