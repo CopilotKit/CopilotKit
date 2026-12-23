@@ -828,6 +828,11 @@ export class IntelligenceAgentRunner extends AgentRunner {
         // the run ends in its place. An error thrown from here does not end the
         // run: outside of tests, the AG-UI client only logs it.
         state.nextEventSeq = eventSeq;
+        if (event.type === EventType.RUN_STARTED) {
+          // Intelligence replays a run only from its start, so a browser needs
+          // one to get the error. This one goes without its input.
+          pushCanonicalEvent({ type: EventType.RUN_STARTED } as BaseEvent);
+        }
         pushCanonicalEvent({
           type: EventType.RUN_ERROR,
           message: `Run ${state.runId} on thread ${threadId} produced a ${event.type} event that has no JSON, so the run was ended: ${error instanceof Error ? error.message : String(error)}`,
