@@ -85,6 +85,7 @@ async function setup({
   beforeRefusal?: (runner: IntelligenceAgentRunner) => void;
 } = {}) {
   const server = new WebSocketServer({
+    host: "127.0.0.1",
     port: 0,
     maxPayload: limits ? SERVER_LIMIT_BYTES : 0,
   });

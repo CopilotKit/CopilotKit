@@ -69,7 +69,7 @@ const ioTurn = () => new Promise<void>((resolve) => realSetTimeout(resolve, 2));
 async function setup() {
   const needsWebSocket = typeof globalThis.WebSocket === "undefined";
   if (needsWebSocket) vi.stubGlobal("WebSocket", WebSocket);
-  const server = new WebSocketServer({ port: 0 });
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
   if (typeof address !== "object" || address === null)
