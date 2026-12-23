@@ -56,6 +56,8 @@ type GatewayMode =
   | "stalled"
   /** Stores the next ending, then dies before acknowledging it. */
   | "dies-after-storing-ending"
+  /** Stores events, but its answers get lost. */
+  | "unheard"
   /** Process gone: every connection is dropped. */
   | "down";
 
@@ -188,6 +190,7 @@ async function setup() {
         socket.terminate();
         return;
       }
+      if (mode === "unheard") return;
       send(socket, frame, "ok");
     });
   });
@@ -437,6 +440,114 @@ test("a run whose gateway never recovers gives up cleanly after the ending's bou
     await gateway.advance(60_000, 1_000);
     expect(gateway.received.length).toBe(sentAtGiveUp);
     expect(gateway.stored.filter(isTerminal)).toEqual([]);
+  } finally {
+    await gateway.teardown();
+  }
+});
+
+const tooBigForAMessage = "x".repeat(8_000_000);
+
+test.each([
+  {
+    name: "ending is too big",
+    last: [
+      {
+        type: EventType.RUN_FINISHED,
+        threadId: "thread-1",
+        runId: "run-1",
+        result: tooBigForAMessage,
+      },
+    ],
+  },
+  {
+    name: "event before the ending is too big",
+    last: [
+      { type: EventType.CUSTOM, name: "export", value: tooBigForAMessage },
+      { type: EventType.RUN_FINISHED, threadId: "thread-1", runId: "run-1" },
+    ],
+  },
+])(
+  "a stalled run whose $name ends with an error and no gap",
+  async ({ last }) => {
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    const gateway = await setup();
+    try {
+      const { agent, outcome } = gateway.start();
+      await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+      // The next event is stored, but the runner never hears of it. So the
+      // last ones are still waiting when it gives up on live delivery.
+      gateway.setMode("unheard");
+      agent.output.next({ type: EventType.CUSTOM, name: "progress", value: 1 });
+      last.forEach((event) => agent.output.next(event));
+      await gateway.advance(61_000);
+
+      gateway.setMode("up");
+      await gateway.advanceUntil(
+        () => outcome.errors.length + outcome.completions > 0,
+        2 * 60_000,
+      );
+
+      // A browser gets a run from Intelligence only if its numbers have no gap.
+      expect(
+        gateway.stored.map((event) => [
+          event.type,
+          event.metadata?.cpki_event_seq,
+        ]),
+      ).toEqual([
+        [EventType.RUN_STARTED, 1],
+        [EventType.CUSTOM, 2],
+        [EventType.RUN_ERROR, 3],
+      ]);
+    } finally {
+      await gateway.teardown();
+    }
+  },
+);
+
+test("a stop waits at most a minute for the ending of a run whose event was too big", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  const gateway = await setup();
+  try {
+    const { agent } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+    gateway.setMode("stalled");
+    agent.output.next({
+      type: EventType.CUSTOM,
+      name: "export",
+      value: tooBigForAMessage,
+    });
+    // The event is queued now, but it is not sent before 5 ms have passed.
+    await gateway.advance(1);
+    let outcome: unknown = "still waiting";
+    gateway.runner.stop({ threadId: "thread-1" }).then(
+      (stopped) => (outcome = stopped),
+      (error) => (outcome = error),
+    );
+
+    // The ending is on its way, so the stop does not give up on it at once.
+    await gateway.advance(59_000);
+    expect(gateway.received.at(-1)?.type).toBe(EventType.RUN_ERROR);
+    expect(outcome).toBe("still waiting");
+    await gateway.advance(2_000);
+    expect(outcome).toBeInstanceOf(Error);
   } finally {
     await gateway.teardown();
   }

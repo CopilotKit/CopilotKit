@@ -3,7 +3,6 @@ import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { Observable, Subject } from "rxjs";
 import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AgentRunnerRunRequest } from "../agent-runner";
 import { IntelligenceAgentRunner } from "../intelligence";
 
 /**
@@ -18,6 +17,7 @@ const STORAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 type StoredEvent = BaseEvent & {
   delta?: string;
   snapshot?: { version: number };
+  input?: RunAgentInput;
   code?: string;
   message?: string;
   metadata: { cpki_event_id: string; cpki_event_seq: number };
@@ -57,11 +57,15 @@ function storedBytes(events: StoredEvent[]): number {
 
 async function setup({
   input = {},
-  recordStop,
+  batching = true,
+  stopRecordMs,
   beforeRefusal = () => undefined,
 }: {
   input?: Partial<RunAgentInput>;
-  recordStop?: AgentRunnerRunRequest["recordStop"];
+  /** An older server takes one event in a message. */
+  batching?: boolean;
+  /** How long it takes to put a stop on record; left out, nothing records it. */
+  stopRecordMs?: number;
   /** Runs when events are too big to store, before the runner hears of it. */
   beforeRefusal?: (runner: IntelligenceAgentRunner) => void;
 } = {}) {
@@ -75,6 +79,8 @@ async function setup({
     throw new Error("Missing test server address");
 
   const stored: StoredEvent[] = [];
+  /** The types of the stored events, and when a stop got on record. */
+  const timeline: string[] = [];
   const messageBytes: number[] = [];
   let refusedMessages = 0;
   server.on("connection", (socket) => {
@@ -96,17 +102,23 @@ async function setup({
           ]),
         );
       if (event === "phx_join") {
-        reply("ok", { capabilities: ["runner_event_batch_v1"] });
+        reply(
+          "ok",
+          batching ? { capabilities: ["runner_event_batch_v1"] } : {},
+        );
         return;
       }
-      if (event === "events") {
+      if (event === "events" || event === "event") {
+        const events: StoredEvent[] =
+          event === "events" ? payload.events : [payload];
         messageBytes.push(Buffer.byteLength(text));
-        if (storedBytes(payload.events) > STORAGE_LIMIT_BYTES) {
+        if (storedBytes(events) > STORAGE_LIMIT_BYTES) {
           beforeRefusal(runner);
           reply("error", { reason: "invalid_event_batch", retryable: false });
           return;
         }
-        stored.push(...payload.events);
+        stored.push(...events);
+        timeline.push(...events.map(({ type }) => type));
       }
       reply("ok", {});
     });
@@ -117,11 +129,20 @@ async function setup({
   });
   const agent = new ControlledAgent();
   const outcome = { errors: [] as Error[], completions: 0 };
+  /** What the request handler hears of the run. */
+  const notified: string[] = [];
   const subscription = runner
     .run({
       threadId: "thread-1",
       agent,
-      recordStop,
+      ...(stopRecordMs === undefined
+        ? {}
+        : {
+            recordStop: async () => {
+              await new Promise((resolve) => setTimeout(resolve, stopRecordMs));
+              timeline.push("stop recorded");
+            },
+          }),
       input: {
         threadId: "thread-1",
         runId: "run-1",
@@ -134,6 +155,7 @@ async function setup({
       },
     })
     .subscribe({
+      next: ({ type }) => notified.push(type),
       error: (error) => outcome.errors.push(error),
       complete: () => outcome.completions++,
     });
@@ -141,7 +163,9 @@ async function setup({
   return {
     agent,
     outcome,
+    notified,
     stored,
+    timeline,
     messageBytes,
     /** Waits for the run to end without a single message being refused. */
     async waitForEnd(timeout: number) {
@@ -357,13 +381,11 @@ test.each([
       ],
     },
     emit: () => undefined,
-    stored: [EventType.RUN_ERROR],
   },
   {
     name: "start is too big to store",
     input: { state: rows(TOO_MANY_ROWS_TO_STORE) },
     emit: () => undefined,
-    stored: [EventType.RUN_ERROR],
   },
   {
     name: "ending is too big for a message",
@@ -373,18 +395,16 @@ test.each([
         ...finished,
         result: "x".repeat(SERVER_LIMIT_BYTES + 1),
       }),
-    stored: [EventType.RUN_STARTED, EventType.RUN_ERROR],
   },
   {
     name: "ending is too big to store",
     input: {},
     emit: (agent: ControlledAgent) =>
       agent.output.next({ ...finished, result: rows(TOO_MANY_ROWS_TO_STORE) }),
-    stored: [EventType.RUN_STARTED, EventType.RUN_ERROR],
   },
 ])(
-  "a run whose $name still gets an ending",
-  async ({ input, emit, stored }) => {
+  "a run whose $name still gets a start and an ending",
+  async ({ input, emit }) => {
     const gateway = await setup({ input });
     try {
       await vi.waitFor(() => expect(gateway.agent.output.observed).toBe(true));
@@ -392,7 +412,10 @@ test.each([
 
       await gateway.waitForEnd(5_000);
 
-      expect(gateway.stored.map((event) => event.type)).toEqual(stored);
+      expect(gateway.timeline).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_ERROR,
+      ]);
       expectNoGap(gateway.stored);
       expect(gateway.stored.at(-1)?.code).toBe("RUNNER_EVENT_TOO_LARGE");
     } finally {
@@ -402,20 +425,47 @@ test.each([
   20_000,
 );
 
+test("the request handler hears of a start that is too big before the error", async () => {
+  // An older server gets each event at once, so its size is known at once.
+  const gateway = await setup({
+    batching: false,
+    input: { state: "x".repeat(SERVER_LIMIT_BYTES + 1) },
+  });
+  try {
+    await gateway.waitForEnd(5_000);
+
+    // An error with no start before it means that the run never started.
+    expect(gateway.notified[0]).toBe(EventType.RUN_STARTED);
+    expect(gateway.notified.at(-1)).toBe(EventType.RUN_ERROR);
+    expect(gateway.timeline).toEqual([
+      EventType.RUN_STARTED,
+      EventType.RUN_ERROR,
+    ]);
+  } finally {
+    await gateway.teardown();
+  }
+}, 20_000);
+
 test.each([
-  { name: "already waiting", recordStop: undefined },
-  // The ending waits until the stop is recorded.
   {
-    name: "not there yet",
-    recordStop: () => new Promise<void>(() => undefined),
+    name: "already waiting",
+    stopRecordMs: undefined,
+    timeline: [EventType.RUN_STARTED, EventType.RUN_ERROR],
+  },
+  {
+    name: "not there until the stop is on record",
+    stopRecordMs: 300,
+    timeline: [EventType.RUN_STARTED, "stop recorded", EventType.RUN_ERROR],
   },
 ])(
   "a stop does not hide that an event was too big, its own ending $name",
-  async ({ recordStop }) => {
+  async ({ stopRecordMs, timeline }) => {
+    let stopping: Promise<boolean | undefined> | undefined;
     const gateway = await setup({
-      recordStop,
+      stopRecordMs,
       beforeRefusal: (runner) => {
-        runner.stop({ threadId: "thread-1" }).catch(() => undefined);
+        stopping = runner.stop({ threadId: "thread-1" });
+        stopping.catch(() => undefined);
       },
     });
     try {
@@ -427,12 +477,11 @@ test.each([
 
       await gateway.waitForEnd(5_000);
 
-      expect(gateway.stored.map((event) => event.type)).toEqual([
-        EventType.RUN_STARTED,
-        EventType.RUN_ERROR,
-      ]);
+      expect(gateway.timeline).toEqual(timeline);
       expectNoGap(gateway.stored);
       expect(gateway.stored.at(-1)?.code).toBe("RUNNER_EVENT_TOO_LARGE");
+      // The run ended and its ending is stored, which is what a stop waits for.
+      await expect(stopping).resolves.toBe(true);
     } finally {
       await gateway.teardown();
     }

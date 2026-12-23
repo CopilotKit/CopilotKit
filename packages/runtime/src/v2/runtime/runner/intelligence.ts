@@ -1068,7 +1068,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
     const batch = this.nextEventBatch(state, limit);
     const [[, oldest]] = batch;
     if (!this.fitsInOneMessage(state, oldest)) {
-      this.endRunOnTooLargeEvent(state, oldest);
+      void this.endRunOnTooLargeEvent(state, oldest);
       return;
     }
     this.pushPendingEventBatch(
@@ -1078,18 +1078,15 @@ export class IntelligenceAgentRunner extends AgentRunner {
     );
   }
 
-  /**
-   * Ends the run because its oldest pending event is too big for Intelligence.
-   * Intelligence has every event before it and none from it on, so the ending
-   * takes its number. Intelligence does not replay a run that skips a number, and
-   * a browser would then never get the ending.
-   */
-  private endRunOnTooLargeEvent(
+  /** Ends the run because its oldest pending event is too big for Intelligence. */
+  private async endRunOnTooLargeEvent(
     state: ThreadState,
     oldest: PendingEvent,
-  ): void {
-    state.nextEventSeq = this.runnerEventSeq(oldest.payload);
-    state.lastQueuedEventSeq = state.nextEventSeq - 1;
+  ): Promise<void> {
+    // A stop the runtime made goes on record before the terminal event. The
+    // wait also lets the call that queued the event return first, so that the
+    // request handler hears of the run's start before its error.
+    await state.stopRecorded;
     this.deliverEndingOnly(
       state,
       new RunnerEventTooLargeError(
@@ -1226,7 +1223,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         oldest.bytes > MAX_RUNNER_BATCH_BYTES &&
         state.endingDelivery === null
       ) {
-        this.endRunOnTooLargeEvent(state, oldest);
+        void this.endRunOnTooLargeEvent(state, oldest);
         return;
       }
       this.failThread(
@@ -1516,10 +1513,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
    * Gives up on live delivery without giving up the run's ending.
    *
    * The agent is aborted and every event still waiting is dropped except the
-   * run's RUN_STARTED and its ending (RUN_FINISHED or RUN_ERROR). Those are
-   * dropped too if they are too big for a message, or if `error` is a
-   * {@link RunnerEventTooLargeError}. A run with no ending left gets a
-   * RUN_ERROR carrying `code`. What is kept is resent with backoff, under the
+   * run's RUN_STARTED and its ending (RUN_FINISHED or RUN_ERROR). From the first
+   * event on that is too big, those are dropped too. A start that is dropped is
+   * sent without its input instead, and a run with no ending left gets a
+   * RUN_ERROR carrying `code`. What is left is resent with backoff, under the
    * same event ids so Intelligence stores each once, for up to
    * {@link ENDING_DELIVERY_DEADLINE_MS}. The run's stream stays open meanwhile,
    * so its request handler keeps the thread lock renewed, but the run leaves its
@@ -1560,25 +1557,36 @@ export class IntelligenceAgentRunner extends AgentRunner {
     // did deliver is stored once, by its event id.
     this.resetPendingEventRetry(state);
 
-    // An event that is too big is the oldest one waiting. So the run's start is
-    // already delivered, or is that event itself. Any other ending, the agent's
-    // or a stop's, would hide that an event is missing, so the RUN_ERROR below
-    // takes its place.
     const eventTooLarge = error instanceof RunnerEventTooLargeError;
+    // Events are sent in order, so Intelligence has none from the first one on
+    // that is too big. Any other ending, the agent's or a stop's, would hide
+    // that, so the RUN_ERROR below takes its place.
+    let reachedTooLarge = eventTooLarge;
     let dropped = 0;
+    let startDropped = false;
     for (const [eventId, event] of state.pendingEvents) {
-      const type = event.payload.type;
-      const isTerminal = isTerminalEventType(type);
-      if (
-        !eventTooLarge &&
-        (type === EventType.RUN_STARTED || isTerminal) &&
-        this.fitsInOneMessage(state, event)
-      ) {
-        continue;
-      }
+      const isStart = event.payload.type === EventType.RUN_STARTED;
+      const isTerminal = isTerminalEventType(event.payload.type);
+      reachedTooLarge ||= !this.fitsInOneMessage(state, event);
+      if (!reachedTooLarge && (isStart || isTerminal)) continue;
       state.pendingEvents.delete(eventId);
       dropped += 1;
+      if (isStart) startDropped = true;
       if (isTerminal) state.terminalQueued = false;
+      if (reachedTooLarge) {
+        // What is sent instead takes its number. Intelligence does not replay a
+        // run that skips one, and a browser would then never get the ending.
+        state.nextEventSeq = Math.min(
+          state.nextEventSeq,
+          this.runnerEventSeq(event.payload),
+        );
+        state.lastQueuedEventSeq = state.nextEventSeq - 1;
+      }
+    }
+    if (startDropped) {
+      // Intelligence replays a run only from its start: without one, a browser
+      // waits a minute and never gets the ending. The input is what is too big.
+      pushEvent({ type: EventType.RUN_STARTED } as BaseEvent);
     }
     if (!state.terminalQueued) {
       ending.clean = false;
@@ -1592,7 +1600,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
       const last = closers[closers.length - 1];
       pushEvent(
         state.stopRequested &&
-          !eventTooLarge &&
+          !reachedTooLarge &&
           last?.type === EventType.RUN_FINISHED
           ? last
           : ({
@@ -1616,11 +1624,20 @@ export class IntelligenceAgentRunner extends AgentRunner {
 
     this.threads.delete(threadId);
     this.endingDeliveries.add(state);
-    // A pending stop() learns now that its run did not end in time.
-    state.resolveCompletion(false);
     if (state.stopTimer !== null) {
       clearTimeout(state.stopTimer);
       state.stopTimer = null;
+    }
+    if (eventTooLarge) {
+      // Such an event does not hold up the ending, so a pending stop() still
+      // waits for it, for as long as a stop may take.
+      state.stopTimer = setTimeout(
+        () => state.resolveCompletion(false),
+        EVENT_DURABILITY_DEADLINE_MS,
+      );
+    } else {
+      // A pending stop() learns now that its run did not end in time.
+      state.resolveCompletion(false);
     }
     if (state.eventDeadlineTimer !== null) {
       clearTimeout(state.eventDeadlineTimer);
