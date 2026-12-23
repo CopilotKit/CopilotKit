@@ -598,13 +598,13 @@ describe("railwayServicesSource", () => {
   //   "Unknown argument \"environmentId\" on field
   //    \"Service.serviceInstances\"")
   // which surfaces as a 400 and blocks every discovery tick. The source
-  // MUST filter instances by environment client-side instead of passing
-  // an argument to the field.
+  // MUST filter instances by environment client-side. It MUST also set
+  // `first`: Railway returns only 50 instances per service without it.
   // -----------------------------------------------------------------
-  it("omits environmentId arg from Service.serviceInstances selection to match current Railway schema", async () => {
+  it("asks Service.serviceInstances for a page size, without an environmentId arg", async () => {
     // Simulate Railway's actual behaviour: reject any query that passes
     // `environmentId` as an argument to `serviceInstances`, accept the
-    // arg-less form. Under the pre-fix code this queue runs the 400
+    // form without it. Under the pre-fix code this queue runs the 400
     // branch and the source throws a backend error; under the fix it
     // runs the 200 branch and returns the service list.
     const fetchImpl: typeof fetch = async (_url, init) => {
@@ -614,7 +614,8 @@ describe("railwayServicesSource", () => {
         : { query: "" };
       // Project-level query: validate shape against live Railway schema.
       if (parsed.query.includes("query project")) {
-        if (/serviceInstances\s*\(/.test(parsed.query)) {
+        expect(parsed.query).toContain("serviceInstances(first: 500)");
+        if (/serviceInstances\s*\([^)]*environmentId/.test(parsed.query)) {
           return new Response(
             JSON.stringify({
               errors: [

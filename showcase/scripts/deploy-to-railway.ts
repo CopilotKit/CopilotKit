@@ -629,7 +629,7 @@ const realProdInstanceQuery: ProdInstanceQueryFn = (projectId) =>
                     edges {
                         node {
                             name
-                            serviceInstances {
+                            serviceInstances(first: 500) {
                                 edges { node { environmentId source { image } } }
                             }
                         }
