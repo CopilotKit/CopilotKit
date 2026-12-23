@@ -659,30 +659,49 @@ test.each([
   20_000,
 );
 
-test("an event with a function in it is stored without the function", async () => {
-  useProductionClient();
-  const gateway = await setup();
-  try {
-    await waitFor(() => expect(gateway.stored).toHaveLength(1));
-    gateway.agent.output.next({
-      type: EventType.CUSTOM,
-      name: "table",
-      value: { rows: 10, refresh: () => undefined },
-    });
-    gateway.agent.output.next(finished);
-    gateway.agent.output.complete();
+test.each([
+  {
+    name: "in its value",
+    event: { value: { rows: 10, refresh: () => undefined } },
+  },
+  {
+    // Only the runner gives an event its id and number.
+    name: "that writes the JSON of its metadata",
+    event: {
+      value: { rows: 10 },
+      metadata: {
+        toJSON: () => ({ cpki_event_id: "made-up", cpki_event_seq: 99 }),
+      },
+    },
+  },
+])(
+  "an event with a function $name is stored without the function",
+  async ({ event }) => {
+    useProductionClient();
+    const gateway = await setup();
+    try {
+      await waitFor(() => expect(gateway.stored).toHaveLength(1));
+      gateway.agent.output.next({
+        type: EventType.CUSTOM,
+        name: "table",
+        ...event,
+      });
+      gateway.agent.output.next(finished);
+      gateway.agent.output.complete();
 
-    await gateway.waitForEnd();
+      await gateway.waitForEnd();
 
-    expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
-    expect(gateway.timeline).toEqual([
-      EventType.RUN_STARTED,
-      EventType.CUSTOM,
-      EventType.RUN_FINISHED,
-    ]);
-    expectNoGap(gateway.stored);
-    expect(gateway.stored[1].value).toEqual({ rows: 10 });
-  } finally {
-    await gateway.teardown();
-  }
-}, 20_000);
+      expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
+      expect(gateway.timeline).toEqual([
+        EventType.RUN_STARTED,
+        EventType.CUSTOM,
+        EventType.RUN_FINISHED,
+      ]);
+      expectNoGap(gateway.stored);
+      expect(gateway.stored[1].value).toEqual({ rows: 10 });
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  20_000,
+);

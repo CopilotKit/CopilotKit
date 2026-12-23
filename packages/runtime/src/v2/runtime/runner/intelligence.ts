@@ -348,6 +348,8 @@ export class IntelligenceAgentRunner extends AgentRunner {
     const metadata = { ...source.metadata };
     delete metadata.cpki_event_id;
     delete metadata.cpki_event_seq;
+    // This function writes the metadata's JSON, so it could bring them back.
+    if (typeof metadata.toJSON === "function") delete metadata.toJSON;
     return { ...source, metadata };
   }
 
