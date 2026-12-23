@@ -338,7 +338,9 @@ has instances, stop and reassess. Never delete runner journals, leases,
 recovery holds, volumes or `rich-*` resources to make a reader pass.
 
 To reconnect, first deploy a new runner that publishes the same policy hash that
-the readers commit. Then restore the three
+the readers commit. Set the repository variable
+`SHOWCASE_DISPOSABLE_RUN_RECORDS_FILE` and the secret
+`SHOWCASE_DISPOSABLE_RUN_RECORDS_TOKEN` to the new runner's URL and token. Then restore the three
 `env` entries (and the both-or-neither guard) on the image-gate and ordinary
 promote steps of the four workflows above, update the "registry disconnected"
 test in `registry-validation-workflows.test.ts`, and set all three harness
