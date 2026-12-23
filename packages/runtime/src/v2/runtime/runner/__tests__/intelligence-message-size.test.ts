@@ -611,3 +611,36 @@ test.each([
   },
   20_000,
 );
+
+test.each([
+  {
+    name: "an event",
+    event: { type: EventType.CUSTOM, name: "count", value: 1n },
+  },
+  { name: "the run's ending", event: { ...finished, result: 1n } },
+])(
+  "$name that has no JSON ends the run with an error and leaves no gap",
+  async ({ event }) => {
+    const gateway = await setup();
+    try {
+      await waitFor(() => expect(gateway.stored).toHaveLength(1));
+      gateway.agent.output.next(event);
+      gateway.agent.output.next(finished);
+      gateway.agent.output.complete();
+
+      await gateway.waitForEnd();
+
+      expect(gateway.timeline).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_ERROR,
+      ]);
+      expectNoGap(gateway.stored);
+      expect(gateway.stored.at(-1)?.message).toMatch(/BigInt/);
+      // The request handler hears that the run failed.
+      expect(gateway.notified.at(-1)).toBe(EventType.RUN_ERROR);
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  20_000,
+);

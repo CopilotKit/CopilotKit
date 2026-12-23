@@ -802,6 +802,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
       if (!this.isCurrentThreadState(threadId, state) || state.terminalQueued) {
         return;
       }
+      if (event.type === EventType.RUN_STARTED) {
+        state.hasRunStarted = true;
+      }
+      const eventSeq = state.nextEventSeq;
       const canonicalEvent = this.stampRunnerMetadata(
         this.stampCanonicalRunOwnership(
           this.withoutAgentEventIdentity(event),
@@ -809,11 +813,22 @@ export class IntelligenceAgentRunner extends AgentRunner {
         ),
         state,
       );
+      const payload = this.createRunnerEventPayload(
+        canonicalEvent,
+        request,
+        state,
+      );
+      let pendingEvent: PendingEvent;
+      try {
+        pendingEvent = createPendingEvent(payload);
+      } catch (error) {
+        // An event without JSON is never sent. Its number is still free, and
+        // the run still needs an ending.
+        state.nextEventSeq = eventSeq;
+        throw error;
+      }
       state.finalizer.observe(canonicalEvent);
 
-      if (canonicalEvent.type === EventType.RUN_STARTED) {
-        state.hasRunStarted = true;
-      }
       if (canonicalEvent.type === EventType.RUN_ERROR) {
         state.runErrorEmitted = true;
       }
@@ -821,10 +836,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         state.terminalQueued = true;
       }
 
-      this.queueRunnerEvent(
-        this.createRunnerEventPayload(canonicalEvent, request, state),
-        state,
-      );
+      this.queueRunnerEvent(payload, state, pendingEvent);
       // Tell the request handler when the run starts and when it fails; every
       // other event goes to the gateway only. RUN_STARTED lets the handler
       // tell a run that failed from one that never started. An agent may emit
@@ -945,6 +957,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
   private queueRunnerEvent(
     payload: Record<string, unknown>,
     state: ThreadState,
+    event: PendingEvent = createPendingEvent(payload),
   ): void {
     if (!this.isCurrentThreadState(state.threadId, state)) {
       return;
@@ -970,7 +983,6 @@ export class IntelligenceAgentRunner extends AgentRunner {
         );
         return;
       }
-      const queuedAt = Date.now();
       const wasEmpty = state.pendingEvents.size === 0;
       const eventSeq = this.runnerEventSeq(payload);
       if (
@@ -989,19 +1001,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
         );
       }
       state.lastQueuedEventSeq = Math.max(state.lastQueuedEventSeq, eventSeq);
-      // The copy is what is sent, so the copy is measured. Copying drops an
-      // object's own `toJSON`, which can make its JSON several times bigger.
-      const copy = structuredClone(payload);
-      const event = {
-        payload: copy,
-        bytes: jsonBytes(copy),
-        queuedAt,
-        sends: 0,
-      };
       if (event.bytes > MAX_RUNNER_EVENT_BYTES) this.trimStart(state, event);
       state.pendingEvents.set(eventId, event);
       if (wasEmpty) {
-        state.durableProgressAt = queuedAt;
+        state.durableProgressAt = event.queuedAt;
         // An empty queue has no deadline timer; its first event starts one.
         this.scheduleEventDeadline(state);
       }
@@ -1781,6 +1784,19 @@ export class IntelligenceAgentRunner extends AgentRunner {
 /** Size of a value as it is sent: UTF-8 bytes of its JSON. */
 function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value));
+}
+
+/** Copies and measures an event to send. Throws if the event has no JSON. */
+function createPendingEvent(payload: Record<string, unknown>): PendingEvent {
+  // The copy is what is sent, so the copy is measured. Copying drops an
+  // object's own `toJSON`, which can make its JSON several times bigger.
+  const copy = structuredClone(payload);
+  return {
+    payload: copy,
+    bytes: jsonBytes(copy),
+    queuedAt: Date.now(),
+    sends: 0,
+  };
 }
 
 /** RUN_FINISHED and RUN_ERROR end a run; Intelligence accepts one per run. */
