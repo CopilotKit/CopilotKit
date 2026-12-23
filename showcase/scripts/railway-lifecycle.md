@@ -353,9 +353,8 @@ The shared reader also accepts an operator-configured HTTPS URL in
 info, query, fragment, or redirects. Set `SHOWCASE_DISPOSABLE_RUN_RECORDS_TOKEN`
 and the actual `SHOWCASE_REGISTRY_CONSUMER` role (`image-gate`, `ruby-promotion`,
 `harness`). Each classification fetches fresh bytes with a ten-second timeout
-and eight-MiB bound, verifies snapshot and committed-policy hashes (or the exact
-reviewed transition below), parses the same schema against the current committed
-policy, then acknowledges those bytes to `/consumers/<role>`.
+and eight-MiB bound, verifies snapshot and committed-policy hashes, parses the
+same schema against the current committed policy, then acknowledges those bytes to `/consumers/<role>`.
 Configured network, authentication, hash, or acknowledgment errors return invalid
 evidence. There is no stale-file or empty-snapshot fallback.
 

@@ -77,7 +77,7 @@ export async function readRailwayLifecycleEvidence(
             {
               code: "records-policy-mismatch",
               message:
-                "Registry policy differs from the committed policy; a reviewed policy transition is required",
+                "Registry policy differs from the committed policy; the registry must publish the committed policy hash",
             },
           ],
         };
