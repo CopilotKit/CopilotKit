@@ -128,6 +128,9 @@ describe("CopilotKitCore.runAgent - Follow-up Logic", () => {
         handler: vi.fn(async () => {
           throw new Error("Not enough disk space");
         }),
+        // createTool defaults followUp to false; undefined exercises the
+        // production default this test is about.
+        followUp: undefined,
       }),
     );
 
@@ -189,6 +192,7 @@ describe("CopilotKitCore.runAgent - Follow-up Logic", () => {
         handler: vi.fn(async () => {
           throw new Error("Wildcard exploded");
         }),
+        followUp: undefined,
       }),
     );
 
