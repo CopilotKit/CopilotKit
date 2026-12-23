@@ -14,6 +14,11 @@ import { IntelligenceAgentRunner } from "../intelligence";
 const SERVER_LIMIT_BYTES = 10_000_000;
 const STORAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 
+type Refusal = "connection closed" | "answered";
+
+/** Waits long enough for a busy machine. */
+const waitFor = (check: () => void) => vi.waitFor(check, 8_000);
+
 type StoredEvent = BaseEvent & {
   delta?: string;
   snapshot?: { version: number };
@@ -57,24 +62,27 @@ function storedBytes(events: StoredEvent[]): number {
 
 async function setup({
   input = {},
-  batching = true,
+  limits = true,
+  lostMessage,
+  refusal = { reason: "invalid_event_batch", retryable: false },
   stopRecordMs,
-  onStart = () => undefined,
   beforeRefusal = () => undefined,
 }: {
   input?: Partial<RunAgentInput>;
-  /** An older server takes one event in a message. */
-  batching?: boolean;
+  /** An older server takes and stores events of any size. */
+  limits?: boolean;
+  /** The connection breaks on this message, counted from 1, and it is lost. */
+  lostMessage?: number;
+  /** The answer to events that are too big to store. */
+  refusal?: { reason: string; retryable: boolean };
   /** How long it takes to put a stop on record; left out, nothing records it. */
   stopRecordMs?: number;
-  /** Runs when the request handler hears of the run's start. */
-  onStart?: (runner: IntelligenceAgentRunner) => void;
   /** Runs when events are too big to store, before the runner hears of it. */
   beforeRefusal?: (runner: IntelligenceAgentRunner) => void;
 } = {}) {
   const server = new WebSocketServer({
     port: 0,
-    maxPayload: SERVER_LIMIT_BYTES,
+    maxPayload: limits ? SERVER_LIMIT_BYTES : 0,
   });
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
@@ -85,12 +93,11 @@ async function setup({
   /** The types of the stored events, and when a stop got on record. */
   const timeline: string[] = [];
   const messageBytes: number[] = [];
-  let refusedMessages = 0;
+  /** How the server refused each message that was too big for it. */
+  const refusals: Refusal[] = [];
   server.on("connection", (socket) => {
     // `ws` reports a message over `maxPayload` here and closes with 1009.
-    socket.on("error", () => {
-      refusedMessages += 1;
-    });
+    socket.on("error", () => refusals.push("connection closed"));
     socket.on("message", (data) => {
       const text = data.toString();
       const [joinRef, ref, topic, event, payload] = JSON.parse(text);
@@ -105,19 +112,20 @@ async function setup({
           ]),
         );
       if (event === "phx_join") {
-        reply(
-          "ok",
-          batching ? { capabilities: ["runner_event_batch_v1"] } : {},
-        );
+        reply("ok", { capabilities: ["runner_event_batch_v1"] });
         return;
       }
-      if (event === "events" || event === "event") {
-        const events: StoredEvent[] =
-          event === "events" ? payload.events : [payload];
+      if (event === "events") {
+        const events: StoredEvent[] = payload.events;
         messageBytes.push(Buffer.byteLength(text));
-        if (storedBytes(events) > STORAGE_LIMIT_BYTES) {
+        if (messageBytes.length === lostMessage) {
+          socket.terminate();
+          return;
+        }
+        if (limits && storedBytes(events) > STORAGE_LIMIT_BYTES) {
+          refusals.push("answered");
           beforeRefusal(runner);
-          reply("error", { reason: "invalid_event_batch", retryable: false });
+          reply("error", refusal);
           return;
         }
         stored.push(...events);
@@ -158,10 +166,7 @@ async function setup({
       },
     })
     .subscribe({
-      next: ({ type }) => {
-        notified.push(type);
-        if (type === EventType.RUN_STARTED) onStart(runner);
-      },
+      next: ({ type }) => notified.push(type),
       error: (error) => outcome.errors.push(error),
       complete: () => outcome.completions++,
     });
@@ -173,15 +178,13 @@ async function setup({
     stored,
     timeline,
     messageBytes,
-    /** Waits for the run to end without a single message being refused. */
-    async waitForEnd(timeout: number) {
-      await vi.waitFor(
-        () =>
-          expect({
-            refusedMessages,
-            ended: outcome.errors.length + outcome.completions > 0,
-          }).toEqual({ refusedMessages: 0, ended: true }),
-        timeout,
+    /** Waits for the run to end after exactly these refusals. */
+    async waitForEnd(expected: Refusal[] = []) {
+      await waitFor(() =>
+        expect({
+          refusals,
+          ended: outcome.errors.length + outcome.completions > 0,
+        }).toEqual({ refusals: expected, ended: true }),
       );
     },
     async teardown() {
@@ -234,7 +237,7 @@ afterEach(() => {
 test("events that are too big for one message together are sent in several, complete and in order", async () => {
   const gateway = await setup();
   try {
-    await vi.waitFor(() => expect(gateway.stored).toHaveLength(1));
+    await waitFor(() => expect(gateway.stored).toHaveLength(1));
 
     // 30 events, fewer than a full batch. Three bytes a character in UTF-8, so
     // 5 million characters are 15 MB on the wire.
@@ -255,7 +258,7 @@ test("events that are too big for one message together are sent in several, comp
     gateway.agent.output.next(finished);
     gateway.agent.output.complete();
 
-    await gateway.waitForEnd(8_000);
+    await gateway.waitForEnd();
 
     expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
     expect(
@@ -275,7 +278,7 @@ test("events that are too big for one message together are sent in several, comp
 test("state snapshots that are too big to store together are stored in several messages, complete and in order", async () => {
   const gateway = await setup();
   try {
-    await vi.waitFor(() => expect(gateway.stored).toHaveLength(1));
+    await waitFor(() => expect(gateway.stored).toHaveLength(1));
 
     // 14 MB on the wire. A batch of these that fills a whole message is over
     // the storage limit.
@@ -288,7 +291,7 @@ test("state snapshots that are too big to store together are stored in several m
     gateway.agent.output.next(finished);
     gateway.agent.output.complete();
 
-    await gateway.waitForEnd(8_000);
+    await gateway.waitForEnd();
 
     expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
     expect(gateway.stored.map((event) => event.type)).toEqual([
@@ -309,6 +312,7 @@ test.each([
     name: "for a message",
     bigEvent: text("x".repeat(SERVER_LIMIT_BYTES + 1)),
     message: /TEXT_MESSAGE_CONTENT event of \d+ bytes/,
+    refusals: ["connection closed" as const],
   },
   {
     name: "to store",
@@ -317,6 +321,15 @@ test.each([
       snapshot: rows(TOO_MANY_ROWS_TO_STORE),
     },
     message: /STATE_SNAPSHOT event of \d+ bytes/,
+    refusals: ["answered" as const],
+  },
+  {
+    // Any other event is sent again after such an answer.
+    name: "to store, by a retryable answer,",
+    bigEvent: text("x".repeat(STORAGE_LIMIT_BYTES + 1)),
+    refusal: { reason: "runner_event_not_durable", retryable: true },
+    message: /TEXT_MESSAGE_CONTENT event of \d+ bytes/,
+    refusals: ["answered" as const],
   },
   {
     // The JSON of a Buffer is 3.6 MB. The copy that is sent is a plain byte
@@ -328,13 +341,14 @@ test.each([
       value: Buffer.alloc(900_000, 255),
     },
     message: /CUSTOM event of \d+ bytes/,
+    refusals: ["connection closed" as const],
   },
 ])(
-  "one event that is too big $name ends the run at once and says why",
-  async ({ bigEvent, message }) => {
-    const gateway = await setup();
+  "one event that is too big $name is sent once, ends the run and says why",
+  async ({ bigEvent, refusal, message, refusals }) => {
+    const gateway = await setup({ refusal });
     try {
-      await vi.waitFor(() => expect(gateway.stored).toHaveLength(1));
+      await waitFor(() => expect(gateway.stored).toHaveLength(1));
       gateway.agent.output.next({
         type: EventType.TEXT_MESSAGE_START,
         messageId: "m1",
@@ -350,7 +364,7 @@ test.each([
       });
       gateway.agent.output.next(finished);
 
-      await gateway.waitForEnd(5_000);
+      await gateway.waitForEnd(refusals);
 
       // It is not stored, and what came before it is.
       expect(gateway.stored.map((event) => event.type)).toEqual([
@@ -376,54 +390,41 @@ test.each([
 
 test.each([
   {
-    name: "start is too big for a message",
-    input: {
-      messages: [
-        {
-          id: "u1",
-          role: "user" as const,
-          content: "x".repeat(SERVER_LIMIT_BYTES + 1),
-        },
-      ],
-    },
-    emit: () => undefined,
+    name: "any size, on an older server",
+    server: { limits: false },
+    delta: "x".repeat(SERVER_LIMIT_BYTES + 1),
+    messages: 3,
   },
   {
-    name: "start is too big to store",
-    input: { state: rows(TOO_MANY_ROWS_TO_STORE) },
-    emit: () => undefined,
-  },
-  {
-    name: "ending is too big for a message",
-    input: {},
-    emit: (agent: ControlledAgent) =>
-      agent.output.next({
-        ...finished,
-        result: "x".repeat(SERVER_LIMIT_BYTES + 1),
-      }),
-  },
-  {
-    name: "ending is too big to store",
-    input: {},
-    emit: (agent: ControlledAgent) =>
-      agent.output.next({ ...finished, result: rows(TOO_MANY_ROWS_TO_STORE) }),
+    name: "up to 8 MiB, after a lost connection",
+    server: { lostMessage: 2 },
+    // The rest of the event has less than 1,000 bytes.
+    delta: "x".repeat(STORAGE_LIMIT_BYTES - 1_000),
+    messages: 4,
   },
 ])(
-  "a run whose $name still gets a start and an ending",
-  async ({ input, emit }) => {
-    const gateway = await setup({ input });
+  "a big event is stored and the run goes on: $name",
+  async ({ server, delta, messages }) => {
+    const gateway = await setup(server);
     try {
-      await vi.waitFor(() => expect(gateway.agent.output.observed).toBe(true));
-      emit(gateway.agent);
+      await waitFor(() => expect(gateway.stored).toHaveLength(1));
+      gateway.agent.output.next({
+        type: EventType.CUSTOM,
+        name: "export",
+        value: delta,
+      });
+      gateway.agent.output.next(finished);
+      gateway.agent.output.complete();
 
-      await gateway.waitForEnd(5_000);
+      await gateway.waitForEnd();
 
+      expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
       expect(gateway.timeline).toEqual([
         EventType.RUN_STARTED,
-        EventType.RUN_ERROR,
+        EventType.CUSTOM,
+        EventType.RUN_FINISHED,
       ]);
-      expectNoGap(gateway.stored);
-      expect(gateway.stored.at(-1)?.code).toBe("RUNNER_EVENT_TOO_LARGE");
+      expect(gateway.messageBytes).toHaveLength(messages);
     } finally {
       await gateway.teardown();
     }
@@ -431,48 +432,122 @@ test.each([
   20_000,
 );
 
-test("the request handler hears of a start that is too big before the error", async () => {
-  // An older server gets each event at once, so its size is known at once.
-  const gateway = await setup({
-    batching: false,
-    input: { state: "x".repeat(SERVER_LIMIT_BYTES + 1) },
-  });
-  try {
-    await gateway.waitForEnd(5_000);
+test.each([
+  {
+    // Without its state it is small, so it is sent again like any small event.
+    name: "for a message",
+    state: "x".repeat(SERVER_LIMIT_BYTES + 1),
+    lostMessage: 1,
+    refusals: [],
+  },
+  {
+    name: "to store",
+    state: rows(TOO_MANY_ROWS_TO_STORE),
+    refusals: ["answered" as const],
+  },
+])(
+  "a start whose state is too big $name is stored without it, and the run goes on",
+  async ({ state, lostMessage, refusals }) => {
+    const input = {
+      parentRunId: "run-0",
+      messages: [{ id: "u1", role: "user" as const, content: "Hi" }],
+      resume: [{ interruptId: "i1", status: "resolved" as const }],
+    };
+    const gateway = await setup({
+      lostMessage,
+      input: {
+        ...input,
+        state,
+        tools: [{ name: "search", description: "Finds", parameters: {} }],
+        context: [{ description: "Page", value: "Home" }],
+        forwardedProps: { locale: "en" },
+      },
+    });
+    try {
+      await waitFor(() => expect(gateway.agent.output.observed).toBe(true));
+      gateway.agent.output.next(finished);
+      gateway.agent.output.complete();
 
-    // An error with no start before it means that the run never started.
-    expect(gateway.notified[0]).toBe(EventType.RUN_STARTED);
-    expect(gateway.notified.at(-1)).toBe(EventType.RUN_ERROR);
-    expect(gateway.timeline).toEqual([
-      EventType.RUN_STARTED,
-      EventType.RUN_ERROR,
-    ]);
-  } finally {
-    await gateway.teardown();
-  }
-}, 20_000);
+      await gateway.waitForEnd(refusals);
 
-test("a stop made on hearing of a start that is too big is on record before the error", async () => {
-  const gateway = await setup({
-    batching: false,
-    input: { state: "x".repeat(SERVER_LIMIT_BYTES + 1) },
-    stopRecordMs: 300,
-    onStart: (runner) => {
-      runner.stop({ threadId: "thread-1" }).catch(() => undefined);
-    },
-  });
-  try {
-    await gateway.waitForEnd(5_000);
+      expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
+      expect(gateway.timeline).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_FINISHED,
+      ]);
+      expectNoGap(gateway.stored);
+      expect(gateway.stored[0].input).toEqual({
+        threadId: "thread-1",
+        runId: "run-1",
+        ...input,
+      });
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  20_000,
+);
 
-    expect(gateway.timeline).toEqual([
-      "stop recorded",
-      EventType.RUN_STARTED,
-      EventType.RUN_ERROR,
-    ]);
-  } finally {
-    await gateway.teardown();
-  }
-}, 20_000);
+test.each([
+  {
+    name: "start is too big for a message",
+    messages: [
+      {
+        id: "u1",
+        role: "user" as const,
+        content: "x".repeat(SERVER_LIMIT_BYTES + 1),
+      },
+    ],
+    refusals: ["connection closed" as const],
+  },
+  {
+    name: "start is too big to store",
+    messages: [
+      {
+        id: "a1",
+        role: "activity" as const,
+        activityType: "TABLE",
+        content: { rows: rows(TOO_MANY_ROWS_TO_STORE) },
+      },
+    ],
+    // Once with the state and the tools, and once without them.
+    refusals: ["answered" as const, "answered" as const],
+  },
+  {
+    name: "ending is too big for a message",
+    result: "x".repeat(SERVER_LIMIT_BYTES + 1),
+    refusals: ["connection closed" as const],
+  },
+  {
+    name: "ending is too big to store",
+    result: rows(TOO_MANY_ROWS_TO_STORE),
+    refusals: ["answered" as const],
+  },
+])(
+  "a run whose $name still gets a start and an ending",
+  async ({ messages = [], result, refusals }) => {
+    const gateway = await setup({ input: { messages } });
+    try {
+      await waitFor(() => expect(gateway.agent.output.observed).toBe(true));
+      if (result) gateway.agent.output.next({ ...finished, result });
+
+      await gateway.waitForEnd(refusals);
+
+      expect(gateway.timeline).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_ERROR,
+      ]);
+      expectNoGap(gateway.stored);
+      expect(gateway.stored.at(-1)?.code).toBe("RUNNER_EVENT_TOO_LARGE");
+      // An error with no start before it means that the run never started.
+      expect(gateway.notified[0]).toBe(EventType.RUN_STARTED);
+      expect(gateway.notified.at(-1)).toBe(EventType.RUN_ERROR);
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  20_000,
+);
 
 test.each([
   {
@@ -497,13 +572,13 @@ test.each([
       },
     });
     try {
-      await vi.waitFor(() => expect(gateway.stored).toHaveLength(1));
+      await waitFor(() => expect(gateway.stored).toHaveLength(1));
       gateway.agent.output.next({
         type: EventType.STATE_SNAPSHOT,
         snapshot: rows(TOO_MANY_ROWS_TO_STORE),
       });
 
-      await gateway.waitForEnd(5_000);
+      await gateway.waitForEnd(["answered"]);
 
       expect(gateway.timeline).toEqual(timeline);
       expectNoGap(gateway.stored);

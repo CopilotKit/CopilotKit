@@ -58,6 +58,8 @@ type GatewayMode =
   | "dies-after-storing-ending"
   /** Stores events, but its answers get lost. */
   | "unheard"
+  /** Stores events, but answers only once it is "up" again. */
+  | "late-answers"
   /** Process gone: every connection is dropped. */
   | "down";
 
@@ -80,6 +82,7 @@ async function setup() {
   const storedIds = new Set<string>();
   /** Every event the runner pushed, resends included. */
   const received: BaseEvent[] = [];
+  const heldAnswers: Array<() => void> = [];
   const replayChannels = new Map<
     WebSocket,
     Map<string, { type: string; id: string }>
@@ -191,6 +194,10 @@ async function setup() {
         return;
       }
       if (mode === "unheard") return;
+      if (mode === "late-answers") {
+        heldAnswers.push(() => send(socket, frame, "ok"));
+        return;
+      }
       send(socket, frame, "ok");
     });
   });
@@ -274,6 +281,7 @@ async function setup() {
       mode = next;
       if (next === "down")
         server.clients.forEach((socket) => socket.terminate());
+      if (next === "up") heldAnswers.splice(0).forEach((answer) => answer());
     },
   };
 }
@@ -445,7 +453,7 @@ test("a run whose gateway never recovers gives up cleanly after the ending's bou
   }
 });
 
-const tooBigForAMessage = "x".repeat(8_000_000);
+const overTheEventLimit = "x".repeat(8 * 1024 * 1024);
 
 test.each([
   {
@@ -456,7 +464,7 @@ test.each([
         type: EventType.RUN_FINISHED,
         threadId: "thread-1",
         runId: "run-1",
-        result: tooBigForAMessage,
+        result: overTheEventLimit,
       },
     ],
   },
@@ -464,7 +472,7 @@ test.each([
     name: "event before the ending is too big",
     tooBig: EventType.CUSTOM,
     last: [
-      { type: EventType.CUSTOM, name: "export", value: tooBigForAMessage },
+      { type: EventType.CUSTOM, name: "export", value: overTheEventLimit },
       { type: EventType.RUN_FINISHED, threadId: "thread-1", runId: "run-1" },
     ],
   },
@@ -511,7 +519,7 @@ test.each([
       ]);
       expect(gateway.stored.at(-1)).toMatchObject({
         code: "RUNNER_EVENT_TOO_LARGE",
-        message: expect.stringContaining(`a ${tooBig} event of 8000`),
+        message: expect.stringContaining(`a ${tooBig} event of 8388`),
       });
       expect(outcome.errors.map((error) => error.name)).toEqual([
         "RunnerEventTooLargeError",
@@ -521,6 +529,54 @@ test.each([
     }
   },
 );
+
+test("an event that is too big to send twice has until the deadline to be stored", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  const gateway = await setup();
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+    // Phoenix waits 10 seconds for an answer, and any other event is sent again
+    // after that.
+    gateway.setMode("late-answers");
+    agent.output.next({
+      type: EventType.CUSTOM,
+      name: "export",
+      value: overTheEventLimit,
+    });
+    await gateway.advanceUntil(() => gateway.stored.length === 2, 20_000);
+    await gateway.advance(30_000);
+    gateway.setMode("up");
+    agent.output.next({
+      type: EventType.RUN_FINISHED,
+      threadId: "thread-1",
+      runId: "run-1",
+    });
+    agent.output.complete();
+    await gateway.advanceUntil(
+      () => outcome.errors.length + outcome.completions > 0,
+      5_000,
+    );
+
+    expect(outcome).toMatchObject({ errors: [], completions: 1 });
+    expect(gateway.received.map((event) => event.type)).toEqual([
+      EventType.RUN_STARTED,
+      EventType.CUSTOM,
+      EventType.RUN_FINISHED,
+    ]);
+  } finally {
+    await gateway.teardown();
+  }
+});
 
 test("a stop waits at most a minute for the ending of a run whose event was too big", async () => {
   vi.useFakeTimers({
@@ -541,19 +597,21 @@ test("a stop waits at most a minute for the ending of a run whose event was too 
     agent.output.next({
       type: EventType.CUSTOM,
       name: "export",
-      value: tooBigForAMessage,
+      value: overTheEventLimit,
     });
-    // The event is queued now, but it is not sent before 5 ms have passed.
-    await gateway.advance(1);
+    await gateway.advanceUntil(() => gateway.received.length === 2, 20_000);
     let outcome: unknown = "still waiting";
     gateway.runner.stop({ threadId: "thread-1" }).then(
       (stopped) => (outcome = stopped),
       (error) => (outcome = error),
     );
+    // The event is lost with its connection, and it is not sent again.
+    gateway.setMode("down");
+    gateway.setMode("stalled");
 
     // The ending is on its way, so the stop does not give up on it at once.
     await gateway.advance(59_000);
-    expect(gateway.received.at(-1)?.type).toBe(EventType.RUN_ERROR);
+    expect(gateway.received[2]?.type).toBe(EventType.RUN_ERROR);
     expect(outcome).toBe("still waiting");
     await gateway.advance(2_000);
     expect(outcome).toBeInstanceOf(Error);
