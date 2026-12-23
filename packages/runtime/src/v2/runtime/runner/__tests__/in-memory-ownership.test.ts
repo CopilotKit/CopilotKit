@@ -636,6 +636,116 @@ describe("a clear while a run is active (T1)", () => {
   });
 });
 
+describe("clearing one thread", () => {
+  it("removes only the caller's named thread and stops replaying it", async () => {
+    const runner = new InMemoryAgentRunner();
+    const cleared = ownershipThreadId("single-cleared");
+    const kept = ownershipThreadId("single-kept");
+    await runToEnd(runner, cleared, "alice", "ALICE_CLEARED");
+    await runToEnd(runner, kept, "alice", "ALICE_KEPT");
+
+    runner.clearThread(cleared, ALICE);
+
+    expect(runner.listThreads(ALICE).map((t) => t.id)).not.toContain(cleared);
+    expect(runner.listThreads(ALICE).map((t) => t.id)).toContain(kept);
+    expect(JSON.stringify(runner.getThreadEvents(cleared, ALICE))).toBe("[]");
+    expect(runner.getThreadMessages(cleared, ALICE)).toEqual([]);
+    expect(
+      JSON.stringify(
+        await collect(runner.connect({ threadId: cleared, ownerId: "alice" })),
+      ),
+    ).toBe("[]");
+    expect(JSON.stringify(runner.getThreadEvents(kept, ALICE))).toContain(
+      "ALICE_KEPT",
+    );
+
+    // The cleared id still belongs to alice, so bob cannot claim it.
+    expect(runner.isThreadAccessible(cleared, BOB)).toBe(false);
+    expect(() =>
+      runner.run({
+        threadId: cleared,
+        agent: new OwnershipTestAgent(),
+        input: ownershipInput(cleared, "BOB"),
+        ownerId: "bob",
+      }),
+    ).toThrow(ThreadAccessDeniedError);
+
+    // Alice can reuse the id without seeing the cleared history.
+    await runToEnd(runner, cleared, "alice", "ALICE_NEW");
+    const events = JSON.stringify(runner.getThreadEvents(cleared, ALICE));
+    expect(events).toContain("ALICE_NEW");
+    expect(events).not.toContain("ALICE_CLEARED");
+  });
+
+  it("leaves another owner's thread untouched", async () => {
+    const runner = new InMemoryAgentRunner();
+    const threadId = ownershipThreadId("single-other-owner");
+    await runToEnd(runner, threadId, "alice", "ALICE_THREAD");
+
+    runner.clearThread(threadId, BOB);
+    runner.clearThread(threadId);
+
+    expect(runner.listThreads(ALICE).map((t) => t.id)).toContain(threadId);
+    expect(JSON.stringify(runner.getThreadEvents(threadId, ALICE))).toContain(
+      "ALICE_THREAD",
+    );
+  });
+
+  it("keeps a running thread, so nobody else can claim its id", async () => {
+    const runner = new InMemoryAgentRunner();
+    const threadId = ownershipThreadId("single-running");
+    const live = await startHanging(runner, threadId, "alice", "ALICE_LIVE");
+
+    runner.clearThread(threadId, ALICE);
+
+    expect(ɵGLOBAL_STORE.peek(threadId)?.isRunning).toBe(true);
+    expect(() =>
+      runner.run({
+        threadId,
+        agent: new OwnershipTestAgent(),
+        input: ownershipInput(threadId, "BOB"),
+        ownerId: "bob",
+      }),
+    ).toThrow(ThreadAccessDeniedError);
+
+    live.agent.release();
+    await live.done;
+    expect(JSON.stringify(runner.getThreadEvents(threadId, ALICE))).toContain(
+      "ALICE_LIVE",
+    );
+  });
+
+  it("keeps a finalizing thread", async () => {
+    class IgnoresAbortAgent extends OwnershipTestAgent {
+      override abortRun(): void {}
+    }
+    const runner = new InMemoryAgentRunner();
+    const threadId = ownershipThreadId("single-finalizing");
+    const agent = new IgnoresAbortAgent(true);
+    hanging.push(agent);
+    const input = ownershipInput(threadId, "ALICE_FINALIZING");
+    agent.setMessages(input.messages);
+    const done = collect(
+      runner.run({ threadId, agent, input, ownerId: "alice" }),
+    );
+    await agent.whenStarted();
+
+    expect(await runner.stop({ threadId, ownerId: "alice" })).toBe(true);
+    const store = ɵGLOBAL_STORE.peek(threadId)!;
+    expect(store.isRunning).toBe(false);
+    expect(store.stopRequested).toBe(true);
+
+    runner.clearThread(threadId, ALICE);
+
+    expect(ɵGLOBAL_STORE.peek(threadId)).toBe(store);
+    agent.release();
+    await done;
+    expect(JSON.stringify(runner.getThreadEvents(threadId, ALICE))).toContain(
+      "ALICE_FINALIZING",
+    );
+  });
+});
+
 describe("an omitted owner or scope (T5)", () => {
   it("clearThreads() with no scope removes no identified or anonymous thread", async () => {
     const runner = new InMemoryAgentRunner();
