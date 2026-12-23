@@ -22,6 +22,7 @@ const waitFor = (check: () => void) => vi.waitFor(check, 8_000);
 type StoredEvent = BaseEvent & {
   delta?: string;
   snapshot?: { version: number };
+  value?: unknown;
   input?: RunAgentInput;
   code?: string;
   message?: string;
@@ -63,7 +64,7 @@ function storedBytes(events: StoredEvent[]): number {
 async function setup({
   input = {},
   limits = true,
-  lostMessage,
+  lostMessages = [],
   lostAnswer,
   refusal = { reason: "invalid_event_batch", retryable: false },
   stopRecordMs,
@@ -72,8 +73,8 @@ async function setup({
   input?: Partial<RunAgentInput>;
   /** An older server takes and stores events of any size. */
   limits?: boolean;
-  /** The connection breaks on this message, counted from 1, and it is lost. */
-  lostMessage?: number;
+  /** The connection breaks on these messages, counted from 1. They are lost. */
+  lostMessages?: number[];
   /** The connection breaks once this message is stored, before its answer. */
   lostAnswer?: number;
   /** The answer to events that are too big to store. */
@@ -121,7 +122,7 @@ async function setup({
       if (event === "events") {
         const events: StoredEvent[] = payload.events;
         messageBytes.push(Buffer.byteLength(text));
-        if (messageBytes.length === lostMessage) {
+        if (lostMessages.includes(messageBytes.length)) {
           socket.terminate();
           return;
         }
@@ -244,7 +245,17 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
+
+/**
+ * The AG-UI client passes on a TypeError of a listener only in tests. In
+ * production it logs the error and the run goes on.
+ */
+const useProductionClient = () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("VITEST_WORKER_ID", "");
+};
 
 test("events that are too big for one message together are sent in several, complete and in order", async () => {
   const gateway = await setup();
@@ -415,11 +426,12 @@ test.each([
     messages: 4,
   },
   {
-    name: "up to 8 MiB, after a lost connection",
-    server: { lostMessage: 2 },
+    // A bigger event is given up when it is lost twice.
+    name: "up to 8 MiB, after two lost connections",
+    server: { lostMessages: [2, 3] },
     // The rest of the event has less than 1,000 bytes.
     delta: "x".repeat(STORAGE_LIMIT_BYTES - 1_000),
-    messages: 4,
+    messages: 5,
   },
 ])(
   "a big event is stored and the run goes on: $name",
@@ -457,7 +469,7 @@ test.each([
     // Without its state it is small, so it is sent again like any small event.
     name: "for a message",
     state: "x".repeat(SERVER_LIMIT_BYTES + 1),
-    lostMessage: 1,
+    lostMessages: [1, 2],
     refusals: [],
   },
   {
@@ -467,14 +479,14 @@ test.each([
   },
 ])(
   "a start whose state is too big $name is stored without it, and the run goes on",
-  async ({ state, lostMessage, refusals }) => {
+  async ({ state, lostMessages, refusals }) => {
     const input = {
       parentRunId: "run-0",
       messages: [{ id: "u1", role: "user" as const, content: "Hi" }],
       resume: [{ interruptId: "i1", status: "resolved" as const }],
     };
     const gateway = await setup({
-      lostMessage,
+      lostMessages,
       input: {
         ...input,
         state,
@@ -621,6 +633,7 @@ test.each([
 ])(
   "$name that has no JSON ends the run with an error and leaves no gap",
   async ({ event }) => {
+    useProductionClient();
     const gateway = await setup();
     try {
       await waitFor(() => expect(gateway.stored).toHaveLength(1));
@@ -638,9 +651,38 @@ test.each([
       expect(gateway.stored.at(-1)?.message).toMatch(/BigInt/);
       // The request handler hears that the run failed.
       expect(gateway.notified.at(-1)).toBe(EventType.RUN_ERROR);
+      expect(gateway.agent.abortRun).toHaveBeenCalled();
     } finally {
       await gateway.teardown();
     }
   },
   20_000,
 );
+
+test("an event with a function in it is stored without the function", async () => {
+  useProductionClient();
+  const gateway = await setup();
+  try {
+    await waitFor(() => expect(gateway.stored).toHaveLength(1));
+    gateway.agent.output.next({
+      type: EventType.CUSTOM,
+      name: "table",
+      value: { rows: 10, refresh: () => undefined },
+    });
+    gateway.agent.output.next(finished);
+    gateway.agent.output.complete();
+
+    await gateway.waitForEnd();
+
+    expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
+    expect(gateway.timeline).toEqual([
+      EventType.RUN_STARTED,
+      EventType.CUSTOM,
+      EventType.RUN_FINISHED,
+    ]);
+    expectNoGap(gateway.stored);
+    expect(gateway.stored[1].value).toEqual({ rows: 10 });
+  } finally {
+    await gateway.teardown();
+  }
+}, 20_000);

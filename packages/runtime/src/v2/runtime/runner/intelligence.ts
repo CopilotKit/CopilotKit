@@ -823,9 +823,15 @@ export class IntelligenceAgentRunner extends AgentRunner {
         pendingEvent = createPendingEvent(payload);
       } catch (error) {
         // An event without JSON is never sent. Its number is still free, and
-        // the run still needs an ending.
+        // the run ends in its place. An error thrown from here does not end the
+        // run: outside of tests, the AG-UI client only logs it.
         state.nextEventSeq = eventSeq;
-        throw error;
+        pushCanonicalEvent({
+          type: EventType.RUN_ERROR,
+          message: `Run ${state.runId} on thread ${threadId} produced a ${event.type} event that has no JSON, so the run was ended: ${error instanceof Error ? error.message : String(error)}`,
+        } as BaseEvent);
+        this.stopAgent(state);
+        return;
       }
       state.finalizer.observe(canonicalEvent);
 
@@ -1682,13 +1688,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
       ending.clean = false;
     }
 
-    // Stop the agent. Its output is fenced: the ending is already queued.
-    state.cancelRun();
-    try {
-      state.agent?.abortRun();
-    } catch {
-      // The ending is still delivered.
-    }
+    this.stopAgent(state);
 
     this.threads.delete(threadId);
     this.endingDeliveries.add(state);
@@ -1717,6 +1717,16 @@ export class IntelligenceAgentRunner extends AgentRunner {
     );
 
     this.replayPendingEvents(state);
+  }
+
+  /** Stops the agent. Its output is fenced: the ending is already queued. */
+  private stopAgent(state: ThreadState): void {
+    state.cancelRun();
+    try {
+      state.agent?.abortRun();
+    } catch {
+      // The ending is still delivered.
+    }
   }
 
   private isCurrentThreadState(threadId: string, state: ThreadState): boolean {
@@ -1788,9 +1798,16 @@ function jsonBytes(value: unknown): number {
 
 /** Copies and measures an event to send. Throws if the event has no JSON. */
 function createPendingEvent(payload: Record<string, unknown>): PendingEvent {
+  let copy: Record<string, unknown>;
+  try {
+    copy = structuredClone(payload);
+  } catch {
+    // It holds something that cannot be copied, such as a function. JSON
+    // leaves that out.
+    copy = JSON.parse(JSON.stringify(payload));
+  }
   // The copy is what is sent, so the copy is measured. Copying drops an
   // object's own `toJSON`, which can make its JSON several times bigger.
-  const copy = structuredClone(payload);
   return {
     payload: copy,
     bytes: jsonBytes(copy),
