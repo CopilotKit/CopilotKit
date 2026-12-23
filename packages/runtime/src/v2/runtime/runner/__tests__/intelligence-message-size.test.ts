@@ -3,6 +3,7 @@ import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { Observable, Subject } from "rxjs";
 import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { AgentRunnerRunRequest } from "../agent-runner";
 import { IntelligenceAgentRunner } from "../intelligence";
 
 /**
@@ -54,7 +55,16 @@ function storedBytes(events: StoredEvent[]): number {
   return Buffer.byteLength(json) + spaces;
 }
 
-async function setup(input: Partial<RunAgentInput> = {}) {
+async function setup({
+  input = {},
+  recordStop,
+  beforeRefusal = () => undefined,
+}: {
+  input?: Partial<RunAgentInput>;
+  recordStop?: AgentRunnerRunRequest["recordStop"];
+  /** Runs when events are too big to store, before the runner hears of it. */
+  beforeRefusal?: (runner: IntelligenceAgentRunner) => void;
+} = {}) {
   const server = new WebSocketServer({
     port: 0,
     maxPayload: SERVER_LIMIT_BYTES,
@@ -92,6 +102,7 @@ async function setup(input: Partial<RunAgentInput> = {}) {
       if (event === "events") {
         messageBytes.push(Buffer.byteLength(text));
         if (storedBytes(payload.events) > STORAGE_LIMIT_BYTES) {
+          beforeRefusal(runner);
           reply("error", { reason: "invalid_event_batch", retryable: false });
           return;
         }
@@ -110,6 +121,7 @@ async function setup(input: Partial<RunAgentInput> = {}) {
     .run({
       threadId: "thread-1",
       agent,
+      recordStop,
       input: {
         threadId: "thread-1",
         runId: "run-1",
@@ -373,7 +385,7 @@ test.each([
 ])(
   "a run whose $name still gets an ending",
   async ({ input, emit, stored }) => {
-    const gateway = await setup(input);
+    const gateway = await setup({ input });
     try {
       await vi.waitFor(() => expect(gateway.agent.output.observed).toBe(true));
       emit(gateway.agent);
@@ -381,6 +393,44 @@ test.each([
       await gateway.waitForEnd(5_000);
 
       expect(gateway.stored.map((event) => event.type)).toEqual(stored);
+      expectNoGap(gateway.stored);
+      expect(gateway.stored.at(-1)?.code).toBe("RUNNER_EVENT_TOO_LARGE");
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  20_000,
+);
+
+test.each([
+  { name: "already waiting", recordStop: undefined },
+  // The ending waits until the stop is recorded.
+  {
+    name: "not there yet",
+    recordStop: () => new Promise<void>(() => undefined),
+  },
+])(
+  "a stop does not hide that an event was too big, its own ending $name",
+  async ({ recordStop }) => {
+    const gateway = await setup({
+      recordStop,
+      beforeRefusal: (runner) => {
+        runner.stop({ threadId: "thread-1" }).catch(() => undefined);
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(gateway.stored).toHaveLength(1));
+      gateway.agent.output.next({
+        type: EventType.STATE_SNAPSHOT,
+        snapshot: rows(TOO_MANY_ROWS_TO_STORE),
+      });
+
+      await gateway.waitForEnd(5_000);
+
+      expect(gateway.stored.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_ERROR,
+      ]);
       expectNoGap(gateway.stored);
       expect(gateway.stored.at(-1)?.code).toBe("RUNNER_EVENT_TOO_LARGE");
     } finally {

@@ -1561,16 +1561,16 @@ export class IntelligenceAgentRunner extends AgentRunner {
     this.resetPendingEventRetry(state);
 
     // An event that is too big is the oldest one waiting. So the run's start is
-    // already delivered, or is that event itself. An ending the agent queued
-    // behind it would make the run look complete, so the RUN_ERROR below takes
-    // its place.
-    const keepsStartAndEnding = !(error instanceof RunnerEventTooLargeError);
+    // already delivered, or is that event itself. Any other ending, the agent's
+    // or a stop's, would hide that an event is missing, so the RUN_ERROR below
+    // takes its place.
+    const eventTooLarge = error instanceof RunnerEventTooLargeError;
     let dropped = 0;
     for (const [eventId, event] of state.pendingEvents) {
       const type = event.payload.type;
       const isTerminal = isTerminalEventType(type);
       if (
-        keepsStartAndEnding &&
+        !eventTooLarge &&
         (type === EventType.RUN_STARTED || isTerminal) &&
         this.fitsInOneMessage(state, event)
       ) {
@@ -1591,7 +1591,9 @@ export class IntelligenceAgentRunner extends AgentRunner {
       });
       const last = closers[closers.length - 1];
       pushEvent(
-        state.stopRequested && last?.type === EventType.RUN_FINISHED
+        state.stopRequested &&
+          !eventTooLarge &&
+          last?.type === EventType.RUN_FINISHED
           ? last
           : ({
               type: EventType.RUN_ERROR,
