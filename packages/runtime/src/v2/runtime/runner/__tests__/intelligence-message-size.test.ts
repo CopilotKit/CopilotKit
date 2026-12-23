@@ -7,13 +7,16 @@ import { IntelligenceAgentRunner } from "../intelligence";
 
 /**
  * A server refuses a WebSocket message over its size limit by closing the
- * connection, so the runner never gets an answer to it. These tests run the
- * real Phoenix client against a real WebSocket server that has such a limit.
+ * connection, so the runner never gets an answer to it. A message whose events
+ * are too big to store is answered, with a refusal. These tests run the real
+ * Phoenix client against a real WebSocket server that has both limits.
  */
 const SERVER_LIMIT_BYTES = 10_000_000;
+const STORAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 
 type StoredEvent = BaseEvent & {
   delta?: string;
+  snapshot?: { version: number };
   code?: string;
   message?: string;
   metadata: { cpki_event_id: string; cpki_event_seq: number };
@@ -33,6 +36,22 @@ class ControlledAgent extends AbstractAgent {
       return this.output.subscribe(subscriber);
     });
   }
+}
+
+/**
+ * What Intelligence counts for its storage limit: the JSON as its database
+ * prints it, with a space after every ":" and ",". Text counts the same as on
+ * the wire, and structured data counts for more.
+ */
+function storedBytes(events: StoredEvent[]): number {
+  let spaces = 0;
+  const json = JSON.stringify(events, (_key, value: unknown) => {
+    if (Array.isArray(value)) spaces += Math.max(0, value.length - 1);
+    else if (typeof value === "object" && value !== null)
+      spaces += Math.max(0, 2 * Object.keys(value).length - 1);
+    return value;
+  });
+  return Buffer.byteLength(json) + spaces;
 }
 
 async function setup(input: Partial<RunAgentInput> = {}) {
@@ -56,21 +75,29 @@ async function setup(input: Partial<RunAgentInput> = {}) {
     socket.on("message", (data) => {
       const text = data.toString();
       const [joinRef, ref, topic, event, payload] = JSON.parse(text);
+      const reply = (status: "ok" | "error", response: object) =>
+        socket.send(
+          JSON.stringify([
+            joinRef,
+            ref,
+            topic,
+            "phx_reply",
+            { status, response },
+          ]),
+        );
+      if (event === "phx_join") {
+        reply("ok", { capabilities: ["runner_event_batch_v1"] });
+        return;
+      }
       if (event === "events") {
         messageBytes.push(Buffer.byteLength(text));
+        if (storedBytes(payload.events) > STORAGE_LIMIT_BYTES) {
+          reply("error", { reason: "invalid_event_batch", retryable: false });
+          return;
+        }
         stored.push(...payload.events);
       }
-      const response =
-        event === "phx_join" ? { capabilities: ["runner_event_batch_v1"] } : {};
-      socket.send(
-        JSON.stringify([
-          joinRef,
-          ref,
-          topic,
-          "phx_reply",
-          { status: "ok", response },
-        ]),
-      );
+      reply("ok", {});
     });
   });
 
@@ -129,6 +156,24 @@ const text = (delta: string) => ({
   delta,
 });
 
+const finished = {
+  type: EventType.RUN_FINISHED,
+  threadId: "thread-1",
+  runId: "run-1",
+};
+
+/** State like a table: many small values, stored 13% bigger than it is sent. */
+const rows = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    id: 1000 + index,
+    name: `Widget ${index}`,
+    price: 12.5,
+    inStock: true,
+  }));
+
+/** 7.8 MB on the wire, which fits in a message, and 8.8 MB when stored. */
+const TOO_MANY_ROWS_TO_STORE = 124_000;
+
 beforeEach(() => {
   if (typeof globalThis.WebSocket === "undefined")
     vi.stubGlobal("WebSocket", WebSocket);
@@ -159,11 +204,7 @@ test("events that are too big for one message together are sent in several, comp
       type: EventType.TEXT_MESSAGE_END,
       messageId: "m1",
     });
-    gateway.agent.output.next({
-      type: EventType.RUN_FINISHED,
-      threadId: "thread-1",
-      runId: "run-1",
-    });
+    gateway.agent.output.next(finished);
     gateway.agent.output.complete();
 
     await gateway.waitForEnd(8_000);
@@ -179,52 +220,40 @@ test("events that are too big for one message together are sent in several, comp
       gateway.stored.map((event) => event.metadata.cpki_event_seq),
     ).toEqual(gateway.stored.map((_, index) => index + 1));
     expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
-    expect(Math.max(...gateway.messageBytes)).toBeGreaterThan(7_000_000);
-    expect(Math.max(...gateway.messageBytes)).toBeLessThanOrEqual(8_000_000);
+    expect(Math.max(...gateway.messageBytes)).toBeGreaterThan(3_000_000);
+    expect(Math.max(...gateway.messageBytes)).toBeLessThanOrEqual(4_000_000);
   } finally {
     await gateway.teardown();
   }
 }, 20_000);
 
-test("one event that is too big for a message ends the run at once and says why", async () => {
+test("state snapshots that are too big to store together are stored in several messages, complete and in order", async () => {
   const gateway = await setup();
   try {
     await vi.waitFor(() => expect(gateway.stored).toHaveLength(1));
-    gateway.agent.output.next({
-      type: EventType.TEXT_MESSAGE_START,
-      messageId: "m1",
-      role: "assistant",
-    });
-    gateway.agent.output.next(text("before"));
-    gateway.agent.output.next(text("x".repeat(SERVER_LIMIT_BYTES + 1)));
-    // The agent has already finished when the runner gets to the big event.
-    // Its own ending would make the run look complete.
-    gateway.agent.output.next({
-      type: EventType.TEXT_MESSAGE_END,
-      messageId: "m1",
-    });
-    gateway.agent.output.next({
-      type: EventType.RUN_FINISHED,
-      threadId: "thread-1",
-      runId: "run-1",
-    });
 
-    await gateway.waitForEnd(5_000);
+    // 14 MB on the wire. A batch of these that fills a whole message is over
+    // the storage limit.
+    const versions = Array.from({ length: 30 }, (_, index) => index);
+    for (const version of versions)
+      gateway.agent.output.next({
+        type: EventType.STATE_SNAPSHOT,
+        snapshot: { version, rows: rows(8_000) },
+      });
+    gateway.agent.output.next(finished);
+    gateway.agent.output.complete();
 
-    // It was never sent, and what came before it is kept.
+    await gateway.waitForEnd(8_000);
+
+    expect(gateway.outcome).toEqual({ errors: [], completions: 1 });
     expect(gateway.stored.map((event) => event.type)).toEqual([
       EventType.RUN_STARTED,
-      EventType.TEXT_MESSAGE_START,
-      EventType.TEXT_MESSAGE_CONTENT,
-      EventType.RUN_ERROR,
+      ...versions.map(() => EventType.STATE_SNAPSHOT),
+      EventType.RUN_FINISHED,
     ]);
-    expect(gateway.stored.at(-1)).toMatchObject({
-      code: "RUNNER_EVENT_TOO_LARGE",
-      message: expect.stringMatching(/TEXT_MESSAGE_CONTENT event of \d+ bytes/),
-    });
-    expect(gateway.agent.abortRun).toHaveBeenCalled();
-    expect(gateway.outcome.errors).toHaveLength(1);
-    expect(gateway.outcome.errors[0].name).toBe("RunnerEventTooLargeError");
+    expect(
+      gateway.stored.slice(1, -1).map((event) => event.snapshot?.version),
+    ).toEqual(versions);
   } finally {
     await gateway.teardown();
   }
@@ -232,7 +261,76 @@ test("one event that is too big for a message ends the run at once and says why"
 
 test.each([
   {
-    name: "start",
+    name: "for a message",
+    bigEvent: text("x".repeat(SERVER_LIMIT_BYTES + 1)),
+    message: /TEXT_MESSAGE_CONTENT event of \d+ bytes/,
+  },
+  {
+    name: "to store",
+    bigEvent: {
+      type: EventType.STATE_SNAPSHOT,
+      snapshot: rows(TOO_MANY_ROWS_TO_STORE),
+    },
+    message: /STATE_SNAPSHOT event of \d+ bytes/,
+  },
+  {
+    // The JSON of a Buffer is 3.6 MB. The copy that is sent is a plain byte
+    // array, and the JSON of that is over the server's limit.
+    name: "once it is copied",
+    bigEvent: {
+      type: EventType.CUSTOM,
+      name: "file",
+      value: Buffer.alloc(900_000, 255),
+    },
+    message: /CUSTOM event of \d+ bytes/,
+  },
+])(
+  "one event that is too big $name ends the run at once and says why",
+  async ({ bigEvent, message }) => {
+    const gateway = await setup();
+    try {
+      await vi.waitFor(() => expect(gateway.stored).toHaveLength(1));
+      gateway.agent.output.next({
+        type: EventType.TEXT_MESSAGE_START,
+        messageId: "m1",
+        role: "assistant",
+      });
+      gateway.agent.output.next(text("before"));
+      gateway.agent.output.next(bigEvent);
+      // The agent has already finished when the runner gets to the big event.
+      // Its own ending would make the run look complete.
+      gateway.agent.output.next({
+        type: EventType.TEXT_MESSAGE_END,
+        messageId: "m1",
+      });
+      gateway.agent.output.next(finished);
+
+      await gateway.waitForEnd(5_000);
+
+      // It is not stored, and what came before it is.
+      expect(gateway.stored.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.TEXT_MESSAGE_START,
+        EventType.TEXT_MESSAGE_CONTENT,
+        EventType.RUN_ERROR,
+      ]);
+      expect(gateway.stored.at(-1)).toMatchObject({
+        code: "RUNNER_EVENT_TOO_LARGE",
+        message: expect.stringMatching(message),
+      });
+      expect(gateway.agent.abortRun).toHaveBeenCalled();
+      expect(gateway.outcome.errors).toHaveLength(1);
+      expect(gateway.outcome.errors[0].name).toBe("RunnerEventTooLargeError");
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  20_000,
+);
+
+test.each([
+  {
+    name: "start is too big for a message",
     input: {
       messages: [
         {
@@ -246,19 +344,30 @@ test.each([
     stored: [EventType.RUN_ERROR],
   },
   {
-    name: "ending",
+    name: "start is too big to store",
+    input: { state: rows(TOO_MANY_ROWS_TO_STORE) },
+    emit: () => undefined,
+    stored: [EventType.RUN_ERROR],
+  },
+  {
+    name: "ending is too big for a message",
     input: {},
     emit: (agent: ControlledAgent) =>
       agent.output.next({
-        type: EventType.RUN_FINISHED,
-        threadId: "thread-1",
-        runId: "run-1",
+        ...finished,
         result: "x".repeat(SERVER_LIMIT_BYTES + 1),
       }),
     stored: [EventType.RUN_STARTED, EventType.RUN_ERROR],
   },
+  {
+    name: "ending is too big to store",
+    input: {},
+    emit: (agent: ControlledAgent) =>
+      agent.output.next({ ...finished, result: rows(TOO_MANY_ROWS_TO_STORE) }),
+    stored: [EventType.RUN_STARTED, EventType.RUN_ERROR],
+  },
 ])(
-  "a run whose $name is too big for a message still gets an ending",
+  "a run whose $name still gets an ending",
   async ({ input, emit, stored }) => {
     const gateway = await setup(input);
     try {
