@@ -127,8 +127,8 @@ interface PendingEvent {
   /** Size of `payload` as it is sent: UTF-8 bytes of its JSON. */
   bytes: number;
   queuedAt: number;
-  /** It was sent at least once, with or without an answer. */
-  sent: boolean;
+  /** How often it was sent, with or without an answer. */
+  sends: number;
 }
 
 interface ThreadState {
@@ -208,10 +208,17 @@ const MAX_RUNNER_EVENT_BATCH_SIZE = 32;
  * Intelligence stores at most 8 MiB of events at once. It answers more with a
  * refusal, or closes the connection without an answer if the message is over
  * 10,000,000 bytes. The same event would then be sent and refused again and
- * again, so a bigger one is sent only once. That is enough for an older
- * Intelligence, which stores any size.
+ * again, so a bigger one is sent at most {@link MAX_TOO_LARGE_EVENT_SENDS}
+ * times. An older Intelligence stores it.
  */
 const MAX_RUNNER_EVENT_BYTES = 8 * 1024 * 1024;
+/**
+ * How often an event over {@link MAX_RUNNER_EVENT_BYTES} is sent if it gets no
+ * final answer. An older Intelligence may have stored it before the connection
+ * broke. The second time, it recognises the event id and answers "ok". Without
+ * that, the run's ending would take the number of an event that is stored.
+ */
+const MAX_TOO_LARGE_EVENT_SENDS = 2;
 /**
  * Most bytes a message may have when it holds more than one event. Intelligence
  * counts its 8 MiB on the events as it stores them, not as they are sent. Text
@@ -989,7 +996,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         payload: copy,
         bytes: jsonBytes(copy),
         queuedAt,
-        sent: false,
+        sends: 0,
       };
       if (event.bytes > MAX_RUNNER_EVENT_BYTES) this.trimStart(state, event);
       state.pendingEvents.set(eventId, event);
@@ -1144,15 +1151,15 @@ export class IntelligenceAgentRunner extends AgentRunner {
       return;
     }
 
-    // An event over the limit is sent alone, and only once. This is the one
-    // place that every send passes, also the one after a reconnect.
+    // An event over the limit is sent alone, and only a few times. This is the
+    // one place that every send passes, also the one after a reconnect.
     const [first] = events;
-    const onlyOnce = first.bytes > MAX_RUNNER_EVENT_BYTES;
-    if (onlyOnce && first.sent) {
+    const tooLarge = first.bytes > MAX_RUNNER_EVENT_BYTES;
+    if (tooLarge && first.sends >= MAX_TOO_LARGE_EVENT_SENDS) {
       void this.endRunOnTooLargeEvent(state, first);
       return;
     }
-    for (const event of events) event.sent = true;
+    for (const event of events) event.sends += 1;
 
     const attempt = ++state.nextEventPushAttempt;
     const sentAt = Date.now();
@@ -1165,8 +1172,8 @@ export class IntelligenceAgentRunner extends AgentRunner {
         isBatch ? "events" : "event",
         isBatch ? { events: payloads } : payloads[0],
         // Phoenix ignores an answer that comes after this time, 10 seconds by
-        // default. An event that is not sent again has until the deadline.
-        onlyOnce ? EVENT_DURABILITY_DEADLINE_MS : undefined,
+        // default. An event that is over the limit has until the deadline.
+        tooLarge ? EVENT_DURABILITY_DEADLINE_MS : undefined,
       )
       .receive("ok", () => {
         if (

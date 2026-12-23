@@ -530,7 +530,7 @@ test.each([
   },
 );
 
-test("an event that is too big to send twice has until the deadline to be stored", async () => {
+test("an event over the limit has until the deadline to be stored", async () => {
   vi.useFakeTimers({
     toFake: [
       "setTimeout",
@@ -600,18 +600,22 @@ test("a stop waits at most a minute for the ending of a run whose event was too 
       value: overTheEventLimit,
     });
     await gateway.advanceUntil(() => gateway.received.length === 2, 20_000);
+    // The event is lost with its connection, and it is sent a second time.
+    gateway.setMode("down");
+    gateway.setMode("stalled");
+    await gateway.advanceUntil(() => gateway.received.length === 3, 20_000);
     let outcome: unknown = "still waiting";
     gateway.runner.stop({ threadId: "thread-1" }).then(
       (stopped) => (outcome = stopped),
       (error) => (outcome = error),
     );
-    // The event is lost with its connection, and it is not sent again.
+    // It is lost again, and it is not sent a third time.
     gateway.setMode("down");
     gateway.setMode("stalled");
 
     // The ending is on its way, so the stop does not give up on it at once.
     await gateway.advance(59_000);
-    expect(gateway.received[2]?.type).toBe(EventType.RUN_ERROR);
+    expect(gateway.received[3]?.type).toBe(EventType.RUN_ERROR);
     expect(outcome).toBe("still waiting");
     await gateway.advance(2_000);
     expect(outcome).toBeInstanceOf(Error);

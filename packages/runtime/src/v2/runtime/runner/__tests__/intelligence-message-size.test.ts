@@ -64,6 +64,7 @@ async function setup({
   input = {},
   limits = true,
   lostMessage,
+  lostAnswer,
   refusal = { reason: "invalid_event_batch", retryable: false },
   stopRecordMs,
   beforeRefusal = () => undefined,
@@ -73,6 +74,8 @@ async function setup({
   limits?: boolean;
   /** The connection breaks on this message, counted from 1, and it is lost. */
   lostMessage?: number;
+  /** The connection breaks once this message is stored, before its answer. */
+  lostAnswer?: number;
   /** The answer to events that are too big to store. */
   refusal?: { reason: string; retryable: boolean };
   /** How long it takes to put a stop on record; left out, nothing records it. */
@@ -128,8 +131,17 @@ async function setup({
           reply("error", refusal);
           return;
         }
-        stored.push(...events);
-        timeline.push(...events.map(({ type }) => type));
+        // Intelligence stores an event id once and answers "ok" to a repeat.
+        const storedIds = stored.map((item) => item.metadata.cpki_event_id);
+        const added = events.filter(
+          (item) => !storedIds.includes(item.metadata.cpki_event_id),
+        );
+        stored.push(...added);
+        timeline.push(...added.map(({ type }) => type));
+        if (messageBytes.length === lostAnswer) {
+          socket.terminate();
+          return;
+        }
       }
       reply("ok", {});
     });
@@ -312,7 +324,7 @@ test.each([
     name: "for a message",
     bigEvent: text("x".repeat(SERVER_LIMIT_BYTES + 1)),
     message: /TEXT_MESSAGE_CONTENT event of \d+ bytes/,
-    refusals: ["connection closed" as const],
+    refusals: ["connection closed" as const, "connection closed" as const],
   },
   {
     name: "to store",
@@ -324,12 +336,12 @@ test.each([
     refusals: ["answered" as const],
   },
   {
-    // Any other event is sent again after such an answer.
+    // Any other event is sent again and again after such an answer.
     name: "to store, by a retryable answer,",
     bigEvent: text("x".repeat(STORAGE_LIMIT_BYTES + 1)),
     refusal: { reason: "runner_event_not_durable", retryable: true },
     message: /TEXT_MESSAGE_CONTENT event of \d+ bytes/,
-    refusals: ["answered" as const],
+    refusals: ["answered" as const, "answered" as const],
   },
   {
     // The JSON of a Buffer is 3.6 MB. The copy that is sent is a plain byte
@@ -341,10 +353,10 @@ test.each([
       value: Buffer.alloc(900_000, 255),
     },
     message: /CUSTOM event of \d+ bytes/,
-    refusals: ["connection closed" as const],
+    refusals: ["connection closed" as const, "connection closed" as const],
   },
 ])(
-  "one event that is too big $name is sent once, ends the run and says why",
+  "one event that is too big $name ends the run and says why",
   async ({ bigEvent, refusal, message, refusals }) => {
     const gateway = await setup({ refusal });
     try {
@@ -396,6 +408,13 @@ test.each([
     messages: 3,
   },
   {
+    // Its answer got lost, so the runner cannot tell that it is stored.
+    name: "any size, on an older server, after a lost answer",
+    server: { limits: false, lostAnswer: 2 },
+    delta: "x".repeat(STORAGE_LIMIT_BYTES + 1),
+    messages: 4,
+  },
+  {
     name: "up to 8 MiB, after a lost connection",
     server: { lostMessage: 2 },
     // The rest of the event has less than 1,000 bytes.
@@ -424,6 +443,7 @@ test.each([
         EventType.CUSTOM,
         EventType.RUN_FINISHED,
       ]);
+      expectNoGap(gateway.stored);
       expect(gateway.messageBytes).toHaveLength(messages);
     } finally {
       await gateway.teardown();
@@ -498,7 +518,7 @@ test.each([
         content: "x".repeat(SERVER_LIMIT_BYTES + 1),
       },
     ],
-    refusals: ["connection closed" as const],
+    refusals: ["connection closed" as const, "connection closed" as const],
   },
   {
     name: "start is too big to store",
@@ -516,7 +536,7 @@ test.each([
   {
     name: "ending is too big for a message",
     result: "x".repeat(SERVER_LIMIT_BYTES + 1),
-    refusals: ["connection closed" as const],
+    refusals: ["connection closed" as const, "connection closed" as const],
   },
   {
     name: "ending is too big to store",
