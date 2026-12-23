@@ -468,18 +468,19 @@ test.each([
 test.each([
   {
     // Without its state it is small, so it is sent again like any small event.
-    name: "for a message",
+    name: "is too big for a message",
     state: "x".repeat(SERVER_LIMIT_BYTES + 1),
     lostMessages: [1, 2],
     refusals: [],
   },
   {
-    name: "to store",
+    name: "is too big to store",
     state: rows(TOO_MANY_ROWS_TO_STORE),
     refusals: ["answered" as const],
   },
+  { name: "has no JSON", state: { rows: 1n }, refusals: [] },
 ])(
-  "a start whose state is too big $name is stored without it, and the run goes on",
+  "a start whose state $name is stored without it, and the run goes on",
   async ({ state, lostMessages, refusals }) => {
     const input = {
       parentRunId: "run-0",
@@ -626,7 +627,12 @@ test.each([
 );
 
 test.each([
-  { name: "the run's start", input: { state: { rows: 1n } } },
+  {
+    name: "the run's start",
+    input: {
+      resume: [{ interruptId: "i1", status: "resolved", payload: 1n }],
+    } satisfies Partial<RunAgentInput>,
+  },
   {
     name: "an event",
     event: { type: EventType.CUSTOM, name: "count", value: 1n },

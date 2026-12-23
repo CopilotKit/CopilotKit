@@ -232,7 +232,8 @@ const MAX_TOO_LARGE_EVENT_SENDS = 2;
 const MAX_RUNNER_BATCH_BYTES = 4_000_000;
 /**
  * The parts of a run's input that only its agent needs. Intelligence rebuilds the
- * conversation from the messages, so a start that is too big goes without these.
+ * conversation from the messages, so a start that is too big, or that has no
+ * JSON, goes without these.
  */
 const AGENT_ONLY_INPUT_KEYS = ["state", "tools", "context", "forwardedProps"];
 const RUNNER_EVENT_BATCH_FLUSH_MS = 5;
@@ -829,6 +830,15 @@ export class IntelligenceAgentRunner extends AgentRunner {
         // run: outside of tests, the AG-UI client only logs it.
         state.nextEventSeq = eventSeq;
         if (event.type === EventType.RUN_STARTED) {
+          const input = withoutAgentOnlyInput((event as RunStartedEvent).input);
+          if (input) {
+            logger.warn(
+              { err: error, threadId, runId: state.runId },
+              `A run's start has no JSON; sending it without ${AGENT_ONLY_INPUT_KEYS.join(", ")}`,
+            );
+            pushCanonicalEvent({ ...event, input } as BaseEvent);
+            return;
+          }
           // Intelligence replays a run only from its start, so a browser needs
           // one to get the error. This one goes without its input.
           pushCanonicalEvent({ type: EventType.RUN_STARTED } as BaseEvent);
@@ -1065,13 +1075,12 @@ export class IntelligenceAgentRunner extends AgentRunner {
    * the run can go on. Returns false if the event has none of them.
    */
   private trimStart(state: ThreadState, event: PendingEvent): boolean {
-    const input = event.payload.input as Record<string, unknown> | undefined;
-    if (event.payload.type !== EventType.RUN_STARTED || !input) return false;
-    const keys = AGENT_ONLY_INPUT_KEYS.filter((key) => key in input);
-    if (keys.length === 0) return false;
+    if (event.payload.type !== EventType.RUN_STARTED) return false;
+    const input = withoutAgentOnlyInput(event.payload.input);
+    if (!input) return false;
 
     const fullBytes = event.bytes;
-    for (const key of keys) delete input[key];
+    event.payload.input = input;
     event.bytes = jsonBytes(event.payload);
     logger.warn(
       {
@@ -1080,7 +1089,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         fullBytes,
         sentBytes: event.bytes,
       },
-      `A run's start is too big for Intelligence; sending it without ${keys.join(", ")}`,
+      `A run's start is too big for Intelligence; sending it without ${AGENT_ONLY_INPUT_KEYS.join(", ")}`,
     );
     return true;
   }
@@ -1801,6 +1810,15 @@ export class IntelligenceAgentRunner extends AgentRunner {
 /** Size of a value as it is sent: UTF-8 bytes of its JSON. */
 function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value));
+}
+
+/** The input without {@link AGENT_ONLY_INPUT_KEYS}, if it has any of them. */
+function withoutAgentOnlyInput(
+  input: unknown,
+): Record<string, unknown> | undefined {
+  const entries = Object.entries(input ?? {});
+  const kept = entries.filter(([key]) => !AGENT_ONLY_INPUT_KEYS.includes(key));
+  return kept.length < entries.length ? Object.fromEntries(kept) : undefined;
 }
 
 /** Copies and measures an event to send. Throws if the event has no JSON. */
