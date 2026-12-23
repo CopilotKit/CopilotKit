@@ -45,7 +45,7 @@ function mockBatch(client: CopilotKitIntelligence) {
   return fetch;
 }
 function setup() {
-  const client = new CopilotKitIntelligence({ apiKey: "test" });
+  const client = new CopilotKitIntelligence({ apiKey: "cpk-1_test_fixture" });
   const fetch = mockBatch(client);
   const registry = new SkillRegistry({
     client,
@@ -93,7 +93,7 @@ describe("multiple learned skill containers", () => {
   });
   it("ignores legacy source environment in new mode but keeps legacy defaults", () => {
     const env = {
-      CPK_INTELLIGENCE_API_KEY: "key",
+      CPK_INTELLIGENCE_API_KEY: "cpk-1_key_fixture",
       CPK_INTELLIGENCE_LEARNING_CONTAINER_ID: "old",
       CPK_INTELLIGENCE_SKILLS_REVISION: "old-pin",
     };
@@ -125,13 +125,13 @@ describe("multiple learned skill containers", () => {
   ])("rejects invalid or mixed selection %j", (selection) => {
     expect(() =>
       resolveRegistryConfig(
-        { apiKey: "test", ...selection } as SkillRegistryOptions,
+        { apiKey: "cpk-1_test_fixture", ...selection } as SkillRegistryOptions,
         {},
       ),
     ).toThrowError(expect.objectContaining({ code: "INVALID_CONFIG" }));
   });
   it("copies caller-owned source configuration and encodes separators", async () => {
-    const client = new CopilotKitIntelligence({ apiKey: "test" });
+    const client = new CopilotKitIntelligence({ apiKey: "cpk-1_test_fixture" });
     const fetch = mockBatch(client);
     const containers = [{ id: "a/b" }];
     const registry = new SkillRegistry({ client, containers });
@@ -254,7 +254,7 @@ it.each([1, 2])(
     );
     vi.stubGlobal("fetch", fetch);
     const registry = new SkillRegistry({
-      apiKey: "test",
+      apiKey: "cpk-1_test_fixture",
       containers: Array.from({ length: count }, (_, i) => ({ id: String(i) })),
     });
     await Promise.all([registry.acquireSnapshot(), registry.acquireSnapshot()]);
@@ -299,7 +299,7 @@ it("refreshes only stale sources and recovers from revocation without partial ca
   );
   vi.stubGlobal("fetch", fetch);
   const registry = new SkillRegistry({
-    apiKey: "test",
+    apiKey: "cpk-1_test_fixture",
     containers: [{ id: "a" }, { id: "b" }],
     freshnessWindowMs: 1000,
   });
@@ -342,7 +342,7 @@ it("times out a batch without installing its late response", async () => {
   );
   vi.stubGlobal("fetch", fetch);
   const registry = new SkillRegistry({
-    apiKey: "test",
+    apiKey: "cpk-1_test_fixture",
     containers: [{ id: "a" }, { id: "b" }],
     requestTimeoutMs: 10,
   });

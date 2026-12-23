@@ -37,7 +37,9 @@ afterEach(() => {
 describe("language-neutral lifecycle conformance", () => {
   for (const scenario of lifecycle.cases) {
     it(scenario.name, async () => {
-      const client = new CopilotKitIntelligence({ apiKey: "conformance-key" });
+      const client = new CopilotKitIntelligence({
+        apiKey: "cpk-1_conformancekey_fixture",
+      });
       const fetch = vi.spyOn(client, "getLearnedSkillsSnapshot");
       const registry = new SkillRegistry({
         client,

@@ -454,7 +454,7 @@ it.each(["declineToolCall", "declineToolCallGenerate"] as const)(
 );
 
 it("uses a multi-container registry through a native Mastra agent", async () => {
-  const client = new CopilotKitIntelligence({ apiKey: "test" });
+  const client = new CopilotKitIntelligence({ apiKey: "cpk-1_test_fixture" });
   const fixture = fixtures.cases.find((entry) => entry.name === "text-skill")!;
   const fetch = vi
     .spyOn(client, "getLearnedSkillsSnapshots")

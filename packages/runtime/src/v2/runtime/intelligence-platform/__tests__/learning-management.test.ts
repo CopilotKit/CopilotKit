@@ -14,7 +14,7 @@ const container = {
 function setup() {
   const fetchMock = vi.spyOn(globalThis, "fetch");
   const client = new CopilotKitIntelligence({
-    apiKey: "cpk-test",
+    apiKey: "cpk-1_cpktest_fixture",
     apiUrl: "http://127.0.0.1:3000",
     wsUrl: "ws://127.0.0.1:3001",
   });
@@ -49,7 +49,9 @@ test("lists Learning spaces with a cursor and resolves one named space", async (
       "http://127.0.0.1:3000/api/v1/learning/containers?cursor=date%7Ccoding",
       expect.objectContaining({
         method: "GET",
-        headers: expect.objectContaining({ Authorization: "Bearer cpk-test" }),
+        headers: expect.objectContaining({
+          Authorization: "Bearer cpk-1_cpktest_fixture",
+        }),
       }),
     );
     fetchMock.mockResolvedValueOnce(Response.json({ container }));

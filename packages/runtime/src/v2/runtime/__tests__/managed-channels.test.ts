@@ -7,7 +7,7 @@ const intelligence = () =>
   new CopilotKitIntelligence({
     apiUrl: "https://runtime.example",
     wsUrl: "wss://runtime.example",
-    apiKey: "test-key",
+    apiKey: "cpk-1_testkey_fixture",
   });
 const identifyUser = vi.fn().mockResolvedValue({ id: "u", name: "U" });
 

@@ -15,7 +15,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
   client = new CopilotKitIntelligence({
-    apiKey: "cpk-private-key",
+    apiKey: "cpk-1_cpkprivatekey_fixture",
     apiUrl: "https://api.example.com/",
     wsUrl: "wss://ws.example.com",
   });
@@ -45,7 +45,7 @@ describe("getLearnedSkillsSnapshot", () => {
       {
         method: "GET",
         headers: {
-          Authorization: "Bearer cpk-private-key",
+          Authorization: "Bearer cpk-1_cpkprivatekey_fixture",
           Accept: "application/zip",
           "If-None-Match": etag,
         },
@@ -97,7 +97,7 @@ describe("getLearnedSkillsSnapshot", () => {
           JSON.stringify({
             error: {
               code,
-              message: "cpk-private-key secret body",
+              message: "cpk-1_cpkprivatekey_fixture secret body",
               category: "permanent",
               retryable: false,
             },

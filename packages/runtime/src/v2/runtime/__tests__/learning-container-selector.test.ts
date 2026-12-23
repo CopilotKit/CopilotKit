@@ -66,7 +66,7 @@ function setup(
     forwardedProps: { workspaceId: "workspace-1" },
   };
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "test-api-key",
+    apiKey: "cpk-1_testapikey_fixture",
     apiUrl: "https://intelligence.example",
     wsUrl: "wss://intelligence.example",
     getLearningContainerId,
@@ -105,7 +105,7 @@ test("the Intelligence client rejects a non-callback Learning Container selector
   expect(() =>
     Reflect.construct(CopilotKitIntelligence, [
       {
-        apiKey: "test-api-key",
+        apiKey: "cpk-1_testapikey_fixture",
         getLearningContainerId: "support-quality",
       },
     ]),
@@ -116,7 +116,7 @@ test("the Intelligence client rejects a non-callback Learning Container selector
 
 test("the runtime rejects public and deprecated Learning Container selectors together", () => {
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "test-api-key",
+    apiKey: "cpk-1_testapikey_fixture",
     getLearningContainerId: () => "support-quality",
   });
 
@@ -227,7 +227,7 @@ test("the Intelligence selector receives the Channel user and canonical run inpu
   const user = { id: "user-2", name: "Grace Hopper" };
   const getLearningContainerId = vi.fn(async () => "channel-support");
   const intelligence = new CopilotKitIntelligence({
-    apiKey: "test-api-key",
+    apiKey: "cpk-1_testapikey_fixture",
     apiUrl: "https://intelligence.example",
     wsUrl: "wss://intelligence.example",
     getLearningContainerId,
@@ -246,7 +246,7 @@ test("the Intelligence selector receives the Channel user and canonical run inpu
     {
       wsUrl: "wss://intelligence.example",
       apiUrl: "https://intelligence.example",
-      apiKey: "test-api-key",
+      apiKey: "cpk-1_testapikey_fixture",
       projectId: 42,
       channelName: "support",
       runtimeInstanceId: "runtime-1",

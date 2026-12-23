@@ -3,7 +3,7 @@ import { CopilotKitIntelligence } from "../client";
 const etag = `"${"a".repeat(64)}"`;
 const client = () =>
   new CopilotKitIntelligence({
-    apiKey: "key",
+    apiKey: "cpk-1_key_fixture",
     apiUrl: "https://api.example.com",
     wsUrl: "wss://example.com",
   });

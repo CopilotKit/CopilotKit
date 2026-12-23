@@ -18,7 +18,9 @@ function response(name = "text-skill"): LearnedSkillsSnapshotResult {
   };
 }
 function setup(options: Record<string, unknown> = {}) {
-  const client = new CopilotKitIntelligence({ apiKey: "never-log-this-key" });
+  const client = new CopilotKitIntelligence({
+    apiKey: "cpk-1_neverlogthiskey_fixture",
+  });
   const fetch = vi.spyOn(client, "getLearnedSkillsSnapshot");
   const registry = new SkillRegistry({
     client,
@@ -96,7 +98,7 @@ describe("registry lifecycle", () => {
       );
     vi.stubGlobal("fetch", fetch);
     const registry = new SkillRegistry({
-      client: new CopilotKitIntelligence({ apiKey: "secret" }),
+      client: new CopilotKitIntelligence({ apiKey: "cpk-1_secret_fixture" }),
       containerId: "container",
     });
     const pinned = await registry.acquireSnapshot();
@@ -129,7 +131,7 @@ describe("registry lifecycle", () => {
         .mockRejectedValueOnce(new TypeError("offline"));
       vi.stubGlobal("fetch", fetch);
       const registry = new SkillRegistry({
-        client: new CopilotKitIntelligence({ apiKey: "secret" }),
+        client: new CopilotKitIntelligence({ apiKey: "cpk-1_secret_fixture" }),
         containerId: "c",
       });
       await registry.initialize();
@@ -406,7 +408,7 @@ describe("registry lifecycle", () => {
       else expect(log).not.toHaveBeenCalled();
       const output = JSON.stringify(log.mock.calls);
       for (const secret of [
-        "never-log-this-key",
+        "cpk-1_neverlogthiskey_fixture",
         "private prompt",
         "Refunds are available",
         "# Refund policy",

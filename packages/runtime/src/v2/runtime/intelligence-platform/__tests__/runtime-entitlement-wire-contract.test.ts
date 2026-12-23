@@ -16,7 +16,7 @@ function setup() {
       new CopilotKitIntelligence({
         apiUrl: "https://api.example.com",
         wsUrl: "wss://ws.example.com/socket",
-        apiKey: "cpk-project-key",
+        apiKey: "cpk-1_cpkprojectkey_fixture",
       }),
     fetchMock,
     teardown: () => vi.unstubAllGlobals(),

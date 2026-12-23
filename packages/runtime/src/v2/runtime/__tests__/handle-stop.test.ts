@@ -13,7 +13,7 @@ function setup(body?: unknown) {
   const intelligence = new CopilotKitIntelligence({
     apiUrl: "http://localhost:9999",
     wsUrl: "ws://localhost:9999",
-    apiKey: "fixture-key",
+    apiKey: "cpk-1_fixturekey_fixture",
   });
   const runtime = new CopilotIntelligenceRuntime({
     intelligence,

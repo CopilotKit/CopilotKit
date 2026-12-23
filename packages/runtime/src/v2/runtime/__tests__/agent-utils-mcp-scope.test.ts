@@ -9,7 +9,9 @@ import { configureAgentForRequest } from "../handlers/shared/agent-utils";
 function setup(scopedElsewhere: boolean) {
   const agent = new HttpAgent({ url: "http://localhost:9999/agent" });
   const runtime = new CopilotIntelligenceRuntime({
-    intelligence: new CopilotKitIntelligence({ apiKey: "fixture-key" }),
+    intelligence: new CopilotKitIntelligence({
+      apiKey: "cpk-1_fixturekey_fixture",
+    }),
     identifyUser: () => ({ id: "alice", name: "Alice" }),
     agents: { default: agent },
     generateThreadNames: false,

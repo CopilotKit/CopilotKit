@@ -35,7 +35,7 @@ function setup() {
   );
   vi.stubGlobal("fetch", fetchMock);
   const client = new CopilotKitIntelligence({
-    apiKey: "test-api-key",
+    apiKey: "cpk-1_testapikey_fixture",
     apiUrl: "https://runtime.example",
     wsUrl: "wss://runtime.example",
   });

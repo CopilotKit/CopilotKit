@@ -808,7 +808,7 @@ function setupInspectorMetadataRoute() {
   const intelligence = new CopilotKitIntelligence({
     apiUrl: "https://api.example.com",
     wsUrl: "wss://ws.example.com",
-    apiKey: "server-api-key",
+    apiKey: "cpk-1_serverapikey_fixture",
   });
   const getInspectorMetadata = vi.spyOn(intelligence, "getInspectorMetadata");
   const runtime = new CopilotRuntime({
@@ -829,7 +829,7 @@ function setupInspectorLearningRoute(debug = false, configured = true) {
   const intelligence = new CopilotKitIntelligence({
     apiUrl: "https://api.example.com",
     wsUrl: "wss://ws.example.com",
-    apiKey: "server-api-key",
+    apiKey: "cpk-1_serverapikey_fixture",
     getLearningContainerId: configured ? () => "checkout" : undefined,
   });
   const snapshot = {
