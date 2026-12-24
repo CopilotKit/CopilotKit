@@ -61,6 +61,7 @@ import type {
 } from "./delivery-transport.js";
 import { ChannelProviderDeliveryError } from "./delivery-transport.js";
 import { ChannelProviderMismatchError } from "./delivery-transport.js";
+import { mediaKindForMime } from "./content-parts.js";
 import {
   assertProviderMessageId,
   assertProviderReference,
@@ -69,6 +70,7 @@ import {
   managedImageBytesMatch,
   managedImageMimeType,
 } from "./delivery-files.js";
+import type { ChannelFileRef } from "./delivery-files.js";
 import type {
   ChannelDeliveryTranscript,
   ChannelTranscriptMessage,
@@ -530,6 +532,7 @@ export class DeliveryAdapter implements PlatformAdapter {
       target.delivery.turn.input.kind === "text"
         ? target.delivery.turn.input.files
         : undefined,
+      target.claimedDelivery.dataPartRefs,
     );
     const result = await this.options.runCanonical({
       agent: args.agent,
@@ -1452,7 +1455,17 @@ async function emitCanonicalEvent(input: {
   });
 }
 
-/** Replaces hydrated file bytes with durable managed-asset references. */
+/**
+ * Replaces hydrated file bytes with durable managed-asset references.
+ *
+ * buildContentParts emits a `data` part only for media MIME kinds: text/*
+ * files, non-media files and fetch failures emit `text` parts instead. So the
+ * `data` parts cannot be paired with `files` by position. Look up the ref that
+ * produced each part's bytes (consuming per-value entries in emission order so
+ * distinct attachments with identical bytes stay separate), falling back to
+ * MIME-based selection among remaining media files when no hydration record is
+ * available.
+ */
 function canonicalizeManagedInputMessages(
   messages: Message[],
   files:
@@ -1463,9 +1476,14 @@ function canonicalizeManagedInputMessages(
         byteSize?: number;
       }>
     | undefined,
+  dataPartRefs?: ReadonlyMap<string, ReadonlyArray<ChannelFileRef>>,
 ): Message[] {
   if (!files || files.length === 0) return messages;
-  let fileIndex = 0;
+  const validHandles = new Set(files.map((file) => file.handle));
+  const mediaFiles = files.filter(
+    (file) => file.mimeType !== undefined && mediaKindForMime(file.mimeType),
+  );
+  const consumedCounts = new Map<string, number>();
   return messages.map((message) => {
     if (!Array.isArray(message.content)) return message;
     return {
@@ -1482,7 +1500,38 @@ function canonicalizeManagedInputMessages(
         ) {
           return part;
         }
-        const file = files[fileIndex++];
+        const value =
+          "value" in part.source && typeof part.source.value === "string"
+            ? part.source.value
+            : undefined;
+        let file: ChannelFileRef | undefined;
+        if (value !== undefined && dataPartRefs) {
+          const refs = dataPartRefs
+            .get(value)
+            ?.filter((candidate) => validHandles.has(candidate.handle));
+          const nextIndex = consumedCounts.get(value) ?? 0;
+          if (refs && nextIndex < refs.length) {
+            file = refs[nextIndex];
+            consumedCounts.set(value, nextIndex + 1);
+            const mediaIndex = mediaFiles.findIndex(
+              (candidate) => candidate.handle === file!.handle,
+            );
+            if (mediaIndex >= 0) {
+              mediaFiles.splice(mediaIndex, 1);
+            }
+          }
+        }
+        if (!file) {
+          const mime =
+            "mimeType" in part.source &&
+            typeof part.source.mimeType === "string"
+              ? part.source.mimeType
+              : undefined;
+          const index = mediaFiles.findIndex(
+            (candidate) => candidate.mimeType === mime,
+          );
+          [file] = mediaFiles.splice(index < 0 ? 0 : index, 1);
+        }
         if (!file) return part;
         return {
           ...part,
