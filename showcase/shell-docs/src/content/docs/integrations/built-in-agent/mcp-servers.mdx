@@ -265,7 +265,7 @@ const builtInAgent = new BuiltInAgent({
 
 #### Hosted Streamable-HTTP with OAuth 2.1
 
-To connect to the hosted endpoint (`https://cmem.ai/api/mcp`) with OAuth 2.1 PKCE (`S256`) and Dynamic Client Registration (`https://cmem.ai/oauth/register`), manage the `StreamableHTTPClientTransport` through `mcpClients` rather than `mcpServers`. Because `mcpServers` creates an internal transport that is not exposed for `finishAuth` and skips the server on `UnauthorizedError`, owning the transport via `mcpClients` lets your OAuth callback exchange the authorization code via `transport.finishAuth(code)` (persisting tokens via `authProvider.saveTokens`) while still skipping Claude-Mem tools while authorization is pending.
+To connect to the hosted endpoint (`https://cmem.ai/api/mcp`) with OAuth 2.1 PKCE (`S256`) and Dynamic Client Registration (`https://cmem.ai/oauth/register`), manage the `StreamableHTTPClientTransport` through `mcpClients` rather than `mcpServers`. Because `mcpServers` creates an internal transport that is not exposed for `finishAuth` and skips the server on `UnauthorizedError`, owning the transport via `mcpClients` lets your OAuth callback exchange the authorization code via `handleClaudeMemOAuthCallback` (which delegates to `transport.finishAuth(code)` and persists tokens via `authProvider.saveTokens`) while still skipping Claude-Mem tools while authorization is pending. If the user denies consent or closes the authorization window without completing the callback, call `resetClaudeMemAuth()` (or let `handleClaudeMemOAuthCallback` handle the OAuth `error` parameter) to clear `authPending` and reset the cached transport/client so the next `tools()` call can start a fresh authorization flow.
 
 > **Single-account scope & error behavior:** The module-scoped example below is for a **single-account** deployment. Because `MCPClientProvider.tools()` receives no user context and `BuiltInAgent.clone()` shares `mcpClients` references across runs, multi-user applications must create a separate `authProvider`, transport/provider instance, and `BuiltInAgent` per user (for example, per request). Non-authorization errors from `tools()` propagate to the runtime and fail the run so outages are surfaced to operators; catch them in `tools()` if you prefer to degrade silently.
 
@@ -299,16 +299,39 @@ function getClaudeMemTransport(): StreamableHTTPClientTransport {
   return transport;
 }
 
-// Call this from your OAuth redirect_uri callback after the user authorizes
-export async function completeClaudeMemAuth(authorizationCode: string) {
-  await getClaudeMemTransport().finishAuth(authorizationCode);
+// Call this if the user cancels/abandons authorization or to reset state before retrying
+export async function resetClaudeMemAuth() {
   const existingClient = client;
+  const existingTransport = transport;
   client = null;
   clientPromise = null;
   transport = null;
   authPending = false;
   if (existingClient) {
     await existingClient.close();
+  } else if (existingTransport) {
+    await existingTransport.close();
+  }
+}
+
+// Call this from your OAuth redirect_uri callback with query params (`code` or `error`)
+export async function handleClaudeMemOAuthCallback(params: {
+  code?: string | null;
+  error?: string | null;
+  errorDescription?: string | null;
+}) {
+  if (params.error || !params.code) {
+    await resetClaudeMemAuth();
+    throw new Error(
+      params.error
+        ? `Claude-Mem OAuth failed: ${params.error}${params.errorDescription ? ` (${params.errorDescription})` : ""}`
+        : "Claude-Mem OAuth callback missing authorization code",
+    );
+  }
+  try {
+    await getClaudeMemTransport().finishAuth(params.code);
+  } finally {
+    await resetClaudeMemAuth();
   }
 }
 
