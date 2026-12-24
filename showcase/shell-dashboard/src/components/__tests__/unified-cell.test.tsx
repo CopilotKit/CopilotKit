@@ -717,6 +717,18 @@ describe("UnifiedCell", () => {
       expect(arePropsEqual(prev, next)).toBe(false);
     });
 
+    it("re-renders when only the blocking check changes", () => {
+      const ctx = makeCtx();
+      const overlays = overlaySet("depth");
+      const blocked = (blockedBy: CellModel["blockedBy"]) => ({
+        ctx,
+        overlays,
+        model: makeModel({ chipColor: "gray", achievedDepth: 0, blockedBy }),
+      });
+      expect(arePropsEqual(blocked("health"), blocked("agent"))).toBe(false);
+      expect(arePropsEqual(blocked("health"), blocked("health"))).toBe(true);
+    });
+
     it("still skips the re-render when nothing the cell reads changed (no false repaint)", () => {
       const model = makeModel();
       const overlays = overlaySet("depth");

@@ -33,7 +33,7 @@
  *   (6) edges: unknown/empty/conflicting/no-mapping.
  */
 import { describe, it, expect } from "vitest";
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { UnifiedCell } from "../unified-cell";
 import type { UnifiedCellProps } from "../unified-cell";
 import { DepthChip, chipColorToClass } from "../depth-chip";
@@ -801,6 +801,30 @@ describe("(6) edges + rollup precedence", () => {
     expect(cell.rollup).toBe("error");
   });
 
+  it("a red shared check → unavailable chip, drilldown reason and gated D6 badge", () => {
+    const live = mapOf([
+      row(keyFor("health", SLUG), "health", "red"),
+      ...gateGreen("agentic-chat"),
+      ...d5Family("agentic-chat", "green"),
+      ...d6Family("agentic-chat", "green"),
+    ]);
+    const { container, getByTestId } = renderCell(live, "agentic-chat", [
+      "depth",
+      "health",
+    ]);
+
+    const chip = getByTestId("depth-chip");
+    expect(chip.getAttribute("data-blocked-by")).toBe("health");
+    expect(
+      container.querySelector('[title="D6: gated — blocked by a lower rung"]'),
+    ).not.toBeNull();
+
+    fireEvent.click(chip);
+    expect(getByTestId("drilldown-blocked-by").textContent).toBe(
+      "Integration unavailable: health check failed",
+    );
+  });
+
   it("column tally buckets by chipColor; gray excluded", () => {
     // Build three features: green, red, gray (no-data) and assert counts.
     const integration = {
@@ -828,6 +852,7 @@ describe("(6) edges + rollup precedence", () => {
       green: 1,
       amber: 0,
       red: 1,
+      unavailable: 0,
       unknown: false,
       loading: false,
     });
@@ -849,6 +874,7 @@ describe("(6) edges + rollup precedence", () => {
       green: 0,
       amber: 0,
       red: 0,
+      unavailable: 0,
       unknown: true,
       loading: false,
     });

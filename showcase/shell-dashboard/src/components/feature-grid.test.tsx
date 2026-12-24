@@ -280,6 +280,7 @@ describe("computeColumnTally", () => {
       green: 0,
       amber: 0,
       red: 0,
+      unavailable: 0,
       unknown: false,
       loading: false,
     });
@@ -297,21 +298,23 @@ describe("computeColumnTally", () => {
       green: 0,
       amber: 0,
       red: 1,
+      unavailable: 0,
       unknown: false,
       loading: false,
     });
   });
 
-  it("a red health (D1) row gates every cell in the column red (§F liveness gate)", () => {
+  it("a red health (D1) row counts features as unavailable, except a real feature failure", () => {
     const live: LiveStatusMap = new Map();
     live.set("health:i1", row("health:i1", "health", "red"));
+    // f2 also failed its own page check; f1 has only the shared blocker.
+    live.set("e2e:i1/f2", row("e2e:i1/f2", "e2e", "red"));
     const t = computeColumnTally(integration, features, live);
-    // §F: a present fresh-red D1 (slug-scoped health) gates the cell → red.
-    // The service is down, so every feature cell in the column reds.
     expect(t).toEqual({
       green: 0,
       amber: 0,
-      red: 2,
+      red: 1,
+      unavailable: 1,
       unknown: false,
       loading: false,
     });
@@ -332,6 +335,7 @@ describe("computeColumnTally", () => {
       green: 0,
       amber: 0,
       red: 0,
+      unavailable: 0,
       unknown: false,
       loading: false,
     });
@@ -351,6 +355,7 @@ describe("computeColumnTally", () => {
       green: 0,
       amber: 0,
       red: 0,
+      unavailable: 0,
       unknown: false,
       loading: false,
     });
@@ -371,6 +376,7 @@ describe("computeColumnTally", () => {
       green: 0,
       amber: 0,
       red: 0,
+      unavailable: 0,
       unknown: false,
       loading: false,
     });
@@ -444,6 +450,7 @@ describe("computeColumnTally", () => {
       green: 0,
       amber: 1,
       red: 0,
+      unavailable: 0,
       unknown: false,
       loading: false,
     });
@@ -578,7 +585,14 @@ describe("OverlayColumnHeader — loading / offline rendering (§5.3)", () => {
     const { getByText, queryByText } = render(
       <OverlayColumnHeader
         integration={integration}
-        tally={{ green: 0, amber: 0, red: 0, unknown: true, loading: true }}
+        tally={{
+          green: 0,
+          amber: 0,
+          red: 0,
+          unavailable: 0,
+          unknown: true,
+          loading: true,
+        }}
         overlays={HEALTH}
       />,
     );
@@ -594,7 +608,14 @@ describe("OverlayColumnHeader — loading / offline rendering (§5.3)", () => {
     const { getByText, queryByText } = render(
       <OverlayColumnHeader
         integration={integration}
-        tally={{ green: 0, amber: 0, red: 0, unknown: true, loading: false }}
+        tally={{
+          green: 0,
+          amber: 0,
+          red: 0,
+          unavailable: 0,
+          unknown: true,
+          loading: false,
+        }}
         overlays={HEALTH}
       />,
     );
@@ -610,7 +631,14 @@ describe("OverlayColumnHeader — loading / offline rendering (§5.3)", () => {
     const { getByText, queryByText } = render(
       <OverlayColumnHeader
         integration={integration}
-        tally={{ green: 2, amber: 1, red: 3, unknown: false, loading: false }}
+        tally={{
+          green: 2,
+          amber: 1,
+          red: 3,
+          unavailable: 0,
+          unknown: false,
+          loading: false,
+        }}
         overlays={HEALTH}
       />,
     );
@@ -618,6 +646,27 @@ describe("OverlayColumnHeader — loading / offline rendering (§5.3)", () => {
     expect(getByText(/✓/)).toBeDefined(); // ✓
     expect(queryByText(/loading/)).toBeNull();
     expect(queryByText(/offline/)).toBeNull();
+  });
+
+  it("shows the unavailable count only when the integration blocks cells", () => {
+    const header = (unavailable: number) => (
+      <OverlayColumnHeader
+        integration={integration}
+        tally={{
+          green: 0,
+          amber: 0,
+          red: 1,
+          unavailable,
+          unknown: false,
+          loading: false,
+        }}
+        overlays={HEALTH}
+      />
+    );
+    const { getByText, queryByText, rerender } = render(header(4));
+    expect(getByText("4 unavailable")).toBeDefined();
+    rerender(header(0));
+    expect(queryByText(/unavailable/)).toBeNull();
   });
 
   // A.3: a STALE tally is still authoritative (real counts render) but the
@@ -628,11 +677,19 @@ describe("OverlayColumnHeader — loading / offline rendering (§5.3)", () => {
     const { getByText, queryByText, container } = render(
       <OverlayColumnHeader
         integration={integration}
-        tally={{ green: 2, amber: 1, red: 3, unknown: false, loading: false }}
+        tally={{
+          green: 2,
+          amber: 1,
+          red: 3,
+          unavailable: 0,
+          unknown: false,
+          loading: false,
+        }}
         tallyDetail={{
           green: [],
           amber: [],
           red: [],
+          unavailable: [],
           unknown: false,
           loading: false,
           stale: true,
@@ -652,11 +709,19 @@ describe("OverlayColumnHeader — loading / offline rendering (§5.3)", () => {
     const { container } = render(
       <OverlayColumnHeader
         integration={integration}
-        tally={{ green: 2, amber: 1, red: 3, unknown: false, loading: false }}
+        tally={{
+          green: 2,
+          amber: 1,
+          red: 3,
+          unavailable: 0,
+          unknown: false,
+          loading: false,
+        }}
         tallyDetail={{
           green: [],
           amber: [],
           red: [],
+          unavailable: [],
           unknown: false,
           loading: false,
           stale: false,

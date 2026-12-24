@@ -100,8 +100,17 @@ export interface RungView {
   errorDesc: string | null;
 }
 
+/** The integration-wide check that prevents feature verification. */
+export type BlockedBy = "health" | "agent";
+
 export interface CellModel {
   supported: boolean;
+  /**
+   * Set when a fresh D1 `health` or D2 `agent` failure makes the integration
+   * unavailable. This is an integration outage, not a feature failure: the chip
+   * is gray, unless the feature has its own fresh D3/D5/D6 failure (red).
+   */
+  blockedBy?: BlockedBy;
   d3: TestLevel | null;
   d4: TestLevel | null;
   d5: TestLevel | null;
@@ -140,6 +149,7 @@ export interface CellModel {
    *   D5 green + D6 stale/1st-strike → chip amber, d6Effective amber
    *   D5 green + D6 infra/no-data    → chip amber, d6Effective null
    *   gate fails / D5 broken/null    → chip red or gray, d6Effective null (blocked)
+   *   D1/D2 fails + fresh D6 failure → chip red, d6Effective red
    * The chip is the coarser of the two: amber covers ANY non-green D6 once the
    * ladder is intact, whereas d6Effective preserves the classified D6 colour
    * (a genuine D6 FAIL_FRESH surfaces as red on the badge/stat).
@@ -173,8 +183,8 @@ export interface CellModel {
    *     the neutral gray "pending" surface.
    *   - the cell's underlying probe colour (mapped from `chipColor`) — no
    *     commError, OR a `worker-reclaimed-pending` commError that must NOT mask
-   *     a red/amber/regressed probe result (any genuine failure passes
-   *     through; only green/gray becomes "pending").
+   *     a red/amber/regressed probe result or a `blockedBy` outage (any genuine
+   *     failure passes through; only green/no-data gray becomes "pending").
    */
   surfaceState: FleetSurfaceState;
   /**
@@ -916,6 +926,60 @@ export function foldAllStale(
   return { isStale: sawRow && allStale, freshestAgeMs };
 }
 
+/** How a failed integration-wide check changes an agent-axis cell. */
+interface SharedCheckFailure {
+  /** Absent when the failed check is stale: it no longer proves an outage. */
+  blockedBy?: BlockedBy;
+  /** The feature has its own fresh D3, D5 or D6 failure. */
+  featureFailed: boolean;
+  /** D6 is one of the feature's own fresh failures. */
+  d6Failed: boolean;
+}
+
+/**
+ * Does the rung still fail when only its fresh rows count? `FAIL_FRESH` alone
+ * is not enough: `classifyRung` keeps a red row red after its window ends.
+ */
+function hasFreshFailure(rung: RawRung, now: number): boolean {
+  const windowMs = staleWindowFor(rung.kind);
+  const rows = rung.rows.filter(
+    (r) => !isStale(r, now, windowMs) && !isFutureSkewed(r, now),
+  );
+  return classifyRung({ ...rung, rows }, now).contribution === "FAIL_FRESH";
+}
+
+/**
+ * Separate a failed integration-wide check (D1/D2) from the feature's own
+ * failures. D4 is not feature evidence, because `chat:<slug>` and
+ * `tools:<slug>` are shared by the whole column. Returns `undefined` when
+ * D1/D2 did not fail.
+ */
+function findSharedCheckFailure(
+  rungs: readonly RawRung[],
+  contribs: readonly RungContribution[],
+  now: number,
+): SharedCheckFailure | undefined {
+  const sharedCheckFailed = contribs.some(
+    (c) =>
+      AGENT_AXIS.gateKinds.includes(c.kind) && c.contribution === "FAIL_FRESH",
+  );
+  if (!sharedCheckFailed) return undefined;
+
+  const failed = new Set(
+    rungs.filter((r) => hasFreshFailure(r, now)).map((r) => r.kind),
+  );
+  const blockedBy = failed.has("D1")
+    ? "health"
+    : failed.has("D2")
+      ? "agent"
+      : undefined;
+  return {
+    ...(blockedBy ? { blockedBy } : {}),
+    featureFailed: failed.has("D3") || failed.has("D5") || failed.has("D6"),
+    d6Failed: failed.has("D6"),
+  };
+}
+
 /**
  * The AXIS-AGNOSTIC body every `buildCellModel` branch runs.
  *
@@ -933,18 +997,29 @@ function foldLadderCell(args: {
   levels: Pick<CellModel, "d3" | "d4" | "d5" | "d6">;
   commError?: PoolCommError | null;
   ladderRungs?: readonly RungView[];
+  sharedCheckFailure?: SharedCheckFailure;
 }): CellModel {
   const { contribs, axis, ceiling, now, freshness, levels } = args;
   const c = combine(contribs, ceiling, now, axis);
 
+  // A failed shared check removes depth credit (`combine` does that), but only
+  // the feature's own failure can make the cell red.
+  const shared = args.sharedCheckFailure;
+  const isRegression = shared ? shared.featureFailed : c.isRegression;
+  const d6Effective = shared?.d6Failed ? "red" : c.d6Effective;
   let chipColor = c.chipColor;
+  if (shared) chipColor = shared.featureFailed ? "red" : "gray";
   const isStaleCell = freshness.isStale;
   if (isStaleCell && chipColor !== "gray") chipColor = "gray";
 
   const commError = args.commError ?? undefined;
   const surfaceState: FleetSurfaceState = commError
     ? commError.kind === "worker-reclaimed-pending"
-      ? chipColor === "red" || chipColor === "amber" || c.isRegression
+      ? // A re-queued job must not hide a known outage either.
+        shared?.blockedBy ||
+        chipColor === "red" ||
+        chipColor === "amber" ||
+        isRegression
         ? chipColorToSurface(chipColor)
         : "pending"
       : "unreachable"
@@ -962,15 +1037,16 @@ function foldLadderCell(args: {
 
   return {
     supported: true,
+    ...(shared?.blockedBy ? { blockedBy: shared.blockedBy } : {}),
     d3: levels.d3,
     d4: levels.d4,
     d5: levels.d5,
     d6: levels.d6,
-    d6Effective: c.d6Effective,
+    d6Effective,
     achievedDepth: c.achievedDepth,
     ceilingDepth: c.ceilingDepth,
     chipColor,
-    isRegression: c.isRegression,
+    isRegression,
     ...(commError ? { commError } : {}),
     surfaceState,
     isStaleCell,
@@ -1124,6 +1200,7 @@ export function buildCellModel(
       d5: collected.d5,
       d6: collected.d6,
     },
+    sharedCheckFailure: findSharedCheckFailure(collected.rungs, contribs, now),
     // Comm-error overlay (unchanged placement, §4e).
     commError: decodeCellCommError(live, slug, featureId, now),
   });

@@ -30,14 +30,16 @@ export interface CellGoneInput {
   chipColor: CellModel["chipColor"];
   isStaleCell: CellModel["isStaleCell"];
   surfaceState: CellModel["surfaceState"];
+  blockedBy?: CellModel["blockedBy"];
 }
 
 /**
- * §2.4 per-cell "gone" verdict — the backend-gone signature a human reads as a
- * red-D0 cell:
+ * §2.4 per-cell "gone" verdict — the backend-gone signature a human reads as an
+ * unavailable integration or a red-D0 cell:
  *
  *   achievedDepth === 0   — the ladder collapsed to the floor (no rung passed)
- *   chipColor === "red"   — ran-and-failed (backend gone), NOT gray no-data/stale
+ *   blockedBy or red      — a shared check or the feature ran and failed, NOT
+ *                           gray no-data/stale
  *   !isStaleCell          — fresh, not stale-by-age (a stale column is
  *                           inconclusive, handled by the producer-liveness gate)
  *   surfaceState ∉ { "unreachable", "pending" }
@@ -50,7 +52,7 @@ export interface CellGoneInput {
 export function cellGone(model: CellGoneInput): boolean {
   return (
     model.achievedDepth === 0 &&
-    model.chipColor === "red" &&
+    (model.blockedBy !== undefined || model.chipColor === "red") &&
     !model.isStaleCell &&
     model.surfaceState !== "unreachable" &&
     model.surfaceState !== "pending"
@@ -58,35 +60,27 @@ export function cellGone(model: CellGoneInput): boolean {
 }
 
 /**
- * §5.2 per-cell "fresh-healthy" verdict — the POSITIVE-GREEN signature a human
- * reads as a genuinely-recovered cell. This is the mirror-image of `cellGone`:
- * where `cellGone` requires a POSITIVE red-D0 (ran-and-failed, not gray no-data),
- * `cellHealthy` requires a POSITIVE green (an intact ladder that actually
- * passed), NOT mere absence of red.
+ * §5.2 per-cell "fresh-healthy" verdict — POSITIVE evidence that the backend
+ * serves again: the D3 page and the D4 chat round-trip passed, NOT mere absence
+ * of red.
  *
- *   chipColor === "green"  — the ladder reported a real GREEN (a passing
- *                            verification), NOT gray no-data / amber / stale
- *   achievedDepth >= 3     — at least the D3 rung genuinely passed (a real
- *                            ladder, not a floor-0 collapse). A green chip
- *                            implies achievedDepth >= 3 in `buildCellModel`
- *                            today, but asserting it here keeps "healthy" a
- *                            POSITIVE ladder claim by construction, so a future
- *                            fold that ever painted a floor-0 cell green cannot
- *                            silently count as recovery.
- *   !isStaleCell           — fresh evidence (a stale green folds to gray in
- *                            buildCellModel, so this is belt-and-braces)
+ *   achievedDepth >= 4     — the walk stops at the first rung that is not
+ *                            fresh green, so depth 4 means that D3 and D4 both
+ *                            passed and that no D1/D2 check failed
+ *   !isStaleCell           — fresh evidence
  *   surfaceState ∉ { "unreachable", "pending" }
  *                          — no comm-error overlay masking the result
  *
- * The KEY property (B-F1): a GRAY / no-data / stale / amber cell is NEVER
- * `cellHealthy`. Recovery/CLOSE therefore requires REAL green evidence, never
- * the mere absence of red — a gone column going to NO-DATA can no longer
- * masquerade as recovered.
+ * The chip color is not part of the rule. D5/D6 judge one feature, so a feature
+ * that is red, amber or not mapped to D5 does not hold a backend outage open.
+ *
+ * The KEY property (B-F1): a cell with missing or stale D3/D4 evidence is NEVER
+ * `cellHealthy` — a gone column going to NO-DATA can no longer masquerade as
+ * recovered.
  */
 export function cellHealthy(model: CellGoneInput): boolean {
   return (
-    model.chipColor === "green" &&
-    model.achievedDepth >= 3 &&
+    model.achievedDepth >= 4 &&
     !model.isStaleCell &&
     model.surfaceState !== "unreachable" &&
     model.surfaceState !== "pending"
@@ -96,14 +90,14 @@ export function cellHealthy(model: CellGoneInput): boolean {
 /**
  * The single per-cell classification every monitor state derives from (the
  * structural lever, §2.3/§2.4/§5.2). A cell is EXACTLY one of:
- *   - `"gone"`    — `cellGone`: positive red-D0 (backend gone).
- *   - `"healthy"` — `cellHealthy`: positive green (real ladder recovered).
- *   - `"unknown"` — EVERYTHING else: gray / no-data / stale / amber / a
- *                   comm-error overlay. UNKNOWN is neither gone nor recovered;
- *                   it is inconclusive and HOLDs.
+ *   - `"gone"`    — `cellGone`: unavailable or red-D0 (backend gone).
+ *   - `"healthy"` — `cellHealthy`: fresh D3 and D4 passes (backend serves).
+ *   - `"unknown"` — EVERYTHING else: missing or stale evidence, a D3/D4
+ *                   failure above the floor, or a comm-error overlay. UNKNOWN is
+ *                   neither gone nor recovered; it is inconclusive and HOLDs.
  *
  * `cellGone` and `cellHealthy` are mutually exclusive by construction (one
- * needs chipColor red, the other chipColor green), so the order here is only
+ * needs depth 0, the other depth 4 or more), so the order here is only
  * for exhaustiveness — a cell can never satisfy both.
  */
 export type CellVerdict = "gone" | "healthy" | "unknown";
@@ -128,13 +122,13 @@ export function columnGone(cells: readonly CellGoneInput[]): boolean {
 /**
  * §5.2 fresh-healthy predicate: a column is fresh-healthy (positive recovery
  * evidence) ONLY when it has ≥1 wired+supported cell AND every such cell
- * classifies `"healthy"` (POSITIVE green — a real, fresh, passing ladder). This
+ * classifies `"healthy"` (fresh D3 and D4 passes). This
  * is the positive evidence a CLOSE/recovery requires (§2.5/§5.2 F1 hardening):
  * absence-of-gone is NOT recovery.
  *
- * B-F1: a column with ANY `"unknown"` cell (gray / no-data / stale / amber /
+ * B-F1: a column with ANY `"unknown"` cell (missing or stale D3/D4 evidence /
  * comm-error) is NOT fresh-healthy — it is inconclusive and HOLDs. In
- * particular a gone column that goes to NO-DATA (every cell gray) classifies
+ * particular a gone column that goes to NO-DATA classifies
  * every cell `"unknown"`, so it can no longer auto-recover; it stays open (or
  * SUSPENDED, per the producer-liveness gate).
  */

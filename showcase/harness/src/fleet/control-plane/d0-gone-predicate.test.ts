@@ -124,6 +124,18 @@ const FIXTURES: ColumnFixture[] = [
     naiveMislabels: false,
   },
   {
+    // unavailable column: a shared D1 check is red while every feature row is
+    // green → gray cells, but `blockedBy` marks a real outage, not no-data.
+    name: "unavailable-health",
+    live: mergeRowsToMap([
+      ...greenLadder(FEATURE, FRESH),
+      row(keyFor("health", SLUG), "red"),
+    ]),
+    inputs: [wired(FEATURE)],
+    expectedGone: true,
+    naiveMislabels: false,
+  },
+  {
     // gray-D0 no-data column: NO rows at all → gray-D0. naiveGone (depth===0
     // alone) WRONGLY calls this gone; the real predicate does NOT (chipColor is
     // gray, not red).
@@ -195,6 +207,7 @@ function modelsFor(fx: ColumnFixture): CellGoneInput[] {
       chipColor: m.chipColor,
       isStaleCell: m.isStaleCell,
       surfaceState: m.surfaceState,
+      blockedBy: m.blockedBy,
     };
   });
 }
@@ -233,7 +246,7 @@ describe("d0-gone-predicate — no divergence from buildCellModel (§10.1)", () 
     }
   });
 
-  it("GREEN: the real columnGone predicate fires ONLY on the red-D0-fresh column", () => {
+  it("GREEN: the real columnGone predicate fires ONLY on the red-D0-fresh and unavailable columns", () => {
     for (const fx of FIXTURES) {
       expect(columnGone(modelsFor(fx))).toBe(fx.expectedGone);
     }
@@ -241,7 +254,7 @@ describe("d0-gone-predicate — no divergence from buildCellModel (§10.1)", () 
 
   it("GREEN: columnGone's per-cell inputs equal buildCellModel's own outputs (same fold, no re-derivation)", () => {
     // The property: the fields the predicate reads (achievedDepth, chipColor,
-    // isStaleCell, surfaceState) ARE the values buildCellModel produces — the
+    // isStaleCell, surfaceState, blockedBy) ARE the values buildCellModel produces — the
     // monitor folds the SAME CellModel the dashboard's DepthChip renders.
     for (const fx of FIXTURES) {
       fx.inputs.forEach((input, i) => {
@@ -252,11 +265,12 @@ describe("d0-gone-predicate — no divergence from buildCellModel (§10.1)", () 
           chipColor: m.chipColor,
           isStaleCell: m.isStaleCell,
           surfaceState: m.surfaceState,
+          blockedBy: m.blockedBy,
         });
         // cellGone is exactly the boolean of those fields — no hidden state.
         expect(cellGone(folded)).toBe(
           m.achievedDepth === 0 &&
-            m.chipColor === "red" &&
+            (m.blockedBy !== undefined || m.chipColor === "red") &&
             !m.isStaleCell &&
             m.surfaceState !== "unreachable" &&
             m.surfaceState !== "pending",
@@ -278,17 +292,12 @@ describe("d0-gone-predicate — no divergence from buildCellModel (§10.1)", () 
   });
 });
 
-describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data", () => {
-  // A "partial-ladder no-data" cell: e2e/chat/tools green but NO d5/d6 rows →
-  // buildCellModel yields { achievedDepth: 4, chipColor: "gray" } (the D5
-  // exists-but-unemitted no-data collapse). This is EXACTLY the shape a gone
-  // column decays into when the producer stops writing d5/d6 rows — the cell
-  // goes to NO-DATA (gray), NOT green. The OLD `columnFreshHealthy` (`!some
-  // cellGone`) marked this gray cell as recovered; the fixed predicate must NOT.
+describe("B-F1 — recovery requires POSITIVE D3/D4 evidence, never mere absence/no-data", () => {
+  // D3 is green but there is NO chat row, so D4 is unverified and the cell is
+  // gray. The OLD `columnFreshHealthy` (`!some cellGone`) marked such a gray
+  // cell as recovered; the fixed predicate must NOT.
   const noDataLive = mergeRowsToMap([
     row(keyFor("e2e", SLUG, "agentic-chat"), "green"),
-    row(keyFor("chat", SLUG), "green"),
-    row(keyFor("tools", SLUG), "green"),
   ]);
   const noDataInput: CellModelInput = wired("agentic-chat");
   function noDataModel(): CellGoneInput {
@@ -298,6 +307,7 @@ describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data"
       chipColor: m.chipColor,
       isStaleCell: m.isStaleCell,
       surfaceState: m.surfaceState,
+      blockedBy: m.blockedBy,
     };
   }
 
@@ -327,6 +337,7 @@ describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data"
       chipColor: m.chipColor,
       isStaleCell: m.isStaleCell,
       surfaceState: m.surfaceState,
+      blockedBy: m.blockedBy,
     };
     expect(m.chipColor).toBe("green");
     expect(cellHealthy(model)).toBe(true);
@@ -334,17 +345,27 @@ describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data"
     expect(columnFreshHealthy([model])).toBe(true);
   });
 
-  it("amber (degraded) classifies UNKNOWN — not recovery", () => {
-    // A stale-green ladder folds to amber at the depth level; an amber cell is
-    // not a positive green, so it must not recover.
-    const amber: CellGoneInput = {
-      achievedDepth: 4,
-      chipColor: "amber",
-      isStaleCell: false,
-      surfaceState: "amber",
-    };
-    expect(classifyCell(amber)).toBe("unknown");
-    expect(columnFreshHealthy([amber])).toBe(false);
+  /** The green ladder with the rows under `prefix` replaced. */
+  function verdictWith(
+    prefix: string,
+    state: State,
+    observedAt: string,
+  ): ReturnType<typeof classifyCell> {
+    const rows = greenLadder("agentic-chat", FRESH).map((r) =>
+      r.key.startsWith(prefix) ? row(r.key, state, { observedAt }) : r,
+    );
+    return classifyCell(
+      buildCellModel(mergeRowsToMap(rows), wired("agentic-chat"), NOW),
+    );
+  }
+
+  it("a stale D4 observation classifies UNKNOWN — not recovery", () => {
+    expect(verdictWith("chat:", "green", STALE)).toBe("unknown");
+  });
+
+  it("D5/D6 results do not hold a recovered backend open", () => {
+    expect(verdictWith("d5:", "red", FRESH)).toBe("healthy");
+    expect(verdictWith("d6:", "green", STALE)).toBe("healthy");
   });
 });
 
