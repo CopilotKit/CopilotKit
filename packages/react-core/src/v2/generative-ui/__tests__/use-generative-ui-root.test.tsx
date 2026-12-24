@@ -843,4 +843,35 @@ describe("useGenerativeUIRoot", () => {
       expect(malformedWarnings(warn)).toHaveLength(0);
     });
   });
+
+  describe("runs that the app starts with agent.runAgent()", () => {
+    const messages = [
+      {
+        id: "a1",
+        role: "activity" as const,
+        activityType: GENERATIVE_UI_ACTIVITY_TYPE,
+        content: buttonSurface("s1"),
+      },
+    ];
+
+    it("reads the messages of the run", async () => {
+      const { runtime, agent } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      agent.setMessages(messages);
+      agent.emit(runFinishedEvent());
+      await pending;
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeDefined();
+    });
+
+    it("does not read the messages of an agent before its first run", async () => {
+      const { runtime, agent } = setup();
+      const onMessagesChanged = vi.fn();
+      agent.subscribe({ onMessagesChanged });
+      agent.setMessages(messages);
+      await waitFor(() => expect(onMessagesChanged).toHaveBeenCalled());
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
+    });
+  });
 });
