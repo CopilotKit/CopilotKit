@@ -265,7 +265,9 @@ const builtInAgent = new BuiltInAgent({
 
 #### Hosted Streamable-HTTP with OAuth 2.1
 
-To connect to the hosted endpoint (`https://cmem.ai/api/mcp`) with OAuth 2.1 PKCE (`S256`) and Dynamic Client Registration (`https://cmem.ai/oauth/register`), manage the `StreamableHTTPClientTransport` through `mcpClients` rather than `mcpServers`. Because `mcpServers` creates an internal transport that is not exposed for `finishAuth` and skips the server on `UnauthorizedError`, owning the transport via `mcpClients` lets your OAuth callback exchange the authorization code via `transport.finishAuth(code)` (persisting tokens via `authProvider.saveTokens`) while still gracefully skipping Claude-Mem tools when authorization is incomplete:
+To connect to the hosted endpoint (`https://cmem.ai/api/mcp`) with OAuth 2.1 PKCE (`S256`) and Dynamic Client Registration (`https://cmem.ai/oauth/register`), manage the `StreamableHTTPClientTransport` through `mcpClients` rather than `mcpServers`. Because `mcpServers` creates an internal transport that is not exposed for `finishAuth` and skips the server on `UnauthorizedError`, owning the transport via `mcpClients` lets your OAuth callback exchange the authorization code via `transport.finishAuth(code)` (persisting tokens via `authProvider.saveTokens`) while still skipping Claude-Mem tools while authorization is pending.
+
+> **Single-account scope & error behavior:** The module-scoped example below is for a **single-account** deployment. Because `MCPClientProvider.tools()` receives no user context and `BuiltInAgent.clone()` shares `mcpClients` references across runs, multi-user applications must create a separate `authProvider`, transport/provider instance, and `BuiltInAgent` per user (for example, per request). Non-authorization errors from `tools()` propagate to the runtime and fail the run so outages are surfaced to operators; catch them in `tools()` if you prefer to degrade silently.
 
 ```typescript
 import { BuiltInAgent } from "@copilotkit/runtime/v2";
@@ -277,11 +279,15 @@ import {
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-// Implement OAuthClientProvider to persist client info, PKCE verifier, and tokens (`saveTokens`)
+// Single-account OAuthClientProvider persisting client info, PKCE verifier, and tokens (`saveTokens`)
 declare const authProvider: OAuthClientProvider;
 
+type MCPClient = Awaited<ReturnType<typeof createMCPClient>>;
+
 let transport: StreamableHTTPClientTransport | null = null;
-let client: Awaited<ReturnType<typeof createMCPClient>> | null = null;
+let client: MCPClient | null = null;
+let clientPromise: Promise<MCPClient> | null = null;
+let authPending = false;
 
 function getClaudeMemTransport(): StreamableHTTPClientTransport {
   if (!transport) {
@@ -296,23 +302,52 @@ function getClaudeMemTransport(): StreamableHTTPClientTransport {
 // Call this from your OAuth redirect_uri callback after the user authorizes
 export async function completeClaudeMemAuth(authorizationCode: string) {
   await getClaudeMemTransport().finishAuth(authorizationCode);
-  if (client) {
-    await client.close();
-    client = null;
+  const existingClient = client;
+  client = null;
+  clientPromise = null;
+  transport = null;
+  authPending = false;
+  if (existingClient) {
+    await existingClient.close();
   }
+}
+
+async function getClaudeMemClient(): Promise<MCPClient> {
+  if (client) return client;
+  if (!clientPromise) {
+    clientPromise = createMCPClient({ transport: getClaudeMemTransport() })
+      .then((c) => {
+        client = c;
+        return c;
+      })
+      .catch((err) => {
+        clientPromise = null;
+        if (err instanceof UnauthorizedError) {
+          // Keep `transport` for `finishAuth`; do not restart it before callback completes
+          authPending = true;
+        } else {
+          transport = null;
+        }
+        throw err;
+      });
+  }
+  return clientPromise;
 }
 
 const claudeMemProvider: MCPClientProvider = {
   async tools() {
+    if (authPending) {
+      return {};
+    }
     try {
-      if (!client) {
-        client = await createMCPClient({ transport: getClaudeMemTransport() });
-      }
-      return await client.tools();
+      const mcpClient = await getClaudeMemClient();
+      return await mcpClient.tools();
     } catch (err) {
       if (err instanceof UnauthorizedError) {
-        // Authorization redirected via authProvider.redirectToAuthorization; skip for this run
+        // Authorization redirected via authProvider.redirectToAuthorization; skip until callback completes
+        authPending = true;
         client = null;
+        clientPromise = null;
         return {};
       }
       throw err;
