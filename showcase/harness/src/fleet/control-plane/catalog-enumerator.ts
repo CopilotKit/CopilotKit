@@ -41,6 +41,7 @@
  * `runControlPlane` wires the real `railwayServicesSource` + `process.env`.
  */
 
+import { EVIDENCE_REVISIONS } from "../../shared/cell-model/evidence.js";
 import type { Logger } from "../../types/index.js";
 import type { DiscoverySource, DiscoveryContext } from "../../probes/types.js";
 import type { RailwayServiceInfo } from "../../probes/discovery/railway-services.js";
@@ -628,6 +629,16 @@ export function createServiceEnumerator(
         driverInputs: {
           ...extraDriverInputs,
           ...toDriverInputs(svc, slug, probeKey),
+          // What the worker checks D5/D6 evidence against (#8788). An unknown
+          // digest is left out, so the pass stays unverified.
+          ...(driverKind === D6_DRIVER_KIND
+            ? {
+                evidenceRevisions: EVIDENCE_REVISIONS,
+                ...(svc.deployedDigest
+                  ? { deployedDigest: svc.deployedDigest }
+                  : {}),
+              }
+            : {}),
         },
       };
       // Forward the operator feature-type scoping to the worker as a cell

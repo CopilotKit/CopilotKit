@@ -1,3 +1,5 @@
+import { EVIDENCE_REVISIONS } from "../../shared/cell-model/evidence.js";
+import { TEST_DIGEST } from "../../shared/cell-model/evidence-fixtures.js";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,6 +86,24 @@ function fakeSource(
 const CTX: EnumerateContext = { triggered: false, runId: "run-1" };
 
 describe("createD6ServiceEnumerator", () => {
+  it("sends the image digest and evidence revisions the worker checks against (#8788)", async () => {
+    const enumerate = createD6ServiceEnumerator({
+      source: fakeSource([
+        svc({ name: "showcase-mastra", deployedDigest: TEST_DIGEST }),
+        svc({ name: "showcase-crewai", deployedDigest: "" }),
+      ]),
+      env: {},
+      fetchImpl: globalThis.fetch,
+      logger: SILENT_LOGGER,
+    });
+    const [known, unknown] = await enumerate(CTX);
+    expect(known?.driverInputs).toMatchObject({
+      deployedDigest: TEST_DIGEST,
+      evidenceRevisions: EVIDENCE_REVISIONS,
+    });
+    expect(unknown?.driverInputs).not.toHaveProperty("deployedDigest");
+  });
+
   it("yields one spec per service with the exact d6 keys (probeKey d6:<slug>, kind e2e_d6)", async () => {
     const source = fakeSource([
       svc({ name: "showcase-langgraph-python" }),

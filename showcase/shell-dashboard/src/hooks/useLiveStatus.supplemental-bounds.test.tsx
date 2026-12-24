@@ -62,9 +62,11 @@ import { createServer } from "node:http";
 import type { Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { buildCellModel } from "../lib/cell-model";
+import { frontendToolsProof } from "../../../harness/src/shared/cell-model/evidence-fixtures";
 import {
   keyFor,
   mergeRowsToMap,
+  resolveCell,
   STATUS_LIST_FIELDS,
   FLEET_COMM_ERROR_SIGNAL_KEY,
 } from "../lib/live-status";
@@ -281,7 +283,7 @@ const OVERLAY_AGGREGATE_ROW: Record<string, unknown> = {
   first_failure_at: null,
 };
 
-/** A green PER-CELL row: matches NEITHER supplemental clause. */
+/** A green PER-CELL row: matches NO supplemental clause. */
 const GREEN_FILLER_ROW: Record<string, unknown> = {
   id: "green-1",
   key: keyFor("e2e", "gamma", FEATURE),
@@ -294,7 +296,28 @@ const GREEN_FILLER_ROW: Record<string, unknown> = {
   first_failure_at: null,
 };
 
-const HONEST_ROWS = [RED_ROW, OVERLAY_AGGREGATE_ROW, GREEN_FILLER_ROW];
+/** A green row whose feature requires evidence, so its `signal` is needed. */
+const PROVEN_ROW: Record<string, unknown> = {
+  id: "proven-1",
+  key: keyFor("d6", "mastra", "frontend-tools"),
+  dimension: "d6",
+  state: "green",
+  signal: {
+    functional: frontendToolsProof("d6:mastra/frontend-tools", OBSERVED_ISO),
+  },
+  // The format PocketBase returns.
+  observed_at: OBSERVED_ISO.replace("T", " "),
+  transitioned_at: OBSERVED_ISO,
+  fail_count: 0,
+  first_failure_at: null,
+};
+
+const HONEST_ROWS = [
+  RED_ROW,
+  OVERLAY_AGGREGATE_ROW,
+  GREEN_FILLER_ROW,
+  PROVEN_ROW,
+];
 
 interface HonestServerState {
   /** HTTP status to answer the SUPPLEMENTAL request with (200 = serve normally). */
@@ -742,10 +765,15 @@ describe("useLiveStatus supplemental fetch — cold-load correctness + projectio
 
       // SELECTIVITY. The server evaluated the filter for real, so this is the
       // set of rows the hook's filter actually selected: the red per-cell row
-      // (non-green clause) and the green d6 aggregate (comm-error clause). The
-      // green PER-CELL row matches neither and must not be re-fetched.
+      // (non-green clause), the green d6 aggregate (comm-error clause) and the
+      // green row that requires evidence. The other green PER-CELL row matches
+      // none of them and must not be re-fetched.
       expect(new Set(honest.supplementalServedKeys)).toEqual(
-        new Set([keyFor("e2e", RED_SLUG, FEATURE), `d6:${OVERLAY_SLUG}`]),
+        new Set([
+          keyFor("e2e", RED_SLUG, FEATURE),
+          `d6:${OVERLAY_SLUG}`,
+          keyFor("d6", "mastra", "frontend-tools"),
+        ]),
       );
 
       // The bulk pages still project `signal` away.
@@ -753,6 +781,26 @@ describe("useLiveStatus supplemental fetch — cold-load correctness + projectio
       for (const bq of honest.bulkQueries) {
         expect((bq.get("fields") ?? "").split(",")).not.toContain("signal");
       }
+    } finally {
+      unmount();
+    }
+  }, 30_000);
+
+  it("a verified pass is green from a COLD load (#8788)", async () => {
+    const { useLiveStatus } = await import("./useLiveStatus");
+    const { result, unmount } = renderHook(() => useLiveStatus());
+    try {
+      await waitFor(() => expect(result.current.status).toBe("live"), {
+        timeout: 20_000,
+      });
+      const cell = resolveCell(
+        mergeRowsToMap(result.current.rows),
+        "mastra",
+        "frontend-tools",
+        { now: NOW_MS },
+      );
+      expect(cell.d6.tone).toBe("green");
+      expect(cell.d6.unverified).toBeUndefined();
     } finally {
       unmount();
     }

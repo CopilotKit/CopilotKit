@@ -101,6 +101,48 @@ describe("buildProbeInvoker", () => {
     expect(writes.every((w) => w.state === "green")).toBe(true);
   });
 
+  it("counts a green without required evidence as unverified (#8788)", async () => {
+    const inputSchema = z.object({ key: z.string() });
+    const driver: ProbeDriver<z.infer<typeof inputSchema>, object> = {
+      kind: "smoke",
+      inputSchema,
+      async run(ctx, input) {
+        return {
+          key: input.key,
+          state: input.key.includes("agno") ? "red" : "green",
+          signal: {},
+          observedAt: ctx.now().toISOString(),
+        };
+      },
+    };
+    const invoker = buildProbeInvoker(
+      {
+        kind: "smoke",
+        id: "evidence",
+        schedule: "*/15 * * * *",
+        max_concurrency: 1,
+        targets: [
+          { key: "d5:mastra/frontend-tools" },
+          { key: "d6:mastra/frontend-tools" },
+          { key: "d6:agno/frontend-tools" },
+        ],
+      },
+      {
+        driver,
+        schedulerId: "evidence",
+        discoveryRegistry: createDiscoveryRegistry(),
+        writer: mkWriter().writer,
+        ...BASE_DEPS,
+      },
+    );
+    expect(await invoker()).toMatchObject({
+      total: 3,
+      passed: 0,
+      failed: 1,
+      unverified: 2,
+    });
+  });
+
   it("runs a discovery probe once per enumerated item with interpolated key", async () => {
     const inputSchema = z.object({ key: z.string(), name: z.string() });
     const driver: ProbeDriver<z.infer<typeof inputSchema>, { name: string }> = {

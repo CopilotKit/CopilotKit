@@ -47,6 +47,24 @@ function mapOf(rows: StatusRow[]): LiveStatusMap {
 }
 
 describe("CellDrilldown", () => {
+  it("says why a clean run is not shown as a pass", () => {
+    const { getByTestId } = render(
+      <CellDrilldown
+        slug="mastra"
+        featureId="frontend-tools"
+        integrationName="Mastra"
+        featureName="Frontend Tools"
+        liveStatus={mapOf([
+          row("d6:mastra/frontend-tools", "d6", "green", { ...FRESH }),
+        ])}
+        onClose={() => {}}
+      />,
+    );
+    expect(getByTestId("unverified-reason").textContent).toBe(
+      "d6 not verified — missing evidence",
+    );
+  });
+
   it("renders all 6 badge dimensions (smoke dropped — redundant w/ health)", () => {
     const live = mapOf([
       row("health:lgp", "health", "green", { ...FRESH }),

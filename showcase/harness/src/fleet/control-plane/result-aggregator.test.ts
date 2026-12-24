@@ -184,7 +184,7 @@ function makeErrorRoutingFakeStatusWriter(): {
 function makeCannedTransitionStatusWriter(
   outcomesByKey: Record<
     string,
-    Pick<WriteOutcome, "previousState" | "newState">
+    Pick<WriteOutcome, "previousState" | "newState"> & { persisted?: boolean }
   >,
 ): { writer: StatusWriter; writes: RecordedWrite[] } {
   const writes: RecordedWrite[] = [];
@@ -201,7 +201,7 @@ function makeCannedTransitionStatusWriter(
         transition: canned?.newState === "error" ? "error" : "first",
         firstFailureAt: null,
         failCount: 0,
-        persisted: true,
+        persisted: canned?.persisted ?? true,
       };
       return outcome;
     },
@@ -3080,7 +3080,9 @@ describe("createResultAggregator", () => {
     function makeAggregatorWith(
       outcomesByKey: Record<
         string,
-        Pick<WriteOutcome, "previousState" | "newState">
+        Pick<WriteOutcome, "previousState" | "newState"> & {
+          persisted?: boolean;
+        }
       >,
     ) {
       const fake = makeCannedTransitionStatusWriter(outcomesByKey);
@@ -3129,6 +3131,19 @@ describe("createResultAggregator", () => {
       expect(runFake.calls.finish).toHaveLength(1);
       expect(runFake.calls.finish[0].summary?.redsCleared).toBe(2);
       expect(runFake.calls.finish[0].summary?.redsIntroduced).toBe(0);
+    });
+
+    it("does not count a red as cleared when the writer kept it (#8788)", async () => {
+      const agg = makeAggregatorWith({
+        "d6:langgraph-python/shared-state": {
+          previousState: "red",
+          newState: "green",
+          persisted: false,
+        },
+      });
+      await agg.aggregate(makeResult());
+
+      expect(runFake.calls.finish[0].summary?.redsCleared).toBe(0);
     });
 
     it('error-tick outcomes (newState === "error") are excluded from both counters', async () => {

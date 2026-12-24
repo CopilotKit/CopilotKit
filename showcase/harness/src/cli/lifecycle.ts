@@ -838,6 +838,39 @@ export async function isRunning(slug: string): Promise<boolean> {
   }
 }
 
+/**
+ * Digest of the image a local integration is running, or undefined when it
+ * cannot be established. D5/D6 evidence then stays unverified.
+ */
+export function runningImageDigest(slug: string): string | undefined {
+  try {
+    const containers = compose(
+      "--profile",
+      "all",
+      "ps",
+      "--status",
+      "running",
+      "-q",
+      slug,
+    )
+      .split("\n")
+      .filter((id) => id.length > 0);
+    if (containers.length !== 1) return undefined;
+    const digest = execFileSync(
+      "docker",
+      ["inspect", "--format", "{{.Image}}", containers[0]!],
+      { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
+    ).trim();
+    return /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : undefined;
+  } catch (err) {
+    log.warn("image digest unavailable; D5/D6 evidence stays unverified", {
+      slug,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return undefined;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------

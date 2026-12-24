@@ -45,7 +45,7 @@
  * PocketBase readers.
  */
 
-import { runEquivalenceGate } from "./equivalence-gate";
+import { evidenceKeysForCell, runEquivalenceGate } from "./equivalence-gate";
 import type { EquivalenceGateResult, GateCell } from "./equivalence-gate";
 import {
   keyFor,
@@ -221,12 +221,22 @@ function newestObservation(rows: LiveStatusMap, cell: GateCell): number | null {
   return newest;
 }
 
-/** True iff the cell has at least one contributing row at/after `triggerAt`. */
+/**
+ * True iff the cell has at least one contributing row at/after `triggerAt`. A
+ * cell that requires evidence needs its D6 rows themselves to be that new: a
+ * fresh health row says nothing about the actions.
+ */
 function cellIsFresh(
   rows: LiveStatusMap,
   cell: GateCell,
   triggerAt: number,
 ): boolean {
+  const evidenceKeys = evidenceKeysForCell(cell);
+  if (evidenceKeys.length > 0) {
+    return evidenceKeys.every(
+      (key) => Date.parse(rows.get(key)?.observed_at ?? "") >= triggerAt,
+    );
+  }
   const newest = newestObservation(rows, cell);
   return newest !== null && newest >= triggerAt;
 }

@@ -237,8 +237,16 @@ export function combine(
   //    isRegression read — NOT the raw folded row status — so an infra-only red
   //    D6 (folded to gray in the chip) does not surface as a product-red badge.
   const tc = axis.softTop ? byKind.get(axis.softTop.kind) : undefined;
+  // An unverified rung below the top must not hide a real failure at the top:
+  // the run was there, only its proof was not (#8788).
+  const failureAboveUnverified =
+    stopRung?.unverified === true &&
+    stopRung !== tc &&
+    tc?.contribution === "FAIL_FRESH";
   const d6Effective: TestStatus =
-    axis.softTop && achieved >= axis.softTop.atCeiling - 1 && tc
+    axis.softTop &&
+    (achieved >= axis.softTop.atCeiling - 1 || failureAboveUnverified) &&
+    tc
       ? contributionToD6Status(tc.contribution)
       : null;
 
@@ -247,10 +255,10 @@ export function combine(
     structuralCeiling > 0 &&
     achieved < structuralCeiling &&
     stopRung !== null &&
-    stopRung.contribution === "FAIL_FRESH";
+    (stopRung.contribution === "FAIL_FRESH" || failureAboveUnverified);
 
   return {
-    chipColor,
+    chipColor: failureAboveUnverified ? "red" : chipColor,
     achievedDepth: achieved,
     ceilingDepth: structuralCeiling,
     d6Effective,

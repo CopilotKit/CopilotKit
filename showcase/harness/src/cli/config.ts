@@ -9,6 +9,8 @@ export interface LocalConfig {
   showcaseDir: string;
   composeFile: string;
   localPorts: Record<string, number>;
+  /** Image digest each local integration is running; see `runningImageDigest`. */
+  deployedDigests?: Record<string, string | undefined>;
   pocketbase: {
     url: string;
     email: string;

@@ -18,6 +18,7 @@
  */
 import { Fragment, useEffect, useState, useCallback } from "react";
 import { formatDuration, formatRelative } from "./status-table";
+import { describeShortfall } from "../lib/ops-api";
 import type { ProbeRun, ProbeRunServiceResult } from "../lib/ops-api";
 
 export interface StatusRunsListProps {
@@ -55,8 +56,7 @@ function runStateLabel(run: ProbeRun): string {
   if (run.summary) {
     if (run.summary.failed > 0) return "failed";
     if (run.summary.passed < run.summary.total) {
-      const skipped = run.summary.total - run.summary.passed;
-      return `partial (${skipped} skipped)`;
+      return `partial (${describeShortfall(run.summary)})`;
     }
     return "completed";
   }
@@ -89,6 +89,7 @@ const RESULT_ICON: Record<string, string> = {
   green: "✅",
   yellow: "⚠️",
   red: "❌",
+  unverified: "❔",
 };
 
 function serviceChipIcon(svc: ProbeRunServiceResult): string {
@@ -159,7 +160,10 @@ export function StatusRunsList({ runs }: StatusRunsListProps) {
             const duration =
               r.durationMs != null ? formatDuration(r.durationMs) : "—";
             const summaryText = r.summary
-              ? `${r.summary.passed}/${r.summary.total} pass`
+              ? `${r.summary.passed}/${r.summary.total} pass` +
+                (r.summary.unverified
+                  ? ` (${describeShortfall(r.summary)})`
+                  : "")
               : "—";
             const services = r.summary?.services;
             const hasServices = services && services.length > 0;
