@@ -232,6 +232,66 @@ const builtInAgent = new BuiltInAgent({
 });
 ```
 
+### Local stdio servers (Claude-Mem example)
+
+An agent often forgets facts once a chat session ends. You can add persistent cross-session memory with a local `stdio` MCP server through `mcpClients`, such as [Claude-Mem](https://github.com/thedotmack/claude-mem) (Apache-2.0).
+
+Claude-Mem exposes a 3-step progressive disclosure workflow (`search`, `timeline`, and `get_observations`) with per-project isolation. Local SQLite/FTS5 MCP reads need no API key, and require Node `20.19+` or `22.12+` (not Node 18) and Bun `>=1.2.16`.
+
+This example keeps the integration opt-in behind `ENABLE_CLAUDE_MEM_MCP=1`:
+
+```typescript
+import { BuiltInAgent } from "@copilotkit/runtime/v2";
+import type { MCPClientProvider } from "@copilotkit/runtime/v2";
+import { createMCPClient } from "@ai-sdk/mcp";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const mcpClients: MCPClientProvider[] = [];
+
+if (process.env.ENABLE_CLAUDE_MEM_MCP === "1") {
+  const transport = new StdioClientTransport({
+    command: "npx",
+    args: ["-y", "claude-mem@17.18.1", "mcp"],
+  });
+  const claudeMemClient = await createMCPClient({ transport });
+  mcpClients.push(claudeMemClient);
+}
+
+const builtInAgent = new BuiltInAgent({
+  model: "openai:gpt-6-luna",
+  mcpClients,
+});
+```
+
+#### Hosted Streamable-HTTP with OAuth 2.1
+
+To connect to the hosted endpoint (`https://cmem.ai/api/mcp`), pass an MCP SDK `OAuthClientProvider` in `options.authProvider`. The provider handles OAuth 2.1 PKCE (`S256`) and Dynamic Client Registration (`https://cmem.ai/oauth/register`) with no static API key:
+
+```typescript
+import { BuiltInAgent } from "@copilotkit/runtime/v2";
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+
+// Implement OAuthClientProvider for OAuth 2.1 PKCE (S256) + DCR at https://cmem.ai/oauth/register
+declare const authProvider: OAuthClientProvider;
+
+const mcpServers =
+  process.env.ENABLE_CLAUDE_MEM_MCP === "1"
+    ? [
+        {
+          type: "http" as const,
+          name: "claude-mem",
+          url: "https://cmem.ai/api/mcp",
+          options: { authProvider },
+        },
+      ]
+    : [];
+
+const builtInAgent = new BuiltInAgent({
+  model: "openai:gpt-6-luna",
+  mcpServers,
+});
+```
+
 ## Transport reference
 
 | Property | SSE | HTTP | Description |
