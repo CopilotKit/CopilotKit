@@ -426,10 +426,74 @@ describe("convertJsonSchemaToZodSchema", () => {
       true,
     );
 
+    // One read for each leaf that is expanded, out of 131,072. A leaf takes two
+    // of the 20,000 expanded nodes: its reference and what that points at.
     expect(reads).toBeLessThan(10_000);
     // The part within the bound still validates.
     expect(result.safeParse({ root: { a: {} } }).success).toBe(true);
     expect(result.safeParse({ root: { a: "text" } }).success).toBe(false);
+  });
+
+  it.each<[string, number, () => object]>([
+    [
+      "7 definitions that each name all 7",
+      1,
+      () =>
+        Object.fromEntries(
+          Array.from({ length: 7 }, (_, to) => [
+            `to${to}`,
+            { $ref: `#/$defs/d${to}` },
+          ]),
+        ),
+    ],
+    [
+      "a definition of 50 fields used 110 times",
+      110,
+      () =>
+        Object.fromEntries(
+          Array.from({ length: 50 }, (_, field) => [
+            `field${field}`,
+            { type: "string" },
+          ]),
+        ),
+    ],
+  ])("should keep the fields that come after %s", (_name, uses, fieldsOf) => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const text = { type: "string" };
+    const $defs = {
+      ...Object.fromEntries(
+        Array.from({ length: 7 }, (_, at) => [
+          `d${at}`,
+          {
+            type: "object",
+            properties: { [`text${at}`]: text, ...fieldsOf() },
+          },
+        ]),
+      ),
+      Author: { type: "object", properties: { name: text, email: text } },
+    };
+    const properties = {
+      ...Object.fromEntries(
+        Array.from({ length: uses }, (_, use) => [
+          `use${use}`,
+          { $ref: "#/$defs/d0" },
+        ]),
+      ),
+      author: { $ref: "#/$defs/Author" },
+    };
+
+    const result = convertJsonSchemaToZodSchema(
+      { type: "object", properties, required: ["author"], $defs },
+      true,
+    );
+    warnSpy.mockRestore();
+
+    const { author } = (result as z.ZodObject<z.ZodRawShape>).shape;
+    expect(author).toBeInstanceOf(z.ZodObject);
+    expect(Object.keys((author as z.ZodObject<z.ZodRawShape>).shape)).toEqual([
+      "name",
+      "email",
+    ]);
   });
 
   it("should handle anyOf with $ref variants", () => {

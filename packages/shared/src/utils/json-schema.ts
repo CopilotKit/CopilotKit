@@ -256,7 +256,7 @@ function convertAttribute(attribute: Parameter): JSONSchema {
  * reference is expanded in place, so definitions that name each other several
  * times would otherwise grow the result exponentially.
  */
-const MAX_REF_EXPANSION = 5_000;
+const MAX_REF_EXPANSION = 20_000;
 
 export function convertJsonSchemaToZodSchema(
   jsonSchema: any,

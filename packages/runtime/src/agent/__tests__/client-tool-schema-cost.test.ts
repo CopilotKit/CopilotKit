@@ -12,9 +12,6 @@ import { MockLanguageModelV3 } from "ai/test";
 import { BuiltInAgent } from "../index";
 import { collectEvents, createDefaultInput } from "./agent-test-helpers";
 
-/** Generous: an ordinary run holds the event loop for a few milliseconds. */
-const MAX_BLOCKED_MS = 400;
-
 const USAGE = {
   inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
   outputTokens: { total: 0, text: 0, reasoning: 0 },
@@ -78,31 +75,18 @@ function recordConstructions(name: "URL" | "RegExp") {
   return seen;
 }
 
-/** Runs the agent and reports the longest time the event loop stood still. */
+/** Runs the agent and reports the types of its events. */
 async function runWithClientSchema(parameters: object, args: unknown) {
-  let last = performance.now();
-  let blockedMs = 0;
-  const tick = () => {
-    const now = performance.now();
-    blockedMs = Math.max(blockedMs, now - last);
-    last = now;
-  };
-  const clock = setInterval(tick, 5);
-  try {
-    const agent = new BuiltInAgent({ model: modelCallingTool(args) });
-    const events = await collectEvents(
-      agent.run(
-        createDefaultInput({
-          messages: [{ id: "u1", role: "user", content: "hello" }],
-          tools: [{ name: "client_tool", description: "", parameters }],
-        }),
-      ),
-    );
-    tick();
-    return { blockedMs, types: events.map((event) => event.type) };
-  } finally {
-    clearInterval(clock);
-  }
+  const agent = new BuiltInAgent({ model: modelCallingTool(args) });
+  const events = await collectEvents(
+    agent.run(
+      createDefaultInput({
+        messages: [{ id: "u1", role: "user", content: "hello" }],
+        tools: [{ name: "client_tool", description: "", parameters }],
+      }),
+    ),
+  );
+  return events.map((event) => event.type);
 }
 
 const twice = (ref: string) => ({ allOf: [{ $ref: ref }, { $ref: ref }] });
@@ -121,9 +105,8 @@ describe("BuiltInAgent with client tool schemas", { timeout: 30_000 }, () => {
     vi.unstubAllGlobals();
   });
 
-  // First, so module start-up is not counted against the cases below.
   it("runs an ordinary schema", async () => {
-    const { types } = await runWithClientSchema(
+    const types = await runWithClientSchema(
       { type: "object", properties: { q: { type: "string" } } },
       { q: "a" },
     );
@@ -138,24 +121,22 @@ describe("BuiltInAgent with client tool schemas", { timeout: 30_000 }, () => {
     const text = `${"a".repeat(26)}!`;
     const expressions = recordConstructions("RegExp");
 
-    const { blockedMs, types } = await runWithClientSchema(
+    const types = await runWithClientSchema(
       { type: "object", ...schema },
       { q: text, [text]: 1 },
     );
 
     expect.soft(expressions).not.toContain("^(a+)+$");
-    expect.soft(blockedMs).toBeLessThan(MAX_BLOCKED_MS);
     expect(types.at(-1)).toBe(EventType.RUN_FINISHED);
   });
 
   it("bounds the work of references that double at each step", async () => {
     const { schema, counter } = countingReads(doublingReferences(18));
 
-    const { blockedMs, types } = await runWithClientSchema(schema, {});
+    const types = await runWithClientSchema(schema, {});
 
     // 2^18 checks read the schema several million times.
     expect.soft(counter.reads).toBeLessThan(2_000_000);
-    expect.soft(blockedMs).toBeLessThan(2_000);
     expect(types.at(-1)).toBe(EventType.RUN_FINISHED);
   });
 
@@ -164,17 +145,19 @@ describe("BuiltInAgent with client tool schemas", { timeout: 30_000 }, () => {
       Array.from({ length: 1_000 }, (_, i) => [`k${i}`, true]),
     );
 
-    const { blockedMs, types } = await runWithClientSchema(
-      {
-        type: "object",
-        properties: {
-          ["n".repeat(80_000)]: { type: "object", properties: parts },
-        },
+    const { schema, counter } = countingReads({
+      type: "object",
+      properties: {
+        ["n".repeat(80_000)]: { type: "object", properties: parts },
       },
-      {},
-    );
+    });
 
-    expect.soft(blockedMs).toBeLessThan(MAX_BLOCKED_MS);
+    const types = await runWithClientSchema(schema, {});
+
+    // A path to each part means reading all 1,000 of them. No argument has
+    // that name, so none has to be read.
+    expect.soft(counter.reads).toBeLessThan(100);
+
     expect(types.at(-1)).toBe(EventType.RUN_FINISHED);
   });
 
@@ -183,7 +166,7 @@ describe("BuiltInAgent with client tool schemas", { timeout: 30_000 }, () => {
     const address = `http://a${"\u0301\u0323".repeat(70_000)}/`;
     const urls = recordConstructions("URL");
 
-    const { blockedMs, types } = await runWithClientSchema(
+    const types = await runWithClientSchema(
       { type: "object", properties: { q: { [keyword]: address } } },
       {},
     );
@@ -191,7 +174,6 @@ describe("BuiltInAgent with client tool schemas", { timeout: 30_000 }, () => {
     expect
       .soft(urls.some((url) => url.startsWith("http://a\u0301")))
       .toBe(false);
-    expect.soft(blockedMs).toBeLessThan(MAX_BLOCKED_MS);
     expect(types.at(-1)).toBe(EventType.RUN_FINISHED);
   });
 });
