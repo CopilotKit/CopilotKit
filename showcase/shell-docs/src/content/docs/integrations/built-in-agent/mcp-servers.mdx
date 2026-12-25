@@ -288,6 +288,7 @@ let transport: StreamableHTTPClientTransport | null = null;
 let client: MCPClient | null = null;
 let clientPromise: Promise<MCPClient> | null = null;
 let authPending = false;
+let authGeneration = 0;
 
 function getClaudeMemTransport(): StreamableHTTPClientTransport {
   if (!transport) {
@@ -301,6 +302,7 @@ function getClaudeMemTransport(): StreamableHTTPClientTransport {
 
 // Call this if the user cancels/abandons authorization or to reset state before retrying
 export async function resetClaudeMemAuth() {
+  authGeneration += 1;
   const existingClient = client;
   const existingTransport = transport;
   client = null;
@@ -328,33 +330,49 @@ export async function handleClaudeMemOAuthCallback(params: {
         : "Claude-Mem OAuth callback missing authorization code",
     );
   }
+  const callbackGeneration = authGeneration;
+  const callbackTransport = getClaudeMemTransport();
   try {
-    await getClaudeMemTransport().finishAuth(params.code);
+    await callbackTransport.finishAuth(params.code);
   } finally {
-    await resetClaudeMemAuth();
+    if (authGeneration === callbackGeneration && transport === callbackTransport) {
+      await resetClaudeMemAuth();
+    }
   }
 }
 
 async function getClaudeMemClient(): Promise<MCPClient> {
   if (client) return client;
   if (!clientPromise) {
-    clientPromise = createMCPClient({ transport: getClaudeMemTransport() })
-      .then((c) => {
-        client = c;
-        return c;
+    const gen = authGeneration;
+    const pendingPromise = createMCPClient({
+      transport: getClaudeMemTransport(),
+    })
+      .then(async (c) => {
+        if (gen === authGeneration) {
+          client = c;
+          return c;
+        }
+        await c.close().catch(() => {});
+        throw new Error("Claude-Mem auth state reset during initialization");
       })
       .catch((err) => {
-        clientPromise = null;
-        if (err instanceof UnauthorizedError) {
-          // Keep `transport` for `finishAuth`; do not restart it before callback completes
-          authPending = true;
-        } else {
-          transport = null;
+        if (gen === authGeneration) {
+          clientPromise = null;
+          if (err instanceof UnauthorizedError) {
+            // Keep `transport` for `finishAuth`; do not restart it before callback completes
+            authPending = true;
+          } else {
+            transport = null;
+          }
         }
         throw err;
       });
+    if (gen === authGeneration) {
+      clientPromise = pendingPromise;
+    }
   }
-  return clientPromise;
+  return clientPromise!;
 }
 
 const claudeMemProvider: MCPClientProvider = {
@@ -362,15 +380,18 @@ const claudeMemProvider: MCPClientProvider = {
     if (authPending) {
       return {};
     }
+    const gen = authGeneration;
     try {
       const mcpClient = await getClaudeMemClient();
       return await mcpClient.tools();
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         // Authorization redirected via authProvider.redirectToAuthorization; skip until callback completes
-        authPending = true;
-        client = null;
-        clientPromise = null;
+        if (gen === authGeneration) {
+          authPending = true;
+          client = null;
+          clientPromise = null;
+        }
         return {};
       }
       throw err;
