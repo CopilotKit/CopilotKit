@@ -136,6 +136,53 @@ describe("handleConnectAgent", () => {
     expect(recordedRequests[0].headers).not.toHaveProperty("user-agent");
   });
 
+  it("merges forwardable inbound headers onto the cloned agent's headers (#3170)", async () => {
+    // Regression: connect cloned the agent but never ran the same
+    // per-request configuration as /run, so `agent.headers` on the clone
+    // missed the caller's Authorization even though /run forwarded it.
+    const clonedAgent: { headers?: Record<string, string> } = {
+      headers: { "x-server-configured": "keep-me" },
+    };
+    const runtime = createMockRuntime({
+      "test-agent": { clone: () => clonedAgent },
+    });
+
+    const request = new Request(
+      "https://example.com/agent/test-agent/connect",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer forwarded-token",
+          "X-Custom": "custom-value",
+        },
+        body: JSON.stringify({
+          threadId: "thread-1",
+          runId: "run-1",
+          state: {},
+          messages: [],
+          tools: [],
+          context: [],
+          forwardedProps: {},
+        }),
+      },
+    );
+
+    const response = await handleConnectAgent({
+      runtime,
+      request,
+      agentId: "test-agent",
+    });
+
+    expect(response.status).toBe(200);
+    expect(clonedAgent.headers).toMatchObject({
+      authorization: "Bearer forwarded-token",
+      "x-custom": "custom-value",
+      "x-server-configured": "keep-me",
+    });
+    expect(clonedAgent.headers).not.toHaveProperty("content-type");
+  });
+
   it("passes empty headers object when no forwardable headers present", async () => {
     const recordedRequests: AgentRunnerConnectRequest[] = [];
     let resolveConnect: (() => void) | undefined;
@@ -187,6 +234,108 @@ describe("handleConnectAgent", () => {
     expect(recordedRequests).toHaveLength(1);
     expect(recordedRequests[0].headers).toEqual({});
   });
+
+  it("forwards lastSeenEventId from the connect request body to runner.connect()", async () => {
+    const recordedRequests: AgentRunnerConnectRequest[] = [];
+    let resolveConnect: (() => void) | undefined;
+    const connectInvoked = new Promise<void>((resolve) => {
+      resolveConnect = resolve;
+    });
+
+    const runtime = createMockRuntime(
+      { "test-agent": { clone: () => ({}) } },
+      (request: AgentRunnerConnectRequest) =>
+        new Observable<BaseEvent>((subscriber) => {
+          recordedRequests.push(request);
+          resolveConnect?.();
+          subscriber.complete();
+        }),
+    );
+
+    const request = new Request(
+      "https://example.com/agent/test-agent/connect",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          threadId: "thread-1",
+          runId: "run-1",
+          state: {},
+          messages: [],
+          tools: [],
+          context: [],
+          forwardedProps: {},
+          lastSeenEventId: "event-42",
+        }),
+      },
+    );
+
+    const response = await handleConnectAgent({
+      runtime,
+      request,
+      agentId: "test-agent",
+    });
+
+    expect(response.status).toBe(200);
+    await connectInvoked;
+
+    expect(recordedRequests).toHaveLength(1);
+    expect(recordedRequests[0].lastSeenEventId).toBe("event-42");
+  });
+
+  it.each([
+    ["explicit null", { lastSeenEventId: null }],
+    ["omitted field", {}],
+  ])(
+    "forwards lastSeenEventId as null when connect request has %s",
+    async (_label, extraBody) => {
+      const recordedRequests: AgentRunnerConnectRequest[] = [];
+      let resolveConnect: (() => void) | undefined;
+      const connectInvoked = new Promise<void>((resolve) => {
+        resolveConnect = resolve;
+      });
+
+      const runtime = createMockRuntime(
+        { "test-agent": { clone: () => ({}) } },
+        (request: AgentRunnerConnectRequest) =>
+          new Observable<BaseEvent>((subscriber) => {
+            recordedRequests.push(request);
+            resolveConnect?.();
+            subscriber.complete();
+          }),
+      );
+
+      const request = new Request(
+        "https://example.com/agent/test-agent/connect",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            threadId: "thread-1",
+            runId: "run-1",
+            state: {},
+            messages: [],
+            tools: [],
+            context: [],
+            forwardedProps: {},
+            ...extraBody,
+          }),
+        },
+      );
+
+      const response = await handleConnectAgent({
+        runtime,
+        request,
+        agentId: "test-agent",
+      });
+
+      expect(response.status).toBe(200);
+      await connectInvoked;
+
+      expect(recordedRequests).toHaveLength(1);
+      expect(recordedRequests[0].lastSeenEventId).toBeNull();
+    },
+  );
 
   describe("IntelligenceAgentRunner connect planning path", () => {
     const createConnectRequest = (
@@ -604,14 +753,18 @@ describe("handleConnectAgent", () => {
         .mockResolvedValue(undefined);
 
       try {
-        const runtime = createMockRuntime({});
+        // A registered agent: the event is captured only once the agent id
+        // has been validated, so an unknown id emits nothing at all.
+        const runtime = createMockRuntime({
+          "test-agent": { clone: () => ({}) },
+        });
         const request = new Request("https://example.com/agent/test/connect", {
           method: "POST",
         });
         await handleConnectAgent({
           runtime,
           request,
-          agentId: "nonexistent-agent",
+          agentId: "test-agent",
         });
 
         expect(captureSpy).toHaveBeenCalledWith(
@@ -626,7 +779,9 @@ describe("handleConnectAgent", () => {
       }
     });
 
-    it("includes cloud.public_api_key when x-copilotcloud-public-api-key header is set", async () => {
+    it("captures nothing when the agent does not exist", async () => {
+      // A client retry-looping against an unknown agent used to bill one
+      // event per attempt, indefinitely: the capture ran before the 404.
       const { telemetry } = await import("../telemetry");
       const captureSpy = vi
         .spyOn(telemetry, "capture")
@@ -634,6 +789,36 @@ describe("handleConnectAgent", () => {
 
       try {
         const runtime = createMockRuntime({});
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const response = await handleConnectAgent({
+            runtime,
+            request: new Request("https://example.com/agent/test/connect", {
+              method: "POST",
+            }),
+            agentId: "nonexistent-agent",
+          });
+          expect(response.status).toBe(404);
+        }
+
+        expect(captureSpy).not.toHaveBeenCalledWith(
+          "oss.runtime.copilot_request_created",
+          expect.anything(),
+        );
+      } finally {
+        captureSpy.mockRestore();
+      }
+    });
+
+    it("includes cloud.public_api_key when x-copilotcloud-public-api-key header is set", async () => {
+      const { telemetry } = await import("../telemetry");
+      const captureSpy = vi
+        .spyOn(telemetry, "capture")
+        .mockResolvedValue(undefined);
+
+      try {
+        const runtime = createMockRuntime({
+          "test-agent": { clone: () => ({}) },
+        });
         const request = new Request("https://example.com/agent/test/connect", {
           method: "POST",
           headers: {
@@ -644,7 +829,7 @@ describe("handleConnectAgent", () => {
         await handleConnectAgent({
           runtime,
           request,
-          agentId: "nonexistent-agent",
+          agentId: "test-agent",
         });
 
         expect(captureSpy).toHaveBeenCalledWith(
