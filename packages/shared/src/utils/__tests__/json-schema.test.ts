@@ -1,13 +1,13 @@
 import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
+import type { JSONSchema } from "../json-schema";
 import {
   convertJsonSchemaToZodSchema,
   actionParametersToJsonSchema,
   jsonSchemaToActionParameters,
-  JSONSchema,
 } from "../json-schema";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { Parameter } from "../../types";
+import type { Parameter } from "../../types";
 
 describe("convertJsonSchemaToZodSchema", () => {
   it("should convert a simple JSON schema to a Zod schema", () => {
@@ -403,6 +403,33 @@ describe("convertJsonSchemaToZodSchema", () => {
     expect(warnSpy).not.toHaveBeenCalled();
 
     warnSpy.mockRestore();
+  });
+
+  it("should bound the expansion of $refs that double at each step", () => {
+    // Each definition names the next one twice: 2^17 leaves when expanded.
+    const steps = 17;
+    let reads = 0;
+    const $defs: Record<string, object> = {};
+    for (let i = 0; i < steps; i++) {
+      const next = { $ref: `#/$defs/d${i + 1}` };
+      $defs[`d${i}`] = { type: "object", properties: { a: next, b: next } };
+    }
+    Object.defineProperty($defs, `d${steps}`, {
+      get() {
+        reads++;
+        return { type: "string" };
+      },
+    });
+
+    const result = convertJsonSchemaToZodSchema(
+      { type: "object", properties: { root: { $ref: "#/$defs/d0" } }, $defs },
+      true,
+    );
+
+    expect(reads).toBeLessThan(10_000);
+    // The part within the bound still validates.
+    expect(result.safeParse({ root: { a: {} } }).success).toBe(true);
+    expect(result.safeParse({ root: { a: "text" } }).success).toBe(false);
   });
 
   it("should handle anyOf with $ref variants", () => {

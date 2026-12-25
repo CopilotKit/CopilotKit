@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Parameter } from "../types";
+import type { Parameter } from "../types";
 
 export type JSONSchemaString = {
   type: "string";
@@ -251,12 +251,24 @@ function convertAttribute(attribute: Parameter): JSONSchema {
   }
 }
 
+/**
+ * Upper bound on the schema nodes one conversion expands below `$ref`s. Each
+ * reference is expanded in place, so definitions that name each other several
+ * times would otherwise grow the result exponentially.
+ */
+const MAX_REF_EXPANSION = 5_000;
+
 export function convertJsonSchemaToZodSchema(
   jsonSchema: any,
   required: boolean,
   definitions?: Record<string, any>,
   visitedRefs?: Set<string>,
+  refExpansion = { nodes: 0 },
 ): z.ZodSchema {
+  if (visitedRefs && ++refExpansion.nodes > MAX_REF_EXPANSION) {
+    return required ? z.any() : z.any().optional();
+  }
+
   // Resolve $ref references
   if (jsonSchema.$ref && definitions) {
     const refPath = jsonSchema.$ref.replace(
@@ -287,6 +299,7 @@ export function convertJsonSchemaToZodSchema(
         required,
         definitions,
         nextRefs,
+        refExpansion,
       );
     }
   }
@@ -305,6 +318,7 @@ export function convertJsonSchemaToZodSchema(
       true,
       defs,
       visitedRefs,
+      refExpansion,
     );
     let schema = hasNull ? z.union([innerSchema, z.null()]) : innerSchema;
     if (jsonSchema.description) {
@@ -322,10 +336,11 @@ export function convertJsonSchemaToZodSchema(
         required,
         defs,
         visitedRefs,
+        refExpansion,
       );
     }
     const schemas = unionVariants.map((v: any) =>
-      convertJsonSchemaToZodSchema(v, true, defs, visitedRefs),
+      convertJsonSchemaToZodSchema(v, true, defs, visitedRefs, refExpansion),
     );
     let schema = z.union(
       schemas as [z.ZodSchema, z.ZodSchema, ...z.ZodSchema[]],
@@ -349,6 +364,7 @@ export function convertJsonSchemaToZodSchema(
         jsonSchema.required ? jsonSchema.required.includes(key) : false,
         defs,
         visitedRefs,
+        refExpansion,
       );
     }
     let schema = z.object(spec).describe(jsonSchema.description);
@@ -374,6 +390,7 @@ export function convertJsonSchemaToZodSchema(
       true,
       defs,
       visitedRefs,
+      refExpansion,
     );
     let schema = z.array(itemSchema).describe(jsonSchema.description);
     return required ? schema : schema.optional();
