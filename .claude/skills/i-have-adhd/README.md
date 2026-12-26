@@ -14,9 +14,7 @@ Vendored from [ayghri/i-have-adhd](https://github.com/ayghri/i-have-adhd) (MIT).
 - **Makes wins visible.** Show what now works, in concrete terms.
 - **Drops preamble and closers.** No "Great question", no "Hope this helps".
 
-`disable-model-invocation: true` so it does not take over every session. Invoke it with `/i-have-adhd`, or let `docs` load it when writing pages.
-
-When `docs` loads this skill, the rules apply to the documentation pages only. The rest of the session stays in normal mode.
+Invoke the skill with `/i-have-adhd`. Agents can also load it as a writing filter for a specific document, including when `docs` writes a page. In that case, it applies only to the target text and does not change the rest of the session.
 
 ## Usage
 
