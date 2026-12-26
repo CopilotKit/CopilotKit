@@ -32,6 +32,7 @@ const {
   ɵselectMemoriesError,
   ɵselectMemoriesIsMutating,
   ɵselectMemoriesAvailable,
+  ɵselectMemoriesRealtimeStatus,
 } = await import("../memory");
 import type {
   Memory,
@@ -398,6 +399,8 @@ describe("memory store realtime", () => {
   }
 
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     phoenix.sockets.splice(0);
     vi.unstubAllGlobals();
   });
@@ -528,16 +531,24 @@ describe("memory store realtime", () => {
     }
 
     // Drive MAX_SOCKET_RETRIES (5) consecutive transport errors with no
-    // intervening `open`, exhausting `ɵobservePhoenixSocketHealth$` so the
-    // realtime stream gives up.
-    for (let i = 0; i < 5; i += 1) {
-      socket.triggerError();
+    // intervening `open`, spread over the outage budget, exhausting
+    // `ɵobservePhoenixSocketHealth$` so the realtime stream gives up.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    socket.triggerError(new Error("gateway unreachable"));
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    for (let i = 0; i < 4; i += 1) {
+      socket.triggerError(new Error("gateway unreachable"));
     }
+    vi.useRealTimers();
     await flushEffects();
 
     expect(store.getState().realtimeStatus).toBe("unavailable");
-    // The give-up is still logged (silent-degrade for `available`/`error`).
-    expect(warn).toHaveBeenCalled();
+    // The give-up is still logged (silent-degrade for `available`/`error`),
+    // and names what failed.
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("gateway unreachable"),
+      expect.any(Error),
+    );
     // The realtime give-up must NOT touch the REST availability/error state.
     expect(store.getState().available).toBe(true);
     expect(store.getState().error).toBeNull();
@@ -625,6 +636,267 @@ describe("memory store realtime", () => {
     expect(phoenix.sockets[1]?.channels[0]?.joinCount).toBeGreaterThan(0);
 
     store.stop();
+  });
+
+  /**
+   * A store whose `/memories/subscribe` mints a new token pair on every call
+   * (jt-N / pjt-N), as the runtime does.
+   */
+  async function mintingProjectStore() {
+    let minted = 0;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/memories/subscribe")) {
+        minted += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            joinToken: `jt-${minted}`,
+            joinCode: "jc-1",
+            projectJoinToken: `pjt-${minted}`,
+            projectJoinCode: "pjc-1",
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ memories: [] }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const store = createMemoryStore(memoryEnvironment(fetchMock));
+    store.start();
+    store.setContext(realtimeContext);
+    await flushEffects();
+    return { store, fetchMock };
+  }
+
+  it("reconnects the user channel with a fresh USER join token", async () => {
+    const { store } = await mintingProjectStore();
+    const userSocket = phoenix.sockets[0]!;
+    expect(userSocket.opts.params.join_token).toBe("jt-1");
+
+    // phoenix.js reconnects by calling connect() again.
+    userSocket.connect();
+    await flushEffects();
+
+    expect(userSocket.opts.params.join_token).toBe("jt-2");
+    store.stop();
+  });
+
+  it("reconnects the project channel with a fresh PROJECT join token", async () => {
+    const { store } = await mintingProjectStore();
+    const projectSocket = phoenix.sockets[1]!;
+    expect(projectSocket.opts.params.join_token).toBe("pjt-1");
+
+    projectSocket.connect();
+    await flushEffects();
+
+    expect(projectSocket.opts.params.join_token).toBe("pjt-2");
+    store.stop();
+  });
+
+  it("keeps realtime through a burst of errors shorter than the outage budget", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = await connectedRealtimeStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    const socket = phoenix.sockets[0]!;
+
+    // A 20s deploy produces many more than 5 errors.
+    for (let i = 0; i < 12; i += 1) {
+      socket.triggerError();
+    }
+    await flushEffects();
+
+    expect(socket.disconnected).toBe(false);
+    expect(store.getState().realtimeStatus).not.toBe("unavailable");
+
+    warn.mockRestore();
+    store.stop();
+  });
+
+  // The outage budget keeps the socket alive for minutes, so a socket error
+  // itself must leave "connected": the UI must not show "live" while the
+  // socket is down.
+  it("reports 'connecting' while the socket is down and 'connected' when it opens again", async () => {
+    const store = await connectedRealtimeStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    const socket = phoenix.sockets[0]!;
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    socket.triggerError(new Error("gateway restarting"));
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connecting");
+
+    socket.triggerError(new Error("gateway restarting"));
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connecting");
+
+    socket.triggerOpen();
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    store.stop();
+  });
+
+  it("ends at 'unavailable' when a joined socket gives up after a long outage", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = await connectedRealtimeStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    const socket = phoenix.sockets[0]!;
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    socket.triggerError(new Error("gateway unreachable"));
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    for (let i = 0; i < 4; i += 1) {
+      socket.triggerError(new Error("gateway unreachable"));
+    }
+    vi.useRealTimers();
+    await flushEffects();
+
+    expect(store.getState().realtimeStatus).toBe("unavailable");
+
+    warn.mockRestore();
+    store.stop();
+  });
+
+  // A clean close (1001) sends no error signal, so the give-up can be the
+  // first error after an open. It must still end at "unavailable".
+  it("ends at 'unavailable' when refreshes fail after a clean close", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = await connectedRealtimeStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    const socket = phoenix.sockets[0]!;
+    socket.triggerOpen();
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    vi.useFakeTimers();
+    try {
+      socket.triggerClose({ code: 1001 });
+      socket.connect();
+      await vi.advanceTimersByTimeAsync(6 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await flushEffects();
+
+    const giveUps = warn.mock.calls.filter((call) =>
+      String(call[0]).includes("gave up"),
+    );
+    expect(giveUps).toHaveLength(1);
+    expect(store.getState().realtimeStatus).toBe("unavailable");
+
+    warn.mockRestore();
+    store.stop();
+  });
+
+  it("does not report 'connected' when the socket first opens, before the join", async () => {
+    const store = await connectedRealtimeStore();
+
+    phoenix.sockets[0]!.triggerOpen();
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connecting");
+
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    expect(store.getState().realtimeStatus).toBe("connected");
+
+    store.stop();
+  });
+
+  // The project socket had no health check: while the user channel stayed up,
+  // a failing project socket retried forever. Now it gives up, reports
+  // "degraded", and starts again later with a fresh token.
+  it("reports a lost project channel as degraded and restarts it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { store } = await mintingProjectStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    expect(ɵselectMemoriesRealtimeStatus(store.getState())).toBe("connected");
+    const userSocket = phoenix.sockets[0]!;
+    const projectSocket = phoenix.sockets[1]!;
+
+    vi.useFakeTimers();
+    projectSocket.triggerError(new Error("project gateway down"));
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    for (let i = 0; i < 4; i += 1) {
+      projectSocket.triggerError(new Error("project gateway down"));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(projectSocket.disconnected).toBe(true);
+    expect(projectSocket.channels[0]?.left).toBe(true);
+    expect(userSocket.disconnected).toBe(false);
+    expect(ɵselectMemoriesRealtimeStatus(store.getState())).toBe("degraded");
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("project gateway down"),
+      expect.any(Error),
+    );
+
+    // Later, a new project session starts with a freshly minted token.
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    const restarted = phoenix.sockets[2]!;
+    expect(restarted).toBeDefined();
+    expect(restarted.opts.params.join_token).toBe("pjt-2");
+    expect(restarted.channels[0]?.topic).toBe("project_meta:memories:pjc-1");
+
+    restarted.channels[0]!.triggerJoin("ok");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ɵselectMemoriesRealtimeStatus(store.getState())).toBe("connected");
+
+    vi.useRealTimers();
+    warn.mockRestore();
+    store.stop();
+  });
+
+  // The restart backoff grows while restarted sessions keep failing, and
+  // starts over once a session joins: a session that was healthy for hours
+  // must not wait minutes on its next drop.
+  it("starts the project restart backoff over after a session joins", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { store } = await mintingProjectStore();
+    memoryChannel().triggerJoin("ok");
+    await flushEffects();
+    vi.useFakeTimers();
+    // Jitter at its top: each restart waits the full backoff.
+    const random = vi.spyOn(Math, "random").mockReturnValue(1 - Number.EPSILON);
+    try {
+      const giveUp = async (socket: MockSocket) => {
+        socket.triggerError(new Error("project gateway down"));
+        vi.setSystemTime(Date.now() + 5 * 60_000);
+        for (let i = 0; i < 4; i += 1) {
+          socket.triggerError(new Error("project gateway down"));
+        }
+        await vi.advanceTimersByTimeAsync(0);
+      };
+
+      // First loss: the restart waits 30s.
+      await giveUp(phoenix.sockets[1]!);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const healthy = phoenix.sockets[2]!;
+      expect(healthy).toBeDefined();
+      healthy.channels[0]!.triggerJoin("ok");
+      await vi.advanceTimersByTimeAsync(0);
+
+      // It joined, so its loss also restarts after 30s, not 60s.
+      await giveUp(healthy);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const neverJoined = phoenix.sockets[3]!;
+      expect(neverJoined).toBeDefined();
+
+      // This one never joins, so the next restart waits longer (60s).
+      await giveUp(neverJoined);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(phoenix.sockets[4]).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(phoenix.sockets[4]).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+      random.mockRestore();
+      warn.mockRestore();
+      store.stop();
+    }
   });
 
   it("opens the project channel when personal Memory is denied", async () => {

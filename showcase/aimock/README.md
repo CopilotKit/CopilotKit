@@ -2,20 +2,20 @@
 
 Tagline: aimock fixture-directory layout, context-routing semantics, schema
 validation, drift-risk surface, and the manual add/update fixture flow. For
-service reconstruction (Railway image / startCommand / fixture URLs) see
+service reconstruction (Railway image / startCommand / baked fixtures) see
 [`./RAILWAY.md`](./RAILWAY.md). See the [fixture authoring gotchas](../GOTCHAS.md#fixture-authoring-gotchas)
 for current-turn `hasToolResult` matching and context routing, and
 [Aimock & Fixture Edge Cases](../GOTCHAS.md#aimock--fixture-edge-cases) for `sequenceIndex` counters.
 
 Deterministic LLM fixture server for showcase E2E testing. Replaces real LLM API calls (OpenAI, Anthropic, Gemini) with pre-recorded responses so Playwright tests can run PR-gated in CI without API keys and without rate limits or non-determinism.
 
-Railway pulls [`ghcr.io/copilotkit/aimock:latest`](https://github.com/orgs/CopilotKit/packages/container/package/aimock) directly (no wrapper image). The fixtures in this directory are loaded at boot via GitHub raw URLs configured in the Railway service's `startCommand`.
+Railway runs the `showcase-aimock` wrapper. Its [Dockerfile](./Dockerfile) pins the upstream AIMock image by digest and copies `shared/`, `d4/` and `d6/` into `/fixtures`. See [Runtime image](./RAILWAY.md#3-runtime-image) for the current pin. The local and CI scripts pin [`@copilotkit/aimock` separately](../scripts/package.json) at 1.37.4.
 
 ## What aimock is
 
 aimock ([`@copilotkit/aimock`](https://www.npmjs.com/package/@copilotkit/aimock)) is a general-purpose LLM mock server. It speaks the OpenAI, Anthropic, and Gemini REST shapes (including SSE streaming), loads fixtures from disk at startup, and responds to incoming chat completions by matching the user's message text against fixture `match` criteria.
 
-The showcase deployment runs aimock in proxy mode — `--proxy-only` with real upstream URLs configured for each provider. Unmatched requests are forwarded to the real API; matched requests short-circuit with the fixture response. This makes the sidecar safe to deploy as a general-purpose smoke-test aid: tests that hit fixture-matched prompts get deterministic responses, and anything else just falls through.
+Railway runs AIMock with `--proxy-only`. Matching requests use the baked fixtures. Unmatched requests go to real providers, so check the journal for fixture hits when testing a new image.
 
 ## Directory Structure
 
@@ -26,19 +26,16 @@ showcase/aimock/
     <slug>/            One directory per integration slug (e.g. langgraph-python/)
   d6/                  D6-depth fixtures — per-integration, all-pills coverage
     <slug>/            One directory per integration slug
-  feature-parity.json  Legacy flat fixture file (pre-context-routing)
-  smoke.json           Minimal smoke fixture
   README.md            This file
 ```
 
-**Context routing.** D4 and D6 fixtures use aimock's `--context-field` flag to scope fixture matching by integration. Each integration's dev server passes its slug as the `context` value in LLM requests (via `X-AIMock-Context` header or request body field). Aimock only considers fixtures whose `match.context` equals the incoming context value, so `d4/langgraph-python/` fixtures never interfere with `d4/mastra/` fixtures even if they share the same `userMessage` pattern.
+**Context routing.** Integrations send their slug in the `X-AIMock-Context` header. A fixture with `match.context` requires the corresponding slug. Fixtures without a context can match across integrations.
 
 **Per-integration isolation.** Every `<slug>/` directory contains fixtures specific to that integration. This prevents cross-contamination: if `mastra` needs a different tool name than `langgraph-python` for the same demo, each has its own fixture file. The `shared/` directory holds fixtures that apply regardless of context (e.g., smoke checks, universal greeting prompts).
 
 ## Fixtures in this directory
 
-- **`feature-parity.json`** — 35+ fixtures covering the nine showcase demos across 17 packages: agentic chat (weather, backgrounds, themes), tool rendering (pie/bar charts, weather cards), HITL (plans, steps, approvals), Sales Dashboard (deals, pipelines, todos), and assorted meeting/flight/greeting prompts. Consumed by the per-package `test_e2e-showcase-on-demand` Playwright suites and loaded at Railway boot via GitHub raw URL.
-- **`smoke.json`** — a single minimal fixture (`userMessage: "Respond with exactly: OK"` → `content: "OK"`). Used by `/api/smoke` endpoints in each package to verify the aimock → package → UI round-trip without depending on a real agent.
+- **`shared/smoke.json`** — a single minimal fixture (`userMessage: "Respond with exactly: OK"` → `content: "OK"`). Used by `/api/smoke` endpoints in each package to verify the aimock → package → UI round-trip without depending on a real agent.
 
 `userMessage` matches a substring of the latest user message. For overlapping
 matches without a `turnIndex`, put more specific prompts first. The
@@ -52,7 +49,7 @@ generic `report` and `plan` fixtures to protect CrewAI's startup probe.
 The safety net is two-layered load-time validation, not behavioral verification:
 
 1. **Load-time schema validation** (`--validate-on-load` in the Railway `startCommand` and in every test entrypoint that boots aimock) — the container refuses to start if any fixture uses an unrecognized response key (e.g. `text` instead of `content`). See [#3973](https://github.com/CopilotKit/CopilotKit/pull/3973).
-2. **CI schema validation** (`showcase/scripts/__tests__/aimock-fixtures.test.ts`) — the `showcase_validate` workflow runs `loadFixtureFile` + `validateFixtures` from `@copilotkit/aimock` against every `showcase/aimock/*.json` on every PR. A broken fixture fails the PR before merge.
+2. **CI schema validation** ([aimock-fixtures.test.ts](../scripts/__tests__/aimock-fixtures.test.ts)) uses the workspace version of `@copilotkit/aimock` to validate the JSON files under `shared/`, `d4/` and `d6/`.
 
 Neither layer catches **behavioral drift** — if a package's agent code changes what it asks the LLM (new prompt, new tool, renamed tool), the existing fixture keeps matching and keeps returning the old response. The test either keeps passing (wrong assertion) or fails at the UI-assertion layer (missing tool call, missing text), and a human has to trace it back to the fixture.
 
@@ -61,16 +58,13 @@ Neither layer catches **behavioral drift** — if a package's agent code changes
 The process is manual. There is no CLI for this directory specifically — aimock's upstream `--record` mode can proxy real API calls and write fixtures, but the showcase repo does not wire it up and does not commit recorded fixtures.
 
 1. Identify the user prompt your test issues and decide what response you need (plain text, a tool call, an error).
-2. Add an entry to `feature-parity.json` under `fixtures`. Keep more specific `userMessage` matches above more generic ones. Valid response keys: `content`, `toolCalls`, `error`, `embedding`.
-3. Run the fixture-validation suite locally:
+2. Add an entry to the appropriate fixture file under `d4/<slug>/` or `d6/<slug>/`. Keep more specific `userMessage` matches above more generic ones.
+3. Run the fixture-validation suite from the repository root.
+   ```sh
+   pnpm nx run @copilotkit/showcase-scripts:test -- aimock-fixtures
    ```
-   pnpm --filter @copilotkit/showcase-scripts test aimock-fixtures
-   ```
-4. Run the per-package E2E against the new fixture:
-   ```
-   ./showcase/scripts/run-e2e-with-aimock.sh <slug> [test-filter]
-   ```
-5. Ship it. Fixture changes take effect on the next Railway service restart (aimock fetches fixtures from GitHub raw URLs at boot).
+4. Run the integration's E2E tests against the new fixture.
+5. Rebuild and deploy the wrapper to make the updated fixtures available on Railway.
 
 When a package's agent code changes in a way that changes its LLM calls, the person making the change is responsible for updating the corresponding fixture. There is no automation to remind you.
 
@@ -87,7 +81,5 @@ There is no scheduled drift-detection job that compares fixture responses agains
 
 ## Related workflows
 
-- **`test_e2e-showcase-on-demand.yml`** (historically `showcase_aimock-e2e.yml`) — triggered by `/test-aimock <slug>` PR comments or `workflow_dispatch`. Installs `@copilotkit/aimock@latest`, boots it with `feature-parity.json`, spins up the target package's dev server against `OPENAI_BASE_URL=http://localhost:4010/v1`, and runs the package's Playwright suite. Posts pass/fail back to the PR.
-- **`showcase_validate.yml`** — runs fixture schema validation (`aimock-fixtures.test.ts`) on every PR that touches `showcase/**`.
-- **`showcase_deploy.yml`** — builds and deploys all showcase services. aimock is no longer in this workflow's matrix (Railway pulls the upstream `ghcr.io/copilotkit/aimock:latest` image directly).
-- **`showcase_smoke-monitor.yml`** — every 15 minutes, polls `/api/smoke` on all deployed showcase packages. Those smoke endpoints internally hit aimock's `smoke.json` fixture to verify the full stack.
+- [test_e2e-showcase-on-demand.yml](../../.github/workflows/test_e2e-showcase-on-demand.yml) starts the workspace-installed `llmock` CLI with local fixture directories for Playwright tests.
+- [showcase_build.yml](../../.github/workflows/showcase_build.yml) builds the Railway wrapper when `showcase/aimock/**` changes. See [verification and promotion](./RAILWAY.md#8-verify-and-promote-the-wrapper).

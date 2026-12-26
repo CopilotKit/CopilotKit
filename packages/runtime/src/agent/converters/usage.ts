@@ -1,27 +1,33 @@
 import type { BaseEvent } from "@ag-ui/client";
+import type { TokenUsage } from "@ag-ui/core";
 
-export interface AgentRunUsage {
-  provider?: string;
-  model?: string;
-  inputTokens?: number;
-  outputTokens?: number;
-  totalTokens?: number;
-  reasoningTokens?: number;
-  cachedInputTokens?: number;
-}
+/** One AG-UI usage entry: a provider, a model and its token counts. */
+export type AgentRunUsage = TokenUsage;
 
 export interface AgentRunFinishedDetails {
   metadata?: BaseEvent["metadata"];
   usage?: AgentRunUsage[];
 }
 
-export const tokenCountKeys = [
-  "inputTokens",
-  "outputTokens",
-  "totalTokens",
-  "reasoningTokens",
-  "cachedInputTokens",
-] as const;
+type TokenCountKey = Exclude<keyof TokenUsage, "provider" | "model">;
+
+/**
+ * Every count AG-UI's TokenUsage defines. Typed as a complete record so a count
+ * the protocol adds fails the type check here until it is carried, instead of
+ * being dropped from every run's usage without a sound.
+ */
+const tokenCountKeyRecord: Record<TokenCountKey, true> = {
+  inputTokens: true,
+  outputTokens: true,
+  totalTokens: true,
+  reasoningTokens: true,
+  cachedInputTokens: true,
+  cacheWriteInputTokens: true,
+};
+
+export const tokenCountKeys = Object.keys(
+  tokenCountKeyRecord,
+) as readonly TokenCountKey[];
 
 /** Returns a token count only when it is a safe, non-negative integer. */
 export function getTokenCount(value: unknown): number | undefined {
@@ -63,6 +69,17 @@ export function aggregateRunUsage(
   }
 }
 
+/**
+ * The `usage` field for a terminal event built from accrued counts, such as a
+ * RUN_ERROR reporting the model calls that finished before the failure. Empty
+ * when no call reported a count, so the field is omitted rather than empty.
+ */
+export function accruedUsage(details: AgentRunFinishedDetails): {
+  usage?: AgentRunUsage[];
+} {
+  return details.usage?.length ? { usage: details.usage } : {};
+}
+
 /** Keeps terminal metadata and the last supplied string reason; accumulates usage. */
 export function collectStandardRunFinishedDetails(
   event: Record<string, unknown>,
@@ -87,24 +104,28 @@ export function collectStandardRunFinishedDetails(
     };
   }
 
-  if (!Array.isArray(event.usage)) return;
+  aggregateRunUsage(details, standardUsageEntries(event, fallbackIdentity));
+}
 
-  aggregateRunUsage(
-    details,
-    event.usage.flatMap((entry) => {
-      if (!isRecord(entry)) return [];
+/** Reads a terminal event's AG-UI `usage` array, keeping only valid counts. */
+export function standardUsageEntries(
+  event: Record<string, unknown>,
+  fallbackIdentity: { provider?: string; model?: string } = {},
+): AgentRunUsage[] {
+  if (!Array.isArray(event.usage)) return [];
 
-      const normalized: AgentRunUsage = {
-        provider:
-          getNonEmptyString(entry.provider) ?? fallbackIdentity.provider,
-        model: getNonEmptyString(entry.model) ?? fallbackIdentity.model,
-      };
-      for (const key of tokenCountKeys) {
-        normalized[key] = getTokenCount(entry[key]);
-      }
-      return [normalized];
-    }),
-  );
+  return event.usage.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+
+    const normalized: AgentRunUsage = {
+      provider: getNonEmptyString(entry.provider) ?? fallbackIdentity.provider,
+      model: getNonEmptyString(entry.model) ?? fallbackIdentity.model,
+    };
+    for (const key of tokenCountKeys) {
+      normalized[key] = getTokenCount(entry[key]);
+    }
+    return [normalized];
+  });
 }
 
 /** Narrows an unknown value to a string-keyed object. */

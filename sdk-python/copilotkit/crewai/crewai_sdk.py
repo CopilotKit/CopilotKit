@@ -137,6 +137,8 @@ async def copilotkit_emit_state(state: Any) -> Literal[True]:
     Emits intermediate state to CopilotKit.
     Useful if you have a longer running node and you want to update the user with the current state of the node.
 
+    The CrewAI integration needs Python 3.11 to 3.13.
+
     To install the CopilotKit SDK, run:
 
     ```bash

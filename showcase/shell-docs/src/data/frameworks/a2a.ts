@@ -9,6 +9,13 @@
 // would have to be invented, and the section renders what is there.
 import type { FrameworkOverviewData } from "./types";
 
+// The CLI's `a2a` option creates the `a2a-middleware` starter, a different app,
+// so this page and the quickstart fetch the A2UI starter from this repository.
+const INIT_COMMAND = `git clone --depth 1 --filter=blob:none --sparse https://github.com/CopilotKit/CopilotKit.git
+cd CopilotKit
+git sparse-checkout set examples/integrations/a2a-a2ui
+cd examples/integrations/a2a-a2ui`;
+
 const data: FrameworkOverviewData = {
   slug: "a2a",
   frameworkName: "A2A",
@@ -17,9 +24,7 @@ const data: FrameworkOverviewData = {
   subheader:
     "A2A connects your agents to each other. CopilotKit gives them a surface your users can see and steer.",
   guideLink: "/a2a/quickstart",
-  // The org was `copilotkit-ai`, which 404s. The repository is under
-  // `CopilotKit`, so the command on the page could not be pasted and run.
-  initCommand: "git clone https://github.com/CopilotKit/with-a2a-a2ui.git",
+  initCommand: INIT_COMMAND,
   featuresLink: "https://feature-viewer.copilotkit.ai/a2a/feature/a2ui",
 
   lede: "A2A gives your agents a protocol for talking to each other. What it does not give you is the surface your users talk through. The capability below builds on what your A2A agents already emit.",
@@ -43,7 +48,7 @@ const data: FrameworkOverviewData = {
       "A2A setup starts from a working example rather than a snippet: clone the repository below, then follow the quickstart to point it at your own agents.",
     filename: "",
     guideLink: "/a2a/quickstart",
-    initCommand: "git clone https://github.com/CopilotKit/with-a2a-a2ui.git",
+    initCommand: INIT_COMMAND,
   },
 
   liveDemos: [],

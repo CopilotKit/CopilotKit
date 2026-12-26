@@ -292,7 +292,7 @@ export async function fetchExistingServices(
             edges { node {
               id
               name
-              serviceInstances {
+              serviceInstances(first: 500) {
                 edges { node {
                   environmentId
                   domains { serviceDomains { domain } }

@@ -22,7 +22,6 @@ import type {
   ToolMessage,
 } from "@ag-ui/client";
 import { AbstractAgent, EventType, PROTOCOL_VERSION } from "@ag-ui/client";
-import { Validator } from "@cfworker/json-schema";
 import type { AgentCapabilities } from "@ag-ui/core";
 import type {
   LanguageModel,
@@ -58,6 +57,8 @@ import type { Experimental_DownloadFunction } from "ai";
 import { logModelCallError, resolveUrlDownloadSetting } from "./url-download";
 import type { SafeUrlDownloadOptions } from "./url-download";
 import {
+  aisdkModelIdentity,
+  collectAISDKStepUsage,
   convertAISDKStream,
   formatToolError,
   getAISDKRunFinishedDetails,
@@ -66,12 +67,12 @@ import {
 } from "./converters/aisdk";
 import { convertTanStackStream } from "./converters/tanstack";
 import {
+  accruedUsage,
   collectStandardRunFinishedDetails,
-  getNonEmptyString,
-  isRecord,
 } from "./converters/usage";
 import type { AgentRunFinishedDetails } from "./converters/usage";
 import { createStateEventNormalizer } from "./state-delta";
+import { toolArgumentsFit } from "./check-tool-arguments";
 import { describeEndpoint } from "../v1-deprecated/lib/runtime/mcp-client-cache";
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -953,21 +954,19 @@ export function convertToolsToVercelAITools(
     if (!isJsonSchema(tool.parameters)) {
       throw new Error(`Invalid JSON schema for tool ${tool.name}`);
     }
-    const validator = new Validator(tool.parameters, "7");
     result[tool.name] = createVercelAISDKTool({
       description: tool.description,
       // AG-UI already supplies JSON Schema. A Zod round trip loses open object
       // fields (including A2UI components), references, and other constraints.
       inputSchema: aiJsonSchema(tool.parameters, {
-        validate: (value) => {
-          const result = validator.validate(value);
-          return result.valid
+        // The schema comes from the client, so the check on it is bounded.
+        validate: (value) =>
+          toolArgumentsFit(tool.parameters, value)
             ? { success: true, value }
             : {
                 success: false,
                 error: new Error(`Invalid arguments for tool ${tool.name}`),
-              };
-        },
+              },
       }),
       // A2UI components require open objects. Other tools keep the provider's
       // existing strictness default instead of opting every tool out.
@@ -1709,6 +1708,8 @@ export class BuiltInAgent extends AbstractAgent {
 
       (async () => {
         let terminalEventEmitted = false;
+        // Usage of every finished model step, for a RUN_ERROR mid-loop.
+        const stepUsage: AgentRunFinishedDetails = {};
         let messageId = randomUUID();
         let reasoningMessageId = randomUUID();
         let isInReasoning = false;
@@ -2279,23 +2280,24 @@ export class BuiltInAgent extends AbstractAgent {
                 break;
               }
 
+              case "finish-step": {
+                collectAISDKStepUsage(
+                  part as unknown as Record<string, unknown>,
+                  stepUsage,
+                  aisdkModelIdentity(streamTextParams.model),
+                );
+                break;
+              }
+
               case "finish": {
                 // Emit run finished event
-                const model = streamTextParams.model as unknown;
                 const finishedEvent = {
                   type: EventType.RUN_FINISHED,
                   threadId: input.threadId,
                   runId: input.runId,
                   ...getAISDKRunFinishedDetails(
                     part as unknown as Record<string, unknown>,
-                    {
-                      provider: isRecord(model)
-                        ? getNonEmptyString(model.provider)
-                        : undefined,
-                      model: isRecord(model)
-                        ? getNonEmptyString(model.modelId)
-                        : undefined,
-                    },
+                    aisdkModelIdentity(streamTextParams.model),
                   ),
                   ...(pendingInterrupts.length > 0
                     ? {
@@ -2334,6 +2336,7 @@ export class BuiltInAgent extends AbstractAgent {
                         : `AI SDK stream error: ${JSON.stringify(part)}`,
                   threadId: input.threadId,
                   runId: input.runId,
+                  ...accruedUsage(stepUsage),
                 } as RunErrorEvent;
                 subscriber.next(runErrorEvent);
                 terminalEventEmitted = true;
@@ -2355,7 +2358,6 @@ export class BuiltInAgent extends AbstractAgent {
               // this path never set `needsApproval`.
               case "start":
               case "start-step":
-              case "finish-step":
               case "text-end":
               case "source":
               case "file":
@@ -2393,6 +2395,7 @@ export class BuiltInAgent extends AbstractAgent {
                 type: EventType.RUN_FINISHED,
                 threadId: input.threadId,
                 runId: input.runId,
+                ...accruedUsage(stepUsage),
                 ...(pendingInterrupts.length > 0
                   ? {
                       outcome: {
@@ -2418,6 +2421,7 @@ export class BuiltInAgent extends AbstractAgent {
               message: error instanceof Error ? error.message : String(error),
               threadId: input.threadId,
               runId: input.runId,
+              ...accruedUsage(stepUsage),
             } as RunErrorEvent;
             subscriber.next(runErrorEvent);
             terminalEventEmitted = true;
@@ -2684,6 +2688,7 @@ export class BuiltInAgent extends AbstractAgent {
               message: error instanceof Error ? error.message : String(error),
               threadId: input.threadId,
               runId: input.runId,
+              ...accruedUsage(runFinishedDetails),
             } as RunErrorEvent;
             subscriber.next(runErrorEvent);
             subscriber.error(error);

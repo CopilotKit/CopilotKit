@@ -22,6 +22,7 @@ import type { AbstractAgent, AgentSubscriber } from "@ag-ui/client";
 import type { InspectorOpenSource } from "../lib/telemetry.js";
 import type { InspectorLearningSnapshotV1 } from "@copilotkit/shared";
 import { describe, it, test, expect, vi, beforeEach, afterEach } from "vitest";
+import { render } from "lit";
 
 // --- Types for accessing LitElement-private reactive properties ---
 // WebInspectorElement stores these as private Lit reactive properties.
@@ -138,7 +139,7 @@ type MockMemoryStoreState = {
   context: null;
   sessionId: number;
   available: boolean;
-  realtimeStatus: "connecting" | "connected" | "unavailable";
+  realtimeStatus: "connecting" | "connected" | "degraded" | "unavailable";
 };
 
 function createNoopMemoryStore() {
@@ -3522,7 +3523,7 @@ type MemoryStoreState = {
   context: null;
   sessionId: number;
   available: boolean;
-  realtimeStatus: "connecting" | "connected" | "unavailable";
+  realtimeStatus: "connecting" | "connected" | "degraded" | "unavailable";
 };
 
 /**
@@ -4416,6 +4417,25 @@ describe("WebInspectorElement memories — view states", () => {
     expect(text).toContain("live");
     expect(text).not.toContain("offline");
     expect(text).not.toContain("reconnecting");
+  });
+
+  // The user channel is live, but the project channel is reconnecting. That
+  // is neither "live" nor "offline". The indicator belongs to the legacy
+  // Memory view, so render it on its own.
+  it("shows a distinct 'degraded' indicator when only the project channel is down", async () => {
+    const core = makeCoreWithMemory([], {
+      available: true,
+      realtimeStatus: "degraded",
+    });
+    const el = await mountMemories(core);
+    const host = document.createElement("div");
+    render(el["renderMemoryRealtimeIndicator"](), host);
+
+    expect(host.textContent).not.toContain("offline");
+    expect(host.textContent).toContain("degraded");
+    const indicator = host.querySelector('[data-realtime-status="degraded"]');
+    expect(indicator).not.toBeNull();
+    expect(indicator!.getAttribute("title")).toContain("out of date");
   });
 
   it("does not expose legacy Memory reconnect state", async () => {

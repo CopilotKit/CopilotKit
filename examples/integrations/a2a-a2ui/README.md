@@ -68,6 +68,18 @@ bun run dev
 
 This will start both the UI and agent servers concurrently.
 
+## Before you deploy
+
+This starter has no sign-in, so `npm run dev` listens only on your own machine. Anyone who can reach the UI or the agent can run the agent with your model key. Anyone who also knows a task or conversation ID can read that task or continue that conversation.
+
+Before you make it reachable to others:
+
+- Authenticate callers in front of both the CopilotKit route (`app/api/copilotkit`) and the agent. `npm run start` listens on all interfaces.
+- Use the signed-in caller as the ADK user ID instead of the shared `remote_agent` in `agent/agent.py`.
+- Check the owner of a task before you return it. The A2A SDK's `InMemoryTaskStore` returns any task by ID.
+
+The agent refuses a `--host` that other machines can reach unless you also pass `--allow-unauthenticated`.
+
 ## Available Scripts
 
 The following scripts can also be run using your preferred package manager:
