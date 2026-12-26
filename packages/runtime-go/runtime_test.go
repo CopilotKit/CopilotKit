@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHTTPAgentPreservesUnknownFieldsAndMultilineSSE(t *testing.T) {
@@ -19,6 +20,37 @@ func TestHTTPAgentPreservesUnknownFieldsAndMultilineSSE(t *testing.T) {
 	err := (&HTTPAgent{URL: server.URL}).Run(context.Background(), map[string]any{}, func(e Event) error { events = append(events, e); return nil })
 	if err != nil || len(events) != 1 || object(events[0]["content"])["surface"] != float64(1) {
 		t.Fatalf("events=%v err=%v", events, err)
+	}
+}
+
+func TestHTTPAgentReturnsOnDoneBeforeEOF(t *testing.T) {
+	disconnected := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte("data: {\"type\":\"RUN_STARTED\"}\n\ndata: [DONE]\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(disconnected)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var events []Event
+	err := (&HTTPAgent{URL: server.URL}).Run(ctx, map[string]any{}, func(e Event) error {
+		events = append(events, e)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run after [DONE]: %v", err)
+	}
+	if len(events) != 1 || events[0]["type"] != "RUN_STARTED" {
+		t.Fatalf("unexpected events: %v", events)
+	}
+	select {
+	case <-disconnected:
+	case <-ctx.Done():
+		t.Fatal("upstream connection still open after [DONE]")
 	}
 }
 
