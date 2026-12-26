@@ -9,7 +9,11 @@ import {
   messageGroup,
   messageRow,
 } from "../CopilotChatMessageView";
-import { ScrollPinnedContext } from "../scroll-pinned-context";
+import {
+  ScrollPinnedContext,
+  ScrollPinnedReaderContext,
+} from "../scroll-pinned-context";
+import type { ScrollPinnedReader } from "../scroll-pinned-context";
 import { ScrollElementContext } from "../scroll-element-context";
 
 /**
@@ -94,10 +98,15 @@ function listOfHeight(height: number): CapturedVirtualizer {
   } as unknown as CapturedVirtualizer;
 }
 
-/** The y offset of an element's `translateY(...)` transform, or 0. */
+/**
+ * The y offset of an element's transform, or 0: `translateY(...)` (the held
+ * offset) or `translate3d(0, y, 0)` (a row, placed by the virtualizer).
+ */
 const translateY = (element: HTMLElement | null | undefined) =>
   Number(
-    /translateY\((-?[\d.]+)px\)/.exec(element?.style.transform ?? "")?.[1] ?? 0,
+    /translate(?:Y\(|3d\([^,]+,\s*)(-?[\d.]+)px/.exec(
+      element?.style.transform ?? "",
+    )?.[1] ?? 0,
   );
 
 function message(id: string): Message {
@@ -119,20 +128,25 @@ function Harness({
   isPinnedToBottom,
   initialMessages = [],
   groupMessages,
+  reader = null,
 }: {
   isPinnedToBottom: boolean;
   initialMessages?: Message[];
   groupMessages?: GroupMessages;
+  /** What the pin-to-bottom scroll view would provide. */
+  reader?: ScrollPinnedReader | null;
 }) {
   const [messages, updateMessages] = React.useState(initialMessages);
   setMessages = updateMessages;
   return (
-    <ScrollPinnedContext.Provider value={isPinnedToBottom}>
-      <CopilotChatMessageView
-        messages={messages}
-        groupMessages={groupMessages}
-      />
-    </ScrollPinnedContext.Provider>
+    <ScrollPinnedReaderContext.Provider value={reader}>
+      <ScrollPinnedContext.Provider value={isPinnedToBottom}>
+        <CopilotChatMessageView
+          messages={messages}
+          groupMessages={groupMessages}
+        />
+      </ScrollPinnedContext.Provider>
+    </ScrollPinnedReaderContext.Provider>
   );
 }
 
@@ -140,6 +154,7 @@ function renderMessageView(options: {
   isPinnedToBottom: boolean;
   initialMessages?: Message[];
   groupMessages?: GroupMessages;
+  reader?: ScrollPinnedReader | null;
 }) {
   renderWithCopilotKit({ children: <Harness {...options} /> });
 }
@@ -1113,6 +1128,7 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
         /** Run one animation frame. */
         frame: () => void;
       }) => Promise<void> | void,
+      options: { reader?: ScrollPinnedReader } = {},
     ) {
       let width = 600;
       const container = document.createElement("div");
@@ -1204,6 +1220,7 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
             <ScrollElementContext.Provider value={container}>
               <Harness
                 isPinnedToBottom={false}
+                reader={options.reader}
                 initialMessages={Array.from({ length: 300 }, (_, index) =>
                   message(`m-${index}`),
                 )}
@@ -1231,11 +1248,18 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
                 const drawn = document.querySelector(`[data-index="${index}"]`)
                   ? onScreen(index)
                   : undefined;
+                // A drawn row has been placed by the virtualizer (its
+                // transform); its painted position is then what counts.
                 const element = {
                   isConnected: true,
                   dataset: { index: String(index) },
+                  style: { transform: drawn === undefined ? "" : "placed" },
                   getBoundingClientRect: () =>
-                    ({ height, top: drawn }) as DOMRect,
+                    ({
+                      height,
+                      top: drawn,
+                      bottom: drawn === undefined ? undefined : drawn + height,
+                    }) as DOMRect,
                 } as unknown as Element;
                 instance.resizeItem(
                   index,
@@ -1492,6 +1516,62 @@ describe("CopilotChatMessageView virtual-scroll tuning", () => {
 
         expect(onScreen(290)).toBe(-25);
       });
+    });
+
+    describe("layout in the same frame", () => {
+      it("places the rows and sizes the spacer in the callback that measured a row", async () => {
+        await withListReadAt(200, async ({ idle, onScreen }) => {
+          await idle();
+          const instance = virtualizer();
+          const spacer =
+            document.querySelector<HTMLElement>('[data-index="200"]')!
+              .parentElement!.parentElement!;
+          const before = onScreen(205);
+
+          // Outside act(): no React render runs between the measurement and
+          // the reads below, as none runs before the browser paints.
+          instance.resizeItem(203, 400);
+
+          expect(onScreen(205)).toBe(before + 300);
+          expect(parseFloat(spacer.style.height)).toBe(instance.getTotalSize());
+        });
+      });
+
+      it("tells use-stick-to-bottom about the scroll positions it writes", async () => {
+        const markOwnScroll = vi.fn();
+        await withListReadAt(
+          200,
+          async ({ container, scrollTo, measure, idle }) => {
+            await idle();
+            markOwnScroll.mockClear();
+            scrollTo.mockClear();
+
+            measure(rowsAboveTheReader);
+
+            expect(scrollTo).toHaveBeenCalled();
+            expect(markOwnScroll).toHaveBeenLastCalledWith(container.scrollTop);
+          },
+          { reader: { isPinned: () => false, markOwnScroll } },
+        );
+      });
+    });
+  });
+
+  describe("the pin as it is now", () => {
+    it("is read from the scroll view, not from the last render", () => {
+      let pinned = true;
+      renderMessageView({
+        isPinnedToBottom: true,
+        reader: { isPinned: () => pinned, markOwnScroll: () => {} },
+      });
+      const shouldAdjust =
+        virtualizer().shouldAdjustScrollPositionOnItemSizeChange!;
+      expect(shouldAdjust(itemAt(100), 40, scrolledTo(800))).toBe(false);
+
+      // A wheel-up released the pin synchronously; the list has not
+      // re-rendered since, and a row measured now is already unpinned.
+      pinned = false;
+      expect(shouldAdjust(itemAt(100), 40, scrolledTo(800))).toBe(true);
     });
   });
 });
