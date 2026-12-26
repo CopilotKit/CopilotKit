@@ -10,6 +10,8 @@ import {
 import {
   defineToolCallRenderer,
   ToolCallStatus,
+  useAgent,
+  UseAgentUpdate,
 } from "@copilotkit/react-core/v2";
 import type { ReactToolCallRenderer } from "@copilotkit/react-core/v2";
 import { Check, ChevronRight, Loader2 } from "lucide-react";
@@ -78,7 +80,21 @@ function resolveToolLabel(
 const VISIBLE_TOOL_ACTIVITY = 2;
 
 /**
- * Ordered ids of the tool activity currently mounted, oldest first.
+ * Minimal shape of a conversation message needed to derive canonical
+ * tool-call order from `agent.messages`.
+ */
+export interface ToolActivityMessage {
+  role?: string;
+  toolCalls?: ReadonlyArray<{
+    id?: string;
+    function?: { name?: string };
+    name?: string;
+  }>;
+}
+
+/**
+ * Registry of wildcard tool-activity IDs, ordered by durable conversation
+ * order (`agent.messages`) rather than React mount lifecycle.
  *
  * ## Why a shared registry and not something simpler
  *
@@ -88,16 +104,21 @@ const VISIBLE_TOOL_ACTIVITY = 2;
  *
  *   - CSS (`:nth-last-child`) needs the lines to be siblings. They are not —
  *     ten lines sat under ten different parents, one wrapper each.
- *   - Mount-order counters drift, because a `MESSAGES_SNAPSHOT` at the end of a
- *     run remounts every line at once.
+ *   - Mount-order arrays drift: `CopilotChatMessageView` virtualizes above 50
+ *     messages, unmounting off-screen rows and remounting them when scrolled
+ *     back into view. Deleting on unmount and pushing on remount moved old
+ *     tool calls to the tail of the window and evicted genuinely newer ones.
  *
- * So each line registers its AG-UI `toolCallId` — stable, unique per call, and
- * assigned in emission order — and reads back whether it is still among the
- * last few. `useSyncExternalStore` is what makes the OLDER lines re-render (and
- * so disappear) when a NEW one arrives; a plain module variable would leave
- * them on screen until something else happened to re-render them.
+ * So each wildcard line registers its AG-UI `toolCallId` in `trackedIds`
+ * (and `mountedIds` while mounted), and recency is derived from the durable
+ * chronological order in `agent.messages` (falling back to insertion order
+ * only for mounted IDs not yet reflected in `messages`). Unmounting due to
+ * virtualization leaves `trackedIds` intact; switching threads prunes IDs
+ * that are neither in the active thread's `messages` nor currently mounted.
  */
-const activityOrder: string[] = [];
+const trackedIds = new Set<string>();
+const mountedIds = new Set<string>();
+const fallbackOrder: string[] = [];
 const activityListeners = new Set<() => void>();
 
 const subscribeActivity = (onChange: () => void) => {
@@ -111,6 +132,59 @@ const notifyActivityChanged = () => {
   for (const listener of activityListeners) listener();
 };
 
+function pruneStaleTrackedIds(
+  messages: ReadonlyArray<ToolActivityMessage> | undefined,
+): void {
+  if (!messages || messages.length === 0) return;
+  const activeMessageIds = new Set<string>();
+  for (const message of messages) {
+    if (message.role && message.role !== "assistant") continue;
+    for (const tc of message.toolCalls ?? []) {
+      if (tc.id) activeMessageIds.add(tc.id);
+    }
+  }
+  let changed = false;
+  for (let i = fallbackOrder.length - 1; i >= 0; i--) {
+    const id = fallbackOrder[i];
+    if (!activeMessageIds.has(id) && !mountedIds.has(id)) {
+      fallbackOrder.splice(i, 1);
+      trackedIds.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) notifyActivityChanged();
+}
+
+export function getOrderedToolActivityIds(
+  messages: ReadonlyArray<ToolActivityMessage> | undefined,
+): string[] {
+  if (messages && messages.length > 0) {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const message of messages) {
+      if (message.role && message.role !== "assistant") continue;
+      for (const tc of message.toolCalls ?? []) {
+        const id = tc.id;
+        if (!id) continue;
+        const name = tc.function?.name ?? tc.name ?? "";
+        if (isInternalTool(name)) continue;
+        if (trackedIds.has(id) && !seen.has(id)) {
+          seen.add(id);
+          ordered.push(id);
+        }
+      }
+    }
+    for (const id of fallbackOrder) {
+      if (mountedIds.has(id) && trackedIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ordered.push(id);
+      }
+    }
+    return ordered;
+  }
+  return fallbackOrder.filter((id) => trackedIds.has(id));
+}
+
 /**
  * Whether this line is recent enough to still be shown.
  *
@@ -122,10 +196,23 @@ const notifyActivityChanged = () => {
  * effect. Read this together with `useIsRecentToolActivity` — the two halves
  * are one mechanism, and splitting them is what caused the flash.
  */
-const isRecentActivity = (toolCallId: string): boolean => {
-  const index = activityOrder.indexOf(toolCallId);
-  return index === -1 || index >= activityOrder.length - VISIBLE_TOOL_ACTIVITY;
+const isRecentActivity = (
+  toolCallId: string,
+  messages?: ReadonlyArray<ToolActivityMessage>,
+): boolean => {
+  if (!trackedIds.has(toolCallId)) return true;
+  const ordered = getOrderedToolActivityIds(messages);
+  const index = ordered.indexOf(toolCallId);
+  return index === -1 || index >= ordered.length - VISIBLE_TOOL_ACTIVITY;
 };
+
+/** Reset module-level registry state (for unit tests only). */
+export function _resetToolActivityRegistryForTests(): void {
+  trackedIds.clear();
+  mountedIds.clear();
+  fallbackOrder.length = 0;
+  activityListeners.clear();
+}
 
 /**
  * `useLayoutEffect`, except on the server where React warns that it does
@@ -137,6 +224,17 @@ const useIsomorphicLayoutEffect =
   typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 function useIsRecentToolActivity(toolCallId: string, track: boolean): boolean {
+  const { agent } = useAgent({
+    updates: [UseAgentUpdate.OnMessagesChanged],
+  });
+  const messages = agent?.messages as
+    | ReadonlyArray<ToolActivityMessage>
+    | undefined;
+
+  useEffect(() => {
+    pruneStaleTrackedIds(messages);
+  }, [messages]);
+
   /**
    * LAYOUT effect, not a passive one, and this is load-bearing.
    *
@@ -156,21 +254,20 @@ function useIsRecentToolActivity(toolCallId: string, track: boolean): boolean {
     // Internal tools must not take a slot: two filtered `agui` calls would
     // otherwise fill the window and blank out the real activity behind them.
     if (!track) return;
-    if (!activityOrder.includes(toolCallId)) {
-      activityOrder.push(toolCallId);
+    mountedIds.add(toolCallId);
+    if (!trackedIds.has(toolCallId)) {
+      trackedIds.add(toolCallId);
+      fallbackOrder.push(toolCallId);
       notifyActivityChanged();
     }
     return () => {
-      const index = activityOrder.indexOf(toolCallId);
-      if (index === -1) return;
-      activityOrder.splice(index, 1);
-      notifyActivityChanged();
+      mountedIds.delete(toolCallId);
     };
   }, [toolCallId, track]);
 
   return useSyncExternalStore(
     subscribeActivity,
-    () => isRecentActivity(toolCallId),
+    () => isRecentActivity(toolCallId, messages),
     // Server render: nothing has registered, so every line is "newest".
     () => true,
   );
@@ -208,6 +305,12 @@ function useIsRecentToolActivity(toolCallId: string, track: boolean): boolean {
 export function useToolCallsAllAgedOut(
   toolCalls: ReadonlyArray<{ id?: string; function?: { name?: string } }>,
 ): boolean {
+  const { agent } = useAgent({
+    updates: [UseAgentUpdate.OnMessagesChanged],
+  });
+  const messages = agent?.messages as
+    | ReadonlyArray<ToolActivityMessage>
+    | undefined;
   const key = toolCalls
     .map((tc) => `${tc.id ?? ""}:${tc.function?.name ?? ""}`)
     .join("|");
@@ -219,7 +322,7 @@ export function useToolCallsAllAgedOut(
         const name = tc.function?.name ?? "";
         if (isInternalTool(name)) return true;
         const id = tc.id ?? "";
-        return activityOrder.includes(id) && !isRecentActivity(id);
+        return trackedIds.has(id) && !isRecentActivity(id, messages);
       }),
     () => false,
   );
