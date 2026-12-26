@@ -224,19 +224,18 @@ export function useRenderToolCall() {
       // Find the render config for this tool call by name
       // For rendering, we show all tool calls regardless of agentId
       // The agentId scoping only affects handler execution (in core)
-      // Priority order:
-      // 1. Exact match by name (prefer agent-specific if multiple exist)
-      // 2. Wildcard (*) renderer
+      // Named renderers always take precedence over wildcards.
       const exactMatches = renderToolCalls.filter(
         (rc) => rc.name === toolCall.function.name,
       );
+      const matches = exactMatches.length
+        ? exactMatches
+        : renderToolCalls.filter((rc) => rc.name === "*");
 
-      // If multiple renderers with same name exist, prefer the one matching our agentId
       const renderConfig =
-        exactMatches.find((rc) => rc.agentId === agentId) ||
-        exactMatches.find((rc) => !rc.agentId) ||
-        exactMatches[0] ||
-        renderToolCalls.find((rc) => rc.name === "*");
+        matches.find((rc) => rc.agentId === agentId) ||
+        matches.find((rc) => !rc.agentId) ||
+        matches[0];
 
       // No per-tool or wildcard renderer registered → render nothing.
       // Showing an unhandled tool call is opt-in: register a named/wildcard
