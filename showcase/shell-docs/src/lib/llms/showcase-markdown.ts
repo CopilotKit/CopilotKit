@@ -55,7 +55,7 @@ export function expandShowcase(body: string, page: ShowcasePage): string {
   let out = filterBlocks(
     body,
     "FrontendOnly",
-    (attrs) => attrs.frontend === scope.frontend,
+    (attrs) => (attrs.frontend === scope.frontend) !== (attrs.not === true),
   );
   out = filterBlocks(
     out,
