@@ -318,6 +318,9 @@ export function useGenerativeUIRoot(
   useEffect(() => {
     if (!core) return;
     const watched = new WeakSet<AbstractAgent>();
+    // The watched agents that had a run. Before its first run, an agent can
+    // only restore history, and that must not start its function calls.
+    const started = new WeakSet<AbstractAgent>();
     const agentSubscriptions: Array<{ unsubscribe(): void }> = [];
     let envelopeId: string | undefined;
     // The inspector reads the catalog, the surfaces, and the runs from it.
@@ -393,7 +396,30 @@ export function useGenerativeUIRoot(
       }
       core.functionCalls.run(agent, requests, messages, running);
     };
+    const watch = (agent: AbstractAgent) => {
+      if (watched.has(agent)) return;
+      watched.add(agent);
+      agentSubscriptions.push(
+        agent.subscribe({
+          // Also fires for `agent.runAgent()`, which core does not see.
+          onRunInitialized: () => {
+            started.add(agent);
+          },
+          onMessagesChanged: ({ messages }) => {
+            if (started.has(agent)) {
+              readMessages(agent, messages, agent.isRunning);
+            }
+          },
+          // The last message is final now. An open fence in it is final
+          // too, so its surface is no longer "streaming". The function
+          // calls of the run get their answers now.
+          onRunFinalized: () => readMessages(agent, agent.messages, false),
+          onRunFailed: () => readMessages(agent, agent.messages, false),
+        }),
+      );
+    };
     const subscription = copilotkit.subscribe({
+      onAgentsChanged: ({ agents }) => Object.values(agents).forEach(watch),
       // Core awaits this before it reads the properties for the run, so the
       // envelope set here goes with this run. Tool-call follow-up runs do not
       // fire it. The scoped entry stays until the next run start replaces it,
@@ -402,24 +428,13 @@ export function useGenerativeUIRoot(
         core.manager.setActiveThread(agent.threadId);
         const latest = configRef.current;
         if (latest) setEnvelope(agent, latest);
-        if (!watched.has(agent)) {
-          watched.add(agent);
-          agentSubscriptions.push(
-            agent.subscribe({
-              onMessagesChanged: ({ messages }) =>
-                readMessages(agent, messages, agent.isRunning),
-              // The last message is final now. An open fence in it is final
-              // too, so its surface is no longer "streaming". The function
-              // calls of the run get their answers now.
-              onRunFinalized: () => readMessages(agent, agent.messages, false),
-              onRunFailed: () => readMessages(agent, agent.messages, false),
-            }),
-          );
-        }
+        watch(agent);
+        started.add(agent);
         // The run starts now, but the agent is not marked as running yet.
         readMessages(agent, agent.messages, true);
       },
     });
+    Object.values(copilotkit.agents).forEach(watch);
     return () => {
       subscription.unsubscribe();
       for (const s of agentSubscriptions) s.unsubscribe();
