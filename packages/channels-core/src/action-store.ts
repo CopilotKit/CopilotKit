@@ -90,9 +90,13 @@ export class InMemoryActionStore implements ActionStore {
         }
       }
     }
+    if (ttlMs !== undefined && ttlMs <= 0) {
+      this.map.delete(id);
+      return;
+    }
     this.map.set(id, {
       snap,
-      expiresAt: ttlMs ? Date.now() + ttlMs : undefined,
+      expiresAt: ttlMs !== undefined ? Date.now() + ttlMs : undefined,
     });
   }
   async get(id: string): Promise<ActionSnapshot | undefined> {
