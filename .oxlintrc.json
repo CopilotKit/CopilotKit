@@ -553,6 +553,15 @@
       }
     },
     {
+      // Also reported at line 1 for the missing strictNullChecks. The verdicts
+      // in this file are true, false or undefined, which its types cannot show.
+      "files": ["packages/runtime/src/agent/check-tool-arguments.ts"],
+      "rules": {
+        "typescript/no-unnecessary-condition": "off",
+        "typescript/no-unnecessary-boolean-literal-compare": "off"
+      }
+    },
+    {
       "files": [
         "showcase/shell-dashboard/src/**/*.{ts,tsx}",
         "showcase/shell-docs/src/**/*.{ts,tsx}",

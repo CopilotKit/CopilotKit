@@ -20,6 +20,10 @@ import type {
 } from "@ag-ui/client";
 import { contentToText, EventType } from "@ag-ui/client";
 import { randomUUID } from "@copilotkit/shared";
+import {
+  toolArgumentsProblem,
+  withoutOptionalNulls,
+} from "../check-tool-arguments";
 import { createStateEventNormalizer } from "../state-delta";
 import {
   aggregateRunUsage,
@@ -372,6 +376,50 @@ function sanitizeClientToolSchema(schema: unknown): unknown {
 }
 
 /**
+ * The JSON Schema of a client's tool, with the runtime's own argument check
+ * attached. `chat()` runs an attached check (Standard Schema) in place of its
+ * full JSON Schema validator. The schema comes from the client, so the check
+ * on it is bounded.
+ *
+ * `~standard` is not enumerable: the result still reads, copies and
+ * serializes as the plain JSON Schema.
+ */
+function withArgumentCheck(
+  toolName: string,
+  schema: unknown,
+  dropOptionalNulls: boolean,
+): unknown {
+  if (typeof schema !== "object" || schema === null) return schema;
+  const validate = (value: unknown) => {
+    const problem = toolArgumentsProblem(schema, value);
+    if (problem === undefined) return { value };
+    if (dropOptionalNulls) {
+      const repaired = withoutOptionalNulls(schema, value);
+      if (toolArgumentsProblem(schema, repaired) === undefined) {
+        return { value: repaired };
+      }
+    }
+    // Thrown, because `chat()` answers returned issues by running its own
+    // validator to repair the arguments.
+    throw new Error(`Input validation failed for tool ${toolName}: ${problem}`);
+  };
+  const toJsonSchema = () => schema;
+  return Object.defineProperty(
+    Array.isArray(schema) ? [...schema] : { ...schema },
+    "~standard",
+    {
+      enumerable: false,
+      value: {
+        version: 1,
+        vendor: "copilotkit",
+        validate,
+        jsonSchema: { input: toJsonSchema, output: toJsonSchema },
+      },
+    },
+  );
+}
+
+/**
  * The system prompt of BuiltInAgent's classic mode: `prompt`, then the
  * context, then the state, joined into one string. Empty when there is
  * nothing to add. Any state other than `undefined`, `null`, or an empty
@@ -551,9 +599,10 @@ export function convertInputToTanStackAI(
     __toolSide: "client",
     name: t.name,
     description: t.description,
+    // Classic mode never repairs arguments; a factory's `chat()` does.
     inputSchema: isClassic
-      ? t.parameters
-      : sanitizeClientToolSchema(t.parameters),
+      ? withArgumentCheck(t.name, t.parameters, false)
+      : withArgumentCheck(t.name, sanitizeClientToolSchema(t.parameters), true),
   }));
 
   return { messages, systemPrompts, tools };
