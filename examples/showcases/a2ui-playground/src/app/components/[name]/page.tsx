@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SITE_URL } from "@/lib/site";
 import { notFound } from "next/navigation";
 import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { highlight } from "sugar-high";
@@ -54,11 +55,13 @@ export async function generateMetadata({
     return {
       title: `${name} | A2UI Components`,
       description: definitions[name].description,
+      alternates: { canonical: `${SITE_URL}/components/${name}` },
     };
   if (isStandardName(name))
     return {
       title: `${name} | A2UI Components`,
       description: firstSentence(standardDescription(name)),
+      alternates: { canonical: `${SITE_URL}/components/${name}` },
     };
   return {};
 }

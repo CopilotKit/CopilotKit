@@ -5,11 +5,13 @@ import { expandSample, MACRO_SAMPLES } from "@/a2ui/macros/samples";
 import { MacroPreview } from "@/components/docs/macro-preview";
 import { CodeBlock } from "@/components/start/code-block";
 import { toExpress } from "@/agent/express";
+import { SITE_URL } from "@/lib/site";
 
 export const metadata = {
   title: "Macros | A2UI Components",
   description:
     "A2UI 1.0 macros: one call from the model, expanded on the server into standard components, so the client needs no code for them.",
+  alternates: { canonical: `${SITE_URL}/components/macros` },
 };
 
 function C({ children }: { children: React.ReactNode }) {
