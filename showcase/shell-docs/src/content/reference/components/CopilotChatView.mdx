@@ -123,6 +123,16 @@ Pass a `children` function to get the `messageView`, `input`, `scrollView`, and 
 
 </PropertyReference>
 
+<PropertyReference name="pageKeysScrollTranscript" type="boolean" default="false">
+  When `true`, Page Up and Page Down typed in the input scroll the transcript by
+  a page instead of moving the caret, as in other chat apps. Works with the
+  default `"pin-to-bottom"` auto-scroll. When `false`, the page keys keep their
+  browser behavior in the input.
+
+`CopilotChat`, `CopilotSidebar` and `CopilotPopup` accept it too and pass it to their view: `<CopilotChat pageKeysScrollTranscript />`.
+
+</PropertyReference>
+
 <PropertyReference name="isRunning" type="boolean">
   Whether the agent is currently processing. When `true`, the input shows a stop
   button and the message view displays a typing cursor on the latest assistant
@@ -252,6 +262,7 @@ function Chat({ messages, isRunning }) {
 ## Behavior
 
 - **Auto-scroll**: When `autoScroll` is `true`, the view uses a stick-to-bottom strategy that keeps the latest message visible. A scroll-to-bottom button appears when the user scrolls up.
+- **Page keys in the input**: With `pageKeysScrollTranscript` and the default auto-scroll mode, Page Up and Page Down typed in the input scroll the transcript by a page, as in other chat apps. Page Up leaves the bottom, like scrolling up with the wheel, so a streaming reply does not pull the view back down. The arrow keys, and page keys pressed with a modifier, stay with the input. Without `pageKeysScrollTranscript`, the page keys stay with the input.
 - **Welcome screen**: When `messages` is empty, no `queuedMessages` are waiting, and `welcomeScreen` is not `false`, a welcome screen is rendered in place of the transcript. The welcome screen also stays hidden while the thread connects (`isConnecting`) and when the chat targets a specific thread (`hasExplicitThreadId`). The welcome screen receives the `input` and `suggestionView` elements so they can be placed within the welcome layout.
 - **Connecting state**: While a thread's initial connect is in flight and no messages have arrived, the `connectingIndicator` is rendered in the transcript area. The root element exposes `data-copilot-connecting="true"` for the duration of the connect, so apps can style their own loading state with CSS.
 - **Input container positioning**: The input container is absolutely positioned at the bottom of the chat, and the scroll area pads its content to avoid overlap.
