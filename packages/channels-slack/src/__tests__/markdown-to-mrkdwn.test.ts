@@ -25,6 +25,17 @@ describe("markdownToMrkdwn", () => {
     expect(markdownToMrkdwn("### Sub")).toBe("*Sub*");
   });
 
+  it("bold inside a heading does not double the asterisks", () => {
+    expect(markdownToMrkdwn("## **Title**")).toBe("*Title*");
+    expect(markdownToMrkdwn("## __Title__")).toBe("*Title*");
+    expect(markdownToMrkdwn("### Step 1: **Install** the CLI")).toBe(
+      "*Step 1: Install the CLI*",
+    );
+    expect(markdownToMrkdwn("## [**Docs**](https://x.com/d)\n**body**")).toBe(
+      "*<https://x.com/d|Docs>*\n*body*",
+    );
+  });
+
   it("[text](url) → <url|text>", () => {
     expect(markdownToMrkdwn("see [docs](https://x.com/d)")).toBe(
       "see <https://x.com/d|docs>",
