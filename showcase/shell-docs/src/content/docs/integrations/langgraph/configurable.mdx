@@ -55,6 +55,14 @@ identifier.
 Set graph configuration in backend code after validating any input that
 influences it. Do not accept a browser-supplied configuration object wholesale.
 
+<Callout type="info">
+  Starting with `@ag-ui/langgraph` 0.0.47, CopilotKit's v1 `LangGraphAgent`
+  ignores `forwardedProps.config` and `forwardedProps.durability` from
+  `useCoAgent`. Move settings such as `recursion_limit` to `assistantConfig`
+  and set `durability` separately on the server-side agent. If a setting varies
+  per run, validate the request and choose an allowed value on the server.
+</Callout>
+
 <Tabs groupId="language_langgraph_agent" items={['Python', 'TypeScript']} default="Python" persist>
   <Tab value="Python">
     For a self-hosted AG-UI endpoint, construct a request-local
