@@ -100,7 +100,15 @@ export type {
   NativePayload,
   StagedFile,
   StageFileArgs,
+  ConversationAddress,
+  SlackConversationAddress,
+  TeamsConversationAddress,
+  OpenDirectInput,
+  AddressedTarget,
+  PlatformEvent,
+  PlatformEventAuthorization,
 } from "./platform-adapter.js";
+export { NotInstalledError, NotReachableError } from "./platform-adapter.js";
 
 // Slash commands
 export {

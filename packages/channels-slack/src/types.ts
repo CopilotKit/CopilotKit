@@ -22,6 +22,12 @@ export interface ReplyTarget {
    * indicator a thread to attach to.
    */
   statusTs?: string;
+  /** Slack workspace (team) the turn came from; set in multi-workspace mode. */
+  teamId?: string;
+  /** Enterprise Grid org the workspace belongs to, if any. */
+  enterpriseId?: string;
+  /** True when the app is installed org-wide on the Enterprise Grid org. */
+  isEnterpriseInstall?: boolean;
 }
 
 /**
@@ -63,6 +69,14 @@ export interface SlackFeedback {
   threadTs?: string;
   /** ts of the streamed reply message the feedback is about. */
   messageTs: string;
+  /**
+   * Workspace the click came from. Set only in multi-workspace mode
+   * (`authorize`), where channel ids are workspace-scoped.
+   */
+  teamId?: string;
+  enterpriseId?: string;
+  /** True when the app is installed org-wide on the Enterprise Grid org. */
+  isEnterpriseInstall?: boolean;
 }
 
 /**
@@ -145,6 +159,7 @@ export function resolveSlackRespondToOptions(
  *
  * - For a channel thread: `{ channelId, scope: <threadTs> }`
  * - For a DM:             `{ channelId, scope: "dm" }`
+ * - For a top-level channel address: `{ channelId, scope: "channel" }`
  *
  * The store uses the pair as a string key; conversations from different
  * channels never collide.
@@ -152,10 +167,47 @@ export function resolveSlackRespondToOptions(
 export interface ConversationKey {
   channelId: string;
   scope: string;
+  /** Slack workspace (team) the conversation lives in; set in multi-workspace mode. */
+  teamId?: string;
+  /**
+   * Enterprise Grid org of the workspace; set in multi-workspace mode. Used to
+   * resolve the workspace's installation only, never part of the store key.
+   */
+  enterpriseId?: string;
+  /** True for an org-wide Enterprise Grid install; set in multi-workspace mode. */
+  isEnterpriseInstall?: boolean;
+}
+
+/** Identity of the Slack workspace and bot that produced an event. */
+export interface SlackWorkspaceRef {
+  teamId?: string;
+  enterpriseId?: string;
+  /** True when the app is installed org-wide on the Enterprise Grid org. */
+  isEnterpriseInstall?: boolean;
+  appId?: string;
+  botUserId?: string;
+  botId?: string;
 }
 
 /** Sentinel scope used for DMs (DMs are flat — no thread). */
 export const DM_SCOPE = "dm";
+
+/**
+ * Sentinel scope of a top-level (unthreaded) channel conversation, such as a
+ * proactive run on a channel address with no `threadTs`. Like
+ * {@link DM_SCOPE} it names no Slack thread.
+ */
+export const CHANNEL_SCOPE = "channel";
+
+/**
+ * Whether a conversation scope is a Slack message ts (a thread root whose
+ * replies the Web API can read). Sentinel scopes ({@link DM_SCOPE},
+ * {@link CHANNEL_SCOPE}, a slash command's `slash::<user>`) are not, and must
+ * never be sent to Slack as a `ts`.
+ */
+export function isThreadScope(scope: string): boolean {
+  return /^\d+(\.\d+)?$/.test(scope);
+}
 
 /**
  * What the listener emits per turn. Everything downstream of the listener
@@ -181,4 +233,6 @@ export interface IncomingTurn {
    * a random id; that would defeat dedup).
    */
   eventId?: string;
+  /** Workspace and bot identity of the event, taken from Bolt's listener args. */
+  workspace?: SlackWorkspaceRef;
 }

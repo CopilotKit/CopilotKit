@@ -22,6 +22,96 @@ export type ReplyTarget = unknown;
 /** Opaque native payload produced by an adapter's render(). */
 export type NativePayload = unknown;
 
+/** Durable, JSON-safe address of a Slack conversation. */
+export interface SlackConversationAddress {
+  platform: "slack";
+  teamId: string;
+  enterpriseId?: string;
+  /** True for an Enterprise Grid org-wide install. */
+  isEnterpriseInstall?: boolean;
+  channel: string;
+  threadTs?: string;
+}
+
+/** Durable, JSON-safe address of a Teams conversation. */
+export interface TeamsConversationAddress {
+  platform: "teams";
+  tenantId: string;
+  serviceUrl: string;
+  conversationId: string;
+  conversationType: "personal" | "groupChat" | "channel";
+  replyToId?: string;
+}
+
+/** Durable, JSON-safe address from which an adapter can rebuild a reply target. */
+export type ConversationAddress =
+  | SlackConversationAddress
+  | TeamsConversationAddress;
+
+/** Input for opening a direct conversation with a user. */
+export type OpenDirectInput =
+  | {
+      platform: "slack";
+      teamId: string;
+      enterpriseId?: string;
+      /** True for an Enterprise Grid org-wide install. */
+      isEnterpriseInstall?: boolean;
+      userId: string;
+    }
+  | { platform: "teams"; tenantId: string; userId: string; serviceUrl: string };
+
+/** A rebuilt reply target plus the conversation key its decoders report. */
+export interface AddressedTarget {
+  target: ReplyTarget;
+  conversationKey: string;
+}
+
+/** The platform workspace/tenant has no installation. */
+export class NotInstalledError extends Error {
+  readonly platform: string;
+  constructor(platform: string, message?: string) {
+    super(message ?? `${platform} workspace is not installed`);
+    this.name = "NotInstalledError";
+    this.platform = platform;
+  }
+}
+
+/** The platform conversation cannot be reached. */
+export class NotReachableError extends Error {
+  readonly platform: string;
+  constructor(platform: string, message?: string) {
+    super(message ?? `${platform} conversation is not reachable`);
+    this.name = "NotReachableError";
+    this.platform = platform;
+  }
+}
+
+/** One identity the platform says an event is authorized for. */
+export interface PlatformEventAuthorization {
+  teamId?: string;
+  userId?: string;
+  isBot: boolean;
+}
+
+/** A raw platform event routed to {@link IngressSink.onPlatformEvent}. */
+export interface PlatformEvent {
+  /** Provider label; selects the `onPlatformEvent` handlers that receive it. */
+  platform: string;
+  /**
+   * The installation the event belongs to, resolved by the same rule as the
+   * adapter's turns. `id` is absent when the event names no workspace.
+   */
+  workspace: {
+    id?: string;
+    enterpriseId?: string;
+    isEnterpriseInstall?: boolean;
+  };
+  eventId?: string;
+  type: string;
+  payload: unknown;
+  authorizations?: () => Promise<PlatformEventAuthorization[]>;
+}
+
 export interface SurfaceCapabilities {
   /** This adapter can deliver provider messages through `onTurn`. */
   supportsMessageEvents?: boolean;
@@ -167,6 +257,16 @@ export interface IncomingTurn extends IngressEventBase, IngressIds {
    */
   contentParts?: AgentContentPart[];
   platform: string;
+  /**
+   * Called once when channel core accepts this turn: after the ingress dedup
+   * check and the concurrency gate pass, before any handler runs. It is not
+   * called for a duplicate delivery or a turn dropped under
+   * `concurrency: "drop"`. An adapter that keeps its own transcript can
+   * record the inbound message here so only accepted turns are stored. Only
+   * a sink with {@link IngressSink.callsOnAccepted} calls it. When it throws,
+   * the turn fails and the delivery is not marked seen, so a retry can run.
+   */
+  onAccepted?: () => void | Promise<void>;
 }
 
 export interface InteractionEvent extends IngressEventBase, IngressIds {
@@ -277,6 +377,12 @@ export interface ModalSubmitResult {
 }
 
 export interface IngressSink {
+  /**
+   * True when {@link onTurn} calls {@link IncomingTurn.onAccepted} for every
+   * turn it accepts. Absent on older sinks; an adapter then does its accept
+   * work before calling `onTurn`.
+   */
+  readonly callsOnAccepted?: boolean;
   onTurn(turn: IncomingTurn): void | Promise<void>;
   onInteraction(evt: InteractionEvent): void | Promise<void>;
   /** A provider installation or conversation activation became usable. */
@@ -295,10 +401,14 @@ export interface IngressSink {
   onModalSubmit(evt: IncomingModalSubmit): Promise<ModalSubmitResult | void>;
   /** A modal was dismissed. Adapters without `view_closed` never call it. */
   onModalClose(evt: IncomingModalClose): void | Promise<void>;
+  /** A raw platform event (install, uninstall, membership change, ...). Optional. */
+  onPlatformEvent?(evt: PlatformEvent): Promise<void>;
 }
 
 export interface UserQuery {
   query: string;
+  /** The thread's reply target, so multi-workspace adapters can pick the workspace. */
+  target?: ReplyTarget;
 }
 
 /** A resolved agent session for a conversation (the adapter may build the agent's history from its own state). */
@@ -337,6 +447,8 @@ export interface ConversationStore {
 export interface AdapterStartContext {
   /** The channel's declared name (`createChannel({ name })`), when set. */
   channelName?: string;
+  /** The store the Channel resolved in `ɵruntime.start()`. */
+  stateStore?: StateStore;
 }
 
 export interface StagedFile {
@@ -357,6 +469,17 @@ export interface PlatformAdapter {
   readonly supportsJsxImages?: boolean;
 
   readonly platform: string;
+  /** Defined only when the adapter was created in handler mode. */
+  handler?(request: Request): Promise<Response>;
+  /** Durable address of a reply target, or undefined when it has none. */
+  addressOf?(target: ReplyTarget): ConversationAddress | undefined;
+  /**
+   * Rebuild the reply target plus the conversation key its decoders report, so
+   * actions route back to the conversation.
+   */
+  targetFor?(address: ConversationAddress): Promise<AddressedTarget>;
+  /** Open a direct conversation with a user and return its address. */
+  openDirect?(input: OpenDirectInput): Promise<ConversationAddress>;
   readonly capabilities: SurfaceCapabilities;
   readonly ackDeadlineMs: number;
   /** Return the trusted canonical Thread bound to an opaque reply target. */

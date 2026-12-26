@@ -26,6 +26,7 @@ export type {
   SlackMentionReplyMode,
   SlackRespondToOptions,
   SlackThreadReplyMode,
+  SlackWorkspaceRef,
 } from "./types.js";
 export {
   DEFAULT_SLACK_RESPOND_TO_OPTIONS,
@@ -81,6 +82,11 @@ export { lookupSlackUserTool, defaultSlackTools } from "./built-in-tools.js";
 
 export { slack, SlackAdapter } from "./adapter.js";
 export type { SlackAdapterOptions } from "./adapter.js";
+export type {
+  SlackInstallation,
+  SlackAuthorize,
+  SlackAuthorizeSource,
+} from "./workspaces.js";
 
 export { createRunRenderer } from "./event-renderer.js";
 export type { SlackRenderTransport } from "./render/transport.js";

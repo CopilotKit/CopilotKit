@@ -1,4 +1,8 @@
-import type { PlatformAdapter, ReplyTarget } from "./platform-adapter.js";
+import type {
+  ConversationAddress,
+  PlatformAdapter,
+  ReplyTarget,
+} from "./platform-adapter.js";
 import { ActionInitiatorMismatchError } from "./action-registry.js";
 import type { ActionRegistry, ChoiceGate } from "./action-registry.js";
 import type {
@@ -194,6 +198,12 @@ export interface ThreadDeps {
   defaultPrompt?: string;
   user: ApplicationUser | null;
   actor: ProviderActor;
+  /**
+   * Set on a Thread from `channel.thread(address)`, which no actor started:
+   * `awaitChoice` and the run chains it starts default to `answerableBy:
+   * "conversation"` instead of {@link DEFAULT_AWAIT_CHOICE_ANSWERABLE_BY}.
+   */
+  noInitiator?: boolean;
   /** Declared Channel identity bound to one-use continuations. */
   channelName: string;
   /** Trusted canonical Thread identity bound to one-use continuations. */
@@ -313,6 +323,8 @@ export class Thread implements ThreadInterface {
   readonly conversationKey: string;
   /** Mirrors the adapter's `supportsBlockingChoice` capability (see SurfaceCapabilities). */
   readonly supportsBlockingChoice?: boolean;
+  /** Durable address of this conversation, when the adapter can derive one. */
+  readonly address?: ConversationAddress;
   private readonly store: StateStore;
   private implicitInboundConsumed = false;
   private activeContinuation?: ActionContinuationContext;
@@ -324,6 +336,7 @@ export class Thread implements ThreadInterface {
     this.supportsBlockingChoice =
       deps.adapter.capabilities.supportsBlockingChoice;
     this.store = deps.state;
+    this.address = deps.adapter.addressOf?.(deps.replyTarget);
   }
 
   private async bindForPost(ui: Renderable) {
@@ -808,7 +821,12 @@ export class Thread implements ThreadInterface {
 
   /** Resolve a platform user by free-form query (returns `undefined` when unsupported). */
   lookupUser(query: string): Promise<ProviderActor | undefined> {
-    return this.trackOperation(() => this.deps.adapter.lookupUser({ query }));
+    return this.trackOperation(() =>
+      this.deps.adapter.lookupUser({
+        query,
+        target: this.deps.replyTarget,
+      }),
+    );
   }
 
   /**
@@ -817,7 +835,9 @@ export class Thread implements ThreadInterface {
    * offered for that control.
    *
    * `options.answerableBy` decides who may answer (default
-   * {@link DEFAULT_AWAIT_CHOICE_ANSWERABLE_BY}): `"initiator"` accepts only
+   * {@link DEFAULT_AWAIT_CHOICE_ANSWERABLE_BY}, or `"conversation"` on a
+   * Thread from `channel.thread(address)` and in run chains started on one,
+   * since no actor started those): `"initiator"` accepts only
    * the provider account that started the turn, matched by its id (its
    * `kind` is never consulted), and rejects at once with
    * {@link ChannelChoiceInitiatorUnknownError} when that actor has no id;
@@ -851,7 +871,15 @@ export class Thread implements ThreadInterface {
     }
     const { signal } = options;
     const answerableBy =
-      options.answerableBy ?? DEFAULT_AWAIT_CHOICE_ANSWERABLE_BY;
+      options.answerableBy ??
+      (this.activeContinuation
+        ? continuationDefaultAnswerableBy(
+            this.activeContinuation,
+            DEFAULT_AWAIT_CHOICE_ANSWERABLE_BY,
+          )
+        : this.deps.noInitiator
+          ? "conversation"
+          : DEFAULT_AWAIT_CHOICE_ANSWERABLE_BY);
     if (answerableBy !== "initiator" && answerableBy !== "conversation") {
       return Promise.reject(
         new RangeError(
@@ -1042,6 +1070,9 @@ export class Thread implements ThreadInterface {
           threadId: this.deps.threadId,
           runChainId: globalThis.crypto.randomUUID(),
           initiator: { user: this.deps.user, actor: this.deps.actor },
+          ...(this.deps.noInitiator
+            ? { defaultAnswerableBy: "conversation" as const }
+            : {}),
         };
         this.activeContinuation = continuation;
         try {
@@ -1066,8 +1097,9 @@ export class Thread implements ThreadInterface {
    * Re-enter the interrupted run this click's action continues, consuming the
    * action.
    *
-   * `options.answerableBy` decides who may resume (default `"initiator"`):
-   * `"initiator"` accepts only the provider account that started the run
+   * `options.answerableBy` decides who may resume (default `"initiator"`,
+   * or `"conversation"` for a chain started on a Thread from
+   * `channel.thread(address)`, which no actor started): `"initiator"` accepts only the provider account that started the run
    * chain, matched by its id. Any other account gets
    * {@link ActionInitiatorMismatchError}, which the Channel reports as a
    * refused click; the action is not consumed, so the initiator can still use
@@ -1093,6 +1125,9 @@ export class Thread implements ThreadInterface {
         threadId: claimed.threadId,
         runChainId: claimed.runChainId,
         initiator: claimed.initiator,
+        ...(claimed.defaultAnswerableBy === "conversation"
+          ? { defaultAnswerableBy: "conversation" as const }
+          : {}),
       };
       this.activeContinuation = continuation;
       // Echo the originating interrupt back to the agent. Some AG-UI bridges
@@ -1148,8 +1183,12 @@ export class Thread implements ThreadInterface {
         ? undefined
         : { user: options.memory.user, project: options.memory.project };
     const subject = options?.subject;
-    const answerableBy = options?.answerableBy ?? "initiator";
-    if (answerableBy !== "initiator" && answerableBy !== "conversation") {
+    const answerableByOption = options?.answerableBy;
+    if (
+      answerableByOption !== undefined &&
+      answerableByOption !== "initiator" &&
+      answerableByOption !== "conversation"
+    ) {
       throw new RangeError(
         'resume answerableBy must be "initiator" or "conversation"',
       );
@@ -1165,6 +1204,9 @@ export class Thread implements ThreadInterface {
       actionId,
       binding,
     );
+    const answerableBy =
+      answerableByOption ??
+      continuationDefaultAnswerableBy(available, "initiator");
     if (answerableBy === "initiator") {
       const initiator = initiatorId(available.initiator.actor);
       if (initiator === undefined) {
@@ -1509,6 +1551,20 @@ export interface ChoiceWaiter {
  * or the `"unknown"` placeholder adapters use for an unidentified sender):
  * nobody could then be matched against it.
  */
+/**
+ * Who may answer in a run chain when the call does not say: `"conversation"`
+ * only for a chain marked as started with no initiating actor; anything else
+ * (absent, or a value this version does not know) keeps `fallback`.
+ */
+function continuationDefaultAnswerableBy(
+  continuation: Pick<ActionContinuationContext, "defaultAnswerableBy">,
+  fallback: ChoiceAnswerableBy,
+): ChoiceAnswerableBy {
+  return continuation.defaultAnswerableBy === "conversation"
+    ? "conversation"
+    : fallback;
+}
+
 function initiatorId(actor: ProviderActor): string | undefined {
   if (!actor.id || actor.id === "unknown") return undefined;
   return actor.id;
