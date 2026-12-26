@@ -21,11 +21,16 @@ export interface RuntimeConfig {
   /** Showcase shell host — used to build Demo / Code / docs-shell links. */
   shellUrl: string;
   /**
-   * Client DIRECT ops base URL — an opt-in escape hatch for direct
-   * cross-origin calls (e.g. local dev hitting a remote harness),
-   * sourced from `NEXT_PUBLIC_OPS_DIRECT_BASE_URL`. Defaults to "" so
-   * `ops-api.ts:resolveBaseUrl()` falls through to the same-origin
-   * `/api/ops` proxy.
+   * Client DIRECT ops base URL — an opt-in override for direct
+   * cross-origin calls, sourced from `NEXT_PUBLIC_OPS_DIRECT_BASE_URL`.
+   * Defaults to "" so `ops-api.ts:resolveBaseUrl()` falls through to the
+   * same-origin `/api/ops` proxy. Pointing it at a harness does not work
+   * for reads: the harness requires `OPS_READ_TOKEN` on every GET/HEAD
+   * `/api/*`, the browser never has it, and the harness has no CORS
+   * allowlist. The harness answers 401, but the browser blocks that
+   * cross-origin response, so `fetch` rejects with a network error and the
+   * dashboard shows the harness as unreachable, not a 401.
+   * Use the proxy (`OPS_BASE_URL` + `OPS_READ_TOKEN`, server-side).
    *
    * This is DISTINCT from the server proxy target `OPS_BASE_URL`, which
    * is read directly (server-only) by the Route Handler at

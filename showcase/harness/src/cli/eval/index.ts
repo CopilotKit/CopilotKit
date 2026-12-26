@@ -31,7 +31,12 @@ import { createLogger, reloadLogLevel } from "../../logger.js";
 // are merged into the integration branch.
 import { classifyScope } from "./scope.js";
 import type { ScopeResult } from "./scope.js";
-import { pullBaseline, loadBaseline, captureBaseline } from "./baseline.js";
+import {
+  pullBaseline,
+  loadBaseline,
+  captureBaseline,
+  classifyPullFailure,
+} from "./baseline.js";
 import type { EvalBaseline } from "./baseline.js";
 import {
   collectResults,
@@ -318,26 +323,44 @@ export async function runEval(opts: EvalOptions): Promise<void> {
   const baselinePath = path.join(config.showcaseDir, ".eval-baseline.json");
   let baseline: EvalBaseline | null = null;
 
-  if (opts.baseline === "compare") {
-    baseline = loadBaseline(baselinePath);
-    if (!baseline) {
-      log.info("no local baseline, pulling from harness");
-      try {
+  // --json prints only the raw results and exits on `summary.fail`; it never
+  // reads the baseline. So skip the pull there: it would send the harness
+  // read token for nothing.
+  if (opts.baseline === "compare" && opts.json) {
+    log.warn(
+      "--baseline compare has no effect with --json; skipping baseline pull",
+    );
+  } else if (opts.baseline === "compare") {
+    // The local load is inside the try too: a corrupt .eval-baseline.json
+    // must fail with the file named AND remove the PR/branch worktree.
+    let phase: "load" | "pull" = "load";
+    try {
+      baseline = loadBaseline(baselinePath);
+      if (!baseline) {
+        log.info("no local baseline, pulling from harness");
+        phase = "pull";
         baseline = await pullBaseline(undefined, baselinePath);
-      } catch (err) {
-        log.warn("failed to pull baseline", {
-          err: err instanceof Error ? err.message : String(err),
+      } else {
+        log.info("loaded local baseline", {
+          slugCount: Object.keys(baseline.results).length,
         });
       }
-    } else {
-      log.info("loaded local baseline", {
-        slugCount: Object.keys(baseline.results).length,
-      });
+    } catch (err) {
+      // Fatal by default (see classifyPullFailure): only an unreachable
+      // harness or a 5xx stays a warning. Anything else would print a
+      // verdict with no regression comparison.
+      const message = err instanceof Error ? err.message : String(err);
+      if (classifyPullFailure(err) === "fatal") {
+        console.error(`\x1b[31mBaseline ${phase} failed:\x1b[0m ${message}`);
+        await cleanup(worktreeDir, originalCwd, originalShowcaseDir);
+        process.exit(1);
+      }
+      log.warn("failed to pull baseline", { err: message });
     }
 
     if (!baseline) {
       console.warn(
-        "  \x1b[33mWarning: no baseline found for comparison, proceeding without\x1b[0m\n",
+        "  \x1b[33mWarning: the harness is unreachable, so NO BASELINE WAS COMPARED. Regressions are not checked in this run.\x1b[0m\n",
       );
     }
   }
@@ -510,7 +533,11 @@ export async function runEval(opts: EvalOptions): Promise<void> {
       }
     }
 
-    const verdict = formatVerdict(evalResults, baselineAsResults ?? undefined);
+    // With no baseline, formatVerdict finds 0 regressions and would print
+    // SAFE TO MERGE without having compared anything. Say so instead.
+    const verdict = baselineAsResults
+      ? formatVerdict(evalResults, baselineAsResults)
+      : "\n  \x1b[33m? NO BASELINE COMPARED\x1b[0m  \x1b[2m(regressions not checked; not a merge verdict)\x1b[0m\n";
     console.log(verdict);
   }
 
