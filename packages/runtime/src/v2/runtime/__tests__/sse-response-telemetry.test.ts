@@ -10,13 +10,25 @@
  * intelligence/run path of the same event names — kept separate so a
  * regression in one source file fails only its own test.
  */
-import type { BaseEvent } from "@ag-ui/client";
-import { Observable } from "rxjs";
+import type { BaseEvent, RunAgentInput, RunAgentResult } from "@ag-ui/client";
+import { AbstractAgent, EventType } from "@ag-ui/client";
+import { EMPTY, Observable } from "rxjs";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 import { createSseEventResponse } from "../handlers/shared/sse-response";
+import { InMemoryAgentRunner } from "../runner/in-memory";
 import { telemetry } from "../telemetry";
 import { createRuntimeErrorReporter } from "../core/runtime-error-reporter";
+
+class ThrowingAgent extends AbstractAgent {
+  run(): Observable<BaseEvent> {
+    return EMPTY;
+  }
+
+  async runAgent(): Promise<RunAgentResult> {
+    throw new Error("private agent failure");
+  }
+}
 
 function makeRequest(signal?: AbortSignal): Request {
   return new Request("https://example.com/agent/test/run", {
@@ -29,6 +41,9 @@ function makeRequest(signal?: AbortSignal): Request {
 describe("sse-response.ts — telemetry lifecycle", () => {
   let captureSpy: ReturnType<typeof vi.spyOn>;
   let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  const capturedNames = () =>
+    captureSpy.mock.calls.map(([name]) => name as string);
 
   beforeEach(() => {
     captureSpy = vi.spyOn(telemetry, "capture").mockResolvedValue(undefined);
@@ -329,5 +344,184 @@ describe("sse-response.ts — telemetry lifecycle", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("counts an in-stream RUN_ERROR as stream_errored", async () => {
+    const failing = new Observable<BaseEvent>((subscriber) => {
+      subscriber.next({
+        type: EventType.RUN_STARTED,
+        threadId: "t-1",
+        runId: "r-1",
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.RUN_ERROR,
+        message: "private diag",
+      } as BaseEvent);
+      subscriber.complete();
+    });
+    createSseEventResponse({
+      request: makeRequest(),
+      observableFactory: () => failing,
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedNames()).toContain(
+        "oss.runtime.agent_execution_stream_ended",
+      );
+    });
+    expect(capturedNames()).toEqual([
+      "oss.runtime.agent_execution_stream_started",
+      "oss.runtime.agent_execution_stream_errored",
+      "oss.runtime.agent_execution_stream_ended",
+    ]);
+    expect(captureSpy).toHaveBeenCalledWith(
+      "oss.runtime.agent_execution_stream_errored",
+      expect.objectContaining({ error: "AGENT_EXECUTION_FAILED" }),
+    );
+    expect(JSON.stringify(captureSpy.mock.calls)).not.toContain("private diag");
+  });
+
+  it("counts a failing InMemoryAgentRunner run as stream_errored", async () => {
+    const runner = new InMemoryAgentRunner();
+    const input: RunAgentInput = {
+      threadId: "t-2",
+      runId: "r-2",
+      state: {},
+      tools: [],
+      context: [],
+      messages: [],
+    };
+    createSseEventResponse({
+      request: makeRequest(),
+      observableFactory: () =>
+        runner.run({
+          threadId: input.threadId,
+          agent: new ThrowingAgent(),
+          input,
+        }),
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedNames()).toContain(
+        "oss.runtime.agent_execution_stream_ended",
+      );
+    });
+    expect(capturedNames()).toEqual([
+      "oss.runtime.agent_execution_stream_started",
+      "oss.runtime.agent_execution_stream_errored",
+      "oss.runtime.agent_execution_stream_ended",
+    ]);
+    expect(JSON.stringify(captureSpy.mock.calls)).not.toContain(
+      "private agent failure",
+    );
+  });
+
+  it("captures stream_errored once when RUN_ERROR is followed by an observable error", async () => {
+    const failing = new Observable<BaseEvent>((subscriber) => {
+      subscriber.next({
+        type: EventType.RUN_STARTED,
+        threadId: "t-3",
+        runId: "r-3",
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.RUN_ERROR,
+        message: "private diag",
+      } as BaseEvent);
+      subscriber.error(new Error("private observable error"));
+    });
+    createSseEventResponse({
+      request: makeRequest(),
+      observableFactory: () => failing,
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedNames()).toContain(
+        "oss.runtime.agent_execution_stream_errored",
+      );
+    });
+    expect(
+      capturedNames().filter(
+        (name) => name === "oss.runtime.agent_execution_stream_errored",
+      ),
+    ).toHaveLength(1);
+    expect(capturedNames()).toEqual([
+      "oss.runtime.agent_execution_stream_started",
+      "oss.runtime.agent_execution_stream_errored",
+    ]);
+  });
+
+  it("does not mark a successful run as errored", async () => {
+    const succeeding = new Observable<BaseEvent>((subscriber) => {
+      subscriber.next({
+        type: EventType.RUN_STARTED,
+        threadId: "t-4",
+        runId: "r-4",
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.RUN_FINISHED,
+        threadId: "t-4",
+        runId: "r-4",
+      } as BaseEvent);
+      subscriber.complete();
+    });
+    createSseEventResponse({
+      request: makeRequest(),
+      observableFactory: () => succeeding,
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedNames()).toContain(
+        "oss.runtime.agent_execution_stream_ended",
+      );
+    });
+    expect(capturedNames()).toEqual([
+      "oss.runtime.agent_execution_stream_started",
+      "oss.runtime.agent_execution_stream_ended",
+    ]);
+  });
+
+  it("captures each failed run when a stream carries more than one run", async () => {
+    const multipleRuns = new Observable<BaseEvent>((subscriber) => {
+      subscriber.next({
+        type: EventType.RUN_STARTED,
+        threadId: "t-5",
+        runId: "r-5a",
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.RUN_ERROR,
+        message: "first failure",
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.RUN_STARTED,
+        threadId: "t-5",
+        runId: "r-5b",
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.RUN_ERROR,
+        message: "second failure",
+      } as BaseEvent);
+      subscriber.complete();
+    });
+    createSseEventResponse({
+      request: makeRequest(),
+      observableFactory: () => multipleRuns,
+    });
+
+    await vi.waitFor(() => {
+      expect(capturedNames()).toContain(
+        "oss.runtime.agent_execution_stream_ended",
+      );
+    });
+    expect(
+      capturedNames().filter(
+        (name) => name === "oss.runtime.agent_execution_stream_errored",
+      ),
+    ).toHaveLength(2);
+    expect(JSON.stringify(captureSpy.mock.calls)).not.toContain(
+      "first failure",
+    );
+    expect(JSON.stringify(captureSpy.mock.calls)).not.toContain(
+      "second failure",
+    );
   });
 });
