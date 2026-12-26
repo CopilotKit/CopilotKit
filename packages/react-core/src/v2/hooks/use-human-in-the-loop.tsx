@@ -1,8 +1,14 @@
 import { useCopilotKit } from "../context";
 import type { ReactFrontendTool } from "../types/frontend-tool";
-import type { ReactHumanInTheLoop } from "../types/human-in-the-loop";
+import type {
+  HumanInTheLoopRespondOptions,
+  ReactHumanInTheLoop,
+} from "../types/human-in-the-loop";
 import type { ReactToolCallRenderer } from "../types/react-tool-call-renderer";
-import { ToolCallStatus } from "@copilotkit/core";
+import {
+  ToolCallStatus,
+  createToolResponseWithFollowUp,
+} from "@copilotkit/core";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import React from "react";
 import { useFrontendTool } from "./use-frontend-tool";
@@ -20,14 +26,23 @@ export function useHumanInTheLoop<
   // or leak after the interaction is done.
   const cleanupAbortRef = useRef<(() => void) | null>(null);
 
-  const respond = useCallback(async (result: unknown) => {
-    if (resolvePromiseRef.current) {
-      cleanupAbortRef.current?.();
-      cleanupAbortRef.current = null;
-      resolvePromiseRef.current(result);
-      resolvePromiseRef.current = null;
-    }
-  }, []);
+  const respond = useCallback(
+    async (result: unknown, options?: HumanInTheLoopRespondOptions) => {
+      if (resolvePromiseRef.current) {
+        cleanupAbortRef.current?.();
+        cleanupAbortRef.current = null;
+        // A follow-up override travels with this response only; the tool
+        // registration keeps its own `followUp`.
+        const value =
+          options?.followUp !== undefined
+            ? createToolResponseWithFollowUp(result, options.followUp)
+            : result;
+        resolvePromiseRef.current(value);
+        resolvePromiseRef.current = null;
+      }
+    },
+    [],
+  );
 
   const handler = useCallback(
     async (_args: T, context?: { signal?: AbortSignal }) => {
