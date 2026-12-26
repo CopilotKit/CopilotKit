@@ -43,6 +43,7 @@ import {
   ɵsupportsModelContext,
 } from "./model-context";
 import type { McpModelContextStore } from "./model-context";
+import { downloadMcpFiles, supportsFileDownloads } from "./download-file";
 
 /** Structural shape of an ag-ui activity message (avoids a hard type import). */
 interface ActivityLike {
@@ -328,7 +329,12 @@ export const MCP_APPS_SESSION_DEFAULTS: Readonly<
   idleTimeoutMs: MCP_APPS_QUEUE_IDLE_TIMEOUT_MS,
   initializationTimeoutMs: 30_000,
   hostInfo: { name: "CopilotKit MCP Apps Host", version: "1.0.0" },
-  hostCapabilities: { openLinks: {}, logging: {}, message: { text: {} } },
+  hostCapabilities: {
+    openLinks: {},
+    logging: {},
+    message: { text: {} },
+    downloadFile: {},
+  },
   hostContext: { platform: "web" },
   allowSameOriginFallback: false,
   modelContext: false,
@@ -493,6 +499,9 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         updateModelContext: MCP_APPS_MODEL_CONTEXT_CAPABILITY,
       }
     : capabilitiesWithoutModelContext;
+  if (!supportsFileDownloads(iframe.ownerDocument)) {
+    delete hostCapabilities.downloadFile;
+  }
 
   // Ownership token for this session's queued work. Widget-scoped requests
   // (resources/read, tools/call) exist only to feed THIS iframe, so `teardown`
@@ -505,6 +514,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   const queueOwner = {};
 
   let disposed = false;
+  const downloads = new AbortController();
   let ready = false;
   let bridge: AppBridge | null = null;
   let currentDisplayMode: McpAppsDisplayMode = "inline";
@@ -726,49 +736,63 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     );
 
   /** Fetch the widget resource (`resources/read`) through the agent proxy queue. */
-  const fetchResource = async (): Promise<FetchedResource> => {
+  const fetchResource = async (
+    downloadUri?: string,
+    signal?: AbortSignal,
+  ): Promise<FetchedResource> => {
     const agent = getAgent();
     if (!agent) {
       throw new Error("No agent available to fetch resource");
     }
-    const { resourceUri, serverHash, serverId } = getContent();
+    const { resourceUri, serverHash, serverId } =
+      downloadUri === undefined ? getContent() : boundResource;
+    const requestedUri = downloadUri ?? resourceUri;
     const readOnlyAgent = agent as AbstractAgent & {
       ɵrunMcpResourceRead?: AbstractAgent["runAgent"];
     };
-    const runResult = await mcpAppsRequestQueue.enqueue(
-      agent,
-      () => {
-        const parameters = {
-          forwardedProps: {
-            __proxiedMCPRequest: {
-              serverHash,
-              serverId,
-              method: "resources/read",
-              params: { uri: resourceUri },
+    // A cancelled download must release only its own queued/executing wait.
+    // Session teardown also reaches this signal through the download handler.
+    if (signal?.aborted) throw new Error("Download cancelled");
+    const owner = signal ? {} : queueOwner;
+    const cancel = () => mcpAppsRequestQueue.cancelOwner(owner);
+    signal?.addEventListener("abort", cancel, { once: true });
+    const runResult = await mcpAppsRequestQueue
+      .enqueue(
+        agent,
+        () => {
+          const parameters = {
+            forwardedProps: {
+              __proxiedMCPRequest: {
+                serverHash,
+                serverId,
+                method: "resources/read",
+                params: { uri: requestedUri },
+              },
             },
-          },
-        };
-        return readOnlyAgent.ɵrunMcpResourceRead
-          ? readOnlyAgent.ɵrunMcpResourceRead(parameters)
-          : agent.runAgent(parameters);
-      },
-      {
-        owner: queueOwner,
-        timeoutMs: settings.idleTimeoutMs,
-        cancelRunningWait: opts.cancelRunningWaitOnTeardown,
-        // The widget belongs to the thread it was rendered in: running its fetch
-        // against a thread the host switched to would load it into the wrong
-        // conversation.
-        dropAfterThreadSwitch: true,
-      },
-    );
+          };
+          return readOnlyAgent.ɵrunMcpResourceRead
+            ? readOnlyAgent.ɵrunMcpResourceRead(parameters)
+            : agent.runAgent(parameters);
+        },
+        {
+          owner,
+          timeoutMs: settings.idleTimeoutMs,
+          cancelRunningWait:
+            downloadUri !== undefined || opts.cancelRunningWaitOnTeardown,
+          // The widget belongs to the thread it was rendered in: running its fetch
+          // against a thread the host switched to would load it into the wrong
+          // conversation.
+          dropAfterThreadSwitch: true,
+        },
+      )
+      .finally(() => signal?.removeEventListener("abort", cancel));
     const resultData = runResult.result as
       | { contents?: FetchedResource[] }
       | undefined;
     const resource = selectResource(
       resultData?.contents,
-      resourceUri,
-      opts.requireExactResourceUri,
+      requestedUri,
+      downloadUri !== undefined || opts.requireExactResourceUri,
     );
     if (!resource) {
       throw new Error("No resource content in response");
@@ -789,6 +813,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   const closeSession = () => {
     if (disposed) return;
     disposed = true;
+    downloads.abort();
     if (sandboxTimer !== undefined) {
       clearTimeout(sandboxTimer);
       sandboxTimer = undefined;
@@ -967,6 +992,26 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
           return { isError: true };
         }
       });
+
+      if (hostCapabilities.downloadFile) {
+        bridge.ondownloadfile = (params, extra) =>
+          downloadMcpFiles(params, {
+            document: iframe.ownerDocument,
+            source: boundResource.resourceUri,
+            signals: [downloads.signal, extra.signal],
+            isActive: () => {
+              const agent = getAgent();
+              return (
+                !disposed &&
+                iframe.isConnected &&
+                agent?.agentId === boundAgentId &&
+                agent?.threadId === boundThreadId &&
+                identityKeyOf(getContent()) === boundIdentity
+              );
+            },
+            readResource: fetchResource,
+          });
+      }
 
       bridge.onopenlink = async ({ url }) => {
         // The bridge validates `url` as a string but not its scheme. The policy
