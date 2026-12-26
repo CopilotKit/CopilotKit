@@ -1,5 +1,5 @@
 import { Component, computed, signal } from "@angular/core";
-import { ChoicePickerApi } from "@a2ui/web_core/v0_9/basic_catalog";
+import type { ChoicePickerApi } from "@a2ui/web_core/v0_9/basic_catalog";
 import { CopilotA2UIBasicComponent } from "./basic-component";
 import { uniqueId } from "./shared";
 
