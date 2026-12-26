@@ -36,6 +36,7 @@ const isFrontend = (v: string | null | undefined): v is FrontendId =>
   hasDocs(v);
 
 /** The remembered frontend: the `?frontend=` pin, else the stored one; "" for none. */
+// react-doctor-disable-next-line react-doctor/only-export-components -- the frontend store's functions sit next to the hook that reads the store
 export function readFrontend(): string {
   const fromUrl = new URLSearchParams(window.location.search).get("frontend");
   if (isFrontend(fromUrl)) return fromUrl;
@@ -47,6 +48,7 @@ export function readFrontend(): string {
  * Makes `id` the reader's frontend (and the `?frontend=` pin, when the URL
  * has one), and says whether it did: a frontend without docs is ignored.
  */
+// react-doctor-disable-next-line react-doctor/only-export-components -- the frontend store's functions sit next to the hook that reads the store
 export function chooseFrontend(id: FrontendId): boolean {
   if (!isFrontend(id)) return false;
   localStorage.setItem(KEY, id);
@@ -65,6 +67,7 @@ export function chooseFrontend(id: FrontendId): boolean {
  * frontend (the home, the reference, the cookbook) keep the reader on it.
  * The `?frontend=` pin wins while it is in the URL.
  */
+// react-doctor-disable-next-line react-doctor/only-export-components -- the frontend store's functions sit next to the hook that reads the store
 export function rememberFrontend(id: FrontendId) {
   if (!isFrontend(id) || localStorage.getItem(KEY) === id) return;
   localStorage.setItem(KEY, id);

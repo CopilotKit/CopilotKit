@@ -25,6 +25,7 @@ import { Separator } from "../_components/separator";
 const s = (v: unknown): string => (typeof v === "string" ? v : "");
 
 // @region[renderers-tsx]
+// react-doctor-disable-next-line react-doctor/only-export-components -- the A2UI catalog renderer map: its components are defined inline in this object
 export const renderers: CatalogRenderers<Definitions> = {
   /**
    * Card override: ShadCN-style outer container. The basic catalog's Card

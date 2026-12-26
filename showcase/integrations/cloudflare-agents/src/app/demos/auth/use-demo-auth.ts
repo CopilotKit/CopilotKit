@@ -49,6 +49,7 @@ export function useDemoAuth(): DemoAuthHandle {
       const stored = window.localStorage.getItem(STORAGE_KEY);
       if (stored) {
         setToken(stored);
+        // react-doctor-disable-next-line react-doctor/no-initialize-state -- reads localStorage after mount, so the server render and the first client render agree
         setHasEverSignedIn(true);
       }
     } catch {

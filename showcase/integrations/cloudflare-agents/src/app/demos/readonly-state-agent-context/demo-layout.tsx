@@ -1,5 +1,7 @@
 "use client";
 
+// impeccable-disable ai-color-palette: the indigo text is the avatar's initial, not a heading
+
 import React from "react";
 import {
   Card,
@@ -14,7 +16,7 @@ import { Select } from "./_components/select";
 import { Checkbox } from "./_components/checkbox";
 import { Label } from "./_components/label";
 
-export const TIMEZONES = [
+const TIMEZONES = [
   "America/Los_Angeles",
   "America/New_York",
   "Europe/London",
@@ -23,6 +25,7 @@ export const TIMEZONES = [
   "Australia/Sydney",
 ];
 
+// react-doctor-disable-next-line react-doctor/only-export-components -- the activity list is shared with the page and stays next to the layout that shows it
 export const ACTIVITIES = [
   "Viewed the pricing page",
   "Added 'Pro Plan' to cart",

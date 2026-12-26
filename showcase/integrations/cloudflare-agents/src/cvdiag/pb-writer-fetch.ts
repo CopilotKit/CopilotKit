@@ -155,6 +155,7 @@ export class CvdiagFetchPbWriter {
     }
     for (const envelope of events) {
       try {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- rows are written one by one, so a re-auth after a failed row is shared by the rows after it
         await this.createOne(toEventRecord(envelope), envelope);
       } catch (err) {
         // `createOne` is itself never-throw; this guard covers a mapping throw

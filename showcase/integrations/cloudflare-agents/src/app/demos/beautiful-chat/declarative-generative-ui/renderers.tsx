@@ -14,6 +14,7 @@
 
 import React, { useState } from "react";
 import type { JSX } from "react";
+// react-doctor-disable-next-line react-doctor/prefer-dynamic-import -- the chart draws as soon as the tool call arrives; a lazy load would show an empty card first
 import {
   PieChart as RechartsPie,
   Pie,
@@ -77,7 +78,8 @@ function ActionButton({
         fontSize: "0.85rem",
         fontWeight: 500,
         cursor: done ? "default" : "pointer",
-        transition: "all 0.2s ease",
+        transition:
+          "background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -162,6 +164,7 @@ const demonstrationCatalogRenderers: CatalogRenderers<DemonstrationCatalogDefini
             if (typeof item === "string")
               return (
                 <div
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                   key={`${item}-${i}`}
                   style={{ flex: "1 1 0", minWidth: 0 }}
                 >
@@ -171,6 +174,7 @@ const demonstrationCatalogRenderers: CatalogRenderers<DemonstrationCatalogDefini
             if (item && typeof item === "object" && "id" in item)
               return (
                 <div
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                   key={`${item.id}-${i}`}
                   style={{ flex: "1 1 0", minWidth: 0 }}
                 >
@@ -197,12 +201,14 @@ const demonstrationCatalogRenderers: CatalogRenderers<DemonstrationCatalogDefini
           {items.map((item: any, i: number) => {
             if (typeof item === "string")
               return (
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                 <React.Fragment key={`${item}-${i}`}>
                   {children(item)}
                 </React.Fragment>
               );
             if (item && typeof item === "object" && "id" in item)
               return (
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                 <React.Fragment key={`${item.id}-${i}`}>
                   {(children as any)(item.id, item.basePath)}
                 </React.Fragment>
@@ -323,6 +329,7 @@ const demonstrationCatalogRenderers: CatalogRenderers<DemonstrationCatalogDefini
               >
                 {data.map((entry: any, i: number) => (
                   <Cell
+                    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                     key={i}
                     fill={entry.color ?? COLORS[i % COLORS.length]}
                   />
@@ -432,6 +439,7 @@ const demonstrationCatalogRenderers: CatalogRenderers<DemonstrationCatalogDefini
             </thead>
             <tbody>
               {rows.map((row: any, i: number) => (
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- A2UI child ids can repeat under a template, so the position keeps the keys unique; chart cells and table rows are positional
                 <tr key={i} style={{ borderBottom: `1px solid ${c.divider}` }}>
                   {cols.map((col: any) => (
                     <td

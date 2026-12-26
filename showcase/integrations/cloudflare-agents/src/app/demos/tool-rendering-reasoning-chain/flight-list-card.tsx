@@ -36,6 +36,7 @@ export function FlightListCard({
       data-testid="flight-list-card"
       className="my-3 rounded-2xl border border-[#DBDBE5] dark:border-border bg-white dark:bg-card p-5 shadow-sm"
     >
+      {/* react-doctor-disable-next-line react-doctor/duplicate-jsx-subtree -- each demo folder stays self-contained, so this card repeats one in a sibling demo */}
       <div className="mb-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <span
@@ -70,6 +71,7 @@ export function FlightListCard({
           <Skeleton />
         </div>
       ) : (
+        // react-doctor-disable-next-line react-doctor/duplicate-jsx-subtree -- each demo folder stays self-contained, so this card repeats one in a sibling demo
         <ul className="space-y-2">
           {flights.length === 0 ? (
             <li className="text-sm italic text-[#57575B] dark:text-muted-foreground">
