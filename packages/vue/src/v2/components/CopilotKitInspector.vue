@@ -6,12 +6,13 @@ defineOptions({
 
 import { onMounted, onUnmounted, shallowRef, useAttrs, watch } from "vue";
 import type { ObjectDirective } from "vue";
-import type { WebInspectorElement } from "@copilotkit/web-inspector";
+import type { Anchor, WebInspectorElement } from "@copilotkit/web-inspector";
 import type { CopilotKitCoreVue } from "../lib/vue-core";
 import type { VueInspectorOpenRequest } from "../providers/keys";
 
 const props = defineProps<{
   core?: CopilotKitCoreVue | null;
+  defaultAnchor?: Anchor;
   openRequest?: VueInspectorOpenRequest | null;
 }>();
 
@@ -43,12 +44,26 @@ onMounted(() => {
       if (!isMounted) return;
 
       mod.defineWebInspector?.();
-      configureInspector = (element, core) =>
-        mod.configureWebInspectorElement(element, core, {
+      configureInspector = (element, core) => {
+        const notificationContext = {
           development: process.env.NODE_ENV === "development",
-          framework: "vue",
+          framework: "vue" as const,
           sdkVersion,
-        });
+        };
+        if (props.defaultAnchor !== undefined) {
+          return mod.configureWebInspectorElement(
+            element,
+            core,
+            notificationContext,
+            { defaultAnchor: props.defaultAnchor },
+          );
+        }
+        return mod.configureWebInspectorElement(
+          element,
+          core,
+          notificationContext,
+        );
+      };
       inspectorTag.value = mod.WEB_INSPECTOR_TAG;
     })
     .catch((error: unknown) => {
@@ -65,6 +80,13 @@ watch(
   () => props.core,
   (core) => {
     if (inspector.value) inspector.value.core = core ?? null;
+  },
+);
+
+watch(
+  () => props.defaultAnchor,
+  (defaultAnchor) => {
+    if (inspector.value) inspector.value.defaultAnchor = defaultAnchor;
   },
 );
 

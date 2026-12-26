@@ -1,29 +1,33 @@
 import { version as sdkVersion } from "../../../package.json";
 import * as React from "react";
 import type { CopilotKitCore } from "@copilotkit/core";
-import type { WebInspectorElement } from "@copilotkit/web-inspector";
+import type { Anchor, WebInspectorElement } from "@copilotkit/web-inspector";
 import type { CopilotKitInspectorOpenRequest } from "./CopilotKitInspectorContext";
 
 export interface CopilotKitInspectorProps {
   core?: CopilotKitCore | null;
+  defaultAnchor?: Anchor;
   onVisibilityChange?: (visible: boolean) => void;
   openRequest?: CopilotKitInspectorOpenRequest | null;
 }
 
 export const CopilotKitInspector: React.FC<CopilotKitInspectorProps> = ({
   core,
+  defaultAnchor,
   openRequest,
   onVisibilityChange,
 }) => {
   const mountRef = React.useRef<HTMLSpanElement | null>(null);
   const inspectorRef = React.useRef<WebInspectorElement | null>(null);
   const latestCoreRef = React.useRef(core ?? null);
+  const latestDefaultAnchorRef = React.useRef(defaultAnchor);
   const latestOpenRequestRef = React.useRef(openRequest);
 
   const visibilityCallbackRef = React.useRef(onVisibilityChange);
   visibilityCallbackRef.current = onVisibilityChange;
 
   latestCoreRef.current = core ?? null;
+  latestDefaultAnchorRef.current = defaultAnchor;
   latestOpenRequestRef.current = openRequest;
 
   React.useEffect(() => {
@@ -45,11 +49,26 @@ export const CopilotKitInspector: React.FC<CopilotKitInspectorProps> = ({
         inspector = mountRef.current.ownerDocument.createElement(
           mod.WEB_INSPECTOR_TAG,
         ) as WebInspectorElement;
-        mod.configureWebInspectorElement(inspector, latestCoreRef.current, {
+        const notificationContext = {
           development: process.env.NODE_ENV === "development",
-          framework: "react",
+          framework: "react" as const,
           sdkVersion,
-        });
+        };
+        const anchor = latestDefaultAnchorRef.current;
+        if (anchor !== undefined) {
+          mod.configureWebInspectorElement(
+            inspector,
+            latestCoreRef.current,
+            notificationContext,
+            { defaultAnchor: anchor },
+          );
+        } else {
+          mod.configureWebInspectorElement(
+            inspector,
+            latestCoreRef.current,
+            notificationContext,
+          );
+        }
 
         inspector.addEventListener(
           "cpk-inspector-visibility-change",
@@ -86,6 +105,12 @@ export const CopilotKitInspector: React.FC<CopilotKitInspectorProps> = ({
       inspectorRef.current.core = core ?? null;
     }
   }, [core]);
+
+  React.useEffect(() => {
+    if (inspectorRef.current) {
+      inspectorRef.current.defaultAnchor = defaultAnchor;
+    }
+  }, [defaultAnchor]);
 
   React.useEffect(() => {
     if (openRequest) {

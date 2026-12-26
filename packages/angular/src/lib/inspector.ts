@@ -90,15 +90,25 @@ export class CopilotInspector {
           mod.WEB_INSPECTOR_TAG,
         ) as WebInspectorElement);
 
-      mod.configureWebInspectorElement(
-        element,
-        this.injector.get(CopilotKit).core,
-        {
-          development: this.isDevelopment,
-          framework: "angular",
-          sdkVersion: ANGULAR_SDK_VERSION,
-        },
-      );
+      const notificationContext = {
+        development: this.isDevelopment,
+        framework: "angular" as const,
+        sdkVersion: ANGULAR_SDK_VERSION,
+      };
+      if (this.config?.inspectorDefaultAnchor !== undefined) {
+        mod.configureWebInspectorElement(
+          element,
+          this.injector.get(CopilotKit).core,
+          notificationContext,
+          { defaultAnchor: this.config.inspectorDefaultAnchor },
+        );
+      } else {
+        mod.configureWebInspectorElement(
+          element,
+          this.injector.get(CopilotKit).core,
+          notificationContext,
+        );
+      }
 
       if (!existing) {
         this.document.body.appendChild(element);

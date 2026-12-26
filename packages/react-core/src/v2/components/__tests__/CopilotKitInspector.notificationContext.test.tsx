@@ -32,3 +32,35 @@ test.each(["development", "production"])(
     );
   },
 );
+
+test("forwards defaultAnchor to configureWebInspectorElement and updates it dynamically", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const initialAnchor = {
+    horizontal: "left" as const,
+    vertical: "bottom" as const,
+  };
+  const nextAnchor = { horizontal: "left" as const, vertical: "top" as const };
+  const { rerender, container } = render(
+    <CopilotKitInspector defaultAnchor={initialAnchor} />,
+  );
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  expect(configureWebInspectorElement).toHaveBeenCalledWith(
+    expect.any(HTMLElement),
+    null,
+    {
+      development: true,
+      framework: "react",
+      sdkVersion: packageInfo.version,
+    },
+    { defaultAnchor: initialAnchor },
+  );
+  const inspector = container.querySelector("cpk-notification-test") as
+    | (HTMLElement & { defaultAnchor?: unknown })
+    | null;
+  expect(inspector).not.toBeNull();
+  rerender(<CopilotKitInspector defaultAnchor={nextAnchor} />);
+  await act(async () => {});
+  expect(inspector?.defaultAnchor).toEqual(nextAnchor);
+});

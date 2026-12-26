@@ -5282,3 +5282,246 @@ describe("WebInspectorElement Capabilities tab", () => {
     expect(text).not.toContain("A2UI catalog components");
   });
 });
+
+describe("WebInspectorElement defaultAnchor", () => {
+  const STORAGE_KEY = "cpk:inspector:state";
+
+  type ButtonAnchorInternals = {
+    contextState: {
+      button: {
+        anchor: { horizontal: "left" | "right"; vertical: "top" | "bottom" };
+        anchorOffset: { x: number; y: number };
+        position: { x: number; y: number };
+        size: { width: number; height: number };
+      };
+    };
+    hasCustomPosition: { button: boolean; window: boolean };
+    pointerId: number | null;
+    pointerContext: "button" | "window" | null;
+    isDragging: boolean;
+    draggedDuringInteraction: boolean;
+    handlePointerUp: (event: PointerEvent) => void;
+  };
+
+  function getButtonAnchorInternals(
+    inspector: WebInspectorElement,
+  ): ButtonAnchorInternals {
+    return inspector as unknown as ButtonAnchorInternals;
+  }
+
+  function createPointerUpEvent(pointerId = 1): PointerEvent {
+    return {
+      pointerId,
+      currentTarget: null,
+      preventDefault: vi.fn(),
+    } as unknown as PointerEvent;
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    document.querySelectorAll("cpk-web-inspector").forEach((el) => el.remove());
+    window.localStorage.clear();
+  });
+
+  it("defaults the launcher button anchor to top-right when unset", async () => {
+    const inspector = new WebInspectorElement();
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "right",
+      vertical: "top",
+    });
+  });
+
+  it("positions the launcher button at the configured defaultAnchor", async () => {
+    const inspector = new WebInspectorElement();
+    inspector.defaultAnchor = { horizontal: "left", vertical: "bottom" };
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "left",
+      vertical: "bottom",
+    });
+  });
+
+  it("falls back to top-right when defaultAnchor is invalid", async () => {
+    const inspector = new WebInspectorElement();
+    inspector.defaultAnchor = {
+      horizontal: "center",
+      vertical: "middle",
+    } as unknown as WebInspectorElement["defaultAnchor"];
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "right",
+      vertical: "top",
+    });
+  });
+
+  it("does not let a persisted default (hasCustomPosition: false) override defaultAnchor", async () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        button: {
+          anchor: { horizontal: "right", vertical: "top" },
+          anchorOffset: { x: 16, y: 16 },
+          hasCustomPosition: false,
+        },
+      }),
+    );
+
+    const inspector = new WebInspectorElement();
+    inspector.defaultAnchor = { horizontal: "left", vertical: "bottom" };
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    expect(getButtonAnchorInternals(inspector).hasCustomPosition.button).toBe(
+      false,
+    );
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "left",
+      vertical: "bottom",
+    });
+  });
+
+  it("preserves a persisted dragged position (hasCustomPosition: true) over defaultAnchor", async () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        button: {
+          anchor: { horizontal: "left", vertical: "top" },
+          anchorOffset: { x: 24, y: 24 },
+          hasCustomPosition: true,
+        },
+      }),
+    );
+
+    const inspector = new WebInspectorElement();
+    inspector.defaultAnchor = { horizontal: "right", vertical: "bottom" };
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    expect(getButtonAnchorInternals(inspector).hasCustomPosition.button).toBe(
+      true,
+    );
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "left",
+      vertical: "top",
+    });
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchorOffset,
+    ).toEqual({
+      x: 24,
+      y: 24,
+    });
+  });
+
+  it("persists hasCustomPosition: true when dragging finishes and keeps it across remount", async () => {
+    const inspector = new WebInspectorElement();
+    inspector.defaultAnchor = { horizontal: "left", vertical: "bottom" };
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    const internals = getButtonAnchorInternals(inspector);
+    // Simulate dragging to the top-right corner of the viewport.
+    internals.pointerId = 1;
+    internals.pointerContext = "button";
+    internals.isDragging = true;
+    internals.draggedDuringInteraction = true;
+    internals.contextState.button.position = {
+      x: window.innerWidth - internals.contextState.button.size.width - 16,
+      y: 16,
+    };
+    internals.handlePointerUp(createPointerUpEvent(1));
+
+    const persisted = JSON.parse(window.localStorage.getItem(STORAGE_KEY)!);
+    expect(persisted.button.hasCustomPosition).toBe(true);
+    expect(persisted.button.anchor).toEqual({
+      horizontal: "right",
+      vertical: "top",
+    });
+
+    inspector.remove();
+
+    const remounted = new WebInspectorElement();
+    remounted.defaultAnchor = { horizontal: "left", vertical: "bottom" };
+    document.body.appendChild(remounted);
+    await remounted.updateComplete;
+
+    expect(getButtonAnchorInternals(remounted).hasCustomPosition.button).toBe(
+      true,
+    );
+    expect(
+      getButtonAnchorInternals(remounted).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "right",
+      vertical: "top",
+    });
+  });
+
+  it("moves the launcher when defaultAnchor changes before a drag, and ignores changes after a drag", async () => {
+    const inspector = new WebInspectorElement();
+    inspector.defaultAnchor = { horizontal: "left", vertical: "bottom" };
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    inspector.defaultAnchor = { horizontal: "left", vertical: "top" };
+    await inspector.updateComplete;
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "left",
+      vertical: "top",
+    });
+
+    const internals = getButtonAnchorInternals(inspector);
+    internals.pointerId = 2;
+    internals.pointerContext = "button";
+    internals.isDragging = true;
+    internals.draggedDuringInteraction = true;
+    internals.contextState.button.position = {
+      x: window.innerWidth - internals.contextState.button.size.width - 16,
+      y: window.innerHeight - internals.contextState.button.size.height - 16,
+    };
+    internals.handlePointerUp(createPointerUpEvent(2));
+
+    inspector.defaultAnchor = { horizontal: "left", vertical: "top" };
+    await inspector.updateComplete;
+    expect(
+      getButtonAnchorInternals(inspector).contextState.button.anchor,
+    ).toEqual({
+      horizontal: "right",
+      vertical: "bottom",
+    });
+  });
+
+  it("forwards options.defaultAnchor through configureWebInspectorElement", () => {
+    const inspector = new WebInspectorElement();
+    const anchor = { horizontal: "left" as const, vertical: "bottom" as const };
+
+    configureWebInspectorElement(
+      inspector,
+      null,
+      { development: true },
+      { defaultAnchor: anchor },
+    );
+
+    expect(inspector.defaultAnchor).toEqual(anchor);
+  });
+});

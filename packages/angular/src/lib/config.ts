@@ -20,6 +20,7 @@ import type {
 } from "@copilotkit/core";
 import { OpenGenerativeUIConfig } from "./open-generative-ui";
 import { A2UICatalog } from "./components/a2ui/a2ui-types";
+import type { Anchor as InspectorAnchor } from "@copilotkit/web-inspector";
 
 export interface A2UIConfig {
   theme?: Record<string, unknown>;
@@ -132,6 +133,12 @@ export interface CopilotKitConfig {
    * always disabled in production and during server rendering.
    */
   enableInspector?: boolean;
+  /**
+   * Starting corner for the Inspector launcher button before the user drags it.
+   * Defaults to `{ horizontal: "right", vertical: "top" }`. A dragged position
+   * saved by the user takes precedence over this default.
+   */
+  inspectorDefaultAnchor?: InspectorAnchor;
 }
 
 const COPILOT_CLOUD_PUBLIC_API_KEY_HEADER = "X-CopilotCloud-Public-Api-Key";

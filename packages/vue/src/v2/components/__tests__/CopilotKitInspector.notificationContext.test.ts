@@ -33,3 +33,41 @@ test.each(["development", "production"])(
     }
   },
 );
+
+test("forwards defaultAnchor to configureWebInspectorElement and updates it dynamically", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const initialAnchor = {
+    horizontal: "left" as const,
+    vertical: "bottom" as const,
+  };
+  const nextAnchor = {
+    horizontal: "right" as const,
+    vertical: "bottom" as const,
+  };
+  const wrapper = mount(CopilotKitInspector, {
+    props: { defaultAnchor: initialAnchor },
+  });
+  try {
+    await nextTick();
+    await vi.dynamicImportSettled();
+    await nextTick();
+    expect(configureWebInspectorElement).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      null,
+      {
+        development: true,
+        framework: "vue",
+        sdkVersion: packageInfo.version,
+      },
+      { defaultAnchor: initialAnchor },
+    );
+    const inspector = wrapper.element as HTMLElement & {
+      defaultAnchor?: unknown;
+    };
+    await wrapper.setProps({ defaultAnchor: nextAnchor });
+    await nextTick();
+    expect(inspector.defaultAnchor).toEqual(nextAnchor);
+  } finally {
+    wrapper.unmount();
+  }
+});
