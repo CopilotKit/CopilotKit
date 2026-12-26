@@ -67,7 +67,7 @@ public sealed class RuntimeOptions
                 || ClientUrl != sdk.ClientUrl || RequestTimeout != sdk.RequestTimeout)
                 throw new ArgumentException("Runtime platform configuration must match the injected Intelligence SDK.");
         }
-        if (string.IsNullOrWhiteSpace(ApiKey)) throw new ArgumentException("An Intelligence API key is required.");
+        if (string.IsNullOrWhiteSpace(ApiKey)) throw new ArgumentException("A Platform API key is required.");
         if (!ApiUrl.IsAbsoluteUri || ApiUrl.Scheme is not ("http" or "https")) throw new ArgumentException("ApiUrl must be HTTP(S).");
         if (!RunnerUrl.IsAbsoluteUri || RunnerUrl.Scheme is not ("ws" or "wss" or "http" or "https")) throw new ArgumentException("RunnerUrl must be a WebSocket URL.");
         if (Agents.Count == 0 || Agents.Any(pair => string.IsNullOrWhiteSpace(pair.Key))) throw new ArgumentException("Register at least one named agent.");

@@ -1,4 +1,4 @@
-"""Runtime-independent, asynchronous Intelligence API client."""
+"""Runtime-independent, asynchronous Platform API client."""
 
 import asyncio
 import json

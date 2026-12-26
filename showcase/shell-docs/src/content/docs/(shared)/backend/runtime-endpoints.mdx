@@ -246,7 +246,7 @@ curl -i http://localhost:4000/api/copilotkit/inspector-metadata
 <Callout type="info">
   For the Inspector metadata request, `@copilotkit/core` sends the same
   headers and fetch credentials as your other runtime requests. The runtime
-  uses its server-side Intelligence API key for the upstream request. It does not forward browser headers or cookies to Intelligence, and
+  uses its server-side Platform API key for the upstream request. It does not forward browser headers or cookies to Intelligence, and
   it does not expose provider error bodies to the browser. Auth headers and
   cookies can still protect the browser-to-runtime request like any other
   runtime route.
@@ -393,7 +393,7 @@ transport when `use-single-endpoint` is omitted; set
 ### Construct the Intelligence client
 
 `intelligence` is a `CopilotKitIntelligence` instance. Build it from your
-project's Intelligence API key:
+project's Platform API key:
 
 ```ts
 import { CopilotKitIntelligence } from "@copilotkit/runtime/v2";

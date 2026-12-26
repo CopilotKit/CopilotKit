@@ -8,7 +8,7 @@ namespace CopilotKit.Intelligence;
 /// <summary>Server-owned credentials and endpoints for the standalone SDK.</summary>
 public sealed class IntelligenceOptions
 {
-    /// <summary>The server-side Intelligence API key.</summary>
+    /// <summary>The server-side Platform API key.</summary>
     public required string ApiKey { get; init; }
     /// <summary>The Intelligence HTTP API endpoint.</summary>
     public Uri ApiUrl { get; init; } = new("https://api.intelligence.copilotkit.ai");

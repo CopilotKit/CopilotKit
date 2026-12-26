@@ -555,7 +555,7 @@ describe("CopilotKitIntelligence", () => {
   });
 
   describe("managed platform URL defaults", () => {
-    it("defaults apiUrl to the managed Intelligence API host", async () => {
+    it("defaults apiUrl to the managed Platform API host", async () => {
       const c = new CopilotKitIntelligence({ apiKey: "k" });
       fetchMock.mockReturnValue(jsonResponse({ threads: [], joinCode: "" }));
       await c.listThreads({ userId: "u", agentId: "a" });
