@@ -106,9 +106,9 @@ query {
 `showcase-aimock` from the [Dockerfile](./Dockerfile) with `showcase/aimock`
 as the build context. Railway runs this wrapper with the fixtures in section 4.
 
-- The Dockerfile pins [AIMock 1.57.4](https://github.com/CopilotKit/aimock/releases/tag/v1.57.4)
+- The Dockerfile pins [AIMock 1.61.0](https://github.com/CopilotKit/aimock/releases/tag/v1.61.0)
   by its GHCR image index digest,
-  `ghcr.io/copilotkit/aimock@sha256:c98f10842cc3525399568cf5f90b9d40006dd14fba4b8873ff9672f6d104e9e6`.
+  `ghcr.io/copilotkit/aimock@sha256:01313c8eba90073b0e0731c16f813a3a66deee2cc6a99c6243f2223146b67f1f`.
 - The index contains `linux/amd64` and `linux/arm64` images. The workflow publishes
   only the `linux/amd64` wrapper for Railway.
 - The wrapper copies Node from the pinned `node:22.23.4-alpine` stage and
@@ -199,32 +199,77 @@ Railway routes the public domain to whatever port the container listens on.
 ## 6. Environment variables
 
 Inbound auth is required in both environments, because the service runs
-`--proxy-only` with real provider keys:
+`--proxy-only` with real provider keys. Each caller has its own named key with
+its own upstream policy. See
+[Securing aimock](https://github.com/CopilotKit/aimock/blob/main/docs/securing/index.html).
 
-| Variable                | Value                    | Purpose                                                                                                                                              |
-| ----------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AIMOCK_CLIENT_KEY`     | 1Password secret         | The client credential for this environment. Every caller references it as `${{aimock.AIMOCK_CLIENT_KEY}}`.                                           |
-| `AIMOCK_API_KEYS`       | `${{AIMOCK_CLIENT_KEY}}` | Turns on inbound auth. Every route needs a matching key, except `GET /health`, `/ready` and `/metrics`. This includes the `/__aimock/*` control API. |
-| `AIMOCK_PROVIDER_*_KEY` | 1Password secret         | The upstream provider keys. With auth on, aimock strips the caller's credential and always sends these keys upstream.                                |
+| Variable                | Value                              | Purpose                                                                                                                          |
+| ----------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `AIMOCK_KEYS_JSON`      | Contents of [keys.json](keys.json) | Names each key and sets its policy. Holds variable names, not secrets.                                                           |
+| `AIMOCK_KEY_<CALLER>`   | Random secret, one per caller      | The aimock key for one caller, for example `AIMOCK_KEY_SHOWCASE_AGNO`. Startup fails if `keys.json` names one that is not set.   |
+| `AIMOCK_ACCESS_LOG`     | `1`                                | Writes an `[aimock] access` line for each upstream or denied request, and an `[aimock] fixture` line for each fixture answer.    |
+| `AIMOCK_TRUST_PROXY`    | `2`                                | Logs the client IP from `X-Forwarded-For`. Railway adds two hops; `1` logs a Railway address. Private callers show a private IP. |
+| `AIMOCK_PROVIDER_*_KEY` | 1Password secret, sealed           | The upstream provider keys. aimock strips the caller's credential and sends these instead. Only aimock may use them.             |
+
+Do not set `AIMOCK_API_KEYS`, except during the switch below. Its keys have no
+policy, so they can reach any model on any provider.
+
+Seal the provider keys in Railway. Railway does not copy sealed variables to PR
+environments, so the aimock copy in `CopilotKit-pr-*` then has no provider key
+to spend.
 
 Callers:
 
 - Each demo backend sets `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and
-  `GOOGLE_API_KEY` to `${{aimock.AIMOCK_CLIENT_KEY}}`. The SDKs send the
-  key in `Authorization`, `x-api-key` or `x-goog-api-key`. aimock accepts all
-  of these headers. When a request carries more than one of them, they must
+  `GOOGLE_API_KEY` to its own `${{aimock.AIMOCK_KEY_<CALLER>}}`. The SDKs send
+  the key in `Authorization`, `x-api-key` or `x-goog-api-key`. aimock accepts
+  all of these headers. When a request carries more than one of them, they must
   all hold the same key.
-- `harness` and `harness-workers` set `AIMOCK_API_KEY` to
-  `${{aimock.AIMOCK_CLIENT_KEY}}` for the D6 journal read.
-- All callers use the private URL `http://showcase-aimock.railway.internal:4010`.
-  Use the public domain only for health probes.
-- The key starts with `sk-aimock-`, which is aimock's dummy-key marker. If
-  auth is ever off, aimock still swaps it for its own provider key on the
-  OpenAI and Gemini paths. It does not do this on every path, so keep auth on.
-- A key opens inference and the control API. Keys have no roles.
-- Rotate the key: set a new `AIMOCK_CLIENT_KEY`, then redeploy aimock and
-  all callers. To rotate with no downtime, set
-  `AIMOCK_API_KEYS=<old>,<new>` for one deploy cycle first.
+- `showcase-google-antigravity` uses `GEMINI_API_KEY` before `GOOGLE_API_KEY`.
+  Leave `GEMINI_API_KEY` unset there, or set it to the same named key.
+- `harness` and `harness-workers` set `AIMOCK_API_KEY` to their own key for the
+  D6 journal read. They never need a provider, so their keys are fixtures-only.
+- `shell` runs the Showcase help chat. It sets `OPENAI_API_KEY` to
+  `${{aimock.AIMOCK_KEY_SHELL}}` and `OPENAI_BASE_URL` to
+  `http://showcase-aimock.railway.internal:4010/v1`. Help questions have no
+  fixtures, so the chat works only while aimock holds a valid OpenAI key.
+- `omnara` is an external partner that calls the public domain. Its key is
+  fixtures-only: a request with no fixture gets a 404 and nothing goes upstream.
+- The three Gemini callers may use only `gemini-3.1-flash-lite`, at 5 requests
+  a minute, because the Google project has the same limit for all of them
+  together. Two callers default to other models, so set the model on each
+  service:
+  - `starter-adk`: `COPILOTKIT_AGENT_MODEL=google:gemini-3.1-flash-lite`
+  - `showcase-google-antigravity`: `ANTIGRAVITY_MODEL` and
+    `ANTIGRAVITY_REASONING_MODEL`, both `gemini-3.1-flash-lite`
+- Google may shut down `gemini-3.1-flash-lite` from May 7, 2027. Move the
+  Gemini callers and their `models` to a newer model before then.
+- Railway callers use the private URL
+  `http://showcase-aimock.railway.internal:4010`.
+- Every key also opens the `/__aimock/*` control API. Keys have no roles there.
+
+Switch an environment from the shared key to named keys, in this order, so that
+no caller is locked out:
+
+1. Keep `AIMOCK_API_KEYS` as it is. Add the other variables in the table and
+   redeploy aimock. It now accepts the shared key and the named keys.
+2. Set each caller to its own named key and redeploy it. Send one request from
+   each caller, and check that its access or fixture line shows its own `keyId`.
+3. When no new line shows `"keyId":"anonymous"`, remove `AIMOCK_API_KEYS` and
+   `AIMOCK_CLIENT_KEY` and redeploy aimock. The shared key has no policy until
+   you do this, so do not stop at step 2.
+
+Change the policy:
+
+- Edit `keys.json`, merge, then set `AIMOCK_KEYS_JSON` to the new contents and
+  redeploy aimock. Nothing syncs the variable from the file.
+- Add a new demo's key to `keys.json` before you deploy the demo.
+  `showcase/scripts/__tests__/aimock-keys.test.ts` fails if one is missing.
+- `models` lists exact names. An access line with
+  `"reason":"model_not_allowed"` means a demo uses a model that is not listed.
+
+Rotate one key: set a new `AIMOCK_KEY_<CALLER>`, then redeploy aimock and that
+caller. The other callers are not affected.
 
 Other notes:
 
@@ -269,7 +314,7 @@ GraphQL directly.
    `input: { startCommand: "..." }`. Remember Railway's startCommand overrides
    the image's Docker ENTRYPOINT, so the full `node /app/dist/cli.js` bin
    invocation must appear explicitly in the command string.
-4. Set the section 6 variables (`AIMOCK_CLIENT_KEY`, `AIMOCK_API_KEYS`, provider keys) before the first deploy.
+4. Set the section 6 variables before the first deploy.
 5. Generate a public domain (`serviceDomainCreate` mutation, or the UI's
    "Generate Domain" button). The historical domain pattern is
    `showcase-aimock-production.<railway-edge>` — the current domain is in the

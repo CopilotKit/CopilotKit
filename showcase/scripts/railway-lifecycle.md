@@ -312,9 +312,9 @@ live probe acceptance.
 
 ## Registry disconnected
 
-The staging rich-thread runner is parked and the Showcase pipeline no longer
-reads its registry, so a new Showcase service no longer needs a reader policy
-transition or a runner deploy. Every reader runs in static-fleet mode: it grants
+The staging rich-thread runner has been removed and the Showcase pipeline does
+not read a registry, so a new Showcase service needs no reader policy transition
+or runner deploy. Every reader runs in static-fleet mode: it grants
 no disposable exemptions, so any unregistered service in a runner environment
 shows up as unknown and fails. Static mode is therefore stricter, never looser.
 
@@ -323,9 +323,8 @@ shows up as unknown and fails. Static mode is therefore stricter, never looser.
   (`showcase_promote.yml`, `docs_promote.yml`) no longer pass
   `SHOWCASE_DISPOSABLE_RUN_RECORDS_FILE`, `SHOWCASE_DISPOSABLE_RUN_RECORDS_TOKEN`
   or `SHOWCASE_REGISTRY_CONSUMER`. `registry-validation-workflows.test.ts`
-  enforces this. The opt-in `validate_registry_only` dispatch step stays bound,
-  so the registry can still be checked before reconnecting. The repository
-  variable and secret stay configured for that step.
+  enforces this. The opt-in `validate_registry_only` dispatch step is still bound,
+  but it fails until a new runner publishes a registry.
 - **Staging harness.** Disconnected on 2026-11-10 at 07:32Z by removing the same
   three variables from the staging `harness` Railway service together and
   redeploying it. Discovery has logged no lifecycle lines since. The pre-change
@@ -338,8 +337,10 @@ Precondition: every `rich-*` environment has zero service instances. If any
 has instances, stop and reassess. Never delete runner journals, leases,
 recovery holds, volumes or `rich-*` resources to make a reader pass.
 
-To reconnect, first make the readers' committed policy hash match what the
-runner publishes, or add a reviewed transition. Then restore the three
+To reconnect, first deploy a new runner that publishes the same policy hash that
+the readers commit. Set the repository variable
+`SHOWCASE_DISPOSABLE_RUN_RECORDS_FILE` and the secret
+`SHOWCASE_DISPOSABLE_RUN_RECORDS_TOKEN` to the new runner's URL and token. Then restore the three
 `env` entries (and the both-or-neither guard) on the image-gate and ordinary
 promote steps of the four workflows above, update the "registry disconnected"
 test in `registry-validation-workflows.test.ts`, and set all three harness
@@ -354,9 +355,8 @@ The shared reader also accepts an operator-configured HTTPS URL in
 info, query, fragment, or redirects. Set `SHOWCASE_DISPOSABLE_RUN_RECORDS_TOKEN`
 and the actual `SHOWCASE_REGISTRY_CONSUMER` role (`image-gate`, `ruby-promotion`,
 `harness`). Each classification fetches fresh bytes with a ten-second timeout
-and eight-MiB bound, verifies snapshot and committed-policy hashes (or the exact
-reviewed transition below), parses the same schema against the current committed
-policy, then acknowledges those bytes to `/consumers/<role>`.
+and eight-MiB bound, verifies snapshot and committed-policy hashes, parses the
+same schema against the current committed policy, then acknowledges those bytes to `/consumers/<role>`.
 Configured network, authentication, hash, or acknowledgment errors return invalid
 evidence. There is no stale-file or empty-snapshot fallback.
 
@@ -386,46 +386,5 @@ For the Staging harness, bind the same URL and token on the Staging service and
 set `SHOWCASE_REGISTRY_CONSUMER=harness` only after deploying a reader image with
 the matching generated policy. Do not configure HTTPS on a file-only reader.
 The permanent runner, harness, and workflow readers must agree on the policy
-hash or use the exact reviewed transition below. Keep scheduled provisioning off until real consumer reads establish all
+hash. Keep scheduled provisioning off until real consumer reads establish all
 three activations. Never run a Production promotion just to obtain a receipt.
-
-### Bounded permanent-services policy recovery
-
-Commit `21552a22b2` added `docs-preview` to permanent-service protection, the
-OpenAI Agents Python integration added `showcase-openai-agents-python`
-(`be6a4cb2-6258-4994-bd20-4c6e0eb37e96`), the Omnara integration added
-`showcase-omnara` (`f23615d4-9ba9-4b10-b6c9-e4d400cc4eba`), and the Cloudflare
-Agents integration added `showcase-cloudflare-agents`
-(`8ebe5591-d596-4bac-a48e-b20230c37746`). The independently pinned staging
-runner still publishes the policy that predates all four. The shared reader
-permits exactly this publisher/validator pair:
-
-- Publisher: `4ded223bb02ea0cdf7ffed4fb8f78b70fbb50c9f74ae82d34addfc94f712c751`
-- Current validator: `a9e764436dfeeb34da65dda91676c34a3200e3775da9c04c2e0dc10254473096`
-
-The current validator adds only the permanent names and IDs for those four
-services; project, forbidden environments, previous permanent services and
-approved image pins are unchanged. This pair replaces the earlier pairs
-(`4ded…` → `d3a7fe0c…` for docs-preview only, `4ded…` → `5c3ba2cd…` with
-showcase-openai-agents-python, then `4ded…` → `9af76d9d…` with showcase-omnara
-and `4ded…` → `6480978a…` with showcase-cloudflare-agents), whose validators no
-committed policy produces any more; a publisher serving any of them is refused.
-Every record and inventory classification still uses the current policy,
-including rejection of disposable ownership of any of the four services. The
-acknowledgement names the publisher policy and exact fetched bytes; it does not
-claim the runner has adopted the newer policy. Authentication, fresh reads, snapshot checksums and
-acknowledgement acceptance remain mandatory. Unknown policy pairs and the
-reverse direction fail with `records-policy-mismatch`. The regression test uses
-the real committed policy so further changes require compatibility review
-before merge.
-
-This recovery changes readers only. It neither replaces the runner nor clears
-its ownership journals, recovery blocks, leases or deployment fence, and the
-runner's own cleanup policy still lacks protection for these services. Scheduling
-stays off. Existing deployed consumers need the updated reader before they can
-use this transition; a local invocation does not prove workflow or harness rollout.
-The runner is parked and disconnected (see
-[Registry disconnected](#registry-disconnected)), so only the opt-in
-`validate_registry_only` dispatch step can still use this exception. Remove it
-with the registry reader code. A future policy must not inherit this exception
-without a new review.

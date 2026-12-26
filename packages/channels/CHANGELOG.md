@@ -10,6 +10,34 @@ To change what ships, edit the section on the release PR branch before merging.
 Entries begin with the first release cut after this file was added. The lane had
 no changelog before that.
 
+## 0.13.1 - 2026-12-19
+
+This release hardens the WhatsApp webhook server against oversized and slow requests, and fixes channel startup in Worker runtimes like Cloudflare Workers. It also includes a security fix—upgrading is recommended.
+
+### Fixes
+
+#### WhatsApp webhook hardening
+
+The WhatsApp webhook server now enforces strict limits on request bodies and timeouts to protect against resource exhaustion:
+
+- **Body size limits.** POST bodies larger than `maxBodyBytes` are now rejected with a `413`. A declared `Content-Length` over the limit (including an unsafe or non-integer value) is rejected up front without a `100 Continue`, and chunked bodies are cut off once they exceed the cap. The signature check runs on the raw bytes before UTF-8 decoding.
+- **Higher default limit.** The default `maxBodyBytes` is now 5 MiB (previously 1 MiB), above WhatsApp's documented maximum payload, so legitimate deliveries are no longer rejected. The default is referenced via `DEFAULT_MAX_BODY_BYTES`.
+- **Validated configuration.** `maxBodyBytes` must be a positive safe integer at or below 64 MiB; invalid values (`NaN`, `Infinity`, non-integer, zero, negative, or over the ceiling) now throw at construction. Since the adapter builds its server in its constructor, `whatsapp()` throws on invalid values too.
+- **Cross-request buffering cap.** All in-flight POSTs together may buffer at most 8× `maxBodyBytes`; exceeding this returns `413`/`503` and frees the buffered bytes once the request completes.
+- **Reliable 413 delivery.** The server now sends `413` headers immediately with `Connection: close`, keeps draining the rest of the body, and closes the connection when the request ends or after a short linger—so clients see the `413` instead of a TCP reset (`EPIPE`/`ECONNRESET`).
+- **Bounded slow requests.** Request and headers timeouts (with a 1 s checking interval) prevent slow or stalled bodies from holding memory for Node's default 300 s. Node now handles client errors directly, with timeouts still enforced.
+- **100-continue handling.** `Expect: 100-continue` requests over the limit get a `413` and no `100`; other requests proceed normally.
+- **Malformed request targets.** Request targets that `new URL()` cannot parse now return `400` instead of crashing the process.
+- **Rate-limited logging.** Rejection logs (`413`, `408`, aborted streams) are rate-limited to at most one line per interval, with the suppressed count reported on the next line and at shutdown—so an unauthenticated client cannot flood logs. Logs never include body or header values. Log timing uses the monotonic clock.
+
+#### Worker runtime support
+
+- Channels now load correctly in Worker runtimes such as Cloudflare Workers/Workerd (#8560). `channels-core` resolves package metadata lazily with a safe fallback when `import.meta.url` is unavailable, `@copilotkit/channels-intelligence` is loaded via a literal dynamic import so bundlers can statically resolve it, and Workerd's message-only "No such module" error is now recognized so applications get the usual install guidance instead of a raw runtime error.
+
+### Security
+
+This release includes a security fix. Upgrading is recommended.
+
 ## 0.13.0 - 2026-11-23
 
 This release improves the reliability of approval resumes and interactive pickers across multiple processes and replicas. It also improves resilience when Intelligence thread history fails to replay.

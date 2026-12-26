@@ -1732,20 +1732,6 @@ export const SERVICES: Record<
       },
     },
   },
-  "showcase-intelligence-test-runner": {
-    serviceId: "4922b45b-6981-4559-be2f-fbbca9123323",
-    autoUpdates: { staging: "unmanaged" },
-    ciBuilt: false,
-    gateValidated: false,
-    gateIgnore: true,
-    probeDriver: "shell", // inert: staging probe is disabled
-    environments: {
-      staging: {
-        instanceId: "f96bf2d4-f4f0-41b6-a7e9-547f33c38961",
-        probe: false,
-      },
-    },
-  },
   // Staging-only base for docs PR previews. Railway builds it from the repo
   // (showcase/shell-docs/Dockerfile, watch path showcase/shell-docs/**), and
   // the project's focused PR environments copy it for each PR that changes

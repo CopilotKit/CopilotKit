@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ipaddress
 import logging
 import os
 
@@ -37,10 +38,34 @@ class MissingAPIKeyError(Exception):
     """Exception for missing API key."""
 
 
+def is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 @click.command()
 @click.option("--host", default="localhost")
 @click.option("--port", default=10002)
-def main(host, port):
+@click.option(
+    "--allow-unauthenticated",
+    is_flag=True,
+    help="Allow a host that other machines can reach. This server has no sign-in.",
+)
+def main(host, port, allow_unauthenticated):
+    # This starter does not authenticate callers: anyone who can reach it can run
+    # the agent with your model key, and can read a task or continue a
+    # conversation if they know its ID. See "Before you deploy" in the README.
+    if not is_loopback(host) and not allow_unauthenticated:
+        raise click.UsageError(
+            f"Refusing to listen on '{host}': this starter has no sign-in. "
+            "Add authentication first (see 'Before you deploy' in the README), "
+            "or pass --allow-unauthenticated if something in front of it checks callers."
+        )
+
     try:
         # Check for API key only if Vertex AI is not configured
         if not os.getenv("GOOGLE_GENAI_USE_VERTEXAI") == "TRUE":
