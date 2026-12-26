@@ -1,10 +1,19 @@
 import React, { useEffect, useState } from "react";
-import { screen, fireEvent, waitFor, act } from "@testing-library/react";
+import {
+  renderHook,
+  screen,
+  fireEvent,
+  waitFor,
+  act,
+} from "@testing-library/react";
 import { z } from "zod";
 import { useHumanInTheLoop } from "../use-human-in-the-loop";
 import type { ReactHumanInTheLoop } from "../../types";
 import { ToolCallStatus } from "@copilotkit/core";
-import { useCopilotKit } from "../../context";
+import {
+  CopilotKitProvider,
+  useCopilotKit,
+} from "../../providers/CopilotKitProvider";
 import { CopilotChat } from "../../components/chat/CopilotChat";
 import CopilotChatToolCallsView from "../../components/chat/CopilotChatToolCallsView";
 import type { AssistantMessage, Message } from "@ag-ui/core";
@@ -19,6 +28,37 @@ import {
 } from "../../__tests__/utils/test-helpers";
 
 describe("useHumanInTheLoop E2E - HITL Tool Rendering", () => {
+  it("moves the tool and its renderer when only agentId changes", () => {
+    const name = "approvalTool";
+    const { result, rerender } = renderHook(
+      (agentId: string) => {
+        const { copilotkit } = useCopilotKit();
+        useHumanInTheLoop({
+          name,
+          agentId,
+          description: "Requires approval",
+          render: () => null,
+        });
+        return copilotkit;
+      },
+      { initialProps: "first", wrapper: CopilotKitProvider },
+    );
+
+    const core = result.current;
+    const expectRegistration = (agentId: string) => {
+      expect(core.tools.filter((tool) => tool.name === name)).toMatchObject([
+        { agentId },
+      ]);
+      expect(
+        core.renderToolCalls.filter((entry) => entry.name === name),
+      ).toMatchObject([{ agentId }]);
+    };
+
+    expectRegistration("first");
+    rerender("second");
+    expectRegistration("second");
+  });
+
   describe("HITL Renderer with Status Transitions", () => {
     it("should show InProgress → Complete transitions for HITL tool", async () => {
       const agent = new MockStepwiseAgent();
