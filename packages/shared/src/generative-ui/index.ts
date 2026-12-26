@@ -14,6 +14,7 @@ export * from "./prompt-spec";
 export * from "./schema-render";
 export * from "./catalog";
 export * from "./standard";
+export * from "./bi";
 export { isRecord } from "./is-record";
 export { hasOwnKey } from "./is-record";
 export { cloneValue } from "./clone-value";

@@ -76,6 +76,9 @@ function legendFormatter(value: string) {
 }
 
 const LEGEND_PROPS = {
+  // The series in the order the model gave them. Recharts sorts the legend
+  // by name by default.
+  itemSorter: null,
   iconType: "circle",
   iconSize: 8,
   formatter: legendFormatter,
@@ -153,7 +156,9 @@ function makeFormatter(
       return new Intl.NumberFormat("en-US", {
         style: numberStyle(format),
         currency: format === "currency" ? (currency ?? "USD") : undefined,
-        maximumFractionDigits: format === "percent" ? 1 : 0,
+        // Compact keeps one decimal, so $1.5M never reads "$2M".
+        minimumFractionDigits: 0,
+        maximumFractionDigits: format === "percent" || isCompact ? 1 : 0,
         notation: isCompact ? "compact" : undefined,
       });
     } catch {
@@ -184,6 +189,37 @@ export function useStableValue<Value>(value: Value) {
     ref.current = { value, key };
   }
   return ref.current.value;
+}
+
+/** The widest a column is drawn, so two bars never fill a wide panel. */
+const MAX_COLUMN_WIDTH = 48;
+/** The tallest a horizontal bar is drawn. */
+const MAX_BAR_HEIGHT = 24;
+
+/**
+ * The range of the value axis. A bar or an area is read by its length from
+ * zero, so its axis always includes zero: recharts' "auto" starts it at the
+ * smallest value and draws a 23% rise as fivefold. A line or a scatter may
+ * start where its data does.
+ */
+export function valueDomain(
+  props: ChartProps,
+  data: ChartData,
+  series: NormalizedSeries[],
+): [number | "auto", number | "auto"] {
+  const max = props.yAxis?.max ?? "auto";
+  const chartType = props.chartType ?? "bar";
+  if (chartType !== "bar" && chartType !== "area") {
+    return [props.yAxis?.min ?? "auto", max];
+  }
+  const negative = data.some((row) =>
+    series.some((item) => {
+      const value = row[item.key];
+      return typeof value === "number" && value < 0;
+    }),
+  );
+  if (negative) return [props.yAxis?.min ?? "auto", max];
+  return [Math.min(props.yAxis?.min ?? 0, 0), max];
 }
 
 // ---- Recharts chart ----
@@ -295,10 +331,7 @@ function createRechartsChart(R: RechartsModule) {
       data.every(
         (row) => typeof row[xKey] === "number" && Number.isFinite(row[xKey]),
       );
-    const domain: [number | "auto", number | "auto"] = [
-      props.yAxis?.min ?? "auto",
-      props.yAxis?.max ?? "auto",
-    ];
+    const domain = valueDomain(props, data, series);
     // The side axis of a horizontal bar chart fits its longest label, up to
     // a cap; longer labels are shortened by CategoryTick.
     const longestCategory = Math.max(
@@ -364,6 +397,7 @@ function createRechartsChart(R: RechartsModule) {
               {...common}
               fill={item.color}
               stackId={stackId}
+              maxBarSize={isHorizontal ? MAX_BAR_HEIGHT : MAX_COLUMN_WIDTH}
               radius={
                 stackId
                   ? 0
@@ -390,7 +424,8 @@ function createRechartsChart(R: RechartsModule) {
           layout={isHorizontal ? "vertical" : "horizontal"}
           // A horizontal bar's value label needs room past the longest bar.
           margin={{
-            top: 8,
+            // A value label above the tallest bar needs room under the top.
+            top: !isHorizontal && props.showValueLabels ? 20 : 8,
             right: isHorizontal && props.showValueLabels ? 48 : 8,
             bottom: 0,
             left: 0,

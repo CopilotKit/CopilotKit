@@ -70,6 +70,9 @@ export interface Report {
     | "promptSizes"
     | "stopped"
     | "spec"
+    | "catalog"
+    | "casesFile"
+    | "skipped"
     | "judge"
     | "validityMode"
   >;
@@ -201,6 +204,9 @@ export function buildReport(
       promptSizes: run.promptSizes,
       ...(run.stopped ? { stopped: run.stopped } : {}),
       ...(run.spec ? { spec: run.spec } : {}),
+      ...(run.catalog ? { catalog: run.catalog } : {}),
+      ...(run.casesFile ? { casesFile: run.casesFile } : {}),
+      ...(run.skipped?.length ? { skipped: run.skipped } : {}),
       judge: run.judge,
       ...(run.validityMode ? { validityMode: run.validityMode } : {}),
     },
@@ -226,14 +232,42 @@ export function buildReport(
     const group = (s: SampleRecord) =>
       `${s.model}|${s.split}|${s.case}|${s.transport}`;
     const theirGroups = new Set(base.samples.map(group));
+    // A case id that names another case in the baseline (a cases file can
+    // reuse an id) is not compared: its request or its content changed.
+    const caseOf = (s: SampleRecord) => `${s.split}|${s.case}`;
+    const contentOf = (xs: readonly SampleRecord[]) =>
+      new Map(xs.map((s) => [caseOf(s), s] as const));
+    const theirContent = contentOf(base.samples);
+    const changedCases = new Set(
+      [...contentOf(samples)].flatMap(([key, mine]) => {
+        const theirs = theirContent.get(key);
+        if (!theirs) return [];
+        // The hash covers the whole case; older runs have the request only.
+        const changed =
+          mine.caseHash !== undefined && theirs.caseHash !== undefined
+            ? mine.caseHash !== theirs.caseHash
+            : mine.request !== undefined &&
+              theirs.request !== undefined &&
+              mine.request !== theirs.request;
+        return changed ? [key] : [];
+      }),
+    );
     const shared = new Set(
-      samples.map(group).filter((g) => theirGroups.has(g)),
+      samples
+        .filter((s) => !changedCases.has(caseOf(s)))
+        .map(group)
+        .filter((g) => theirGroups.has(g)),
     );
     const caseSet = (xs: readonly SampleRecord[]) =>
       new Set(xs.map((s) => `${s.split}|${s.case}`));
     const myCases = caseSet(samples);
     const theirCases = caseSet(base.samples);
     const warnings: string[] = [];
+    if (changedCases.size) {
+      warnings.push(
+        `${changedCases.size} case(s) changed since the baseline (${[...changedCases].map((key) => key.split("|")[1]).join(", ")}); not compared`,
+      );
+    }
     const incompatible = new Set<string>();
     const unverified = new Set<string>();
     const parameters = (value: RunRecord["models"][number]["params"]) =>
@@ -275,6 +309,14 @@ export function buildReport(
         );
       }
     }
+    // A run without a catalog id used the standard catalog.
+    const catalogs = [run, base.run].map((r) => r.catalog ?? "standard");
+    const sameCatalog = catalogs[0] === catalogs[1];
+    if (!sameCatalog) {
+      warnings.push(
+        `the runs used different catalogs (${catalogs[0]} vs ${catalogs[1]}); no baseline comparison`,
+      );
+    }
     const sameValidity = run.validityMode === base.run.validityMode;
     if (!sameValidity)
       warnings.push(
@@ -298,7 +340,7 @@ export function buildReport(
       );
     }
     const delta: NonNullable<Report["base"]>["delta"] = [];
-    for (const id of ids) {
+    for (const id of sameCatalog ? ids : []) {
       if (incompatible.has(id)) continue;
       for (const split of ["train", "heldout"] as const) {
         const pick = (xs: readonly SampleRecord[]) =>
@@ -340,13 +382,27 @@ const pct = (r: Rate) =>
     ? "   –      "
     : `${(r.rate * 100).toFixed(0).padStart(3)}% ±${(((r.high - r.low) / 2) * 100).toFixed(0).padStart(2)}`;
 
+/** How many items have each key, in the order the keys first appear. */
+function countBy<T>(items: T[], key: (item: T) => string) {
+  const counts = new Map<string, number>();
+  for (const item of items)
+    counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  return counts;
+}
+
 /** The report as text for a terminal. */
 export function formatReport(report: Report): string {
   const lines: string[] = [];
   const r = report.run;
   lines.push(
-    `run ${r.id}  preset ${r.preset}  git ${r.gitSha.slice(0, 10)}${r.dirtyHash ? ` (+changes ${r.dirtyHash})` : ""}${r.spec ? `  spec ${r.spec}` : ""}${r.stopped ? `  STOPPED: ${r.stopped}` : ""}`,
+    `run ${r.id}  preset ${r.preset}  git ${r.gitSha.slice(0, 10)}${r.dirtyHash ? ` (+changes ${r.dirtyHash})` : ""}${r.spec ? `  spec ${r.spec}` : ""}${r.catalog ? `  catalog ${r.catalog}` : ""}${r.casesFile ? `  cases ${r.casesFile}` : ""}${r.stopped ? `  STOPPED: ${r.stopped}` : ""}`,
   );
+  for (const [reason, n] of countBy(
+    r.skipped ?? [],
+    (s) => `${s.model}: ${s.reason}`,
+  )) {
+    lines.push(`skipped ${n} case(s) for ${reason}`);
+  }
   lines.push(
     `prompt tokens  ${Object.entries(r.promptSizes)
       .map(([t, n]) => `${t} ${n}`)
@@ -462,6 +518,7 @@ export function failures(
     .slice(0, filters.limit ?? 20)
     .map(({ sample, tiers }) => ({
       case: sample.case,
+      ...(sample.request !== undefined ? { request: sample.request } : {}),
       model: sample.model,
       transport: sample.transport,
       sample: sample.sample,

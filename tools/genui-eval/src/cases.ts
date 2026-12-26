@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { Preset } from "./config";
@@ -7,8 +8,12 @@ const evalCase = z.object({
   id: z.string().regex(/^[a-z0-9-]+$/),
   /** The user's request. */
   message: z.string().min(1),
-  /** The catalog of the run. Only the standard catalog for now. */
-  catalog: z.literal("standard"),
+  /**
+   * "standard" for a case written for the standard catalog (its expected
+   * components are standard ones). Left out in a cases file for another
+   * catalog, passed with `--catalog`.
+   */
+  catalog: z.literal("standard").optional(),
   /** Capabilities and known risks, e.g. "chart", "form", "null-trap". */
   tags: z.array(z.string().min(1)).min(1),
   expect: z.object({
@@ -19,6 +24,38 @@ const evalCase = z.object({
      * ("EntityCard.image") or allow alternatives ("Image|EntityCard.image").
      */
     components: z.array(z.string()).optional(),
+    /**
+     * Checks on the props of the rendered components. Each passes when some
+     * component of that name has a value at `path` (a dot path) that
+     * `equals` one, is `oneOf` some (`null` for "not set"), or `exists`.
+     */
+    props: z
+      .array(
+        z
+          .object({
+            component: z.string().min(1),
+            path: z.string().min(1),
+            equals: z.unknown().optional(),
+            oneOf: z.array(z.unknown()).min(1).optional(),
+            exists: z.boolean().optional(),
+          })
+          .refine(
+            (check) =>
+              [
+                "equals" in check,
+                check.oneOf !== undefined,
+                check.exists !== undefined,
+              ].filter(Boolean).length <= 1,
+            "give at most one of equals, oneOf, exists",
+          ),
+      )
+      .optional(),
+    /**
+     * Every figure the reply draws (KPI values, targets, the numbers in
+     * chart and table rows) must be a number of the case's context data: a
+     * figure the model added up or worked out itself is invented.
+     */
+    figuresFromData: z.boolean().optional(),
   }),
   /**
    * What the app or its tools hand the agent, sent as agent context entries
@@ -86,6 +123,51 @@ export function parseCases(text: string, file = "cases"): EvalCase[] {
 export function loadCases(split: Split, dir = CASES_DIR): EvalCase[] {
   const file = `${dir}${split === "train" ? "train" : "heldout"}.jsonl`;
   return parseCases(readFileSync(file, "utf8"), file);
+}
+
+let bundled: Map<string, string> | undefined;
+
+/**
+ * Whether a case is one of the tool's own cases, unchanged: a case of a
+ * cases file can reuse an id such as "loan-calculator" for another request,
+ * and only the tool's own case has the reference answer of that id.
+ */
+export function isBundledCase(c: EvalCase) {
+  bundled ??= new Map(
+    [...loadCases("train"), ...loadCases("heldout")].map((own) => [
+      own.id,
+      JSON.stringify(own),
+    ]),
+  );
+  return bundled.get(c.id) === JSON.stringify(c);
+}
+
+/** The cases of a JSONL file outside the tool, e.g. the queries for another catalog. */
+export function loadCasesFile(file: string): EvalCase[] {
+  const path = resolve(file);
+  return parseCases(readFileSync(path, "utf8"), file);
+}
+
+/**
+ * Throws when a case was written for the standard catalog and the run
+ * uses another one: its expected components would not exist.
+ */
+export function checkCasesFit(
+  cases: readonly EvalCase[],
+  catalog: { id: string; standard: boolean },
+) {
+  if (catalog.standard) return;
+  const misfit = cases.filter((c) => c.catalog === "standard");
+  if (misfit.length > 0) {
+    throw new Error(
+      `${misfit.length} case(s) are for the standard catalog, not "${catalog.id}" (${misfit
+        .slice(0, 3)
+        .map((c) => c.id)
+        .join(
+          ", ",
+        )}${misfit.length > 3 ? ", …" : ""}). Pass the cases of this catalog with --cases-file.`,
+    );
+  }
 }
 
 /** The cases a preset selects: all, or those with a tag. */

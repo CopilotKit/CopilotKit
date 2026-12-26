@@ -10,10 +10,15 @@ const modelEntry = z.object({
   /**
    * The OpenRouter model, e.g. "anthropic/claude-sonnet-4.5",
    * "codex:<model>" for the local Codex CLI (e.g. "codex:gpt-5.6-luna", no
-   * key), or "fake:<script>" for the offline fake (no key, replies from
-   * `fixtures/<script>/`).
+   * key), "fake:<script>" for the offline fake (no key, replies from
+   * `fixtures/<script>/`), or an agent endpoint instead of a model:
+   * "agui:<url>" for any AG-UI agent, "runtime:<url>" for the agent run
+   * route of a CopilotKit runtime, or "compose:<url>" for the compose tool
+   * of a Compose MCP server (no key here; the endpoint runs its own model).
    */
   model: z.string().min(1),
+  /** Headers of each request to an endpoint, e.g. an authorization header. */
+  headers: z.record(z.string()).optional(),
   /** The OpenRouter host to pin, e.g. "cerebras". Open models only. */
   provider: z.string().optional(),
   params: z
@@ -124,9 +129,13 @@ export function defineEvalConfig(config: EvalConfigInput): EvalConfig {
   return parsed.data;
 }
 
-/** A model string rather than a config id: "codex:<model>", "fake:<script>" or an OpenRouter "<vendor>/<model>". */
+/**
+ * A model string rather than a config id: "codex:<model>", "fake:<script>",
+ * an endpoint ("agui:<url>", "runtime:<url>", "compose:<url>") or an
+ * OpenRouter "<vendor>/<model>".
+ */
 export const isModelString = (value: string) =>
-  /^(codex|fake):.+|.+\/.+/.test(value);
+  /^(codex|fake|agui|runtime|compose):.+|.+\/.+/.test(value);
 
 /** What a run uses, after the preset and the command-line overrides. */
 export interface ResolvedPlan {
