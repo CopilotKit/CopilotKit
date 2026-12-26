@@ -342,6 +342,26 @@ describe("computeHealthStats — gray is no-data, not green (Finding #3)", () =>
     expect(stats.noData).toBe(0);
   });
 
+  it("counts blocked cells as unavailable, and a real feature failure as red", () => {
+    const cells = [
+      wiredCell({ feature: "agentic-chat" }),
+      wiredCell({ feature: "frontend-tools" }),
+      wiredCell({ integration: "mastra" }),
+    ];
+    const live = mapOf([
+      row(keyFor("health", "agno"), "health", "red"),
+      row(keyFor("e2e", "agno", "frontend-tools"), "e2e", "red"),
+    ]);
+
+    expect(computeHealthStats(cells, live, Date.parse(FRESH))).toEqual({
+      green: 0,
+      amber: 0,
+      red: 1,
+      unavailable: 1,
+      noData: 1,
+    });
+  });
+
   it("ignores unshipped/unsupported cells (but NOT stub — Finding A10)", () => {
     const unshipped = wiredCell({ status: "unshipped" });
     const unsupported = wiredCell({ status: "unsupported" });
@@ -350,14 +370,26 @@ describe("computeHealthStats — gray is no-data, not green (Finding #3)", () =>
       mapOf([]),
       Date.now(),
     );
-    expect(stats).toEqual({ green: 0, amber: 0, red: 0, noData: 0 });
+    expect(stats).toEqual({
+      green: 0,
+      amber: 0,
+      red: 0,
+      unavailable: 0,
+      noData: 0,
+    });
   });
 
   // ── Finding A10 — a stub is wired-in-the-engine, must be counted ──
   it("counts a stub cell with no live data as noData, not skipped", () => {
     const stub = wiredCell({ status: "stub" });
     const stats = computeHealthStats([stub], mapOf([]), Date.now());
-    expect(stats).toEqual({ green: 0, amber: 0, red: 0, noData: 1 });
+    expect(stats).toEqual({
+      green: 0,
+      amber: 0,
+      red: 0,
+      unavailable: 0,
+      noData: 1,
+    });
   });
 });
 

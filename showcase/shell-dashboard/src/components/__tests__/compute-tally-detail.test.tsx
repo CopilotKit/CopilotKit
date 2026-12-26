@@ -92,6 +92,7 @@ describe("computeColumnTallyDetail", () => {
       green: [],
       amber: [],
       red: [],
+      unavailable: [],
       unknown: true,
       loading: false,
       stale: false,
@@ -121,6 +122,7 @@ describe("computeColumnTallyDetail", () => {
       green: [],
       amber: [],
       red: [],
+      unavailable: [],
       unknown: true,
       loading: true,
       stale: false,
@@ -147,6 +149,27 @@ describe("computeColumnTallyDetail", () => {
     expect(result.unknown).toBe(false);
     expect(result.red).toEqual([
       { label: "Feature A", dimension: "e2e", featureId: "feat-a" },
+    ]);
+  });
+
+  it("lists blocked features as unavailable and keeps a real failure red", () => {
+    const integration = makeIntegration("test-int", ["feat-a", "feat-b"]);
+    const features = [
+      makeFeature("feat-a", "Feature A"),
+      makeFeature("feat-b", "Feature B"),
+    ];
+    const liveStatus: LiveStatusMap = new Map([
+      ["agent:test-int", makeRow("agent:test-int", "agent", "red")],
+      ["e2e:test-int/feat-b", makeRow("e2e:test-int/feat-b", "e2e", "red")],
+    ]);
+
+    const result = computeColumnTallyDetail(integration, features, liveStatus);
+
+    expect(result.unavailable).toEqual([
+      { label: "Feature A", dimension: "health", featureId: "feat-a" },
+    ]);
+    expect(result.red).toEqual([
+      { label: "Feature B", dimension: "e2e", featureId: "feat-b" },
     ]);
   });
 

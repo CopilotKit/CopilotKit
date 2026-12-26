@@ -9,6 +9,7 @@ import { ParityBadge } from "./parity-badge";
 import type { ParityTier } from "./parity-badge";
 import type { CatalogData } from "../data/catalog-types";
 import type { Overlay } from "@/lib/overlay-types";
+import type { HealthStats } from "@/lib/page-stats";
 
 /**
  * Depth distribution: count of cells at each achieved depth.
@@ -41,7 +42,7 @@ export interface AdaptiveStatsBarProps {
   overlays: Set<Overlay>;
   catalog: CatalogData;
   /** Health stats (computed externally) */
-  healthStats?: { green: number; amber: number; red: number; noData: number };
+  healthStats?: HealthStats;
   /** Parity tier counts (computed externally) */
   parityStats?: Record<ParityTier, number>;
   /** Docs stats (computed externally) */
@@ -211,11 +212,7 @@ function DepthDistributionSection({
   );
 }
 
-function HealthSection({
-  stats,
-}: {
-  stats: { green: number; amber: number; red: number; noData: number };
-}) {
+function HealthSection({ stats }: { stats: HealthStats }) {
   return (
     <div className="flex items-center gap-3">
       <span className="flex items-center gap-1">
@@ -240,6 +237,14 @@ function HealthSection({
           value={stats.red}
           label="red"
           colorClass="text-[var(--danger)]"
+        />
+      </span>
+      <span className="flex items-center gap-1">
+        <Dot color="var(--text-muted)" />
+        <MiniStat
+          value={stats.unavailable}
+          label="unavailable"
+          colorClass="text-[var(--text-muted)]"
         />
       </span>
       <span className="flex items-center gap-1">

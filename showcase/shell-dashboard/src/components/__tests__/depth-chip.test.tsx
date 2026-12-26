@@ -18,6 +18,56 @@ describe("DepthChip", () => {
     },
   );
 
+  // ── Shared integration check blocks the cell ──
+
+  it.each([
+    { blockedBy: "health", check: "health check failed" },
+    { blockedBy: "agent", check: "API check failed" },
+  ] as const)(
+    "renders a hollow gray chip that names the $blockedBy blocker",
+    ({ blockedBy, check }) => {
+      const { getByTestId } = render(
+        <DepthChip
+          depth={0}
+          status="wired"
+          chipColor="gray"
+          blockedBy={blockedBy}
+        />,
+      );
+      const chip = getByTestId("depth-chip");
+      expect(chip.getAttribute("data-status")).toBe("unavailable");
+      expect(chip.getAttribute("data-blocked-by")).toBe(blockedBy);
+      expect(chip.getAttribute("title")).toContain(
+        `Integration unavailable: ${check}`,
+      );
+      expect(chip.textContent).toBe("—");
+    },
+  );
+
+  it("keeps an observed feature failure red while the integration is blocked", () => {
+    const { getByTestId } = render(
+      <DepthChip depth={0} status="wired" chipColor="red" blockedBy="health" />,
+    );
+    const chip = getByTestId("depth-chip");
+    expect(chip.textContent).toBe("D0");
+    expect(chip.className).toContain("--danger");
+  });
+
+  it("shows an unreachable pool before the blocker", () => {
+    const { getByTestId } = render(
+      <DepthChip
+        depth={0}
+        status="wired"
+        chipColor="gray"
+        blockedBy="health"
+        unreachable
+      />,
+    );
+    expect(getByTestId("depth-chip").getAttribute("data-status")).toBe(
+      "unreachable",
+    );
+  });
+
   // ── D0 is always gray regardless of maxDepth ──
 
   it("renders D0 with gray background class", () => {

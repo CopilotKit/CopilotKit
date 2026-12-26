@@ -10,7 +10,10 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import type { StatusRow, State } from "../../shared/cell-model/live-status.js";
-import { keyFor } from "../../shared/cell-model/live-status.js";
+import {
+  keyFor,
+  FLEET_COMM_ERROR_SIGNAL_KEY,
+} from "../../shared/cell-model/live-status.js";
 import type {
   FamilySummaryResponse,
   FamilySummaryEntry,
@@ -84,12 +87,9 @@ function goneRows(slug: string, atMs: number): StatusRow[] {
 
 /**
  * All rows to make a slug's cell a GENUINE GREEN LADDER (chipColor green,
- * achievedDepth 6) — a POSITIVE-green recovery signal. B-F1: the D5/D6 per-cell
- * rows (`d5:<slug>/agentic-chat`, `d6:<slug>/agentic-chat`) are MANDATORY —
- * without them `buildCellModel` collapses to gray/no-data (achievedDepth 4,
- * chipColor gray), which is UNKNOWN, not healthy, and must NOT count as
- * recovery. `agentic-chat` maps to the single D5/D6 featureType `agentic-chat`
- * (CATALOG_TO_D5_KEY), so one d5 + one d6 green row completes the ladder.
+ * achievedDepth 6). The D3/D4 rows are the recovery evidence; `agentic-chat`
+ * maps to the single D5/D6 featureType `agentic-chat` (CATALOG_TO_D5_KEY), so
+ * one d5 + one d6 green row completes the ladder.
  */
 function healthyRows(slug: string, atMs: number): StatusRow[] {
   return [
@@ -211,6 +211,11 @@ function makeFakes() {
     freshDeployProducer,
     getState: () => stateBlob,
   };
+}
+
+/** Is there an open outage for `alpha` in the persisted monitor state? */
+function isOpen(f: ReturnType<typeof makeFakes>): boolean {
+  return JSON.parse(f.getState().hash!).alpha !== undefined;
 }
 
 describe("isProducerLive (§2.5 acceptance)", () => {
@@ -429,13 +434,9 @@ describe("D0-gone monitor — hourly dedup (§10.3)", () => {
 });
 
 describe("D0-gone monitor — B-flap: an open outage keeps re-posting despite an inconclusive confirm", () => {
-  /** e2e/chat/tools green but NO d5/d6 → gray no-data (inconclusive). */
+  /** e2e green but NO chat row → D4 unverified (inconclusive). */
   function noDataRows(slug: string, atMs: number): StatusRow[] {
-    return [
-      row(slug, keyFor("e2e", slug, "agentic-chat"), "green", atMs),
-      row(slug, keyFor("chat", slug), "green", atMs),
-      row(slug, keyFor("tools", slug), "green", atMs),
-    ];
+    return [row(slug, keyFor("e2e", slug, "agentic-chat"), "green", atMs)];
   }
 
   it("re-post is due but the confirm scan flaps to inconclusive → STILL re-posts (held open)", async () => {
@@ -497,13 +498,9 @@ describe("D0-gone monitor — recovery/clear (§10.4)", () => {
 });
 
 describe("D0-gone monitor — B-F1 gone→no-data must NOT auto-recover", () => {
-  /** e2e/chat/tools green but NO d5/d6 → chipColor gray (no-data), NOT green. */
+  /** e2e green but NO chat row → D4 unverified, NOT recovery evidence. */
   function noDataRows(slug: string, atMs: number): StatusRow[] {
-    return [
-      row(slug, keyFor("e2e", slug, "agentic-chat"), "green", atMs),
-      row(slug, keyFor("chat", slug), "green", atMs),
-      row(slug, keyFor("tools", slug), "green", atMs),
-    ];
+    return [row(slug, keyFor("e2e", slug, "agentic-chat"), "green", atMs)];
   }
 
   it("open outage → column decays to NO-DATA (gray) → NO recovery, held open", async () => {
@@ -515,8 +512,8 @@ describe("D0-gone monitor — B-F1 gone→no-data must NOT auto-recover", () => 
     expect(f.posted).toHaveLength(1);
 
     // The producer is LIVE, but alpha's ladder decays to no-data (gray) — e.g.
-    // the d5/d6 rows stopped being written while the earlier green ones aged
-    // out, or a partial re-sweep. Under the OLD `columnFreshHealthy`
+    // the chat row stopped being written while the earlier green one aged out,
+    // or a partial re-sweep. Under the OLD `columnFreshHealthy`
     // (!some cellGone), a gray/no-data column read as fresh-healthy → a FALSE
     // recovery. With the positive-green classifier it is UNKNOWN → HOLD.
     for (const mins of [20, 40, 60]) {
@@ -1180,16 +1177,99 @@ describe("D0-gone monitor — degraded/stale ≠ gone (unified ladder amber, §7
   it("a GENUINE liveness-down (fresh-red health) is still detected as gone (§F)", async () => {
     const f = makeFakes();
     f.setSummary(f.liveProducer());
-    // A fresh-red liveness (D1 health) signal gates the whole ladder → chipColor
-    // red, achievedDepth 0 → cellGone. This is the real "backend gone" class the
-    // unified ladder must STILL page (distinct from a degraded/amber cell). Proves
-    // the amber change did not hide the genuine-outage class.
+    // A fresh-red liveness (D1 health) signal makes every cell in the column
+    // gray with `blockedBy: "health"`. This is the real "backend gone" class the
+    // monitor must STILL page, although no feature chip is red.
     f.setStatusRows([row("alpha", keyFor("health", "alpha"), "red", T0)]);
     const m = createD0GoneMonitor(f.deps);
     await m.tick();
     expect(f.posted).toHaveLength(1);
     expect(f.posted[0]).toContain("`alpha`");
     expect(JSON.parse(f.getState().hash!).alpha).toBeDefined();
+  });
+});
+
+describe("D0-gone monitor — unavailable integration (shared D1/D2 check)", () => {
+  const LATER = T0 + 20 * MIN;
+
+  /** The healthy column with `check` freshly red. */
+  function blockedRows(check: "health" | "agent", atMs: number): StatusRow[] {
+    return [
+      ...healthyRows("alpha", atMs),
+      row("alpha", keyFor(check, "alpha"), "red", atMs),
+    ];
+  }
+
+  async function openOutage(check: "health" | "agent" = "health") {
+    const f = makeFakes();
+    f.setSummary(f.liveProducer());
+    f.setStatusRows(blockedRows(check, T0));
+    const m = createD0GoneMonitor(f.deps);
+    await m.tick();
+    expect(f.posted).toHaveLength(1);
+    f.setClock(LATER);
+    f.setSummary(f.liveProducer(LATER));
+    return { f, m };
+  }
+
+  it.each(["health", "agent"] as const)(
+    "a red %s check opens an outage although the feature chips are gray",
+    async (check) => {
+      const { f } = await openOutage(check);
+      expect(f.posted[0]).toContain("`alpha`");
+      expect(isOpen(f)).toBe(true);
+    },
+  );
+
+  it("closes when D3/D4 pass again, even if a feature still fails D5", async () => {
+    const { f, m } = await openOutage();
+    f.setStatusRows([
+      row("alpha", keyFor("health", "alpha"), "green", LATER),
+      ...healthyRows("alpha", LATER).map((r) =>
+        r.key.startsWith("d5:") ? row("alpha", r.key, "red", LATER) : r,
+      ),
+    ]);
+    await m.tick();
+    expect(f.posted.at(-1)).toContain("recovered");
+    expect(isOpen(f)).toBe(false);
+  });
+
+  it.each([
+    { name: "missing rows", rows: [] },
+    { name: "stale green rows", rows: healthyRows("alpha", T0 - 24 * HOUR) },
+    {
+      name: "a health failure that went stale",
+      rows: [
+        ...healthyRows("alpha", LATER),
+        row("alpha", keyFor("health", "alpha"), "red", T0 - HOUR),
+      ],
+    },
+    {
+      name: "green health with no D3/D4 evidence",
+      rows: [row("alpha", keyFor("health", "alpha"), "green", LATER)],
+    },
+    ...["worker-reclaimed-pending", "worker-unreachable"].map((kind) => ({
+      name: `green rows under a ${kind} comm error`,
+      rows: [
+        ...healthyRows("alpha", LATER),
+        {
+          ...row("alpha", keyFor("d6", "alpha"), "green", LATER),
+          signal: {
+            [FLEET_COMM_ERROR_SIGNAL_KEY]: {
+              kind,
+              message: "no worker result",
+              observedAt: new Date(LATER).toISOString(),
+            },
+          },
+        },
+      ],
+    })),
+  ])("$name cannot close the outage", async ({ rows }) => {
+    const { f, m } = await openOutage();
+    f.setStatusRows(rows);
+    await m.tick();
+    expect(f.posted.some((p) => p.includes("recovered"))).toBe(false);
+    expect(isOpen(f)).toBe(true);
   });
 });
 

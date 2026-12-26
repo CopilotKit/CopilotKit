@@ -24,7 +24,9 @@ import type {
 } from "@/lib/live-status";
 import { formatTs } from "@/lib/format-ts";
 import { getPb } from "@/lib/pb";
+import type { BlockedBy } from "@/lib/cell-model";
 import { TONE_CLASS, DOT_BG } from "./badges";
+import { unavailableReason } from "./depth-chip";
 import { useWorkerRuns, familyForProbeKey } from "@/lib/worker-runs-context";
 import type { WorkerFamilySummary } from "@/lib/ops-api";
 
@@ -35,6 +37,8 @@ export interface CellDrilldownProps {
   featureName: string;
   liveStatus: LiveStatusMap;
   connection?: ConnectionStatus;
+  /** The cell model's `blockedBy`, so the panel and the chip always agree. */
+  blockedBy?: BlockedBy;
   onClose: () => void;
 }
 
@@ -636,6 +640,7 @@ export function CellDrilldown({
   featureName,
   liveStatus,
   connection = "live",
+  blockedBy,
   onClose,
 }: CellDrilldownProps) {
   // `resolveCell` is unmemoized and returns a fresh object every call, so we
@@ -704,6 +709,14 @@ export function CellDrilldown({
           x
         </button>
       </div>
+      {blockedBy && (
+        <div
+          data-testid="drilldown-blocked-by"
+          className="px-4 py-2 border-b border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)]"
+        >
+          {unavailableReason(blockedBy)}
+        </div>
+      )}
       {/* Rollup */}
       <div className="px-4 py-2 flex items-center gap-2 border-b border-[var(--border)]">
         <span className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">

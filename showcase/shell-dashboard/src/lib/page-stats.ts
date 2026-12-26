@@ -22,8 +22,10 @@ export interface HealthStats {
   green: number;
   amber: number;
   red: number;
+  /** Gray cells that a failed health/agent check of the integration blocks. */
+  unavailable: number;
   /**
-   * Cells with no actionable signal yet (`chipColor === "gray"`). Tracked
+   * Cells with no actionable signal yet (gray without `blockedBy`). Tracked
    * separately so a gray chip in the matrix is NOT folded into green in the
    * stats bar — the stats bar must mirror what the matrix shows.
    */
@@ -114,6 +116,7 @@ export function computeHealthStats(
   let green = 0;
   let amber = 0;
   let red = 0;
+  let unavailable = 0;
   let noData = 0;
   for (const cell of cells) {
     if (
@@ -133,11 +136,12 @@ export function computeHealthStats(
         red++;
         break;
       case "gray":
-        noData++;
+        if (model.blockedBy) unavailable++;
+        else noData++;
         break;
     }
   }
-  return { green, amber, red, noData };
+  return { green, amber, red, unavailable, noData };
 }
 
 /**

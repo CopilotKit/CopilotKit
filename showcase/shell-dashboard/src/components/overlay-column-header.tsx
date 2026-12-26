@@ -22,6 +22,7 @@ export interface OverlayColumnHeaderProps {
     green: number;
     amber: number;
     red: number;
+    unavailable: number;
     unknown: boolean;
     // REQUIRED (not optional): the producers — `computeColumnTally` /
     // `computeColumnTallyDetail` — ALWAYS return a concrete `loading` boolean,
@@ -63,8 +64,8 @@ export function OverlayColumnHeader({
       ? "dashboard offline -- live signal unavailable"
       : stale
         ? "reconnecting -- counts may be stale"
-        : total
-          ? `${tally?.green ?? 0} green \u00b7 ${tally?.amber ?? 0} amber \u00b7 ${tally?.red ?? 0} red of ${total} signals`
+        : total || tally?.unavailable
+          ? `${tally?.green ?? 0} green \u00b7 ${tally?.amber ?? 0} amber \u00b7 ${tally?.red ?? 0} red of ${total} signals${tally?.unavailable ? ` \u00b7 ${tally.unavailable} unavailable` : ""}`
           : "no countable signals for this column";
 
   return (
@@ -129,6 +130,21 @@ export function OverlayColumnHeader({
                   {"\u2717"} {tally.red}
                 </span>
               </TallyTrigger>
+              {tally.unavailable > 0 && (
+                <>
+                  <span className="mx-1 text-[var(--text-muted)]">
+                    {"\u00b7"}
+                  </span>
+                  <TallyTrigger
+                    items={tallyDetail?.unavailable ?? []}
+                    tone="gray"
+                  >
+                    <span className="text-[var(--text-muted)]">
+                      {`${tally.unavailable} unavailable`}
+                    </span>
+                  </TallyTrigger>
+                </>
+              )}
             </>
           )}
         </div>

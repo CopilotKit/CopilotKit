@@ -283,6 +283,43 @@ describe("CellDrilldown", () => {
     expect(getByText("red")).toBeDefined();
   });
 
+  it.each([
+    { blockedBy: "health", check: "health check failed" },
+    { blockedBy: "agent", check: "API check failed" },
+  ] as const)(
+    "names the $blockedBy check that makes the integration unavailable",
+    ({ blockedBy, check }) => {
+      const { getByTestId } = render(
+        <CellDrilldown
+          slug="lgp"
+          featureId="agentic-chat"
+          integrationName="LangGraph Python"
+          featureName="Agentic Chat"
+          liveStatus={mapOf([])}
+          blockedBy={blockedBy}
+          onClose={() => {}}
+        />,
+      );
+      expect(getByTestId("drilldown-blocked-by").textContent).toBe(
+        `Integration unavailable: ${check}`,
+      );
+    },
+  );
+
+  it("shows no availability line when nothing blocks the cell", () => {
+    const { queryByTestId } = render(
+      <CellDrilldown
+        slug="lgp"
+        featureId="agentic-chat"
+        integrationName="LangGraph Python"
+        featureName="Agentic Chat"
+        liveStatus={mapOf([])}
+        onClose={() => {}}
+      />,
+    );
+    expect(queryByTestId("drilldown-blocked-by")).toBeNull();
+  });
+
   it("shows fail_count and first_failure_at for red badges", () => {
     const live = mapOf([
       row("health:lgp", "health", "red", {
