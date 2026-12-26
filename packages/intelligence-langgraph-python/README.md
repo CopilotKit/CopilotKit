@@ -1,6 +1,6 @@
 # CopilotKit Intelligence LangGraph
 
-`create_skill_registry_middleware` delivers one or more Learning containers’ published skills to native asynchronous agents built with `langchain.agents.create_agent`. It supports LangChain `>=1.2.16,<2` and LangGraph `>=1.1.10,<2`. Arbitrary compiled `StateGraph` instances are outside this integration.
+`create_skill_registry_middleware` delivers one or more Learning containers’ published skills to native asynchronous agents built with `langchain.agents.create_agent`. It supports LangChain `>=1.5.3,<2` and LangGraph `>=1.3.2,<2`. Arbitrary compiled `StateGraph` instances are outside this integration.
 
 ```python
 from copilotkit_intelligence import Intelligence

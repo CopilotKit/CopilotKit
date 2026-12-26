@@ -4,9 +4,9 @@ version = "0.1.0"
 description = "A LangGraph agent"
 requires-python = ">=3.12"
 dependencies = [
-  "langchain==1.4.0",
-  "langgraph==1.2.11",
-  "langsmith==0.7.33",
+  "langchain==1.5.3",
+  "langgraph==1.3.2",
+  "langsmith==0.16.11",
   "openai==1.109.1",
   "fastapi>=0.115.5,<1.0.0",
   # opentelemetry-api 1.46.0 changed _logs.get_logger(); fastapi >=0.163's
@@ -14,7 +14,7 @@ dependencies = [
   "opentelemetry-api<1.46",
   "uvicorn>=0.29.0,<1.0.0",
   "python-dotenv>=1.0.0,<2.0.0",
-  "langgraph-cli[inmem]==0.4.21",
+  "langgraph-cli[inmem]==0.5.1",
   "langchain-openai==1.1.9",
   "copilotkit==0.1.96",
   # Pinned explicitly even though copilotkit pulls it in transitively: without
@@ -32,7 +32,7 @@ dependencies = [
   # ag-ui-protocol resolve transitively — so this closes a second image/local
   # drift rather than opening one.
   "ag-ui-protocol==0.1.22",
-  "langgraph-api==0.7.101",
+  "langgraph-api==0.20.2",
   "pip>=26.0.1",
   "langchain-anthropic==1.4.1",
   "langchain-google-genai==4.4.0",
