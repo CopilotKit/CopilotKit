@@ -22,12 +22,10 @@ concurrency:
 
 jobs:
   test:
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      # id-token: write is required for Depot OIDC auth (runs-on: depot-ubuntu-*).
-      id-token: write
     strategy:
       fail-fast: false
       matrix:
