@@ -1293,3 +1293,328 @@ describe("probeDashboard runtime-config sentinel guard", () => {
     });
   });
 });
+
+describe("x-showcase-verify probe header (Cloudflare SBFM skip)", () => {
+  // Cloudflare custom rule on the copilotkit.ai zone skips Super Bot Fight
+  // Mode for GET / on the Showcase shell/dashboard hosts ONLY when this
+  // header carries the secret. Without it, runners outside AS8075 get a
+  // 403 managed challenge and the release gate goes red.
+  const ENV = "SHOWCASE_VERIFY_PROBE_TOKEN";
+  const SECRET = "test-probe-secret";
+
+  async function withProbeEnv(
+    value: string | undefined,
+    fn: () => Promise<void>,
+  ): Promise<void> {
+    const orig = process.env[ENV];
+    if (value === undefined) delete process.env[ENV];
+    else process.env[ENV] = value;
+    try {
+      await fn();
+    } finally {
+      if (orig === undefined) delete process.env[ENV];
+      else process.env[ENV] = orig;
+    }
+  }
+
+  function headersOf(
+    fetchImpl: FetchLike,
+    match: (url: string) => boolean,
+  ): Array<Record<string, string> | undefined> {
+    return (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .filter(([url]) => match(url as string))
+      .map(([, init]) => (init as Parameters<FetchLike>[1])?.headers);
+  }
+
+  it("checkHealthcheck200 sends the header when the env var is set", async () => {
+    await withProbeEnv(SECRET, async () => {
+      const fetchImpl = makeFetch(() =>
+        Promise.resolve(mkResponse({ status: 200 })),
+      );
+      await checkHealthcheck200(
+        "showcase.copilotkit.ai",
+        "/",
+        fetchImpl,
+        5000,
+        "shell",
+      );
+      const [h] = headersOf(fetchImpl, () => true);
+      expect(h?.["x-showcase-verify"]).toBe(SECRET);
+      const [, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock
+        .calls[0];
+      expect((init as Parameters<FetchLike>[1])?.redirect).toBe("manual");
+      expect(h?.["User-Agent"]).toBe("verify-deploy");
+    });
+  });
+
+  it("checkHealthcheck200 omits the header when the env var is unset or empty", async () => {
+    for (const value of [undefined, ""]) {
+      await withProbeEnv(value, async () => {
+        const fetchImpl = makeFetch(() =>
+          Promise.resolve(mkResponse({ status: 200 })),
+        );
+        await checkHealthcheck200(
+          "shell.example",
+          "/",
+          fetchImpl,
+          5000,
+          "shell",
+        );
+        const [h] = headersOf(fetchImpl, () => true);
+        expect(h).not.toHaveProperty("x-showcase-verify");
+      });
+    }
+  });
+
+  it("probeDashboard sends it on both page GETs and never to Railway GraphQL", async () => {
+    await withProbeEnv(SECRET, async () => {
+      const seam = makeFetch((url) => {
+        if (url.includes("/graphql/v2"))
+          return gqlDeploymentResponse("SUCCESS");
+        return Promise.resolve(
+          mkResponse({ status: 200, text: "<html></html>" }),
+        );
+      });
+      const target: ProbeTarget = {
+        name: "dashboard",
+        host: asHost(domainFor("dashboard", "prod")),
+        driver: "dashboard",
+      };
+      await withGlobalSeam(seam, TOKEN, async () => {
+        const out = await probeDashboard(target);
+        expect(out.ok).toBe(true);
+      });
+      const page = headersOf(seam, (u) => !u.includes("/graphql/v2"));
+      expect(page.length).toBe(2);
+      for (const h of page) expect(h?.["x-showcase-verify"]).toBe(SECRET);
+      const gql = headersOf(seam, (u) => u.includes("/graphql/v2"));
+      expect(gql.length).toBeGreaterThan(0);
+      for (const h of gql) expect(h).not.toHaveProperty("x-showcase-verify");
+    });
+  });
+});
+
+describe("x-showcase-verify probe scope (real HTTP, local servers)", () => {
+  // Real undici fetch against local HTTP servers. The fetch seam maps the
+  // public Showcase hostnames to local ports (a fake DNS), so the code under
+  // test sees the real hostnames while every byte stays on 127.0.0.1. Each
+  // server records the x-showcase-verify value it received per request.
+  const ENV = "SHOWCASE_VERIFY_PROBE_TOKEN";
+  const SECRET = "dummy-probe-token";
+  const SHELL = "showcase.copilotkit.ai";
+  const DASH = "dashboard.showcase.copilotkit.ai";
+  const OUTSIDE = "docs.showcase.copilotkit.ai";
+
+  type Hit = { path: string; header: string | undefined };
+  type Route = (path: string) => { status: number; location?: string };
+
+  async function startServer(route: Route) {
+    const http = await import("node:http");
+    const hits: Hit[] = [];
+    const server = http.createServer((req, res) => {
+      const h = req.headers["x-showcase-verify"];
+      hits.push({
+        path: req.url ?? "",
+        header: Array.isArray(h) ? h.join(",") : h,
+      });
+      const r = route(req.url ?? "/");
+      res.writeHead(
+        r.status,
+        r.location ? { location: r.location } : { "content-type": "text/html" },
+      );
+      res.end("<html></html>");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const port = (server.address() as { port: number }).port;
+    return {
+      hits,
+      origin: `http://127.0.0.1:${port}`,
+      close: () => new Promise<void>((r) => server.close(() => r())),
+    };
+  }
+
+  type Srv = Awaited<ReturnType<typeof startServer>>;
+  // Captured up front: withGlobalSeam swaps globalThis.fetch for the seam.
+  const realFetch = globalThis.fetch;
+
+  // Fake DNS: https://<mapped host><path> -> http://127.0.0.1:<port><path>.
+  // Unmapped URLs (e.g. a redirect Location pointing at 127.0.0.1) pass
+  // through untouched.
+  function mappedFetch(dns: Record<string, Srv>): FetchLike {
+    return ((input: string, init?: Parameters<FetchLike>[1]) => {
+      const u = new URL(input);
+      const srv = dns[u.hostname];
+      const target = srv ? `${srv.origin}${u.pathname}${u.search}` : input;
+      return realFetch(target, init as RequestInit);
+    }) as unknown as FetchLike;
+  }
+
+  async function withServers(
+    routes: Route[],
+    fn: (s: Srv[]) => Promise<void>,
+  ): Promise<void> {
+    const servers = await Promise.all(routes.map(startServer));
+    const orig = process.env[ENV];
+    process.env[ENV] = SECRET;
+    try {
+      await fn(servers);
+    } finally {
+      if (orig === undefined) delete process.env[ENV];
+      else process.env[ENV] = orig;
+      await Promise.all(servers.map((s) => s.close()));
+    }
+  }
+
+  const ok: Route = () => ({ status: 200 });
+
+  it("sends the header on GET / to an allowlisted host", async () => {
+    await withServers([ok], async ([a]) => {
+      const err = await checkHealthcheck200(
+        SHELL,
+        "/",
+        mappedFetch({ [SHELL]: a }),
+        5000,
+        "shell",
+      );
+      expect(err).toBeUndefined();
+      expect(a.hits).toEqual([{ path: "/", header: SECRET }]);
+    });
+  });
+
+  it("never sends the header to a host outside the allowlist", async () => {
+    await withServers([ok], async ([b]) => {
+      const err = await checkHealthcheck200(
+        OUTSIDE,
+        "/",
+        mappedFetch({ [OUTSIDE]: b }),
+        5000,
+        "docs",
+      );
+      expect(err).toBeUndefined();
+      expect(b.hits).toEqual([{ path: "/", header: undefined }]);
+    });
+  });
+
+  it("never sends the header on a path other than / (allowlisted host)", async () => {
+    await withServers([ok], async ([a]) => {
+      const err = await checkHealthcheck200(
+        SHELL,
+        "/api/health",
+        mappedFetch({ [SHELL]: a }),
+        5000,
+        "shell",
+      );
+      expect(err).toBeUndefined();
+      expect(a.hits).toEqual([{ path: "/api/health", header: undefined }]);
+    });
+  });
+
+  it("does not forward the header on a redirect off the allowlist", async () => {
+    await withServers([ok], async ([b]) => {
+      await withServers(
+        [() => ({ status: 302, location: `${b.origin}/` })],
+        async ([a]) => {
+          const err = await checkHealthcheck200(
+            SHELL,
+            "/",
+            mappedFetch({ [SHELL]: a }),
+            5000,
+            "shell",
+          );
+          expect(err).toBeUndefined();
+          expect(a.hits).toEqual([{ path: "/", header: SECRET }]);
+          expect(b.hits).toEqual([{ path: "/", header: undefined }]);
+        },
+      );
+    });
+  });
+
+  it("dashboard runtime-config GET does not forward the header on a redirect off the allowlist", async () => {
+    await withServers([ok], async ([b]) => {
+      await withServers(
+        [() => ({ status: 302, location: `${b.origin}/` })],
+        async ([d]) => {
+          const real = mappedFetch({ [DASH]: d });
+          const seam = makeFetch((url, init) =>
+            url.includes("/graphql/v2")
+              ? gqlDeploymentResponse("SUCCESS")
+              : real(url, init),
+          );
+          const target: ProbeTarget = {
+            name: "dashboard",
+            host: asHost(DASH),
+            driver: "dashboard",
+          };
+          await withGlobalSeam(seam, TOKEN, async () => {
+            const out = await probeDashboard(target);
+            expect(out.ok).toBe(true);
+          });
+          // Baseline healthcheck GET / plus runtime-config GET /.
+          expect(d.hits).toEqual([
+            { path: "/", header: SECRET },
+            { path: "/", header: SECRET },
+          ]);
+          expect(b.hits.length).toBe(2);
+          for (const h of b.hits) expect(h.header).toBeUndefined();
+        },
+      );
+    });
+  });
+
+  it("keeps the header on a redirect to another allowlisted host at /", async () => {
+    await withServers([ok], async ([c]) => {
+      await withServers(
+        [() => ({ status: 301, location: `https://${DASH}/` })],
+        async ([a]) => {
+          const err = await checkHealthcheck200(
+            SHELL,
+            "/",
+            mappedFetch({ [SHELL]: a, [DASH]: c }),
+            5000,
+            "shell",
+          );
+          expect(err).toBeUndefined();
+          expect(a.hits).toEqual([{ path: "/", header: SECRET }]);
+          expect(c.hits).toEqual([{ path: "/", header: SECRET }]);
+        },
+      );
+    });
+  });
+
+  it("drops the header on a redirect to an allowlisted host at a path other than /", async () => {
+    await withServers([ok], async ([c]) => {
+      await withServers(
+        [() => ({ status: 302, location: `https://${DASH}/login` })],
+        async ([a]) => {
+          const err = await checkHealthcheck200(
+            SHELL,
+            "/",
+            mappedFetch({ [SHELL]: a, [DASH]: c }),
+            5000,
+            "shell",
+          );
+          expect(err).toBeUndefined();
+          expect(c.hits).toEqual([{ path: "/login", header: undefined }]);
+        },
+      );
+    });
+  });
+
+  it("fails (does not hang) on a redirect loop", async () => {
+    await withServers(
+      [() => ({ status: 302, location: `https://${SHELL}/` })],
+      async ([a]) => {
+        const err = await checkHealthcheck200(
+          SHELL,
+          "/",
+          mappedFetch({ [SHELL]: a }),
+          5000,
+          "shell",
+        );
+        expect(err).toMatch(/redirect/i);
+      },
+    );
+  });
+});
