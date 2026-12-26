@@ -116,6 +116,31 @@ async function requireUserThread(
   return { threadId: thread.id };
 }
 
+/**
+ * Parses the optional `limit` query param for `handleListThreads`.
+ * When present, it must coerce to a finite positive integer. `Number.isInteger`
+ * already rejects NaN, Infinity, and fractions (NaN would otherwise
+ * JSON-serialize to `null` and silently corrupt the forwarded request); the
+ * `> 0` guard rejects zero and negatives. Mirrors `parseRecallBody`'s `limit`
+ * validation in the memories handler. Returns `undefined` when the param is
+ * absent, and a 400 Response for any other invalid value, consistent with the
+ * agentId validation below.
+ */
+function parseListThreadsLimit(
+  searchParams: URLSearchParams,
+): number | undefined | Response {
+  const raw = searchParams.get("limit");
+  if (raw === null) return undefined;
+  const limit = Number(raw);
+  if (!Number.isInteger(limit) || limit <= 0) {
+    return errorResponse(
+      "Valid limit query param must be a positive integer",
+      400,
+    );
+  }
+  return limit;
+}
+
 export async function handleListThreads({
   runtime,
   request,
@@ -127,7 +152,8 @@ export async function handleListThreads({
       const agentId = url.searchParams.get("agentId");
       const includeArchived =
         url.searchParams.get("includeArchived") === "true";
-      const limitParam = url.searchParams.get("limit");
+      const limit = parseListThreadsLimit(url.searchParams);
+      if (isHandlerResponse(limit)) return limit;
       const cursor = url.searchParams.get("cursor");
       const user = await resolveIntelligenceUser({ runtime, request });
       if (isHandlerResponse(user)) return user;
@@ -140,7 +166,7 @@ export async function handleListThreads({
         userId: user.id,
         agentId,
         ...(includeArchived ? { includeArchived: true } : {}),
-        ...(limitParam ? { limit: Number(limitParam) } : {}),
+        ...(limit !== undefined ? { limit } : {}),
         ...(cursor ? { cursor } : {}),
       });
 
