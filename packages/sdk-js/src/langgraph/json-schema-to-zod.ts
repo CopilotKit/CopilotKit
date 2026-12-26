@@ -1,6 +1,13 @@
 import { z } from "zod";
 
 /**
+ * Upper bound on the schema nodes one conversion expands below `$ref`s. Each
+ * reference is expanded in place, so definitions that name each other several
+ * times would otherwise grow the result exponentially.
+ */
+const MAX_REF_EXPANSION = 20_000;
+
+/**
  * Convert a JSON Schema to a Zod schema. Resolves `$ref` against `$defs` /
  * `definitions`, maps `anyOf` / `oneOf` to unions, and falls back to
  * `z.any()` for circular refs and unsupported types.
@@ -12,8 +19,13 @@ export function convertJsonSchemaToZodSchema(
   jsonSchema: any,
   required: boolean,
   definitions?: Record<string, any>,
-  visitedRefs?: Set<string>,
+  visitedRefs = new Set<string>(),
+  refExpansion = { nodes: 0 },
 ): z.ZodSchema {
+  if (visitedRefs.size > 0 && ++refExpansion.nodes > MAX_REF_EXPANSION) {
+    return required ? z.any() : z.any().optional();
+  }
+
   // Resolve $ref references
   if (jsonSchema.$ref && definitions) {
     const refPath = jsonSchema.$ref.replace(
@@ -22,8 +34,7 @@ export function convertJsonSchemaToZodSchema(
     );
 
     // Detect circular $ref cycles
-    const refs = visitedRefs ?? new Set<string>();
-    if (refs.has(refPath)) {
+    if (visitedRefs.has(refPath)) {
       console.warn(
         `[CopilotKit] Circular $ref detected for "${refPath}" — falling back to z.any()`,
       );
@@ -37,13 +48,14 @@ export function convertJsonSchemaToZodSchema(
     const resolved = definitions[refPath];
     if (resolved) {
       // Clone the set so sibling branches don't see each other's visited refs
-      const nextRefs = new Set(refs);
+      const nextRefs = new Set(visitedRefs);
       nextRefs.add(refPath);
       return convertJsonSchemaToZodSchema(
         resolved,
         required,
         definitions,
         nextRefs,
+        refExpansion,
       );
     }
   }
@@ -62,6 +74,7 @@ export function convertJsonSchemaToZodSchema(
       true,
       defs,
       visitedRefs,
+      refExpansion,
     );
     let schema = hasNull ? z.union([innerSchema, z.null()]) : innerSchema;
     if (jsonSchema.description) {
@@ -79,10 +92,11 @@ export function convertJsonSchemaToZodSchema(
         required,
         defs,
         visitedRefs,
+        refExpansion,
       );
     }
     const schemas = unionVariants.map((v: any) =>
-      convertJsonSchemaToZodSchema(v, true, defs, visitedRefs),
+      convertJsonSchemaToZodSchema(v, true, defs, visitedRefs, refExpansion),
     );
     let schema = z.union(
       schemas as [z.ZodSchema, z.ZodSchema, ...z.ZodSchema[]],
@@ -106,6 +120,7 @@ export function convertJsonSchemaToZodSchema(
         jsonSchema.required ? jsonSchema.required.includes(key) : false,
         defs,
         visitedRefs,
+        refExpansion,
       );
     }
     let schema = z.object(spec).describe(jsonSchema.description);
@@ -131,6 +146,7 @@ export function convertJsonSchemaToZodSchema(
       true,
       defs,
       visitedRefs,
+      refExpansion,
     );
     let schema = z.array(itemSchema).describe(jsonSchema.description);
     return required ? schema : schema.optional();

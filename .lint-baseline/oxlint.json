@@ -726,7 +726,7 @@
       "packages/sdk-js/src/langchain.ts": 1,
       "packages/sdk-js/src/langgraph-middlewares.ts": 1,
       "packages/sdk-js/src/langgraph/index.ts": 1,
-      "packages/sdk-js/src/langgraph/json-schema-to-zod.ts": 4,
+      "packages/sdk-js/src/langgraph/json-schema-to-zod.ts": 3,
       "packages/sdk-js/src/langgraph/middleware.ts": 12,
       "packages/sdk-js/src/langgraph/state-schema.ts": 1,
       "packages/sdk-js/src/langgraph/types.ts": 1,

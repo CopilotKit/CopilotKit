@@ -11,7 +11,6 @@ import type {
   RunAgentInput,
   ToolMessage,
 } from "@ag-ui/client";
-import { Validator } from "@cfworker/json-schema";
 import { safeParseToolArgs, schemaToJsonSchema } from "@copilotkit/shared";
 import type { StandardSchemaV1 } from "@copilotkit/shared";
 import type { AnyTool } from "@tanstack/ai";
@@ -30,6 +29,7 @@ import type {
 } from "ai";
 import { jsonSchema as aiJsonSchema, tool as createVercelAISDKTool } from "ai";
 import { z } from "zod";
+import { toolArgumentsFit } from "../check-tool-arguments";
 import type { ToolDefinition } from "../index";
 
 // Also exported from `@copilotkit/runtime/agent`, which does not load `ai`.
@@ -478,21 +478,19 @@ export function convertToolsToVercelAITools(tools: RunAgentInput["tools"]) {
     if (!isJsonSchema(tool.parameters)) {
       throw new Error(`Invalid JSON schema for tool ${tool.name}`);
     }
-    const validator = new Validator(tool.parameters, "7");
     result[tool.name] = createVercelAISDKTool({
       description: tool.description,
       // AG-UI already supplies JSON Schema. A Zod round trip loses open object
       // fields (including A2UI components), references, and other constraints.
       inputSchema: aiJsonSchema(tool.parameters, {
-        validate: (value) => {
-          const validation = validator.validate(value);
-          return validation.valid
+        // The schema comes from the client, so the check on it is bounded.
+        validate: (value) =>
+          toolArgumentsFit(tool.parameters, value)
             ? { success: true, value }
             : {
                 success: false,
                 error: new Error(`Invalid arguments for tool ${tool.name}`),
-              };
-        },
+              },
       }),
       // A2UI components require open objects. Other tools keep the provider's
       // existing strictness default instead of opting every tool out.
