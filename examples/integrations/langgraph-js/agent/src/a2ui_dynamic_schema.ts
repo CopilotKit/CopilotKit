@@ -15,8 +15,20 @@ const CUSTOM_CATALOG_ID = "copilotkit://app-dashboard-catalog";
 const renderA2uiSchema = z.object({
   surfaceId: z.string(),
   catalogId: z.string(),
-  components: z.array(z.record(z.any())),
-  data: z.record(z.any()).optional(),
+  // JSON strings, not free-form objects: generate_a2ui forces this call with
+  // tool_choice, which puts Gemini in ANY mode with controlled generation, and
+  // an item schema without properties (additionalProperties is stripped for
+  // Gemini) leaves it nowhere to write `id`. The tool still accepts native
+  // values, since the shared A2UI guideline shows `data` as an object.
+  components: z
+    .string()
+    .describe(
+      "JSON-encoded string of the A2UI component array; each component needs a string 'id' and 'component'",
+    ),
+  data: z
+    .string()
+    .optional()
+    .describe("JSON-encoded string of the data model object"),
 });
 
 const renderA2ui = tool(async () => "rendered", {
@@ -71,14 +83,55 @@ export const generate_a2ui = tool(
     const args = toolCalls[0].args as {
       surfaceId?: string;
       catalogId?: string;
-      components?: unknown[];
-      data?: Record<string, unknown>;
+      components?: unknown;
+      data?: unknown;
     };
 
     const surfaceId = args.surfaceId ?? "dynamic-surface";
     const catalogId = args.catalogId ?? CUSTOM_CATALOG_ID;
-    const components = args.components ?? [];
-    const data = args.data ?? {};
+    const fail = (error: string) => JSON.stringify({ error });
+
+    // Accept a JSON string (what the schema asks for) or a native value (what
+    // the shared guideline shows), and tell the agent when neither works.
+    const decode = (
+      value: unknown,
+    ): { ok: true; value: unknown } | { ok: false } => {
+      if (typeof value !== "string") return { ok: true, value };
+      try {
+        return { ok: true, value: JSON.parse(value) };
+      } catch {
+        return { ok: false };
+      }
+    };
+
+    const decodedComponents = decode(args.components ?? "[]");
+    if (!decodedComponents.ok || !Array.isArray(decodedComponents.value)) {
+      return fail("components must be a JSON array of A2UI components");
+    }
+    const components = decodedComponents.value as Array<{ id?: unknown }>;
+    const missingId = components.filter(
+      (c) => !c || typeof c !== "object" || typeof c.id !== "string",
+    ).length;
+    if (missingId > 0) {
+      return fail(`${missingId} component(s) have no string id`);
+    }
+    if (!components.some((c) => c.id === "root")) {
+      return fail("components must include a component with id 'root'");
+    }
+
+    let data: Record<string, unknown> = {};
+    if (args.data !== undefined && args.data !== null && args.data !== "") {
+      const decodedData = decode(args.data);
+      if (
+        !decodedData.ok ||
+        typeof decodedData.value !== "object" ||
+        decodedData.value === null ||
+        Array.isArray(decodedData.value)
+      ) {
+        return fail("data must be a JSON object");
+      }
+      data = decodedData.value as Record<string, unknown>;
+    }
 
     const ops = [
       createSurface(surfaceId, catalogId),
