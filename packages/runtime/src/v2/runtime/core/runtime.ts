@@ -848,6 +848,23 @@ export class CopilotIntelligenceRuntime
     // here we only need the token for feature gating. Reuse the base-resolved
     // value so gating and attribution can never disagree.
     this.licenseChecker = createLicenseChecker(this.resolvedLicenseToken ?? "");
+    if (
+      options.lockTtlSeconds !== undefined &&
+      (!Number.isFinite(options.lockTtlSeconds) || options.lockTtlSeconds <= 0)
+    ) {
+      throw new Error(
+        "Intelligence Runtime `lockTtlSeconds` must be a positive, finite number of seconds",
+      );
+    }
+    if (
+      options.lockHeartbeatIntervalSeconds !== undefined &&
+      (!Number.isFinite(options.lockHeartbeatIntervalSeconds) ||
+        options.lockHeartbeatIntervalSeconds <= 0)
+    ) {
+      throw new Error(
+        "Intelligence Runtime `lockHeartbeatIntervalSeconds` must be a positive, finite number of seconds",
+      );
+    }
     this.lockTtlSeconds = Math.min(
       options.lockTtlSeconds ?? 20,
       CopilotIntelligenceRuntime.MAX_LOCK_TTL_SECONDS,
