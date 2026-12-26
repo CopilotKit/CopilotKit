@@ -6,19 +6,6 @@ import type {
   RailwayLifecyclePolicy,
 } from "./railway-lifecycle.js";
 
-// Reviewed bridge while the staging runner still publishes the policy from
-// before 21552a22b2: the current policy adds only docs-preview,
-// showcase-openai-agents-python, showcase-omnara and showcase-cloudflare-agents
-// to permanent protection. Keep validating with the stricter current policy;
-// acknowledge the publisher's policy. This exact pair supersedes the earlier
-// pairs (validators d3a7…, 5c3b…, 9af7… and 6480…), which no committed policy
-// produces any more. The runner is parked, so remove it with the registry
-// reader code. Neither hash may expand to an unreviewed future policy.
-const permanentServicesPolicyTransition = {
-  publisher: "4ded223bb02ea0cdf7ffed4fb8f78b70fbb50c9f74ae82d34addfc94f712c751",
-  validator: "a9e764436dfeeb34da65dda91676c34a3200e3775da9c04c2e0dc10254473096",
-};
-
 /**
  * Read one operator-configured atomic snapshot. The configured path is the trust
  * boundary: only the lifecycle writer/operator may publish it. Never infer an
@@ -83,21 +70,14 @@ export async function readRailwayLifecycleEvidence(
       )
         throw new Error("Registry bytes differ");
       publicationPolicySha256 = response.headers.get("x-policy-sha256") ?? "";
-      if (
-        publicationPolicySha256 !== validationPolicySha256 &&
-        !(
-          publicationPolicySha256 ===
-            permanentServicesPolicyTransition.publisher &&
-          validationPolicySha256 === permanentServicesPolicyTransition.validator
-        )
-      )
+      if (publicationPolicySha256 !== validationPolicySha256)
         return {
           status: "invalid",
           issues: [
             {
               code: "records-policy-mismatch",
               message:
-                "Registry policy differs from the committed policy; a reviewed policy transition is required",
+                "Registry policy differs from the committed policy; the registry must publish the committed policy hash",
             },
           ],
         };
@@ -155,8 +135,6 @@ export async function readRailwayLifecycleEvidence(
           reader: "railway-lifecycle-records-v1",
           recordsFile: endpoint.href,
           sha256: createHash("sha256").update(contents).digest("hex"),
-          // Activation identifies the publication we actually fetched. Parsing
-          // above always enforces the current committed validation policy.
           policySha256: publicationPolicySha256,
         }),
         signal: signal
