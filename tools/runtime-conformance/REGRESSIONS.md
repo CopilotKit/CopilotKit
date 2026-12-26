@@ -1,5 +1,20 @@
 # Shared regression evidence
 
+## Go HTTP agent stream completion
+
+Baseline is `922acb9a4d4d6708f43b92ede3b5a38c340d8671`.
+The native test `TestHTTPAgentReturnsOnDoneBeforeEOF` flushes a run start and
+a complete `data: [DONE]` frame, then waits for the client to close the connection.
+The shared event fixture sends JSON events and cannot send this transport marker.
+
+```sh
+pnpm nx exec --projects=runtime-go -- go -C "$PWD/packages/runtime-go" test -run '^TestHTTPAgent' -v .
+```
+
+On the baseline, the multiline test passed but the new case failed with
+`Run after [DONE]: context deadline exceeded`. The Go reader now returns on
+the marker and closes the response. Both tests pass using a loopback HTTP server.
+
 ## Agent event identity
 
 Baseline: `d6de4ddd0f4ad09f4d0d07312cd07b945b519b54`.
