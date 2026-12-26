@@ -122,7 +122,19 @@ export function ɵresolveProviderConfig(input: ɵProviderConfigInput) {
 
   const diagnostics: ɵProviderConfigDiagnostic[] = [];
   const hasLocalAgents = Object.keys(agents).length > 0;
-  if (!input.runtimeUrl && !publicKey && !hasLocalAgents) {
+  // An explicitly passed empty agents map means the app registers its
+  // agents after startup (for example Angular's `updateRuntime` once a
+  // config file loads), so it is not a missing runtime config. Omitting
+  // both maps still reports the error below.
+  const defersAgentRegistration =
+    input.agents__unsafe_dev_only !== undefined ||
+    input.selfManagedAgents !== undefined;
+  if (
+    !input.runtimeUrl &&
+    !publicKey &&
+    !hasLocalAgents &&
+    !defersAgentRegistration
+  ) {
     diagnostics.push({
       level: "error",
       code: "missing_runtime_config",
