@@ -82,6 +82,13 @@ function resultCallIdOf(message: Message): string | undefined {
  * The filter's own ordering is preserved. Restorations are the only insertions,
  * and messages the filter synthesized (absent from `full`) pass through
  * untouched.
+ *
+ * A restored message is the filter's copy whenever the filter kept one, so a
+ * filter that redacts content keeps its redaction; only what the filter removed
+ * is read from the untrimmed thread. The exception is a copy that changed what
+ * the message pairs with — a different set of tool calls, or a different
+ * `toolCallId` on a result: those decide which call answers which result, so
+ * there the stored message is sent.
  */
 export function ɵrepairToolCallPairs(
   kept: Message[],
@@ -117,10 +124,42 @@ export function ɵrepairToolCallPairs(
   const emitted = new Set<string>();
   const expandedMessages = new Set<Message>();
 
+  // The filter's own copy of every message it kept, by id. Restoring a pair
+  // must not put the stored message back in place of the filter's copy: a
+  // filter that redacts a tool result would have its redaction undone by the
+  // very repair that keeps the result in the payload.
+  const keptCopyById = new Map<string, Message>();
+  for (const message of kept) {
+    if (!keptCopyById.has(message.id)) keptCopyById.set(message.id, message);
+  }
+
+  /**
+   * The filter's copy of a stored message, unless that copy changed what the
+   * message pairs with. The tool calls decide which results have to travel
+   * with the turn, and a result's `toolCallId` decides which call it answers;
+   * this repair pairs against the stored thread, so a copy that changed either
+   * sends the stored message instead of leaving a half pair.
+   */
+  const outboundCopyOf = (message: Message) => {
+    const copy = keptCopyById.get(message.id);
+    if (!copy || copy === message) return message;
+    const storedCalls = toolCallIdsOf(message);
+    const copyCalls = toolCallIdsOf(copy);
+    if (
+      storedCalls.length !== copyCalls.length ||
+      storedCalls.some((callId) => !copyCalls.includes(callId)) ||
+      resultCallIdOf(message) !== resultCallIdOf(copy)
+    ) {
+      return message;
+    }
+    return copy;
+  };
+
   const emit = (message: Message) => {
-    if (emitted.has(message.id)) return;
-    emitted.add(message.id);
-    repaired.push(message);
+    const outbound = outboundCopyOf(message);
+    if (emitted.has(outbound.id)) return;
+    emitted.add(outbound.id);
+    repaired.push(outbound);
   };
 
   /** Emit an assistant turn together with every result it is owed. */
