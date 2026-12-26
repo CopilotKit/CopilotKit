@@ -431,7 +431,7 @@ async function withRecords(
 describe("image gate runner lifecycle orchestration", () => {
   it("accepts a registered empty staging-only service without requiring a prod instance", async () => {
     const data = permanentInventory();
-    const name = "showcase-intelligence-api";
+    const name = "docs-preview";
     addService(
       data,
       name,
@@ -447,7 +447,7 @@ describe("image gate runner lifecycle orchestration", () => {
 
   it("does not grant a staging-only exemption to another service ID", async () => {
     const data = permanentInventory();
-    const name = "showcase-intelligence-api";
+    const name = "docs-preview";
     addService(
       data,
       name,
@@ -459,7 +459,7 @@ describe("image gate runner lifecycle orchestration", () => {
     expect(result.summary.shouldFail).toBe(true);
     expect(result.untracked).toContain(name);
   });
-  it("keeps no-run permanent checks and optional Intelligence absence unchanged", async () => {
+  it("keeps no-run permanent checks and optional staging-only absence unchanged", async () => {
     const result = await withRecords(permanentInventory(), []);
     expect(result.summary.shouldFail).toBe(false);
     expect(result.missingByEnv).toEqual({ prod: [], staging: [] });
@@ -501,7 +501,7 @@ describe("image gate runner lifecycle orchestration", () => {
 
   it("ignored permanent instances keep their independent image policy", async () => {
     const data = permanentInventory();
-    const name = "showcase-intelligence-api";
+    const name = "docs-preview";
     addService(
       data,
       name,
@@ -515,11 +515,11 @@ describe("image gate runner lifecycle orchestration", () => {
   });
 
   it.each([
-    ["2cf17267-31c4-4e92-8270-5ad92bd7ad19", false],
+    ["a5ff33b4-8b8d-4fbc-94b1-177374464bb8", false],
     ["fixture-unregistered-service", true],
   ])("checks the staging-only service identity %s", async (id, shouldFail) => {
     const data = permanentInventory();
-    const name = "showcase-intelligence-api";
+    const name = "docs-preview";
     addService(
       data,
       name,
@@ -751,8 +751,8 @@ describe("image gate runner lifecycle orchestration", () => {
 
   it("rejects a permanent service ID renamed into the starter carveout", async () => {
     const data = permanentInventory();
-    const name = "starter-renamed-intelligence-api";
-    const serviceId = SERVICES["showcase-intelligence-api"].serviceId;
+    const name = "starter-renamed-docs-preview";
+    const serviceId = SERVICES["docs-preview"].serviceId;
     addService(data, name, serviceId, [ENV_ID_BY_NAME.staging], OTHER_PIN);
 
     const result = await withRecords(data, []);
@@ -885,7 +885,7 @@ describe("unregistered staging/prod services warn instead of failing", () => {
 
   it("still fails a permanent service ID under a new name", async () => {
     const data = permanentInventory();
-    const serviceId = SERVICES["showcase-intelligence-api"].serviceId;
+    const serviceId = SERVICES["docs-preview"].serviceId;
     addService(data, NEW, serviceId, [ENV_ID_BY_NAME.staging], STAGING_IMAGE);
     const result = await runRailwayImageGate({ data, now: NOW });
     expect(result.summary.shouldFail).toBe(true);
