@@ -31,10 +31,16 @@ const documentMessage: UserMessage = {
 
 describe("CopilotChatUserMessage attachments", () => {
   it("renders image parts sent with the message", () => {
-    const view = render(CopilotChatUserMessage, { props: { message: imageMessage } });
+    const view = render(CopilotChatUserMessage, {
+      props: { message: imageMessage },
+    });
 
-    const image = view.getByTestId("copilot-user-message-image") as HTMLImageElement;
-    expect(image.getAttribute("src")).toContain("data:image/png;base64,aGVsbG8=");
+    const image = view.getByTestId(
+      "copilot-user-message-image",
+    ) as HTMLImageElement;
+    expect(image.getAttribute("src")).toContain(
+      "data:image/png;base64,aGVsbG8=",
+    );
     expect(image.getAttribute("alt")).toBe("photo.png");
     // The text part still renders as the bubble content.
     expect(view.container.textContent).toContain("What is in this image?");
@@ -42,7 +48,9 @@ describe("CopilotChatUserMessage attachments", () => {
   });
 
   it("renders document parts sent with the message", () => {
-    const view = render(CopilotChatUserMessage, { props: { message: documentMessage } });
+    const view = render(CopilotChatUserMessage, {
+      props: { message: documentMessage },
+    });
 
     const document = view.getByTestId("copilot-user-message-document");
     expect(document.textContent).toContain("PDF");

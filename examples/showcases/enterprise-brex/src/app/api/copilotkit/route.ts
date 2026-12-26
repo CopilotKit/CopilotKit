@@ -17,10 +17,7 @@ import {
   RunnableSequence,
 } from "@langchain/core/runnables";
 import { AIMessageChunk } from "@langchain/core/messages";
-import {
-  SERVICE_NOW_BASE_URL,
-  serviceNowApiHeaders,
-} from "@/lib/servicenow";
+import { SERVICE_NOW_BASE_URL, serviceNowApiHeaders } from "@/lib/servicenow";
 import { DocxLoader } from "@langchain/community/document_loaders/fs/docx";
 import * as path from "path";
 
