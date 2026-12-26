@@ -374,11 +374,6 @@ jobs:
             echo "CAUSE_EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Tear down
-        if: always()
-        working-directory: examples/integrations/${{ matrix.starter }}
-        run: docker compose -f docker-compose.test.yml down -v
-
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -386,6 +381,11 @@ jobs:
           name: smoke-starter-${{ matrix.starter }}
           path: showcase/tests/test-results/
           retention-days: 7
+
+      - name: Tear down
+        if: always()
+        working-directory: examples/integrations/${{ matrix.starter }}
+        run: docker compose -f docker-compose.test.yml down -v
 
       # Sanitize the failure summary and stash it in $GITHUB_ENV so the
       # inline Slack payload can reference it via `env.summary`. We don't

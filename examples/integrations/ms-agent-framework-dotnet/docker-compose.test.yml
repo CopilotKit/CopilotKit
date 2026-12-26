@@ -59,7 +59,6 @@ services:
     working_dir: /tests
     volumes:
       - ../../../showcase/tests:/tests
-      - test-results:/tests/test-results
     environment:
       - STARTER=${STARTER:-ms-agent-framework-dotnet}
       - STARTER_URL=http://app:3000
@@ -72,6 +71,3 @@ services:
         "-c",
         "cd /tests && npm install --no-audit --no-fund 2>/dev/null && npx playwright install chromium && npx playwright test starter-smoke --reporter=list",
       ]
-
-volumes:
-  test-results:
