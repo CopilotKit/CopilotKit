@@ -538,7 +538,7 @@ export async function* convertAISDKStream(
           // Always emit the tool result event for the LLM
           let serializedResult: string;
           try {
-            serializedResult = JSON.stringify(toolResult);
+            serializedResult = JSON.stringify(toolResult ?? null);
           } catch {
             serializedResult = `[Unserializable tool result from ${toolName || "unknown tool"}]`;
           }
