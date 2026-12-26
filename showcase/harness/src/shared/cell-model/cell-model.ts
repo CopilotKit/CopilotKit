@@ -19,6 +19,7 @@ import {
   commErrorFromStatusSignal,
   FLEET_COMM_AGGREGATE_DIMENSIONS,
   STARTER_ROW_LEVELS,
+  rowUnverifiedReason,
   starterErrorClassFromSignal,
 } from "./live-status.js";
 import type { StarterRowLevel } from "./live-status.js";
@@ -102,6 +103,8 @@ export interface RungView {
 
 export interface CellModel {
   supported: boolean;
+  /** Depths that completed without the evidence they require (#8788). */
+  unverified?: RungKind[];
   d3: TestLevel | null;
   d4: TestLevel | null;
   d5: TestLevel | null;
@@ -652,18 +655,26 @@ function structuralCeiling(input: CellModelInput): LadderDepth {
 function gatherRows(
   live: LiveStatusMap,
   keys: string[],
-): { rows: StatusRow[]; anyMissing: boolean } {
+): { rows: StatusRow[]; anyMissing: boolean; unverified: boolean } {
   const rows: StatusRow[] = [];
   let anyMissing = false;
+  let unverified = false;
   for (const k of keys) {
     const r = live.get(k);
     if (!r) {
       anyMissing = true;
       continue;
     }
+    // A green row without required evidence counts as missing, so the strict
+    // family rules below already treat it correctly.
+    if (rowUnverifiedReason(r) !== null) {
+      anyMissing = true;
+      unverified = true;
+      continue;
+    }
     rows.push(r);
   }
-  return { rows, anyMissing };
+  return { rows, anyMissing, unverified };
 }
 
 /**
@@ -739,13 +750,13 @@ function collectAgentLadder(
         live,
         (d5Keys as readonly string[]).map((ft) => keyFor("d5", slug, ft)),
       )
-    : { rows: [] as StatusRow[], anyMissing: false };
+    : { rows: [] as StatusRow[], anyMissing: false, unverified: false };
   const d6Full = hasD5
     ? gatherRows(
         live,
         (d5Keys as readonly string[]).map((ft) => keyFor("d6", slug, ft)),
       )
-    : { rows: [] as StatusRow[], anyMissing: false };
+    : { rows: [] as StatusRow[], anyMissing: false, unverified: false };
 
   const rungs: RawRung[] = [
     { kind: "D1", rows: health.rows, mapped: true, anyExpectedMissing: false },
@@ -764,12 +775,14 @@ function collectAgentLadder(
       rows: d5Full.rows,
       mapped: true,
       anyExpectedMissing: d5Full.anyMissing,
+      unverified: d5Full.unverified,
     });
     rungs.push({
       kind: "D6",
       rows: d6Full.rows,
       mapped: true,
       anyExpectedMissing: d6Full.anyMissing,
+      unverified: d6Full.unverified,
     });
   }
 
@@ -960,8 +973,11 @@ function foldLadderCell(args: {
     r.depth > c.achievedDepth + 1 ? { ...r, state: "gated" as const } : r,
   );
 
+  const unverified = contribs.filter((r) => r.unverified).map((r) => r.kind);
+
   return {
     supported: true,
+    ...(unverified.length > 0 ? { unverified } : {}),
     d3: levels.d3,
     d4: levels.d4,
     d5: levels.d5,

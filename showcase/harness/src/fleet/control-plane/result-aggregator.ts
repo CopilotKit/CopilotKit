@@ -1158,7 +1158,10 @@ export function createResultAggregator(
       let redsIntroduced = 0;
       let redsCleared = 0;
       for (const o of statusOutcomes) {
-        if (!o || o.newState === "error") continue;
+        // `persisted: false` means the durable row kept its old state, e.g. an
+        // unverified green over a red (#8788). Nothing changed, so nothing
+        // was introduced or cleared.
+        if (!o || o.persisted === false || o.newState === "error") continue;
         if (o.previousState === "green" && o.newState === "red") {
           redsIntroduced += 1;
         }

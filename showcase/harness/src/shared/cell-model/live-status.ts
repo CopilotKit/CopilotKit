@@ -14,6 +14,8 @@
  * per-cell (the aggregate is red whenever any cell fails).
  */
 
+import { unverifiedReason } from "./evidence.js";
+import type { UnverifiedReason } from "./evidence.js";
 import { formatTs } from "./format-ts.js";
 import { GLYPHS } from "./glyphs.js";
 import {
@@ -23,6 +25,8 @@ import {
   STARTER_STALE_AFTER_MS,
   isStale,
 } from "./staleness.js";
+
+export { EVIDENCE_FEATURE_TYPES } from "./evidence.js";
 
 export type State = "green" | "red" | "degraded";
 
@@ -242,6 +246,16 @@ export interface StatusRow {
 
 export type LiveStatusMap = Map<string, StatusRow>;
 
+/** Why a stored green row does not count as a pass; see `evidence.ts`. */
+export function rowUnverifiedReason(row: StatusRow): UnverifiedReason | null {
+  return unverifiedReason({
+    key: row.key,
+    state: row.state,
+    signal: row.signal,
+    observedAt: row.observed_at,
+  });
+}
+
 /**
  * Comma-joined PocketBase `fields` projection for the BULK INITIAL status
  * fetch — every `StatusRow` field EXCEPT `signal`. The `signal` blob (probe
@@ -403,6 +417,8 @@ export interface BadgeRender {
   label: string;
   tooltip: string;
   row: StatusRow | null;
+  /** Set when a run completed without the evidence this feature requires. */
+  unverified?: UnverifiedReason;
 }
 
 export function keyFor(
@@ -636,7 +652,8 @@ export function resolveD5Row(
   let anyMissing = false;
   for (const d5Key of d5Keys) {
     const row = live.get(keyFor("d5", slug, d5Key)) ?? null;
-    if (!row) {
+    // A green row without required evidence is no data, not a pass.
+    if (!row || rowUnverifiedReason(row) !== null) {
       anyMissing = true;
       continue;
     }
@@ -704,7 +721,7 @@ export function resolveD6Row(
   let anyMissing = false;
   for (const d6Key of d6Keys) {
     const row = live.get(keyFor("d6", slug, d6Key)) ?? null;
-    if (!row) {
+    if (!row || rowUnverifiedReason(row) !== null) {
       anyMissing = true;
       continue;
     }
@@ -1520,6 +1537,27 @@ export function resolveCell(
     rollup = "gray";
   }
 
+  // An empty D5/D6 badge says why when a run did complete without proof.
+  const explainUnverified = (
+    dimension: "d5" | "d6",
+    row: StatusRow | null,
+    badge: BadgeRender,
+  ): BadgeRender => {
+    if (row !== null || connection === "error") return badge;
+    for (const featureType of CATALOG_TO_D5_KEY[featureId] ?? []) {
+      const stored = live.get(keyFor(dimension, slug, featureType));
+      const reason = stored ? rowUnverifiedReason(stored) : null;
+      if (reason !== null) {
+        return {
+          ...badge,
+          unverified: reason,
+          tooltip: `${dimension} not verified — ${reason} evidence`,
+        };
+      }
+    }
+    return badge;
+  };
+
   // Per-badge stale-green downgrade windows: e2e/d5/d6 use the e2e (6h)
   // window; d4 uses the D4 (1h) window; health/d2(agent)/smoke use the
   // tighter liveness (45m) window.
@@ -1541,8 +1579,16 @@ export function resolveCell(
     ),
     d2: buildBadge("agent", agentRow, now, LIVENESS_STALE_AFTER_MS, connection),
     d4: buildBadge("d4", d4Row, now, D4_STALE_AFTER_MS, connection),
-    d5: buildBadge("d5", d5Row, now, E2E_STALE_AFTER_MS, connection),
-    d6: buildBadge("d6", d6Row, now, E2E_STALE_AFTER_MS, connection),
+    d5: explainUnverified(
+      "d5",
+      d5Row,
+      buildBadge("d5", d5Row, now, E2E_STALE_AFTER_MS, connection),
+    ),
+    d6: explainUnverified(
+      "d6",
+      d6Row,
+      buildBadge("d6", d6Row, now, E2E_STALE_AFTER_MS, connection),
+    ),
     rollup,
   };
 }

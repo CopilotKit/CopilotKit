@@ -27,6 +27,10 @@
  *     asymmetry is the point, not a defect). We only flag staging-green →
  *     prod-not-green regressions.
  *   - `amber` = not-green (a staging-green / prod-amber cell IS a mismatch).
+ *   - A cell whose feature REQUIRES EVIDENCE (`EVIDENCE_DEFINITIONS`, #8788) is
+ *     never excluded. Without a verified pass on staging there is nothing to
+ *     compare prod against, and without a fresh one on prod there is nothing to
+ *     approve, so either gap BLOCKS. Other cells keep the rules above.
  *
  * ── Freshness (spec §6.4) ─────────────────────────────────────────────────
  * `buildCellModel`'s U8 stale-fold uses each row family's staleness WINDOW
@@ -49,6 +53,7 @@ import {
   CATALOG_TO_D5_KEY,
   STARTER_ROW_LEVELS,
 } from "../harness/src/shared/cell-model/live-status.js";
+import { evidenceFeatureType } from "../harness/src/shared/cell-model/evidence.js";
 import type { LiveStatusMap } from "../harness/src/shared/cell-model/live-status.js";
 
 /** A feature-bearing cell to compare across environments. */
@@ -87,6 +92,8 @@ export interface CellComparison {
    * neither side gray, fresh prod). A mismatch fails the gate.
    */
   mismatch: boolean;
+  /** Set when required evidence is absent; blocks the gate like a mismatch. */
+  unproven?: "staging" | "prod";
 }
 
 export interface EquivalenceGateInput {
@@ -106,14 +113,28 @@ export interface EquivalenceGateInput {
 }
 
 export interface EquivalenceGateResult {
-  /** True when no cell is a mismatch (the promote is equivalence-clean). */
+  /** True when no cell is a mismatch and none lacks required evidence. */
   passed: boolean;
   /** Every cell's comparison, in input order. */
   comparisons: CellComparison[];
   /** Just the mismatching cells (the gate-failing subset), in input order. */
   mismatches: CellComparison[];
+  /** Cells that require evidence and do not have it, in input order. */
+  unproven: CellComparison[];
   /** A human-readable summary for `$GITHUB_STEP_SUMMARY` + Slack. */
   summary: string;
+}
+
+/**
+ * The D6 rows that must prove a cell, or none when its feature is not opted in
+ * to evidence. The re-sweep runs D6, so these are the rows it refreshes.
+ */
+export function evidenceKeysForCell(cell: GateCell): string[] {
+  if (cell.probeAxis === "starter" || !cell.isSupported || !cell.isWired)
+    return [];
+  return (CATALOG_TO_D5_KEY[cell.featureId] ?? [])
+    .map((featureType) => keyFor("d6", cell.slug, featureType))
+    .filter((key) => evidenceFeatureType(key) !== undefined);
 }
 
 /**
@@ -202,6 +223,33 @@ function compareCell(
     newestProd !== null && newestProd < input.reSweepTriggerAt;
   const prodChip: ChipColor = prodIsStaleForGate ? "gray" : prodModel.chipColor;
 
+  const evidenceKeys = evidenceKeysForCell(cell);
+  if (evidenceKeys.length > 0) {
+    // `buildCellModel` already refuses an unverified green, so a green chip
+    // here is a proven one. Prod must also have proved it since the trigger.
+    const prodIsProven = evidenceKeys.every(
+      (key) =>
+        Date.parse(input.prodRows.get(key)?.observed_at ?? "") >=
+        input.reSweepTriggerAt,
+    );
+    const provenProdChip: ChipColor = prodIsProven ? prodChip : "gray";
+    const unproven =
+      stagingChip !== "green"
+        ? ("staging" as const)
+        : provenProdChip === "gray"
+          ? ("prod" as const)
+          : undefined;
+    return {
+      slug: cell.slug,
+      featureId: cell.featureId,
+      stagingChip,
+      prodChip: provenProdChip,
+      excluded: false,
+      mismatch: unproven === undefined && provenProdChip !== "green",
+      ...(unproven ? { unproven } : {}),
+    };
+  }
+
   let excluded = false;
   let excludedReason: ExclusionReason | undefined;
 
@@ -236,11 +284,12 @@ function compareCell(
 function buildSummary(
   comparisons: CellComparison[],
   mismatches: CellComparison[],
+  unproven: CellComparison[],
 ): string {
   const total = comparisons.length;
   const excluded = comparisons.filter((c) => c.excluded).length;
   const compared = total - excluded;
-  if (mismatches.length === 0) {
+  if (mismatches.length === 0 && unproven.length === 0) {
     return (
       `Equivalence gate PASSED — ${compared} compared, ${excluded} excluded ` +
       `(gray/stale/unsupported), 0 prod regressions across ${total} cells.`
@@ -251,11 +300,21 @@ function buildSummary(
       (m) =>
         `  - ${m.slug}/${m.featureId}: staging=${m.stagingChip} prod=${m.prodChip}`,
     )
+    .concat(
+      unproven.map(
+        (c) =>
+          `  - ${c.slug}/${c.featureId}: no verified ${c.unproven} pass ` +
+          `(staging=${c.stagingChip} prod=${c.prodChip})`,
+      ),
+    )
     .join("\n");
   return (
     `Equivalence gate FAILED — ${mismatches.length} prod regression(s) ` +
-    `(staging green, prod not green) of ${compared} compared ` +
-    `(${excluded} excluded):\n${lines}`
+    `(staging green, prod not green)` +
+    (unproven.length > 0
+      ? ` and ${unproven.length} cell(s) without required evidence`
+      : "") +
+    ` of ${compared} compared (${excluded} excluded):\n${lines}`
   );
 }
 
@@ -270,10 +329,12 @@ export function runEquivalenceGate(
   const now = input.now ?? Date.now();
   const comparisons = input.cells.map((cell) => compareCell(input, cell, now));
   const mismatches = comparisons.filter((c) => c.mismatch);
+  const unproven = comparisons.filter((c) => c.unproven !== undefined);
   return {
-    passed: mismatches.length === 0,
+    passed: mismatches.length === 0 && unproven.length === 0,
     comparisons,
     mismatches,
-    summary: buildSummary(comparisons, mismatches),
+    unproven,
+    summary: buildSummary(comparisons, mismatches, unproven),
   };
 }

@@ -63,6 +63,7 @@ import {
   down,
   rebuild,
   restoreSymlinks,
+  runningImageDigest,
   stageSharedModules,
   up,
 } from "./lifecycle.js";
@@ -413,5 +414,38 @@ describe("up() — two-call infra-start + scoped --build (A21b)", () => {
     // And the slug's profile is actually present.
     expect(profilesIn(call1)).toContain("infra");
     expect(profilesIn(call1)).toContain("langgraph-python");
+  });
+});
+
+describe("runningImageDigest", () => {
+  const DIGEST = `sha256:${"a".repeat(64)}`;
+
+  function docker(containers: string, image: string) {
+    execFileSyncMock.mockImplementation((_cmd: string, args: string[]) =>
+      args[0] === "inspect" ? image : containers,
+    );
+  }
+
+  it("returns the image of the one running container", () => {
+    docker("abc123\n", `${DIGEST}\n`);
+    expect(runningImageDigest("mastra")).toBe(DIGEST);
+    expect(execFileSyncMock).toHaveBeenLastCalledWith(
+      "docker",
+      ["inspect", "--format", "{{.Image}}", "abc123"],
+      expect.anything(),
+    );
+  });
+
+  it("is undefined when the image is not certain", () => {
+    docker("", DIGEST);
+    expect(runningImageDigest("mastra")).toBeUndefined();
+    docker("abc123\ndef456\n", DIGEST);
+    expect(runningImageDigest("mastra")).toBeUndefined();
+    docker("abc123", "showcase-mastra:local");
+    expect(runningImageDigest("mastra")).toBeUndefined();
+    execFileSyncMock.mockImplementation(() => {
+      throw new Error("docker is not running");
+    });
+    expect(runningImageDigest("mastra")).toBeUndefined();
   });
 });

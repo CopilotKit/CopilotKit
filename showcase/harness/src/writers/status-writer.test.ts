@@ -11,6 +11,7 @@ import { createEventBus } from "../events/event-bus.js";
 import type { PbClient } from "../storage/pb-client.js";
 import { logger } from "../logger.js";
 import type { ProbeResult, StatusRecord } from "../types/index.js";
+import { frontendToolsProof } from "../shared/cell-model/evidence-fixtures.js";
 
 function fakePb(): {
   pb: PbClient;
@@ -27,6 +28,24 @@ function fakePb(): {
       return null;
     },
     async getFirst<T>(collection: string, filter: string): Promise<T | null> {
+      if (collection === "status_history") {
+        // The writer's replay lookup: every clause must match, and dates
+        // compare as text in PocketBase's space-separated format.
+        const clauses = filter.split(" && ").map((clause) => {
+          const parts = clause.match(/^(\w+) = (".*")$/);
+          if (!parts) throw new Error(`fakePb: unrecognized filter ${filter}`);
+          return [parts[1]!, JSON.parse(parts[2]!) as string] as const;
+        });
+        const found = (history as Record<string, string>[]).find((record) =>
+          clauses.every(([field, value]) =>
+            field === "observed_at"
+              ? new Date(record[field]!).toISOString().replace("T", " ") ===
+                value
+              : record[field] === value,
+          ),
+        );
+        return (found as unknown as T) ?? null;
+      }
       if (collection !== "status") return null;
       // Round-9 #8b (supersedes A5(vi)'s `([^"]*)` capture): the writer
       // builds its filter as `key = ${JSON.stringify(key)}`, so the quoted
@@ -4217,5 +4236,127 @@ describe("selected fleet observations", () => {
     ).rejects.toThrow("client is required");
     expect(env.history).toHaveLength(0);
     expect(env.rows.size).toBe(0);
+  });
+});
+
+describe("features that require evidence (#8788)", () => {
+  const KEY = "d6:mastra/frontend-tools";
+  const at = (minute: number): string => `2026-07-21T00:0${minute}:00.000Z`;
+  const failure = (minute: number, key = KEY): ProbeResult => ({
+    key,
+    state: "red",
+    signal: { errorDesc: "wrong background" },
+    observedAt: at(minute),
+  });
+  const proven = (minute: number): ProbeResult => ({
+    key: KEY,
+    state: "green",
+    signal: { functional: frontendToolsProof(KEY, at(minute)) },
+    observedAt: at(minute),
+  });
+  const unproven = (minute: number, key = KEY): ProbeResult => ({
+    key,
+    state: "green",
+    signal: {},
+    observedAt: at(minute),
+  });
+
+  function setup() {
+    const env = fakePb();
+    const writer = createStatusWriter({
+      pb: env.pb,
+      bus: createEventBus(),
+      logger,
+    });
+    return { ...env, writer };
+  }
+
+  it("keeps the failure, its count and its times when a green has no evidence", async () => {
+    const { writer, rows, history } = setup();
+    await writer.write(failure(1));
+    await writer.write(failure(2));
+    const before = { ...rows.get(KEY)! };
+
+    const outcome = await writer.write(unproven(3));
+
+    expect(rows.get(KEY)).toEqual(before);
+    expect(before).toMatchObject({ state: "red", fail_count: 2 });
+    expect(outcome).toMatchObject({
+      persisted: false,
+      failCount: 2,
+      previousState: "red",
+    });
+    // The run stays visible in the history.
+    expect(history).toHaveLength(3);
+  });
+
+  it("keeps the timestamp of the last verified pass", async () => {
+    const { writer, rows } = setup();
+    await writer.write(proven(1));
+    await writer.write(unproven(2));
+    expect(rows.get(KEY)).toMatchObject({
+      state: "green",
+      observed_at: at(1),
+    });
+  });
+
+  it("creates no pass for a cell that has never been verified", async () => {
+    const { writer, rows } = setup();
+    await writer.write(unproven(1));
+    expect(rows.has(KEY)).toBe(false);
+  });
+
+  it("clears the failure on a verified pass", async () => {
+    const { writer, rows } = setup();
+    await writer.write(failure(1));
+    const outcome = await writer.write(proven(2));
+    expect(outcome).toMatchObject({
+      transition: "red_to_green",
+      persisted: true,
+    });
+    expect(rows.get(KEY)).toMatchObject({ state: "green", fail_count: 0 });
+  });
+
+  it("ignores a replay of the same observation", async () => {
+    const { writer, rows, history } = setup();
+    await writer.write(failure(1));
+    await writer.write(failure(1));
+    expect(rows.get(KEY)).toMatchObject({ fail_count: 1 });
+    await writer.write(unproven(2));
+    await writer.write(unproven(2));
+    expect(history).toHaveLength(2);
+    // Also when a newer observation has replaced the row since.
+    await writer.write(failure(3));
+    await writer.write(failure(1));
+    expect(rows.get(KEY)).toMatchObject({ fail_count: 2, observed_at: at(3) });
+    expect(history).toHaveLength(3);
+  });
+
+  it("does not let a late proof clear a newer failure", async () => {
+    const { writer, rows } = setup();
+    await writer.write(failure(3));
+    await writer.write(proven(2));
+    expect(rows.get(KEY)).toMatchObject({ state: "red", observed_at: at(3) });
+  });
+
+  it("keeps a failed service aggregate red when the new run is unverified", async () => {
+    const { writer, rows } = setup();
+    const aggregate = (state: "red" | "green", minute: number, signal = {}) =>
+      writer.write({ key: "d6:mastra", state, signal, observedAt: at(minute) });
+    await aggregate("red", 1);
+    await aggregate("green", 2, { unverified: ["frontend-tools"] });
+    expect(rows.get("d6:mastra")).toMatchObject({ state: "red" });
+    await aggregate("green", 3);
+    expect(rows.get("d6:mastra")).toMatchObject({ state: "green" });
+  });
+
+  it("does not change features without a definition", async () => {
+    const { writer, rows } = setup();
+    const key = "d6:mastra/agentic-chat";
+    await writer.write(failure(1, key));
+    await writer.write(failure(1, key));
+    expect(rows.get(key)).toMatchObject({ fail_count: 2 });
+    await writer.write(unproven(2, key));
+    expect(rows.get(key)).toMatchObject({ state: "green", fail_count: 0 });
   });
 });

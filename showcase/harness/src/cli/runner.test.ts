@@ -34,6 +34,7 @@ describe("countTerminalStates (A5(i) round 7)", () => {
     { key: "smoke:c", state: "degraded", durationMs: 1 },
     { key: "smoke:d", state: "red", durationMs: 1 },
     { key: "smoke:e", state: "error", durationMs: 1 },
+    { key: "d6:f/frontend-tools", state: "unverified", durationMs: 1 },
   ];
 
   it("excludes degraded from failed and counts it separately", () => {
@@ -41,6 +42,7 @@ describe("countTerminalStates (A5(i) round 7)", () => {
       passed: 2,
       degraded: 1,
       failed: 2,
+      unverified: 1,
     });
   });
 
@@ -49,7 +51,7 @@ describe("countTerminalStates (A5(i) round 7)", () => {
       countTerminalStates([
         { key: "smoke:a", state: "degraded", durationMs: 1 },
       ]),
-    ).toEqual({ passed: 0, degraded: 1, failed: 0 });
+    ).toEqual({ passed: 0, degraded: 1, failed: 0, unverified: 0 });
   });
 });
 

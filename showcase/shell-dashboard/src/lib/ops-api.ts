@@ -59,12 +59,13 @@ export type ProbeKind =
   | (string & {});
 
 export type ServiceState = "queued" | "running" | "completed" | "failed";
-export type ProbeResult = "green" | "yellow" | "red";
+/** `unverified`: it ran clean, but without the evidence a pass needs. */
+export type ProbeResult = "green" | "yellow" | "red" | "unverified";
 
 export interface ProbeRunServiceResult {
   slug: string;
   state: "completed" | "failed";
-  result?: "green" | "yellow" | "red";
+  result?: ProbeResult;
   error?: string;
 }
 
@@ -72,7 +73,24 @@ export interface ProbeRunSummary {
   total: number;
   passed: number;
   failed: number;
+  /** Absent when zero, and from harnesses that predate it. */
+  unverified?: number;
   services?: ProbeRunServiceResult[];
+}
+
+/** The part of a run that did not pass, e.g. "1 fail, 2 unverified". */
+export function describeShortfall(
+  counts: Pick<ProbeRunSummary, "total" | "passed" | "failed" | "unverified">,
+): string {
+  const { total, passed, failed, unverified = 0 } = counts;
+  const skipped = total - passed - failed - unverified;
+  return [
+    failed > 0 ? `${failed} fail` : "",
+    unverified > 0 ? `${unverified} unverified` : "",
+    skipped > 0 ? `${skipped} skipped` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 export interface ProbeLastRun {
@@ -402,6 +420,8 @@ export interface WorkerCellCounts {
   total: number;
   passed: number;
   failed: number;
+  /** Absent when zero, and from harnesses that predate it. */
+  unverified?: number;
 }
 
 /**

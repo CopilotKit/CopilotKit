@@ -42,7 +42,11 @@
 
 import type { ProbeState, ProbeResult, Logger } from "../../types/index.js";
 import type { BrowserPoolBudget } from "../../probes/helpers/browser-pool.js";
-import { pidUsageRatio } from "../contracts.js";
+import { pidUsageRatio, withUnverifiedCells } from "../contracts.js";
+import {
+  evidenceFeatureType,
+  unverifiedReason,
+} from "../../shared/cell-model/evidence.js";
 import type {
   FleetQueueClient,
   JobLease,
@@ -83,6 +87,7 @@ export interface ServiceJobDriver {
  * type-checks against it without a cast.
  */
 export interface ServiceDriverContext {
+  runId?: string;
   now: () => Date;
   logger: Logger;
   env: Readonly<Record<string, string | undefined>>;
@@ -698,7 +703,56 @@ export function computeRollup(cells: ServiceCellResult[]): ServiceJobRollup {
     if (c.state === "green") passed++;
     else failed++;
   }
-  return { total: cells.length, passed, failed };
+  return withUnverifiedCells({ total: cells.length, passed, failed }, cells);
+}
+
+/**
+ * Check each cell's evidence against what the control plane queued: the run,
+ * the image and the definition revision. The driver cannot vouch for these
+ * itself. A refusal is recorded on the proof, because later readers see only
+ * the cell and would otherwise accept it.
+ */
+function refuseMismatchedEvidence(
+  cells: ServiceCellResult[],
+  payload: ServiceJobPayload,
+): ServiceCellResult[] {
+  const inputs = payload.driverInputs ?? {};
+  const revisions = inputs.evidenceRevisions as
+    | Record<string, string>
+    | undefined;
+  return cells.map((cell) => {
+    const featureType = evidenceFeatureType(cell.cellKey);
+    if (featureType === undefined) return cell;
+    const reason = unverifiedReason(
+      {
+        key: cell.cellKey,
+        state: cell.state,
+        signal: cell.signal,
+        observedAt: cell.observedAt,
+      },
+      {
+        runId: payload.meta.runId,
+        deployedDigest:
+          typeof inputs.deployedDigest === "string"
+            ? inputs.deployedDigest
+            : undefined,
+        frontend: "react",
+        revision: revisions?.[featureType],
+      },
+    );
+    if (reason === null) return cell;
+    const signal = (cell.signal ?? {}) as Record<string, unknown>;
+    return {
+      ...cell,
+      signal: {
+        ...signal,
+        functional: {
+          ...(signal.functional as Record<string, unknown> | undefined),
+          unverifiedReason: reason,
+        },
+      },
+    };
+  });
 }
 
 /**
@@ -713,8 +767,13 @@ export function buildServiceJobResult(args: {
   cells: ServiceCellResult[];
   finishedAt: string;
 }): ServiceJobResult {
-  const { lease, workerId, aggregate, cells, finishedAt } = args;
+  const { lease, workerId, aggregate, finishedAt } = args;
   const { job, payload } = lease;
+  const cells = refuseMismatchedEvidence(args.cells, payload);
+  const unverified = cells
+    .filter((cell) => unverifiedReason({ ...cell, key: cell.cellKey }) !== null)
+    .map((cell) => cell.cellId);
+  const rollup = computeRollup(cells);
   // The driver return is untrusted at the producer boundary: a garbage state
   // ("grene") satisfies the `ProbeState` static type yet would flow straight
   // into the dashboard status state machine on the in-process path (which
@@ -733,9 +792,16 @@ export function buildServiceJobResult(args: {
     workerId,
     aggregateState: aggregate.state,
     aggregateKey: aggregate.key,
-    aggregateSignal: aggregate.signal,
+    aggregateSignal:
+      unverified.length > 0
+        ? {
+            ...(aggregate.signal as Record<string, unknown>),
+            passed: rollup.passed,
+            unverified,
+          }
+        : aggregate.signal,
     cells,
-    rollup: computeRollup(cells),
+    rollup,
     finishedAt,
   };
 }
@@ -1104,6 +1170,7 @@ export async function runClaimedJob(
 
   try {
     const ctx: ServiceDriverContext = {
+      runId: payload.meta.runId,
       now,
       logger,
       env,

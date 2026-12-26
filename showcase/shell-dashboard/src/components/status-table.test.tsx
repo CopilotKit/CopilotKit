@@ -40,6 +40,41 @@ function entry(
 }
 
 describe("StatusTable", () => {
+  it("shows unverified services apart from passes and failures", () => {
+    const { getByTestId } = render(
+      <StatusTable
+        entries={[
+          entry({
+            lastRun: {
+              ...entry().lastRun!,
+              summary: { total: 3, passed: 0, failed: 1, unverified: 2 },
+            },
+          }),
+          entry({
+            id: "live",
+            inflight: {
+              startedAt: new Date(NOW).toISOString(),
+              elapsedMs: 1,
+              services: (["unverified", "unverified", "red"] as const).map(
+                (result, index) => ({
+                  slug: `s${index}`,
+                  state: "completed",
+                  result,
+                }),
+              ),
+            },
+          }),
+        ]}
+        onTrigger={async () => {}}
+      />,
+    );
+    for (const id of ["smoke", "live"]) {
+      expect(getByTestId(`status-row-${id}`).textContent).toContain(
+        "0/3 pass (1 fail, 2 unverified)",
+      );
+    }
+  });
+
   it("renders a row per entry with probe id", () => {
     const entries = [entry({ id: "smoke" }), entry({ id: "deep" })];
     const { getByTestId } = render(

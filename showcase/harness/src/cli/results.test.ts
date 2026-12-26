@@ -8,7 +8,13 @@ import {
 } from "./results.js";
 import type { TerminalResult } from "./results.js";
 import type { StatusWriter } from "../writers/status-writer.js";
-import type { Logger, ProbeResult, WriteOutcome } from "../types/index.js";
+import type {
+  Logger,
+  ProbeResult,
+  ProbeState,
+  WriteOutcome,
+} from "../types/index.js";
+import { frontendToolsProof } from "../shared/cell-model/evidence-fixtures.js";
 import { createPbClient } from "../storage/pb-client.js";
 
 // Wrap createPbClient in a PASSTHROUGH vi.fn so the B4 construction-failure
@@ -704,5 +710,53 @@ describe("probeResultToTerminal duration", () => {
     };
     const terminal = probeResultToTerminal(result, Date.now() - 60_000);
     expect(terminal.durationMs).toBe(1234);
+  });
+});
+
+describe("runs without required evidence (#8788)", () => {
+  const AT = "2026-07-21T00:01:00.000Z";
+  const terminal = (
+    key: string,
+    signal: unknown,
+    state: ProbeState = "green",
+  ) => probeResultToTerminal({ key, state, signal, observedAt: AT });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reports 2 unverified and 1 failure as 0 passes", () => {
+    const results = [
+      terminal("d6:mastra/frontend-tools", {}),
+      terminal("d6:mastra", { unverified: ["frontend-tools"] }),
+      terminal("d6:agno/frontend-tools", { errorDesc: "boom" }, "red"),
+    ];
+    expect(results.map((result) => result.state)).toEqual([
+      "unverified",
+      "unverified",
+      "red",
+    ]);
+
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(" "));
+    });
+    printSummary(results);
+    // eslint-disable-next-line no-control-regex
+    const out = lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+    expect(out).toContain("0 passed");
+    expect(out).toContain("2 unverified");
+    expect(out).toContain("1 failed");
+    expect(out).toContain("d6:mastra/frontend-tools: missing evidence");
+    expect(out).toContain("no complete evidence for frontend-tools");
+    expect(out.slice(out.indexOf("Failed:"))).not.toContain("mastra");
+  });
+
+  it("still reports verified and unregistered greens as passed", () => {
+    const key = "d6:mastra/frontend-tools";
+    expect(
+      terminal(key, { functional: frontendToolsProof(key, AT) }).state,
+    ).toBe("green");
+    expect(terminal("d6:mastra/agentic-chat", {}).state).toBe("green");
   });
 });

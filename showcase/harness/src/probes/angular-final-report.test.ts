@@ -20,6 +20,7 @@ const parity: FrontendParityReport = {
     "angular-improvement": 0,
     "react-only": 0,
     "unowned-baseline-failure": 0,
+    unverified: 0,
     "identity-mismatch": 0,
     "missing-result": 0,
   },

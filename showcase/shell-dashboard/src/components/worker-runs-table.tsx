@@ -28,6 +28,7 @@
  */
 import { useEffect, useState } from "react";
 
+import { describeShortfall } from "../lib/ops-api";
 import { formatDuration, formatRelative, humanizeCron } from "./status-table";
 import type {
   ProbeScheduleEntry,
@@ -226,7 +227,10 @@ function StarterRow({
         {starter.lastRun ? starter.lastRun.state : "never run"}
       </td>
       <td className="py-2 pr-4 text-xs tabular-nums">
-        {summary ? `${summary.passed}/${summary.total}` : "—"}
+        {summary
+          ? `${summary.passed}/${summary.total}` +
+            (summary.unverified ? ` (${describeShortfall(summary)})` : "")
+          : "—"}
       </td>
       <td className="py-2 text-xs" />
     </tr>
@@ -381,9 +385,11 @@ function FamilyRow({
       </td>
       <td className="py-2 pr-4 text-xs tabular-nums">
         {cells
-          ? cells.failed > 0
-            ? `${cells.passed}/${cells.total} (${cells.failed} fail)`
-            : `${cells.passed}/${cells.total}`
+          ? cells.unverified
+            ? `${cells.passed}/${cells.total} (${describeShortfall(cells)})`
+            : cells.failed > 0
+              ? `${cells.passed}/${cells.total} (${cells.failed} fail)`
+              : `${cells.passed}/${cells.total}`
           : "—"}
       </td>
       <td
