@@ -158,21 +158,29 @@ test("workflow selection maintenance is isolated, but build/deploy and global ch
   }
 });
 
-test("changing the staging redeploy runner does not rebuild images", () => {
-  const changedRunner = source.replace(
-    /(^  redeploy-staging:\n[\s\S]*?^    runs-on: )\S+/m,
-    "$1ubuntu-24.04",
-  );
-  assert.notEqual(changedRunner, source);
-  assert.equal(workflowRuntimeChanged(source, changedRunner), false);
-
-  const changedBuildRunner = source.replace(
-    /(^  build:\n[\s\S]*?^    runs-on: )\S+/m,
-    "$1ubuntu-24.04",
-  );
-  assert.notEqual(changedBuildRunner, source);
-  assert.equal(workflowRuntimeChanged(source, changedBuildRunner), true);
-});
+for (const [job, rebuild] of [
+  ["detect-changes", false],
+  ["detect-starter-changes", false],
+  ["check-lockfile", false],
+  ["verify-image-refs", false],
+  ["aggregate-build-results", false],
+  ["redeploy-staging", false],
+  ["redeploy-staging-starters", false],
+  ["build-angular", true],
+  ["build-vue", true],
+  ["build", true],
+  ["build-starters", true],
+]) {
+  test(`${job}: runner change ${rebuild ? "rebuilds" : "does not rebuild"} images`, () => {
+    const runnerLine = new RegExp(
+      `(^  ${job}:\\n[\\s\\S]*?^    runs-on: )\\S+`,
+      "m",
+    );
+    const changedRunner = source.replace(runnerLine, "$1ubuntu-24.04");
+    assert.notEqual(changedRunner, source);
+    assert.equal(workflowRuntimeChanged(source, changedRunner), rebuild);
+  });
+}
 
 test("runtime metadata in selection jobs still forces a full rebuild", () => {
   for (const [from, to] of [
