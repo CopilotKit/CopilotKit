@@ -5524,4 +5524,56 @@ describe("WebInspectorElement defaultAnchor", () => {
 
     expect(inspector.defaultAnchor).toEqual(anchor);
   });
+
+  it("recomputes launcherHudSide when defaultAnchor moves the launcher while the HUD is open", async () => {
+    const inspector = new WebInspectorElement();
+    inspector.defaultAnchor = { horizontal: "left", vertical: "bottom" };
+    document.body.appendChild(inspector);
+    await inspector.updateComplete;
+
+    const button =
+      inspector.shadowRoot?.querySelector<HTMLElement>(".console-button");
+    expect(button).not.toBeNull();
+    vi.spyOn(button!, "getBoundingClientRect").mockImplementation(() => {
+      const { x, y, width, height } =
+        getButtonAnchorInternals(inspector).contextState.button.position.x >= 0
+          ? {
+              x: getButtonAnchorInternals(inspector).contextState.button
+                .position.x,
+              y: getButtonAnchorInternals(inspector).contextState.button
+                .position.y,
+              width:
+                getButtonAnchorInternals(inspector).contextState.button.size
+                  .width,
+              height:
+                getButtonAnchorInternals(inspector).contextState.button.size
+                  .height,
+            }
+          : { x: 0, y: 0, width: 34, height: 34 };
+      return {
+        left: x,
+        top: y,
+        right: x + width,
+        bottom: y + height,
+        width,
+        height,
+        x,
+        y,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    const hudInternals = inspector as unknown as {
+      launcherHudOpen: boolean;
+      launcherHudSide: "left" | "right";
+    };
+    hudInternals.launcherHudOpen = true;
+    hudInternals.launcherHudSide = "right";
+
+    inspector.defaultAnchor = { horizontal: "right", vertical: "bottom" };
+    await inspector.updateComplete;
+    await inspector.updateComplete;
+
+    expect(hudInternals.launcherHudSide).toBe("left");
+  });
 });

@@ -27,7 +27,6 @@ export const CopilotKitInspector: React.FC<CopilotKitInspectorProps> = ({
   visibilityCallbackRef.current = onVisibilityChange;
 
   latestCoreRef.current = core ?? null;
-  latestDefaultAnchorRef.current = defaultAnchor;
   latestOpenRequestRef.current = openRequest;
 
   React.useEffect(() => {
@@ -107,6 +106,7 @@ export const CopilotKitInspector: React.FC<CopilotKitInspectorProps> = ({
   }, [core]);
 
   React.useEffect(() => {
+    latestDefaultAnchorRef.current = defaultAnchor;
     if (inspectorRef.current) {
       inspectorRef.current.defaultAnchor = defaultAnchor;
     }

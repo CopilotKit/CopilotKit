@@ -84,9 +84,14 @@ watch(
 );
 
 watch(
-  () => props.defaultAnchor,
-  (defaultAnchor) => {
-    if (inspector.value) inspector.value.defaultAnchor = defaultAnchor;
+  () =>
+    [props.defaultAnchor?.horizontal, props.defaultAnchor?.vertical] as const,
+  ([horizontal, vertical]) => {
+    if (!inspector.value) return;
+    inspector.value.defaultAnchor =
+      horizontal !== undefined && vertical !== undefined
+        ? { horizontal, vertical }
+        : undefined;
   },
 );
 

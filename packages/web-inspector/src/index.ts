@@ -11824,6 +11824,10 @@ export class WebInspectorElement extends LitElement {
         current.anchor = nextAnchor;
         current.anchorOffset = { x: EDGE_MARGIN, y: EDGE_MARGIN };
         this.applyAnchorPosition("button");
+        if (this.launcherHudOpen) {
+          this.resolveLauncherHudSide();
+          this.requestUpdate();
+        }
       }
     }
     // Host shortcuts follow actual Inspector visibility, including dismissals.
