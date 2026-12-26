@@ -749,14 +749,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
     // Fence output before abort: adapters may emit synchronously, throw, or
     // ignore cancellation. Finalization must not depend on their cooperation.
     state.cancelRun();
-    state.stopTimer = setTimeout(() => {
-      state.stopTimer = null;
-      this.deliverEndingOnly(
-        state,
-        new Error("Timed out stopping Intelligence run"),
-        "RUNNER_STOP_TIMEOUT",
-      );
-    }, EVENT_DURABILITY_DEADLINE_MS);
+    // Both deadlines measure from the stop, so an event deadline already
+    // running cannot drop the queue before the stop's own deadline.
+    state.durableProgressAt = Date.now();
+    this.scheduleStopDeadline(state, state.durableProgressAt);
 
     // Direct local abort — the runtime is the authority.
     if (state.agent) {
@@ -792,6 +788,34 @@ export class IntelligenceAgentRunner extends AgentRunner {
       }
       return true;
     });
+  }
+
+  /**
+   * Gives up on a stopped run once Intelligence has acknowledged nothing for
+   * the durability deadline, measured from the stop or the last
+   * acknowledgement, whichever is later. If the queue was empty at the stop,
+   * the run's ending gets the full deadline from when it is queued.
+   *
+   * This needs no overall limit: a stopped run's output is fenced, so its
+   * queue only shrinks, and every acknowledgement that moves the deadline also
+   * removes events from it.
+   */
+  private scheduleStopDeadline(state: ThreadState, from: number): void {
+    state.stopTimer = setTimeout(
+      () => {
+        state.stopTimer = null;
+        if (state.durableProgressAt > from) {
+          this.scheduleStopDeadline(state, state.durableProgressAt);
+          return;
+        }
+        this.deliverEndingOnly(
+          state,
+          new Error("Timed out stopping Intelligence run"),
+          "RUNNER_STOP_TIMEOUT",
+        );
+      },
+      Math.max(0, from + EVENT_DURABILITY_DEADLINE_MS - Date.now()),
+    );
   }
 
   private async executeAgentRun(

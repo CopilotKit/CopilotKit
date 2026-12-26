@@ -66,8 +66,11 @@ async function setup(batch = false) {
   const errors: unknown[] = [];
   const subscriptions: Array<{ unsubscribe(): void }> = [];
   const agents: ControlledAgent[] = [];
+  /** Called once the runner has processed an acknowledgement. */
+  const onAcknowledged = vi.fn();
   const runner = new IntelligenceAgentRunner({
     url: `ws://127.0.0.1:${address.port}/runner`,
+    onEventDeliveryStats: onAcknowledged,
   });
 
   server.on("connection", (socket) => {
@@ -153,6 +156,7 @@ async function setup(batch = false) {
     locks,
     errors,
     acceptPending,
+    onAcknowledged,
     teardown,
   };
 }
@@ -404,7 +408,9 @@ test("Stop rejects after the durability deadline instead of acknowledging an unr
     fixture.start();
     await vi.waitFor(() => expect(fixture.pending.length).toBeGreaterThan(0));
     fixture.acceptPending();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // An acknowledgement after the stop would restart the deadline.
+    await vi.waitFor(() => expect(fixture.onAcknowledged).toHaveBeenCalled());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 
     const stopping = fixture.runner
       .stop({ threadId: "thread-1" })

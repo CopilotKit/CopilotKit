@@ -1,5 +1,6 @@
 import { AbstractAgent, EventType } from "@ag-ui/client";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
+import { logger } from "@copilotkit/shared";
 import { Observable, Subject } from "rxjs";
 import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, expect, test, vi } from "vitest";
@@ -54,6 +55,8 @@ type GatewayMode =
   | "up"
   /** Alive, but stores and answers nothing (a stalled store). */
   | "stalled"
+  /** Its write buffer is full: takes one batch every `SLOW_BATCH_MS`. */
+  | "slow"
   /** Stores the next ending, then dies before acknowledging it. */
   | "dies-after-storing-ending"
   /** Stores events, but its answers get lost. */
@@ -62,6 +65,8 @@ type GatewayMode =
   | "late-answers"
   /** Process gone: every connection is dropped. */
   | "down";
+
+const SLOW_BATCH_MS = 1_200;
 
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const ioTurn = () => new Promise<void>((resolve) => realSetTimeout(resolve, 2));
@@ -76,6 +81,7 @@ async function setup() {
     throw new Error("Missing test server address");
 
   let mode: GatewayMode = "up";
+  let nextSlowBatchAt = 0;
   const locks = new Map<string, string>();
   const terminalMarkers = new Map<string, { type: string; id: string }>();
   const stored: BaseEvent[] = [];
@@ -139,6 +145,16 @@ async function setup() {
       ) as BaseEvent[];
       received.push(...events);
       if (mode === "stalled") return;
+      if (mode === "slow") {
+        if (Date.now() < nextSlowBatchAt) {
+          send(socket, frame, "error", {
+            reason: "runner_event_store_full",
+            retryable: true,
+          });
+          return;
+        }
+        nextSlowBatchAt = Date.now() + SLOW_BATCH_MS;
+      }
 
       const terminals = events.filter(isTerminal);
       if (
@@ -406,6 +422,171 @@ test("a run whose gateway stalls past the deadline and recovers gets its ending 
     await gateway.teardown();
   }
 });
+
+test("a stopped run keeps its events while a full gateway still takes them", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  const gateway = await setup();
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+    // About 100 batches of 32: more than 60 s of work at the slow pace, less
+    // than the 5 minutes an ending may take.
+    gateway.setMode("slow");
+    const deltas = Array.from({ length: 3_200 }, (_, index) => `${index} `);
+    agent.output.next({
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "m1",
+      role: "assistant",
+    });
+    for (const delta of deltas) {
+      agent.output.next({
+        type: EventType.TEXT_MESSAGE_CONTENT,
+        messageId: "m1",
+        delta,
+      });
+    }
+    // Let the run queue them all; a stop fences only what comes after it.
+    await gateway.advance(3_000, 100);
+    gateway.runner.stop({ threadId: "thread-1" }).catch(() => undefined);
+
+    await gateway.advanceUntil(
+      () => outcome.errors.length + outcome.completions > 0,
+      4 * 60_000,
+      100,
+    );
+
+    const contents = gateway.stored.filter(
+      (event) => event.type === EventType.TEXT_MESSAGE_CONTENT,
+    );
+    expect(contents.length).toBe(deltas.length);
+    expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+    expect(outcome.errors).toEqual([]);
+    expect(outcome.completions).toBe(1);
+  } finally {
+    await gateway.teardown();
+  }
+}, 60_000);
+
+test("a stop during a stall gives the gateway the full deadline from the stop", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  const gateway = await setup();
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+    gateway.setMode("stalled");
+    agent.output.next({
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "m1",
+      role: "assistant",
+    });
+    agent.output.next({
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m1",
+      delta: "answer",
+    });
+    await gateway.advance(30_000);
+    gateway.runner.stop({ threadId: "thread-1" }).catch(() => undefined);
+
+    // 70 s after the last acknowledgement, 40 s after the stop.
+    await gateway.advance(40_000);
+    gateway.setMode("up");
+    await gateway.advanceUntil(
+      () => outcome.errors.length + outcome.completions > 0,
+      60_000,
+    );
+
+    expect(gateway.stored.map((event) => event.type)).toContain(
+      EventType.TEXT_MESSAGE_CONTENT,
+    );
+    expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+    expect(outcome.errors).toEqual([]);
+    expect(outcome.completions).toBe(1);
+  } finally {
+    await gateway.teardown();
+  }
+}, 60_000);
+
+test("a stopped run gives up once a gateway that was still taking events takes none", async () => {
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "Date",
+    ],
+  });
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+  const gateway = await setup();
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+    gateway.setMode("slow");
+    agent.output.next({
+      type: EventType.TEXT_MESSAGE_START,
+      messageId: "m1",
+      role: "assistant",
+    });
+    for (let index = 0; index < 3_200; index += 1) {
+      agent.output.next({
+        type: EventType.TEXT_MESSAGE_CONTENT,
+        messageId: "m1",
+        delta: `${index} `,
+      });
+    }
+    await gateway.advance(3_000, 100);
+    const stopped = gateway.runner
+      .stop({ threadId: "thread-1" })
+      .catch((error: Error) => error);
+    const isRunning = () => gateway.runner.isRunning({ threadId: "thread-1" });
+
+    // Past 60 s from the stop, but still moving: the run goes on.
+    await gateway.advance(70_000);
+    expect(await isRunning()).toBe(true);
+
+    gateway.setMode("stalled");
+    await gateway.advance(55_000);
+    expect(await isRunning()).toBe(true);
+    await gateway.advance(10_000);
+    expect(await isRunning()).toBe(false);
+    expect(await stopped).toBeInstanceOf(Error);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "thread-1",
+        runId: "run-1",
+        droppedEvents: expect.any(Number),
+      }),
+      expect.stringContaining("delivering only the run's ending"),
+    );
+
+    // The ending still arrives once the gateway answers again.
+    gateway.setMode("up");
+    await gateway.advanceUntil(() => outcome.errors.length > 0, 60_000);
+    expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+  } finally {
+    await gateway.teardown();
+    warn.mockRestore();
+  }
+}, 60_000);
 
 test("a run whose gateway never recovers gives up cleanly after the ending's bound", async () => {
   vi.useFakeTimers({
