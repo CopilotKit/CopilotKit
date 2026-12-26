@@ -185,6 +185,6 @@ A custom Redis key prefix for the thread lock.
 </PropertyReference>
 
 <PropertyReference name="lockHeartbeatIntervalSeconds" type="CopilotIntelligenceRuntimeOptions['lockHeartbeatIntervalSeconds']"  > 
-The time, in seconds, between thread lock renewals. The maximum is 3000. Defaults to 15.
+The time, in seconds, between thread lock renewals. It must be greater than 0, and the maximum is 3000. Defaults to 15.
 </PropertyReference>
 
