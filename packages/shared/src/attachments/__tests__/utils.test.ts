@@ -196,6 +196,12 @@ describe("matchesAcceptFilter", () => {
   it("returns false for empty file type against a specific filter", () => {
     expect(matchesAcceptFilter(mockFileWithType(""), "image/*")).toBe(false);
   });
+
+  it("returns true when */* catch-all is one entry in a comma-separated list", () => {
+    expect(
+      matchesAcceptFilter(mockFileWithType("audio/mp3"), "image/*,*/*"),
+    ).toBe(true);
+  });
 });
 
 describe("getSourceUrl", () => {
