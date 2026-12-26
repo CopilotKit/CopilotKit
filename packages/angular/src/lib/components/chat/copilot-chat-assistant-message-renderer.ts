@@ -155,6 +155,13 @@ import { onMarkdownLibrariesLoaded, renderMarkdown } from "./markdown";
 export class CopilotChatAssistantMessageRenderer {
   readonly content = input<string>("");
   readonly inputClass = input<string | undefined>();
+  /**
+   * Render under the standard Text policy instead of the chat policy:
+   * no passive resource loads, and only http, https or mailto links,
+   * in a new tab. The standard Text block path sets it; chat messages
+   * and the explicit Markdown component leave it unset.
+   */
+  readonly textPolicy = input(false);
   readonly labels = injectChatLabels();
 
   private readonly markdownContainer =
@@ -171,13 +178,16 @@ export class CopilotChatAssistantMessageRenderer {
       () => ({
         container: this.markdownContainer()?.nativeElement,
         content: this.content(),
+        textPolicy: this.textPolicy(),
         libraries: this.libraries(),
       }),
-      ({ container, content }) => {
+      ({ container, content, textPolicy }) => {
         if (!container) return;
         this.destroyCodeBlockHeaders();
-        const rendered = renderMarkdown(content, (code, language) =>
-          this.addCodeBlockHeader(code, language),
+        const rendered = renderMarkdown(
+          content,
+          (code, language) => this.addCodeBlockHeader(code, language),
+          { textPolicy },
         );
         // The server DOM has no replaceChildren(); it only gets the text.
         if (typeof rendered === "string") {

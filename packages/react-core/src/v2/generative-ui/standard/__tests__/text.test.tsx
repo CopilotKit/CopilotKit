@@ -154,6 +154,24 @@ describe("standard text", () => {
     expect(text?.textContent).toBe("Plan Pro");
   });
 
+  it("accepts the A2UI Text variant and renders headings and lists as block markdown", async () => {
+    const view = renderSurface(ui, [
+      { id: "root", component: "Column", children: ["t", "h", "b"] },
+      { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
+      { id: "h", component: "Text", text: "## Your flights", variant: "body" },
+      { id: "b", component: "Text", text: "- one\n- two" },
+    ]);
+    const caption = await view.findByText("Updated just now");
+    expect(caption.style.fontSize).toBe("0.875em");
+    expect(caption.style.color).toContain("--a2ui-color-text-secondary");
+    expect(view.getByText("Your flights").tagName).toBe("H2");
+    expect([...view.container.querySelectorAll("ul li")].map((li) => li.textContent)).toEqual([
+      "one",
+      "two",
+    ]);
+    expect(view.container.textContent).not.toContain("##");
+  });
+
   it("renders Badge, Bold, Code and a safe Link", async () => {
     const view = renderSurface(ui, [
       { id: "root", component: "Column", children: ["b", "o", "k", "a"] },
@@ -355,5 +373,22 @@ describe("block markdown", () => {
     expect(view.getByText("quoted").tagName).toBe("BLOCKQUOTE");
     expect(view.getByText("x = 1").dataset.language).toBe("js");
     expect(view.container.querySelector("hr")).not.toBeNull();
+  });
+
+  it("handles indented headings, ordered-list starts and preserved whitespace", () => {
+    expect(parseBlockMarkdown("  ## Your flights")).toEqual([
+      { kind: "heading", level: 2, text: "Your flights" },
+    ]);
+    expect(parseBlockMarkdown("alpha\nbeta\n- one", true)).toEqual([
+      { kind: "paragraph", text: "alpha\nbeta" },
+      { kind: "list", ordered: false, items: ["one"] },
+    ]);
+    const view = render(<div>{renderBlockMarkdown("3. three\n4. four")}</div>);
+    expect(view.container.querySelector("ol")?.start).toBe(3);
+    expect(
+      [...view.container.querySelectorAll("ol li")].map(
+        (li) => li.textContent,
+      ),
+    ).toEqual(["three", "four"]);
   });
 });

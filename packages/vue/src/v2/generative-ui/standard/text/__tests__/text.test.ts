@@ -223,6 +223,66 @@ describe("standard text", () => {
     expect(text?.textContent).toBe("Plan Pro");
   });
 
+  it("accepts the A2UI Text variant and renders headings and lists as block markdown", async () => {
+    const view = renderSurface(ui, [
+      { id: "root", component: "Column", children: ["t", "h", "b"] },
+      { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
+      { id: "h", component: "Text", text: "## Your flights", variant: "body" },
+      {
+        id: "b",
+        component: "Text",
+        text: "- ++one++\n- ++a+b++\n- ++hello **world**++",
+      },
+    ]);
+    const caption = await view.findByText("Updated just now");
+    expect(caption.style.fontSize).toBe("0.875em");
+    expect(caption.style.color).toContain("--a2ui-color-text-secondary");
+    expect(view.getByText("Your flights").tagName).toBe("H2");
+    expect([...view.container.querySelectorAll("ul li")].map((li) => li.textContent)).toEqual([
+      "one",
+      "a+b",
+      "hello world",
+    ]);
+    expect(view.container.textContent).not.toContain("##");
+    // The ++underline++ inline syntax survives the block path.
+    // The third item pairs ++ across the strong element Markdown splits
+    // out, so the underline wraps the emphasis instead of staying literal.
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "one",
+      "a+b",
+      "hello world",
+    ]);
+    expect(view.container.textContent).not.toContain("++");
+  });
+
+  it("underlines after a crossed pair and keeps split fragments", async () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text: "- ++a *b*++ and ++c++\n- ++a ++b++ *c*++",
+      },
+    ]);
+    await waitFor(() =>
+      expect(view.container.querySelectorAll("ul li")).toHaveLength(2),
+    );
+    // The text after the first closing marker is processed too, so
+    // "c" underlines instead of staying literal; in the second item
+    // the already-split u("b") fragment is content between the outer
+    // markers and must not be dropped.
+    expect([...view.container.querySelectorAll("ul li")].map((li) => li.textContent)).toEqual([
+      "a b and c",
+      "a b c",
+    ]);
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "a b",
+      "c",
+      "a b c",
+      "b",
+    ]);
+    expect(view.container.textContent).not.toContain("++");
+  });
+
   it("renders Badge, Bold, Code and a safe Link", async () => {
     const view = renderSurface(ui, [
       {
@@ -415,9 +475,9 @@ describe("renderInlineMarkdown", () => {
 
 // Not ported from React: the "block markdown" describe ("parses blocks:
 // joins paragraph lines, ...", "renders headings, lists, quotes, code and
-// rules"). React's `parseBlockMarkdown` and `renderBlockMarkdown` are used by
-// no component (Markdown renders with Streamdown), so Vue has no port of
-// them. Angular does not port them either.
+// rules"). React's `parseBlockMarkdown` and `renderBlockMarkdown` back the
+// React Text block path; Vue Text renders that path with StreamMarkdown
+// (Angular with the chat renderer), so Vue has no port of the helpers.
 
 // The cases of Angular's text specs that React does not have.
 describe("standard catalog: text (parity)", () => {
