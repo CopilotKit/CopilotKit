@@ -45,6 +45,20 @@ describe("MemoryStore dedup expiry", () => {
   });
 });
 
+describe("MemoryStore explicit zero TTL", () => {
+  it("treats kv.set ttlMs: 0 as already expired, not no-expiry", async () => {
+    const s = new MemoryStore();
+    await s.kv.set("k", 1, 0);
+    expect(await s.kv.get("k")).toBeUndefined();
+  });
+
+  it("treats list.append ttlMs: 0 as already expired, not no-expiry", async () => {
+    const s = new MemoryStore();
+    await s.list.append("L", "a", { ttlMs: 0 });
+    expect(await s.list.range("L")).toEqual([]);
+  });
+});
+
 describe("MemoryStore lock default TTL", () => {
   it("auto-expires a no-ttl lock after the 30s default (not immortal)", async () => {
     vi.useFakeTimers();
