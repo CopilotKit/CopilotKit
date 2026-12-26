@@ -116,6 +116,32 @@ async function requireUserThread(
   return { threadId: thread.id };
 }
 
+/**
+ * Reads the optional `limit` of a thread list request. A missing or empty
+ * value means no limit. Any other value must be a whole number of zero or
+ * more, written as plain digits; anything else is a 400.
+ *
+ * The platform client sends `limit` on as a query string, so without this
+ * check `?limit=abc` reached the platform as `limit=NaN`. The platform
+ * rejected it and this handler answered 500 for what is a client error.
+ *
+ * `0` is accepted and forwarded as is: the platform clamps it to 1, and
+ * `useThreads({ limit: 0 })` relies on that today.
+ */
+function parseListThreadsLimit(
+  raw: string | null,
+): number | undefined | Response {
+  if (raw === null || raw === "") return undefined;
+  const limit = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(limit)) {
+    return errorResponse(
+      "limit query param must be a non-negative integer",
+      400,
+    );
+  }
+  return limit;
+}
+
 export async function handleListThreads({
   runtime,
   request,
@@ -136,11 +162,14 @@ export async function handleListThreads({
         return errorResponse("Valid agentId query param is required", 400);
       }
 
+      const limit = parseListThreadsLimit(limitParam);
+      if (isHandlerResponse(limit)) return limit;
+
       const data = await runtime.intelligence.listThreads({
         userId: user.id,
         agentId,
         ...(includeArchived ? { includeArchived: true } : {}),
-        ...(limitParam ? { limit: Number(limitParam) } : {}),
+        ...(limit !== undefined ? { limit } : {}),
         ...(cursor ? { cursor } : {}),
       });
 
