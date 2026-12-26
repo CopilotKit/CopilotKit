@@ -136,6 +136,53 @@ describe("handleConnectAgent", () => {
     expect(recordedRequests[0].headers).not.toHaveProperty("user-agent");
   });
 
+  it("merges forwardable inbound headers onto the cloned agent's headers (#3170)", async () => {
+    // Regression: connect cloned the agent but never ran the same
+    // per-request configuration as /run, so `agent.headers` on the clone
+    // missed the caller's Authorization even though /run forwarded it.
+    const clonedAgent: { headers?: Record<string, string> } = {
+      headers: { "x-server-configured": "keep-me" },
+    };
+    const runtime = createMockRuntime({
+      "test-agent": { clone: () => clonedAgent },
+    });
+
+    const request = new Request(
+      "https://example.com/agent/test-agent/connect",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer forwarded-token",
+          "X-Custom": "custom-value",
+        },
+        body: JSON.stringify({
+          threadId: "thread-1",
+          runId: "run-1",
+          state: {},
+          messages: [],
+          tools: [],
+          context: [],
+          forwardedProps: {},
+        }),
+      },
+    );
+
+    const response = await handleConnectAgent({
+      runtime,
+      request,
+      agentId: "test-agent",
+    });
+
+    expect(response.status).toBe(200);
+    expect(clonedAgent.headers).toMatchObject({
+      authorization: "Bearer forwarded-token",
+      "x-custom": "custom-value",
+      "x-server-configured": "keep-me",
+    });
+    expect(clonedAgent.headers).not.toHaveProperty("content-type");
+  });
+
   it("passes empty headers object when no forwardable headers present", async () => {
     const recordedRequests: AgentRunnerConnectRequest[] = [];
     let resolveConnect: (() => void) | undefined;
