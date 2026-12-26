@@ -72,13 +72,18 @@ export class MemoryStore implements StateStore {
       opts?: { maxLen?: number; ttlMs?: number },
     ): Promise<number> => {
       const e = this.lists.get(key);
-      const arr = live(e) ? (e!.value as T[]) : [];
+      const isLive = e !== undefined && live(e);
+      const arr = isLive ? (e.value as T[]) : [];
       arr.push(value);
       if (opts?.maxLen && arr.length > opts.maxLen)
         arr.splice(0, arr.length - opts.maxLen);
       this.lists.set(key, {
         value: arr,
-        expiresAt: opts?.ttlMs ? Date.now() + opts.ttlMs : e?.expiresAt,
+        expiresAt: opts?.ttlMs
+          ? Date.now() + opts.ttlMs
+          : isLive
+            ? e.expiresAt
+            : undefined,
       });
       return arr.length;
     },

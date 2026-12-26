@@ -62,3 +62,38 @@ describe("MemoryStore lock default TTL", () => {
     }
   });
 });
+
+describe("MemoryStore list expiry", () => {
+  it("does not copy an expired expiresAt onto a newly created list when ttlMs is omitted", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = new MemoryStore();
+      await s.list.append("k", "old", { ttlMs: 1_000 });
+      expect(await s.list.range("k")).toEqual(["old"]);
+
+      vi.advanceTimersByTime(1_001);
+
+      await s.list.append("k", "fresh");
+      expect(await s.list.range("k")).toEqual(["fresh"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves the existing TTL when appending to a live list without ttlMs", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = new MemoryStore();
+      await s.list.append("k", "first", { ttlMs: 1_000 });
+      vi.advanceTimersByTime(500);
+
+      await s.list.append("k", "second");
+      expect(await s.list.range("k")).toEqual(["first", "second"]);
+
+      vi.advanceTimersByTime(501);
+      expect(await s.list.range("k")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
