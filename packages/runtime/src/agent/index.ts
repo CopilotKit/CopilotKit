@@ -777,15 +777,19 @@ export function convertMessagesToVercelAISDKMessages(
       result.push(userMsg);
     } else if (message.role === "tool") {
       let toolName = "unknown";
-      // Find the tool name from the corresponding tool call
-      for (const msg of messages) {
-        if (msg.role === "assistant") {
-          for (const toolCall of msg.toolCalls ?? []) {
-            if (toolCall.id === message.toolCallId) {
-              toolName = toolCall.function.name;
-              break;
-            }
-          }
+      // Find the tool name from the nearest matching tool call at or before
+      // this result. Providers may reuse a tool-call id across turns, so
+      // scanning the whole history would let a later turn's call rename this
+      // result (and providers then reject the mismatched toolName).
+      for (let i = messages.indexOf(message) - 1; i >= 0; i--) {
+        const msg = messages[i]!;
+        if (msg.role !== "assistant") continue;
+        const toolCall = (msg.toolCalls ?? []).find(
+          (c) => c.id === message.toolCallId,
+        );
+        if (toolCall) {
+          toolName = toolCall.function.name;
+          break;
         }
       }
 
