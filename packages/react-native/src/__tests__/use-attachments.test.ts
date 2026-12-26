@@ -193,6 +193,40 @@ describe("useAttachments (React Native)", () => {
       );
     });
 
+    it('accepts any file when "*/*" is one entry of the accept filter', async () => {
+      mockReadAsStringAsync.mockResolvedValue("base64audiodata");
+      const onUploadFailed = vi.fn();
+
+      const { result } = renderHook(() =>
+        useAttachments({
+          config: {
+            enabled: true,
+            accept: "image/*,*/*",
+            onUploadFailed,
+          },
+        }),
+      );
+
+      const file: NativeFileInput = {
+        uri: "file:///tmp/clip.mp3",
+        name: "clip.mp3",
+        size: 1024,
+        mimeType: "audio/mpeg",
+      };
+
+      await act(async () => {
+        await result.current.processFiles([file]);
+      });
+
+      expect(onUploadFailed).not.toHaveBeenCalled();
+      expect(result.current.attachments).toHaveLength(1);
+      expect(result.current.attachments[0]).toMatchObject({
+        type: "audio",
+        filename: "clip.mp3",
+        status: "ready",
+      });
+    });
+
     it("handles file read errors gracefully", async () => {
       mockReadAsStringAsync.mockRejectedValue(new Error("Read failed"));
       const onUploadFailed = vi.fn();
