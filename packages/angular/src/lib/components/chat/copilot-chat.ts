@@ -332,6 +332,11 @@ export class CopilotChat extends ChatState {
     )
       return;
     const agent = this.agentStore().agent;
+    if (this.copilotKit.core.ɵisInOnRunInitialized?.(agent)) {
+      throw new Error(
+        "Cannot call submitInput() for the same agent from inside onRunInitialized; defer the submission until after initialization completes.",
+      );
+    }
     const threadId = agent.threadId;
     this.inputValue.set("");
     await this.waitForActiveRunToSettle(agent);
@@ -374,6 +379,11 @@ export class CopilotChat extends ChatState {
     const message = suggestion.message.trim();
     if (this.destroyRef.destroyed || !message || suggestion.isLoading) return;
     const agent = this.agentStore().agent;
+    if (this.copilotKit.core.ɵisInOnRunInitialized?.(agent)) {
+      throw new Error(
+        "Cannot call selectSuggestion() for the same agent from inside onRunInitialized; defer the submission until after initialization completes.",
+      );
+    }
     const threadId = agent.threadId;
     await this.waitForActiveRunToSettle(agent);
     if (
