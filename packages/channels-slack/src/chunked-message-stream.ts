@@ -142,6 +142,23 @@ export class ChunkedMessageStream {
         }
       }
 
+      // Never freeze a boundary inside a UTF-16 surrogate pair: a chunk
+      // ending in a lone high surrogate makes @slack/web-api throw
+      // URIError when encoding the request. Back off one code unit so
+      // the whole character lands in the next chunk.
+      if (candidate > lastFrozen + 1) {
+        const before = this.buffer.charCodeAt(candidate - 1);
+        const after = this.buffer.charCodeAt(candidate);
+        if (
+          before >= 0xd800 &&
+          before <= 0xdbff &&
+          after >= 0xdc00 &&
+          after <= 0xdfff
+        ) {
+          candidate -= 1;
+        }
+      }
+
       this.boundaries.push(candidate);
       lastFrozen = candidate;
     }

@@ -234,6 +234,46 @@ describe("ChunkedMessageStream", () => {
     expect(second?.text.startsWith("```\n")).toBe(true);
   });
 
+  it("hard cut never splits an emoji surrogate pair", async () => {
+    // No newline/space in the window, so the boundary is a hard cut at the
+    // limit. With the emoji straddling that cut, the first chunk must not
+    // end with a lone high surrogate (Slack's web-api throws URIError when
+    // encoding it); the whole emoji moves to the next chunk.
+    const slack = makeFakeSlack();
+    const s = new ChunkedMessageStream({
+      ...slack,
+      limit: 100,
+      minIntervalMs: 0,
+    });
+    const full = "漢".repeat(99) + "😀" + "漢".repeat(50);
+    s.append(full);
+    await s.finish();
+    const finals: Record<string, string> = {};
+    for (const u of slack.updates) finals[u.ts] = u.text;
+    const chunk1 = finals["1.0"] ?? "";
+    const chunk2 = finals["2.0"] ?? "";
+    const lastUnit = chunk1.charCodeAt(chunk1.length - 1);
+    expect(lastUnit >= 0xd800 && lastUnit <= 0xdbff).toBe(false);
+    expect(chunk2.startsWith("😀")).toBe(true);
+    expect(chunk1 + chunk2).toBe(full);
+  });
+
+  it("emoji ending exactly at the hard cut stays in the first chunk", async () => {
+    const slack = makeFakeSlack();
+    const s = new ChunkedMessageStream({
+      ...slack,
+      limit: 100,
+      minIntervalMs: 0,
+    });
+    const full = "漢".repeat(98) + "😀" + "漢".repeat(50);
+    s.append(full);
+    await s.finish();
+    const finals: Record<string, string> = {};
+    for (const u of slack.updates) finals[u.ts] = u.text;
+    expect((finals["1.0"] ?? "").endsWith("😀")).toBe(true);
+    expect((finals["1.0"] ?? "") + (finals["2.0"] ?? "")).toBe(full);
+  });
+
   it("finish() is idempotent and safe to call without any appends", async () => {
     const slack = makeFakeSlack();
     const s = new ChunkedMessageStream({
