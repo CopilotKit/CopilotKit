@@ -153,6 +153,19 @@ function convertJsonSchemaToParameter(
         type: "object",
       };
     case "array":
+      // External schemas (e.g. from MCP servers) may omit `items`, which is
+      // legal JSON Schema; degrade to a string array instead of crashing.
+      if (
+        !schema.items ||
+        typeof schema.items !== "object" ||
+        Array.isArray(schema.items) ||
+        !schema.items.type
+      ) {
+        return {
+          ...baseParameter,
+          type: "string[]",
+        };
+      }
       if (schema.items.type === "object" && "properties" in schema.items) {
         const attributes: Parameter[] = [];
         const requiredFields = schema.items.required || [];
