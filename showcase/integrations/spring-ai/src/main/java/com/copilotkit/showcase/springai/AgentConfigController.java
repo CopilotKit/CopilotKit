@@ -1,7 +1,7 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.agui.community.core.agent.RunAgentInput;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.model.ChatModel;
@@ -55,6 +55,9 @@ public class AgentConfigController {
 
     @PostMapping("/agent-config/run")
     public ResponseEntity<SseEmitter> run(@RequestBody String rawBody) throws Exception {
+        // Parse first: a malformed body becomes InvalidAgUiRequestException
+        // (HTTP 400) before the forwardedProps read below.
+        RunAgentInput input = agUiService.parse(rawBody);
         JsonNode root = objectMapper.readTree(rawBody);
         JsonNode forwarded = root.path("forwardedProps");
 
@@ -69,11 +72,9 @@ public class AgentConfigController {
 
         String systemPrompt = buildSystemPrompt(tone, expertise, length);
 
-        AgUiParameters params = objectMapper.readValue(rawBody, AgUiParameters.class);
-        MessageListFilter.filterNulls(params);
         StreamingToolAgent perRequestAgent = buildAgent(systemPrompt);
 
-        SseEmitter emitter = agUiService.runAgent(perRequestAgent, params);
+        SseEmitter emitter = agUiService.runAgent(perRequestAgent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);

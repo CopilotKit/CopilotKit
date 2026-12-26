@@ -36,22 +36,6 @@ below are the ones where those primitives are genuinely unavailable.
   `@json-render/core` and `@json-render/react` are not currently
   dependencies of the Spring AI showcase package.
 
-## Retained but unsupported — installed Spring AI 1.0.1
-
-- **shared-state-streaming** — Genuine within-turn document progression is
-  unsupported through the installed Spring AI 1.0.1 public APIs.
-  `OpenAiApi.chatCompletionStream(...)` merges tool-call argument deltas
-  before `ChatModel` receives them, with no supported configuration to
-  expose the raw deltas.
-  The retained demo includes a dedicated Java controller and frontend
-  wiring for document state.
-  Local parser and snapshot experiments produced final document values
-  of 274, 298, and 664 characters across three turns.
-  Each turn still emitted one complete `TOOL_CALL_ARGS` and duplicate
-  final-document snapshots, while the UI jumped once to the final value.
-  These partial repairs are not shipped and do not establish genuine
-  within-turn progression.
-
 ## Ported with caveats
 
 - **gen-ui-interrupt** — Ported using **Strategy B** (the same approach
@@ -81,72 +65,42 @@ below are the ones where those primitives are genuinely unavailable.
   partial JSON; the Zod schemas accept partials so the chart components
   can render once enough fields are present.
 
-- **reasoning-custom**, **reasoning-default**,
-  **tool-rendering-reasoning-chain** — frontend code is wired for
-  `REASONING_MESSAGE_*` events, but the Spring AI handler CANNOT emit
-  them. This is a genuine SDK limitation in Spring AI 1.0.1, not an
-  adapter or wiring gap. Details below.
+- **shared-state-streaming** — Final document supported, live previews
+  not supported (listed in `not_supported_features`). The page's
+  `shared-state-streaming` agent is routed to
+  `SharedStateStreamingController` (`/shared-state-streaming/run`). When
+  the merged `write_document` call completes with valid arguments (JSON
+  with a string `content`; empty or blank values included), the
+  controller commits that document in one full `STATE_SNAPSHOT`; invalid
+  or missing arguments change nothing, and the tool result says the
+  document was not written. Partial documents are not published: Spring
+  AI 2 does expose the raw argument deltas (partial `ToolCallPart`s), but
+  the shared demo frontend renders only the committed `document` and
+  cannot keep a separate draft or clear one after a lost connection, so
+  a streamed draft could be sent back as state by a client that lost the
+  stream. The server also strips any `documentDraft` key from input
+  state. Live previews would need a shared frontend contract across
+  integrations.
 
-  **What the demo needs.** The reasoning UI mounts only when the backend
-  emits AG-UI `REASONING_MESSAGE_START` / `_CONTENT` / `_END` events
-  (role `"reasoning"`). The canonical `langgraph-python` agent produces
-  these by routing the OpenAI model's reasoning summary through the
-  **OpenAI Responses API** (`reasoning={"effort": "medium", "summary":
-"detailed"}`). The aimock fixtures for these spring-ai cells
-  (`d6/spring-ai/reasoning.json`,
-  `d6/spring-ai/tool-rendering-reasoning-chain.json`, copied from
-  langgraph-python) carry the reasoning text in a dedicated
-  `response.reasoning` field, which aimock renders over the OpenAI
-  **chat-completions** wire as streaming `delta.reasoning_content`
-  chunks (see `@copilotkit/aimock` `buildTextChunks` —
-  `delta: { reasoning_content: slice }`).
+- **reasoning-custom**, **reasoning-default** — Ported through the
+  dedicated `ReasoningController` at `/reasoning/`. It calls the OpenAI
+  chat-completions API with its own `WebClient`, splits
+  `delta.reasoning_content` from the answer, and writes
+  `REASONING_MESSAGE_*` events. It was written this way because Spring AI
+  1.0.1 dropped `reasoning_content`.
 
-  **Why Spring AI 1.0.1 cannot surface it.** The spring-ai integration
-  speaks OpenAI chat-completions (`spring-ai-starter-model-openai`,
-  `/v1/chat/completions`). In `spring-ai-openai:1.0.1` the streaming
-  delta is bound to the record `OpenAiApi.ChatCompletionMessage`, whose
-  components are exactly `rawContent, role, name, toolCallId, toolCalls,
-refusal, audioOutput, annotations` — there is **no `reasoning_content`
-  / `reasoning` field**, no metadata map, and no `@JsonAnySetter`
-  catch-all. The record is annotated `@JsonIgnoreProperties`, so the
-  inbound `reasoning_content` JSON property is **silently discarded at
-  deserialization**. It never reaches `ChatResponse` /
-  `Generation.getOutput()`, so the Java handler has no API to read it.
-  The reasoning-summary channel of the OpenAI **Responses API** is also
-  unavailable: `spring-ai-openai:1.0.1` ships no Responses-API client
-  (only `OpenAiApi` chat-completions classes exist), so the
-  langgraph-python parity path cannot be reproduced either.
-
-  **Why the inline-`<reasoning>`-tag workaround does not apply.** The
-  proven `claude-sdk-python` agent PRIMARILY maps Anthropic's native
-  extended-thinking channel: it enables `thinking={"type": "enabled", ...}`
-  on the Messages API, receives `thinking_delta` blocks, and re-routes
-  them to `REASONING_MESSAGE_*`. Only when no native thinking channel is
-  present does it FALL BACK to prompting the model to wrap its plan in
-  literal `<reasoning>...</reasoning>` text tags inside normal output and
-  parsing those tags out of the text stream. The inline-tag fallback IS
-  expressible in Spring AI (the handler already streams
-  `getOutput().getText()`). But neither claude-sdk path fits these cells:
-  the spring-ai aimock fixtures emit reasoning through the dedicated
-  `reasoning` field (→ `reasoning_content`), NOT via an Anthropic native
-  thinking channel and NOT as inline `<reasoning>` tags in `content`.
-  Rewriting the fixtures to embed inline tags — or hand-fabricating a
-  reasoning block in the handler — would be a demo-weakening fixture hack
-  that misrepresents the integration's real capability, so it is
-  deliberately not done.
-
-  **What a real fix requires (upstream / out of scope here).** Either
-  (a) Spring AI adds a `reasoning_content` (or reasoning-summary) field
-  to its chat-completions delta record and exposes it on
-  `Generation`/output metadata; or (b) Spring AI ships an OpenAI
-  Responses-API client that surfaces the reasoning summary; or (c) a
-  custom `WebClient`-level interceptor parses the raw chat-completions
-  SSE for `delta.reasoning_content` BEFORE Spring AI's binding drops it,
-  bypassing `ChatClient` entirely (a substantial custom-parser effort
-  that re-implements the streaming pipeline). None of these is a
-  showcase-side change. Until one lands, these cells ship as frontend
-  code (so the pattern is documented end-to-end) and the chat behaves as
-  a regular chat with no reasoning block.
+  **Status with Spring AI 2.1.** The SDK limit is gone: `spring-ai-openai`
+  2.1 surfaces streamed `reasoning_content` as `ReasoningPart`s on
+  `AssistantMessage.getReasoning()` (checked against an OpenAI-compatible
+  stub), and it ships an OpenAI Responses API chat model. The reasoning
+  cells that are still declared not supported in `manifest.yaml`
+  (`reasoning-default-render`, `agentic-chat-reasoning`,
+  `tool-rendering-reasoning-chain`) are now a wiring gap in this
+  showcase, not a Spring AI limitation: the default agent at `/` and the
+  tool-rendering path do not turn `ReasoningPart`s into
+  `REASONING_MESSAGE_*` events yet. Follow-up: emit reasoning events from
+  `StreamingToolAgent`, add spring-ai aimock fixtures for those cells, and
+  then remove them from `not_supported_features`.
 
 - **multimodal** — the frontend sends image + PDF attachments through
   CopilotChat's `AttachmentsConfig`. Whether the adapter forwards them
@@ -171,4 +125,4 @@ agentic-chat, tool-rendering (default + custom + catchall), frontend-tools
 headless-complete, beautiful-chat, auth, readonly-state-agent-context,
 open-gen-ui (+ advanced), voice, agent-config, a2ui-fixed-schema,
 declarative-gen-ui, multimodal, gen-ui-tool-based, mcp-apps,
-byoc-hashbrown, and the three reasoning variants.
+byoc-hashbrown, and the reasoning-custom / reasoning-default variants.

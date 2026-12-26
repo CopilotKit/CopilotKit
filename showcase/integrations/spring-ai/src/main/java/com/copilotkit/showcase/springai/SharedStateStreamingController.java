@@ -1,22 +1,25 @@
 package com.copilotkit.showcase.springai;
 
 // @region[state-streaming-middleware]
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.event.BaseEvent;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.function.FunctionCall;
-import com.agui.core.message.AssistantMessage;
-import com.agui.core.message.Role;
-import com.agui.core.state.State;
-import com.agui.core.tool.ToolCall;
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.event.Event;
+import com.agui.community.core.event.JsonPatchOperation;
+import com.agui.community.core.event.StateDeltaEvent;
+import com.agui.community.core.event.StateSnapshotEvent;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.agui.community.core.message.FunctionCall;
+import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
+import com.agui.community.core.message.Role;
+import com.copilotkit.showcase.springai.agui.State;
+import com.agui.community.core.message.ToolCall;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.util.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,47 +42,39 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.stateSnapshotEvent;
-import static com.agui.server.EventFactory.textMessageContentEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
-import static com.agui.server.EventFactory.toolCallArgsEvent;
-import static com.agui.server.EventFactory.toolCallEndEvent;
-import static com.agui.server.EventFactory.toolCallResultEvent;
-import static com.agui.server.EventFactory.toolCallStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.stateSnapshotEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageContentEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallArgsEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallResultEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallStartEvent;
 
 /**
  * Shared State Streaming demo — dedicated controller at
  * {@code /shared-state-streaming/run}.
  *
- * <p><b>Spring AI 1.0.1 limitation:</b> The streaming descriptions below
- * describe intended wiring, not a supported genuine document progression
- * capability on the installed version. {@code OpenAiApi.chatCompletionStream()}
- * merges tool-call argument deltas before {@code ChatModel}/{@code ChatClient}
- * can observe them; the public APIs expose no option to disable this merge.
- * This controller therefore cannot receive growing tool arguments across
- * chunks to produce the described per-token document updates. Final document
- * values alone do not demonstrate genuine within-turn progression.
+ * Shared State Streaming demo backend. The agent has a {@code write_document}
+ * tool; this controller commits the document that tool writes into
+ * {@code state.document}.
  *
- * Demonstrates per-token state streaming for Spring AI, mirroring the
- * LangGraph Python reference's {@code StateStreamingMiddleware} pattern.
- * The agent has a {@code write_document} tool. As the LLM streams the
- * tool-call arguments for {@code write_document.content}, this controller
- * detects the growing argument string, extracts the partial content value,
- * and emits {@code STATE_SNAPSHOT} events with the growing document text.
- * The frontend's {@code useAgent({ updates: [OnStateChanged] })} subscription
- * re-renders on each snapshot, producing per-token document updates.
- *
- * <p><b>Implementation approach:</b> Spring AI's {@code ChatClient.stream()}
- * delivers accumulated tool call arguments across chunks. On each chunk that
- * carries tool call data for {@code write_document}, we extract the partial
- * value of the {@code content} JSON key and emit a {@code STATE_SNAPSHOT}
- * with the growing document. This avoids the need for the AG-UI Java SDK
- * to support {@code StateDeltaEvent} with a {@code delta} field (the current
- * SDK version has an empty {@code StateDeltaEvent} class with no payload).
+ * <p><b>Implementation approach:</b> the model call is streamed with
+ * {@code ChatClient.stream()} and Spring AI does not run the tool. The complete
+ * arguments of the merged {@code write_document} call give the final document,
+ * sent once as a full {@code STATE_SNAPSHOT} (only valid arguments commit;
+ * equal, shorter, empty or blank values included). Live previews are off by
+ * default and unsupported: the shared demo frontend renders only the committed
+ * {@code document} and cannot keep or clear a separate draft, so partial
+ * documents are not published. The internal live-preview option (used by
+ * tests) sends drafts through {@link DocumentStream} as {@code STATE_DELTA}
+ * patches of {@code /documentDraft}, with the prior state restored if the run
+ * fails, times out or ends without valid complete arguments. Spring AI 2
+ * exposes the raw argument deltas as partial {@link ToolCallPart}s; Spring AI
+ * 1.0.1 merged them before the controller could see them.
  */
 @RestController
 public class SharedStateStreamingController {
@@ -88,6 +83,14 @@ public class SharedStateStreamingController {
             LoggerFactory.getLogger(SharedStateStreamingController.class);
 
     private static final String AGENT_ID = "shared-state-streaming";
+
+    /**
+     * State key for the in-progress draft. Kept apart from {@code document} so
+     * an interrupted stream cannot leave a draft in committed state. The final
+     * or restoring snapshot is the full state without this key, so it clears
+     * the draft.
+     */
+    static final String DRAFT_KEY = "documentDraft";
 
     private final AgUiService agUiService;
     private final ChatModel chatModel;
@@ -99,10 +102,10 @@ public class SharedStateStreamingController {
     }
 
     @PostMapping("/shared-state-streaming/run")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) throws Exception {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) throws Exception {
+        RunAgentInput input = agUiService.parse(body);
         SharedStateStreamingAgent agent = new SharedStateStreamingAgent(chatModel);
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);
@@ -116,10 +119,40 @@ public class SharedStateStreamingController {
     static class SharedStateStreamingAgent extends PropagatingLocalAgent {
 
         private final ChatClient chatClient;
+        private final java.time.Duration streamTimeout;
+        private final boolean livePreviews;
+        /**
+         * Test hooks run on the stream callback thread right before and right
+         * after an argument delta is handed to {@link DocumentStream#publishPartial}.
+         * They receive the raw delta. No-ops in production.
+         */
+        volatile java.util.function.Consumer<String> beforeDraftPublish = delta -> { };
+        volatile java.util.function.Consumer<String> afterDraftPublish = delta -> { };
 
         SharedStateStreamingAgent(ChatModel chatModel) throws AGUIException {
+            this(chatModel, java.time.Duration.ofSeconds(120), false);
+        }
+
+        SharedStateStreamingAgent(ChatModel chatModel, java.time.Duration streamTimeout)
+                throws AGUIException {
+            this(chatModel, streamTimeout, false);
+        }
+
+        /**
+         * @param livePreviews internal option, off in production: when on, drafts
+         *        are sent as {@code STATE_DELTA} patches of {@code /documentDraft}.
+         *        The shared demo frontend does not show or clear that key, so with
+         *        previews on, a client that lost the stream would send a stale
+         *        draft back with its next turn. Live previews are therefore
+         *        unsupported and stay off; tests turn them on to cover the
+         *        draft path.
+         */
+        SharedStateStreamingAgent(ChatModel chatModel, java.time.Duration streamTimeout,
+                boolean livePreviews) throws AGUIException {
             super(AGENT_ID, new State(), new ArrayList<>());
-            this.chatClient = ChatClient.builder(chatModel).build();
+            this.chatClient = ShowcaseChatClients.builder(chatModel).build();
+            this.streamTimeout = streamTimeout;
+            this.livePreviews = livePreviews;
         }
 
         @Override
@@ -130,8 +163,15 @@ public class SharedStateStreamingController {
             String threadId = input.threadId();
             String runId = input.runId();
 
-            State runState = input.state() != null ? input.state() : new State();
+            State runState = State.from(input.state());
+            // A draft left over from an interrupted run (the client lost the
+            // stream before the final snapshot) is never committed state.
+            runState.getState().remove(DRAFT_KEY);
             this.state = runState;
+            // The caller's state before this run, restored if the run fails
+            // after document previews were published.
+            java.util.Map<String, Object> priorState = new java.util.LinkedHashMap<>(runState.getState());
+            DocumentStream documentStream = new DocumentStream();
 
             // RUN_STARTED must precede every terminal RUN_ERROR — AG-UI clients
             // drop a RUN_ERROR that arrives without a started run, hanging the
@@ -145,7 +185,7 @@ public class SharedStateStreamingController {
             // Treat empty content as a handled error.
             String userContent;
             try {
-                userContent = this.getLatestUserMessage(messages).getContent();
+                userContent = this.getLatestUserMessage(messages).content();
             } catch (AGUIException e) {
                 log.error("Failed to read latest user message", e);
                 this.emitEvent(runErrorEvent(String.format(
@@ -166,20 +206,28 @@ public class SharedStateStreamingController {
                 return;
             }
 
-            AssistantMessage assistantMessage = new AssistantMessage();
+            AssistantMessageDraft assistantMessage = new AssistantMessageDraft();
             assistantMessage.setId(messageId);
             assistantMessage.setName(this.agentId);
             assistantMessage.setContent("");
 
             this.emitEvent(textMessageStartEvent(messageId, "assistant"), subscriber);
 
-            List<BaseEvent> deferredEvents = new ArrayList<>();
+            List<Event> deferredEvents = new ArrayList<>();
 
             try {
                 streamWithStateUpdates(input, userContent, messageId, runState,
-                        assistantMessage, deferredEvents, subscriber);
+                        priorState, documentStream, assistantMessage, deferredEvents, subscriber);
             } catch (Exception e) {
                 log.error("Agent run failed", e);
+                // Previews are drafts. If the run fails before the complete
+                // write_document call, put the caller's prior state back so a
+                // draft is not left in place as the document.
+                // close() waits for a preview send in progress and stops later
+                // ones, so the restoring snapshot is the last state event.
+                if (documentStream.close()) {
+                    this.emitEvent(new StateSnapshotEvent(priorState), subscriber);
+                }
                 // textMessageStart was already emitted — close the message
                 // before RUN_ERROR so subscribers tear down cleanly, then
                 // finalize so the SSE stream completes (no double textMessageEnd:
@@ -196,7 +244,7 @@ public class SharedStateStreamingController {
 
             // Emit tool call events BEFORE textMessageEnd so the frontend sees
             // them while the message is still "open".
-            for (BaseEvent ev : deferredEvents) {
+            for (Event ev : deferredEvents) {
                 this.emitEvent(ev, subscriber);
             }
             this.emitEvent(textMessageEndEvent(messageId), subscriber);
@@ -208,26 +256,23 @@ public class SharedStateStreamingController {
 
         /**
          * Streams the LLM response with tool execution disabled. When the model
-         * generates a {@code write_document} tool call, the growing arguments
-         * string is parsed per-chunk to extract the partial {@code content}
-         * value, and a {@code STATE_SNAPSHOT} is emitted for each increment.
-         *
-         * <p>This produces the per-token state-streaming effect: the frontend
-         * sees {@code state.document} grow character-by-character as the LLM
-         * generates the tool call arguments.
+         * generates a {@code write_document} tool call, the argument deltas go to
+         * {@link DocumentStream}, which returns drafts to publish as
+         * {@code STATE_DELTA} patches of {@code /documentDraft}. The final document is
+         * sent as a full {@code STATE_SNAPSHOT} at the end.
          */
         private void streamWithStateUpdates(
                 RunAgentInput input, String userContent, String messageId,
-                State runState, AssistantMessage assistantMessage,
-                List<BaseEvent> deferredEvents, AgentSubscriber subscriber)
+                State runState, java.util.Map<String, Object> priorState,
+                DocumentStream documentStream,
+                AssistantMessageDraft assistantMessage,
+                List<Event> deferredEvents, AgentSubscriber subscriber)
                 throws InterruptedException {
 
             StringBuilder textAccumulator = new StringBuilder();
             AtomicReference<Throwable> streamError = new AtomicReference<>();
             CountDownLatch latch = new CountDownLatch(1);
 
-            // Track the write_document tool call arguments as they accumulate
-            AtomicReference<String> lastDocContent = new AtomicReference<>("");
             CopyOnWriteArrayList<DetectedToolCall> detectedToolCalls = new CopyOnWriteArrayList<>();
 
             // Register the write_document tool so the model knows about it,
@@ -247,18 +292,21 @@ public class SharedStateStreamingController {
                     .inputType(WriteDocumentRequest.class)
                     .build();
 
-            ChatClient.ChatClientRequestSpec request = chatClient.prompt(
-                    Prompt.builder().content(userContent).build())
+            ChatClient.ChatClientRequestSpec request = ShowcaseChatClients.withoutToolExecution(
+                    chatClient.prompt(
+                        Prompt.builder().content(userContent).build())
                     .system(SYSTEM_PROMPT)
-                    .toolCallbacks(writeDocCallback)
-                    .options(OpenAiChatOptions.builder()
-                            .internalToolExecutionEnabled(false)
-                            .build());
+                    .toolCallbacks(writeDocCallback));
 
-            request.stream()
+            reactor.core.Disposable subscription = request.stream()
                     .chatResponse()
                     .subscribe(
                             evt -> {
+                                // Spring AI 2 also streams chunks without a generation
+                                // (for example the usage-only last chunk); skip them.
+                                if (evt.getResult() == null || evt.getResult().getOutput() == null) {
+                                    return;
+                                }
                                 // Handle text content (non-tool-call chunks)
                                 String content = evt.getResult().getOutput().getText();
                                 if (StringUtils.hasText(content)) {
@@ -272,7 +320,43 @@ public class SharedStateStreamingController {
                                 // StateStreamingMiddleware(StateItem(...)): as the LLM
                                 // streams the `write_document` tool's `content` argument,
                                 // forward the growing partial value into state.document
-                                // and emit a STATE_SNAPSHOT so the UI re-renders per token.
+                                // as a STATE_DELTA draft so the UI re-renders while the
+                                // model writes.
+                                //
+                                // Spring AI 2 emits each raw argument delta as a
+                                // ToolCallPart with attribute partial=true (the merged
+                                // call only arrives in the final chunk). Append the
+                                // deltas per tool call and parse the partial content.
+                                for (MessagePart part : evt.getResult().getOutput().getParts()) {
+                                    if (!(part instanceof ToolCallPart tcp)
+                                            || !"true".equals(tcp.attributes().get("partial"))) {
+                                        continue;
+                                    }
+                                    var tc = tcp.toolCall();
+                                    if (!"write_document".equals(tc.name()) || tc.arguments() == null) {
+                                        continue;
+                                    }
+                                    if (!livePreviews) {
+                                        // Live previews are off (the default): no
+                                        // partial value leaves the server. The final
+                                        // document comes from the complete call below.
+                                        continue;
+                                    }
+                                    String key = tc.id() != null ? tc.id() : "index-" + tcp.attributes().get("partIndex");
+                                    // Draft update: patch only /documentDraft, never
+                                    // /document. The committed document changes only
+                                    // with the final snapshot, so a client that loses
+                                    // the stream keeps the committed value.
+                                    beforeDraftPublish.accept(tc.arguments());
+                                    documentStream.publishPartial(key, tc.arguments(),
+                                            preview -> this.emitEvent(new StateDeltaEvent(List.of(
+                                                    new JsonPatchOperation("add", "/" + DRAFT_KEY, preview))),
+                                                    subscriber));
+                                    afterDraftPublish.accept(tc.arguments());
+                                }
+
+                                // Final (merged) tool call: record it for the envelope
+                                // events and make sure the full document is in state.
                                 if (evt.hasToolCalls()) {
                                     var tcs = evt.getResult().getOutput().getToolCalls();
                                     for (var tc : tcs) {
@@ -280,22 +364,10 @@ public class SharedStateStreamingController {
                                         detectedToolCalls.add(new DetectedToolCall(
                                                 tc.id(), tc.name(), tc.arguments()));
 
-                                        // If this is a write_document call, extract
-                                        // the partial content from the growing args
-                                        if ("write_document".equals(tc.name())
-                                                && tc.arguments() != null) {
-                                            String partialContent = extractContentValue(
-                                                    tc.arguments());
-                                            String prev = lastDocContent.get();
-                                            if (partialContent != null
-                                                    && partialContent.length() > prev.length()) {
-                                                lastDocContent.set(partialContent);
-                                                // Forward tool argument -> state key
-                                                runState.set("document", partialContent);
-                                                this.emitEvent(
-                                                        stateSnapshotEvent(runState),
-                                                        subscriber);
-                                            }
+                                        // The complete arguments are authoritative for
+                                        // the final document (see DocumentStream).
+                                        if ("write_document".equals(tc.name())) {
+                                            documentStream.onComplete(tc.arguments());
                                         }
                                     }
                                 }
@@ -308,8 +380,11 @@ public class SharedStateStreamingController {
                             latch::countDown
                     );
 
-            if (!latch.await(120, TimeUnit.SECONDS)) {
-                throw new RuntimeException("Streaming timed out after 120 seconds");
+            if (!latch.await(streamTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                // Stop the model stream; the caller then closes the document
+                // stream before it restores the prior state.
+                subscription.dispose();
+                throw new RuntimeException("Streaming timed out after " + streamTimeout);
             }
 
             Throwable err = streamError.get();
@@ -337,15 +412,22 @@ public class SharedStateStreamingController {
                 deferredEvents.add(toolCallStartEvent(messageId, dtc.name(), toolCallId));
                 deferredEvents.add(toolCallArgsEvent(args, toolCallId));
                 deferredEvents.add(toolCallEndEvent(toolCallId));
+                // The result follows the same check as the state commit: only
+                // valid complete arguments write the document.
+                boolean written = !"write_document".equals(dtc.name())
+                        || DocumentStream.completeContent(args) != null;
                 deferredEvents.add(toolCallResultEvent(
                         toolCallId,
-                        "Document written to shared state.",
+                        written
+                                ? "Document written to shared state."
+                                : "Document not written: the write_document arguments were not"
+                                        + " valid JSON with a string content.",
                         UUID.randomUUID().toString(),
-                        Role.tool));
+                        Role.TOOL));
 
                 // Attach to assistant message
                 FunctionCall fc = new FunctionCall(dtc.name(), args);
-                ToolCall call = new ToolCall(toolCallId, "function", fc);
+                ToolCall call = new ToolCall(toolCallId, fc);
                 if (assistantMessage.getToolCalls() == null) {
                     assistantMessage.setToolCalls(new ArrayList<>());
                 }
@@ -353,11 +435,17 @@ public class SharedStateStreamingController {
                 subscriber.onNewToolCall(call);
             }
 
-            // Final state snapshot with the complete document
-            String finalDoc = lastDocContent.get();
-            if (StringUtils.hasText(finalDoc)) {
+            // Final state snapshot with the complete document. Sent whenever a
+            // valid complete write_document call arrived, so it replaces the
+            // last draft even when it is equal in length, shorter or blank.
+            // Without one, drafts were never confirmed: put the prior state back.
+            boolean previewPublished = documentStream.close();
+            String finalDoc = documentStream.finalDocument();
+            if (finalDoc != null) {
                 runState.set("document", finalDoc);
                 this.emitEvent(stateSnapshotEvent(runState), subscriber);
+            } else if (previewPublished) {
+                this.emitEvent(new StateSnapshotEvent(priorState), subscriber);
             }
         }
 
@@ -365,70 +453,14 @@ public class SharedStateStreamingController {
         private record DetectedToolCall(String id, String name, String arguments) {}
 
         /**
-         * Extracts the value of the {@code "content"} key from a partial JSON
-         * arguments string. Since the arguments are streamed incrementally, the
-         * JSON may be incomplete (e.g. {@code {"content": "Once upon a ti}).
-         *
-         * <p>Strategy: find {@code "content"} key, skip to the opening quote of
-         * the value, then extract everything up to the closing quote or end of
-         * string. Handles JSON escape sequences (\\, \", \n, \t, etc.) to
-         * reconstruct the actual content string.
+         * Extracts the decoded {@code "content"} value from a possibly
+         * incomplete arguments JSON string. See
+         * {@link DocumentStream#partialContent(String)}.
          *
          * @return the partial content string, or null if not found
          */
         static String extractContentValue(String argsJson) {
-            if (argsJson == null) return null;
-
-            // Find "content" key — look for "content" followed by optional
-            // whitespace and a colon
-            int keyIdx = argsJson.indexOf("\"content\"");
-            if (keyIdx < 0) {
-                // Also try single-key shorthand (some models omit quotes on keys)
-                keyIdx = argsJson.indexOf("content");
-                if (keyIdx < 0) return null;
-            }
-
-            // Skip past the key and find the colon
-            int colonIdx = argsJson.indexOf(':', keyIdx + 7);
-            if (colonIdx < 0) return null;
-
-            // Skip whitespace after colon
-            int valueStart = colonIdx + 1;
-            while (valueStart < argsJson.length()
-                    && Character.isWhitespace(argsJson.charAt(valueStart))) {
-                valueStart++;
-            }
-
-            if (valueStart >= argsJson.length()) return null;
-
-            // The value should start with a quote
-            if (argsJson.charAt(valueStart) != '"') return null;
-            valueStart++; // skip opening quote
-
-            // Extract the value, handling escape sequences
-            StringBuilder value = new StringBuilder();
-            for (int i = valueStart; i < argsJson.length(); i++) {
-                char c = argsJson.charAt(i);
-                if (c == '\\' && i + 1 < argsJson.length()) {
-                    char next = argsJson.charAt(i + 1);
-                    switch (next) {
-                        case '"' -> { value.append('"'); i++; }
-                        case '\\' -> { value.append('\\'); i++; }
-                        case 'n' -> { value.append('\n'); i++; }
-                        case 't' -> { value.append('\t'); i++; }
-                        case 'r' -> { value.append('\r'); i++; }
-                        case '/' -> { value.append('/'); i++; }
-                        default -> value.append(c);
-                    }
-                } else if (c == '"') {
-                    // End of string value
-                    break;
-                } else {
-                    value.append(c);
-                }
-            }
-
-            return value.toString();
+            return DocumentStream.partialContent(argsJson);
         }
 
         private static final String SYSTEM_PROMPT =

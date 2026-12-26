@@ -71,10 +71,10 @@ const agentNames = [
 ];
 
 // Reasoning agent names — backed by the dedicated Spring-AI reasoning
-// controller at /reasoning (ReasoningController). The AG-UI Java SDK at
-// Spring AI 1.0.1 has no REASONING_MESSAGE_* subtypes in its typed event
-// model (the SDK only knows THINKING_*, which @ag-ui/client silently drops),
-// so ReasoningController takes over its own SseEmitter and writes raw-JSON
+// controller at /reasoning (ReasoningController). It was written when Spring
+// AI 1.0.1 dropped reasoning_content and the old AG-UI Java SDK only knew
+// THINKING_* events (which @ag-ui/client silently drops), so
+// ReasoningController takes over its own SseEmitter and writes raw-JSON
 // REASONING_MESSAGE_START/CONTENT/END frames whose `type` literal matches
 // the @ag-ui/core zod schema — the frontend then renders them via the
 // `reasoningMessage` slot: CopilotKit's built-in card for
@@ -117,6 +117,12 @@ agents["gen-ui-agent"] = createAgent("/gen-ui-agent/run");
 // no research_agent/writing_agent/critique_agent tools — the run produced a
 // final summary but zero subagent cards. Override to the dedicated controller.
 agents["subagents"] = createAgent("/subagents/run");
+// shared-state-streaming likewise has a dedicated Java controller
+// (SharedStateStreamingController @ /shared-state-streaming/run) that owns the
+// write_document tool and streams the growing document into state. The
+// shared-root registration routed it to the default StreamingToolAgent, which
+// has no write_document tool, so the document panel never filled.
+agents["shared-state-streaming"] = createAgent("/shared-state-streaming/run");
 agents["default"] = createAgent();
 
 console.log(

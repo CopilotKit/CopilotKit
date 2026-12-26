@@ -86,6 +86,35 @@ class BoundedToolCallingManagerWiringTest {
     }
 
     /** Reflectively read the private cap to avoid widening test surface. */
+    @Test
+    void frontendToolGetsPlaceholderInsteadOfFailing() {
+        // Spring AI 2.1 only falls back to the ToolCallbackResolver when
+        // resolutionFallbackEnabled is on; without it a frontend tool such as
+        // render_a2ui threw "No ToolCallback found".
+        contextRunner.run(context -> {
+            ToolCallingManager manager = context.getBean(ToolCallingManager.class);
+            var call = new org.springframework.ai.chat.messages.AssistantMessage.ToolCall(
+                    "call_1", "function", "render_a2ui", "{}");
+            var assistant = org.springframework.ai.chat.messages.AssistantMessage.builder()
+                    .content("")
+                    .toolCalls(java.util.List.of(call))
+                    .build();
+            var response = new org.springframework.ai.chat.model.ChatResponse(
+                    java.util.List.of(new org.springframework.ai.chat.model.Generation(assistant)));
+            var prompt = new org.springframework.ai.chat.prompt.Prompt(
+                    java.util.List.of(new org.springframework.ai.chat.messages.UserMessage("hi")),
+                    org.springframework.ai.model.tool.ToolCallingChatOptions.builder().build());
+
+            var result = manager.executeToolCalls(prompt, response);
+
+            var last = result.conversationHistory().get(result.conversationHistory().size() - 1);
+            assertThat(last).isInstanceOf(org.springframework.ai.chat.messages.ToolResponseMessage.class);
+            assertThat(((org.springframework.ai.chat.messages.ToolResponseMessage) last)
+                    .getResponses().get(0).responseData())
+                    .contains("handled by the frontend runtime");
+        });
+    }
+
     private static int readCap(BoundedToolCallingManager mgr) throws Exception {
         Field f = BoundedToolCallingManager.class.getDeclaredField("maxIterationsBeforeReturnDirect");
         f.setAccessible(true);
