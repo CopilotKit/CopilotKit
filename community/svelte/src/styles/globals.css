@@ -140,6 +140,9 @@
   [data-copilotkit] {
     color: var(--foreground);
     background-color: var(--background);
+    /* A page can center the text of a wrapper around the chat (the create-vite
+       starter does this on #root). The chat sets its own alignment. */
+    text-align: start;
   }
 
   @supports (height: 100dvh) {
