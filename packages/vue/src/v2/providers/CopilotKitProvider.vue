@@ -114,6 +114,7 @@ const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   generativeUI: undefined,
   mcpApps: undefined,
   enableInspector: undefined,
+  inspectorDefaultAnchor: undefined,
 });
 
 const shouldRenderInspector = ref(false);
@@ -885,6 +886,7 @@ const showExpiringBanner = computed(
   <CopilotKitInspector
     v-if="shouldRenderInspector"
     :core="copilotkit"
+    :default-anchor="props.inspectorDefaultAnchor"
     :open-request="inspectorOpenRequest"
   />
   <!-- License warnings — driven by server-reported status -->

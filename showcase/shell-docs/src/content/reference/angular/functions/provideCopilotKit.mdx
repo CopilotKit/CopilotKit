@@ -109,6 +109,16 @@ passing the key explicitly as `undefined`.
   server-side rendering, even when explicitly set to `true`.
 </PropertyReference>
 
+<PropertyReference
+  name="inspectorDefaultAnchor"
+  type='{ horizontal: "left" | "right"; vertical: "top" | "bottom" }'
+  default='{ horizontal: "right", vertical: "top" }'
+>
+  Starting corner for the Inspector launcher button before the user drags it.
+  Once a user drags the launcher to another corner, that saved position takes
+  precedence over this default.
+</PropertyReference>
+
 <PropertyReference name="agents" type="Record<string, AbstractAgent>">
   A map of agent id to AG-UI agent instance. Use this to register agents
   directly in the client. These are merged with `selfManagedAgents` when the

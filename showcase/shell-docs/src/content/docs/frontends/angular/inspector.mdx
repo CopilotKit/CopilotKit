@@ -48,25 +48,20 @@ render. Both matter, because the web component registers itself against
 
 ## Position the launcher
 
-The launcher defaults to the top-right corner, and the element positions itself
-with an inline transform. Override both from your global stylesheet. A
-bottom-left corner keeps the launcher clear of the close button on a chat panel
-or sidebar:
+The launcher defaults to the top-right corner. Set `inspectorDefaultAnchor` in
+`provideCopilotKit` to start it in a different corner. A bottom-left corner
+keeps the launcher clear of the close button on a chat panel or sidebar:
 
-```css title="src/styles.css"
-cpk-web-inspector {
-  /* The panel is draggable and sets an inline transform. Neutralize it before
-     choosing a corner. */
-  transform: none !important;
-  top: auto !important;
-  bottom: 1rem !important;
-  left: 1rem !important;
-  right: auto !important;
-}
+```ts title="src/app/app.config.ts"
+provideCopilotKit({
+  runtimeUrl: "http://localhost:8200/api/copilotkit",
+  inspectorDefaultAnchor: { horizontal: "left", vertical: "bottom" },
+});
 ```
 
-Reload the app in development. The Inspector launcher shows in the bottom-left
-corner.
+Reload the app in development. The Inspector launcher starts in the bottom-left
+corner, and users can still drag it to another corner. Once dragged, the saved
+position takes precedence over `inspectorDefaultAnchor`.
 
 ## Next steps
 

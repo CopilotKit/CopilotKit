@@ -969,5 +969,30 @@ describe("CopilotKitProvider", () => {
         container.remove();
       }
     });
+
+    it("passes inspectorDefaultAnchor to the mounted Inspector element", async () => {
+      const defaultAnchor = {
+        horizontal: "left" as const,
+        vertical: "bottom" as const,
+      };
+      const view = render(CopilotKitProvider, {
+        props: {
+          runtimeUrl: "/api/copilotkit",
+          inspectorDefaultAnchor: defaultAnchor,
+        },
+        slots: { default: "child" },
+      });
+
+      await waitFor(() => {
+        expect(
+          view.container.querySelector("cpk-web-inspector"),
+        ).not.toBeNull();
+      });
+      const inspector = view.container.querySelector(
+        "cpk-web-inspector",
+      ) as HTMLElement & { defaultAnchor?: unknown };
+      expect(inspector.defaultAnchor).toEqual(defaultAnchor);
+      view.unmount();
+    });
   });
 });

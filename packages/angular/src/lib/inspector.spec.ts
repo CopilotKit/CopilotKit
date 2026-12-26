@@ -157,4 +157,27 @@ describe("Angular inspector integration", () => {
     TestBed.inject(EnvironmentInjector).destroy();
     expect(document.querySelector(WEB_INSPECTOR_TAG)).toBeNull();
   });
+
+  it("forwards inspectorDefaultAnchor to configureWebInspectorElement", async () => {
+    const defaultAnchor = {
+      horizontal: "left" as const,
+      vertical: "bottom" as const,
+    };
+    const fixture = await renderHost({ inspectorDefaultAnchor: defaultAnchor });
+    const inspector = document.querySelector<
+      HTMLElement & { defaultAnchor?: unknown }
+    >(WEB_INSPECTOR_TAG);
+
+    expect(inspector?.defaultAnchor).toEqual(defaultAnchor);
+    expect(configureWebInspectorElement).toHaveBeenLastCalledWith(
+      expect.any(HTMLElement),
+      fixture.componentInstance.copilotKit.core,
+      {
+        development: true,
+        framework: "angular",
+        sdkVersion: packageInfo.version,
+      },
+      { defaultAnchor },
+    );
+  });
 });

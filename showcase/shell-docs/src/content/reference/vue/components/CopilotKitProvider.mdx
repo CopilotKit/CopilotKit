@@ -208,6 +208,17 @@ Don't have it yet? Go to https://dashboard.operations.copilotkit.ai and get one 
   during SSR. In a Vue template, pass `:enable-inspector="false"` to disable it.
 </PropertyReference>
 
+<PropertyReference
+  name="inspectorDefaultAnchor"
+  type='{ horizontal: "left" | "right"; vertical: "top" | "bottom" }'
+  default='{ horizontal: "right", vertical: "top" }'
+>
+  Starting corner for the Inspector launcher button before the user drags it.
+  Once a user drags the launcher to another corner, that saved position takes
+  precedence over this default. In a Vue template, pass
+  `:inspector-default-anchor="{ horizontal: 'left', vertical: 'bottom' }"`.
+</PropertyReference>
+
 <PropertyReference name="showDevConsole" type="boolean | &quot;auto&quot;">
   **Deprecated:** use `enableInspector`. This prop does not control the
   Inspector.

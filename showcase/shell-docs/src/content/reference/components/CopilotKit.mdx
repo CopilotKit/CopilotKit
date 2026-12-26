@@ -308,6 +308,16 @@ error event with debugging context.
   server rendering.
 </PropertyReference>
 
+<PropertyReference
+  name="inspectorDefaultAnchor"
+  type='{ horizontal: "left" | "right"; vertical: "top" | "bottom" }'
+  default='{ horizontal: "right", vertical: "top" }'
+>
+  Starting corner for the Inspector launcher button before the user drags it.
+  Once a user drags the launcher to another corner, that saved position takes
+  precedence over this default.
+</PropertyReference>
+
 <PropertyReference name="debug" type="DebugConfig">
   Enable client-side debug logging for the AG-UI transport and event pipeline.
   Pass `true` for event and lifecycle summaries, or a config object with
