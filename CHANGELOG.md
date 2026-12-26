@@ -16,6 +16,44 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.93.2 - 2026-12-26
+
+This release improves the reliability of the runtime when handling large run events and makes client tool argument validation more robust and bounded.
+
+### Fixes
+
+#### Runtime
+
+- **Keep runner messages below the size limit when sending large events (#8906).** Previously, a run that produced more data than a single message could hold would silently lose events: the connection was closed or the message permanently refused, and the runner dropped that message and everything behind it. The runner now:
+  - Splits events into smaller messages (at most 32 events and 4,000,000 bytes per message), sending any larger event on its own.
+  - Sends an oversized `RUN_STARTED` without its `state`, `tools`, `context`, and `forwardedProps` so the run can continue (the agent still receives the full input).
+  - Ends a run with a clear `RUN_ERROR` (code `RUNNER_EVENT_TOO_LARGE`) that names the offending event's type and size when a single event exceeds the storage limit, instead of retrying indefinitely.
+  - Still delivers run-ending events where possible, and no longer crashes the Node process on events that can't be serialized to JSON (for example, those containing a `BigInt` or a function) — such events are handled gracefully and the run is ended or the value is omitted.
+
+  **New public API:** `@copilotkit/runtime/v2` now exports a `RunnerEventTooLargeError` class so you can detect and handle oversized events:
+
+  ```ts
+  import { RunnerEventTooLargeError } from "@copilotkit/runtime/v2";
+
+  runner.run(request).subscribe({
+    error: (error) => {
+      if (error instanceof RunnerEventTooLargeError) {
+        console.error(error.eventType, error.eventBytes);
+      }
+    },
+  });
+  ```
+
+  Existing APIs are unchanged, and this change does not alter any stored data.
+
+- **Bound the work of checking client tool arguments (#8935).** `BuiltInAgent` used to build a full JSON Schema validator for each frontend tool on every run. It now uses a lightweight evaluator that stops after a fixed number of steps, covering types, `required`, `properties`, `additionalProperties`, `enum`, `const`, number/length/size limits, tuples, `allOf`/`anyOf`/`oneOf`/`not`, and local `$ref`s. This prevents deeply nested or recursive schemas from blowing up validation cost.
+
+  **Behavior change:** the server no longer rejects a tool call based on keywords the new check doesn't evaluate (`pattern`, `format`, `patternProperties`, `propertyNames`, `dependencies`, `dependentRequired`, `dependentSchemas`, `unevaluatedProperties`, `unevaluatedItems`, `contains`, `uniqueItems`, `if`, `$dynamicRef`, `$recursiveRef`). Arguments are also accepted when validation hits its step/depth limit or encounters a non-local `$ref`. Frontend handlers that rely on these keywords should validate them directly. The schema sent to the model is unchanged.
+
+#### Shared
+
+- **Expand more nested references in tool schemas (#8935).** `convertJsonSchemaToZodSchema` previously stopped expanding references after 5,000 nodes, so schemas with mutually-referencing definitions or a large definition reused in many places could lose fields that came after them. The limit is now 20,000 nodes; anything beyond that falls back to `z.any()`.
+
 ## 1.93.1 - 2026-12-19
 
 This release fixes a realtime reconnection bug that caused CopilotKit clients to repeatedly fail reconnecting to the realtime gateway, keeping memory, thread, and agent realtime channels alive through gateway and runtime deploys.
