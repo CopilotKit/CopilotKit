@@ -134,8 +134,20 @@ export type CopilotChatViewProps = WithSlots<
      * className string, a props object, or a replacement component.
      */
     intelligenceIndicator?: SlotValue<typeof IntelligenceIndicatorView>;
+    /**
+     * Where the input sits relative to the conversation.
+     *
+     * - `"overlay"` (default): the input floats over the bottom of the
+     *   conversation, which keeps room for it below its last message.
+     * - `"inline"`: the input sits below the conversation, in the flow. The
+     *   conversation and its scrollbar end above the input.
+     */
+    inputLayout?: CopilotChatInputLayout;
   } & Omit<React.HTMLAttributes<HTMLDivElement>, "inputMode">
 >;
+
+/** Where CopilotChatView places its input; see `inputLayout`. */
+export type CopilotChatInputLayout = "overlay" | "inline";
 
 function DropOverlay() {
   return (
@@ -193,6 +205,7 @@ export function CopilotChatView({
   disclaimer,
   // Pass-through to CopilotChatMessageView's intelligenceIndicator slot
   intelligenceIndicator,
+  inputLayout = "overlay",
   children,
   className,
   ...props
@@ -242,9 +255,13 @@ export function CopilotChatView({
       return;
     }
 
+    // Room for the input is kept only while it overlays the conversation. An
+    // inline input takes its own space below it: padding the conversation by
+    // its height too would leave an input-high blank at the end.
+    const overlays = inputLayout === "overlay";
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const newHeight = entry.contentRect.height;
+        const newHeight = overlays ? entry.contentRect.height : 0;
 
         // Update height and set resizing state
         setInputContainerHeight((prevHeight) => {
@@ -271,7 +288,7 @@ export function CopilotChatView({
     resizeObserver.observe(element);
 
     // Set initial height
-    setInputContainerHeight(element.offsetHeight);
+    setInputContainerHeight(overlays ? element.offsetHeight : 0);
 
     return () => {
       resizeObserver.disconnect();
@@ -279,7 +296,7 @@ export function CopilotChatView({
         clearTimeout(resizeTimeoutRef.current);
       }
     };
-  }, [inputContainerEl]);
+  }, [inputContainerEl, inputLayout]);
 
   const BoundMessageView = renderSlot(messageView, CopilotChatMessageView, {
     messages,
@@ -484,7 +501,11 @@ export function CopilotChatView({
       <div
         ref={setInputContainerEl}
         data-testid="copilot-input-overlay"
-        className="cpk:absolute cpk:bottom-0 cpk:left-0 cpk:right-0 cpk:z-20 cpk:pointer-events-none"
+        className={
+          inputLayout === "overlay"
+            ? "cpk:absolute cpk:bottom-0 cpk:left-0 cpk:right-0 cpk:z-20 cpk:pointer-events-none"
+            : "cpk:relative cpk:z-20 cpk:pointer-events-none"
+        }
       >
         {attachments && attachments.length > 0 && (
           <div className="cpk:max-w-3xl cpk:mx-auto cpk:w-full cpk:pointer-events-auto">
