@@ -143,18 +143,15 @@ This policy JSON is for offline fixtures only, with no approved pins:
 The committed project ID is `6f8c6bff-a80d-4f8f-b78d-50b32bcf4479`.
 Staging is `8edfef02-ea09-4a20-8689-261f21cc2849`. Production,
 `b14919f4-6417-429f-848d-c6ae2201e04f`, is forbidden for disposable records.
-The 49 permanent service IDs come from `SERVICES`; dynamic records never enter
+The 47 permanent service IDs come from `SERVICES`; dynamic records never enter
 that map, deploy/reconcile selectors, auto-update policy, or promotion closure.
 
 `effectiveStaticGatePolicy(entry)` resolves `gateValidated: true` to
 `{presence: "required", image: "showcase-convention"}` and other entries to
 `{presence: "optional", image: "ignored"}`. Simultaneous `gateValidated: true`
 and `gateIgnore: true` is invalid. Generated entries expose `gateIgnore` and
-`gatePolicy`. The six static `showcase-intelligence-*` entries remain permanent,
-independently managed services with optional presence, ignored image policy,
-unmanaged auto-updates, and disabled probes. Their inventory identity still
-requires the exact registered name and `serviceId`. Existing staging `:latest`
-and production exact-repository digest rules remain unchanged.
+`gatePolicy`. Existing staging `:latest` and production exact-repository digest
+rules remain unchanged.
 
 ## Presence and exclusions
 

@@ -61,13 +61,6 @@ describe("emit-railway-envs-json closure block", () => {
       expect(service.gateIgnore).toBe(entry.gateIgnore ?? false);
       expect(service.gatePolicy).toEqual(effectiveStaticGatePolicy(entry));
     }
-    const intelligence = services.filter((service) =>
-      (service.name as string).startsWith("showcase-intelligence-"),
-    );
-    expect(intelligence).toHaveLength(6);
-    expect(intelligence.every((service) => service.gateIgnore === true)).toBe(
-      true,
-    );
   });
 
   it("emits a top-level `closure` block matching computePromoteClosure(all)", () => {
