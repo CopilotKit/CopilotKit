@@ -18,7 +18,9 @@ import { z } from "zod";
 // @region[interrupt-resume-payload]
 /** The slot the time picker approves `schedule_meeting` with. */
 export const meetingChoice = z.object({
-  chosen_time: z.string().describe("The picked slot, as an ISO date-time."),
+  chosen_time: z.iso
+    .datetime({ offset: true })
+    .describe("The picked slot, as an ISO date-time."),
   chosen_label: z
     .string()
     .optional()
