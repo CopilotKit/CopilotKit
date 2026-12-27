@@ -63,6 +63,28 @@ def _convert_and_split(messages):
     return result, assistant_msgs, tool_call_msgs
 
 
+def test_unanswered_tool_call_does_not_borrow_a_later_result():
+    messages = [
+        {
+            "id": "a1",
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "call_0", "name": "lookup", "arguments": {}}],
+        },
+        {
+            "id": "a2",
+            "role": "assistant",
+            "tool_calls": [{"id": "call_0", "function": {"name": "retry"}}],
+        },
+        {"id": "r2", "role": "tool", "tool_call_id": "call_0", "content": "done"},
+    ]
+
+    result = crewai_flow_messages_to_copilotkit(messages)
+
+    assert [m["id"] for m in result] == ["a1", "call_0", "a2", "call_0", "r2"]
+    assert result[-1]["actionName"] == "retry"
+
+
 class TestCrewAIAssistantMessageAlwaysEmitted:
     """The assistant message must always be present so tool call entries can
     reference it via parentMessageId. Without it, tool calls are orphaned
