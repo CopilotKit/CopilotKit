@@ -65,7 +65,7 @@ git clone https://github.com/<your-GitHub-username>/CopilotKit
 
 ### 1) Install Prerequisites
 
-- Node.js 20.x or later
+- Node.js 22.x (the version in `.nvmrc`)
 - pnpm v10.x installed globally (npm i -g pnpm@^10)
 
 > **Windows users:** Enable **Developer Mode** (Settings > System > For developers > Developer Mode → On) to allow symlink creation. This is required for Next.js standalone builds and pnpm to work correctly.
@@ -84,7 +84,6 @@ pnpm install
 To make sure everything works, let’s build all packages once:
 
 ```jsx
-cd CopilotKit
 pnpm build
 ```
 
