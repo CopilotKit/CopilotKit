@@ -357,6 +357,45 @@ describe("frontend tool calls intercepted in several turns of one run", () => {
     expect(toolCallsByMessage(restored.messages)).toEqual({ "ai-2": ["f2"] });
     expect(warn).toHaveBeenCalledOnce();
     expect(warn.mock.calls[0][0]).toContain("ai-1");
+    expect(restored.copilotkit).toEqual({
+      earlierInterceptions: [
+        {
+          interceptedToolCalls: [call("F1", "f1")],
+          originalAIMessageId: "ai-1",
+        },
+      ],
+    });
+  });
+
+  it("keeps the newest call when only its message was removed", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const restored = copilotkitMiddleware.afterAgent(
+      {
+        messages: [turn("ai-1")],
+        copilotkit: {
+          earlierInterceptions: [
+            {
+              interceptedToolCalls: [call("F1", "f1")],
+              originalAIMessageId: "ai-1",
+            },
+          ],
+          interceptedToolCalls: [call("F2", "f2")],
+          originalAIMessageId: "ai-2",
+        },
+      } as any,
+      {} as any,
+    );
+
+    expect(toolCallsByMessage(restored.messages)).toEqual({ "ai-1": ["f1"] });
+    expect(restored.copilotkit).toEqual({
+      earlierInterceptions: [
+        {
+          interceptedToolCalls: [call("F2", "f2")],
+          originalAIMessageId: "ai-2",
+        },
+      ],
+    });
   });
 });
 

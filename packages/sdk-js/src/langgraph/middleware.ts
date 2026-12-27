@@ -784,7 +784,11 @@ const buildMiddlewareInput = (
 
     return {
       messages: restoreToolCalls(state.messages, interceptions),
-      copilotkit: { ...state["copilotkit"], ...NO_INTERCEPTIONS },
+      copilotkit: {
+        ...state["copilotkit"],
+        ...NO_INTERCEPTIONS,
+        earlierInterceptions: unmatched.length > 0 ? unmatched : undefined,
+      },
     };
   },
 
