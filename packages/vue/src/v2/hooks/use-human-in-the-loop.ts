@@ -119,6 +119,9 @@ export function useHumanInTheLoop<T extends Record<string, unknown>>(
   useFrontendTool(frontendTool, deps);
 
   onScopeDispose(() => {
-    copilotkit.value.removeHookRenderToolCall(tool.name, tool.agentId);
+    copilotkit.value.removeHookRenderToolCall(
+      frontendTool.name,
+      frontendTool.agentId,
+    );
   });
 }

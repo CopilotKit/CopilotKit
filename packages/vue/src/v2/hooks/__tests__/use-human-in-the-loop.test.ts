@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { defineComponent, h, nextTick, ref } from "vue";
+import { defineComponent, h, nextTick, reactive, ref } from "vue";
 import { z } from "zod";
 import type { AbstractAgent } from "@ag-ui/client";
 import { useHumanInTheLoop } from "../use-human-in-the-loop";
@@ -496,6 +496,38 @@ describe("useHumanInTheLoop", () => {
           agentId: "agent-b",
         }),
       ).toBeDefined();
+    });
+
+    it("removes its renderer on scope disposal after agentId changed", async () => {
+      const tool = reactive({
+        name: "movedLifecycleTool",
+        agentId: "agent-a",
+        parameters: z.object({}),
+        render: () => null,
+      });
+      const { wrapper, getCore } = mountWithProvider(() =>
+        h(
+          defineComponent({
+            setup() {
+              useHumanInTheLoop(tool);
+              return () => null;
+            },
+          }),
+        ),
+      );
+      const rendererAgentIds = () =>
+        getCore()
+          .renderToolCalls.filter(
+            (renderer) => renderer.name === "movedLifecycleTool",
+          )
+          .map((renderer) => renderer.agentId);
+      expect(rendererAgentIds()).toEqual(["agent-a"]);
+
+      tool.agentId = "agent-b";
+      await nextTick();
+      wrapper.unmount();
+
+      expect(rendererAgentIds()).toEqual([]);
     });
 
     it("leaves agentId undefined for an unscoped HITL tool", () => {
