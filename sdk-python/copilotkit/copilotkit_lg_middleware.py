@@ -17,6 +17,7 @@ Example:
 
 import json
 import re
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from copy import copy, deepcopy
 from typing import Any, ClassVar
@@ -960,28 +961,70 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         return interceptions
 
     @classmethod
-    def _close_interceptions(
-        cls,
-        state: StateSchema,
-        interceptions: list[dict],
-    ) -> dict[str, Any]:
+    def _restore_tool_calls(cls, messages: list, interceptions: list[dict]) -> list:
         by_message_id = {
             interception["original_ai_message_id"]: interception
             for interception in interceptions
         }
-        messages = []
-        for message in state.get("messages", []):
+        restored = []
+        for message in messages:
             interception = by_message_id.get(message.id)
             if interception and isinstance(message, AIMessage):
-                restored_tool_calls = interception["original_tool_calls"] or [
-                    *(message.tool_calls or []),
-                    *interception["intercepted_tool_calls"],
+                existing = message.tool_calls or []
+                existing_ids = {call.get("id") for call in existing} - {None}
+                tool_calls = interception["original_tool_calls"] or [
+                    *existing,
+                    *(
+                        call
+                        for call in interception["intercepted_tool_calls"]
+                        if call.get("id") not in existing_ids
+                    ),
                 ]
                 message = cls._copy_ai_message_with_tool_calls(
-                    message, list(restored_tool_calls)
+                    message, list(tool_calls)
                 )
-            messages.append(message)
+            restored.append(message)
+        return restored
 
+    @staticmethod
+    def _answered_call_ids(messages: list) -> dict[int, set[str]]:
+        slots: dict[str, dict[int, int | None]] = defaultdict(dict)
+        anchor = -1
+
+        # adjacent
+        for index, message in enumerate(messages):
+            if isinstance(message, ToolMessage):
+                if anchor in slots[message.tool_call_id]:
+                    slots[message.tool_call_id][anchor] = index
+                continue
+            anchor = index
+            if isinstance(message, AIMessage):
+                for call in message.tool_calls or []:
+                    if call.get("id"):
+                        slots[call["id"]][index] = None
+
+        # detached
+        for index, message in reversed(list(enumerate(messages))):
+            if not isinstance(message, ToolMessage):
+                continue
+            issuers = slots[message.tool_call_id]
+            unanswered = [i for i, r in issuers.items() if r is None and i < index]
+            if unanswered and index not in issuers.values():
+                issuers[unanswered[-1]] = index
+
+        # collect
+        answered: dict[int, set[str]] = defaultdict(set)
+        for call_id, issuers in slots.items():
+            for issuer, result in issuers.items():
+                if result is not None:
+                    answered[issuer].add(call_id)
+        return answered
+
+    @staticmethod
+    def _close_interceptions(
+        state: StateSchema,
+        messages: list,
+    ) -> dict[str, Any]:
         return {
             "messages": messages,
             "copilotkit": {
@@ -1244,26 +1287,28 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         if not interceptions:
             return None
 
-        answered_ids = {
-            message.tool_call_id
-            for message in state.get("messages", [])
-            if isinstance(message, ToolMessage)
+        messages = self._restore_tool_calls(state.get("messages", []), interceptions)
+        answered = self._answered_call_ids(messages)
+        intercepted = {
+            interception["original_ai_message_id"]: {
+                (call.get("id"), call.get("name"))
+                for call in interception["intercepted_tool_calls"]
+            }
+            for interception in interceptions
         }
-        settled = []
-        for interception in interceptions:
-            intercepted = interception["intercepted_tool_calls"]
-            unanswered = [c for c in intercepted if c.get("id") not in answered_ids]
-            original = interception["original_tool_calls"] or []
-            settled.append(
-                {
-                    **interception,
-                    "intercepted_tool_calls": [
-                        c for c in intercepted if c not in unanswered
-                    ],
-                    "original_tool_calls": [c for c in original if c not in unanswered],
-                }
+        for index, message in enumerate(messages):
+            if not isinstance(message, AIMessage) or message.id not in intercepted:
+                continue
+            messages[index] = self._copy_ai_message_with_tool_calls(
+                message,
+                [
+                    call
+                    for call in message.tool_calls
+                    if (call.get("id"), call.get("name")) not in intercepted[message.id]
+                    or call.get("id") in answered[index]
+                ],
             )
-        return self._close_interceptions(state, settled)
+        return self._close_interceptions(state, messages)
 
     async def abefore_agent(
         self,
@@ -1385,7 +1430,10 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         interceptions = self._list_interceptions(state.get("copilotkit"))
         if not interceptions:
             return None
-        return self._close_interceptions(state, interceptions)
+        return self._close_interceptions(
+            state,
+            self._restore_tool_calls(state.get("messages", []), interceptions),
+        )
 
     async def aafter_agent(
         self,
