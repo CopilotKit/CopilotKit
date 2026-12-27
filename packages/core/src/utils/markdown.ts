@@ -25,6 +25,12 @@ interface OpenFence {
 function unclosedFence(text: string): OpenFence | null {
   let open: OpenFence | null = null;
   for (const match of text.matchAll(/^([ \t]*)(`{3,}|~{3,})([^\r\n]*)/gm)) {
+    // Multiline `^` also matches after U+2028/U+2029, which CommonMark
+    // treats as ordinary characters; a fence line follows \r, \n or the start.
+    if (match.index > 0) {
+      const prev = text[match.index - 1]!;
+      if (prev !== "\n" && prev !== "\r") continue;
+    }
     const indent = match[1]!;
     const marker = match[2]!;
     if (!open) {
@@ -311,34 +317,55 @@ export function completePartialMarkdown(input: string): string {
     }
   });
 
-  let result = s + closers.join("");
+  // Only spaces/tabs may follow a closing fence's marker, so closers for
+  // prose before it go on a fresh line instead of on the fence line.
+  const endsAtClosingFence =
+    codeBlockRanges[codeBlockRanges.length - 1]?.end === chars.length;
+  let result =
+    closers.length > 0 && endsAtClosingFence
+      ? `${s}\n${closers.join("")}`
+      : s + closers.join("");
 
-  // Handle parentheses ONLY if not inside code. If a fence was closed above,
-  // anything appended here would land after that closing fence and stop it
-  // from closing, so leave parens alone in that case.
-  // A backtick with no partner was closed above, making the text after it
-  // inline code, so parens there are not completed either.
+  // Handle parentheses ONLY if not inside code. If a fence is still open,
+  // only the prose before its opener is completed, so the appended closing
+  // fence keeps its line to itself. A backtick with no partner was closed
+  // above, making the text after it inline code, so parens there are not
+  // completed either.
   const hasUnpairedBacktick =
     chars.filter((char, i) => char === "`" && !isInCode(i)).length % 2 === 1;
 
-  if (!openFence && !hasUnpairedBacktick) {
+  if (!hasUnpairedBacktick) {
+    // While a fence is still open, only the prose before its opener is
+    // completed, with any `)` inserted before that opening line.
+    const fenceStart = openFence
+      ? codeBlockRanges[codeBlockRanges.length - 1]?.start
+      : undefined;
     let openParens = 0;
     let closeParens = 0;
-    for (let i = 0; i < chars.length; i++) {
+    for (let i = 0; i < (fenceStart ?? chars.length); i++) {
       if (isInCode(i)) continue;
       if (chars[i] === "(") openParens++;
       else if (chars[i] === ")") closeParens++;
     }
     if (openParens > closeParens) {
-      // Only spaces/tabs may follow a closing fence on its line, so the
-      // prose `)` goes on a fresh line when the text ends at that fence.
-      if (
-        closers.length === 0 &&
-        codeBlockRanges[codeBlockRanges.length - 1]?.end === chars.length
-      ) {
-        result += "\n";
+      const missing = ")".repeat(openParens - closeParens);
+      if (fenceStart !== undefined) {
+        let insertAt = fenceStart;
+        while (insertAt > 0) {
+          const before = chars[insertAt - 1];
+          if (before !== "\n" && before !== "\r") break;
+          insertAt--;
+        }
+        const offset = utf16Offset[insertAt]!;
+        result = result.slice(0, offset) + missing + result.slice(offset);
+      } else {
+        // The prose `)` goes on a fresh line when the text ends at a
+        // closing fence.
+        if (closers.length === 0 && endsAtClosingFence) {
+          result += "\n";
+        }
+        result += missing;
       }
-      result += ")".repeat(openParens - closeParens);
     }
   }
 

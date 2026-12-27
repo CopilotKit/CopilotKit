@@ -259,6 +259,30 @@ describe("completePartialMarkdown", () => {
       );
     });
 
+    it("puts closing emphasis on a new line after a closed fence", () => {
+      expect(completePartialMarkdown("**a\n```\nx\n```")).toBe(
+        "**a\n```\nx\n```\n**",
+      );
+      expect(completePartialMarkdown("**a\n```\nx")).toBe(
+        "**a\n```\nx\n```\n**",
+      );
+    });
+
+    it("completes a prose parenthesis before an unfinished fence", () => {
+      expect(completePartialMarkdown("(see\n```\nx")).toBe(
+        "(see)\n```\nx\n```",
+      );
+      expect(completePartialMarkdown("**a (see\n```\nx")).toBe(
+        "**a (see)\n```\nx\n```\n**",
+      );
+    });
+
+    it("does not treat a fence after a Unicode line separator as open", () => {
+      expect(completePartialMarkdown("\u2028~~~\n**x")).toBe(
+        "\u2028~~~\n**x**~~",
+      );
+    });
+
     it("handles indented code block", () => {
       const input = "    ```sql\n    SELECT * FROM users";
       const result = completePartialMarkdown(input);
