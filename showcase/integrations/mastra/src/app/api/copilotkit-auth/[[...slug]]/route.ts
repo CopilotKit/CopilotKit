@@ -39,6 +39,8 @@ if (!authDemoAgent) {
 }
 
 const runtime = new CopilotRuntime({
+  // The demo token authenticates this route. The model uses its own API key.
+  forwardHeaders: { deny: ["authorization"] },
   agents: {
     "auth-demo": authDemoAgent,
     // Fallback: useAgent() with no args resolves "default" — alias to the

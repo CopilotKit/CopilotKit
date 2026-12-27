@@ -23,7 +23,7 @@
       "name": "Vue",
       "icon": "vue",
       "summary": "Vue 3 provider, composables, and chat primitives.",
-      "runnable": false,
+      "runnable": true,
       "feature_support_required": false
     },
     {
@@ -31,6 +31,14 @@
       "name": "React Native",
       "icon": "react-native",
       "summary": "Mobile bindings for React Native and Expo apps.",
+      "runnable": false,
+      "feature_support_required": false
+    },
+    {
+      "id": "flutter",
+      "name": "Flutter",
+      "icon": "flutter",
+      "summary": "Widgets and blocs for Flutter apps.",
       "runnable": false,
       "feature_support_required": false
     },
@@ -75,6 +83,7 @@
     },
     "agentic-chat": {
       "react": { "state": "supported" },
+      "vue": { "state": "supported" },
       "angular": {
         "state": "supported",
         "docs": {

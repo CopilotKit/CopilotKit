@@ -1,4 +1,4 @@
-# QA: In-Chat HITL via useInterrupt — LangGraph (Python)
+# QA: In-Chat HITL via useInterrupt — LangChain (Python)
 
 ## Prerequisites
 

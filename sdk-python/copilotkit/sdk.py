@@ -84,7 +84,7 @@ class CopilotKitRemoteEndpoint:
 
     ```bash
     pip install copilotkit
-    # or to include crewai
+    # or to include crewai (needs Python 3.11 to 3.13)
     pip install copilotkit[crewai]
     ```
 

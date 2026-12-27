@@ -84,6 +84,8 @@ class CrewAIAgent(Agent):
     """
     CrewAIAgent lets you define your agent for use with CopilotKit.
 
+    The CrewAI integration needs Python 3.11 to 3.13.
+
     To install, run:
 
     ```bash

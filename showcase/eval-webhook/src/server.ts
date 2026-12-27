@@ -2,9 +2,37 @@ import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { createAppAuth } from "@octokit/auth-app";
 import { Octokit } from "@octokit/rest";
+import { bodyLimit } from "hono/body-limit";
 import crypto from "node:crypto";
+import { cloudflareLock, originLock } from "./cloudflare.js";
+import type { CloudflareLock } from "./cloudflare.js";
+
+// The origin lock (SHOWCASE_CLOUDFLARE, src/cloudflare.ts): turned on without
+// its secret, or with an unknown value, the service refuses to start.
+let cloudflare: CloudflareLock | null;
+try {
+  cloudflare = cloudflareLock(process.env);
+} catch (err) {
+  console.error(`eval-webhook: refusing to start: ${(err as Error).message}`);
+  process.exit(1);
+}
+
+// GitHub caps webhook payloads at 25 MB, so nothing GitHub sends is refused.
+// A larger body is answered 413 before it is read (Content-Length), or as soon
+// as it passes the cap (chunked); it is never buffered whole.
+const MAX_BODY_BYTES = 25 * 1024 * 1024;
 
 const app = new Hono();
+
+if (cloudflare) app.use("*", originLock(cloudflare));
+app.use(
+  "*",
+  bodyLimit({
+    maxSize: MAX_BODY_BYTES,
+    onError: (c) =>
+      c.json({ error: "payload too large" }, 413, { Connection: "close" }),
+  }),
+);
 
 const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET ?? "";
 const APP_ID = process.env.GITHUB_APP_ID ?? "1108748";
@@ -281,5 +309,8 @@ app.post("/trigger/eval", async (c) => {
 });
 
 const port = Number(process.env.PORT ?? 3000);
-console.log(`eval-webhook listening on :${port}`);
-serve({ fetch: app.fetch, port });
+serve({ fetch: app.fetch, port }, () =>
+  console.log(
+    `eval-webhook listening on :${port} (cloudflare: ${cloudflare?.mode ?? "off"})`,
+  ),
+);

@@ -1,4 +1,4 @@
-# QA: Voice Input — LangGraph (Python)
+# QA: Voice Input — LangChain (Python)
 
 ## Prerequisites
 

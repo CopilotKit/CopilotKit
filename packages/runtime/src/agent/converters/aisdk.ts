@@ -6,6 +6,7 @@ import type {
   ReasoningMessageEndEvent,
   ReasoningMessageStartEvent,
   ReasoningStartEvent,
+  ReasoningEncryptedValueEvent,
   TextMessageChunkEvent,
   ToolCallArgsEvent,
   ToolCallEndEvent,
@@ -15,9 +16,16 @@ import type {
   StateDeltaEvent,
 } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
+import { tokenUsageFromAiSdkUsage } from "@ag-ui/core";
 import { randomUUID } from "@copilotkit/shared";
 import { createStateEventNormalizer } from "../state-delta";
-import { aggregateRunUsage, getTokenCount, tokenCountKeys } from "./usage";
+import {
+  aggregateRunUsage,
+  getTokenCount,
+  tokenCountKeys,
+  isRecord,
+  getNonEmptyString,
+} from "./usage";
 import type { AgentRunFinishedDetails, AgentRunUsage } from "./usage";
 
 /**
@@ -34,27 +42,57 @@ export function getAISDKRunFinishedDetails(
     details.metadata = { finishReason: part.finishReason };
   }
 
-  if (
-    part.totalUsage === null ||
-    typeof part.totalUsage !== "object" ||
-    Array.isArray(part.totalUsage)
-  ) {
-    return details;
-  }
+  aggregateRunUsage(details, aisdkUsageEntries(part.totalUsage, identity));
 
-  const totalUsage = part.totalUsage as Record<string, unknown>;
+  return details;
+}
+
+/** The provider and model id an AI SDK language model reports, when it has them. */
+export function aisdkModelIdentity(model: unknown): {
+  provider?: string;
+  model?: string;
+} {
+  return {
+    provider: isRecord(model) ? getNonEmptyString(model.provider) : undefined,
+    model: isRecord(model) ? getNonEmptyString(model.modelId) : undefined,
+  };
+}
+
+/**
+ * Adds one step's usage, from an AI SDK `finish-step` part, to the run. A run
+ * that fails mid-loop never reaches `finish`, so these per-step counts are
+ * what its RUN_ERROR reports.
+ */
+export function collectAISDKStepUsage(
+  part: Record<string, unknown>,
+  details: AgentRunFinishedDetails,
+  identity: { provider?: string; model?: string } = {},
+): void {
+  aggregateRunUsage(details, aisdkUsageEntries(part.usage, identity));
+}
+
+/**
+ * Maps an AI SDK `LanguageModelUsage` to AG-UI token counts with AG-UI's own
+ * mapper, which reads the v6 `inputTokenDetails.cacheWriteTokens` /
+ * `cacheReadTokens` as well as the v5 top-level names. Only safe, non-negative
+ * integers are kept, and a count the provider did not report stays absent.
+ */
+function aisdkUsageEntries(
+  usage: unknown,
+  identity: { provider?: string; model?: string },
+): AgentRunUsage[] {
+  if (!isRecord(usage)) return [];
+  const mapped = tokenUsageFromAiSdkUsage(usage, {});
+  if (!mapped) return [];
+
   const counts: AgentRunUsage = {};
-
   for (const key of tokenCountKeys) {
-    const value = getTokenCount(totalUsage[key]);
+    const value = getTokenCount(mapped[key]);
     if (value !== undefined) {
       counts[key] = value;
     }
   }
-
-  aggregateRunUsage(details, [{ ...identity, ...counts }]);
-
-  return details;
+  return [{ ...identity, ...counts }];
 }
 
 export function formatToolError(error: unknown): string {
@@ -98,6 +136,29 @@ export function resolveStreamPartMessageId(providedId: unknown): string {
     return randomUUID();
   }
   return providedId;
+}
+
+/** Carry Gemini's opaque tool signature through the existing AG-UI history field. */
+export function toolCallThoughtSignatureEvent(
+  toolCallId: string,
+  providerMetadata: unknown,
+): ReasoningEncryptedValueEvent | undefined {
+  if (!isRecord(providerMetadata)) return undefined;
+  for (const provider of ["google", "vertex"]) {
+    const metadata = providerMetadata[provider];
+    const signature = isRecord(metadata)
+      ? getNonEmptyString(metadata.thoughtSignature)
+      : undefined;
+    if (signature !== undefined) {
+      return {
+        type: EventType.REASONING_ENCRYPTED_VALUE,
+        subtype: "tool-call",
+        entityId: toolCallId,
+        encryptedValue: signature,
+      };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -314,6 +375,11 @@ export async function* convertAISDKStream(
           }
 
           if (!state.ended) {
+            const signatureEvent = toolCallThoughtSignatureEvent(
+              toolCallId,
+              p.providerMetadata,
+            );
+            if (signatureEvent) yield signatureEvent;
             state.ended = true;
             const endEvent: ToolCallEndEvent = {
               type: EventType.TOOL_CALL_END,
@@ -487,8 +553,17 @@ export async function* convertAISDKStream(
           break;
         }
 
+        case "finish-step": {
+          if (runFinishedDetails) {
+            collectAISDKStepUsage(p, runFinishedDetails);
+          }
+          break;
+        }
+
         case "finish": {
           if (runFinishedDetails) {
+            // The run's total replaces the per-step sum; without one, the
+            // per-step sum stands.
             Object.assign(runFinishedDetails, getAISDKRunFinishedDetails(p));
           }
           // Terminal — let the caller handle lifecycle
@@ -514,7 +589,6 @@ export async function* convertAISDKStream(
         // keeps the default's warning for genuinely new parts.
         case "start":
         case "start-step":
-        case "finish-step":
         case "text-end":
         case "source":
         case "file":

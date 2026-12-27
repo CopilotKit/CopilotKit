@@ -16,6 +16,22 @@ export const routes: Routes = [
       ),
   },
   {
+    path: "generative-ui",
+    title: "Native generative UI",
+    loadComponent: () =>
+      import("./routes/generative-ui/generative-ui-demo.component").then(
+        (m) => m.GenerativeUIDemoComponent,
+      ),
+  },
+  {
+    path: "generative-ui/catalog",
+    title: "Standard components",
+    loadComponent: () =>
+      import("./routes/generative-ui/generative-ui-catalog.component").then(
+        (m) => m.GenerativeUICatalogComponent,
+      ),
+  },
+  {
     path: "mcp-apps",
     title: "MCP Apps Demo",
     loadComponent: () =>
@@ -77,6 +93,15 @@ export const routes: Routes = [
     loadComponent: () =>
       import("./routes/default/default-chat.component").then(
         (m) => m.DefaultChatComponent,
+      ),
+  },
+  {
+    // Fixed UI states for the visual regression tests in e2e/visual.
+    path: "visual/tool-calls",
+    title: "Visual: Tool Calls",
+    loadComponent: () =>
+      import("./routes/visual/tool-calls-visual.component").then(
+        (m) => m.ToolCallsVisualComponent,
       ),
   },
   {

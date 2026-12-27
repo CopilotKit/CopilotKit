@@ -6,16 +6,17 @@
  */
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import express, { Request, Response } from "express";
+import type { Request, Response } from "express";
+import express from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {
+import type {
   CallToolResult,
-  isInitializeRequest,
   ReadResourceResult,
   Resource,
 } from "@modelcontextprotocol/sdk/types.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { InMemoryEventStore } from "@modelcontextprotocol/sdk/examples/shared/inMemoryEventStore.js";
 import cors from "cors";
 import path from "node:path";
@@ -39,22 +40,22 @@ import {
 } from "./src/hotels.js";
 
 // Import trading logic
+import type { Portfolio } from "./src/stocks.js";
 import {
   createPortfolio,
   executeTrade,
   refreshPrices,
   getStocks,
-  Portfolio,
 } from "./src/stocks.js";
 
 // Import kanban logic
+import type { Board } from "./src/kanban.js";
 import {
   createBoard,
   addCard,
   updateCard,
   deleteCard,
   moveCard,
-  Board,
 } from "./src/kanban.js";
 
 // MCP Apps Extension protocol constant
@@ -110,6 +111,16 @@ const getServer = async () => {
   const tradingAppHtml = await loadHtml("trading-app");
   const kanbanAppHtml = await loadHtml("kanban-app");
 
+  // The app UIs load Plus Jakarta Sans from Google Fonts. The host sandbox
+  // allows stylesheets and fonts only from the resource's declared
+  // resourceDomains (SEP-1865 `_meta.ui.csp`).
+  const appCsp = {
+    resourceDomains: [
+      "https://fonts.googleapis.com",
+      "https://fonts.gstatic.com",
+    ],
+  };
+
   // Helper to register a resource
   const registerResource = (resource: Resource, htmlContent: string) => {
     server.registerResource(
@@ -122,6 +133,7 @@ const getServer = async () => {
             uri: resource.uri,
             mimeType: resource.mimeType,
             text: htmlContent,
+            _meta: { ui: { csp: appCsp } },
           },
         ],
       }),

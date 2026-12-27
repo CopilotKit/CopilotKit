@@ -117,7 +117,7 @@ describe("basic catalog components", () => {
     ["Column", { children: [] }],
     ["List", { children: [] }],
     ["Card", { child: "leaf" }],
-    ["Tabs", { tabs: [] }],
+    ["Tabs", { tabs: [{ title: "Tab", child: "leaf" }] }],
     ["Divider", {}],
     ["Modal", { trigger: "leaf", content: "leaf" }],
     ["Button", { child: "leaf", action: { event: { name: "go" } } }],
@@ -416,6 +416,38 @@ describe("basic catalog components", () => {
     });
   });
 
+  it("exposes chip selection with aria-pressed", async () => {
+    const { fixture, element } = await render(
+      surface(
+        [
+          {
+            id: "root",
+            component: "ChoicePicker",
+            variant: "multipleSelection",
+            displayStyle: "chips",
+            options: [
+              { label: "Red", value: "red" },
+              { label: "Blue", value: "blue" },
+            ],
+            value: { path: "/tags" },
+          },
+        ],
+        { tags: [] },
+      ),
+    );
+
+    const pressed = () =>
+      [...element.querySelectorAll<HTMLButtonElement>(".chip")].map((chip) =>
+        chip.getAttribute("aria-pressed"),
+      );
+    expect(pressed()).toEqual(["false", "false"]);
+
+    element.querySelector<HTMLButtonElement>(".chip")!.click();
+    await settle(fixture);
+
+    expect(pressed()).toEqual(["true", "false"]);
+  });
+
   it("shows falsy values such as 0 in text fields", async () => {
     const { element } = await render(
       surface(
@@ -423,6 +455,7 @@ describe("basic catalog components", () => {
           {
             id: "root",
             component: "TextField",
+            label: "Count",
             variant: "number",
             value: { path: "/count" },
           },

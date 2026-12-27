@@ -82,12 +82,17 @@ import {
 import { handleRunAgent } from "../handlers/handle-run";
 import { handleSuggestAgent } from "../handlers/handle-suggest";
 import { handleConnectAgent } from "../handlers/handle-connect";
+import {
+  handleTrajectoryConnect,
+  trajectoryErrorResponse,
+} from "../handlers/handle-trajectory-connect";
 import { handleStopAgent } from "../handlers/handle-stop";
 import { handleGetRuntimeInfo } from "../handlers/get-runtime-info";
 import { handleInspectorMetadata } from "../handlers/handle-inspector-metadata";
 import { handleInspectorLearning } from "../handlers/handle-inspector-learning";
 import { handleTranscribe } from "../handlers/handle-transcribe";
 import { handleDebugEvents } from "../handlers/handle-debug-events";
+import { isDebugEventFeedEnabled } from "./debug-event-bus";
 import {
   handleClearThreads,
   handleListThreads,
@@ -118,6 +123,7 @@ import {
 import type { MethodCall } from "../endpoints/single-route-helpers";
 import { logger } from "@copilotkit/shared";
 import { fireInstanceCreatedTelemetry } from "../telemetry/instance-created";
+import type { RuntimeInstanceCreatedInfo } from "../telemetry/events";
 
 /**
  * Emitted when a single-route client's JSON envelope reaches a runtime mounted
@@ -193,6 +199,14 @@ export interface CopilotRuntimeHandlerOptions {
    * API and may change or be removed without notice.
    */
   __channelEngine?: ActivateChannelEngine;
+
+  /**
+   * @internal Payload for the `oss.runtime.instance_created` event, used in
+   * place of the v2 defaults. The v1 integration wrappers pass the v1 payload
+   * here so that the event fires once, from this factory, with the v1 data.
+   * Not part of the public API and may change or be removed without notice.
+   */
+  __instanceCreatedInfo?: RuntimeInstanceCreatedInfo;
 }
 
 /**
@@ -325,7 +339,10 @@ export function createCopilotRuntimeHandler(
 ): CopilotRuntimeFetchHandler {
   const { runtime, basePath, mode = "multi-route", cors, hooks } = options;
 
-  fireInstanceCreatedTelemetry({ runtime });
+  fireInstanceCreatedTelemetry({
+    runtime,
+    info: options.__instanceCreatedInfo,
+  });
 
   const corsConfig = resolveCorsConfig(cors);
 
@@ -388,6 +405,9 @@ export function createCopilotRuntimeHandler(
         handlerPath = resolved.path;
         const { methodCall } = resolved;
         if (methodCall.method === "resource/request") {
+          if (isHiddenRoute(runtime, route)) {
+            throw jsonResponse({ error: "Not found" }, 404);
+          }
           const methodError = validateHttpMethod(request.method, route);
           if (methodError) {
             throw methodError;
@@ -461,15 +481,11 @@ export function createCopilotRuntimeHandler(
           throw jsonResponse({ error: "Not found" }, 404);
         }
 
-        // Opt-in gate for the client-facing memory proxy routes (secure
-        // default: off). Runs BEFORE method validation so a hidden route 404s
-        // uniformly regardless of HTTP method — a 405 here would otherwise leak
-        // that the route exists. `dispatchRoute` re-applies the same gate as
+        // Runs BEFORE method validation so a hidden route 404s uniformly
+        // regardless of HTTP method — a 405 here would otherwise leak that the
+        // route exists. `dispatchRoute` re-applies the same gate as
         // defense-in-depth (and to cover the single-route path).
-        if (
-          matched.method.startsWith("memories/") &&
-          runtime.exposeMemoryRoutes !== true
-        ) {
+        if (isHiddenRoute(runtime, matched)) {
           route = matched;
           throw jsonResponse({ error: "Not found" }, 404);
         }
@@ -512,17 +528,21 @@ export function createCopilotRuntimeHandler(
 
       // 9. Legacy afterRequestMiddleware (non-blocking)
       // Clone the response so middleware can read the body without consuming
-      // the original stream that will be sent to the client.
-      callAfterRequestMiddleware({
-        runtime,
-        response: response.clone(),
-        path: handlerPath,
-      }).catch((error: unknown) => {
-        logger.error(
-          { err: error, url: request.url, path: handlerPath },
-          "Error running after request middleware",
-        );
-      });
+      // the original stream that will be sent to the client. Only clone when
+      // middleware is set: an unread clone still buffers every streamed chunk
+      // until the response ends.
+      if (runtime.afterRequestMiddleware) {
+        callAfterRequestMiddleware({
+          runtime,
+          response: response.clone(),
+          path: handlerPath,
+        }).catch((error: unknown) => {
+          logger.error(
+            { err: error, url: request.url, path: handlerPath },
+            "Error running after request middleware",
+          );
+        });
+      }
 
       return response;
     } catch (error) {
@@ -603,6 +623,36 @@ export function createCopilotRuntimeHandler(
  * Route dispatch
  * --------------------------------------------------------------------------------------------- */
 
+/**
+ * True for a route that must 404 as if it did not exist, whatever the HTTP
+ * method.
+ */
+function isHiddenRoute(runtime: CopilotRuntimeLike, route: RouteInfo): boolean {
+  if (
+    isIntelligenceRuntime(runtime) &&
+    runtime.identifyUser === undefined &&
+    route.method !== "info" &&
+    route.method !== "trajectory/connect"
+  ) {
+    return true;
+  }
+
+  // Opt-in gate for the client-facing memory proxy routes (secure default:
+  // off). When not explicitly enabled, every `/memories/*` route 404s as if it
+  // did not exist — this MUST run before the per-handler `isIntelligenceRuntime`
+  // check so an un-opted-in deployment reveals nothing about memory (not even
+  // whether Intelligence is configured). Coalesce a missing flag (external
+  // `CopilotRuntimeLike` implementor) to `false`.
+  if (route.method.startsWith("memories/")) {
+    return runtime.exposeMemoryRoutes !== true;
+  }
+
+  return (
+    route.method === "cpk-debug-events" &&
+    !isDebugEventFeedEnabled(runtime.debug, runtime.exposeDebugEvents)
+  );
+}
+
 function dispatchRoute(
   runtime: CopilotRuntimeLike,
   request: Request,
@@ -612,28 +662,17 @@ function dispatchRoute(
     singleRouteResourceOperationsEnabled: boolean;
   },
 ): Promise<Response> {
-  if (
-    isIntelligenceRuntime(runtime) &&
-    runtime.identifyUser === undefined &&
-    route.method !== "info"
-  ) {
-    throw jsonResponse({ error: "Not found" }, 404);
-  }
-
-  // Opt-in gate for the client-facing memory proxy routes (secure default:
-  // off). When not explicitly enabled, every `/memories/*` route 404s as if it
-  // did not exist — this MUST run before the per-handler `isIntelligenceRuntime`
-  // check so an un-opted-in deployment reveals nothing about memory (not even
-  // whether Intelligence is configured). Coalesce a missing flag (external
-  // `CopilotRuntimeLike` implementor) to `false`.
-  if (
-    route.method.startsWith("memories/") &&
-    runtime.exposeMemoryRoutes !== true
-  ) {
+  if (isHiddenRoute(runtime, route)) {
     throw jsonResponse({ error: "Not found" }, 404);
   }
 
   switch (route.method) {
+    case "trajectory/connect":
+      return handleTrajectoryConnect({
+        runtime,
+        request,
+        trajectoryId: route.trajectoryId,
+      });
     case "agent/run":
       return handleRunAgent({
         runtime,
@@ -677,7 +716,7 @@ function dispatchRoute(
     case "transcribe":
       return handleTranscribe({ runtime, request });
     case "threads/clear":
-      return Promise.resolve(handleClearThreads({ runtime, request }));
+      return handleClearThreads({ runtime, request });
     case "threads/list":
       return handleListThreads({ runtime, request });
     case "memories/list":
@@ -783,6 +822,18 @@ async function resolveSingleRoute(
 
   let route: RouteInfo;
   switch (methodCall.method) {
+    case "trajectory/connect": {
+      const trajectoryId = methodCall.params?.trajectoryId;
+      if (typeof trajectoryId !== "string") {
+        throw trajectoryErrorResponse(
+          "INVALID_REQUEST",
+          "A valid trajectoryId is required",
+          400,
+        );
+      }
+      route = { method: "trajectory/connect", trajectoryId };
+      break;
+    }
     case "agent/run":
       route = {
         method: "agent/run",

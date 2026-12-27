@@ -1,4 +1,4 @@
-# QA: Tool-Based Generative UI — LangGraph (TypeScript)
+# QA: Tool-Based Generative UI — LangChain (JavaScript)
 
 ## Prerequisites
 

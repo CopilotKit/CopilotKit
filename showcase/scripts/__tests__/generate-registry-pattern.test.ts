@@ -289,6 +289,36 @@ describe("generate-registry reference-integration error contract (SU7-F3 #1)", (
   });
 });
 
+describe("generate-registry feature IDs", () => {
+  it.each(["chat/streaming", "chat:streaming"])(
+    "rejects the reserved status key delimiter in %s before writing output",
+    (id) => {
+      const harness = makeHarness();
+      // Keep both registries in sync so the ID passes reference checks.
+      const features = readJson(harness, "shared", "feature-registry.json");
+      const frontends = readJson(harness, "shared", "frontend-registry.json");
+      features.features.push({ id, name: "Streaming", category: "chat-ui" });
+      frontends.feature_support[id] = frontends.feature_support["agentic-chat"];
+      fs.writeFileSync(
+        harness.file("shared", "feature-registry.json"),
+        JSON.stringify(features),
+      );
+      fs.writeFileSync(
+        harness.file("shared", "frontend-registry.json"),
+        JSON.stringify(frontends),
+      );
+
+      const error = runGeneratorExpectingFailure(harness);
+      expect(error.status).toBe(1);
+      expect(error.stderr).toContain("feature-registry.json");
+      expect(error.stderr).toContain(
+        `feature ID "${id}" must not contain ':' or '/'`,
+      );
+      expect(fs.existsSync(harness.file("shell"))).toBe(false);
+    },
+  );
+});
+
 describe("generate-registry manifest-parse error contract (SU7-F3 #3)", () => {
   it("treats an empty manifest.yaml (yaml.parse -> null) as a validation error, not a TypeError", () => {
     const harness = makeHarness();

@@ -1,4 +1,4 @@
-# QA: Frontend Tools (In-App Actions) — LangGraph (Python)
+# QA: Frontend Tools (In-App Actions) — LangChain (Python)
 
 ## Prerequisites
 

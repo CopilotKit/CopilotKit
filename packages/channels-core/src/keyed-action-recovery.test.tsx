@@ -33,6 +33,7 @@ function interactionContext(id: string): InteractionContext {
     awaitChoice: unusedChoice,
     runAgent: async () => undefined,
     resume: async () => undefined,
+    assertCanResume: async () => undefined,
     stream: async () => ({ id: "message-1" }),
     postFile: async () => ({ ok: true, fileId: "file-1" }),
     getMessages: async () => [],
@@ -143,7 +144,10 @@ test("cold recovery finds the same keyed handler after async sibling reorder", a
     requireKeys: true,
   });
 
-  const value = await restarted.dispatch(id, interactionContext(id));
+  const value = await restarted.dispatch(id, interactionContext(id), {
+    conversationKey: "conversation-1",
+    platform: "slack",
+  });
 
   expect(value).toEqual({ decision: "approve" });
   expect(handled).toHaveBeenCalledOnce();

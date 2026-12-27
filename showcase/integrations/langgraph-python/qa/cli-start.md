@@ -1,4 +1,4 @@
-# QA: CLI Start — LangGraph (Python)
+# QA: CLI Start — LangChain (Python)
 
 ## Prerequisites
 

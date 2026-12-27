@@ -47,12 +47,16 @@ vi.mock("../../lib/react-core", () => {
     setCredentials() {}
     setProperties() {}
     setMessageFilter() {}
+    setDefaultWebMCPTools() {}
+    startWebMCP() {}
+    stopWebMCP() {}
     setTools() {}
     setRenderToolCalls() {}
     setRenderActivityMessages() {}
     setRenderCustomMessages() {}
     setAgents__unsafe_dev_only() {}
     setDebug() {}
+    setLearningConfig() {}
     addContext() {}
     removeContext() {}
   }

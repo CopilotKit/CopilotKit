@@ -3,8 +3,12 @@ import a2a from "./a2a";
 import agentSpec from "./agent-spec";
 import claudeSdkPython from "./claude-sdk-python";
 import claudeSdkTypescript from "./claude-sdk-typescript";
+import cloudflareAgents from "./cloudflare-agents";
 import googleAdk from "./google-adk";
+import googleAdkJs from "./google-adk-js";
+import googleAntigravity from "./google-antigravity";
 import langgraphPython from "./langgraph-python";
+import openaiAgentsPython from "./openai-agents-python";
 import strands from "./strands";
 
 /**
@@ -25,9 +29,12 @@ export const frameworkOverviews: Record<string, FrameworkOverviewData> = {
   "agent-spec": agentSpec,
   "claude-sdk-python": claudeSdkPython,
   "claude-sdk-typescript": claudeSdkTypescript,
+  "cloudflare-agents": cloudflareAgents,
   // Authored discovery sections live in content/framework-overviews; keep
   // these slot overrides here rather than editing extracted data records.
   "google-adk": { ...googleAdk, hasAfterFeaturesMdx: true },
+  "google-adk-js": googleAdkJs,
+  "google-antigravity": googleAntigravity,
   "langgraph-python": {
     ...langgraphPython,
     hasAfterFeaturesMdx: true,
@@ -40,6 +47,7 @@ export const frameworkOverviews: Record<string, FrameworkOverviewData> = {
   // via SLUG_RENAMES; framework-aware link rewriting is a follow-up.
   "langgraph-typescript": langgraphPython,
   "langgraph-fastapi": langgraphPython,
+  "openai-agents-python": openaiAgentsPython,
   strands,
   // strands-typescript shares the aws-strands/ content folder with the
   // Python strands integration; intro content is framework-agnostic

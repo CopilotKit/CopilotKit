@@ -1,6 +1,6 @@
 {
   "name": "@copilotkit/intelligence-langgraph",
-  "version": "1.71.2",
+  "version": "1.72.0",
   "description": "Learned skill delivery for LangGraph agents through CopilotKit Intelligence",
   "license": "MIT",
   "repository": {
@@ -34,12 +34,12 @@
     "test-latest": "node test/compatibility.mjs --lane latest"
   },
   "dependencies": {
-    "@copilotkit/runtime": "workspace:*"
+    "@copilotkit/runtime": "workspace:^"
   },
   "devDependencies": {
     "@copilotkit/typescript-config": "workspace:*",
     "@types/node": "^22.15.3",
-    "fflate": "0.8.2",
+    "fflate": "^0.8.4",
     "tsdown": "^0.20.3",
     "typescript": "5.8.2",
     "vitest": "^3.2.4",

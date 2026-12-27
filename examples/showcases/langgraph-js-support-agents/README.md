@@ -59,7 +59,7 @@ This will start both the Next.js app (on port 3000) and the LangGraph agent (on 
 All scripts use Turborepo to run tasks across the monorepo:
 
 - `pnpm dev` - Starts both the web app and agent servers in development mode
-- `pnpm dev:studio` - Starts the web app and agent with LangGraph Studio UI
+- `pnpm dev:studio` - Starts the web app and agent with LangSmith Studio UI
 - `pnpm build` - Builds all apps for production
 - `pnpm lint` - Runs linting across all apps
 

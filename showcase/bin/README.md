@@ -26,6 +26,28 @@ showcase/bin/railway --help
 
 ## Auth
 
+### Disposable lifecycle records
+
+Set `SHOWCASE_DISPOSABLE_RUN_RECORDS_FILE` to the operator-owned durable JSON
+snapshot described in the [Railway ownership contract](../scripts/railway-lifecycle.md).
+Configured evidence makes `promote` require the source checkout, Node, and
+repository-local `node_modules/.bin/tsx`. Unset evidence grants no disposable
+exemptions and adds no lifecycle subprocess dependency. Invalid evidence refuses
+promotion; lifecycle records never grant deletion authority. The committed image
+approval list starts empty, so disposable services cannot yet be accepted.
+
+### Validate the registry reader without promotion
+
+Dispatch `showcase_promote.yml` or `docs_promote.yml` with
+`validate_registry_only=true` to exercise that workflow's installed Ruby and
+TypeScript reader. The mode requires the configured HTTPS registry and credentials.
+It captures live inventory and runs the real reader acknowledgment, then uploads a
+receipt with the policy hash, time, and workflow identity. It never runs promotion,
+service probes, compatibility refresh, or notifications. Raw snapshots and
+credentials stay out of the receipt. The default remains `false`.
+
+### Credentials
+
 The tool reads a Railway API token from (in order):
 
 1. `RAILWAY_TOKEN` environment variable
@@ -50,7 +72,7 @@ need to read private packages; public packages work anonymously via the GHCR
 | `pin`             | Pin a service to a specific image digest.                                                                                                        |
 | `env-diff`        | Diff two envs; exits 1 on drift.                                                                                                                 |
 | `resolve-digest`  | Resolve an image tag (e.g. `:latest`) to its `sha256:` digest.                                                                                   |
-| `lint-prod`       | CI gate (advisory): warn if any prod service is not digest-pinned. `--exit-zero` for advisory mode, `--format json` for machine-readable output. |
+| `lint-prod`       | Verify production image pins and the `docs-v2` Git revision. Use `--exit-zero` for advisory mode or `--format json` for machine-readable output. |
 
 Run any subcommand with `--help` for full flag list.
 
@@ -82,9 +104,9 @@ showcase/bin/railway env-diff staging production
 #   service showcase-shell: digest sha256:abc != sha256:def
 #   ...
 
-# 2. Lint prod to confirm baseline is pinned.
+# 2. Verify production image pins and the active docs-v2 revision.
 showcase/bin/railway lint-prod
-# OK: all production services digest-pinned.
+# OK: production image pins and docs-v2 Git revision verified.
 
 # 3. Capture a "before" snapshot in case we need to roll back.
 showcase/bin/railway snapshot --env production --output before-promote.yaml
@@ -137,15 +159,13 @@ review-gated delivery, not automatic production deployment.
 `.github/workflows/showcase_lint_prod.yml` runs `bin/railway lint-prod` on
 every PR that touches `showcase/**`.
 
-**Currently advisory** — the workflow passes `--exit-zero`, so findings print
-to the job log but do not fail the PR. This lets us soak the check against
-real production state before turning it into a hard gate. Once we've built
-confidence the findings are clean, remove `--exit-zero` from the workflow to
-flip the check to enforcing (exit 1 on drift).
+The PR audit uses `--exit-zero` to report findings without blocking the PR.
+The post-promotion gate fails on findings.
 
-Long-term contract: every production service must be pinned to an immutable
-`ghcr.io/...@sha256:...` digest, and the lint job will fail any PR that
-drifts away from that.
+Production services require an immutable image digest. The `docs-v2` service
+builds directly from `CopilotKit/CopilotKit` on the `2.0.0` branch. The audit
+requires a successful active deployment from that source and reports its full
+Git commit.
 
 ### Visibility surfaces
 
@@ -159,9 +179,8 @@ Two human-facing surfaces render the audit result every run:
    `<!-- lint-prod-sticky-comment -->` so re-runs update the same comment
    instead of creating duplicates.
 
-Both surfaces show the same content: a one-line status, a table of the
-unpinned services (only — `pinned` services are not enumerated), and a
-Pacific-time run timestamp with the finding count.
+Both surfaces report findings, the active `docs-v2` Git commit when verified,
+and the run timestamp in Pacific time.
 
 ### Machine-readable output
 
@@ -177,15 +196,25 @@ Pacific-time run timestamp with the finding count.
 }
 ```
 
+For branch-backed `docs-v2`, status is `git-revision` or
+`unverified-git-revision`. The `revision` field contains the verified commit
+or `null` when verification fails.
+
 The CI workflow uses this shape to render the step summary and PR comment.
 The `findings` count is also written to `$GITHUB_OUTPUT` so downstream jobs
 (e.g. a future Slack alert step) can compare against prior runs.
 
 ## Tests
 
+From the repository root, with Node 22 and the pnpm version in `package.json`:
+
 ```sh
+pnpm install --frozen-lockfile --ignore-scripts
 ruby showcase/bin/spec/all_tests.rb
 ```
+
+The suite invokes the real TypeScript lifecycle classifier, which requires
+repository-local `node_modules/.bin/tsx`.
 
 Tests are minitest (stdlib). They cover:
 

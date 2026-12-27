@@ -1,4 +1,4 @@
-# QA: Agentic Generative UI — LangGraph (FastAPI)
+# QA: Agentic Generative UI — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

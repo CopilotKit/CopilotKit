@@ -3,6 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "nx": {
+    "targets": {
+      "build": {
+        "inputs": [
+          "production",
+          "{projectRoot}/.env*",
+          "{workspaceRoot}/showcase/integrations/_shared/ts/a2ui/sales-context.ts"
+        ]
+      }
+    }
+  },
   "scripts": {
     "generate": "pnpm --dir ../scripts generate-registry && node scripts/stage-demo-assets.mjs",
     "build:dependencies": "pnpm --filter @copilotkit/shared --filter @copilotkit/core --filter @copilotkit/web-components --filter @copilotkit/angular --workspace-concurrency=1 run build",
@@ -15,7 +26,7 @@
     "typecheck": "pnpm run build:dependencies && pnpm run generate && tsc --noEmit -p tsconfig.app.json"
   },
   "dependencies": {
-    "@a2ui/web_core": "0.10.4",
+    "@a2ui/web_core": "0.15.0",
     "@angular/cdk": "21.2.14",
     "@angular/common": "21.2.18",
     "@angular/core": "21.2.18",

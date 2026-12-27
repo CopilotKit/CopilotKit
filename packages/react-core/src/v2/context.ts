@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useReducer } from "react";
+import type { MCPAppsOptions } from "./components/MCPAppsActivityRenderer";
 import { CopilotKitCoreReact } from "./lib/react-core";
 import type { CopilotKitCoreReactConfig } from "./lib/react-core";
 import type { LicenseContextValue } from "@copilotkit/shared";
@@ -12,11 +13,18 @@ export type { CopilotKitCoreReactConfig };
 export interface CopilotKitContextValue {
   copilotkit: CopilotKitCoreReact;
   /**
+   * Whether CopilotKit should automatically mount Intelligence indicators.
+   * Defaults to true when omitted for compatibility with custom providers.
+   */
+  showIntelligenceIndicator?: boolean;
+  /**
    * Set of tool call IDs currently being executed.
    * This is tracked at the provider level to ensure tool execution events
    * are captured even before child components mount.
    */
   executingToolCallIds: ReadonlySet<string>;
+  /** Host-side MCP Apps options from `<CopilotKit mcpApps={...}>`. */
+  mcpApps?: MCPAppsOptions;
 }
 
 export const EMPTY_SET: ReadonlySet<string> = new Set();

@@ -61,7 +61,9 @@ class ItineraryState(TypedDict):
 
 class ItineraryAgent:
     def __init__(self):
-        self.llm = ChatOpenAI(model="gpt-5-mini", temperature=0.7)
+        self.llm = ChatOpenAI(
+            reasoning_effort="none", model="gpt-6-luna", temperature=0.7
+        )
         self.graph = self._build_graph()
 
     def _build_graph(self):
@@ -239,8 +241,8 @@ def main():
         extended_agent_card=public_agent_card,
     )
 
-    print(f"🗺️  Starting Itinerary Agent (LangGraph + A2A) on http://0.0.0.0:{port}")
-    uvicorn.run(server.build(), host="0.0.0.0", port=port)
+    print(f"🗺️  Starting Itinerary Agent (LangGraph + A2A) on http://127.0.0.1:{port}")
+    uvicorn.run(server.build(), host="127.0.0.1", port=port)
 
 
 if __name__ == "__main__":

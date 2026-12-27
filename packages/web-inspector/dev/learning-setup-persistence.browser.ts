@@ -21,12 +21,12 @@ for (const transport of ["rest", "single"] as const) {
       .click();
 
     const setup = page.getByRole("region", {
-      name: "Set up Automatic Learning",
+      name: "Automatic Learning setup",
     });
     await expect(setup.getByText("1 of 3 steps")).toBeVisible();
     await expect(
       setup.getByRole("heading", {
-        name: "Waiting for Automatic Learning setup",
+        name: "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
       }),
     ).toBeVisible();
     await expect(
@@ -44,7 +44,7 @@ for (const transport of ["rest", "single"] as const) {
     await expect(setup.getByText("1 of 3 steps")).toBeVisible();
     await expect(
       setup.getByRole("heading", {
-        name: "Waiting for Automatic Learning setup",
+        name: "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
       }),
     ).toBeVisible();
     await expect(

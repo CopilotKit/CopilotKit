@@ -1,4 +1,4 @@
-# QA: Agentic Chat — LangGraph (TypeScript)
+# QA: Agentic Chat — LangChain (JavaScript)
 
 ## Prerequisites
 

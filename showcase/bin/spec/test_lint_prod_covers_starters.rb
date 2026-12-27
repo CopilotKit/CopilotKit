@@ -117,7 +117,7 @@ class LintProdCoversStartersTest < Minitest::Test
             assert_match(/#{Regexp.escape(name)}: not digest-pinned/, out,
                 "lint-prod must flag mutable-tag starter #{name} as drift")
         end
-        assert_match(/DRIFT: 12 production service\(s\) not digest-pinned/, out,
+        assert_match(/DRIFT: 12 production service\(s\) failed deployment source verification/, out,
             "exactly the 12 starters should be flagged (showcase sample is pinned)")
     end
 

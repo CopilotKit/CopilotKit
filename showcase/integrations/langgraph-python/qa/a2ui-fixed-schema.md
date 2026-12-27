@@ -1,4 +1,4 @@
-# QA: Declarative Generative UI (A2UI — Fixed Schema) — LangGraph (Python)
+# QA: Declarative Generative UI (A2UI — Fixed Schema) — LangChain (Python)
 
 ## Prerequisites
 

@@ -18,8 +18,10 @@
     "@pinecone-database/pinecone": "^5.0.0",
     "axios": "^1.12.0",
     "lucide-react": "^0.475.0",
+    "maplibre-gl": "^5.24.1",
     "mongodb": "^6.13.0",
-    "next": "15.5.15",
+    "next": "15.5.29",
+    "openai": "^4.102.0",
     "product-knowledge-base": "file:",
     "react": "^19",
     "react-dom": "^19"

@@ -7,7 +7,7 @@ import {
 import { handle } from "hono/vercel";
 
 const agent = new BuiltInAgent({
-  model: "openai/gpt-4o",
+  model: "openai/gpt-6-luna",
   prompt: `You are the CopilotKit Showcase assistant. You help developers explore CopilotKit integrations, find the right agent framework, and try live demos.
 
 You should:
@@ -17,7 +17,7 @@ You should:
 - Be concise and helpful — 1-3 sentences unless they ask for detail
 
 When suggesting demos, provide links like /react/{slug}/{demoId}.
-Available integrations: LangGraph (Python) at /integrations/langgraph-python, Mastra at /integrations/mastra.
+Available integrations: LangChain (Python) at /integrations/langgraph-python, Mastra at /integrations/mastra.
 Available features: agentic-chat, human-in-the-loop, tool-rendering, gen-ui-tool-based.`,
   maxSteps: 3,
 });

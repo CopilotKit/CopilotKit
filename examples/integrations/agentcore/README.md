@@ -1,6 +1,6 @@
 # CopilotKit + AWS AgentCore
 
-Chat UI with generative charts, shared-state todo canvas, and inline tool rendering — deployed on AWS Bedrock AgentCore. Pick LangGraph or Strands.
+Chat UI with generative charts, shared-state todo canvas, and inline tool rendering — deployed on AWS Bedrock AgentCore. Pick LangChain or Strands.
 
 ## Prerequisites
 
@@ -48,7 +48,7 @@ identity and can stay blank.
 2. **Deploy:**
 
    ```bash
-   ./deploy-langgraph.sh                    # LangGraph agent (infra + frontend)
+   ./deploy-langgraph.sh                    # LangChain agent (infra + frontend)
    ./deploy-langgraph.sh --skip-frontend    # infra/agent only
    ./deploy-langgraph.sh --skip-backend     # frontend only
    # or
@@ -110,7 +110,7 @@ hashes both, so a dependency change retriggers the image build on the next apply
 | Piece                            | What it does                                               |
 | -------------------------------- | ---------------------------------------------------------- |
 | `frontend/`                      | Vite + React with CopilotKit chat, charts, todo canvas     |
-| `agents/langgraph-single-agent/` | LangGraph agent with tools + shared todo state             |
+| `agents/langgraph-single-agent/` | LangChain agent with tools + shared todo state             |
 | `agents/strands-single-agent/`   | Strands agent with tools + shared todo state               |
 | `pyproject.toml` / `uv.lock`     | Dependencies for the `scripts/` helpers                    |
 | `infra-cdk/`                     | CDK: Cognito, AgentCore, CopilotKit Lambda bridge, Amplify |
@@ -134,7 +134,7 @@ Auth: Cognito OIDC → Bearer token forwarded from browser through Lambda to Age
 ## Tear down
 
 ```bash
-cd infra-cdk && npx cdk@latest destroy --all --output ../cdk.out-lg   # LangGraph stack
+cd infra-cdk && npx cdk@latest destroy --all --output ../cdk.out-lg   # LangChain stack
 cd infra-cdk && npx cdk@latest destroy --all --output ../cdk.out-st   # Strands stack
 ```
 

@@ -81,6 +81,21 @@ describe("Angular showcase feature routing", () => {
 });
 
 describe("Angular showcase static suggestions", () => {
+  it("keeps all theme buttons available to the configured frontend tool agent", () => {
+    const config = suggestionsConfigForFeature("frontend-tools", "mastra")[0];
+    expect(config?.available).toBe("always");
+    expect(config?.consumerAgentId).toBe("frontend_tools");
+    expect(config?.suggestions.map(({ title }) => title)).toEqual([
+      "Sunset theme",
+      "Forest theme",
+      "Cosmic theme",
+    ]);
+    expect(
+      suggestionsConfigForFeature("frontend-tools", "pydantic-ai")[0]
+        ?.consumerAgentId,
+    ).toBe("frontend-tools");
+  });
+
   it("pins state-demo suggestions to their canonical prompts", () => {
     expect(
       suggestionsConfigForFeature("shared-state-streaming")[0]?.suggestions,

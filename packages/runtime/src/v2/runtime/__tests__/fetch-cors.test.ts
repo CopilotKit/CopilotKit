@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { handleCors, addCorsHeaders } from "../core/fetch-cors";
 import type { CopilotCorsConfig } from "../core/fetch-cors";
 
@@ -154,6 +154,92 @@ describe("fetch-cors", () => {
         "true",
       );
     });
+
+    it.each<[string, CopilotCorsConfig["origin"]]>([
+      ["a string", "https://example.com"],
+      ["an array", ["https://other.com", "https://example.com"]],
+      ["a function", (origin: string) => origin],
+    ])(
+      "echoes the requested headers when credentials are enabled and origin is %s",
+      (_, origin) => {
+        const request = new Request("http://localhost/api", {
+          method: "OPTIONS",
+          headers: {
+            Origin: "https://example.com",
+            "Access-Control-Request-Headers": "content-type,authorization",
+          },
+        });
+        const response = handleCors(request, { origin, credentials: true })!;
+        // Per Fetch spec, "*" is a literal header name on credentialed
+        // requests, so a wildcard here would make the browser block the real
+        // request.
+        expect(response.headers.get("Access-Control-Allow-Headers")).toBe(
+          "content-type,authorization",
+        );
+      },
+    );
+
+    it("omits Allow-Headers on a credentialed preflight that requests none", () => {
+      // Only safelisted headers are in play, and those need no Allow-Headers.
+      const request = new Request("http://localhost/api", {
+        method: "OPTIONS",
+        headers: { Origin: "https://example.com" },
+      });
+      const response = handleCors(request, {
+        origin: "https://example.com",
+        credentials: true,
+      })!;
+      expect(response.headers.has("Access-Control-Allow-Headers")).toBe(false);
+    });
+
+    it.each<[string, CopilotCorsConfig]>([
+      ["no origin", { credentials: true }],
+      ['origin "*"', { origin: "*", credentials: true }],
+      [
+        'an origin function returning "*"',
+        { origin: () => "*", credentials: true },
+      ],
+    ])(
+      "does not echo requested headers when credentials resolve to %s",
+      (_, config) => {
+        // These configurations do not name a specific origin, so echoing
+        // requested headers would let an arbitrary site send credentialed
+        // requests. (Without an origin the response carries no CORS headers
+        // at all, see the "credentials without a configured origin" suite.)
+        const request = new Request("http://localhost/api", {
+          method: "OPTIONS",
+          headers: {
+            Origin: "https://evil.example",
+            "Access-Control-Request-Headers": "content-type,authorization",
+          },
+        });
+        const response = handleCors(request, config)!;
+        expect(response.headers.get("Access-Control-Allow-Headers")).toBe("*");
+      },
+    );
+
+    it("keeps the wildcard header list without credentials", () => {
+      const request = new Request("http://localhost/api", {
+        method: "OPTIONS",
+        headers: { "Access-Control-Request-Headers": "content-type" },
+      });
+      const response = handleCors(request, {})!;
+      expect(response.headers.get("Access-Control-Allow-Headers")).toBe("*");
+    });
+
+    it("prefers configured allowHeaders over the requested headers", () => {
+      const request = new Request("http://localhost/api", {
+        method: "OPTIONS",
+        headers: { "Access-Control-Request-Headers": "x-other" },
+      });
+      const response = handleCors(request, {
+        credentials: true,
+        allowHeaders: ["Content-Type"],
+      })!;
+      expect(response.headers.get("Access-Control-Allow-Headers")).toBe(
+        "Content-Type",
+      );
+    });
   });
 
   describe("addCorsHeaders (response decoration)", () => {
@@ -200,6 +286,119 @@ describe("fetch-cors", () => {
       const config: CopilotCorsConfig = {};
       const result = addCorsHeaders(response, config, null);
       expect(result.headers.get("Vary")).toBeNull();
+    });
+  });
+
+  describe("credentials without a configured origin", () => {
+    // https://github.com/CopilotKit/CopilotKit/issues/8025
+    // Reflecting the request origin when `credentials` is on and `origin`
+    // is not configured answers every origin with
+    // `Access-Control-Allow-Origin: <that origin>` +
+    // `Access-Control-Allow-Credentials: true`, so any site can read
+    // authenticated responses. The documented contract requires an explicit
+    // origin with credentials, so no CORS headers are sent instead.
+
+    it("does not reflect the request origin on a preflight", () => {
+      const request = new Request("http://localhost/api", {
+        method: "OPTIONS",
+        headers: { Origin: "https://evil.example" },
+      });
+      const response = handleCors(request, { credentials: true })!;
+      expect(response.status).toBe(204);
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(
+        response.headers.get("Access-Control-Allow-Credentials"),
+      ).toBeNull();
+    });
+
+    // `resolveOrigin` maps every falsy origin to "*", so an empty string from
+    // `process.env.CORS_ORIGIN || ""` (or a null from parsed config) used to
+    // skip the guard and reflect the request origin with credentials.
+    it.each<[string, unknown]>([
+      ["an empty string", ""],
+      ["null", null],
+    ])("does not reflect the request origin when origin is %s", (_, origin) => {
+      const config = { credentials: true, origin } as CopilotCorsConfig;
+
+      const preflight = handleCors(
+        new Request("http://localhost/api", {
+          method: "OPTIONS",
+          headers: { Origin: "https://evil.example" },
+        }),
+        config,
+      )!;
+      expect(preflight.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(
+        preflight.headers.get("Access-Control-Allow-Credentials"),
+      ).toBeNull();
+
+      const decorated = addCorsHeaders(
+        new Response("ok", { status: 200 }),
+        config,
+        "https://evil.example",
+      );
+      expect(decorated.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(
+        decorated.headers.get("Access-Control-Allow-Credentials"),
+      ).toBeNull();
+    });
+
+    it("does not reflect the request origin on an actual response", () => {
+      const response = new Response("ok", { status: 200 });
+      const result = addCorsHeaders(
+        response,
+        { credentials: true },
+        "https://evil.example",
+      );
+      expect(result.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      expect(result.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+    });
+
+    it("warns once, not per request", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.resetModules();
+      try {
+        const { handleCors: freshHandleCors } =
+          await import("../core/fetch-cors");
+        for (let i = 0; i < 3; i++) {
+          const request = new Request("http://localhost/api", {
+            method: "OPTIONS",
+            headers: { Origin: "https://evil.example" },
+          });
+          freshHandleCors(request, { credentials: true });
+        }
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toMatch(
+          /credentials.*origin|origin.*credentials/i,
+        );
+      } finally {
+        warn.mockRestore();
+        vi.resetModules();
+      }
+    });
+
+    it("still reflects an explicit wildcard with credentials", () => {
+      // An explicit `origin: "*"` is a deliberate configuration; the
+      // Fetch-spec wildcard+credentials workaround keeps reflecting it.
+      const response = new Response("ok", { status: 200 });
+      const result = addCorsHeaders(
+        response,
+        { origin: "*", credentials: true },
+        "https://example.com",
+      );
+      expect(result.headers.get("Access-Control-Allow-Origin")).toBe(
+        "https://example.com",
+      );
+      expect(result.headers.get("Access-Control-Allow-Credentials")).toBe(
+        "true",
+      );
+    });
+
+    it("keeps permissive CORS when credentials are off", () => {
+      const response = new Response("ok", { status: 200 });
+      const result = addCorsHeaders(response, {}, "https://example.com");
+      expect(result.headers.get("Access-Control-Allow-Origin")).toBe("*");
+      expect(result.headers.get("Access-Control-Allow-Credentials")).toBeNull();
     });
   });
 });

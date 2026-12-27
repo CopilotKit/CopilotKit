@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { InspectorLearningSnapshotV1 } from "@copilotkit/shared";
+import type {
+  InspectorLearningInsight,
+  InspectorLearningSnapshotV1,
+} from "@copilotkit/shared";
 import type { CpkLearningView } from "./learning-view.js";
 import { deriveLearningViewState } from "./learning-view.js";
 
@@ -281,8 +284,8 @@ describe("Learning results hierarchy", () => {
     await view.updateComplete;
 
     const unavailable = view.shadowRoot!.querySelector(".evidence-unavailable");
-    expect(unavailable?.textContent?.trim()).toBe(
-      "Evidence is no longer available",
+    expect(unavailable?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "1 Thread is no longer available",
     );
     expect(unavailable?.querySelector("button, a")).toBeNull();
     const accessible =
@@ -290,6 +293,311 @@ describe("Learning results hierarchy", () => {
     expect(accessible?.textContent).toContain("Thread thread-a");
     expect(view.shadowRoot!.textContent).not.toContain("message-accessible");
     view.remove();
+  });
+
+  it("counts and links Trajectory evidence when an Insight cites no Thread", async () => {
+    const view = await renderResults();
+    view.snapshot = snapshot({
+      configuration: {
+        state: "configured",
+        container: { id: "container-1", name: "Production" },
+      },
+      insightsPage: {
+        page: 1,
+        pageSize: 4,
+        total: 1,
+        totalPages: 1,
+        items: [
+          {
+            id: "insight-trajectory",
+            statement: "Users switch the theme before they start.",
+            impact: "Default to the dark theme.",
+            totalThreadCount: 0,
+            evidenceTruncated: false,
+            evidence: [],
+            totalTrajectoryCount: 2,
+            trajectoryEvidence: [
+              {
+                status: "available",
+                trajectoryId: "0190a3b4-0000-7000-8000-000000000001",
+                eventCount: 2,
+                url: "https://app.copilotkit.ai/o/acme/checkout/trajectories/0190a3b4-0000-7000-8000-000000000001?event=901",
+              },
+              { status: "unavailable" },
+            ],
+          },
+        ],
+      },
+    });
+    const opened: unknown[] = [];
+    view.addEventListener("learning-web-link", (event) => {
+      opened.push((event as CustomEvent).detail);
+    });
+    await view.updateComplete;
+
+    const row =
+      view.shadowRoot!.querySelector<HTMLButtonElement>(".insight-row");
+    expect(row?.querySelector(".evidence-count")?.textContent).toMatch(
+      /^\s*2\s*Trajectories\s*$/,
+    );
+    row?.click();
+    await view.updateComplete;
+    const link =
+      view.shadowRoot!.querySelector<HTMLAnchorElement>("a.evidence-link");
+    expect(link?.href).toBe(
+      "https://app.copilotkit.ai/o/acme/checkout/trajectories/0190a3b4-0000-7000-8000-000000000001?event=901",
+    );
+    expect(link?.target).toBe("_blank");
+    expect(link?.rel.split(/\s+/).sort()).toEqual(["noopener", "noreferrer"]);
+    const createdAt = new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(new Date(0x0190a3b40000));
+    expect(link?.textContent).toContain(`Trajectory · ${createdAt}`);
+    expect(link?.querySelector(".evidence-id")?.textContent).toBe("00000001");
+    expect(link?.title).toBe("0190a3b4-0000-7000-8000-000000000001");
+    expect(link?.textContent).toContain("2 cited events");
+    expect(link?.textContent).toContain("Open Trajectory");
+    expect(
+      view.shadowRoot!.querySelectorAll(".evidence-unavailable"),
+    ).toHaveLength(1);
+    link?.addEventListener("click", (event) => event.preventDefault());
+    link?.click();
+    expect(opened).toEqual([{ category: "trajectory" }]);
+    view.remove();
+  });
+
+  it("counts cited Trajectories from the evidence when the total is absent", async () => {
+    const view = await renderResults();
+    view.snapshot = snapshot({
+      ...resultSnapshot,
+      insightsPage: {
+        ...resultSnapshot.insightsPage,
+        items: [
+          {
+            id: "insight-evidence-only",
+            statement: "Shoppers open the size guide before they pick a size.",
+            impact: "Link the size guide next to the size picker.",
+            totalThreadCount: 0,
+            evidenceTruncated: false,
+            evidence: [],
+            trajectoryEvidence: [{ status: "unavailable" }],
+          },
+        ],
+      },
+    });
+    await view.updateComplete;
+
+    expect(
+      view.shadowRoot!.querySelector(".insight-row .evidence-count")
+        ?.textContent,
+    ).toMatch(/^\s*1\s*Trajectory\s*$/);
+    view.remove();
+  });
+
+  it("shows Thread and Trajectory counts together for mixed evidence", async () => {
+    const view = await renderResults();
+    const mixed = {
+      id: "insight-mixed",
+      statement: "Users ask before they switch the theme.",
+      impact: "Offer the theme in chat.",
+      totalThreadCount: 2,
+      evidenceTruncated: false,
+      evidence: [],
+      totalTrajectoryCount: 1,
+      trajectoryEvidence: [
+        {
+          status: "available" as const,
+          trajectoryId: "trajectory-1",
+          eventCount: 1,
+          url: "https://app.copilotkit.ai/o/acme/checkout/trajectories/trajectory-1",
+        },
+      ],
+    };
+    view.snapshot = snapshot({
+      ...resultSnapshot,
+      skillsPage: {
+        ...resultSnapshot.skillsPage,
+        items: [
+          {
+            ...resultSnapshot.skillsPage.items[0]!,
+            sourceInsight: { ...mixed, id: "source-mixed" },
+          },
+        ],
+      },
+      insightsPage: { ...resultSnapshot.insightsPage, items: [mixed] },
+    });
+    await view.updateComplete;
+
+    expect(
+      view.shadowRoot!.querySelector(".insight-row .evidence-count")
+        ?.textContent,
+    ).toMatch(/2\s*Threads\s*·\s*1\s*Trajectory/);
+    expect(
+      view.shadowRoot!.querySelector(".skill-lineage small")?.textContent,
+    ).toMatch(/2\s*Threads\s*·\s*1\s*Trajectory/);
+    view.remove();
+  });
+
+  describe("evidence panel", () => {
+    const trajectory = (index: number) => {
+      const trajectoryId = `0190a3b4-0000-7000-8000-${String(index).padStart(12, "0")}`;
+      return {
+        status: "available" as const,
+        trajectoryId,
+        eventCount: 1,
+        url: `https://app.copilotkit.ai/o/acme/checkout/trajectories/${trajectoryId}`,
+      };
+    };
+    const thread = (index: number) => ({
+      status: "available" as const,
+      threadId: `thread-${index}`,
+      threadName: `Thread name ${index}`,
+      messageIds: [`message-${index}`],
+      updatedAt: "2026-03-10T09:15:00.000Z",
+    });
+
+    async function openEvidence(
+      insight: Partial<InspectorLearningInsight>,
+    ): Promise<CpkLearningView> {
+      const view = await renderResults();
+      view.snapshot = snapshot({
+        ...resultSnapshot,
+        insightsPage: {
+          ...resultSnapshot.insightsPage,
+          items: [
+            {
+              id: "insight-panel",
+              statement: "Shoppers compare plans before they upgrade.",
+              impact: "Show the plan table first.",
+              totalThreadCount: 0,
+              evidenceTruncated: false,
+              evidence: [],
+              ...insight,
+            },
+          ],
+        },
+      });
+      await view.updateComplete;
+      view
+        .shadowRoot!.querySelector<HTMLButtonElement>(".insight-row")!
+        .click();
+      await view.updateComplete;
+      return view;
+    }
+
+    const text = (element: Element | null | undefined) =>
+      element?.textContent?.replace(/\s+/g, " ").trim();
+
+    it("shows the first rows of each kind and toggles the rest", async () => {
+      const view = await openEvidence({
+        totalTrajectoryCount: 14,
+        trajectoryEvidence: Array.from({ length: 14 }, (_, index) =>
+          trajectory(index + 1),
+        ),
+      });
+      const rows = () =>
+        view.shadowRoot!.querySelectorAll("a.evidence-link").length;
+      expect(rows()).toBe(10);
+      const more =
+        view.shadowRoot!.querySelector<HTMLButtonElement>(".evidence-more");
+      expect(text(more)).toBe("Show 4 more Trajectories");
+      expect(more?.getAttribute("aria-expanded")).toBe("false");
+
+      more!.click();
+      await view.updateComplete;
+      expect(rows()).toBe(14);
+      expect(text(view.shadowRoot!.querySelector(".evidence-more"))).toBe(
+        "Show fewer Trajectories",
+      );
+      view.remove();
+    });
+
+    it("collapses unavailable evidence into one line per kind", async () => {
+      const view = await openEvidence({
+        totalThreadCount: 2,
+        evidence: [thread(1), { status: "unavailable" }],
+        totalTrajectoryCount: 3,
+        trajectoryEvidence: [
+          trajectory(1),
+          { status: "unavailable" },
+          { status: "unavailable" },
+        ],
+      });
+      expect(
+        [...view.shadowRoot!.querySelectorAll(".evidence-unavailable")].map(
+          text,
+        ),
+      ).toEqual([
+        "1 Thread is no longer available",
+        "2 Trajectories are no longer available",
+      ]);
+      expect(
+        [...view.shadowRoot!.querySelectorAll(".evidence-group-heading")].map(
+          text,
+        ),
+      ).toEqual(["Threads", "Trajectories"]);
+      view.remove();
+    });
+
+    it("omits kind headings when only one kind is cited", async () => {
+      const view = await openEvidence({
+        totalThreadCount: 1,
+        evidence: [thread(1)],
+      });
+      expect(
+        view.shadowRoot!.querySelector(".evidence-group-heading"),
+      ).toBeNull();
+      view.remove();
+    });
+
+    it("states how much of a shortened response is listed", async () => {
+      const view = await openEvidence({
+        evidenceTruncated: true,
+        totalThreadCount: 1,
+        evidence: [thread(1)],
+        totalTrajectoryCount: 412,
+        trajectoryEvidence: [trajectory(1), trajectory(2)],
+      });
+      expect(text(view.shadowRoot!.querySelector(".evidence-coverage"))).toBe(
+        "Showing 2 of 412 Trajectories",
+      );
+      expect(view.shadowRoot!.textContent).not.toContain(
+        "Evidence response shortened",
+      );
+      view.remove();
+    });
+
+    it("keeps the shortened note when every source is listed", async () => {
+      const view = await openEvidence({
+        evidenceTruncated: true,
+        totalThreadCount: 1,
+        evidence: [thread(1)],
+      });
+      expect(view.shadowRoot!.querySelector(".evidence-coverage")).toBeNull();
+      expect(view.shadowRoot!.textContent).toContain(
+        "Evidence response shortened",
+      );
+      view.remove();
+    });
+
+    it("falls back to the id tail for Trajectory ids that are not UUIDv7", async () => {
+      const view = await openEvidence({
+        totalTrajectoryCount: 1,
+        trajectoryEvidence: [
+          {
+            ...trajectory(1),
+            trajectoryId: "0190a3b4-0000-4000-8000-0000000000aa",
+          },
+        ],
+      });
+      const link = view.shadowRoot!.querySelector("a.evidence-link");
+      expect(text(link)).toContain("Trajectory 000000aa · 1 cited event");
+      expect(link?.querySelector(".evidence-id")).toBeNull();
+      view.remove();
+    });
   });
 });
 
@@ -384,10 +692,19 @@ describe("Learning setup progress", () => {
     const view = await renderProgress(snapshot(), true);
     expect(view.shadowRoot!.textContent).toContain("1 of 3 steps");
     expect(view.shadowRoot!.textContent).toContain(
-      "Waiting for Automatic Learning setup",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(view.shadowRoot!.textContent).toContain("Copy the setup prompt");
-    expect(view.shadowRoot!.textContent).toContain("Set up Automatic Learning");
+    expect(view.shadowRoot!.textContent).toContain("Run the setup prompt");
+    expect(view.shadowRoot!.textContent).toContain(
+      "The setup prompt reports that Automatic Learning is not offered right now. Nothing in your project changes.",
+    );
+    // The prompt never sets Learning up, so the page must not promise to
+    // continue on its own.
+    expect(view.shadowRoot!.textContent).not.toContain("will continue");
+    expect(view.shadowRoot!.textContent).not.toContain(
+      "Waiting for Automatic Learning setup",
+    );
     expect(view.shadowRoot!.textContent).toContain(
       "Nice work. You’ve completed the first step.",
     );
@@ -413,6 +730,69 @@ describe("Learning setup progress", () => {
       view.shadowRoot!.querySelector<HTMLButtonElement>("button[disabled]")
         ?.textContent,
     ).toContain("Analyze Threads");
+    view.remove();
+  });
+
+  it("shows the plan status without Retry when the Runtime answers 404", async () => {
+    const view = document.createElement("cpk-learning-view") as CpkLearningView;
+    view.supported = true;
+    view.error =
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.";
+    view.notOffered = true;
+    document.body.append(view);
+    await view.updateComplete;
+    const text = view.shadowRoot!.textContent ?? "";
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
+    expect(text).toContain(
+      "Skills you already published keep reaching your agent.",
+    );
+    expect(text).not.toContain("Automatic Learning data is unavailable");
+    expect(
+      [...view.shadowRoot!.querySelectorAll("button")].map((button) =>
+        button.textContent?.trim(),
+      ),
+    ).not.toContain("Retry");
+    view.remove();
+  });
+
+  it("keeps Retry for a transient Learning failure", async () => {
+    const view = document.createElement("cpk-learning-view") as CpkLearningView;
+    view.supported = true;
+    view.error = "Learning status unavailable";
+    document.body.append(view);
+    await view.updateComplete;
+    expect(view.shadowRoot!.textContent).toContain(
+      "Automatic Learning data is unavailable",
+    );
+    const retry = vi.fn();
+    view.addEventListener("learning-retry", retry);
+    [...view.shadowRoot!.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "Retry")
+      ?.click();
+    expect(retry).toHaveBeenCalledOnce();
+    view.remove();
+  });
+
+  it("drops Retry from the refresh strip when Learning is not offered", async () => {
+    const view = await renderProgress(
+      snapshot({
+        configuration: {
+          state: "configured",
+          container: { id: "container-1", name: "Production" },
+        },
+      }),
+    );
+    view.error =
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.";
+    view.notOffered = true;
+    await view.updateComplete;
+    const strip = view.shadowRoot!.querySelector(".retry-strip");
+    expect(strip?.textContent).toContain(
+      "Skills you already published keep reaching your agent.",
+    );
+    expect(strip?.querySelector("button")).toBeNull();
     view.remove();
   });
 

@@ -1,3 +1,9 @@
+import {
+  publicProbeUrl,
+  publicSurface,
+  observePublicTransport,
+} from "../helpers/public-buttons.js";
+import { withA2uiFormat } from "../helpers/a2ui-format.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -49,6 +55,10 @@ import type { ProbeDriver } from "../types.js";
 import type { Logger, ProbeContext, ProbeResult } from "../../types/index.js";
 import type { BrowserPool } from "../helpers/browser-pool.js";
 import { clearRemoteThreads } from "../helpers/clear-remote-threads.js";
+import {
+  captureProbeThreads,
+  cleanupProbeThreads,
+} from "../helpers/probe-langgraph-threads.js";
 import type playwright from "playwright";
 
 /**
@@ -97,6 +107,7 @@ const inputSchema = z
   .object({
     key: z.string().min(1),
     backendUrl: z.string().url().optional(),
+    a2uiFormat: z.enum(["express", "direct_json"]).optional(),
     publicUrl: z.string().url().optional(),
     name: z.string().optional(),
     features: z.array(z.string()).optional(),
@@ -152,6 +163,7 @@ type E2eFullDriverInput = z.infer<typeof inputSchema>;
  * Diagnostic only — not consumed by dashboard rollup.
  */
 export interface E2eFullFeatureSignal {
+  functional?: ConversationResult["functional"];
   slug: string;
   featureType: string;
   backendUrl: string;
@@ -204,6 +216,7 @@ export interface E2eFullAggregateSignal {
  * Minimal page surface the driver depends on. Exported as `E2eFullPage`.
  */
 export interface E2eFullPage extends Page {
+  publicPage?: PlaywrightPage;
   goto(
     url: string,
     opts?: {
@@ -223,7 +236,7 @@ export interface E2eFullPage extends Page {
   route?(
     url: string | RegExp,
     handler: (
-      route: { continue(): Promise<void> },
+      route: { continue(options?: { postData?: string }): Promise<void> },
       request: { url(): string; method(): string; postData(): string | null },
     ) => void | Promise<void>,
   ): Promise<unknown>;
@@ -474,6 +487,23 @@ export function resolveAimockStrictHeaders(
 }
 
 /**
+ * Whether this environment replays `slug`'s audio transcription from aimock.
+ * SHOWCASE_VOICE_TRANSCRIPTION_REPLAY lists the integration slugs
+ * (comma-separated) whose transcription client points at aimock here, and
+ * only those let the voice script upload its sample. A runtime's `/info`
+ * reporting transcription on is not enough: it may use a real provider.
+ */
+export function resolveTranscriptionReplay(
+  slug: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return (env.SHOWCASE_VOICE_TRANSCRIPTION_REPLAY ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .includes(slug);
+}
+
+/**
  * Default Playwright-backed launcher. Sets X-AIMock-Strict header at the
  * browser level. Per-context headers (X-AIMock-Context, X-Test-Id) are
  * set per-feature in newContext calls from the feature loop.
@@ -526,6 +556,7 @@ const defaultLauncher: E2eFullBrowserLauncher =
             });
 
             const wrapped: E2eFullPage = {
+              publicPage: page,
               waitForSelector: (s, o) => page.waitForSelector(s, o),
               fill: (s, v, o) => page.fill(s, v, o),
               press: (s, k, o) => page.press(s, k, o),
@@ -665,6 +696,7 @@ export function createPooledE2eFullLauncher(
             });
 
             const wrapped: E2eFullPage = {
+              publicPage: page,
               waitForSelector: (s, o) => page.waitForSelector(s, o),
               fill: (s, v, o) => page.fill(s, v, o),
               press: (s, k, o) => page.press(s, k, o),
@@ -1197,7 +1229,15 @@ export function createE2eFullDriver(
           const route = (script.preNavigateRoute ?? defaultRoute)(ft, {
             demos: input.demos,
           });
-          const url = `${backendUrl}${route}`;
+          const demoUrl = `${backendUrl}${route}`;
+          const url = script.canonical
+            ? publicProbeUrl(
+                demoUrl,
+                "react",
+                slug,
+                ctx.env.SHOWCASE_PUBLIC_URL,
+              )
+            : withA2uiFormat(demoUrl, input.a2uiFormat);
 
           await sem.acquire();
           const featureStart = Date.now();
@@ -1276,13 +1316,13 @@ export function createE2eFullDriver(
                 once: true,
               });
 
-            // Retry logic — same as e2e-deep: retry once on transient
-            // failures (goto-error, conversation-error) that lasted at
-            // least 2s.
-            const RETRY_ELIGIBLE_ERROR_CLASSES = new Set<string>([
-              "goto-error",
-              "conversation-error",
-            ]);
+            // Navigation can fail before a button is exercised. Once a public
+            // action fails, a fresh page must not erase that failure (#8786).
+            const RETRY_ELIGIBLE_ERROR_CLASSES = new Set<string>(
+              script.canonical
+                ? ["goto-error"]
+                : ["goto-error", "conversation-error"],
+            );
             const RETRY_MIN_DURATION_MS = 2_000;
             const runOnce = async (): Promise<
               Awaited<ReturnType<typeof runFeature>>
@@ -1306,6 +1346,7 @@ export function createE2eFullDriver(
                 );
               const runFeaturePromise = runFeature({
                 browser: browserRef,
+                demoUrl,
                 url,
                 slug,
                 featureType: ft,
@@ -1315,6 +1356,8 @@ export function createE2eFullDriver(
                   integrationSlug: slug,
                   featureType: ft,
                   baseUrl: backendUrl,
+                  a2uiFormat: input.a2uiFormat,
+                  transcriptionReplay: resolveTranscriptionReplay(slug),
                 },
                 abortSignal: attemptAbort.signal,
                 logger: ctx.logger,
@@ -1397,6 +1440,59 @@ export function createE2eFullDriver(
               abort.signal.removeEventListener("abort", onParentAbort);
             }
 
+            // CVDIAG: post-run aimock-journal join. Best-effort (never
+            // throws into the probe), EXCEPT that a journal read rejected for
+            // auth fails the verdict below: the deployed aimock requires
+            // AIMOCK_API_KEY, and a green without the journal is unproven.
+            // The join runs BEFORE the green side-emit so a rejected read can
+            // still turn the row red.
+            const journal = await joinAimockJournal({
+              ctx,
+              diagPb,
+              aimockBaseUrl,
+              runId,
+              slug,
+              featureType: ft,
+              rowPrefix,
+              cvComponent,
+              testId: buildE2eTestId(slug, runId),
+              featureOk: featureResult.ok,
+              featureError: featureResult.ok
+                ? undefined
+                : featureResult.errorDesc,
+            });
+
+            if (featureResult.ok && journal.authFailure) {
+              const errorDesc = `aimock journal auth failed: ${journal.authFailure}`;
+              await sideEmit(ctx, {
+                key: sideKey,
+                state: "red",
+                signal: {
+                  slug,
+                  featureType: ft,
+                  backendUrl,
+                  url,
+                  fixtureFile: script.fixtureFile,
+                  functional: featureResult.conversation.functional,
+                  turns_completed: featureResult.conversation.turns_completed,
+                  total_turns: featureResult.conversation.total_turns,
+                  turn_durations_ms:
+                    featureResult.conversation.turn_durations_ms,
+                  errorDesc,
+                  errorClass: AIMOCK_JOURNAL_AUTH_ERROR_CLASS,
+                },
+                observedAt: ctx.now().toISOString(),
+              });
+              ctx.logger.info("probe.e2e-full.feature-complete", {
+                slug,
+                featureType: ft,
+                pass: false,
+                errorDesc,
+                durationMs: Date.now() - featureStart,
+              });
+              return { ft, ok: false as const, errorDesc };
+            }
+
             if (featureResult.ok) {
               await sideEmit(ctx, {
                 key: sideKey,
@@ -1407,6 +1503,7 @@ export function createE2eFullDriver(
                   backendUrl,
                   url,
                   fixtureFile: script.fixtureFile,
+                  functional: featureResult.conversation.functional,
                   turns_completed: featureResult.conversation.turns_completed,
                   total_turns: featureResult.conversation.total_turns,
                   turn_durations_ms:
@@ -1419,20 +1516,6 @@ export function createE2eFullDriver(
                 featureType: ft,
                 pass: true,
                 durationMs: Date.now() - featureStart,
-              });
-              // CVDIAG: post-run aimock-journal join. Best-effort; never
-              // throws into the probe (own try/catch inside).
-              await joinAimockJournal({
-                ctx,
-                diagPb,
-                aimockBaseUrl,
-                runId,
-                slug,
-                featureType: ft,
-                rowPrefix,
-                cvComponent,
-                testId: buildE2eTestId(slug, runId),
-                featureOk: true,
               });
               return { ft, ok: true as const };
             } else {
@@ -1460,6 +1543,7 @@ export function createE2eFullDriver(
                     backendUrl,
                     url,
                     fixtureFile: script.fixtureFile,
+                    functional: featureResult.conversation?.functional,
                     turns_completed:
                       featureResult.conversation?.turns_completed,
                     total_turns: featureResult.conversation?.total_turns,
@@ -1480,23 +1564,10 @@ export function createE2eFullDriver(
                 errorDesc: featureResult.errorDesc,
                 durationMs: Date.now() - featureStart,
               });
-              // CVDIAG: post-run aimock-journal join. On the failure path
-              // this is the load-bearing case — it reveals whether the
+              // The journal join above already ran; on the failure path it
+              // is the load-bearing case — it reveals whether the
               // x-aimock-context header actually ARRIVED at aimock (vs the
-              // 503 no_fixture_match the incident shows). Best-effort.
-              await joinAimockJournal({
-                ctx,
-                diagPb,
-                aimockBaseUrl,
-                runId,
-                slug,
-                featureType: ft,
-                rowPrefix,
-                cvComponent,
-                testId: buildE2eTestId(slug, runId),
-                featureOk: false,
-                featureError: featureResult.errorDesc,
-              });
+              // 503 no_fixture_match the incident shows).
               return {
                 ft,
                 ok: false as const,
@@ -1648,6 +1719,7 @@ export function createE2eFullDriver(
  * isolation.
  */
 async function runFeature(opts: {
+  demoUrl: string;
   browser: E2eFullBrowser;
   url: string;
   slug: string;
@@ -1743,6 +1815,7 @@ async function runFeature(opts: {
 
   let context: E2eFullBrowserContext | undefined;
   let page: E2eFullPage | undefined;
+  let threadIds = new Set<string>();
   try {
     // D6 sets per-feature context headers: X-AIMock-Context and X-Test-Id.
     //
@@ -1778,6 +1851,7 @@ async function runFeature(opts: {
       }),
     );
     page = await context.newPage();
+    threadIds = await captureProbeThreads(page, testId);
 
     logger.debug("probe.e2e-full.runFeature.navigating", {
       url,
@@ -1789,12 +1863,26 @@ async function runFeature(opts: {
     // CVDIAG probe.start — record entry for THIS cell's test_id.
     cvdiag?.start(url, { width: 1280, height: 720 });
 
+    const raw = script.canonical ? page.publicPage : undefined;
+    if (script.canonical && !raw) throw new Error("public page unavailable");
+    let frame: playwright.Frame | undefined;
+    const observePublic = raw
+      ? observePublicTransport(raw, () => frame)
+      : undefined;
     const navStartMs = nowMonoMs();
     try {
-      await page.goto(url, {
-        waitUntil: "load",
-        timeout: pageTimeoutMs,
-      });
+      if (raw) {
+        const response = await raw.goto(url, {
+          waitUntil: "load",
+          timeout: pageTimeoutMs,
+        });
+        if (!response?.ok()) throw new Error("public navigation failed");
+        frame = await publicSurface(raw, url, opts.demoUrl, pageTimeoutMs);
+      } else
+        await page.goto(url, {
+          waitUntil: "load",
+          timeout: pageTimeoutMs,
+        });
       logger.debug("probe.e2e-full.runFeature.navigation-complete", { url });
       // CVDIAG probe.navigate.complete — nav timing (the d6 launcher's goto
       // resolves void, so HTTP status is unavailable here → null).
@@ -1827,23 +1915,29 @@ async function runFeature(opts: {
     });
     let hydrated = false;
     try {
-      await page.waitForFunction(
-        () => {
-          const win = globalThis as unknown as {
-            document: {
-              querySelector(sel: string): object | null;
+      if (frame)
+        await frame.waitForSelector(
+          '[data-testid="copilot-suggestions"] button',
+          { timeout: 15000 },
+        );
+      else
+        await page.waitForFunction(
+          () => {
+            const win = globalThis as unknown as {
+              document: {
+                querySelector(sel: string): object | null;
+              };
             };
-          };
-          const el = win.document.querySelector(
-            '[data-testid="copilot-chat-textarea"], [data-testid="copilot-chat"] textarea, textarea',
-          );
-          if (!el) return false;
-          return Object.getOwnPropertyNames(el).some((k) =>
-            k.startsWith("__react"),
-          );
-        },
-        { timeout: 15_000 },
-      );
+            const el = win.document.querySelector(
+              '[data-testid="copilot-chat-textarea"], [data-testid="copilot-chat"] textarea, textarea',
+            );
+            if (!el) return false;
+            return Object.getOwnPropertyNames(el).some((k) =>
+              k.startsWith("__react"),
+            );
+          },
+          { timeout: 15_000 },
+        );
       hydrated = true;
       logger.debug("probe.e2e-full.runFeature.hydration-detected", {
         url,
@@ -1884,7 +1978,9 @@ async function runFeature(opts: {
     // default turn sequence with one `{ input: <string> }` per env
     // message so per-scenario test inputs flow through ONE channel
     // rather than scattering test logic across each defect commit.
-    const turnsOverride = messagesOverrideFromEnv();
+    const turnsOverride = script.canonical
+      ? undefined
+      : messagesOverrideFromEnv();
     const turns = turnsOverride ?? defaultTurns;
     logger.debug("probe.e2e-full.runFeature.turns-built", {
       turnCount: turns.length,
@@ -1911,7 +2007,20 @@ async function runFeature(opts: {
       cvdiag.messageSend(0, totalInputChars);
     }
 
-    const conversation = await runConversation(page, turns);
+    const conversation = await runConversation(
+      frame ?? page,
+      turns,
+      script.canonical
+        ? {
+            executionMode: "public-pill",
+            canonical: script.canonical,
+            observePublic,
+          }
+        : {},
+    );
+    if (conversation.functional)
+      conversation.functional.surface =
+        url === opts.demoUrl ? "direct" : "preview";
 
     if (conversation.failure_turn !== undefined) {
       logger.debug("probe.e2e-full.runFeature.conversation-failed", {
@@ -2027,6 +2136,7 @@ async function runFeature(opts: {
         /* browser.close() in outer finally picks up remnants */
       }
     }
+    await cleanupProbeThreads(buildCtx.baseUrl, testId, threadIds, logger);
   }
 }
 
@@ -2207,6 +2317,20 @@ function readHeaderCI(
 }
 
 /**
+ * Result of the post-run journal join. `authFailure` is set only when aimock
+ * rejected the journal read for auth (401/403: key missing or wrong). Every
+ * other journal problem stays best-effort and leaves it unset.
+ */
+export interface AimockJournalJoinOutcome {
+  authFailure?: string;
+}
+
+const NO_JOURNAL_AUTH_FAILURE: AimockJournalJoinOutcome = {};
+
+/** errorClass on a feature row failed only because the journal read was rejected for auth. */
+export const AIMOCK_JOURNAL_AUTH_ERROR_CLASS = "aimock-journal-auth";
+
+/**
  * CVDIAG post-run aimock-journal join. After a feature run completes, fetch
  * the aimock journal and find the entry for THIS run (matched by
  * `x-aimock-context === slug` AND `x-diag-run-id === runId`). Determine
@@ -2220,8 +2344,12 @@ function readHeaderCI(
  * Strictly best-effort: the whole body is wrapped so a journal-fetch failure
  * (endpoint missing, network error, parse error) emits a CVDIAG status=error
  * line and a swallowed `writeDiagEvent`, but NEVER throws into the probe.
+ * The one exception to best-effort: a journal read rejected for auth is
+ * returned as `authFailure`, and the caller fails the feature verdict.
+ *
+ * Exported for tests.
  */
-async function joinAimockJournal(opts: {
+export async function joinAimockJournal(opts: {
   ctx: ProbeContext;
   diagPb?: DiagSinkClient;
   aimockBaseUrl?: string;
@@ -2233,7 +2361,7 @@ async function joinAimockJournal(opts: {
   testId: string;
   featureOk: boolean;
   featureError?: string;
-}): Promise<void> {
+}): Promise<AimockJournalJoinOutcome> {
   const {
     ctx,
     diagPb,
@@ -2263,32 +2391,52 @@ async function joinAimockJournal(opts: {
           error: "aimock base url unset (AIMOCK_URL / AIMOCK_URL_LOCAL)",
         }),
       );
-      return;
+      return NO_JOURNAL_AUTH_FAILURE;
     }
 
     const fetchImpl = ctx.fetchImpl ?? globalThis.fetch;
     const journalUrl = `${aimockBaseUrl.replace(/\/+$/, "")}/__aimock/journal`;
+    // The deployed aimock enforces inbound auth (AIMOCK_API_KEYS) on every
+    // route except GET /health, /ready and /metrics, the control API
+    // included. AIMOCK_API_KEY is the aimock client credential; it is unset
+    // for a local aimock, which runs without inbound auth.
+    const aimockApiKey = ctx.env.AIMOCK_API_KEY?.trim();
     // Bound the journal fetch: a reachable-but-hung aimock journal endpoint
     // must not stall the probe run. On timeout the fetch rejects with a
     // TimeoutError, which the surrounding catch turns into a status=error
     // CVDIAG line (pure instrumentation — never breaks the probe).
     const res = await fetchImpl(journalUrl, {
-      headers: { accept: "application/json" },
+      headers: {
+        accept: "application/json",
+        ...(aimockApiKey ? { authorization: `Bearer ${aimockApiKey}` } : {}),
+      },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) {
-      ctx.logger.warn(
-        formatCvdiag({
-          component: cvComponent,
-          boundary: "cv-verdict",
-          runId,
-          aimockContext: slug,
-          testId,
-          status: "error",
-          error: `journal fetch ${res.status}`,
-        }),
-      );
-      return;
+      // A rejected credential silently disables every CV verdict join, so it
+      // is logged at error level (and names the cause) instead of joining the
+      // routine best-effort warnings below.
+      const authRejected = res.status === 401 || res.status === 403;
+      const authFailure = authRejected
+        ? `journal fetch ${res.status}: aimock rejected the control credential (AIMOCK_API_KEY ${aimockApiKey ? "rejected" : "unset"})`
+        : undefined;
+      const line = formatCvdiag({
+        component: cvComponent,
+        boundary: "cv-verdict",
+        runId,
+        aimockContext: slug,
+        testId,
+        status: "error",
+        error: authFailure ?? `journal fetch ${res.status}`,
+      });
+      if (authFailure) {
+        ctx.logger.error(line);
+        // Missing or rejected journal auth fails the feature verdict: without
+        // the journal the CV join cannot run, so a green would be unproven.
+        return { authFailure };
+      }
+      ctx.logger.warn(line);
+      return NO_JOURNAL_AUTH_FAILURE;
     }
 
     const body = (await res.json()) as unknown;
@@ -2344,7 +2492,7 @@ async function joinAimockJournal(opts: {
           error: "no aimock journal entry for run",
         });
       }
-      return;
+      return NO_JOURNAL_AUTH_FAILURE;
     }
 
     const headerValue = readHeaderCI(entry.headers, X_AIMOCK_CONTEXT);
@@ -2416,6 +2564,7 @@ async function joinAimockJournal(opts: {
       }),
     );
   }
+  return NO_JOURNAL_AUTH_FAILURE;
 }
 
 async function sideEmit(

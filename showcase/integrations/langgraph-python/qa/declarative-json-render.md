@@ -1,4 +1,4 @@
-# QA: BYOC json-render — LangGraph (Python)
+# QA: BYOC json-render — LangChain (Python)
 
 ## Prerequisites
 

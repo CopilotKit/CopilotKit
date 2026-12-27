@@ -1,4 +1,4 @@
-# QA: Tool Rendering — LangGraph (Python)
+# QA: Tool Rendering — LangChain (Python)
 
 ## Prerequisites
 

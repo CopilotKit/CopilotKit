@@ -7,6 +7,11 @@
  */
 
 export interface CopilotCorsConfig {
+  /**
+   * Allowed origin(s) for CORS. Required when `credentials` is true: with no
+   * origin configured, credentialed requests get no CORS headers rather than
+   * a reflection of the request origin.
+   */
   origin?: string | string[] | ((origin: string) => string | null);
   credentials?: boolean;
   allowMethods?: string[];
@@ -25,6 +30,19 @@ const DEFAULT_METHODS = [
   "OPTIONS",
 ];
 const DEFAULT_HEADERS = ["*"];
+
+let warnedCredentialsWithoutOrigin = false;
+
+function warnCredentialsWithoutOrigin(): void {
+  if (warnedCredentialsWithoutOrigin) return;
+  warnedCredentialsWithoutOrigin = true;
+  console.warn(
+    "@copilotkit/runtime: cors.credentials is enabled without cors.origin. " +
+      "Reflecting the request origin would allow any site to read " +
+      "credentialed responses, so no CORS headers are sent. Set cors.origin " +
+      "to the allowed origin (see the runtime server adapter docs).",
+  );
+}
 
 function resolveOrigin(
   config: CopilotCorsConfig,
@@ -52,6 +70,17 @@ function setCorsHeaders(
   config: CopilotCorsConfig,
   requestOrigin: string | null,
 ): void {
+  // Credentials without a configured origin can only be honored by reflecting
+  // the request's own origin, which lets any site read authenticated
+  // responses (the docs require an explicit origin with credentials).
+  // Send no CORS headers instead of reflecting. `!config.origin` rather than
+  // `=== undefined` because `resolveOrigin` treats every falsy origin as "*",
+  // and `process.env.CORS_ORIGIN || ""` hands us an empty string.
+  if (config.credentials && !config.origin) {
+    warnCredentialsWithoutOrigin();
+    return;
+  }
+
   let allowedOrigin = resolveOrigin(config, requestOrigin);
   if (!allowedOrigin) return;
 
@@ -104,8 +133,28 @@ export function handleCors(
   const methods = config.allowMethods ?? DEFAULT_METHODS;
   headers.set("Access-Control-Allow-Methods", methods.join(", "));
 
-  const allowHeaders = config.allowHeaders ?? DEFAULT_HEADERS;
-  headers.set("Access-Control-Allow-Headers", allowHeaders.join(", "));
+  // On a credentialed request "*" means a header literally named "*", not
+  // any header (Fetch spec), so echo back the headers the browser asked for.
+  // With none asked for, the request uses only safelisted headers, which
+  // need no Allow-Headers at all, so leave it out. Echo only for an origin
+  // the config actually allows: when a wildcard is being reflected as the
+  // request origin, echoing would let any site send credentialed requests
+  // with arbitrary headers, so that case keeps the default list.
+  const echoRequestedHeaders =
+    config.credentials && resolveOrigin(config, requestOrigin) !== "*";
+  const requestedHeaders = request.headers.get(
+    "access-control-request-headers",
+  );
+  const allowHeaders =
+    config.allowHeaders ??
+    (echoRequestedHeaders
+      ? requestedHeaders
+        ? [requestedHeaders]
+        : []
+      : DEFAULT_HEADERS);
+  if (allowHeaders.length) {
+    headers.set("Access-Control-Allow-Headers", allowHeaders.join(", "));
+  }
 
   if (config.maxAge != null) {
     headers.set("Access-Control-Max-Age", String(config.maxAge));

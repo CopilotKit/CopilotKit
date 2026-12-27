@@ -189,7 +189,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
         foreach (var pair in options.Agents) agents[pair.Key] = new JsonObject { ["name"] = pair.Key, ["description"] = pair.Value.Description, ["className"] = pair.Value.GetType().Name };
         var info = new JsonObject
         {
-            ["version"] = "0.1.0-rc.1", ["mode"] = "intelligence", ["agents"] = agents,
+            ["version"] = "0.1.0-rc.2", ["mode"] = "intelligence", ["agents"] = agents,
             ["audioFileTranscriptionEnabled"] = false, ["a2uiEnabled"] = options.A2UI?.Enabled == true, ["openGenerativeUIEnabled"] = false,
             ["threadEndpoints"] = new JsonObject { ["list"] = true, ["inspect"] = true, ["mutations"] = true, ["realtimeMetadata"] = true },
             ["intelligence"] = new JsonObject { ["wsUrl"] = options.ClientUrl.ToString().TrimEnd('/') },
@@ -278,7 +278,7 @@ public sealed class IntelligenceRuntime : IAsyncDisposable
                 await predecessor.Completion.WaitAsync(startup.Token);
             }
             var canonical = (JsonObject)input.DeepClone(); canonical["threadId"] = thread; canonical["runId"] = run;
-            var history = await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id), null, user, startup.Token);
+            var history = await PlatformAsync("GET", ThreadPath(thread) + "/messages?userId=" + Escape(user.Id) + "&fields=id", null, user, startup.Token);
             if (history?["messages"] is not JsonArray historic) throw new RuntimeRequestException(502, "Invalid thread history response");
             var ids = historic.Select(message => message?["id"]?.GetValue<string>()).ToHashSet();
             var persisted = new JsonArray(input["messages"]!.AsArray().Where(message => !ids.Contains(message?["id"]?.GetValue<string>())).Select(message => message?.DeepClone()).ToArray());

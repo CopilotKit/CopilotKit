@@ -23,7 +23,7 @@ from google.adk.agents import LlmAgent
 
 orchestrator_agent = LlmAgent(
     name="OrchestratorAgent",
-    model="gemini-2.5-pro",
+    model="gemini-3.8-flash",
     instruction="""
     You are a travel planning orchestrator agent. Your role is to coordinate specialized agents
     to create personalized travel plans.
@@ -120,5 +120,5 @@ if __name__ == "__main__":
         print()
 
     port = int(os.getenv("ORCHESTRATOR_PORT", 9000))
-    print(f"🚀 Starting Orchestrator Agent (ADK + AG-UI) on http://0.0.0.0:{port}")
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    print(f"🚀 Starting Orchestrator Agent (ADK + AG-UI) on http://127.0.0.1:{port}")
+    uvicorn.run(app, host="127.0.0.1", port=port)

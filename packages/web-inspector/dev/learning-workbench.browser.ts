@@ -58,7 +58,7 @@ test("enumerates and navigates the complete Automatic Learning matrix at the roo
   });
   await expect(
     page.getByRole("heading", {
-      name: "Turn every interaction into reusable context.",
+      name: "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     }),
   ).toBeVisible();
   await expect(
@@ -196,12 +196,12 @@ test("provides a dedicated post-copy Learning setup state", async ({
   await page.setViewportSize({ width: 1702, height: 1200 });
   await openWorkbenchState(page, "setup-pending");
 
-  const setup = page.getByRole("region", { name: "Set up Automatic Learning" });
+  const setup = page.getByRole("region", { name: "Automatic Learning setup" });
   await expect(setup.getByText("1 of 3 steps")).toBeVisible();
   await expect(setup.locator("#learning-setup-title")).toBeVisible();
   await expect(
     setup.getByRole("heading", {
-      name: "Waiting for Automatic Learning setup",
+      name: "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     }),
   ).toBeVisible();
   await expect(
@@ -240,7 +240,7 @@ test("keeps the copied Learning setup state after a root workbench reload", asyn
     .getByRole("button", { name: "Copy setup prompt for Automatic Learning" })
     .click();
 
-  const setup = page.getByRole("region", { name: "Set up Automatic Learning" });
+  const setup = page.getByRole("region", { name: "Automatic Learning setup" });
   await expect(
     setup.getByRole("heading", { name: "Copy the setup prompt" }),
   ).toBeVisible();
@@ -248,7 +248,7 @@ test("keeps the copied Learning setup state after a root workbench reload", asyn
     setup
       .locator(".step")
       .nth(1)
-      .getByRole("heading", { name: "Set up Automatic Learning" }),
+      .getByRole("heading", { name: "Run the setup prompt" }),
   ).toBeVisible();
   await expect(setup.locator(".step").first()).toHaveClass(/complete/);
 
@@ -257,14 +257,14 @@ test("keeps the copied Learning setup state after a root workbench reload", asyn
     timeout: 15_000,
   });
   await expect(
-    page.getByRole("region", { name: "Set up Automatic Learning" }),
+    page.getByRole("region", { name: "Automatic Learning setup" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Copy the setup prompt" }),
   ).toBeVisible();
   await expect(
     page
-      .getByRole("region", { name: "Set up Automatic Learning" })
+      .getByRole("region", { name: "Automatic Learning setup" })
       .locator(".step")
       .first(),
   ).toHaveClass(/complete/);
@@ -289,7 +289,7 @@ test("renders the narrow root workbench with an icon rail and stacked setup step
   await expect(
     page.locator('.inspector-sidebar[data-icon-rail="true"]'),
   ).toBeVisible();
-  const setup = page.getByRole("region", { name: "Set up Automatic Learning" });
+  const setup = page.getByRole("region", { name: "Automatic Learning setup" });
   await expect(setup.getByText("1 of 3 steps")).toBeVisible();
   await expect(
     setup.getByRole("heading", { name: "Waiting for the first Thread" }),

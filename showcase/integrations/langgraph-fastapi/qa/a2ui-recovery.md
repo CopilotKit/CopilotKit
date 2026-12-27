@@ -1,4 +1,4 @@
-# QA: A2UI Error Recovery — LangGraph (FastAPI)
+# QA: A2UI Error Recovery — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

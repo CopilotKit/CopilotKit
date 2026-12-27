@@ -1,5 +1,7 @@
 import type { StaticSuggestionsConfig } from "@copilotkit/angular";
 
+import { agentIdForFeature } from "./feature-agent";
+
 const OBSERVATIONAL_MEMORY_PROJECT_BRIEF = `Here is a lot of context about my project. I'm building a B2B analytics platform called Northwind Insights. The core product is a dashboard that ingests events from our customers' web and mobile apps, runs them through a streaming pipeline, and surfaces funnels, retention cohorts, and revenue attribution. Our stack is a Next.js frontend, a Node.js ingestion service behind an API gateway, Kafka for the event bus, ClickHouse for the analytical store, and Postgres for application metadata. We deploy on AWS with EKS, and we use Terraform for infra. The team is eight engineers split across frontend, backend, and data. Our biggest customers are mid-market SaaS companies with fifty to five hundred employees, and our top three by revenue are Acme Retail, Globex, and Initech. Our current north-star metric is weekly active dashboards, and we're at about twelve hundred right now, up from eight hundred last quarter. The main pain points our customers report are slow query times on large date ranges, confusing funnel configuration, and a lack of alerting when metrics move sharply. On the roadmap we have anomaly detection, a self-serve SQL editor, and SSO via SAML. Our pricing is seat-based with a usage overage on event volume, and churn has been creeping up among smaller accounts who find the setup too heavy.
 
 Now, given all of that, summarize the top three product risks you see and suggest one concrete mitigation for each.`;
@@ -11,6 +13,20 @@ With all that in mind, sketch a rough two-week itinerary with a suggested base t
 const SUGGESTIONS: Readonly<
   Record<string, StaticSuggestionsConfig["suggestions"]>
 > = {
+  "frontend-tools": [
+    {
+      title: "Sunset theme",
+      message: "Make the background a sunset gradient.",
+    },
+    {
+      title: "Forest theme",
+      message: "Switch to a deep green forest gradient.",
+    },
+    {
+      title: "Cosmic theme",
+      message: "Make it a navy → magenta cosmic gradient.",
+    },
+  ],
   "beautiful-chat": [
     {
       title: "Pie Chart (Controlled Generative UI)",
@@ -186,6 +202,7 @@ const SUGGESTIONS: Readonly<
 /** Return deterministic static suggestions for a canonical showcase feature. */
 export function suggestionsConfigForFeature(
   feature: string,
+  integration = "",
 ): StaticSuggestionsConfig[] {
   const suggestions = SUGGESTIONS[feature];
   return suggestions
@@ -193,7 +210,10 @@ export function suggestionsConfigForFeature(
         {
           suggestions: [...suggestions],
           available: "always",
-          consumerAgentId: feature,
+          consumerAgentId:
+            feature === "frontend-tools"
+              ? agentIdForFeature(feature, integration)
+              : feature,
         },
       ]
     : [];

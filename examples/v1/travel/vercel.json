@@ -1,5 +1,6 @@
 {
   "buildCommand": "cd ../../../ && npx nx run @copilotkit-examples/travel:build",
   "installCommand": "cd ../../../ && npm i -g pnpm@10.13.1 && pnpm install --no-frozen-lockfile",
+  "ignoreCommand": "bash ../../../scripts/vercel/ignore-build.sh @copilotkit-examples/travel",
   "framework": "nextjs"
 }

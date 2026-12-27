@@ -71,7 +71,7 @@ class RestaurantAgent:
         )
 
     def _build_agent(self) -> LlmAgent:
-        model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        model_name = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
         return LlmAgent(
             model=model_name,
@@ -243,10 +243,10 @@ def main():
         extended_agent_card=public_agent_card,
     )
 
-    print(f"🍽️  Starting Restaurant Agent (ADK + A2A) on http://0.0.0.0:{port}")
+    print(f"🍽️  Starting Restaurant Agent (ADK + A2A) on http://127.0.0.1:{port}")
     print(f"   Agent: {public_agent_card.name}")
     print(f"   Description: {public_agent_card.description}")
-    uvicorn.run(server.build(), host="0.0.0.0", port=port)
+    uvicorn.run(server.build(), host="127.0.0.1", port=port)
 
 
 if __name__ == "__main__":

@@ -1115,6 +1115,7 @@ describe("runConversation", () => {
     // on a fresh sustained banner, then `page.reload()` flips the page into a
     // clean state where the assistant responds and the turn SETTLES.
     let reloaded = false;
+    const preparation: string[] = [];
     const recorded = { fills: [] as string[], presses: [] as string[] };
     let userCalls = 0;
     let bannerReadsBeforeReload = 0;
@@ -1123,12 +1124,14 @@ describe("runConversation", () => {
       async waitForSelector() {},
       async fill(_selector, value) {
         recorded.fills.push(value);
+        preparation.push("send");
       },
       async press(_selector, key) {
         recorded.presses.push(key);
       },
       async reload() {
         reloaded = true;
+        preparation.push("reload");
         // Reset send-verification baseline so the re-send's fillAndVerifySend
         // observes fresh user-message growth.
         userCalls = 0;
@@ -1171,12 +1174,21 @@ describe("runConversation", () => {
 
     const result = await runConversation(
       page,
-      [{ input: "hello cold start", responseTimeoutMs: 5000 }],
+      [
+        {
+          input: "hello cold start",
+          responseTimeoutMs: 5000,
+          afterReload: async () => {
+            preparation.push("prepare");
+          },
+        },
+      ],
       { assistantSettleMs: 50 },
     );
 
     // The retry recovered the flap: the turn SUCCEEDED.
     expect(reloaded).toBe(true);
+    expect(preparation).toEqual(["send", "reload", "prepare", "send"]);
     expect(result.turns_completed).toBe(1);
     expect(result.total_turns).toBe(1);
     expect(result.failure_turn).toBeUndefined();
@@ -1185,6 +1197,118 @@ describe("runConversation", () => {
     expect(recorded.fills).toEqual(["hello cold start", "hello cold start"]);
     // Real multi-poll settle loop; explicit timeout for CI headroom.
   }, 20_000);
+
+  describe("pre-send error-banner baseline", () => {
+    function immediatePage(
+      options: { stale?: boolean; fails?: boolean; retryFails?: boolean } = {},
+    ) {
+      let sends = 0;
+      let reloads = 0;
+      let userMessages = 0;
+      const failing = () =>
+        userMessages > 0 &&
+        options.fails &&
+        (reloads === 0 || options.retryFails);
+      const page: Page = {
+        async waitForSelector() {},
+        async fill() {},
+        async press() {
+          sends++;
+          userMessages++;
+        },
+        async reload() {
+          reloads++;
+          userMessages = 0;
+        },
+        async evaluate<R>(fn: () => R, arg?: unknown): Promise<R> {
+          const body = fn.toString();
+          if (body.includes("copilot-error-banner")) {
+            const text = failing()
+              ? "fresh immediate failure"
+              : options.stale
+                ? "persisted prior error"
+                : null;
+            return { visible: text !== null, text: text ?? "" } as R;
+          }
+          if (body.includes("copilot-user-message")) return userMessages as R;
+          if (body.includes("__hk_copilotRunning"))
+            return {
+              attrPresent: false,
+              runningNow: null,
+              sawRunningTrue: false,
+              runStartCount: 0,
+              lastStoppedAtMs: 0,
+            } as R;
+          const count = userMessages > 0 && !failing() ? 1 : 0;
+          if (isReadCascadeStateBody(body))
+            return cascadeStateOf(count, (arg as number) ?? 0) as R;
+          return count as R;
+        },
+      };
+      return { page, sends: () => sends, reloads: () => reloads };
+    }
+
+    it("retries an error that appears immediately when Enter is pressed", async () => {
+      const fixture = immediatePage({ fails: true });
+      const result = await runConversation(
+        fixture.page,
+        [{ input: "controlled request", responseTimeoutMs: 1000 }],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.turns_completed).toBe(1);
+      expect(fixture.sends()).toBe(2);
+      expect(fixture.reloads()).toBe(1);
+    });
+
+    it("reports an immediate retry failure instead of timing out or retrying again", async () => {
+      const fixture = immediatePage({ fails: true, retryFails: true });
+      const result = await runConversation(
+        fixture.page,
+        [{ input: "controlled request", responseTimeoutMs: 1000 }],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.error).toBe(
+        new AssistantErroredError("fresh immediate failure").message,
+      );
+      expect(fixture.sends()).toBe(2);
+      expect(fixture.reloads()).toBe(1);
+    });
+
+    it("does not treat an unchanged pre-existing banner as a new error", async () => {
+      const fixture = immediatePage({ stale: true });
+      const result = await runConversation(
+        fixture.page,
+        [{ input: "controlled request", responseTimeoutMs: 1000 }],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.turns_completed).toBe(1);
+      expect(fixture.sends()).toBe(1);
+      expect(fixture.reloads()).toBe(0);
+    });
+
+    it("captures the baseline before preFill when preFill submits the turn", async () => {
+      const fixture = immediatePage({ fails: true });
+      const result = await runConversation(
+        fixture.page,
+        [
+          {
+            input: "controlled request",
+            responseTimeoutMs: 1000,
+            skipSend: true,
+            preFill: async (page) => {
+              await page.press("input", "Enter");
+            },
+          },
+        ],
+        { assistantSettleMs: 50 },
+      );
+      expect(result.error).toBe(
+        new AssistantErroredError("fresh immediate failure").message,
+      );
+      expect(fixture.sends()).toBe(1);
+      expect(fixture.reloads()).toBe(0);
+    });
+  });
 
   it("cold-start retry does NOT mask a real failure: a banner that SURVIVES the reload still fast-fails", async () => {
     // The bound that keeps #5142 intact: the cold-start retry fires AT MOST
@@ -4256,5 +4380,240 @@ describe("waitForTurnComplete — data-copilot-running done-signal", () => {
       name: "TurnNotCompleteError",
       reason: "sse-missing",
     });
+  });
+});
+
+describe("public-pill execution policy", () => {
+  const action = {
+    id: "find-flight",
+    kind: "pill-dispatch",
+    label: "Find SFO → JFK",
+    prompt: "canonical prompt",
+  } as const;
+  const publicOptions = {
+    executionMode: "public-pill" as const,
+    canonical: {
+      id: "fixed-flight-v1",
+      assertionId: "flight-values-v1",
+      actions: [action],
+      requiredActionIds: ["find-flight", "book-flight"],
+      incompleteReason: "Book flight outcome is undefined",
+    },
+    observePublic: () => ({
+      userMessages: [],
+      runsFinished: 0,
+      running: {
+        attrPresent: true,
+        runningNow: false,
+        sawRunningTrue: false,
+        runStartCount: 0,
+        lastStoppedAtMs: 0,
+      },
+    }),
+  };
+
+  it("rejects empty public programs rather than treating them as success", async () => {
+    const result = await runConversation(makePage(), [], publicOptions);
+    expect(result.failure_turn).toBe(1);
+    expect(result.error).toMatch(/empty public/i);
+  });
+
+  it.each([
+    ["missing", 0, action.label, false, false],
+    ["duplicate", 2, action.label, true, true],
+    ["hidden", 1, action.label, false, true],
+    ["disabled", 1, action.label, true, false],
+    ["extra text", 1, `${action.label} now`, true, true],
+    ["wrong case", 1, action.label.toLowerCase(), true, true],
+  ])(
+    "rejects %s pills without typing, sending or retrying",
+    async (_name, count, label, visible, enabled) => {
+      const page = makePage({ throwOnFill: new Error("typed fallback") });
+      const click = vi.fn(async () => undefined);
+      const fill = vi.spyOn(page, "fill");
+      const press = vi.spyOn(page, "press");
+      const getByRole = vi.fn(() => ({
+        count: async () => count,
+        textContent: async () => label,
+        isVisible: async () => visible,
+        isEnabled: async () => enabled,
+        click,
+      }));
+      Object.assign(page, { getByRole });
+      const result = await runConversation(
+        page,
+        [
+          {
+            input: action.prompt,
+            action,
+            assertionId: "flight-values-v1",
+            assertions: async () => undefined,
+            responseTimeoutMs: 20,
+          },
+        ],
+        publicOptions,
+      );
+      expect(result.error).toMatch(/pill/i);
+      expect(fill).not.toHaveBeenCalled();
+      expect(press).not.toHaveBeenCalled();
+      expect(click).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["no-op", "wrong prompt", "missing terminal"])(
+    "preserves %s as the first failure without a fallback",
+    async (failure) => {
+      let clicked = false;
+      const page = makePage({
+        evaluateValues: [0, 1, 1, 1],
+        throwOnFill: new Error("typed fallback"),
+      });
+      const click = vi.fn(async () => {
+        clicked = true;
+      });
+      Object.assign(page, {
+        getByRole: () => ({
+          count: async () => 1,
+          textContent: async () => action.label,
+          isVisible: async () => true,
+          isEnabled: async () => true,
+          click,
+        }),
+      });
+      const observePublic = () => ({
+        userMessages:
+          clicked && failure !== "no-op"
+            ? [
+                {
+                  id: "new-user",
+                  content: failure === "wrong prompt" ? "wrong" : action.prompt,
+                },
+              ]
+            : [],
+        runsFinished: clicked && failure !== "missing terminal" ? 1 : 0,
+        running: {
+          attrPresent: true,
+          runningNow: failure === "missing terminal",
+          sawRunningTrue: clicked,
+          runStartCount: clicked ? 1 : 0,
+          lastStoppedAtMs: 1,
+        },
+      });
+      const result = await runConversation(
+        page,
+        [
+          {
+            input: action.prompt,
+            action,
+            assertionId: "flight-values-v1",
+            assertions: async () => undefined,
+            responseTimeoutMs: 20,
+          },
+        ],
+        { ...publicOptions, observePublic, assistantSettleMs: 1 },
+      );
+      expect(result.failure_turn).toBe(1);
+      expect(result.functional?.firstFailure?.actionId).toBe(action.id);
+      expect(result.functional?.successfulActionIds).toEqual([]);
+      expect(click).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("retains a successful first action while the generated-control contract stays unverified", async () => {
+    let clicked = false;
+    const page = makePage({ evaluateValues: [0, 1, 1, 1] });
+    Object.assign(page, {
+      getByRole: () => ({
+        count: async () => 1,
+        textContent: async () => action.label,
+        isVisible: async () => true,
+        isEnabled: async () => true,
+        click: async () => {
+          clicked = true;
+        },
+      }),
+    });
+    const observePublic = () => ({
+      userMessages: clicked ? [{ id: "new-user", content: action.prompt }] : [],
+      runsFinished: clicked ? 1 : 0,
+      running: {
+        attrPresent: true,
+        runningNow: false,
+        sawRunningTrue: clicked,
+        runStartCount: clicked ? 1 : 0,
+        lastStoppedAtMs: 1,
+      },
+    });
+    const result = await runConversation(
+      page,
+      [
+        {
+          input: action.prompt,
+          action,
+          assertionId: "flight-values-v1",
+          assertions: async () => undefined,
+          responseTimeoutMs: 200,
+        },
+      ],
+      { ...publicOptions, observePublic, assistantSettleMs: 1 },
+    );
+    expect(result.failure_turn).toBeUndefined();
+    expect(result.functional?.disposition).toBe("unverified");
+    expect(result.functional?.successfulActionIds).toEqual([action.id]);
+    expect(result.functional?.requiredActionIds).toEqual([
+      action.id,
+      "book-flight",
+    ]);
+  });
+
+  it("refuses credit when assertions observe a later user action", async () => {
+    let clicked = false;
+    let extraMessage = false;
+    const page = makePage({ evaluateValues: [0, 1, 1, 1] });
+    Object.assign(page, {
+      getByRole: () => ({
+        count: async () => 1,
+        textContent: async () => action.label,
+        isVisible: async () => true,
+        isEnabled: async () => true,
+        click: async () => {
+          clicked = true;
+        },
+      }),
+    });
+    const observePublic = () => ({
+      userMessages: clicked
+        ? [
+            { id: "user", content: action.prompt },
+            ...(extraMessage
+              ? [{ id: "other-user", content: action.prompt }]
+              : []),
+          ]
+        : [],
+      runsFinished: clicked ? 1 : 0,
+      running: {
+        attrPresent: true,
+        runningNow: false,
+        sawRunningTrue: clicked,
+        runStartCount: clicked ? 1 : 0,
+        lastStoppedAtMs: 1,
+      },
+    });
+    const result = await runConversation(
+      page,
+      [
+        {
+          input: action.prompt,
+          action,
+          assertionId: "flight-values-v1",
+          assertions: async () => {
+            extraMessage = true;
+          },
+          responseTimeoutMs: 200,
+        },
+      ],
+      { ...publicOptions, observePublic, assistantSettleMs: 1 },
+    );
+    expect(result.failure_turn).toBe(1);
+    expect(result.functional?.successfulActionIds).toEqual([]);
   });
 });

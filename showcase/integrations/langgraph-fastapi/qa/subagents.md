@@ -1,4 +1,4 @@
-# QA: Sub-Agents — LangGraph (FastAPI)
+# QA: Sub-Agents — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

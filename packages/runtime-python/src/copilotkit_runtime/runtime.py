@@ -26,6 +26,7 @@ from copilotkit_intelligence import (
 )
 from copilotkit_intelligence.inspector import parse_inspector_metadata
 
+from ._version import VERSION
 from .a2ui import A2UIConfig, A2UIMiddleware
 from .agents import Agent
 from .finalizer import EventFinalizer
@@ -379,7 +380,7 @@ class IntelligenceRuntime:
             license_status = "unknown" if entitlement["error"]["retryable"] else "none"
         return JSONResponse(
             {
-                "version": "0.1.0",
+                "version": VERSION,
                 "mode": "intelligence",
                 "agents": {
                     name: {
@@ -496,7 +497,7 @@ class IntelligenceRuntime:
             history = await self.platform.request(
                 "GET",
                 f"/api/threads/{segment(canonical_thread)}/messages",
-                query={"userId": user.id},
+                query={"userId": user.id, "fields": "id"},
             )
             if not isinstance(history, dict) or not isinstance(history.get("messages"), list):
                 raise PlatformError(502, "Invalid thread history")

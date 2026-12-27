@@ -132,8 +132,10 @@ describe("createCopilotRuntimeHandler — multi-route with basePath", () => {
     const body = await response.json();
     expect(body).toHaveProperty("version");
     expect(body).toHaveProperty("agents");
+    // A default runtime has no identity and no open access: it refuses the
+    // thread list but serves reads of a thread by id.
     expect(body.threadEndpoints).toMatchObject({
-      list: true,
+      list: false,
       inspect: true,
       mutations: false,
       realtimeMetadata: false,
@@ -859,7 +861,7 @@ function setupInspectorLearningRoute(debug = false, configured = true) {
     links: {
       learning: "https://app.copilotkit.ai/learning",
       candidates: null,
-      runs: "https://app.copilotkit.ai/learning?tab=runs",
+      runs: "https://app.copilotkit.ai/o/acme/support/learning/quality/analysis-results",
     },
   } satisfies InspectorLearningSnapshotV1;
   const getInspectorLearning = vi
@@ -994,6 +996,26 @@ test("keeps Inspector Learning unavailable for runtimes without a web identity r
   );
   expect(response.status).toBe(404);
   expect(getInspectorLearning).not.toHaveBeenCalled();
+});
+
+test("answers a wrong method 404 on routes hidden from a runtime without a web identity resolver", async () => {
+  const { runtime } = setupInspectorLearningRoute();
+  const handler = createCopilotRuntimeHandler({
+    runtime: {
+      ...runtime,
+      mode: "intelligence",
+      intelligence: runtime.intelligence,
+      identifyUser: undefined,
+    } as unknown as CopilotRuntimeLike,
+    basePath: "/api/copilotkit",
+  });
+  const response = await handler(
+    new Request("https://runtime.example/api/copilotkit/inspector-learning", {
+      method: "POST",
+    }),
+  );
+  expect(response.status).toBe(404);
+  expect(response.headers.has("Allow")).toBe(false);
 });
 
 test("fetch-handler routes multi-route inspector metadata through hooks without forwarding browser auth", async () => {

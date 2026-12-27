@@ -5,10 +5,12 @@ import {
   InMemoryAgentRunner,
 } from "@copilotkit/runtime/v2";
 import { handle } from "hono/vercel";
-import { LangGraphHttpAgent } from "@copilotkit/runtime/langgraph";
+// From @ag-ui/langgraph directly: 0.0.48 is the first LangGraphHttpAgent that
+// declares its framework, which the runtime reports in its usage telemetry.
+import { LangGraphHttpAgent } from "@ag-ui/langgraph";
 
 // FastAPI-specific: the agent runs under uvicorn + ag-ui-langgraph, which
-// speaks AG-UI directly. We talk to it via HttpAgent, not LangGraphAgent
+// speaks AG-UI directly. We talk to it via LangGraphHttpAgent, not LangGraphAgent
 // (LangGraphAgent targets the LangGraph Platform / langgraph-cli dev
 // surface, which is a different protocol). Everything else — runtime
 // config, v2 endpoint wiring, MCP apps, openGenerativeUI, a2ui — mirrors

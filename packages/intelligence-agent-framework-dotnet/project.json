@@ -36,7 +36,7 @@
     "test-latest": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "dotnet run --project packages/intelligence-agent-framework-dotnet/tests/Skills.Tests.csproj -p:AgentFrameworkVersion='1.*'"
+        "command": "dotnet run --project packages/intelligence-agent-framework-dotnet/tests/Skills.Tests.csproj -p:AgentFrameworkVersion='1.*' -p:AgentFrameworkTargetFramework=net10.0"
       },
       "cache": false,
       "dependsOn": []

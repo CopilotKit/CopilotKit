@@ -19,7 +19,11 @@ const definitions = {
     props: z.object({ gap: z.number().optional(), children: ChildListSchema }),
   },
   Text: { props: z.object({ text: DynamicStringSchema }) },
-  Metric: { props: z.object({ label: z.string(), value: z.string() }) },
+  // `value` is optional so a Metric can arrive without it and gain or lose it
+  // later: web_core validates each component against its schema.
+  Metric: {
+    props: z.object({ label: z.string(), value: z.string().optional() }),
+  },
   Button: {
     props: z.object({ label: z.string(), action: ActionSchema.optional() }),
   },
@@ -65,7 +69,7 @@ class TextComponent {
 class MetricComponent {
   static created = 0;
   readonly label = input.required<string>();
-  readonly value = input.required<string>();
+  readonly value = input.required<string | undefined>();
 
   constructor() {
     MetricComponent.created += 1;
@@ -420,6 +424,28 @@ describe("CopilotA2UISurface", () => {
     expect(
       element.querySelector('[data-testid="a2ui-node-unknown"]')?.textContent,
     ).toContain("Nope");
+  });
+
+  it("renders nothing for unknown components in production, keeping their siblings", async () => {
+    // A production build defines ngDevMode as false, which turns isDevMode() off.
+    vi.stubGlobal("ngDevMode", false);
+    try {
+      const fixture = setup();
+      const element = await render(fixture, [
+        updateComponents("default", [
+          { id: "root", component: "Column", children: ["before", "mystery"] },
+          { id: "before", component: "Text", text: "Before" },
+          { id: "mystery", component: "Nope" },
+        ]),
+      ]);
+      expect(element.textContent).toContain("Before");
+      expect(
+        element.querySelector('[data-testid="a2ui-node-unknown"]'),
+      ).toBeNull();
+      expect(element.textContent).not.toContain("Nope");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("shows a placeholder for children that have not arrived yet", async () => {

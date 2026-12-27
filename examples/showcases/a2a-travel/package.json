@@ -16,8 +16,8 @@
   },
   "dependencies": {
     "@a2a-js/sdk": "latest",
-    "@ag-ui/a2a-middleware": "0.0.2",
-    "@ag-ui/client": "0.0.40",
+    "@ag-ui/a2a-middleware": "0.0.7",
+    "@ag-ui/client": "1.0.5",
     "@copilotkit/react-core": "latest",
     "@copilotkit/react-ui": "latest",
     "@copilotkit/runtime": "latest",
@@ -29,7 +29,8 @@
     "clsx": "^2.1.1",
     "dedent": "^1.7.0",
     "lucide-react": "^0.477.0",
-    "next": "15.5.15",
+    "maplibre-gl": "^5.24.1",
+    "next": "15.5.29",
     "next-themes": "^0.4.6",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -47,6 +48,6 @@
     "typescript": "^5"
   },
   "overrides": {
-    "@ag-ui/client": "0.0.40"
+    "@ag-ui/client": "1.0.5"
   }
 }

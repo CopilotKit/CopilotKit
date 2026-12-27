@@ -7,8 +7,8 @@ import {
 import { createDefaultAgent } from "@/agent";
 import { handle } from "hono/vercel";
 
-// 1. Create the CopilotRuntime instance and utilize the HttpAgent AG-UI
-//    integration to setup the connection.
+// 1. Create the CopilotRuntime instance and connect to the agent with
+//    CrewAIAgent from @ag-ui/crewai (see src/agent.ts).
 const runtime = new CopilotRuntime({
   agents: {
     default: createDefaultAgent(),

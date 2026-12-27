@@ -9,10 +9,16 @@ import { isHandlerResponse } from "../shared/json-response";
 function buildRealtimeConnectionInfo(params: {
   clientUrl: string;
   threadId: string;
-}): { clientUrl: string; topic: string } {
+  replayRunLimit?: number;
+}): { clientUrl: string; topic: string; replayRunLimit?: number } {
   return {
     clientUrl: params.clientUrl,
     topic: `thread:${params.threadId}`,
+    // The client sends it on the join, so a join with no cursor replays only
+    // the thread's newest runs (`connectReplayRunLimit`).
+    ...(params.replayRunLimit === undefined
+      ? {}
+      : { replayRunLimit: params.replayRunLimit }),
   };
 }
 
@@ -65,6 +71,7 @@ export async function handleIntelligenceConnect({
         realtime: buildRealtimeConnectionInfo({
           clientUrl: runtime.intelligence.ɵgetClientWsUrl(),
           threadId: result.threadId,
+          replayRunLimit: runtime.connectReplayRunLimit,
         }),
       },
       {

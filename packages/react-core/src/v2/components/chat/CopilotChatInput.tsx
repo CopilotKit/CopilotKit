@@ -125,6 +125,11 @@ export type CopilotChatInputProps = Omit<
 const SLASH_MENU_MAX_VISIBLE_ITEMS = 5;
 const SLASH_MENU_ITEM_HEIGHT_PX = 40;
 
+/**
+ * The chat composer: a text area with the add-menu, voice and send/stop
+ * buttons, and a slash-command menu that lists `toolsMenu` items once the text
+ * starts with "/".
+ */
 export function CopilotChatInput({
   mode = "input",
   onSubmitMessage,
@@ -171,7 +176,19 @@ export function CopilotChatInput({
   const ignoreResizeRef = useRef(false);
   const resizeEvaluationRafRef = useRef<number | null>(null);
   const isExpanded = mode === "input" && layout === "expanded";
-  const [commandQuery, setCommandQuery] = useState<string | null>(null);
+  const [commandQuery, setCommandQueryState] = useState<string | null>(null);
+  // Mirrors the latest requested query so no-op updates never reach React.
+  // A functional no-op setState issued right after a keystroke's commit still
+  // schedules a render; on a burst of input events those renders pile up until
+  // React throws "Maximum update depth exceeded" and drops the keystroke.
+  const commandQueryRef = useRef<string | null>(null);
+  const setCommandQuery = useCallback((next: string | null) => {
+    if (commandQueryRef.current === next) {
+      return;
+    }
+    commandQueryRef.current = next;
+    setCommandQueryState(next);
+  }, []);
   const [slashHighlightIndex, setSlashHighlightIndex] = useState(0);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -282,7 +299,7 @@ export function CopilotChatInput({
     if (commandItems.length === 0 && commandQuery !== null) {
       setCommandQuery(null);
     }
-  }, [commandItems.length, commandQuery]);
+  }, [commandItems.length, commandQuery, setCommandQuery]);
 
   const previousCommandQueryRef = useRef<string | null>(null);
 
@@ -337,24 +354,23 @@ export function CopilotChatInput({
       setLayout("compact");
       setCommandQuery(null);
     }
-  }, [mode]);
+  }, [mode, setCommandQuery]);
 
   const updateSlashState = useCallback(
     (value: string) => {
       if (commandItems.length === 0) {
-        setCommandQuery((prev) => (prev === null ? prev : null));
+        setCommandQuery(null);
         return;
       }
 
       if (value.startsWith("/")) {
         const firstLine = value.split(/\r?\n/, 1)[0] ?? "";
-        const query = firstLine.slice(1);
-        setCommandQuery((prev) => (prev === query ? prev : query));
+        setCommandQuery(firstLine.slice(1));
       } else {
-        setCommandQuery((prev) => (prev === null ? prev : null));
+        setCommandQuery(null);
       }
     },
-    [commandItems.length],
+    [commandItems.length, setCommandQuery],
   );
 
   useEffect(() => {
@@ -394,7 +410,7 @@ export function CopilotChatInput({
         inputRef.current?.focus();
       });
     },
-    [clearInputValue],
+    [clearInputValue, setCommandQuery],
   );
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -537,13 +553,16 @@ export function CopilotChatInput({
     },
   );
 
+  const showsStop = isProcessing && canStop;
   const BoundSendButton = renderSlot(sendButton, CopilotChatInput.SendButton, {
     onClick: handleSendButtonClick,
     disabled: isProcessing ? !canStop : !canSend,
-    children:
-      isProcessing && canStop ? (
-        <Square className="cpk:size-[18px] cpk:fill-current" />
-      ) : undefined,
+    "aria-label": showsStop
+      ? labels.chatInputToolbarStopButtonLabel
+      : labels.chatInputToolbarSendButtonLabel,
+    children: showsStop ? (
+      <Square className="cpk:size-[18px] cpk:fill-current" />
+    ) : undefined,
   });
 
   const BoundStartTranscribeButton = renderSlot(
@@ -605,39 +624,6 @@ export function CopilotChatInput({
 
   // Determine whether to show disclaimer based on prop or positioning default
   const shouldShowDisclaimer = showDisclaimer ?? positioning === "absolute";
-
-  if (children) {
-    const childProps = {
-      textArea: BoundTextArea,
-      audioRecorder: BoundAudioRecorder,
-      sendButton: BoundSendButton,
-      startTranscribeButton: BoundStartTranscribeButton,
-      cancelTranscribeButton: BoundCancelTranscribeButton,
-      finishTranscribeButton: BoundFinishTranscribeButton,
-      addMenuButton: BoundAddMenuButton,
-      disclaimer: BoundDisclaimer,
-      onSubmitMessage,
-      onStop,
-      isRunning,
-      onStartTranscribe,
-      onCancelTranscribe,
-      onFinishTranscribe,
-      onAddFile,
-      mode,
-      toolsMenu,
-      autoFocus,
-      positioning,
-      keyboardHeight,
-      showDisclaimer: shouldShowDisclaimer,
-      containerRef,
-    } as CopilotChatInputChildrenArgs;
-
-    return (
-      <div data-copilotkit style={{ display: "contents" }}>
-        {children(childProps)}
-      </div>
-    );
-  }
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     // Don't focus if clicking on buttons or other interactive elements
@@ -781,7 +767,15 @@ export function CopilotChatInput({
     const addContainer = addButtonContainerRef.current;
     const actionsContainer = actionsContainerRef.current;
 
-    if (!textarea || !grid || !addContainer || !actionsContainer) {
+    if (!textarea) {
+      return;
+    }
+
+    if (!grid || !addContainer || !actionsContainer) {
+      // A custom `children` layout renders none of the default containers, so
+      // there is no compact or expanded layout to pick; the textarea still
+      // grows with its content.
+      adjustTextareaHeight();
       return;
     }
 
@@ -978,7 +972,7 @@ export function CopilotChatInput({
     <div
       data-testid="copilot-slash-menu"
       role="listbox"
-      aria-label="Slash commands"
+      aria-label={labels.chatInputSlashMenuLabel}
       ref={slashMenuRef}
       className="cpk:absolute cpk:bottom-full cpk:left-0 cpk:right-0 cpk:z-30 cpk:mb-2 cpk:max-h-64 cpk:overflow-y-auto cpk:rounded-lg cpk:border cpk:border-border cpk:bg-white cpk:shadow-lg cpk:dark:border-[#3a3a3a] cpk:dark:bg-[#1f1f1f]"
       style={{
@@ -987,7 +981,7 @@ export function CopilotChatInput({
     >
       {filteredCommands.length === 0 ? (
         <div className="cpk:px-3 cpk:py-2 cpk:text-sm cpk:text-muted-foreground">
-          No commands found
+          {labels.chatInputSlashMenuEmptyText}
         </div>
       ) : (
         filteredCommands.map((item, index) => {
@@ -1108,6 +1102,41 @@ export function CopilotChatInput({
     </div>
   );
 
+  // A custom layout takes over the markup only. It returns after every hook
+  // above, so the textarea keeps its measuring and auto-grow.
+  if (children) {
+    const childProps = {
+      textArea: BoundTextArea,
+      audioRecorder: BoundAudioRecorder,
+      sendButton: BoundSendButton,
+      startTranscribeButton: BoundStartTranscribeButton,
+      cancelTranscribeButton: BoundCancelTranscribeButton,
+      finishTranscribeButton: BoundFinishTranscribeButton,
+      addMenuButton: BoundAddMenuButton,
+      disclaimer: BoundDisclaimer,
+      onSubmitMessage,
+      onStop,
+      isRunning,
+      onStartTranscribe,
+      onCancelTranscribe,
+      onFinishTranscribe,
+      onAddFile,
+      mode,
+      toolsMenu,
+      autoFocus,
+      positioning,
+      keyboardHeight,
+      showDisclaimer: shouldShowDisclaimer,
+      containerRef,
+    } as CopilotChatInputChildrenArgs;
+
+    return (
+      <div data-copilotkit style={{ display: "contents" }}>
+        {children(childProps)}
+      </div>
+    );
+  }
+
   return (
     <div
       data-copilotkit
@@ -1143,23 +1172,38 @@ export function CopilotChatInput({
 
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace CopilotChatInput {
+  /**
+   * The icon-only send button. Its accessible name is
+   * `labels.chatInputToolbarSendButtonLabel` unless an `aria-label` is passed;
+   * the input passes `labels.chatInputToolbarStopButtonLabel` while the button
+   * stops a run.
+   */
   export const SendButton: React.FC<
     React.ButtonHTMLAttributes<HTMLButtonElement>
-  > = ({ className, children, ...props }) => (
-    <div className="cpk:mr-[10px]">
-      <Button
-        type="button"
-        data-testid="copilot-send-button"
-        variant="chatInputToolbarPrimary"
-        size="chatInputToolbarIcon"
-        className={className}
-        {...props}
-      >
-        {children ?? <ArrowUp className="cpk:size-[18px]" />}
-      </Button>
-    </div>
-  );
+  > = ({ className, children, ...props }) => {
+    const config = useCopilotChatConfiguration();
+    const labels = config?.labels ?? CopilotChatDefaultLabels;
+    return (
+      <div className="cpk:mr-[10px]">
+        <Button
+          type="button"
+          data-testid="copilot-send-button"
+          variant="chatInputToolbarPrimary"
+          size="chatInputToolbarIcon"
+          className={className}
+          aria-label={labels.chatInputToolbarSendButtonLabel}
+          {...props}
+        >
+          {children ?? <ArrowUp className="cpk:size-[18px]" />}
+        </Button>
+      </div>
+    );
+  };
 
+  /**
+   * An icon-only toolbar button. `labels[labelKey]` is both its accessible
+   * name and its tooltip text.
+   */
   export const ToolbarButton: React.FC<
     React.ButtonHTMLAttributes<HTMLButtonElement> & {
       icon: React.ReactNode;
@@ -1177,6 +1221,7 @@ export namespace CopilotChatInput {
             variant="chatInputToolbarSecondary"
             size="chatInputToolbarIcon"
             className={twMerge(defaultClassName, className)}
+            aria-label={labels[labelKey]}
             {...props}
           >
             {icon}
@@ -1225,6 +1270,10 @@ export namespace CopilotChatInput {
     />
   );
 
+  /**
+   * The "+" button that opens the attachment and tools menu. Its accessible
+   * name and tooltip come from `labels.chatInputToolbarAddButtonLabel`.
+   */
   export const AddMenuButton: React.FC<
     React.ButtonHTMLAttributes<HTMLButtonElement> & {
       toolsMenu?: (ToolsMenuItem | "-")[];
@@ -1310,6 +1359,7 @@ export namespace CopilotChatInput {
         size="chatInputToolbarIcon"
         className={twMerge("cpk:ml-1", className)}
         disabled={isDisabled}
+        aria-label={labels.chatInputToolbarAddButtonLabel}
         {...props}
       >
         <Plus className="cpk:size-[20px]" />

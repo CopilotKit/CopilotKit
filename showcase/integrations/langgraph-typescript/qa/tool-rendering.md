@@ -1,4 +1,4 @@
-# QA: Tool Rendering — LangGraph (TypeScript)
+# QA: Tool Rendering — LangChain (JavaScript)
 
 ## Prerequisites
 

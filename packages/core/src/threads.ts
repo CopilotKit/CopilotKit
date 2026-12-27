@@ -38,6 +38,7 @@ import {
   ɵobservePhoenixSocketHealth$,
   ɵobservePhoenixSocketSignals$,
 } from "./utils/phoenix-observable";
+import { ɵSOCKET_MIN_OUTAGE_MS } from "./utils/join-token-refresh";
 import type { ɵPhoenixChannelSession } from "./utils/phoenix-observable";
 
 const THREADS_CHANNEL_EVENT = "thread_metadata";
@@ -60,7 +61,13 @@ interface ThreadRecord {
 
 interface ThreadRuntimeContext {
   runtimeUrl: string;
-  headers: Record<string, string>;
+  /**
+   * Optional: `environment.fetch` is expected to be `ɵruntimeFetch`, which
+   * already resolves and overlays the current core headers at send time
+   * (#1937). Set explicitly only when the store's `fetch` does NOT already
+   * carry headers.
+   */
+  headers?: Record<string, string>;
   wsUrl?: string;
   agentId: string;
   includeArchived?: boolean;
@@ -747,6 +754,14 @@ interface ThreadStore {
   subscribeToRunActivity?(
     callback: (notification: ThreadRunActivityNotification) => void,
   ): Subscription;
+  /**
+   * Notifies each thread that was deleted for good: a `deleteThread` the
+   * server confirmed, or a deletion pushed by the realtime channel. Archiving
+   * is not a deletion, even when it removes the thread from the list.
+   */
+  subscribeToThreadDeletions?(
+    callback: (threadId: string) => void,
+  ): Subscription;
   getState(): ThreadState;
   /**
    * Returns a stable initial snapshot for server-side rendering.
@@ -952,6 +967,21 @@ function createThreadMetadataCredentialsObservable(
   });
 }
 
+/** Mints a fresh metadata join token for a socket reconnect. */
+async function refreshThreadMetadataJoinToken(
+  environment: ThreadEnvironment,
+  context: ThreadRuntimeContext,
+  sessionId: number,
+): Promise<string> {
+  const result = await firstValueFrom(
+    createThreadMetadataCredentialsObservable(environment, context, sessionId),
+  );
+  if (threadRestEvents.metadataCredentialsFailed.match(result)) {
+    throw result.error;
+  }
+  return result.joinToken;
+}
+
 function createThreadMutationObservable(
   environment: ThreadEnvironment,
   context: ThreadRuntimeContext,
@@ -1134,6 +1164,14 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
                 reconnectAfterMs: phoenixExponentialBackoff(100, 10_000),
                 rejoinAfterMs: phoenixExponentialBackoff(1_000, 30_000),
               },
+              // The gateway consumes a join token on first use, so each
+              // reconnect mints a fresh one.
+              refreshJoinToken: () =>
+                refreshThreadMetadataJoinToken(
+                  environment,
+                  context,
+                  action.sessionId,
+                ),
             }).pipe(shareReplay({ bufferSize: 1, refCount: true }));
             const channel$ = ɵphoenixChannel$({
               socket$,
@@ -1144,10 +1182,12 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
             const fatalSocketShutdown$ = ɵobservePhoenixSocketHealth$(
               socketSignals$,
               MAX_SOCKET_RETRIES,
+              { minOutageMs: ɵSOCKET_MIN_OUTAGE_MS },
             ).pipe(
-              catchError(() => {
+              catchError((error: unknown) => {
                 console.warn(
-                  `[threads] WebSocket failed after ${MAX_SOCKET_RETRIES} attempts, giving up`,
+                  `[threads] realtime connection gave up: ${error instanceof Error ? error.message : String(error)}`,
+                  error,
                 );
                 return of(undefined);
               }),
@@ -1598,6 +1638,46 @@ function createThreadStore(environment: ThreadEnvironment): ThreadStore {
           map((action) => action.notification),
         )
         .subscribe(callback);
+    },
+    subscribeToThreadDeletions(
+      callback: (threadId: string) => void,
+    ): Subscription {
+      const confirmedDeletes$ = store.actions$.pipe(
+        ofType(threadAdapterEvents.deleteRequested),
+        mergeMap((request) =>
+          merge(
+            store.actions$.pipe(
+              ofType(threadRestEvents.mutationFinished),
+              filter(
+                (action) => action.outcome.requestId === request.requestId,
+              ),
+              map((action) => action.outcome.ok),
+            ),
+            store.actions$.pipe(
+              ofType(threadAdapterEvents.stopped),
+              map(() => false),
+            ),
+          ).pipe(
+            take(1),
+            filter((ok) => ok),
+            map(() => request.threadId),
+          ),
+        ),
+      );
+      const realtimeDeletes$ = store.actions$.pipe(
+        ofType(threadSocketEvents.metadataReceived),
+        filter(
+          (action) =>
+            action.sessionId === store.getState().sessionId &&
+            action.payload.operation === "deleted",
+        ),
+        map((action) =>
+          action.payload.operation === "deleted"
+            ? action.payload.deleted.id
+            : "",
+        ),
+      );
+      return merge(confirmedDeletes$, realtimeDeletes$).subscribe(callback);
     },
     getState(): ThreadState {
       return store.getState();
