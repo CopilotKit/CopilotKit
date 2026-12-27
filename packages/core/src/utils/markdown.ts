@@ -15,11 +15,24 @@ const canOpenEmphasis = (
 export function completePartialMarkdown(input: string): string {
   let s = input;
 
-  // Handle code fences first - use FIRST unmatched fence for proper nesting
-  const fenceMatches = Array.from(s.matchAll(/^(\s*)(`{3,}|~{3,})/gm));
-  if (fenceMatches.length % 2 === 1) {
-    const [, indent, fence] = fenceMatches[0]!;
-    s += `\n${indent}${fence}`;
+  // Handle code fences first. Track the open fence instead of counting
+  // markers: a fence closes only with the same character and at least as many
+  // backticks/tildes (CommonMark), so mixed ``` and ~~~ blocks close with the
+  // marker that is actually open.
+  const fenceMatches = Array.from(s.matchAll(/^([ \t]*)(`{3,}|~{3,})/gm));
+  let openFence: { indent: string; fence: string } | null = null;
+  for (const [, indent, fence] of fenceMatches) {
+    if (!openFence) {
+      openFence = { indent: indent!, fence: fence! };
+    } else if (
+      fence![0] === openFence.fence[0] &&
+      fence!.length >= openFence.fence.length
+    ) {
+      openFence = null;
+    }
+  }
+  if (openFence) {
+    s += `\n${openFence.indent}${openFence.fence}`;
   }
 
   // Identify incomplete links at the end and close them

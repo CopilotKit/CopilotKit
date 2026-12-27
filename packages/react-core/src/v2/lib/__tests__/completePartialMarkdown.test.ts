@@ -184,6 +184,20 @@ describe("completePartialMarkdown", () => {
       expect(result).toBe("~~~bash\nnpm install\n~~~");
     });
 
+    it("closes the fence that is open, not the first fence in the message", () => {
+      const input = "```js\nconsole.log(1);\n```\n\n~~~bash\nnpm install";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe(
+        "```js\nconsole.log(1);\n```\n\n~~~bash\nnpm install\n~~~",
+      );
+    });
+
+    it("closes a backtick fence after a closed tilde fence", () => {
+      const input = "~~~\nold\n~~~\n\n```python\nprint(1)";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("~~~\nold\n~~~\n\n```python\nprint(1)\n```");
+    });
+
     it("handles indented code block", () => {
       const input = "    ```sql\n    SELECT * FROM users";
       const result = completePartialMarkdown(input);
