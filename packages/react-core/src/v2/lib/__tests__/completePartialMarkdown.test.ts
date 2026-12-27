@@ -210,6 +210,33 @@ describe("completePartialMarkdown", () => {
       expect(result).toBe("~~~\n```\n**x\n~~~");
     });
 
+    it("keeps code fences aligned after an emoji", () => {
+      const input = "😀\n~~~\n**x";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("😀\n~~~\n**x\n~~~");
+    });
+
+    it("closes a fence that follows an emoji inside the block", () => {
+      const input = "~~~\n😀\n**x";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("~~~\n😀\n**x\n~~~");
+    });
+
+    it("does not complete parentheses from code inside a closed fence", () => {
+      expect(completePartialMarkdown("~~~js\nconsole.log(")).toBe(
+        "~~~js\nconsole.log(\n~~~",
+      );
+      expect(completePartialMarkdown("~~~js\nfoo(\n~~~\ntext")).toBe(
+        "~~~js\nfoo(\n~~~\ntext",
+      );
+    });
+
+    it("still closes a prose parenthesis after a closed fence", () => {
+      expect(completePartialMarkdown("Call fn(arg\n```js\nfoo()\n```")).toBe(
+        "Call fn(arg\n```js\nfoo()\n```)",
+      );
+    });
+
     it("handles indented code block", () => {
       const input = "    ```sql\n    SELECT * FROM users";
       const result = completePartialMarkdown(input);

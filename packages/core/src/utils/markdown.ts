@@ -74,15 +74,23 @@ export function completePartialMarkdown(input: string): string {
 
   // Find code block ranges with the same fence rules as the pass above: a
   // fence of another character or a shorter one does not close the block.
+  // `i` and the ranges count code points (chars is Array.from(s)), while
+  // slice/indexOf take UTF-16 offsets: map between the two first.
+  const utf16Offset = [0];
+  for (const char of chars) {
+    utf16Offset.push(utf16Offset[utf16Offset.length - 1]! + char.length);
+  }
   let openCodeFence: { start: number; marker: string } | null = null;
 
   for (let i = 0; i < chars.length; i++) {
     if (i === 0 || chars[i - 1] === "\n") {
-      const lineEnd = s.indexOf("\n", i);
-      const line = s.slice(i, lineEnd === -1 ? s.length : lineEnd);
+      const lineStart = utf16Offset[i]!;
+      const lineEnd = s.indexOf("\n", lineStart);
+      const line = s.slice(lineStart, lineEnd === -1 ? s.length : lineEnd);
       const lineMatch = line.match(/^([ \t]*)(`{3,}|~{3,})([^\r\n]*)/);
       if (lineMatch) {
         const marker = lineMatch[2]!;
+        const lineLength = Array.from(line).length;
         if (!openCodeFence) {
           openCodeFence = { start: i, marker };
         } else if (
@@ -92,11 +100,11 @@ export function completePartialMarkdown(input: string): string {
         ) {
           codeBlockRanges.push({
             start: openCodeFence.start,
-            end: i + line.length,
+            end: i + lineLength,
           });
           openCodeFence = null;
         }
-        i += line.length - 1;
+        i += lineLength - 1;
       }
     }
   }
@@ -302,27 +310,23 @@ export function completePartialMarkdown(input: string): string {
 
   let result = s + closers.join("");
 
-  // Handle parentheses ONLY if not inside code
+  // Handle parentheses ONLY if not inside code. If a fence was closed above,
+  // anything appended here would land after that closing fence and stop it
+  // from closing, so leave parens alone in that case.
   const hasUnclosedBacktick = (result.match(/`/g) || []).length % 2 === 1;
-  const hasUnclosedCodeFence = unclosedFence(result) !== null;
+  // A backtick with no partner was closed above, making the text after it
+  // inline code, so parens there are not completed either.
+  const hasUnpairedBacktick =
+    chars.filter((char, i) => char === "`" && !isInCode(i)).length % 2 === 1;
 
-  let shouldCloseParens = !hasUnclosedBacktick && !hasUnclosedCodeFence;
-
-  if (shouldCloseParens) {
-    const lastOpenParen = result.lastIndexOf("(");
-    if (lastOpenParen !== -1) {
-      // Check if this paren is inside a backtick pair
-      const beforeParen = result.substring(0, lastOpenParen);
-      const backticksBeforeParen = (beforeParen.match(/`/g) || []).length;
-      if (backticksBeforeParen % 2 === 1) {
-        shouldCloseParens = false;
-      }
+  if (!openFence && !hasUnclosedBacktick && !hasUnpairedBacktick) {
+    let openParens = 0;
+    let closeParens = 0;
+    for (let i = 0; i < chars.length; i++) {
+      if (isInCode(i)) continue;
+      if (chars[i] === "(") openParens++;
+      else if (chars[i] === ")") closeParens++;
     }
-  }
-
-  if (shouldCloseParens) {
-    const openParens = (result.match(/\(/g) || []).length;
-    const closeParens = (result.match(/\)/g) || []).length;
     if (openParens > closeParens) {
       result += ")".repeat(openParens - closeParens);
     }
