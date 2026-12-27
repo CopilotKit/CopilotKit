@@ -12,27 +12,44 @@ const canOpenEmphasis = (
     ? prevChar === undefined || isWhitespace(prevChar)
     : !isWhitespace(nextChar);
 
+interface OpenFence {
+  indent: string;
+  marker: string;
+}
+
+/**
+ * The fence a fenced code block is still inside at the end of `text`, if any.
+ * A closing fence uses the same character, is at least as long as its opener
+ * and has only spaces/tabs after it; an opening fence may carry an info string.
+ */
+function unclosedFence(text: string): OpenFence | null {
+  let open: OpenFence | null = null;
+  for (const match of text.matchAll(/^([ \t]*)(`{3,}|~{3,})([^\r\n]*)/gm)) {
+    const indent = match[1]!;
+    const marker = match[2]!;
+    if (!open) {
+      open = { indent, marker };
+    } else if (
+      /^[ \t]*$/.test(match[3]!) &&
+      marker[0] === open.marker[0] &&
+      marker.length >= open.marker.length
+    ) {
+      open = null;
+    }
+  }
+  return open;
+}
+
 export function completePartialMarkdown(input: string): string {
   let s = input;
 
-  // Handle code fences first. Track the open fence instead of counting
-  // markers: a fence closes only with the same character and at least as many
-  // backticks/tildes (CommonMark), so mixed ``` and ~~~ blocks close with the
-  // marker that is actually open.
-  const fenceMatches = Array.from(s.matchAll(/^([ \t]*)(`{3,}|~{3,})/gm));
-  let openFence: { indent: string; fence: string } | null = null;
-  for (const [, indent, fence] of fenceMatches) {
-    if (!openFence) {
-      openFence = { indent: indent!, fence: fence! };
-    } else if (
-      fence![0] === openFence.fence[0] &&
-      fence!.length >= openFence.fence.length
-    ) {
-      openFence = null;
-    }
-  }
+  // Handle code fences first: a closer is the same character, at least as
+  // long as its opener, and has only spaces/tabs after it; an opener may
+  // carry an info string. Mixed ``` and ~~~ blocks close with the marker
+  // that is actually open.
+  const openFence = unclosedFence(s);
   if (openFence) {
-    s += `\n${openFence.indent}${openFence.fence}`;
+    s += `\n${openFence.indent}${openFence.marker}`;
   }
 
   // Identify incomplete links at the end and close them
@@ -55,25 +72,31 @@ export function completePartialMarkdown(input: string): string {
   const codeBlockRanges: Array<{ start: number; end: number }> = [];
   const inlineCodeRanges: Array<{ start: number; end: number }> = [];
 
-  // Find code block ranges
-  let tempCodeFenceCount = 0;
-  let currentCodeBlockStart = -1;
+  // Find code block ranges with the same fence rules as the pass above: a
+  // fence of another character or a shorter one does not close the block.
+  let openCodeFence: { start: number; marker: string } | null = null;
 
   for (let i = 0; i < chars.length; i++) {
     if (i === 0 || chars[i - 1] === "\n") {
-      const lineMatch = s.substring(i).match(/^(\s*)(`{3,}|~{3,})/);
+      const lineEnd = s.indexOf("\n", i);
+      const line = s.slice(i, lineEnd === -1 ? s.length : lineEnd);
+      const lineMatch = line.match(/^([ \t]*)(`{3,}|~{3,})([^\r\n]*)/);
       if (lineMatch) {
-        tempCodeFenceCount++;
-        if (tempCodeFenceCount % 2 === 1) {
-          currentCodeBlockStart = i;
-        } else if (currentCodeBlockStart !== -1) {
+        const marker = lineMatch[2]!;
+        if (!openCodeFence) {
+          openCodeFence = { start: i, marker };
+        } else if (
+          /^[ \t]*$/.test(lineMatch[3]!) &&
+          marker[0] === openCodeFence.marker[0] &&
+          marker.length >= openCodeFence.marker.length
+        ) {
           codeBlockRanges.push({
-            start: currentCodeBlockStart,
-            end: i + lineMatch[0].length,
+            start: openCodeFence.start,
+            end: i + line.length,
           });
-          currentCodeBlockStart = -1;
+          openCodeFence = null;
         }
-        i += lineMatch[0].length - 1;
+        i += line.length - 1;
       }
     }
   }
@@ -280,11 +303,8 @@ export function completePartialMarkdown(input: string): string {
   let result = s + closers.join("");
 
   // Handle parentheses ONLY if not inside code
-  const finalFenceMatches = Array.from(
-    result.matchAll(/^(\s*)(`{3,}|~{3,})/gm),
-  );
   const hasUnclosedBacktick = (result.match(/`/g) || []).length % 2 === 1;
-  const hasUnclosedCodeFence = finalFenceMatches.length % 2 === 1;
+  const hasUnclosedCodeFence = unclosedFence(result) !== null;
 
   let shouldCloseParens = !hasUnclosedBacktick && !hasUnclosedCodeFence;
 

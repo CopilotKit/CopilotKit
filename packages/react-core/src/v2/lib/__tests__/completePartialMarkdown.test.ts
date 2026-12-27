@@ -198,6 +198,18 @@ describe("completePartialMarkdown", () => {
       expect(result).toBe("~~~\nold\n~~~\n\n```python\nprint(1)\n```");
     });
 
+    it("does not treat an opening fence with an info string as a closer", () => {
+      const input = "```\n~~~\n```js\nhello";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("```\n~~~\n```js\nhello\n```");
+    });
+
+    it("keeps code content untouched when another fence character is inside", () => {
+      const input = "~~~\n```\n**x";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("~~~\n```\n**x\n~~~");
+    });
+
     it("handles indented code block", () => {
       const input = "    ```sql\n    SELECT * FROM users";
       const result = completePartialMarkdown(input);
