@@ -11,26 +11,32 @@ def filter_by_schema_keys(obj, schema):
 def _pair_tool_results(messages: list[dict], logger: Logger) -> list[dict]:
     """Pair by the latest call ID, using a result's name to resolve overlaps."""
     latest_call: dict[str, int] = {}
-    pending_by_name: dict[tuple[str, str], int] = {}
+    earlier_calls: dict[tuple[str, str], int] = {}
     results: dict[int, dict] = {}
     for index, message in enumerate(messages):
         if "arguments" in message:
             call_id = message["id"]
             previous = latest_call.get(call_id)
-            if previous is not None and previous not in results:
-                # The earlier tool may still reply after another tool reuses its ID.
+            if previous is not None:
+                # Keep answered calls too, so a replay cannot claim the new call.
                 name = messages[previous]["name"]
                 if isinstance(name, str) and name:
-                    pending_by_name[call_id, name] = previous
+                    earlier_calls[call_id, name] = previous
             latest_call[call_id] = index
         elif "actionExecutionId" in message:
             call_id = message["actionExecutionId"]
-            call_index = latest_call.get(call_id)
-            if call_index is None:
+            latest = latest_call.get(call_id)
+            if latest is None:
                 continue
+            call_index = latest
             name = message.get("actionName")
-            if isinstance(name, str) and name != messages[call_index]["name"]:
-                call_index = pending_by_name.pop((call_id, name), call_index)
+            if isinstance(name, str) and name != messages[latest]["name"]:
+                call_index = earlier_calls.get((call_id, name), latest)
+            if call_index in results:
+                if call_index != latest:
+                    logger.warning("Ignoring stale tool result for id: %s", call_id)
+                    continue
+                logger.warning("Replacing previous tool result for id: %s", call_id)
             results[call_index] = message
 
     ordered = []
