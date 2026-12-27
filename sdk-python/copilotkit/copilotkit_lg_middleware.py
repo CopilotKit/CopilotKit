@@ -365,6 +365,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
             "intercepted_tool_calls",
             "original_ai_message_id",
             "original_tool_calls",
+            "earlier_interceptions",
         }
         resolved = {}
         carriers = [runtime_context]
@@ -686,10 +687,8 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         _extract_forwarded_headers_from_config()
         _ensure_httpx_hook(request.model)
         request = request.override(messages=list(request.messages))
-        self._restore_intercepted_tool_call_history(
-            request.messages,
-            request.state.get("copilotkit", {}),
-        )
+        for interception in self._list_interceptions(request.state.get("copilotkit")):
+            self._restore_intercepted_tool_call_history(request.messages, interception)
         self._fix_messages_for_bedrock(request.messages)
         request = self._apply_state_note(request)
         request = self._apply_app_context_note(request)
@@ -943,6 +942,57 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
             return message.model_copy(update={"tool_calls": tool_calls})
         return message.copy(update={"tool_calls": tool_calls})
 
+    @staticmethod
+    def _list_interceptions(copilotkit_state: dict[str, Any] | None) -> list[dict]:
+        state = copilotkit_state or {}
+        interceptions = list(state.get("earlier_interceptions") or [])
+        if (
+            state.get("intercepted_tool_calls")
+            and state.get("original_ai_message_id") is not None
+        ):
+            interceptions.append(
+                {
+                    "intercepted_tool_calls": state["intercepted_tool_calls"],
+                    "original_ai_message_id": state["original_ai_message_id"],
+                    "original_tool_calls": state.get("original_tool_calls"),
+                }
+            )
+        return interceptions
+
+    @classmethod
+    def _close_interceptions(
+        cls,
+        state: StateSchema,
+        interceptions: list[dict],
+    ) -> dict[str, Any]:
+        by_message_id = {
+            interception["original_ai_message_id"]: interception
+            for interception in interceptions
+        }
+        messages = []
+        for message in state.get("messages", []):
+            interception = by_message_id.get(message.id)
+            if interception and isinstance(message, AIMessage):
+                restored_tool_calls = interception["original_tool_calls"] or [
+                    *(message.tool_calls or []),
+                    *interception["intercepted_tool_calls"],
+                ]
+                message = cls._copy_ai_message_with_tool_calls(
+                    message, list(restored_tool_calls)
+                )
+            messages.append(message)
+
+        return {
+            "messages": messages,
+            "copilotkit": {
+                **(state.get("copilotkit") or {}),
+                "intercepted_tool_calls": None,
+                "original_ai_message_id": None,
+                "original_tool_calls": None,
+                "earlier_interceptions": None,
+            },
+        }
+
     @classmethod
     def _restore_intercepted_tool_call_history(
         cls,
@@ -962,7 +1012,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         original_message_id = copilotkit_state.get("original_ai_message_id")
         original_tool_calls = copilotkit_state.get("original_tool_calls")
 
-        if not intercepted_tool_calls or not original_message_id:
+        if not intercepted_tool_calls or original_message_id is None:
             return False
 
         intercepted_by_id = {
@@ -1061,10 +1111,8 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         _extract_forwarded_headers_from_config()
         _ensure_httpx_hook(request.model)
         request = request.override(messages=list(request.messages))
-        self._restore_intercepted_tool_call_history(
-            request.messages,
-            request.state.get("copilotkit", {}),
-        )
+        for interception in self._list_interceptions(request.state.get("copilotkit")):
+            self._restore_intercepted_tool_call_history(request.messages, interception)
         self._fix_messages_for_bedrock(request.messages)
         request = self._apply_state_note(request)
         request = self._apply_app_context_note(request)
@@ -1186,13 +1234,36 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
             return awaited
         return await handler(self._resolve_a2ui_request(request))
 
-    # Inject app context before agent runs
+    # settle-unfinished
     def before_agent(
         self,
         state: StateSchema,
         runtime: Runtime[Any],
     ) -> dict[str, Any] | None:
-        return None
+        interceptions = self._list_interceptions(state.get("copilotkit"))
+        if not interceptions:
+            return None
+
+        answered_ids = {
+            message.tool_call_id
+            for message in state.get("messages", [])
+            if isinstance(message, ToolMessage)
+        }
+        settled = []
+        for interception in interceptions:
+            intercepted = interception["intercepted_tool_calls"]
+            unanswered = [c for c in intercepted if c.get("id") not in answered_ids]
+            original = interception["original_tool_calls"] or []
+            settled.append(
+                {
+                    **interception,
+                    "intercepted_tool_calls": [
+                        c for c in intercepted if c not in unanswered
+                    ],
+                    "original_tool_calls": [c for c in original if c not in unanswered],
+                }
+            )
+        return self._close_interceptions(state, settled)
 
     async def abefore_agent(
         self,
@@ -1283,6 +1354,13 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
                 "intercepted_tool_calls": frontend_tool_calls,
                 "original_ai_message_id": last_message.id,
                 "original_tool_calls": tool_calls,
+                "earlier_interceptions": [
+                    interception
+                    for interception in self._list_interceptions(
+                        state.get("copilotkit")
+                    )
+                    if interception["original_ai_message_id"] != last_message.id
+                ],
             },
         }
 
@@ -1304,40 +1382,10 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         # have executed by now; the next model call re-stashes if needed.
         _a2ui_tools_by_thread.pop(_current_thread_id() or _DEFAULT_THREAD_KEY, None)
 
-        copilotkit_state = state.get("copilotkit", {})
-        intercepted_tool_calls = copilotkit_state.get("intercepted_tool_calls")
-        original_message_id = copilotkit_state.get("original_ai_message_id")
-
-        if not intercepted_tool_calls or not original_message_id:
+        interceptions = self._list_interceptions(state.get("copilotkit"))
+        if not interceptions:
             return None
-
-        messages = state.get("messages", [])
-        updated_messages = []
-
-        for message in messages:
-            if isinstance(message, AIMessage) and message.id == original_message_id:
-                restored_tool_calls = copilotkit_state.get("original_tool_calls") or [
-                    *(message.tool_calls or []),
-                    *intercepted_tool_calls,
-                ]
-                updated_messages.append(
-                    self._copy_ai_message_with_tool_calls(
-                        message,
-                        list(restored_tool_calls),
-                    )
-                )
-            else:
-                updated_messages.append(message)
-
-        return {
-            "messages": updated_messages,
-            "copilotkit": {
-                **copilotkit_state,
-                "intercepted_tool_calls": None,
-                "original_ai_message_id": None,
-                "original_tool_calls": None,
-            },
-        }
+        return self._close_interceptions(state, interceptions)
 
     async def aafter_agent(
         self,
