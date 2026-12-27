@@ -31,6 +31,7 @@ export function useFrontendTool<T extends Record<string, unknown>>(
   watch(
     [
       () => tool.name,
+      () => tool.agentId,
       () => tool.available,
       // webmcp is commonly an object literal, so compare it by value to avoid
       // re-registering on identity churn while still reacting to real changes.
@@ -40,13 +41,13 @@ export function useFrontendTool<T extends Record<string, unknown>>(
     ],
     (_newValues, _old, onCleanup) => {
       const core = copilotkit.value;
-      const name = tool.name;
+      const { name, agentId } = tool;
 
-      if (core.getTool({ toolName: name, agentId: tool.agentId })) {
+      if (core.getTool({ toolName: name, agentId })) {
         console.warn(
-          `Tool '${name}' already exists for agent '${tool.agentId || "global"}'. Overriding with latest registration.`,
+          `Tool '${name}' already exists for agent '${agentId || "global"}'. Overriding with latest registration.`,
         );
-        core.removeTool(name, tool.agentId);
+        core.removeTool(name, agentId);
       }
       core.addTool(tool);
 
@@ -57,13 +58,13 @@ export function useFrontendTool<T extends Record<string, unknown>>(
         core.addHookRenderToolCall({
           name,
           args: tool.parameters,
-          agentId: tool.agentId,
+          agentId,
           render: tool.render,
         } as VueToolCallRenderer<unknown>);
       }
 
       onCleanup(() => {
-        core.removeTool(name, tool.agentId);
+        core.removeTool(name, agentId);
       });
     },
     { immediate: true },
