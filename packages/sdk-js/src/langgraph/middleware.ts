@@ -1,4 +1,5 @@
-import { createMiddleware, AIMessage } from "langchain";
+import { createMiddleware, AIMessage, ToolMessage } from "langchain";
+import type { BaseMessage } from "langchain";
 import type { InteropZodObject } from "@langchain/core/utils/types";
 import type {
   StandardJSONSchemaV1,
@@ -318,6 +319,7 @@ const runtimeCarrierProperties = (
 const BOOKKEEPING_KEYS = new Set([
   "interceptedToolCalls",
   "originalAIMessageId",
+  "earlierInterceptions",
 ]);
 
 const definedProperties = (value: unknown): Record<string, unknown> =>
@@ -429,6 +431,7 @@ const copilotKitStateSchema = z
           context: z.any().optional(),
           interceptedToolCalls: z.array(z.any()).optional(),
           originalAIMessageId: z.string().optional(),
+          earlierInterceptions: z.array(z.any()).optional(),
         })
         .passthrough()
         .optional(),
@@ -477,6 +480,45 @@ const rebuildAIMessageWithToolCalls = (
     name: message.name,
   });
 };
+
+type Interception = {
+  interceptedToolCalls: NonNullable<AIMessage["tool_calls"]>;
+  originalAIMessageId: string;
+};
+
+const NO_INTERCEPTIONS = {
+  interceptedToolCalls: undefined,
+  originalAIMessageId: undefined,
+  earlierInterceptions: undefined,
+};
+
+const listInterceptions = (copilotkit: any): Interception[] => {
+  const { earlierInterceptions, interceptedToolCalls, originalAIMessageId } =
+    copilotkit ?? {};
+  return [
+    ...(earlierInterceptions ?? []),
+    ...(interceptedToolCalls?.length && originalAIMessageId != null
+      ? [{ interceptedToolCalls, originalAIMessageId }]
+      : []),
+  ];
+};
+
+const restoreToolCalls = (
+  messages: BaseMessage[],
+  interceptions: Interception[],
+) =>
+  messages.map((message) => {
+    const interception =
+      AIMessage.isInstance(message) &&
+      interceptions.find((entry) => entry.originalAIMessageId === message.id);
+    if (!interception) return message;
+
+    const existing = message.tool_calls ?? [];
+    const missing = interception.interceptedToolCalls.filter(
+      ({ id }) => id == null || !existing.some((call) => call.id === id),
+    );
+    return rebuildAIMessageWithToolCalls(message, [...existing, ...missing]);
+  });
 
 const buildMiddlewareInput = (
   exposeState: ExposeStateOption,
@@ -615,47 +657,52 @@ const buildMiddlewareInput = (
     return handler(request);
   },
 
+  // settle-unfinished
+  beforeAgent: (state) => {
+    const interceptions = listInterceptions(state["copilotkit"]);
+    if (interceptions.length === 0) return;
+
+    const answeredIds = new Set(
+      state.messages.filter(ToolMessage.isInstance).map((m) => m.tool_call_id),
+    );
+    const answered = interceptions.map((entry) => ({
+      ...entry,
+      interceptedToolCalls: entry.interceptedToolCalls.filter(
+        ({ id }) => id != null && answeredIds.has(id),
+      ),
+    }));
+
+    return {
+      messages: restoreToolCalls(state.messages, answered),
+      copilotkit: { ...state["copilotkit"], ...NO_INTERCEPTIONS },
+    };
+  },
+
   // Restore frontend tool calls to AIMessage before agent exits
   afterAgent: (state) => {
     // Drop the bridged A2UI tool for this run — all tool calls for the turn
     // have executed by now; the next model call re-stashes if needed.
     a2uiToolsByThread.delete(a2uiThreadKey(state));
 
-    const interceptedToolCalls = state["copilotkit"]?.interceptedToolCalls;
-    const originalMessageId = state["copilotkit"]?.originalAIMessageId;
+    const interceptions = listInterceptions(state["copilotkit"]);
+    if (interceptions.length === 0) return;
 
-    if (!interceptedToolCalls?.length || !originalMessageId) {
-      return;
+    const messageIds = new Set(state.messages.map((msg: any) => msg.id));
+    const unmatched = interceptions.filter(
+      ({ originalAIMessageId }) => !messageIds.has(originalAIMessageId),
+    );
+    for (const { originalAIMessageId } of unmatched) {
+      console.warn(
+        `CopilotKit: Could not find message with id ${originalAIMessageId} to restore tool calls`,
+      );
     }
-
-    let messageFound = false;
-    const updatedMessages = state.messages.map((msg: any) => {
-      if (AIMessage.isInstance(msg) && msg.id === originalMessageId) {
-        messageFound = true;
-        const existingToolCalls = msg.tool_calls || [];
-        return rebuildAIMessageWithToolCalls(msg, [
-          ...existingToolCalls,
-          ...interceptedToolCalls,
-        ]);
-      }
-      return msg;
-    });
 
     // Only clear intercepted state if we successfully restored the tool calls
-    if (!messageFound) {
-      console.warn(
-        `CopilotKit: Could not find message with id ${originalMessageId} to restore tool calls`,
-      );
-      return;
-    }
+    if (unmatched.length === interceptions.length) return;
 
     return {
-      messages: updatedMessages,
-      copilotkit: {
-        ...state["copilotkit"],
-        interceptedToolCalls: undefined,
-        originalAIMessageId: undefined,
-      },
+      messages: restoreToolCalls(state.messages, interceptions),
+      copilotkit: { ...state["copilotkit"], ...NO_INTERCEPTIONS },
     };
   },
 
@@ -698,6 +745,9 @@ const buildMiddlewareInput = (
         ...state["copilotkit"],
         interceptedToolCalls: frontendToolCalls,
         originalAIMessageId: lastMessage.id,
+        earlierInterceptions: listInterceptions(state["copilotkit"]).filter(
+          ({ originalAIMessageId }) => originalAIMessageId !== lastMessage.id,
+        ),
       },
     };
   },

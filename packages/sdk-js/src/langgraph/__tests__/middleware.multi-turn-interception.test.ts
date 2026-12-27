@@ -1,0 +1,328 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import {
+  AIMessage,
+  AIMessageChunk,
+  HumanMessage,
+  ToolMessage,
+} from "@langchain/core/messages";
+import type { BaseMessage } from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
+import { FakeListChatModel } from "@langchain/core/utils/testing";
+import { MemorySaver } from "@langchain/langgraph";
+import { createAgent, tool } from "langchain";
+
+import { copilotkitMiddleware } from "../middleware";
+
+const call = (name: string, id: string) => ({ name, id, args: {} });
+
+const turn = (
+  id: string | undefined,
+  ...toolCalls: ReturnType<typeof call>[]
+) =>
+  new AIMessage({
+    id,
+    content: toolCalls.length ? "" : "done",
+    tool_calls: toolCalls,
+  });
+
+class ScriptedModel extends FakeListChatModel {
+  constructor(private script: AIMessage[]) {
+    super({ responses: [""] });
+  }
+
+  bindTools() {
+    return this as any;
+  }
+
+  async _generate() {
+    const message = this.script.shift();
+    if (!message) throw new Error("model called more often than scripted");
+    return { generations: [{ text: "", message }] };
+  }
+
+  async *_streamResponseChunks(): AsyncGenerator<ChatGenerationChunk> {
+    const { generations } = await this._generate();
+    const { id, content, tool_calls } = generations[0].message;
+    yield new ChatGenerationChunk({
+      text: "",
+      message: new AIMessageChunk({ id, content, tool_calls }),
+    });
+  }
+}
+
+const createThread = () => {
+  const checkpointer = new MemorySaver();
+  const config = { configurable: { thread_id: "thread-1" } };
+  const actions = ["F1", "F2", "F3"].map((name) => ({ name, parameters: {} }));
+
+  const agentFor = (script: AIMessage[], backend = async () => "ok") =>
+    createAgent({
+      model: new ScriptedModel(script),
+      tools: [tool(backend, { name: "B1", schema: z.object({}) })],
+      middleware: [copilotkitMiddleware],
+      checkpointer,
+    });
+
+  const read = async () =>
+    (await agentFor([]).graph.getState(config)).values as {
+      messages: BaseMessage[];
+      copilotkit: Record<string, unknown>;
+    };
+
+  return {
+    config,
+    read,
+    agentFor,
+    run: async (
+      script: AIMessage[],
+      messages: BaseMessage[],
+      backend?: () => Promise<string>,
+    ) => {
+      const saved = (await read()).copilotkit;
+      await agentFor(script, backend).invoke(
+        { messages, copilotkit: { ...saved, actions } } as any,
+        config,
+      );
+    },
+  };
+};
+
+const toolCallsByMessage = (messages: BaseMessage[]) =>
+  Object.fromEntries(
+    messages
+      .filter((message) => AIMessage.isInstance(message))
+      .map(({ id, tool_calls }) => [id, tool_calls?.map((c) => c.id)]),
+  );
+
+const failingBackend = async () => {
+  throw new Error("backend down");
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("frontend tool calls intercepted in several turns of one run", () => {
+  it.each([
+    {
+      name: "one mixed turn",
+      script: [turn("ai-1", call("F1", "f1"), call("B1", "b1")), turn("ai-2")],
+      expected: { "ai-1": ["b1", "f1"], "ai-2": [] },
+    },
+    {
+      name: "a mixed turn, then a frontend only turn",
+      script: [
+        turn("ai-1", call("F1", "f1"), call("B1", "b1")),
+        turn("ai-2", call("F2", "f2")),
+      ],
+      expected: { "ai-1": ["b1", "f1"], "ai-2": ["f2"] },
+    },
+    {
+      name: "three mixed turns with backend only turns between them",
+      script: [
+        turn("ai-1", call("F1", "f1"), call("B1", "b1")),
+        turn("ai-2", call("B1", "b2")),
+        turn("ai-3", call("F2", "f2"), call("B1", "b3")),
+        turn("ai-4", call("B1", "b4")),
+        turn("ai-5", call("F3", "f3"), call("B1", "b5")),
+        turn("ai-6"),
+      ],
+      expected: {
+        "ai-1": ["b1", "f1"],
+        "ai-2": ["b2"],
+        "ai-3": ["b3", "f2"],
+        "ai-4": ["b4"],
+        "ai-5": ["b5", "f3"],
+        "ai-6": [],
+      },
+    },
+  ])("restores every call after $name", async ({ script, expected }) => {
+    const thread = createThread();
+
+    await thread.run(script, [new HumanMessage("go")]);
+
+    const { messages, copilotkit } = await thread.read();
+    expect(toolCallsByMessage(messages)).toEqual(expected);
+    expect(copilotkit.interceptedToolCalls).toBeUndefined();
+    expect(copilotkit.originalAIMessageId).toBeUndefined();
+    expect(copilotkit.earlierInterceptions).toBeUndefined();
+  });
+
+  it.each([undefined, ""])(
+    "restores calls when the model returns the message id %j",
+    async (id) => {
+      const thread = createThread();
+
+      await thread.run(
+        [
+          turn(id, call("F1", "f1"), call("B1", "b1")),
+          turn("ai-2", call("F2", "f2")),
+        ],
+        [new HumanMessage("go")],
+      );
+
+      const { messages } = await thread.read();
+      expect(Object.values(toolCallsByMessage(messages))).toEqual([
+        ["b1", "f1"],
+        ["f2"],
+      ]);
+    },
+  );
+
+  it("keeps only the newest interception of a regenerated message", () => {
+    const actions = [{ name: "F1" }, { name: "F2" }];
+    const first = copilotkitMiddleware.afterModel(
+      {
+        messages: [turn("ai-1", call("F1", "f1"))],
+        copilotkit: { actions },
+      } as any,
+      {} as any,
+    );
+
+    const second = copilotkitMiddleware.afterModel(
+      {
+        ...first,
+        messages: [turn("ai-1", call("F2", "f2"))],
+      } as any,
+      {} as any,
+    );
+    const restored = copilotkitMiddleware.afterAgent(second, {} as any);
+
+    expect(toolCallsByMessage(restored.messages)).toEqual({ "ai-1": ["f2"] });
+  });
+
+  it("restores a call saved by a release without earlierInterceptions", () => {
+    const next = copilotkitMiddleware.afterModel(
+      {
+        messages: [turn("ai-1"), turn("ai-2", call("F2", "f2"))],
+        copilotkit: {
+          actions: [{ name: "F2" }],
+          interceptedToolCalls: [call("F1", "f1")],
+          originalAIMessageId: "ai-1",
+        },
+      } as any,
+      {} as any,
+    );
+    const restored = copilotkitMiddleware.afterAgent(next, {} as any);
+
+    expect(toolCallsByMessage(restored.messages)).toEqual({
+      "ai-1": ["f1"],
+      "ai-2": ["f2"],
+    });
+  });
+
+  it("restores the other calls and warns when a message was removed", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const restored = copilotkitMiddleware.afterAgent(
+      {
+        messages: [turn("ai-2")],
+        copilotkit: {
+          earlierInterceptions: [
+            {
+              interceptedToolCalls: [call("F1", "f1")],
+              originalAIMessageId: "ai-1",
+            },
+          ],
+          interceptedToolCalls: [call("F2", "f2")],
+          originalAIMessageId: "ai-2",
+        },
+      } as any,
+      {} as any,
+    );
+
+    expect(toolCallsByMessage(restored.messages)).toEqual({ "ai-2": ["f2"] });
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0][0]).toContain("ai-1");
+  });
+});
+
+describe("interceptions left behind by a run that did not finish", () => {
+  const failRun = async () => {
+    const thread = createThread();
+    await expect(
+      thread.run(
+        [turn("ai-1", call("F1", "f1"), call("B1", "b1"))],
+        [new HumanMessage({ id: "h-1", content: "go" })],
+        failingBackend,
+      ),
+    ).rejects.toThrow("backend down");
+    expect((await thread.read()).copilotkit.originalAIMessageId).toBe("ai-1");
+    return thread;
+  };
+
+  it.each([
+    { name: "answers with text", script: turn("ai-2"), expected: [] },
+    {
+      name: "calls a frontend tool",
+      script: turn("ai-2", call("F2", "f2")),
+      expected: ["f2"],
+    },
+  ])("do not reach a next run that $name", async ({ script, expected }) => {
+    const thread = await failRun();
+
+    await thread.run(
+      [script],
+      [
+        new ToolMessage({ tool_call_id: "b1", content: "failed" }),
+        new HumanMessage("again"),
+      ],
+    );
+
+    const { messages, copilotkit } = await thread.read();
+    expect(toolCallsByMessage(messages)).toEqual({
+      "ai-1": ["b1"],
+      "ai-2": expected,
+    });
+    expect(copilotkit.actions).toHaveLength(3);
+  });
+
+  it("are restored when the client already answered them", async () => {
+    const thread = await failRun();
+
+    await thread.run(
+      [turn("ai-2")],
+      [
+        new ToolMessage({ tool_call_id: "b1", content: "failed" }),
+        new ToolMessage({ tool_call_id: "f1", content: "shown" }),
+      ],
+    );
+
+    const { messages } = await thread.read();
+    expect(toolCallsByMessage(messages)).toEqual({
+      "ai-1": ["b1", "f1"],
+      "ai-2": [],
+    });
+  });
+
+  it("are not added twice when the client sends the full message again", async () => {
+    const thread = await failRun();
+
+    await thread.run(
+      [turn("ai-2")],
+      [
+        turn("ai-1", call("F1", "f1"), call("B1", "b1")),
+        new ToolMessage({ tool_call_id: "f1", content: "shown" }),
+        new ToolMessage({ tool_call_id: "b1", content: "failed" }),
+      ],
+    );
+
+    const { messages } = await thread.read();
+    expect(toolCallsByMessage(messages)["ai-1"]).toEqual(["f1", "b1"]);
+  });
+
+  it("survive when the same run resumes from its checkpoint", async () => {
+    const thread = await failRun();
+
+    await thread
+      .agentFor([turn("ai-2", call("F2", "f2"))])
+      .graph.invoke(null, thread.config);
+
+    const { messages } = await thread.read();
+    expect(toolCallsByMessage(messages)).toEqual({
+      "ai-1": ["b1", "f1"],
+      "ai-2": ["f2"],
+    });
+  });
+});
