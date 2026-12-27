@@ -522,18 +522,22 @@ const restoreToolCalls = (
 
 const placeToolResultsAfterCalls = (messages: BaseMessage[]) => {
   const groups: BaseMessage[][] = [];
+  const groupByCallId = new Map<string, BaseMessage[]>();
   for (const message of messages) {
-    const owner = ToolMessage.isInstance(message)
-      ? groups.findLast(
-          ([head]) =>
-            AIMessage.isInstance(head) &&
-            head.tool_calls?.some(
-              ({ id }) => id && id === message.tool_call_id,
-            ),
-        )
-      : undefined;
-    if (owner) owner.push(message);
-    else groups.push([message]);
+    const callGroup =
+      ToolMessage.isInstance(message) &&
+      groupByCallId.get(message.tool_call_id);
+    if (callGroup) {
+      callGroup.push(message);
+      continue;
+    }
+
+    const group = [message];
+    groups.push(group);
+    if (!AIMessage.isInstance(message)) continue;
+    for (const { id } of message.tool_calls ?? []) {
+      if (id) groupByCallId.set(id, group);
+    }
   }
   return groups.flat();
 };
