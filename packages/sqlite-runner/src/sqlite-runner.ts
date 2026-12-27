@@ -256,6 +256,19 @@ export class SqliteAgentRunner extends AgentRunner {
     return result?.run_id ?? null;
   }
 
+  private tryStartRun(threadId: string, runId: string): boolean {
+    const stmt = this.db.prepare(`
+      INSERT INTO run_state (thread_id, is_running, current_run_id, updated_at)
+      VALUES (?, 1, ?, ?)
+      ON CONFLICT(thread_id) DO UPDATE SET
+        is_running = 1,
+        current_run_id = excluded.current_run_id,
+        updated_at = excluded.updated_at
+      WHERE run_state.is_running IS NOT 1
+    `);
+    return stmt.run(threadId, runId, Date.now()).changes === 1;
+  }
+
   private setRunState(
     threadId: string,
     isRunning: boolean,
@@ -379,8 +392,11 @@ export class SqliteAgentRunner extends AgentRunner {
       throw new ThreadAccessDeniedError();
     }
 
-    // Mark thread as running in database
-    this.setRunState(request.threadId, true, request.input.runId);
+    // Two runners for the same owner can both read an idle thread and
+    // successfully claim it. Only the first may start a run.
+    if (!this.tryStartRun(request.threadId, request.input.runId)) {
+      throw new ThreadAlreadyRunningError();
+    }
 
     // Track seen message IDs and current run events in memory for this run
     const seenMessageIds = new Set<string>();
