@@ -9,33 +9,39 @@ def filter_by_schema_keys(obj, schema):
 
 
 def _pair_tool_results(messages: list[dict], logger: Logger) -> list[dict]:
-    """Pair by the latest call ID, using a result's name to resolve overlaps."""
+    """Use the latest call for an ID, or the latest unanswered match by name."""
     latest_call: dict[str, int] = {}
-    earlier_calls: dict[tuple[str, str], int] = {}
+    earlier_calls: dict[tuple[str, str], list[int]] = {}
     results: dict[int, dict] = {}
     for index, message in enumerate(messages):
         if "arguments" in message:
             call_id = message["id"]
             previous = latest_call.get(call_id)
-            if previous is not None:
-                # Keep answered calls too, so a replay cannot claim the new call.
-                name = messages[previous]["name"]
-                if isinstance(name, str) and name:
-                    earlier_calls[call_id, name] = previous
             latest_call[call_id] = index
+            if previous is None:
+                continue
+            name = messages[previous]["name"]
+            if isinstance(name, str) and name:
+                # An empty stack identifies a completed tool. An unknown name
+                # may just be a display label, so it still falls back to the ID.
+                pending = earlier_calls.setdefault((call_id, name), [])
+                if previous not in results:
+                    pending.append(previous)
         elif "actionExecutionId" in message:
             call_id = message["actionExecutionId"]
-            latest = latest_call.get(call_id)
-            if latest is None:
+            call_index = latest_call.get(call_id)
+            if call_index is None:
                 continue
-            call_index = latest
             name = message.get("actionName")
-            if isinstance(name, str) and name != messages[latest]["name"]:
-                call_index = earlier_calls.get((call_id, name), latest)
-            if call_index in results:
-                if call_index != latest:
+            if isinstance(name, str) and name:
+                earlier = earlier_calls.get((call_id, name))
+                same_tool = name == messages[call_index]["name"]
+                if earlier and (not same_tool or call_index in results):
+                    call_index = earlier.pop()
+                elif earlier is not None and not same_tool:
                     logger.warning("Ignoring stale tool result for id: %s", call_id)
                     continue
+            if call_index in results:
                 logger.warning("Replacing previous tool result for id: %s", call_id)
             results[call_index] = message
 

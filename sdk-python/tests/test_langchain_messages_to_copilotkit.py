@@ -51,9 +51,11 @@ def test_reused_tool_call_ids_keep_results_in_call_order():
     ]
 
 
-def test_late_named_result_does_not_overwrite_a_newer_call_with_the_same_id():
+def test_late_named_result_finds_the_unanswered_call_even_after_a_retry():
     messages = [
         AIMessage(content="", tool_calls=[{"id": "x", "name": "weather", "args": {}}]),
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "weather", "args": {}}]),
+        ToolMessage(tool_call_id="x", content="cloudy"),
         HumanMessage(content="What about traffic?"),
         AIMessage(content="", tool_calls=[{"id": "x", "name": "traffic", "args": {}}]),
         ToolMessage(tool_call_id="x", content="clear"),
@@ -64,11 +66,12 @@ def test_late_named_result_does_not_overwrite_a_newer_call_with_the_same_id():
 
     assert [(m["actionName"], m["result"]) for m in result if "result" in m] == [
         ("weather", "sunny"),
+        ("weather", "cloudy"),
         ("traffic", "clear"),
     ]
 
 
-def test_replayed_result_cannot_replace_another_tools_reply():
+def test_replayed_result_cannot_replace_another_tools_reply(caplog):
     messages = [
         AIMessage(content="", tool_calls=[{"id": "x", "name": "weather", "args": {}}]),
         ToolMessage(tool_call_id="x", name="weather", content="sunny"),
@@ -77,12 +80,14 @@ def test_replayed_result_cannot_replace_another_tools_reply():
         ToolMessage(tool_call_id="x", name="weather", content="stale"),
     ]
 
-    result = langchain_messages_to_copilotkit(messages)
+    with caplog.at_level("WARNING", logger="copilotkit.langgraph"):
+        result = langchain_messages_to_copilotkit(messages)
 
     assert [(m["actionName"], m["result"]) for m in result if "result" in m] == [
         ("weather", "sunny"),
         ("traffic", "clear"),
     ]
+    assert "Ignoring stale tool result for id: x" in caplog.messages
 
 
 class TestAssistantMessageAlwaysEmitted:
