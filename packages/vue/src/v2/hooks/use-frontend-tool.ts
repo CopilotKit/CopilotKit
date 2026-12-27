@@ -6,6 +6,15 @@ import type { VueToolCallRenderer } from "../types";
 
 const EMPTY_DEPS: WatchSource<unknown>[] = [];
 
+const registrationsByCore = new WeakMap<object, Map<string, symbol>>();
+
+function getRegistrations(core: object) {
+  const registrations =
+    registrationsByCore.get(core) ?? new Map<string, symbol>();
+  registrationsByCore.set(core, registrations);
+  return registrations;
+}
+
 /**
  * Registers a frontend tool and optional renderer with CopilotKit core.
  *
@@ -42,14 +51,19 @@ export function useFrontendTool<T extends Record<string, unknown>>(
     (_newValues, _old, onCleanup) => {
       const core = copilotkit.value;
       const { name, agentId } = tool;
+      const registrations = getRegistrations(core);
+      const key = `${agentId ?? ""}\u0000${name}`;
+      const registration = Symbol(name);
 
       if (core.getTool({ toolName: name, agentId })) {
         console.warn(
           `Tool '${name}' already exists for agent '${agentId || "global"}'. Overriding with latest registration.`,
         );
-        core.removeTool(name, agentId);
       }
+      // getTool reads the live agentId, so it misses a tool that is about to move off this key.
+      core.removeTool(name, agentId);
       core.addTool(tool);
+      registrations.set(key, registration);
 
       // The render function is registered even when tool.parameters is
       // undefined — tools like HITL confirm dialogs have no parameters
@@ -64,6 +78,8 @@ export function useFrontendTool<T extends Record<string, unknown>>(
       }
 
       onCleanup(() => {
+        if (registrations.get(key) !== registration) return;
+        registrations.delete(key);
         core.removeTool(name, agentId);
       });
     },
