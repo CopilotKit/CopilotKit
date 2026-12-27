@@ -199,6 +199,78 @@ describe("frontend tool calls intercepted in several turns of one run", () => {
     expect(seen).toEqual(messages);
   });
 
+  const modelInput = async (messages: BaseMessage[]) => {
+    let seen: BaseMessage[] = [];
+    await copilotkitMiddleware.wrapModelCall(
+      { messages, state: { messages }, tools: [] } as any,
+      (async (request: any) => {
+        seen = request.messages;
+        return turn("ai-next");
+      }) as any,
+    );
+    return seen.map((message) => message.id);
+  };
+
+  const result = (id: string, tool_call_id: string) =>
+    new ToolMessage({ id, tool_call_id, content: "ok" });
+
+  it.each([
+    {
+      name: "gives each turn its own result when a call id is reused",
+      messages: [
+        turn("ai-1", call("F1", "call_0"), call("B1", "call_1")),
+        result("b1", "call_1"),
+        turn("ai-2", call("F2", "call_0")),
+        result("f1", "call_0"),
+        result("f2", "call_0"),
+        new HumanMessage({ id: "h-1", content: "again" }),
+      ],
+      expected: ["ai-1", "b1", "f1", "ai-2", "f2", "h-1"],
+    },
+    {
+      name: "gives detached results of a reused call id to the turns in order",
+      messages: [
+        turn("ai-1", call("F1", "call_0")),
+        turn("ai-2", call("F2", "call_0")),
+        turn("ai-3"),
+        result("f1", "call_0"),
+        result("f2", "call_0"),
+      ],
+      expected: ["ai-1", "f1", "ai-2", "f2", "ai-3"],
+    },
+    {
+      name: "does not move a result to an older unanswered call",
+      messages: [
+        turn("ai-1", call("F1", "call_0")),
+        turn("ai-2", call("F2", "call_0")),
+        result("f2", "call_0"),
+      ],
+      expected: ["ai-1", "ai-2", "f2"],
+    },
+    {
+      name: "does not answer a call with a result that came before it",
+      messages: [
+        turn("ai-1", call("F1", "call_0")),
+        turn("ai-2"),
+        result("f1", "call_0"),
+        turn("ai-3", call("F2", "call_0")),
+      ],
+      expected: ["ai-1", "f1", "ai-2", "ai-3"],
+    },
+    {
+      name: "keeps a second result for a call next to the first",
+      messages: [
+        turn("ai-1", call("F1", "f1")),
+        result("placeholder", "f1"),
+        turn("ai-2"),
+        result("real", "f1"),
+      ],
+      expected: ["ai-1", "placeholder", "real", "ai-2"],
+    },
+  ])("$name", async ({ messages, expected }) => {
+    expect(await modelInput(messages)).toEqual(expected);
+  });
+
   it.each([undefined, ""])(
     "restores calls when the model returns the message id %j",
     async (id) => {
@@ -360,6 +432,83 @@ describe("interceptions left behind by a run that did not finish", () => {
 
     const { messages } = await thread.read();
     expect(toolCallsByMessage(messages)["ai-1"]).toEqual(["f1", "b1"]);
+  });
+
+  it("are removed when the client sends the full message without an answer", async () => {
+    const thread = await failRun();
+
+    await thread.run(
+      [turn("ai-2")],
+      [
+        turn("ai-1", call("F1", "f1"), call("B1", "b1")),
+        new ToolMessage({ tool_call_id: "b1", content: "failed" }),
+      ],
+    );
+
+    const { messages } = await thread.read();
+    expect(toolCallsByMessage(messages)["ai-1"]).toEqual(["b1"]);
+  });
+
+  it("are not answered by the result of an earlier turn that used the same call id", async () => {
+    const thread = createThread();
+    await thread.run(
+      [turn("ai-1", call("F1", "call_0"))],
+      [new HumanMessage("go")],
+    );
+    await expect(
+      thread.run(
+        [turn("ai-2", call("F2", "call_0"), call("B1", "call_1"))],
+        [
+          new ToolMessage({ tool_call_id: "call_0", content: "shown" }),
+          new HumanMessage("again"),
+        ],
+        failingBackend,
+      ),
+    ).rejects.toThrow("backend down");
+
+    await thread.run(
+      [turn("ai-3")],
+      [
+        new ToolMessage({ tool_call_id: "call_1", content: "failed" }),
+        new HumanMessage("once more"),
+      ],
+    );
+
+    const { messages } = await thread.read();
+    expect(toolCallsByMessage(messages)).toEqual({
+      "ai-1": ["call_0"],
+      "ai-2": ["call_1"],
+      "ai-3": [],
+    });
+  });
+
+  it("are all restored when two turns reused one call id and both were answered", () => {
+    const settled = copilotkitMiddleware.beforeAgent(
+      {
+        messages: [
+          turn("ai-1"),
+          turn("ai-2"),
+          new ToolMessage({ tool_call_id: "call_0", content: "one" }),
+          new ToolMessage({ tool_call_id: "call_0", content: "two" }),
+        ],
+        copilotkit: {
+          earlierInterceptions: [
+            {
+              interceptedToolCalls: [call("F1", "call_0")],
+              originalAIMessageId: "ai-1",
+            },
+          ],
+          interceptedToolCalls: [call("F2", "call_0")],
+          originalAIMessageId: "ai-2",
+        },
+      } as any,
+      {} as any,
+    );
+
+    expect(toolCallsByMessage(settled.messages)).toEqual({
+      "ai-1": ["call_0"],
+      "ai-2": ["call_0"],
+    });
   });
 
   it("survive when the same run resumes from its checkpoint", async () => {

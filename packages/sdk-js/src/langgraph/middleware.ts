@@ -503,15 +503,21 @@ const listInterceptions = (copilotkit: any): Interception[] => {
   ];
 };
 
+const findInterception = (
+  message: BaseMessage,
+  interceptions: Interception[],
+) =>
+  AIMessage.isInstance(message)
+    ? interceptions.find((entry) => entry.originalAIMessageId === message.id)
+    : undefined;
+
 const restoreToolCalls = (
   messages: BaseMessage[],
   interceptions: Interception[],
 ) =>
   messages.map((message) => {
-    const interception =
-      AIMessage.isInstance(message) &&
-      interceptions.find((entry) => entry.originalAIMessageId === message.id);
-    if (!interception) return message;
+    const interception = findInterception(message, interceptions);
+    if (!interception || !AIMessage.isInstance(message)) return message;
 
     const existing = message.tool_calls ?? [];
     const missing = interception.interceptedToolCalls.filter(
@@ -520,26 +526,83 @@ const restoreToolCalls = (
     return rebuildAIMessageWithToolCalls(message, [...existing, ...missing]);
   });
 
-const placeToolResultsAfterCalls = (messages: BaseMessage[]) => {
-  const groups: BaseMessage[][] = [];
-  const groupByCallId = new Map<string, BaseMessage[]>();
-  for (const message of messages) {
-    const callGroup =
-      ToolMessage.isInstance(message) &&
-      groupByCallId.get(message.tool_call_id);
-    if (callGroup) {
-      callGroup.push(message);
-      continue;
-    }
+type CallSlot = { issuer: number; result?: number };
 
-    const group = [message];
-    groups.push(group);
-    if (!AIMessage.isInstance(message)) continue;
-    for (const { id } of message.tool_calls ?? []) {
-      if (id) groupByCallId.set(id, group);
+const matchResultsToCalls = (messages: BaseMessage[]) => {
+  const slotsByCallId = new Map<string, CallSlot[]>();
+  let anchor = -1;
+
+  // adjacent
+  messages.forEach((message, index) => {
+    if (ToolMessage.isInstance(message)) {
+      const slot = slotsByCallId.get(message.tool_call_id)?.at(-1);
+      if (slot?.issuer === anchor) slot.result = index;
+      return;
     }
+    anchor = index;
+    if (!AIMessage.isInstance(message)) return;
+    for (const { id } of message.tool_calls ?? []) {
+      if (!id) continue;
+      const slots = slotsByCallId.get(id) ?? [];
+      if (slots.at(-1)?.issuer !== index) slots.push({ issuer: index });
+      slotsByCallId.set(id, slots);
+    }
+  });
+
+  // detached
+  const issuers = messages.map((): number | undefined => undefined);
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (!ToolMessage.isInstance(message)) continue;
+    const slots = (slotsByCallId.get(message.tool_call_id) ?? []).filter(
+      ({ issuer }) => issuer < index,
+    );
+    const slot =
+      slots.find(({ result }) => result === index) ??
+      slots.filter(({ result }) => result === undefined).at(-1) ??
+      slots.at(-1);
+    if (!slot) continue;
+    slot.result ??= index;
+    issuers[index] = slot.issuer;
   }
+  return issuers;
+};
+
+const placeToolResultsAfterCalls = (messages: BaseMessage[]) => {
+  const issuers = matchResultsToCalls(messages);
+  const groups = messages.map((message, index) =>
+    issuers[index] === undefined ? [message] : [],
+  );
+  issuers.forEach((issuer, index) => {
+    if (issuer !== undefined) groups[issuer].push(messages[index]);
+  });
   return groups.flat();
+};
+
+const dropUnansweredToolCalls = (
+  messages: BaseMessage[],
+  interceptions: Interception[],
+) => {
+  const issuers = matchResultsToCalls(messages);
+  return messages.map((message, index) => {
+    const interception = findInterception(message, interceptions);
+    if (!interception || !AIMessage.isInstance(message)) return message;
+
+    const answeredIds = new Set(
+      messages
+        .filter((_, result) => issuers[result] === index)
+        .filter(ToolMessage.isInstance)
+        .map((result) => result.tool_call_id),
+    );
+    const kept = message.tool_calls?.filter(
+      (call) =>
+        (call.id && answeredIds.has(call.id)) ||
+        !interception.interceptedToolCalls.some(
+          ({ id, name }) => id === call.id && name === call.name,
+        ),
+    );
+    return rebuildAIMessageWithToolCalls(message, kept);
+  });
 };
 
 const buildMiddlewareInput = (
@@ -688,18 +751,11 @@ const buildMiddlewareInput = (
     const interceptions = listInterceptions(state["copilotkit"]);
     if (interceptions.length === 0) return;
 
-    const answeredIds = new Set(
-      state.messages.filter(ToolMessage.isInstance).map((m) => m.tool_call_id),
-    );
-    const answered = interceptions.map((entry) => ({
-      ...entry,
-      interceptedToolCalls: entry.interceptedToolCalls.filter(
-        ({ id }) => id != null && answeredIds.has(id),
-      ),
-    }));
-
     return {
-      messages: restoreToolCalls(state.messages, answered),
+      messages: dropUnansweredToolCalls(
+        restoreToolCalls(state.messages, interceptions),
+        interceptions,
+      ),
       copilotkit: { ...state["copilotkit"], ...NO_INTERCEPTIONS },
     };
   },
