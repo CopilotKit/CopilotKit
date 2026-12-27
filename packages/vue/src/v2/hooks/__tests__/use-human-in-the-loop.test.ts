@@ -505,16 +505,14 @@ describe("useHumanInTheLoop", () => {
         parameters: z.object({}),
         render: () => null,
       });
-      const { wrapper, getCore } = mountWithProvider(() =>
-        h(
-          defineComponent({
-            setup() {
-              useHumanInTheLoop(tool);
-              return () => null;
-            },
-          }),
-        ),
-      );
+      const ToolUser = defineComponent({
+        setup() {
+          useHumanInTheLoop(tool);
+          return {};
+        },
+        template: `<div />`,
+      });
+      const { wrapper, getCore } = mountWithProvider(() => h(ToolUser));
       const rendererAgentIds = () =>
         getCore()
           .renderToolCalls.filter(

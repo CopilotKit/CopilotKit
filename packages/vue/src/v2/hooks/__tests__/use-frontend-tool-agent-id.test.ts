@@ -52,11 +52,14 @@ function mountScopedTool(
   const ToolUser = defineComponent({
     setup() {
       register(agentId);
-      return () => null;
+      return {};
     },
+    template: `<div />`,
   });
   const Host = defineComponent({
-    setup: () => () => (isMounted.value ? h(ToolUser) : null),
+    components: { ToolUser },
+    setup: () => ({ isMounted }),
+    template: `<ToolUser v-if="isMounted" />`,
   });
   const { getCore } = mountWithProvider(() => h(Host), {
     agents__unsafe_dev_only: agents,
