@@ -1024,6 +1024,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
     def _close_interceptions(
         state: StateSchema,
         messages: list,
+        unrestored: list[dict] | None = None,
     ) -> dict[str, Any]:
         return {
             "messages": messages,
@@ -1032,7 +1033,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
                 "intercepted_tool_calls": None,
                 "original_ai_message_id": None,
                 "original_tool_calls": None,
-                "earlier_interceptions": None,
+                "earlier_interceptions": unrestored or None,
             },
         }
 
@@ -1430,9 +1431,16 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         interceptions = self._list_interceptions(state.get("copilotkit"))
         if not interceptions:
             return None
+
+        messages = state.get("messages", [])
+        message_ids = {message.id for message in messages}
+        unrestored = [
+            interception
+            for interception in interceptions
+            if interception["original_ai_message_id"] not in message_ids
+        ]
         return self._close_interceptions(
-            state,
-            self._restore_tool_calls(state.get("messages", []), interceptions),
+            state, self._restore_tool_calls(messages, interceptions), unrestored
         )
 
     async def aafter_agent(

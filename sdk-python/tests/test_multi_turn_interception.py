@@ -203,6 +203,53 @@ def test_regenerated_message_keeps_only_its_newest_interception():
     assert _tool_calls(restored["messages"]) == {"ai-1": ["f2"]}
 
 
+@pytest.mark.parametrize(
+    ("kept_id", "kept_call", "removed_id", "removed_call"),
+    [
+        pytest.param("ai-2", "F2", "ai-1", "F1", id="earlier-removed"),
+        pytest.param("ai-1", "F1", "ai-2", "F2", id="newest-removed"),
+    ],
+)
+def test_call_whose_message_was_removed_stays_saved(
+    kept_id, kept_call, removed_id, removed_call
+):
+    first, second = _call("F1", "f1"), _call("F2", "f2")
+
+    restored = CopilotKitMiddleware().after_agent(
+        {
+            "messages": [_turn(kept_id)],
+            "copilotkit": {
+                "earlier_interceptions": [
+                    {
+                        "intercepted_tool_calls": [first],
+                        "original_ai_message_id": "ai-1",
+                        "original_tool_calls": [first],
+                    }
+                ],
+                "intercepted_tool_calls": [second],
+                "original_ai_message_id": "ai-2",
+                "original_tool_calls": [second],
+            },
+        },
+        MagicMock(name="runtime"),
+    )
+
+    removed = _call(removed_call, removed_call.lower())
+    assert _tool_calls(restored["messages"]) == {kept_id: [kept_call.lower()]}
+    assert restored["copilotkit"] == {
+        "intercepted_tool_calls": None,
+        "original_ai_message_id": None,
+        "original_tool_calls": None,
+        "earlier_interceptions": [
+            {
+                "intercepted_tool_calls": [removed],
+                "original_ai_message_id": removed_id,
+                "original_tool_calls": [removed],
+            }
+        ],
+    }
+
+
 @pytest.fixture
 def failed_thread() -> _Thread:
     thread = _Thread()
