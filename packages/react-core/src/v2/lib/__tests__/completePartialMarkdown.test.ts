@@ -233,7 +233,29 @@ describe("completePartialMarkdown", () => {
 
     it("still closes a prose parenthesis after a closed fence", () => {
       expect(completePartialMarkdown("Call fn(arg\n```js\nfoo()\n```")).toBe(
-        "Call fn(arg\n```js\nfoo()\n```)",
+        "Call fn(arg\n```js\nfoo()\n```\n)",
+      );
+      expect(completePartialMarkdown("Call fn(arg\n```js\nfoo()\n```\n")).toBe(
+        "Call fn(arg\n```js\nfoo()\n```\n)",
+      );
+    });
+
+    it("keeps a fence closed when the block uses lone CR line endings", () => {
+      expect(completePartialMarkdown("~~~\r**x\r~~~")).toBe("~~~\r**x\r~~~");
+    });
+
+    it("completes prose parentheses after a fence that contains a backtick", () => {
+      expect(completePartialMarkdown("~~~\n`x\n~~~\n\nNote (see docs")).toBe(
+        "~~~\n`x\n~~~\n\nNote (see docs)",
+      );
+    });
+
+    it("keeps the fence closer when an unfinished link is inside the block", () => {
+      expect(completePartialMarkdown("~~~\n[text](http://x")).toBe(
+        "~~~\n[text](http://x)\n~~~",
+      );
+      expect(completePartialMarkdown("~~~\n[text](http://x\n~~~")).toBe(
+        "~~~\n[text](http://x\n~~~",
       );
     });
 

@@ -43,19 +43,21 @@ function unclosedFence(text: string): OpenFence | null {
 export function completePartialMarkdown(input: string): string {
   let s = input;
 
-  // Handle code fences first: a closer is the same character, at least as
+  // Identify incomplete links at the end and close them. A link destination
+  // cannot hold a line break, so the match stops at one: this keeps a fence
+  // closer appended below from being swallowed as the rest of the URL.
+  const incompleteLinkMatch = s.match(/\[([^\]]*)\]\(([^)\r\n]*)$/);
+  if (incompleteLinkMatch) {
+    s += ")";
+  }
+
+  // Handle code fences next: a closer is the same character, at least as
   // long as its opener, and has only spaces/tabs after it; an opener may
   // carry an info string. Mixed ``` and ~~~ blocks close with the marker
   // that is actually open.
   const openFence = unclosedFence(s);
   if (openFence) {
     s += `\n${openFence.indent}${openFence.marker}`;
-  }
-
-  // Identify incomplete links at the end and close them
-  const incompleteLinkMatch = s.match(/\[([^\]]*)\]\(([^)]*)$/);
-  if (incompleteLinkMatch) {
-    s += ")";
   }
 
   // State-based parsing
@@ -75,7 +77,7 @@ export function completePartialMarkdown(input: string): string {
   // Find code block ranges with the same fence rules as the pass above: a
   // fence of another character or a shorter one does not close the block.
   // `i` and the ranges count code points (chars is Array.from(s)), while
-  // slice/indexOf take UTF-16 offsets: map between the two first.
+  // slice and search take UTF-16 offsets: map between the two first.
   const utf16Offset = [0];
   for (const char of chars) {
     utf16Offset.push(utf16Offset[utf16Offset.length - 1]! + char.length);
@@ -83,10 +85,11 @@ export function completePartialMarkdown(input: string): string {
   let openCodeFence: { start: number; marker: string } | null = null;
 
   for (let i = 0; i < chars.length; i++) {
-    if (i === 0 || chars[i - 1] === "\n") {
+    if (i === 0 || chars[i - 1] === "\n" || chars[i - 1] === "\r") {
       const lineStart = utf16Offset[i]!;
-      const lineEnd = s.indexOf("\n", lineStart);
-      const line = s.slice(lineStart, lineEnd === -1 ? s.length : lineEnd);
+      const rest = s.slice(lineStart);
+      const lineEndOffset = rest.search(/[\r\n]/);
+      const line = lineEndOffset === -1 ? rest : rest.slice(0, lineEndOffset);
       const lineMatch = line.match(/^([ \t]*)(`{3,}|~{3,})([^\r\n]*)/);
       if (lineMatch) {
         const marker = lineMatch[2]!;
@@ -313,13 +316,12 @@ export function completePartialMarkdown(input: string): string {
   // Handle parentheses ONLY if not inside code. If a fence was closed above,
   // anything appended here would land after that closing fence and stop it
   // from closing, so leave parens alone in that case.
-  const hasUnclosedBacktick = (result.match(/`/g) || []).length % 2 === 1;
   // A backtick with no partner was closed above, making the text after it
   // inline code, so parens there are not completed either.
   const hasUnpairedBacktick =
     chars.filter((char, i) => char === "`" && !isInCode(i)).length % 2 === 1;
 
-  if (!openFence && !hasUnclosedBacktick && !hasUnpairedBacktick) {
+  if (!openFence && !hasUnpairedBacktick) {
     let openParens = 0;
     let closeParens = 0;
     for (let i = 0; i < chars.length; i++) {
@@ -328,6 +330,14 @@ export function completePartialMarkdown(input: string): string {
       else if (chars[i] === ")") closeParens++;
     }
     if (openParens > closeParens) {
+      // Only spaces/tabs may follow a closing fence on its line, so the
+      // prose `)` goes on a fresh line when the text ends at that fence.
+      if (
+        closers.length === 0 &&
+        codeBlockRanges[codeBlockRanges.length - 1]?.end === chars.length
+      ) {
+        result += "\n";
+      }
       result += ")".repeat(openParens - closeParens);
     }
   }
