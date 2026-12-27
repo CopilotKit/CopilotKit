@@ -520,6 +520,24 @@ const restoreToolCalls = (
     return rebuildAIMessageWithToolCalls(message, [...existing, ...missing]);
   });
 
+const placeToolResultsAfterCalls = (messages: BaseMessage[]) => {
+  const groups: BaseMessage[][] = [];
+  for (const message of messages) {
+    const owner = ToolMessage.isInstance(message)
+      ? groups.findLast(
+          ([head]) =>
+            AIMessage.isInstance(head) &&
+            head.tool_calls?.some(
+              ({ id }) => id && id === message.tool_call_id,
+            ),
+        )
+      : undefined;
+    if (owner) owner.push(message);
+    else groups.push([message]);
+  }
+  return groups.flat();
+};
+
 const buildMiddlewareInput = (
   exposeState: ExposeStateOption,
   a2uiParams?: Omit<A2UIToolParams, "model">,
@@ -533,6 +551,10 @@ const buildMiddlewareInput = (
   wrapModelCall: async (request: any, handler: (req: any) => Promise<any>) => {
     request = applyStateNote(request, exposeState);
     request = applyAppContextNote(request);
+    request = {
+      ...request,
+      messages: placeToolResultsAfterCalls(request.messages ?? []),
+    };
 
     // Forward x-aimock-* headers from the incoming AG-UI request
     const forwardedHeaders = getForwardedHeaders();

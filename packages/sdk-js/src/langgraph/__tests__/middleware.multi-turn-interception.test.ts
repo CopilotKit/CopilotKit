@@ -149,6 +149,56 @@ describe("frontend tool calls intercepted in several turns of one run", () => {
     expect(copilotkit.earlierInterceptions).toBeUndefined();
   });
 
+  it("shows the model each frontend result right after its own call", async () => {
+    const seen: BaseMessage[][] = [];
+    const messages = [
+      new HumanMessage("go"),
+      turn("ai-1", call("B1", "b1"), call("F1", "f1")),
+      new ToolMessage({ tool_call_id: "b1", content: "ok" }),
+      turn("ai-2", call("F2", "f2")),
+      new ToolMessage({ tool_call_id: "f1", content: "one" }),
+      new ToolMessage({ tool_call_id: "f2", content: "two" }),
+      new ToolMessage({ tool_call_id: "unknown", content: "kept" }),
+    ];
+
+    await copilotkitMiddleware.wrapModelCall(
+      { messages, state: { messages }, tools: [] } as any,
+      (async (request: any) => {
+        seen.push(request.messages);
+        return turn("ai-3");
+      }) as any,
+    );
+
+    expect(
+      seen[0].map((message) =>
+        ToolMessage.isInstance(message) ? message.tool_call_id : message.id,
+      ),
+    ).toEqual([undefined, "ai-1", "b1", "f1", "ai-2", "f2", "unknown"]);
+  });
+
+  it("leaves ordered history and results without a call id where they are", async () => {
+    let seen: BaseMessage[] = [];
+    const messages = [
+      new HumanMessage("go"),
+      turn("ai-1", call("B1", "b1"), call("F1", "f1"), call("B2", "")),
+      new ToolMessage({ tool_call_id: "f1", content: "one" }),
+      new ToolMessage({ tool_call_id: "b1", content: "ok" }),
+      new HumanMessage("again"),
+      new ToolMessage({ tool_call_id: "", content: "unmatched" }),
+      turn("ai-2"),
+    ];
+
+    await copilotkitMiddleware.wrapModelCall(
+      { messages, state: { messages }, tools: [] } as any,
+      (async (request: any) => {
+        seen = request.messages;
+        return turn("ai-3");
+      }) as any,
+    );
+
+    expect(seen).toEqual(messages);
+  });
+
   it.each([undefined, ""])(
     "restores calls when the model returns the message id %j",
     async (id) => {
