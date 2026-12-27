@@ -85,6 +85,22 @@ def test_unanswered_tool_call_does_not_borrow_a_later_result():
     assert result[-1]["actionName"] == "retry"
 
 
+def test_named_result_can_answer_an_earlier_call_while_a_retry_is_pending():
+    messages = [
+        {"role": "assistant", "tool_calls": [{"id": "x", "name": "lookup"}]},
+        {"role": "assistant", "tool_calls": [{"id": "x", "name": "retry"}]},
+        {"role": "tool", "tool_call_id": "x", "name": "lookup", "content": "first"},
+        {"role": "tool", "tool_call_id": "x", "content": "second"},
+    ]
+
+    result = crewai_flow_messages_to_copilotkit(messages)
+
+    assert [(m["actionName"], m["result"]) for m in result if "result" in m] == [
+        ("lookup", "first"),
+        ("retry", "second"),
+    ]
+
+
 class TestCrewAIAssistantMessageAlwaysEmitted:
     """The assistant message must always be present so tool call entries can
     reference it via parentMessageId. Without it, tool calls are orphaned

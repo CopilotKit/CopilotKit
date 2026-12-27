@@ -51,6 +51,23 @@ def test_reused_tool_call_ids_keep_results_in_call_order():
     ]
 
 
+def test_late_named_result_does_not_overwrite_a_newer_call_with_the_same_id():
+    messages = [
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "weather", "args": {}}]),
+        HumanMessage(content="What about traffic?"),
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "traffic", "args": {}}]),
+        ToolMessage(tool_call_id="x", content="clear"),
+        ToolMessage(tool_call_id="x", name="weather", content="sunny"),
+    ]
+
+    result = langchain_messages_to_copilotkit(messages)
+
+    assert [(m["actionName"], m["result"]) for m in result if "result" in m] == [
+        ("weather", "sunny"),
+        ("traffic", "clear"),
+    ]
+
+
 class TestAssistantMessageAlwaysEmitted:
     """The assistant message must always be present so tool call entries can
     reference it via parentMessageId. Without it, tool calls are orphaned

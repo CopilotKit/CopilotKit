@@ -593,6 +593,7 @@ def crewai_flow_messages_to_copilotkit(messages: List[Dict]) -> List[Message]:  
             result.append(
                 {
                     "actionExecutionId": message["tool_call_id"],
+                    "actionName": message.get("name"),
                     "result": message["content"],
                     "id": message_id,
                 }

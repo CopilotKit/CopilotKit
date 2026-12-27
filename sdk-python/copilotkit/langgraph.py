@@ -126,6 +126,7 @@ def langchain_messages_to_copilotkit(messages: List[BaseMessage]) -> List[Messag
             result.append(
                 {
                     "actionExecutionId": message.tool_call_id,
+                    "actionName": message.name,
                     "result": content,
                     "id": message.id,
                 }
