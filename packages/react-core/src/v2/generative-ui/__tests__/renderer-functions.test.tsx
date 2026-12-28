@@ -164,18 +164,25 @@ function setup(
     captured.copilotkit = useCopilotKit().copilotkit;
     return null;
   }
-  render(
+  const tree = (config: GenerativeUIConfig) => (
     <CopilotKitProvider
       agents__unsafe_dev_only={{ default: agent }}
-      generativeUI={transport.config}
+      generativeUI={config}
     >
       <Probe />
       {handlers.map((handler, index) => (
         <AddToCart key={index} handler={handler} />
       ))}
-    </CopilotKitProvider>,
+    </CopilotKitProvider>
   );
-  return { agent, copilotkit: captured.copilotkit! };
+  const { rerender } = render(tree(transport.config));
+  return {
+    agent,
+    copilotkit: captured.copilotkit!,
+    /** Renders with a new `ui` object, which makes a new manager. */
+    changeUi: () =>
+      rerender(tree({ ...transport.config, ui: { ...transport.config.ui } })),
+  };
 }
 
 async function waitForRuns(count: number) {
@@ -251,6 +258,25 @@ describeAgentCalls.each([toolTransport, markdownTransport])(
       expect(handler).toHaveBeenCalledExactlyOnceWith({ sku: "p1" });
       expect(developerContents(CapturingAgent.inputs[1])).toEqual([
         '{"version":"1.0","rendererFunctionResponse":{"functionCallId":"f1","value":{"added":"p1"}}}',
+      ]);
+    });
+
+    it("runs each call once when the ui changes in the middle of the run", async () => {
+      const handler = vi.fn(({ sku }: { sku: string }) => sku);
+      const { agent, copilotkit, changeUi } = setup(transport, [handler]);
+      await startUserTurn(copilotkit, agent, "u1");
+
+      transport.emitCalls(agent, "m1", [addToCart("f1", { sku: "a" })]);
+      await waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+      changeUi();
+      transport.emitCalls(agent, "m2", [addToCart("f2", { sku: "b" })]);
+      agent.emit(runFinishedEvent());
+
+      await waitForRuns(2);
+      expect(handler.mock.calls).toEqual([[{ sku: "a" }], [{ sku: "b" }]]);
+      expect(developerContents(CapturingAgent.inputs[1])).toEqual([
+        '{"version":"1.0","rendererFunctionResponse":{"functionCallId":"f1","value":"a"}}',
+        '{"version":"1.0","rendererFunctionResponse":{"functionCallId":"f2","value":"b"}}',
       ]);
     });
 

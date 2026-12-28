@@ -20,6 +20,7 @@ import { useCopilotKit } from "../../context";
 import { useFrontendTool } from "../../hooks/use-frontend-tool";
 import {
   MockStepwiseAgent,
+  activitySnapshotEvent,
   runFinishedEvent,
   runStartedEvent,
   toolCallChunkEvent,
@@ -872,16 +873,63 @@ describe("useGenerativeUIRoot", () => {
       expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeDefined();
     });
 
-    it("reads a run that is under way when the ui changes", async () => {
-      const { agent, setConfig } = setup();
+    const surfaceEvent = (surfaceId = "s1") =>
+      activitySnapshotEvent({
+        messageId: `activity-${surfaceId}`,
+        activityType: GENERATIVE_UI_ACTIVITY_TYPE,
+        content: { ...buttonSurface(surfaceId) },
+      });
+
+    it("makes the thread of the run active, so a named target shows its surface", async () => {
+      const { runtime, agent } = setup();
       const pending = agent.runAgent();
       await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
       agent.emit(runStartedEvent());
-      // A new `ui` object makes a new manager and subscribes again.
-      const next = setConfig({ ui: { ...ui } });
-      agent.setMessages(messages);
+      agent.emit(surfaceEvent());
       await waitFor(() =>
-        expect(next?.manager.getSurface(agent.threadId, "s1")).toBeDefined(),
+        expect(runtime.manager.getSurfaceForTarget("chat")?.surfaceId).toBe(
+          "s1",
+        ),
+      );
+      expect(runtime.manager.getActiveThread()).toBe(agent.threadId);
+      agent.emit(runFinishedEvent());
+      await pending;
+    });
+
+    it("streams a run that is under way into the new manager when the ui changes", async () => {
+      const { runtime, agent, setConfig } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      // A new `ui` object makes a new manager. The run keeps the subscribers
+      // that it started with, so the events must come from the agent.
+      const next = setConfig({ ui: { ...ui } });
+      expect(next.manager).not.toBe(runtime.manager);
+      agent.emit(surfaceEvent());
+      await waitFor(() =>
+        expect(next.manager.getSurfaceForTarget("chat")).toBeDefined(),
+      );
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
+      agent.emit(runFinishedEvent());
+      await pending;
+    });
+
+    it("ignores a run of an agent that left the registry, until the agent is back", async () => {
+      const { runtime, agent, other, copilotkit } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      act(() => copilotkit.setAgents__unsafe_dev_only({ other }));
+      agent.emit(surfaceEvent("s1"));
+      await waitFor(() => expect(agent.messages).toHaveLength(1));
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
+
+      act(() =>
+        copilotkit.setAgents__unsafe_dev_only({ default: agent, other }),
+      );
+      agent.emit(surfaceEvent("s2"));
+      await waitFor(() =>
+        expect(runtime.manager.getSurface(agent.threadId, "s2")).toBeDefined(),
       );
       agent.emit(runFinishedEvent());
       await pending;

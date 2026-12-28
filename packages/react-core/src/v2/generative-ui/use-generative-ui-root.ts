@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { AbstractAgent, AgentSubscriber } from "@ag-ui/client";
 import {
   COPILOTKIT_FORWARDED_PROPS_KEY,
@@ -85,6 +85,109 @@ function ingestMessages(
   }
 }
 
+/**
+ * Reads the messages of the runs of the agents that it watches.
+ *
+ * An agent copies its subscriber list when a run starts. So a run under way
+ * keeps its subscriber after `unsubscribe`, and never gets a new one. For
+ * that reason each agent has one subscriber object here, and `active` says
+ * if its events count.
+ */
+function createAgentWatcher(options: {
+  /** A run starts. Core does not tell about the direct runs of an agent. */
+  onRunStarted: (agent: AbstractAgent) => void;
+  read: (
+    agent: AbstractAgent,
+    messages: ReadonlyMessages,
+    running: boolean,
+  ) => void;
+}) {
+  interface Watch {
+    subscriber: AgentSubscriber;
+    active: boolean;
+    /**
+     * The agent had a run. Before its first run, an agent can only restore
+     * history, and that must not start its function calls.
+     */
+    started: boolean;
+  }
+  const watches = new WeakMap<AbstractAgent, Watch>();
+  const subscriptions = new Map<AbstractAgent, { unsubscribe(): void }>();
+  let registered = new Set<AbstractAgent>();
+
+  const createWatch = (agent: AbstractAgent): Watch => {
+    /**
+     * `AbstractAgent.clone()` copies the subscriber list, so a run of a
+     * clone (a suggestion run, for example) calls this subscriber too. That
+     * run is not a run of `agent`. A proxy that forwards to its delegate
+     * wraps the subscriber, so its calls still count.
+     */
+    const accepts = (source: AbstractAgent) =>
+      entry.active &&
+      (source === agent || !source.subscribers.includes(entry.subscriber));
+    const readFinal = ({ agent: source }: { agent: AbstractAgent }) => {
+      if (accepts(source)) options.read(agent, agent.messages, false);
+    };
+    const entry: Watch = {
+      active: false,
+      started: false,
+      subscriber: {
+        // Also fires for `agent.runAgent()`, which core does not see.
+        onRunInitialized: ({ agent: source }) => {
+          if (!accepts(source)) return;
+          entry.started = true;
+          options.onRunStarted(agent);
+        },
+        onMessagesChanged: ({ agent: source, messages }) => {
+          if (accepts(source) && entry.started) {
+            options.read(agent, messages, agent.isRunning);
+          }
+        },
+        // The last message is final now. An open fence in it is final
+        // too, so its surface is no longer "streaming". The function
+        // calls of the run get their answers now.
+        onRunFinalized: readFinal,
+        onRunFailed: readFinal,
+      },
+    };
+    return entry;
+  };
+  const watch = (agent: AbstractAgent): Watch => {
+    const entry = watches.get(agent) ?? createWatch(agent);
+    watches.set(agent, entry);
+    if (!entry.active) {
+      entry.active = true;
+      if (agent.isRunning) entry.started = true;
+      subscriptions.set(agent, agent.subscribe(entry.subscriber));
+    }
+    return entry;
+  };
+  const unwatch = (agent: AbstractAgent) => {
+    const entry = watches.get(agent);
+    if (entry) entry.active = false;
+    subscriptions.get(agent)?.unsubscribe();
+    subscriptions.delete(agent);
+  };
+
+  return {
+    /** Watches the registered agents, and stops for the removed ones. */
+    setRegistered(agents: Readonly<Record<string, AbstractAgent>>) {
+      const next = new Set(Object.values(agents));
+      // An agent that was never registered (core can run one) stays watched.
+      for (const agent of registered) if (!next.has(agent)) unwatch(agent);
+      registered = next;
+      for (const agent of next) watch(agent);
+    },
+    /** Core starts a run of `agent`. */
+    start(agent: AbstractAgent) {
+      watch(agent).started = true;
+    },
+    dispose() {
+      for (const agent of subscriptions.keys()) unwatch(agent);
+    },
+  };
+}
+
 /** Provider-side wiring: manager, dispatcher, agent subscriptions, envelope. */
 export function useGenerativeUIRoot(
   copilotkit: CopilotKitCoreReact,
@@ -141,21 +244,6 @@ export function useGenerativeUIRoot(
           return;
         }
         reportError({ kind: "function", ...origin, error });
-      },
-    });
-    const functionCalls = createFunctionCallRunner({
-      core: copilotkit,
-      dispatcher,
-      manifest: {
-        catalogId: ui.id,
-        catalogIds: catalogIdsOf(ui),
-        components: ui.manifestComponents,
-      },
-      // As for a frontend-tool follow-up: let React commit the state that
-      // the handlers set, so that the follow-up run reads it.
-      settle: () => copilotkit.waitForPendingFrameworkUpdates(),
-      warn: (message, error) => {
-        if (isDevelopment()) console.warn(message, error);
       },
     });
     // The agents with an event on its way to a run. Set before the run
@@ -285,11 +373,53 @@ export function useGenerativeUIRoot(
       ui,
       forwardEvent,
       reportError,
-      functionCalls,
       refreshActions,
       dropAllActions,
     };
   }, [ui, copilotkit]);
+
+  // The core of the last commit. The agent subscriptions and the function
+  // calls outlive a `ui`, so a run under way moves to the new manager.
+  const coreRef = useRef<typeof core>(null);
+  useEffect(() => {
+    const previous = coreRef.current;
+    if (core && previous) {
+      core.manager.setActiveThread(previous.manager.getActiveThread());
+    }
+    coreRef.current = core;
+  }, [core]);
+
+  // One runner for all `ui` objects: it knows the calls that ran already, so
+  // a new `ui` in the middle of a run does not run them again.
+  const functionCalls = useMemo(() => {
+    const current = () => {
+      if (!coreRef.current) throw new Error("There is no generative UI");
+      return coreRef.current;
+    };
+    return createFunctionCallRunner({
+      core: copilotkit,
+      dispatcher: {
+        invoke: (...args) => current().dispatcher.invoke(...args),
+      },
+      manifest: {
+        get catalogId() {
+          return current().ui.id;
+        },
+        get catalogIds() {
+          return catalogIdsOf(current().ui);
+        },
+        get components() {
+          return current().ui.manifestComponents;
+        },
+      },
+      // As for a frontend-tool follow-up: let React commit the state that
+      // the handlers set, so that the follow-up run reads it.
+      settle: () => copilotkit.waitForPendingFrameworkUpdates(),
+      warn: (message, error) => {
+        if (isDevelopment()) console.warn(message, error);
+      },
+    });
+  }, [copilotkit]);
 
   // A new object when the theme or the transport changes, so that the
   // components that read them render again.
@@ -315,13 +445,61 @@ export function useGenerativeUIRoot(
     };
   }, [core, transport, theme]);
 
+  /**
+   * The tool transport reads the surface activity messages. The markdown
+   * transport reads the ```a2ui fences of the assistant messages, and
+   * builds the surfaces of the thread from them again on each change.
+   * Both give their function calls to the one runner.
+   */
+  const readMessages = useCallback(
+    (agent: AbstractAgent, messages: ReadonlyMessages, running: boolean) => {
+      const current = coreRef.current;
+      if (!current) return;
+      const requests = activityFunctionCalls(messages);
+      const { threadId } = agent;
+      if (configRef.current?.transport !== "markdown") {
+        ingestMessages(current.manager, agent, messages);
+      } else if (threadId) {
+        // A thread switch can happen with no run start. The named targets
+        // must show the surfaces of the thread that the messages belong to.
+        current.manager.setActiveThread(threadId);
+        const calls = getMarkdownSurfaceSource(current).sync(
+          threadId,
+          agent.agentId,
+          messages,
+          { running },
+        );
+        requests.push(...markdownFunctionCalls(calls));
+      }
+      functionCalls.run(agent, requests, messages, running);
+    },
+    [functionCalls],
+  );
+
+  const watcherRef = useRef<ReturnType<typeof createAgentWatcher> | null>(null);
+  const enabled = core !== null;
+  useEffect(() => {
+    if (!enabled) return;
+    const watcher = createAgentWatcher({
+      // The named targets show the surfaces of the thread that runs.
+      onRunStarted: (agent) =>
+        coreRef.current?.manager.setActiveThread(agent.threadId),
+      read: readMessages,
+    });
+    watcherRef.current = watcher;
+    const subscription = copilotkit.subscribe({
+      onAgentsChanged: ({ agents }) => watcher.setRegistered(agents),
+    });
+    watcher.setRegistered(copilotkit.agents);
+    return () => {
+      subscription.unsubscribe();
+      watcher.dispose();
+      watcherRef.current = null;
+    };
+  }, [enabled, copilotkit, readMessages]);
+
   useEffect(() => {
     if (!core) return;
-    const watched = new WeakSet<AbstractAgent>();
-    // The watched agents that had a run. Before its first run, an agent can
-    // only restore history, and that must not start its function calls.
-    const started = new WeakSet<AbstractAgent>();
-    const agentSubscriptions: Array<{ unsubscribe(): void }> = [];
     let envelopeId: string | undefined;
     // The inspector reads the catalog, the surfaces, and the runs from it.
     const debug = createGenerativeUIDebugSource(core, () => {
@@ -367,73 +545,7 @@ export function useGenerativeUIRoot(
         });
       }
     };
-    /**
-     * The tool transport reads the surface activity messages. The markdown
-     * transport reads the ```a2ui fences of the assistant messages, and
-     * builds the surfaces of the thread from them again on each change.
-     * Both give their function calls to the one runner.
-     */
-    const readMessages = (
-      agent: AbstractAgent,
-      messages: ReadonlyMessages,
-      running: boolean,
-    ) => {
-      const requests = activityFunctionCalls(messages);
-      const { threadId } = agent;
-      if (configRef.current?.transport !== "markdown") {
-        ingestMessages(core.manager, agent, messages);
-      } else if (threadId) {
-        // A thread switch can happen with no run start. The named targets
-        // must show the surfaces of the thread that the messages belong to.
-        core.manager.setActiveThread(threadId);
-        const calls = getMarkdownSurfaceSource(core).sync(
-          threadId,
-          agent.agentId,
-          messages,
-          { running },
-        );
-        requests.push(...markdownFunctionCalls(calls));
-      }
-      core.functionCalls.run(agent, requests, messages, running);
-    };
-    const watch = (agent: AbstractAgent) => {
-      if (watched.has(agent)) return;
-      watched.add(agent);
-      // The effect runs again for a new `ui`. A run that is under way then
-      // must still stream into the new manager.
-      if (agent.isRunning) started.add(agent);
-      /**
-       * `AbstractAgent.clone()` copies the subscriber list, so a run of a
-       * clone (a suggestion run, for example) calls this subscriber too. That
-       * run is not a run of `agent`. A proxy that forwards to its delegate
-       * wraps the subscriber, so its calls still count.
-       */
-      const isOwnRun = (source: AbstractAgent) =>
-        source === agent || !source.subscribers.includes(subscriber);
-      const subscriber: AgentSubscriber = {
-        // Also fires for `agent.runAgent()`, which core does not see.
-        onRunInitialized: ({ agent: source }) => {
-          if (isOwnRun(source)) started.add(agent);
-        },
-        onMessagesChanged: ({ agent: source, messages }) => {
-          if (isOwnRun(source) && started.has(agent)) {
-            readMessages(agent, messages, agent.isRunning);
-          }
-        },
-        // The last message is final now. An open fence in it is final
-        // too, so its surface is no longer "streaming". The function
-        // calls of the run get their answers now.
-        onRunFinalized: ({ agent: source }) => {
-          if (isOwnRun(source)) readMessages(agent, agent.messages, false);
-        },
-        onRunFailed: ({ agent: source }) => {
-          if (isOwnRun(source)) readMessages(agent, agent.messages, false);
-        },
-      };
-      agentSubscriptions.push(agent.subscribe(subscriber));
-    };
     const subscription = copilotkit.subscribe({
-      onAgentsChanged: ({ agents }) => Object.values(agents).forEach(watch),
       // Core awaits this before it reads the properties for the run, so the
       // envelope set here goes with this run. Tool-call follow-up runs do not
       // fire it. The scoped entry stays until the next run start replaces it,
@@ -442,16 +554,13 @@ export function useGenerativeUIRoot(
         core.manager.setActiveThread(agent.threadId);
         const latest = configRef.current;
         if (latest) setEnvelope(agent, latest);
-        watch(agent);
-        started.add(agent);
+        watcherRef.current?.start(agent);
         // The run starts now, but the agent is not marked as running yet.
         readMessages(agent, agent.messages, true);
       },
     });
-    Object.values(copilotkit.agents).forEach(watch);
     return () => {
       subscription.unsubscribe();
-      for (const s of agentSubscriptions) s.unsubscribe();
       // Stop advertising a generative UI that is no longer mounted.
       core.dropAllActions();
       removeEnvelope();
@@ -459,7 +568,7 @@ export function useGenerativeUIRoot(
         copilotkit.ɵsetGenerativeUIDebugSource(undefined);
       }
     };
-  }, [core, copilotkit]);
+  }, [core, copilotkit, readMessages]);
 
   useGenerativeUIMarkdownContext(copilotkit, core, {
     enabled: config?.transport === "markdown" && config.sendContext !== false,
