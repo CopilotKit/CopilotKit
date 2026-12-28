@@ -123,6 +123,16 @@ Pass a `children` function to get the `messageView`, `input`, `scrollView`, and 
 
 </PropertyReference>
 
+<PropertyReference name="inputLayout" type='"overlay" | "inline"' default='"overlay"'>
+  Where the input sits relative to the transcript:
+
+- `"overlay"`: the input floats over the bottom of the transcript. The transcript keeps room for it below the last message.
+- `"inline"`: the input sits below the transcript. The transcript and its scrollbar end above the input. Use it when your layout places the input in its own area, for example under a divider.
+
+`CopilotChat`, `CopilotSidebar` and `CopilotPopup` accept it too and pass it to their view: `<CopilotChat inputLayout="inline" />`.
+
+</PropertyReference>
+
 <PropertyReference name="isRunning" type="boolean">
   Whether the agent is currently processing. When `true`, the input shows a stop
   button and the message view displays a typing cursor on the latest assistant
@@ -254,5 +264,5 @@ function Chat({ messages, isRunning }) {
 - **Auto-scroll**: When `autoScroll` is `true`, the view uses a stick-to-bottom strategy that keeps the latest message visible. A scroll-to-bottom button appears when the user scrolls up.
 - **Welcome screen**: When `messages` is empty, no `queuedMessages` are waiting, and `welcomeScreen` is not `false`, a welcome screen is rendered in place of the transcript. The welcome screen also stays hidden while the thread connects (`isConnecting`) and when the chat targets a specific thread (`hasExplicitThreadId`). The welcome screen receives the `input` and `suggestionView` elements so they can be placed within the welcome layout.
 - **Connecting state**: While a thread's initial connect is in flight and no messages have arrived, the `connectingIndicator` is rendered in the transcript area. The root element exposes `data-copilot-connecting="true"` for the duration of the connect, so apps can style their own loading state with CSS.
-- **Input container positioning**: The input container is absolutely positioned at the bottom of the chat, and the scroll area pads its content to avoid overlap.
+- **Input container positioning**: By default (`inputLayout="overlay"`) the input container is absolutely positioned at the bottom of the chat, and the scroll area pads its content to avoid overlap. With `inputLayout="inline"` the input container sits below the scroll area in the normal flow, and the scroll area adds no padding for it.
 - **Resize handling**: The scroll view monitors input container height changes to keep padding in sync and hides the scroll-to-bottom button during resize transitions.
