@@ -142,6 +142,25 @@ export class ChunkedMessageStream {
         }
       }
 
+      // Surrogate safety: never freeze a boundary between the halves of
+      // a surrogate pair. The hard cut above counts UTF-16 units, so it
+      // can land inside an astral character (emoji, CJK ext.); chunk N
+      // would then end in a lone high surrogate, which Slack's
+      // querystring encoding rejects (URI malformed) and the text is
+      // lost. Move the boundary back one unit so the pair stays whole
+      // in the next chunk — the same guarantee the native path gives.
+      const beforeBoundary = this.buffer.charCodeAt(candidate - 1);
+      const afterBoundary = this.buffer.charCodeAt(candidate);
+      if (
+        candidate > lastFrozen + 1 &&
+        beforeBoundary >= 0xd800 &&
+        beforeBoundary <= 0xdbff &&
+        afterBoundary >= 0xdc00 &&
+        afterBoundary <= 0xdfff
+      ) {
+        candidate -= 1;
+      }
+
       this.boundaries.push(candidate);
       lastFrozen = candidate;
     }
