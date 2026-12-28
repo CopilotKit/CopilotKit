@@ -22,10 +22,9 @@ const runtimeRoutes = globSync(
   .filter((file) => CREATES_HANDLER.test(read(file)))
   .sort();
 
-/** Why a route can't reach the runtime's thread reads, or null if it can. */
-function outOfReach(file: string): string | null {
-  // Checks the visitor's session, and answers 404 for the thread endpoints.
-  if (file.startsWith("integrations/omnara/")) return "own session check";
+/** Why a route does without the shared hook, or null if it needs the hook. */
+function withoutHook(file: string): string | null {
+  if (file.startsWith("integrations/omnara/")) return "has its own hooks";
 
   const app = file.split("/src/")[0];
   const version: string = JSON.parse(read(`${app}/package.json`)).dependencies[
@@ -33,11 +32,8 @@ function outOfReach(file: string): string | null {
   ];
   const minor = Number(/1\.(\d+)/.exec(version)?.[1]);
   if (read(file).includes('mode: "single-route"')) {
-    // `resource/request` carries thread calls over a single route. 1.68 does
-    // not have it, and from 1.83 the runtime does not list threads by default.
-    if (minor <= 68) return "no resource/request";
-    if (minor >= 83) return "runtime default";
-    return null;
+    // Runtime 1.68 has no `resource/request` method on a single route.
+    return minor <= 68 ? "no resource/request" : null;
   }
   const dir = path.dirname(file);
   const catchAll =
@@ -46,7 +42,7 @@ function outOfReach(file: string): string | null {
   return catchAll ? null : "exact path only";
 }
 
-const gatedRoutes = runtimeRoutes.filter((file) => outOfReach(file) === null);
+const hookedRoutes = runtimeRoutes.filter((file) => withoutHook(file) === null);
 
 interface HandlerOptions {
   basePath: string;
@@ -142,16 +138,16 @@ async function statusFor(
 
 describe("demo runtime routes", () => {
   it("finds the runtime routes", () => {
-    const voice = gatedRoutes.filter((f) => f.includes("/copilotkit-voice/"));
-    const auth = gatedRoutes.filter((f) => f.includes("/copilotkit-auth/"));
+    const voice = hookedRoutes.filter((f) => f.includes("/copilotkit-voice/"));
+    const auth = hookedRoutes.filter((f) => f.includes("/copilotkit-auth/"));
     expect(voice.length).toBeGreaterThanOrEqual(24);
     expect(auth.length).toBeGreaterThanOrEqual(24);
-    expect(gatedRoutes).toContain(
+    expect(hookedRoutes).toContain(
       "shell/src/app/api/copilotkit/[[...slug]]/route.ts",
     );
   });
 
-  it.each(gatedRoutes)("%s", async (file) => {
+  it.each(hookedRoutes)("%s", async (file) => {
     const options = await handlerOptions(file);
 
     for (const method of [
