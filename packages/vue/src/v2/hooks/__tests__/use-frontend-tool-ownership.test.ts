@@ -258,5 +258,40 @@ describe.each(registrations)(
       await tools.unmountTool();
       expect(await tools.offered()).toEqual({ first: [], second: [] });
     });
+
+    it("keeps a tool that replaced the hook's tool directly in core when the component unmounts", async () => {
+      const tools = mountToolOverProvider(
+        register,
+        createTool("hook", "first"),
+      );
+      tools.getCore().removeTool(TOOL_NAME, "first");
+      tools.getCore().addTool(createTool("direct", "first"));
+
+      await tools.unmountTool();
+      expect(await tools.offered()).toEqual({
+        first: ["direct"],
+        second: ["provider"],
+      });
+    });
+
+    it("keeps a tool that replaced the hook's tool directly in core when the hook's tool moves away", async () => {
+      const tool = createTool("hook", "first");
+      const tools = mountToolOverProvider(register, tool);
+      tools.getCore().removeTool(TOOL_NAME, "first");
+      tools.getCore().addTool(createTool("direct", "first"));
+
+      tool.agentId = "second";
+      await nextTick();
+      expect(await tools.offered()).toEqual({
+        first: ["direct"],
+        second: ["hook"],
+      });
+
+      await tools.unmountTool();
+      expect(await tools.offered()).toEqual({
+        first: ["direct"],
+        second: ["provider"],
+      });
+    });
   },
 );

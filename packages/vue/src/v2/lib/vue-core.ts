@@ -34,9 +34,14 @@ export interface CopilotKitCoreVueSubscriber extends CopilotKitCoreSubscriber {
   }) => void | Promise<void>;
 }
 
+function createHookToolKey(name: string, agentId?: string): string {
+  return `${agentId ?? ""}\u0000${name}`;
+}
+
 export class CopilotKitCoreVue extends CopilotKitCore {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private _propFrontendTools: FrontendTool<any>[] = [];
+  private _hookToolRegistrations: Map<string, symbol> = new Map();
   private _renderToolCalls: VueToolCallRenderer<unknown>[] = [];
   private _hookRenderToolCalls: Map<string, VueToolCallRenderer<unknown>> =
     new Map();
@@ -66,10 +71,30 @@ export class CopilotKitCoreVue extends CopilotKitCore {
         tool.name !== name ||
         (agentId === undefined ? !!tool.agentId : tool.agentId !== agentId),
     );
+    this._hookToolRegistrations.delete(createHookToolKey(name, agentId));
     super.removeTool(name, agentId);
   }
 
+  addHookFrontendTool<T extends Record<string, unknown>>(
+    tool: FrontendTool<T>,
+  ): () => void {
+    const { name, agentId } = tool;
+    const key = createHookToolKey(name, agentId);
+    const registration = Symbol(name);
+
+    // getTool reads the live agentId, so it misses a tool that is about to move off this key.
+    this.removeHookFrontendTool(name, agentId);
+    this.addTool(tool);
+    this._hookToolRegistrations.set(key, registration);
+
+    return () => {
+      if (this._hookToolRegistrations.get(key) !== registration) return;
+      this.removeHookFrontendTool(name, agentId);
+    };
+  }
+
   removeHookFrontendTool(name: string, agentId?: string): void {
+    this._hookToolRegistrations.delete(createHookToolKey(name, agentId));
     super.removeTool(name, agentId);
     super.setTools(this._propFrontendTools);
   }
