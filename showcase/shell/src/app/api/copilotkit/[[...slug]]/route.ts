@@ -31,6 +31,13 @@ const runtime = new CopilotRuntime({
 const app = createCopilotEndpoint({
   runtime,
   basePath: "/api/copilotkit",
+  hooks: {
+    onBeforeHandler: ({ request, route }) => {
+      if (request.method === "GET" && route.method.startsWith("threads/")) {
+        throw Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+    },
+  },
 });
 
 export const GET = handle(app);

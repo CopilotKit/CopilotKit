@@ -51,6 +51,11 @@ const handler = createCopilotRuntimeHandler({
         );
       }
     },
+    onBeforeHandler: ({ request, route }) => {
+      if (request.method === "GET" && route.method.startsWith("threads/")) {
+        throw Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+    },
   },
 });
 
