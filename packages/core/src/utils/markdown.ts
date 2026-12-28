@@ -15,10 +15,21 @@ const canOpenEmphasis = (
 export function completePartialMarkdown(input: string): string {
   let s = input;
 
-  // Handle code fences first - use FIRST unmatched fence for proper nesting
-  const fenceMatches = Array.from(s.matchAll(/^(\s*)(`{3,}|~{3,})/gm));
-  if (fenceMatches.length % 2 === 1) {
-    const [, indent, fence] = fenceMatches[0]!;
+  // Handle code fences first - close the innermost fence that is still open
+  const fenceMatches = Array.from(s.matchAll(/^([ 	]*)(`{3,}|~{3,})/gm));
+  const openFences: Array<{ indent: string; fence: string }> = [];
+  for (const match of fenceMatches) {
+    const indent = match[1] ?? "";
+    const fence = match[2] ?? "";
+    const open = openFences[openFences.length - 1];
+    if (open && open.fence[0] === fence[0] && fence.length >= open.fence.length) {
+      openFences.pop();
+    } else {
+      openFences.push({ indent, fence });
+    }
+  }
+  if (openFences.length > 0) {
+    const { indent, fence } = openFences[openFences.length - 1]!;
     s += `\n${indent}${fence}`;
   }
 
@@ -268,7 +279,7 @@ export function completePartialMarkdown(input: string): string {
 
   // Handle parentheses ONLY if not inside code
   const finalFenceMatches = Array.from(
-    result.matchAll(/^(\s*)(`{3,}|~{3,})/gm),
+    result.matchAll(/^([ 	]*)(`{3,}|~{3,})/gm),
   );
   const hasUnclosedBacktick = (result.match(/`/g) || []).length % 2 === 1;
   const hasUnclosedCodeFence = finalFenceMatches.length % 2 === 1;

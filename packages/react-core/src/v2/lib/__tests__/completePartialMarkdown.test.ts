@@ -195,6 +195,22 @@ describe("completePartialMarkdown", () => {
       const result = completePartialMarkdown(input);
       expect(result).toBe("````markdown\n```\ncode inside\n```\n````");
     });
+
+    it("closes the fence that is actually open when an earlier block already closed", () => {
+      const input = "```js\nconsole.log(1);\n```\n\n~~~bash\nnpm install";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe(
+        "```js\nconsole.log(1);\n```\n\n~~~bash\nnpm install\n~~~",
+      );
+    });
+
+    it("closes an open backtick fence after a closed tilde block", () => {
+      const input = "~~~\nold\n~~~\n\n```python\nprint(1)";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe(
+        "~~~\nold\n~~~\n\n```python\nprint(1)\n```",
+      );
+    });
   });
 
   describe("Emphasis variations that occur in streaming", () => {
