@@ -252,10 +252,25 @@ describe("completePartialMarkdown", () => {
 
     it("keeps the fence closer when an unfinished link is inside the block", () => {
       expect(completePartialMarkdown("~~~\n[text](http://x")).toBe(
-        "~~~\n[text](http://x)\n~~~",
+        "~~~\n[text](http://x\n~~~",
       );
       expect(completePartialMarkdown("~~~\n[text](http://x\n~~~")).toBe(
         "~~~\n[text](http://x\n~~~",
+      );
+    });
+
+    it("does not treat an inline code span as a fence opener", () => {
+      expect(completePartialMarkdown("```foo``` and **bold")).toBe(
+        "```foo``` and **bold**",
+      );
+      expect(completePartialMarkdown("~~~\n```foo``` and **bold")).toBe(
+        "~~~\n```foo``` and **bold\n~~~",
+      );
+    });
+
+    it("keeps a completed parenthesis off an earlier closing fence", () => {
+      expect(completePartialMarkdown("(see\n~~~\nx\n~~~\n~~~\ny")).toBe(
+        "(see\n~~~\nx\n~~~\n)\n~~~\ny\n~~~",
       );
     });
 

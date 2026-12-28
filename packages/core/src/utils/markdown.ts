@@ -17,6 +17,10 @@ interface OpenFence {
   marker: string;
 }
 
+/** CommonMark: a backtick fence's info string may not contain a backtick. */
+const canBeFence = (marker: string, rest: string): boolean =>
+  marker[0] !== "`" || !rest.includes("`");
+
 /**
  * The fence a fenced code block is still inside at the end of `text`, if any.
  * A closing fence uses the same character, is at least as long as its opener
@@ -33,6 +37,7 @@ function unclosedFence(text: string): OpenFence | null {
     }
     const indent = match[1]!;
     const marker = match[2]!;
+    if (!canBeFence(marker, match[3]!)) continue;
     if (!open) {
       open = { indent, marker };
     } else if (
@@ -53,7 +58,10 @@ export function completePartialMarkdown(input: string): string {
   // cannot hold a line break, so the match stops at one: this keeps a fence
   // closer appended below from being swallowed as the rest of the URL.
   const incompleteLinkMatch = s.match(/\[([^\]]*)\]\(([^)\r\n]*)$/);
-  if (incompleteLinkMatch) {
+  if (
+    incompleteLinkMatch &&
+    !unclosedFence(s.slice(0, incompleteLinkMatch.index))
+  ) {
     s += ")";
   }
 
@@ -97,7 +105,7 @@ export function completePartialMarkdown(input: string): string {
       const lineEndOffset = rest.search(/[\r\n]/);
       const line = lineEndOffset === -1 ? rest : rest.slice(0, lineEndOffset);
       const lineMatch = line.match(/^([ \t]*)(`{3,}|~{3,})([^\r\n]*)/);
-      if (lineMatch) {
+      if (lineMatch && canBeFence(lineMatch[2]!, lineMatch[3]!)) {
         const marker = lineMatch[2]!;
         const lineLength = Array.from(line).length;
         if (!openCodeFence) {
@@ -356,8 +364,14 @@ export function completePartialMarkdown(input: string): string {
           if (before !== "\n" && before !== "\r") break;
           insertAt--;
         }
-        const offset = utf16Offset[insertAt]!;
-        result = result.slice(0, offset) + missing + result.slice(offset);
+        // Inserting right after a closed fence's marker would make it
+        // "~~~)"; put the parentheses on their own line before the block.
+        const onClosedFence = codeBlockRanges.some(
+          (range) => range.end === insertAt,
+        );
+        const offset = utf16Offset[onClosedFence ? fenceStart : insertAt]!;
+        const text = onClosedFence ? `${missing}\n` : missing;
+        result = result.slice(0, offset) + text + result.slice(offset);
       } else {
         // The prose `)` goes on a fresh line when the text ends at a
         // closing fence.
