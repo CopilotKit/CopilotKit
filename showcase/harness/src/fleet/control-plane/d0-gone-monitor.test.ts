@@ -1218,6 +1218,31 @@ describe("D0-gone monitor — unavailable integration (shared D1/D2 check)", () 
       const { f } = await openOutage(check);
       expect(f.posted[0]).toContain("`alpha`");
       expect(isOpen(f)).toBe(true);
+      const map = JSON.parse(f.getState().hash!);
+      expect(map.alpha.sinceAt).toBe(new Date(T0).toISOString());
+    },
+  );
+
+  it.each(["health", "agent"] as const)(
+    "times the outage from the first failure of the red %s check",
+    async (check) => {
+      const f = makeFakes();
+      f.setSummary(f.liveProducer());
+      // The check has failed for 10 minutes. The D3–D6 rows are all green.
+      const firstFailure = new Date(T0 - 10 * MIN).toISOString();
+      f.setStatusRows([
+        ...healthyRows("alpha", T0),
+        {
+          ...row("alpha", keyFor(check, "alpha"), "red", T0),
+          first_failure_at: firstFailure,
+        },
+      ]);
+      const m = createD0GoneMonitor(f.deps);
+      await m.tick();
+      expect(f.posted).toHaveLength(1);
+      expect(f.posted[0]).toContain(`gone since ${firstFailure}`);
+      const map = JSON.parse(f.getState().hash!);
+      expect(map.alpha.sinceAt).toBe(firstFailure);
     },
   );
 

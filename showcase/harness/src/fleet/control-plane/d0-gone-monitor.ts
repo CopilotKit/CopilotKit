@@ -42,7 +42,7 @@ import type { PbClient } from "../../storage/pb-client.js";
 import { buildCellModel } from "../../shared/cell-model/cell-model.js";
 import type { CellModel } from "../../shared/cell-model/cell-model.js";
 import type { StatusRow } from "../../shared/cell-model/live-status.js";
-import { mergeRowsToMap } from "../../shared/cell-model/live-status.js";
+import { keyFor, mergeRowsToMap } from "../../shared/cell-model/live-status.js";
 import type { ProducerSchedule } from "./control-plane.js";
 import { periodMsFromCron } from "./run-view.js";
 import type {
@@ -712,21 +712,26 @@ export function createD0GoneMonitor(deps: D0GoneMonitorDeps): D0GoneMonitor {
         // so its `first_failure_at ?? observed_at ?? transitioned_at` can be the
         // true onset.
         let earliest = Number.NaN;
-        for (const m of models) {
-          for (const level of [m.d3, m.d4, m.d5, m.d6]) {
-            const r = level?.row;
-            // A green winner row cannot carry a failure instant; every OTHER
-            // winner state (red / degraded / out-of-vocab) is a non-green rung
-            // whose failure instant can time the onset of the (separately
-            // determined) gone verdict.
-            if (!r || r.state === "green") continue;
-            const t = parseIso(
-              r.first_failure_at ?? r.observed_at ?? r.transitioned_at,
-            );
-            if (!Number.isNaN(t) && (Number.isNaN(earliest) || t < earliest)) {
-              earliest = t;
-            }
+        const consider = (r: StatusRow | null | undefined) => {
+          // A green row cannot carry a failure instant; every OTHER state
+          // (red / degraded / out-of-vocab) is a non-green rung whose failure
+          // instant can time the onset of the (separately determined) gone
+          // verdict.
+          if (!r || r.state === "green") return;
+          const t = parseIso(
+            r.first_failure_at ?? r.observed_at ?? r.transitioned_at,
+          );
+          if (!Number.isNaN(t) && (Number.isNaN(earliest) || t < earliest)) {
+            earliest = t;
           }
+        };
+        for (const m of models) {
+          for (const level of [m.d3, m.d4, m.d5, m.d6]) consider(level?.row);
+          // A failed D1 `health` / D2 `agent` check makes the cell gone with
+          // no failed winner row at all (the D3–D6 rungs can all be green).
+          // That check row is the failure, so its instant times the onset.
+          // `blockedBy` names the dimension, and the key is slug-exact.
+          if (m.blockedBy) consider(live.get(keyFor(m.blockedBy, slug)));
         }
         // Fallback only when NO winner row carried a parseable timestamp: use the
         // OPEN instant (`nowMs`) as the first-observed onset. This is consumed
