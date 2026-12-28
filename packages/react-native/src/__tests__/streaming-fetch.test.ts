@@ -293,6 +293,33 @@ describe("installStreamingFetch", () => {
       expect(xhr.abort).not.toHaveBeenCalled();
     });
 
+    it("ignores queued and late XHR events after cancelling a reader", async () => {
+      const { resp, xhr } = await openStream();
+      const reader = resp.body!.getReader();
+      const lateProgress = xhr.onprogress;
+      const lateReadyState = xhr.onreadystatechange;
+      xhr.responseText = "queued";
+      xhr.onprogress?.();
+      await reader.cancel();
+      expect(xhr.onprogress).toBeNull();
+      expect(xhr.onreadystatechange).toBeNull();
+      expect(xhr.onload).toBeNull();
+      expect(xhr.onerror).toBeNull();
+      expect(xhr.ontimeout).toBeNull();
+      const readText = vi.fn(() => {
+        throw new Error("response released");
+      });
+      Object.defineProperty(xhr, "responseText", { get: readText });
+      xhr.readyState = 3;
+      lateReadyState?.();
+      lateProgress?.();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(xhr.abort).toHaveBeenCalledTimes(1);
+      expect(readText).not.toHaveBeenCalled();
+      await expect(reader.read()).resolves.toMatchObject({ done: true });
+      await expect(resp.text()).rejects.toThrow(/aborted/i);
+    });
+
     it("clears the idle timer when the stream is cancelled", async () => {
       const { resp, xhr } = await openStream();
       await resp.body!.getReader().cancel();
@@ -512,6 +539,138 @@ describe("installStreamingFetch", () => {
       expect(xhr.abort).toHaveBeenCalled();
     });
 
+    it("keeps cancellation final when a load callback is already queued", async () => {
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      await simulateHeaders(xhr, 200);
+      const response = await fetchPromise;
+      xhr.responseText = "final";
+      xhr.readyState = 4;
+      xhr.onload?.();
+      await response.body!.cancel();
+      await flushTimers();
+      await expect(response.text()).rejects.toThrow(/aborted/i);
+      expect(xhr.abort).toHaveBeenCalledTimes(1);
+    });
+
+    it("detaches the signal before cancelling the underlying request", async () => {
+      const controller = new AbortController();
+      const remove = vi.spyOn(controller.signal, "removeEventListener");
+      const { fetchPromise, xhr } = await fetchAndCapture("https://api.test", {
+        signal: controller.signal,
+      });
+      await simulateHeaders(xhr, 200);
+      const response = await fetchPromise;
+      await response.body!.cancel();
+      expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+      controller.abort();
+      expect(xhr.abort).toHaveBeenCalledTimes(1);
+      await expect(response.text()).rejects.toThrow(/aborted/i);
+    });
+
+    it("keeps repeated headers in wire order and preserves colons in values", async () => {
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      await simulateHeaders(
+        xhr,
+        200,
+        "X-Trace: first\r\nx-trace: second: part\r\nX-Trace:third\r\nX-Empty:\r\n",
+      );
+      const resp = await fetchPromise;
+      expect(resp.headers.get("x-trace")).toBe("first, second: part, third");
+      expect(resp.headers.get("x-empty")).toBe("");
+      await simulateLoad(xhr);
+    });
+
+    it("retains empty, tab-separated and repeated fields in a final-only response", async () => {
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      xhr.readyState = 4;
+      xhr.status = 200;
+      xhr.responseText = "done";
+      xhr.getAllResponseHeaders.mockReturnValue(
+        "X-Empty:\r\nX-Label:\tfirst\r\nX-Label: second\r\nDate: 12:00:00\r\n",
+      );
+      xhr.onreadystatechange?.();
+      await simulateLoad(xhr);
+      const response = await fetchPromise;
+      expect(response.headers.get("x-empty")).toBe("");
+      expect(response.headers.get("x-label")).toBe("first, second");
+      expect(response.headers.get("date")).toBe("12:00:00");
+      expect(await response.text()).toBe("done");
+    });
+
+    it("resolves final headers even when load is queued first", async () => {
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      xhr.readyState = 4;
+      xhr.status = 200;
+      xhr.responseText = "done";
+      xhr.getAllResponseHeaders.mockReturnValue("X-Label: final\r\n");
+      xhr.onload?.();
+      xhr.onreadystatechange?.();
+      await flushTimers();
+      const response = await Promise.race([
+        fetchPromise,
+        Promise.resolve(undefined),
+      ]);
+      expect(response?.headers.get("x-label")).toBe("final");
+      expect(await response?.text()).toBe("done");
+    });
+
+    it("combines long runs of repeated fields without losing their order", async () => {
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      const values = Array.from({ length: 4096 }, (_, i) => String(i));
+      await simulateHeaders(
+        xhr,
+        200,
+        values.map((v) => "X-Trace: " + v).join("\r\n"),
+      );
+      expect((await fetchPromise).headers.get("x-trace")).toBe(
+        values.join(", "),
+      );
+      await simulateLoad(xhr);
+    });
+
+    it("handles field whitespace without treating continuations as headers", async () => {
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      await simulateHeaders(
+        xhr,
+        200,
+        "X-Trace : first\r\n ignored: folded\r\nX-Trace:\tsecond\r\n",
+      );
+      const response = await fetchPromise;
+      expect(response.headers.get("x-trace")).toBe("first, second");
+      expect(response.headers.has("ignored")).toBe(false);
+      await simulateLoad(xhr);
+    });
+
+    it("uses the platform Headers rules for repeated Set-Cookie fields", async () => {
+      const cookies = new Headers([
+        ["Set-Cookie", "a=1; Path=/"],
+        ["Set-Cookie", "b=2; Path=/"],
+      ]);
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      await simulateHeaders(
+        xhr,
+        200,
+        "Set-Cookie: a=1; Path=/\r\nSet-Cookie: b=2; Path=/\r\nContent-Type: text/plain\r\n",
+      );
+      const response = await fetchPromise;
+      expect(response.headers.get("set-cookie")).toBe(
+        cookies.get("set-cookie"),
+      );
+      expect(response.headers.get("content-type")).toBe("text/plain");
+      xhr.responseText = "ok";
+      await simulateLoad(xhr);
+      expect(await response.text()).toBe("ok");
+      expect(xhr.abort).not.toHaveBeenCalled();
+    });
+
+    it("rejects invalid headers and stops the underlying request", async () => {
+      const { fetchPromise, xhr } = await fetchAndCapture();
+      const rejected = expect(fetchPromise).rejects.toThrow();
+      await simulateHeaders(xhr, 200, "X-Trace: ok\r\nBad Name: invalid\r\n");
+      await rejected;
+      expect(xhr.abort).toHaveBeenCalledTimes(1);
+    });
+
     it("removes abort listener after terminal XHR event (onload)", async () => {
       const controller = new AbortController();
       const removeSpy = vi.spyOn(controller.signal, "removeEventListener");
@@ -591,9 +750,8 @@ describe("installStreamingFetch", () => {
       };
       try {
         const { fetchPromise, xhr } = await fetchAndCapture();
-        const rejection = expect(fetchPromise).rejects.toThrow(
-          "invalid header",
-        );
+        const rejection =
+          expect(fetchPromise).rejects.toThrow("invalid header");
         xhr.readyState = 2;
         xhr.status = 200;
         xhr.statusText = "OK";

@@ -105,7 +105,7 @@ export function installStreamingFetch(): void {
         return;
       }
 
-      const xhr = new XMLHttpRequest();
+      let xhr: XMLHttpRequest | null = new XMLHttpRequest();
       xhr.open(method, url);
 
       // Fail after 60s with no data, to avoid hanging on stalled mobile
@@ -119,7 +119,7 @@ export function installStreamingFetch(): void {
         clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
           fail(new TypeError("Network request timed out"));
-          xhr.abort();
+          xhr?.abort();
         }, IDLE_TIMEOUT_MS);
       }
 
@@ -170,6 +170,7 @@ export function installStreamingFetch(): void {
 
       function flushChunks() {
         if (
+          xhr &&
           streamController &&
           !streamClosed &&
           xhr.responseText.length > lastIndex
@@ -195,7 +196,7 @@ export function installStreamingFetch(): void {
 
       const onAbort = () => {
         fail(createAbortError());
-        xhr.abort();
+        xhr?.abort();
       };
 
       if (signal) {
@@ -213,9 +214,23 @@ export function installStreamingFetch(): void {
           streamController = controller;
         },
         cancel() {
+          streamClosed = true;
           clearTimeout(idleTimer);
-          xhr.abort();
+          cleanupAbortListener();
+          streamController = null;
+          const request = xhr;
+          xhr = null;
           rejectFullText(createAbortError());
+          if (request) {
+            // Drop the accumulated response and detach before abort can
+            // synchronously dispatch any final events.
+            request.onprogress = null;
+            request.onload = null;
+            request.onerror = null;
+            request.ontimeout = null;
+            request.onreadystatechange = null;
+            request.abort();
+          }
         },
       });
 
@@ -228,13 +243,15 @@ export function installStreamingFetch(): void {
       // in Hermes) with negligible latency — streaming still feels real-time.
 
       xhr.onprogress = function () {
+        if (streamClosed) return;
         resetIdleTimer();
         setTimeout(() => {
+          if (streamClosed) return;
           try {
             flushChunks();
           } catch (err) {
             fail(err instanceof Error ? err : new Error(String(err)));
-            xhr.abort();
+            xhr?.abort();
           }
         }, 0);
       };
@@ -242,6 +259,7 @@ export function installStreamingFetch(): void {
       xhr.onload = function () {
         clearTimeout(idleTimer);
         setTimeout(() => {
+          if (streamClosed || !xhr) return;
           cleanupAbortListener();
           try {
             flushChunks();
@@ -271,15 +289,18 @@ export function installStreamingFetch(): void {
       // DNS errors, and mixed-content blocks — let onerror handle those.
       let resp: StreamingFetchResponse | null = null;
       xhr.onreadystatechange = function () {
+        if (!xhr || (streamClosed && settled)) return;
         // Capture XHR state synchronously before deferring — XHR properties
         // may change between now and when setTimeout fires.
         const readyState = xhr.readyState;
-        if (readyState < 4) resetIdleTimer();
+        if (readyState < 4 && !streamClosed) resetIdleTimer();
         const xhrStatus = xhr.status;
         const xhrStatusText = xhr.statusText;
         const rawHeaders = xhr.getAllResponseHeaders() || "";
 
         setTimeout(() => {
+          // A queued load can finish the body before the final headers arrive.
+          if (settled) return;
           // Safety net: if XHR completed with no status but we never resolved/rejected,
           // fail explicitly. A non-zero status is a real response even when Android
           // only reports the final readyState 4 (skipping 2/3) — let the branch
@@ -295,24 +316,35 @@ export function installStreamingFetch(): void {
           }
 
           if (readyState >= 2 && !resp && xhrStatus !== 0) {
-            const respHeaders: Record<string, string> = {};
-            for (const line of rawHeaders.trim().split("\r\n")) {
-              const idx = line.indexOf(": ");
-              if (idx > 0) {
-                respHeaders[line.slice(0, idx).toLowerCase()] = line.slice(
-                  idx + 2,
-                );
-              }
-            }
-
             let responseHeaders: Headers;
             try {
-              responseHeaders = new Headers(respHeaders);
+              const values = new Map<string, string[]>();
+              for (const line of rawHeaders.split(/\r?\n/)) {
+                if (/^[ \t]/.test(line)) continue;
+                const colon = line.indexOf(":");
+                if (colon <= 0) continue;
+                const name = line.slice(0, colon).trim().toLowerCase();
+                if (!name) continue;
+                const value = line.slice(colon + 1).trim();
+                const group = values.get(name);
+                if (group) group.push(value);
+                else values.set(name, [value]);
+              }
+              // Join repeated fields once. Set-Cookie cannot be comma-joined,
+              // so pass each value to the platform's Headers implementation.
+              const fields: [string, string][] = [];
+              for (const [name, group] of values) {
+                if (name === "set-cookie") {
+                  for (const value of group) fields.push([name, value]);
+                } else {
+                  fields.push([name, group.join(", ")]);
+                }
+              }
+              responseHeaders = new Headers(fields);
             } catch (error) {
-              // A lenient platform may report a header name or value the
-              // Headers constructor rejects. Fail the fetch instead of
-              // leaving it pending on an exception in a timer.
+              // Reject the fetch even when validation fails in a deferred callback.
               fail(error instanceof Error ? error : new Error(String(error)));
+              xhr?.abort();
               return;
             }
 
@@ -379,7 +411,7 @@ export function installStreamingFetch(): void {
             settled = true;
             // NOTE: abort listener is NOT removed here — the signal must remain
             // wired to xhr.abort() for mid-stream cancellation. Cleanup happens
-            // in terminal handlers (onload, onerror, ontimeout) or onAbort itself.
+            // on completion, failure, or cancellation of the response body.
             resolve(resp as unknown as Response);
           }
         }, 0);
