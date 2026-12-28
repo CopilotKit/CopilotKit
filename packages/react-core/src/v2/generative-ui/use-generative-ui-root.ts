@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import type { AbstractAgent } from "@ag-ui/client";
+import type { AbstractAgent, AgentSubscriber } from "@ag-ui/client";
 import {
   COPILOTKIT_FORWARDED_PROPS_KEY,
   DEFAULT_AGENT_ID,
@@ -399,24 +399,38 @@ export function useGenerativeUIRoot(
     const watch = (agent: AbstractAgent) => {
       if (watched.has(agent)) return;
       watched.add(agent);
-      agentSubscriptions.push(
-        agent.subscribe({
-          // Also fires for `agent.runAgent()`, which core does not see.
-          onRunInitialized: () => {
-            started.add(agent);
-          },
-          onMessagesChanged: ({ messages }) => {
-            if (started.has(agent)) {
-              readMessages(agent, messages, agent.isRunning);
-            }
-          },
-          // The last message is final now. An open fence in it is final
-          // too, so its surface is no longer "streaming". The function
-          // calls of the run get their answers now.
-          onRunFinalized: () => readMessages(agent, agent.messages, false),
-          onRunFailed: () => readMessages(agent, agent.messages, false),
-        }),
-      );
+      // The effect runs again for a new `ui`. A run that is under way then
+      // must still stream into the new manager.
+      if (agent.isRunning) started.add(agent);
+      /**
+       * `AbstractAgent.clone()` copies the subscriber list, so a run of a
+       * clone (a suggestion run, for example) calls this subscriber too. That
+       * run is not a run of `agent`. A proxy that forwards to its delegate
+       * wraps the subscriber, so its calls still count.
+       */
+      const isOwnRun = (source: AbstractAgent) =>
+        source === agent || !source.subscribers.includes(subscriber);
+      const subscriber: AgentSubscriber = {
+        // Also fires for `agent.runAgent()`, which core does not see.
+        onRunInitialized: ({ agent: source }) => {
+          if (isOwnRun(source)) started.add(agent);
+        },
+        onMessagesChanged: ({ agent: source, messages }) => {
+          if (isOwnRun(source) && started.has(agent)) {
+            readMessages(agent, messages, agent.isRunning);
+          }
+        },
+        // The last message is final now. An open fence in it is final
+        // too, so its surface is no longer "streaming". The function
+        // calls of the run get their answers now.
+        onRunFinalized: ({ agent: source }) => {
+          if (isOwnRun(source)) readMessages(agent, agent.messages, false);
+        },
+        onRunFailed: ({ agent: source }) => {
+          if (isOwnRun(source)) readMessages(agent, agent.messages, false);
+        },
+      };
+      agentSubscriptions.push(agent.subscribe(subscriber));
     };
     const subscription = copilotkit.subscribe({
       onAgentsChanged: ({ agents }) => Object.values(agents).forEach(watch),

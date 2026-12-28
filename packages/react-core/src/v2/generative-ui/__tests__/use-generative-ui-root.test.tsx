@@ -88,10 +88,11 @@ function setup(config: GenerativeUIConfig = { ui }) {
     return null;
   }
   // StrictMode mounts, unmounts and mounts the handler hook's effect again.
+  let current = config;
   const tree = (handler?: CouponHandler) => (
     <CopilotKitProvider
       agents__unsafe_dev_only={{ default: agent, other }}
-      generativeUI={config}
+      generativeUI={current}
     >
       <Probe />
       {handler && (
@@ -108,6 +109,12 @@ function setup(config: GenerativeUIConfig = { ui }) {
     runtime: captured.runtime!,
     copilotkit: captured.copilotkit!,
     setHandler: (handler?: CouponHandler) => rerender(tree(handler)),
+    /** Renders with a new config. Returns the runtime of that config. */
+    setConfig: (next: GenerativeUIConfig) => {
+      current = next;
+      rerender(tree());
+      return captured.runtime!;
+    },
     unmount,
   };
 }
@@ -863,6 +870,39 @@ describe("useGenerativeUIRoot", () => {
       agent.emit(runFinishedEvent());
       await pending;
       expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeDefined();
+    });
+
+    it("reads a run that is under way when the ui changes", async () => {
+      const { agent, setConfig } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      // A new `ui` object makes a new manager and subscribes again.
+      const next = setConfig({ ui: { ...ui } });
+      agent.setMessages(messages);
+      await waitFor(() =>
+        expect(next?.manager.getSurface(agent.threadId, "s1")).toBeDefined(),
+      );
+      agent.emit(runFinishedEvent());
+      await pending;
+    });
+
+    it("does not read the runs of a clone of the agent", async () => {
+      const { runtime, agent } = setup();
+      const clone = agent.clone();
+      // AbstractAgent.clone() copies the subscribers. The mock does not.
+      clone.subscribers = [...agent.subscribers];
+      clone.threadId = "suggestion-thread";
+      const pending = clone.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      clone.emit(runStartedEvent());
+      clone.setMessages(messages);
+      clone.emit(runFinishedEvent());
+      await pending;
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
+      expect(
+        runtime.manager.getSurface("suggestion-thread", "s1"),
+      ).toBeUndefined();
     });
 
     it("does not read the messages of an agent before its first run", async () => {
