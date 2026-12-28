@@ -31,9 +31,11 @@ function fixture() {
     }
     return Promise.resolve({ result: undefined, newMessages: [] });
   });
+  const use = vi.fn();
   const clone = () =>
     ({
       clone: vi.fn(() => clone()),
+      use,
       setMessages: vi.fn(),
       setState: vi.fn(),
       runAgent: agentRun,
@@ -133,6 +135,7 @@ function fixture() {
     runner,
     acquire,
     agentRun,
+    use,
     readStarted,
     finishRead,
     holdLock: () => {
@@ -164,6 +167,9 @@ describe("Intelligence MCP resource reads", () => {
       ]),
     });
     await f.readStarted.promise;
+    expect(f.use).toHaveBeenCalledWith(
+      expect.objectContaining({ run: expect.any(Function) }),
+    );
     expect(f.platform.getOrCreateThread).toHaveBeenCalledWith({
       threadId: "thread-1",
       userId: "user-1",

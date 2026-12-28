@@ -230,7 +230,7 @@ async function setupMCPActivity(
   let iframe: HTMLIFrameElement | null = null;
   await waitFor(
     () => {
-      iframe = document.querySelector("iframe[srcdoc]");
+      iframe = document.querySelector("iframe[src^='data:text/html']");
       expect(iframe).not.toBeNull();
     },
     { timeout: 3000 },
@@ -634,7 +634,9 @@ describe("MCP Apps Proxy E2E", () => {
       // Both activities should produce their own iframes
       await waitFor(
         () => {
-          const iframes = document.querySelectorAll("iframe[srcdoc]");
+          const iframes = document.querySelectorAll(
+            "iframe[src^='data:text/html']",
+          );
           expect(iframes.length).toBe(2);
         },
         { timeout: 3000 },

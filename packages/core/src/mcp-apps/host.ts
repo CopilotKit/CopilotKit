@@ -3,7 +3,7 @@
 // bridge-free (the bridge loads lazily through `loadMcpAppsRenderer`), so
 // frontends can import it statically from the `/activity` entry.
 import type { AbstractAgent } from "@ag-ui/client";
-import type { MCPAppsActivityContent } from "./content-schema";
+import type { ɵMcpAppSnapshot } from "./content-schema";
 import { ɵlockBodyScroll, ɵwatchViewportResize } from "./display-mode";
 import type {
   McpAppContainerDimensions,
@@ -108,7 +108,7 @@ export interface McpAppHostOptions {
   importRenderer: McpAppsRendererImporter;
 }
 
-function identityOf(content: MCPAppsActivityContent | undefined) {
+function identityOf(content: ɵMcpAppSnapshot | undefined) {
   if (!content) return "";
   return JSON.stringify([
     content.resourceUri,
@@ -148,7 +148,7 @@ export class McpAppHost {
   readonly #options: McpAppHostOptions;
   readonly #listeners = new Set<() => void>();
   #container: HTMLElement | null = null;
-  #content: MCPAppsActivityContent | undefined;
+  #content: ɵMcpAppSnapshot | undefined;
   #agent: AbstractAgent | undefined;
   #messageId: string | undefined;
   #bindKey = "";
@@ -184,7 +184,7 @@ export class McpAppHost {
   }
 
   /** Sets the latest activity content. */
-  setContent(content: MCPAppsActivityContent) {
+  setContent(content: ɵMcpAppSnapshot) {
     this.#content = content;
     if (!this.#rebindIfNeeded()) this.#session?.syncContent(content);
   }
@@ -424,6 +424,16 @@ export class McpAppHost {
       // A new bind may already have installed another iframe by then.
       iframe.style.display = "none";
       iframe.removeAttribute("data-testid");
+      // Atomic moves preserve the browsing context while the framework removes
+      // its container. appendChild would reload the frame and lose the reply.
+      const body = iframe.ownerDocument.body;
+      if (
+        iframe.isConnected &&
+        "moveBefore" in body &&
+        typeof body.moveBefore === "function"
+      ) {
+        body.moveBefore(iframe, null);
+      }
       void closing.then(
         () => iframe.remove(),
         () => iframe.remove(),

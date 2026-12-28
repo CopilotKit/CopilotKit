@@ -115,7 +115,7 @@ async function setupMCPActivity(
   let iframe: HTMLIFrameElement | null = null;
   await waitFor(
     () => {
-      iframe = document.querySelector("iframe[srcdoc]");
+      iframe = document.querySelector("iframe[src^='data:text/html']");
       expect(iframe).not.toBeNull();
     },
     { timeout: 3000 },
@@ -296,7 +296,9 @@ describe("MCP Apps ui/update-model-context", () => {
       );
     });
     await waitFor(() =>
-      expect(document.querySelector("iframe[srcdoc]")).toBeNull(),
+      expect(
+        document.querySelector("iframe[src^='data:text/html']"),
+      ).toBeNull(),
     );
 
     agent.isRunning = false;

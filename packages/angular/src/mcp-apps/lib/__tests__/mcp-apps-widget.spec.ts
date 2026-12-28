@@ -180,7 +180,10 @@ async function bootWidget(
   );
   if (!frame?.contentWindow) throw new Error("MCP Apps iframe was not created");
   await waitFor(
-    () => frame.srcdoc.includes("sandbox-proxy-ready"),
+    () =>
+      (frame.srcdoc || decodeURIComponent(frame.src)).includes(
+        "sandbox-proxy-ready",
+      ),
     "sandbox proxy was not installed",
   );
 
@@ -227,8 +230,8 @@ test("loads the resource through the selected agent and boots the sandbox", asyn
       },
     },
   });
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
-  expect(frame.srcdoc).toContain("Content-Security-Policy");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  expect(decodeURIComponent(frame.src)).toContain("Content-Security-Policy");
   expect(postMessage).toHaveBeenCalledWith(
     expect.objectContaining({
       jsonrpc: "2.0",
@@ -293,7 +296,7 @@ test("preserves the sandbox across equivalent activity snapshot updates", async 
   configureTestingModule();
   const agent = createAgent();
   const { fixture, frame } = await bootWidget(agent);
-  const initialSrcdoc = frame.srcdoc;
+  const initialSrc = decodeURIComponent(frame.src);
 
   fixture.componentRef.setInput("data", {
     ...snapshot,
@@ -303,7 +306,7 @@ test("preserves the sandbox across equivalent activity snapshot updates", async 
   await settle(fixture);
 
   expect(agent.runAgent).toHaveBeenCalledTimes(1);
-  expect(frame.srcdoc).toBe(initialSrcdoc);
+  expect(decodeURIComponent(frame.src)).toBe(initialSrc);
 });
 
 test("accepts JSON-RPC only from the exact iframe window", async () => {
@@ -496,7 +499,7 @@ test("matches the React SDK sandbox and resource CSP contract", async () => {
     "[data-testid='mcp-app-iframe']",
   );
   if (!frame?.contentWindow) throw new Error("MCP Apps iframe was not created");
-  await waitFor(() => Boolean(frame.srcdoc), "sandbox proxy was not installed");
+  await waitFor(() => Boolean(frame.src), "sandbox proxy was not installed");
   const postMessage = vi.spyOn(frame.contentWindow, "postMessage");
   dispatchFrameMessage(frame, {
     jsonrpc: "2.0",
@@ -511,12 +514,12 @@ test("matches the React SDK sandbox and resource CSP contract", async () => {
       "ui/notifications/sandbox-resource-ready",
   )?.[0];
 
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
-  expect(frame.getAttribute("src")).toBeNull();
-  expect(frame.srcdoc).toContain(
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  expect(frame.getAttribute("srcdoc")).toBeNull();
+  expect(decodeURIComponent(frame.src)).toContain(
     "script-src 'self' 'unsafe-inline' https://cdn.example.com",
   );
-  expect(frame.srcdoc).toContain(
+  expect(decodeURIComponent(frame.src)).toContain(
     'inner.setAttribute("sandbox","allow-scripts allow-forms")',
   );
   expect(resourceReady).toEqual({
@@ -653,7 +656,7 @@ test("forwards changed results without reloading the sandbox", async () => {
   configureTestingModule();
   const agent = createAgent();
   const { fixture, frame, postMessage } = await bootWidget(agent);
-  const srcdoc = frame.srcdoc;
+  const source = decodeURIComponent(frame.src);
   postMessage.mockClear();
   const result = {
     content: [{ type: "text", text: "updated" }],
@@ -662,7 +665,7 @@ test("forwards changed results without reloading the sandbox", async () => {
   fixture.componentRef.setInput("data", { ...snapshot, result });
   await settle(fixture);
   expect(agent.runAgent).toHaveBeenCalledTimes(1);
-  expect(frame.srcdoc).toBe(srcdoc);
+  expect(decodeURIComponent(frame.src)).toBe(source);
   expect(postMessage).toHaveBeenCalledWith(
     expect.objectContaining({
       method: "ui/notifications/tool-result",
@@ -788,7 +791,7 @@ test("reads store updates by message id and recovers from invalid content", asyn
   emit({ ...snapshot, result });
   await settle(fixture);
   expect(fixture.nativeElement.querySelector("[role=alert]")).toBeNull();
-  expect(frame.srcdoc).toContain("sandbox-proxy-ready");
+  expect(decodeURIComponent(frame.src)).toContain("sandbox-proxy-ready");
   expect(agent.runAgent).toHaveBeenCalledTimes(1);
   expect(postMessage).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -816,7 +819,7 @@ test("reports failed follow-ups through the Angular error UI", async () => {
   expect(
     fixture.nativeElement.querySelector("[role=alert]")?.textContent,
   ).toContain("follow-up failed");
-  expect(frame.srcdoc).toBe("");
+  expect(decodeURIComponent(frame.src)).toBe("");
 });
 
 test.each([0, -1, Infinity, NaN])(

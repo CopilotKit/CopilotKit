@@ -858,8 +858,9 @@ export class ProxiedCopilotRuntimeAgent extends HttpAgent {
         __copilotkitMcpResourceReadOnly: true,
       },
     };
-    if (this.runtimeMode !== RUNTIME_MODE_INTELLIGENCE) {
-      return this.runAgent(resourceParameters);
+    if (this.runtimeMode !== RUNTIME_MODE_INTELLIGENCE && !this.isRunning) {
+      // An idle SSE thread can use the normal runtime runner.
+      return this.runAgent(parameters);
     }
     const resourceAgent = this.clone();
     // A resource read does not resume the conversation. Only its disposable

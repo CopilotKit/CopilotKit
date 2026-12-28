@@ -31,3 +31,13 @@ export const MCPAppsActivityContentSchema = z.looseObject({
 export type MCPAppsActivityContent = z.input<
   typeof MCPAppsActivityContentSchema
 >;
+
+// The public completed-result contract stays strict. Only built-in renderers
+// also accept explicitly marked, unfinished activities from a streaming run.
+export const ɵMcpAppSnapshotSchema = MCPAppsActivityContentSchema.or(
+  MCPAppsActivityContentSchema.omit({ result: true }).extend({
+    result: z.never().optional(),
+    toolState: z.enum(["partial", "cancelled"]),
+  }),
+);
+export type ɵMcpAppSnapshot = z.input<typeof ɵMcpAppSnapshotSchema>;

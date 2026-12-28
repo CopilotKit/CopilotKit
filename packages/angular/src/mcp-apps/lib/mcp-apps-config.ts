@@ -23,7 +23,7 @@ export const DEFAULT_MCP_APPS_CONFIG: Readonly<Required<MCPAppsConfig>> = {
     logging: {},
   },
   handlers: {},
-  useDataUrlProxy: false,
+  useDataUrlProxy: true,
   hostContext: {
     platform: "web",
   },

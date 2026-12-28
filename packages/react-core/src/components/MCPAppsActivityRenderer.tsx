@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -25,7 +26,7 @@ export type {
 } from "@copilotkit/core/mcp-apps/activity";
 
 import type {
-  MCPAppsActivityContent,
+  ɵMcpAppSnapshot,
   McpAppsDisplayMode,
 } from "@copilotkit/core/mcp-apps/activity";
 import {
@@ -58,7 +59,7 @@ export type MCPAppsOptions = NonNullable<
  */
 interface MCPAppsActivityRendererProps {
   activityType: string;
-  content: MCPAppsActivityContent;
+  content: ɵMcpAppSnapshot;
   message: unknown; // ActivityMessage from @ag-ui/core
   agent: AbstractAgent | undefined;
   /**
@@ -200,7 +201,8 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
     useEffect(() => {
       app.setContent(content);
     }, [app, content]);
-    useEffect(() => {
+    // Retire the view while its iframe is still connected.
+    useLayoutEffect(() => {
       app.setContainer(containerRef.current);
       return () => app.destroy();
     }, [app]);

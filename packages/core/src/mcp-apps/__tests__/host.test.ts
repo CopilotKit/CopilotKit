@@ -60,7 +60,9 @@ async function bound(options: { scopeToWidget?: boolean } = {}) {
   app.setContent(content());
   app.setAgent(new HttpAgent({ url: "http://localhost" }));
   app.setContainer(container);
-  await vi.waitFor(() => expect(renderer.binds).toHaveLength(1));
+  await vi.waitFor(() => expect(renderer.binds).toHaveLength(1), {
+    interval: 1,
+  });
   return { app, renderer, container, hooks: renderer.binds[0]!.hooks! };
 }
 
@@ -87,6 +89,99 @@ describe("McpAppHost", () => {
     expect(iframe.getAttribute("data-testid")).toBe("mcp-app-iframe");
     expect(renderer.binds[0]!.iframe).toBe(iframe);
     expect(renderer.sessions[0]!.syncContent).toHaveBeenCalledOnce();
+  });
+
+  it("publishes resource changes until unsubscribed and retires a view on request", async () => {
+    const { app, renderer, hooks, container } = await bound();
+    const changed = vi.fn();
+    const unsubscribe = app.subscribe(changed);
+    const iframe = renderer.binds[0]!.iframe;
+    expect(iframe.style.cssText).toContain("width: 100%");
+    expect(iframe.style.backgroundColor).toBe("transparent");
+    expect(iframe.style.display).toBe("block");
+    expect(app.getState().loading).toBe(true);
+    hooks.onInitialized!();
+    expect(iframe.getAttribute("data-mcp-app-initialized")).toBe("true");
+    hooks.onResource!({ uri: "ui://app" });
+    expect(app.getState().prefersBorder).toBe(false);
+    expect(changed).toHaveBeenCalledOnce();
+    unsubscribe();
+    hooks.onRequestTeardown!();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(container.children.length).toBe(0);
+    expect(app.getState()).toMatchObject({
+      loading: false,
+      displayMode: "inline",
+      error: null,
+    });
+    expect(renderer.sessions[0]!.teardown).toHaveBeenCalledOnce();
+  });
+
+  it("rebinds for a new message, agent or container and ignores stale callbacks", async () => {
+    const { app, renderer, hooks, container } = await bound();
+    const old = renderer.binds[0]!.iframe;
+    app.setMessageId("next");
+    await vi.waitFor(() => expect(renderer.binds[1]?.messageId).toBe("next"), {
+      interval: 1,
+    });
+    const next = new HttpAgent({ url: "http://localhost/new" });
+    app.setAgent(next);
+    await vi.waitFor(() => expect(renderer.binds[2]?.getAgent()).toBe(next), {
+      interval: 1,
+    });
+    const other = document.createElement("div");
+    app.setContainer(other);
+    const updated = { ...content(), toolInput: { id: 7 } };
+    app.setContent(updated);
+    await vi.waitFor(() => expect(renderer.binds).toHaveLength(4), {
+      interval: 1,
+    });
+    expect(renderer.binds[3]!.getContent()).toEqual(updated);
+    expect(renderer.sessions[3]!.syncContent).toHaveBeenCalledExactlyOnceWith(
+      updated,
+    );
+    expect(container.children.length).toBe(0);
+    expect(other.children.length).toBe(1);
+    const state = app.getState();
+    hooks.onInitialized!();
+    hooks.onResource!({
+      uri: "ui://app",
+      _meta: { ui: { prefersBorder: true } },
+    });
+    hooks.onContentError!(new Error("stale"));
+    hooks.onError!(new Error("stale"));
+    hooks.onDisplayModeChange!("fullscreen");
+    hooks.onSizeChanged!({ height: 400 });
+    hooks.onRequestTeardown!();
+    expect(app.getState()).toBe(state);
+    expect(old.hasAttribute("data-mcp-app-initialized")).toBe(false);
+    expect(other.children.length).toBe(1);
+    app.destroy();
+    app.setContainer(other);
+    await vi.waitFor(() => expect(renderer.binds).toHaveLength(5), {
+      interval: 1,
+    });
+    app.setContainer(null);
+    expect(other.children.length).toBe(0);
+  });
+
+  it("ignores invalid dimensions and restores the last finite inline size", async () => {
+    const { app, hooks, renderer } = await bound();
+    const iframe = renderer.binds[0]!.iframe;
+    hooks.onDisplayModeChange!("fullscreen");
+    expect(iframe.style.minWidth).toBe("100%");
+    hooks.onDisplayModeChange!("inline");
+    expect(iframe.style.minWidth).toBe("");
+    expect(iframe.style.height).toBe("100px");
+    hooks.onSizeChanged!({ width: 240, height: 80.2 });
+    for (const height of [0, -1, NaN, Infinity]) {
+      hooks.onSizeChanged!({ width: Infinity, height });
+      expect(app.getState().size).toEqual({});
+    }
+    hooks.onDisplayModeChange!("fullscreen");
+    hooks.onDisplayModeChange!("inline");
+    expect(iframe.style.minWidth).toBe("min(240px, 100%)");
+    expect(iframe.style.height).toBe("81px");
   });
 
   it("stops loading and reads prefersBorder when the resource arrives", async () => {
@@ -121,6 +216,44 @@ describe("McpAppHost", () => {
     expect([...container.querySelectorAll("iframe")]).toEqual([
       renderer.binds[1]!.iframe,
     ]);
+  });
+
+  it("keeps a live browsing context until the view acknowledges framework unmount", async () => {
+    const { app, renderer, container } = await bound();
+    document.body.append(container);
+    const iframe = renderer.binds[0]!.iframe;
+    let acknowledge!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    renderer.sessions[0]!.teardown.mockReturnValue(closing);
+    const move = vi.fn((node: Node, before: Node | null) =>
+      document.body.insertBefore(node, before),
+    );
+    const original = Object.getOwnPropertyDescriptor(
+      document.body,
+      "moveBefore",
+    );
+    Object.defineProperty(document.body, "moveBefore", {
+      value: move,
+      configurable: true,
+    });
+    try {
+      app.destroy();
+      container.remove();
+      expect(move).toHaveBeenCalledExactlyOnceWith(iframe, null);
+      expect(iframe.isConnected).toBe(true);
+      expect(iframe.style.display).toBe("none");
+      acknowledge();
+      await closing;
+      expect(iframe.isConnected).toBe(false);
+    } finally {
+      acknowledge();
+      container.remove();
+      if (original)
+        Object.defineProperty(document.body, "moveBefore", original);
+      else Reflect.deleteProperty(document.body, "moveBefore");
+    }
   });
 
   it("sizes the iframe, capping the height at 5000px", async () => {
@@ -242,9 +375,13 @@ describe("McpAppHost", () => {
       scopeToWidget: true,
     });
     const iframe = container.querySelector("iframe")!;
+    hooks.onInitialized!();
+    iframe.setAttribute("src", "about:blank");
     iframe.setAttribute("srcdoc", "<p>app</p>");
     hooks.onFollowUpError!(new Error("follow-up failed"));
     expect(app.getState().error).toBe("follow-up failed");
+    expect(iframe.hasAttribute("src")).toBe(false);
+    expect(iframe.hasAttribute("data-mcp-app-initialized")).toBe(false);
     expect(iframe.hasAttribute("srcdoc")).toBe(false);
     expect(renderer.sessions[0]!.teardown).toHaveBeenCalled();
   });

@@ -186,7 +186,7 @@ async function setupMCPActivity(
   let iframe: HTMLIFrameElement | null = null;
   await waitFor(
     () => {
-      iframe = document.querySelector("iframe[srcdoc]");
+      iframe = document.querySelector("iframe[src^='data:text/html']");
       expect(iframe).not.toBeNull();
     },
     { timeout: 3000 },
@@ -194,7 +194,7 @@ async function setupMCPActivity(
 
   // Simulate sandbox-proxy-ready notification from the iframe.
   // The message handler checks event.source === iframe.contentWindow.
-  // In jsdom, iframe.contentWindow exists for srcdoc iframes.
+  // In jsdom, iframe.contentWindow exists for data URL iframes.
   const readyEvent = new MessageEvent("message", {
     data: {
       jsonrpc: "2.0",

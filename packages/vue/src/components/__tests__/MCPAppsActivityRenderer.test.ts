@@ -51,7 +51,7 @@ async function flushAsync() {
 /**
  * Wait for the sandbox iframe to be configured by the shared session. The host
  * mounts the iframe synchronously, but the bridge package is loaded through a
- * dynamic import and the resource is fetched through the agent, so `srcdoc` (and
+ * dynamic import and the resource is fetched through the agent, so `src` (and
  * the sandbox contract attributes) land a few macrotasks later.
  */
 async function waitForSandboxIframe(wrapper: {
@@ -63,7 +63,7 @@ async function waitForSandboxIframe(wrapper: {
       const found = wrapper.find("iframe");
       expect(found.exists()).toBe(true);
       const element = found.element as HTMLIFrameElement;
-      expect(element.srcdoc).toBeTruthy();
+      expect(element.src).toBeTruthy();
       iframe = element;
     },
     // The bridge arrives through a dynamic import, so this waits on real module
@@ -209,10 +209,12 @@ describe("MCPAppsActivityRenderer", () => {
     });
 
     const iframe = await waitForSandboxIframe(wrapper);
-    expect(iframe.srcdoc).toContain("script-src");
-    expect(iframe.srcdoc).toContain("frame-src");
-    expect(iframe.srcdoc).toContain("https://widgets.example.com");
-    expect(iframe.srcdoc).toContain("https://cdn.example.com");
+    expect(decodeURIComponent(iframe.src)).toContain("script-src");
+    expect(decodeURIComponent(iframe.src)).toContain("frame-src");
+    expect(decodeURIComponent(iframe.src)).toContain(
+      "https://widgets.example.com",
+    );
+    expect(decodeURIComponent(iframe.src)).toContain("https://cdn.example.com");
   });
 
   it("keeps the sandbox iframe CSP unchanged when no resourceDomains are provided", async () => {
@@ -246,11 +248,13 @@ describe("MCPAppsActivityRenderer", () => {
     });
 
     const iframe = await waitForSandboxIframe(wrapper);
-    expect(iframe.srcdoc).toContain("script-src 'self' 'unsafe-inline';");
+    expect(decodeURIComponent(iframe.src)).toContain(
+      "script-src 'self' 'unsafe-inline';",
+    );
     // Nothing declared: no network and no frames (SEP-1865 default).
-    expect(iframe.srcdoc).toContain("connect-src 'none';");
-    expect(iframe.srcdoc).toContain("frame-src 'none';");
-    expect(iframe.srcdoc).not.toContain("widgets.example.com");
+    expect(decodeURIComponent(iframe.src)).toContain("connect-src 'none';");
+    expect(decodeURIComponent(iframe.src)).toContain("frame-src 'none';");
+    expect(decodeURIComponent(iframe.src)).not.toContain("widgets.example.com");
   });
 
   // Cross-frontend surface contract: the shared harness probe

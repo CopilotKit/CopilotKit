@@ -1,7 +1,10 @@
 import { HttpAgent } from "@ag-ui/client";
 import { MCPAppsMiddleware } from "@ag-ui/mcp-apps-middleware";
 import { expect, test, vi } from "vitest";
-import { CopilotKitIntelligenceRuntime } from "../core/runtime";
+import {
+  CopilotKitRuntime,
+  CopilotKitIntelligenceRuntime,
+} from "../core/runtime";
 import { CopilotKitIntelligence } from "../intelligence-platform/client";
 import { configureAgentForRequest } from "../handlers/shared/agent-utils";
 
@@ -50,4 +53,25 @@ test("an MCP proxy request retains the upstream empty-server guard", () => {
   const proxyParams = { ...params, isMcpProxyRequest: true };
   configureAgentForRequest(proxyParams);
   expect(use).toHaveBeenCalledExactlyOnceWith(expect.any(MCPAppsMiddleware));
+});
+
+test.each([false, true])(
+  "SSE proxy requests never fall through to an unconfigured agent (scoped=%s)",
+  (scoped) => {
+    const { use, params } = setup(scoped);
+    const runtime = new CopilotKitRuntime({
+      agents: { default: params.agent },
+      mcpApps: params.runtime.mcpApps,
+    });
+    configureAgentForRequest({ ...params, runtime, isMcpProxyRequest: true });
+    expect(use).toHaveBeenCalledExactlyOnceWith(expect.any(MCPAppsMiddleware));
+  },
+);
+
+test("a middleware-less agent cannot accept a widget proxy request", () => {
+  const { params } = setup(false);
+  Object.defineProperty(params.agent, "use", { value: undefined });
+  expect(() =>
+    configureAgentForRequest({ ...params, isMcpProxyRequest: true }),
+  ).toThrow("MCP proxy requests require agent middleware");
 });

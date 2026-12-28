@@ -30,10 +30,13 @@ export interface McpModelContextStore {
 export function ɵsupportsModelContext(
   host: unknown,
 ): host is McpModelContextStore {
-  const candidate = host as Partial<McpModelContextStore> | null | undefined;
   return (
-    typeof candidate?.upsertContext === "function" &&
-    typeof candidate?.removeContext === "function"
+    typeof host === "object" &&
+    host !== null &&
+    "upsertContext" in host &&
+    typeof host.upsertContext === "function" &&
+    "removeContext" in host &&
+    typeof host.removeContext === "function"
   );
 }
 
@@ -81,14 +84,18 @@ export interface McpModelContextEntry {
   value: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** JSON with object keys sorted at every depth, so equal states compare equal. */
 function stableStringify(value: unknown): string {
   return JSON.stringify(value, (_key, nested: unknown) => {
-    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    if (isRecord(nested)) {
       return Object.fromEntries(
-        Object.keys(nested as Record<string, unknown>)
-          .sort()
-          .map((key) => [key, (nested as Record<string, unknown>)[key]]),
+        Object.entries<unknown>(nested).sort(([a], [b]) =>
+          a < b ? -1 : a > b ? 1 : 0,
+        ),
       );
     }
     return nested;

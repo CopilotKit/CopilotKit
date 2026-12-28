@@ -33,8 +33,8 @@ synchronous activity registration.
   is never granted. A request for an unavailable mode leaves the mode untouched
   and answers with the mode still applied.
 - The SDK reads supported modes from the resource's `_meta.ui.availableDisplayModes`.
-  If absent, it uses `appCapabilities.availableDisplayModes` from `ui/initialize`.
-  The host refuses requests outside that list. `options.hostContext.availableDisplayModes`
+  It also checks `appCapabilities.availableDisplayModes` from `ui/initialize`.
+  Every declared list must allow fullscreen for the host to grant it. `options.hostContext.availableDisplayModes`
   narrows what the host offers (`inline` always stays); React exposes it as
   `<CopilotKitProvider mcpApps>`, Vue as `<CopilotKitProvider :mcp-apps>`,
   Angular as `provideMCPApps()`.

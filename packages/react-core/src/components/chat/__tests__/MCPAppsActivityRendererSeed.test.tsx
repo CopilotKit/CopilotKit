@@ -16,7 +16,7 @@
  * `session.syncContent(contentRef.current)` immediately after binding.
  *
  * Unlike the sibling *.e2e.test.tsx files, this one mocks the bridge package so
- * it can observe the adapter's wiring directly: the jsdom sandbox iframe (srcdoc)
+ * it can observe the adapter's wiring directly: the jsdom sandbox iframe (data URL)
  * never initializes, so a real bridge could not confirm delivery here anyway.
  */
 import { render, waitFor } from "@testing-library/react";

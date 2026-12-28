@@ -1,4 +1,6 @@
 import type { AbstractAgent, BaseEvent, RunAgentInput } from "@ag-ui/client";
+import { EventType } from "@ag-ui/client";
+import { concat, defer, of } from "rxjs";
 import type { Observable } from "rxjs";
 import { isThreadAccessDeniedError } from "../../runner/agent-runner";
 import { threadAccessDeniedResponse } from "../shared/thread-access";
@@ -43,12 +45,32 @@ export function handleSseRun({
   let started: Observable<BaseEvent> | undefined;
   let startError: unknown;
   try {
-    started = runtime.runner.run({
-      threadId: input.threadId,
-      agent,
-      input,
-      ...(ownerId === undefined ? {} : { ownerId }),
-    });
+    // Like Intelligence, a renderer-only read goes through the configured
+    // request agent and its MCP middleware without taking the active turn's
+    // mutation lock. handleRunAgent already checked thread ownership.
+    const { forwardedProps, runId, threadId, tools, context } = input;
+    const resourceRead =
+      forwardedProps?.__copilotkitMcpResourceReadOnly === true &&
+      forwardedProps?.__proxiedMCPRequest?.method === "resources/read";
+    started = resourceRead
+      ? concat(
+          of({ type: EventType.RUN_STARTED, threadId, runId }),
+          defer(async () => {
+            const { result } = await agent.runAgent({
+              runId,
+              tools,
+              context,
+              forwardedProps,
+            });
+            return { type: EventType.RUN_FINISHED, threadId, runId, result };
+          }),
+        )
+      : runtime.runner.run({
+          threadId: input.threadId,
+          agent,
+          input,
+          ...(ownerId === undefined ? {} : { ownerId }),
+        });
   } catch (error) {
     if (isThreadAccessDeniedError(error)) {
       logger.warn(

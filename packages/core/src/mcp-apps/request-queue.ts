@@ -195,7 +195,7 @@ export class MCPAppsRequestQueue {
           );
 
           // The owner may have torn down while we waited for the agent.
-          if (item.cancelled) {
+          if (item.controller.signal.aborted) {
             queue.shift();
             continue;
           }

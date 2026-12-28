@@ -10,6 +10,39 @@ import {
 const provenance = { resourceUri: "ui://trains/stations", serverId: "trains" };
 
 describe("ɵbuildModelContextEntry", () => {
+  it("accepts the exact serialized size limit and preserves arrays and nulls", () => {
+    const limit = MCP_APPS_MODEL_CONTEXT_MAX_LENGTH;
+    const text = "x".repeat(limit - JSON.stringify({ text: [""] }).length);
+    const entry = ɵbuildModelContextEntry(
+      { content: [{ type: "text", text }] },
+      provenance,
+    );
+    expect(entry?.value.length).toBe(limit);
+    const data = ɵbuildModelContextEntry(
+      { structuredContent: { items: [null, { z: 2, b: 1 }] } },
+      provenance,
+    );
+    expect(data?.value).toBe(
+      '{"structuredContent":{"items":[null,{"b":1,"z":2}]}}',
+    );
+  });
+
+  it("refuses malformed text and non-text blocks even if they include a string", () => {
+    for (const block of [
+      { type: "text", text: 42 },
+      { type: "image", text: "image" },
+    ]) {
+      expect(() =>
+        ɵbuildModelContextEntry({ content: [block] }, provenance),
+      ).toThrow(
+        expect.objectContaining({
+          name: "McpModelContextError",
+          message: expect.stringContaining(block.type),
+        }),
+      );
+    }
+  });
+
   it("keeps text blocks in order", () => {
     const entry = ɵbuildModelContextEntry(
       {
@@ -128,7 +161,7 @@ describe("ɵbuildModelContextEntry", () => {
         { structuredContent: { count: BigInt(1) } },
         provenance,
       ),
-    ).toThrow(McpModelContextError);
+    ).toThrow(/model context cannot be serialized/);
   });
 });
 
@@ -147,6 +180,7 @@ describe("ɵmodelContextKey", () => {
 
   it("differs by agent, thread, server and resource", () => {
     const key = ɵmodelContextKey(base);
+    expect(ɵmodelContextKey({ ...base, serverHash: "other" })).not.toBe(key);
     expect(ɵmodelContextKey({ ...base, agentId: "other" })).not.toBe(key);
     expect(ɵmodelContextKey({ ...base, threadId: "thread-b" })).not.toBe(key);
     expect(ɵmodelContextKey({ ...base, serverId: "other" })).not.toBe(key);
@@ -162,6 +196,16 @@ describe("ɵsupportsModelContext", () => {
       ɵsupportsModelContext({ upsertContext() {}, removeContext() {} }),
     ).toBe(true);
     expect(ɵsupportsModelContext({ upsertContext() {} })).toBe(false);
-    expect(ɵsupportsModelContext({ runAgent() {} })).toBe(false);
+    for (const host of [
+      null,
+      undefined,
+      "invalid",
+      {},
+      { removeContext() {} },
+      { upsertContext: false, removeContext() {} },
+      { upsertContext() {}, removeContext: false },
+    ]) {
+      expect(ɵsupportsModelContext(host)).toBe(false);
+    }
   });
 });

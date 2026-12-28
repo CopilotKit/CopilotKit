@@ -19,7 +19,11 @@ import type {
 import { ReadResourceResultSchema } from "@modelcontextprotocol/core";
 import * as z from "zod";
 import { installHandlers, resolveCapabilities } from "./capabilities";
+import { denyDangerousSchemes } from "./open-link";
+import type { McpAppOpenLinkPolicy } from "./open-link";
 import { randomUUID } from "@copilotkit/shared";
+import { selectResource, ɵdecodeBase64 } from "./resource";
+import type { FetchedResource } from "./resource";
 import { ɵloadMcpSandbox } from "./sandbox";
 import {
   mcpAppsRequestQueue,
@@ -28,17 +32,17 @@ import {
 } from "./request-queue";
 import { ɵrunMcpFollowUp } from "./follow-up";
 import type { ɵMcpFollowUpHost } from "./follow-up";
-import {
-  MCP_OPEN_LINK_BLOCKED_SCHEMES,
-  MCPAppsActivityType,
-} from "./constants";
+import { MCPAppsActivityType } from "./constants";
 import {
   refuseFullscreenUntilActivationReset,
   trackHostGestures,
   widgetMayEnterFullscreen,
 } from "./fullscreen-gate";
-import { MCPAppsActivityContentSchema } from "./content-schema";
-import type { MCPAppsActivityContent } from "./content-schema";
+import {
+  MCPAppsActivityContentSchema,
+  ɵMcpAppSnapshotSchema,
+} from "./content-schema";
+import type { ɵMcpAppSnapshot } from "./content-schema";
 import {
   defaultContainerDimensions,
   isHostDisplayMode,
@@ -66,50 +70,14 @@ interface ActivityLike {
 /** JSON key for dedup; falls back to empty string on a cyclic/unserializable value. */
 function keyOf(value: unknown): string {
   try {
-    return JSON.stringify(value) ?? "";
+    return JSON.stringify(value) || "";
   } catch {
     return "";
   }
 }
 
-/**
- * Decode a base64 resource body as UTF-8.
- *
- * @internal exported for testing.
- *
- * `atob` alone yields a latin1 string, which mangles non-ASCII widget HTML
- * (`<p>Été ☀️</p>` decoded to `<p>Ã‰tÃ© â˜€ï¸</p>`). Decode to bytes first, then
- * run them through a UTF-8 TextDecoder.
- */
-export function ɵdecodeBase64(value: string): string {
-  try {
-    const binary = atob(value);
-    const bytes = Uint8Array.from(binary, (character) =>
-      character.charCodeAt(0),
-    );
-    return new TextDecoder().decode(bytes);
-  } catch {
-    throw new Error("The MCP App resource contains invalid base64 content.");
-  }
-}
-
-/**
- * Pick the resource this session asked for.
- *
- * A `resources/read` response may carry several contents; taking the first one
- * can hand the widget a different resource than the one it is bound to. Match on
- * the requested URI, and fall back to a lone content only when the server
- * returned exactly one (some servers normalize the URI they echo back).
- */
-function selectResource(
-  contents: FetchedResource[] | undefined,
-  resourceUri: string,
-  requireExact = false,
-): FetchedResource | undefined {
-  const match = contents?.find((candidate) => candidate.uri === resourceUri);
-  if (match) return match;
-  return !requireExact && contents?.length === 1 ? contents[0] : undefined;
-}
+export { ɵdecodeBase64 } from "./resource";
+export type { FetchedResource } from "./resource";
 
 /**
  * Stable key for the widget resource a session is bound to. A session fetches
@@ -155,15 +123,6 @@ const messageParams = McpUiMessageRequestSchema.shape.params.extend({
   ...messageOptions.shape,
   _meta: z.object({ copilotkit: messageOptions.optional() }).optional(),
 });
-
-/** A resource fetched from the MCP server via the agent proxy. */
-export interface FetchedResource {
-  uri: string;
-  mimeType?: string;
-  text?: string;
-  blob?: string;
-  _meta?: { ui?: McpUiResourceMeta };
-}
 
 /** Reactive callbacks the framework adapter wires to its own state. */
 export interface McpAppSessionHooks {
@@ -213,7 +172,7 @@ export interface BindMcpAppOptions {
    */
   iframe: HTMLIFrameElement;
   /** Returns the current activity content (resourceUri, serverHash, tool input/result). */
-  getContent: () => MCPAppsActivityContent;
+  getContent: () => ɵMcpAppSnapshot;
   /** Returns the current agent (may change across renders). */
   getAgent: () => AbstractAgent | undefined;
   /**
@@ -298,7 +257,7 @@ export interface McpAppSessionOptions {
     >
   >;
   /**
-   * Load the proxy from a unique opaque data URL, so it can carry the
+   * By default, load the proxy from a unique opaque data URL, so it can carry the
    * spec's allow-same-origin flag without inheriting the host origin.
    * Requires frame-src data: on the embedding page. The view stays isolated.
    */
@@ -342,77 +301,14 @@ export const MCP_APPS_SESSION_DEFAULTS: Readonly<
     message: { text: {} },
   },
   handlers: {},
-  useDataUrlProxy: false,
+  useDataUrlProxy: true,
   hostContext: { platform: "web" },
   allowSameOriginFallback: false,
   modelContext: false,
 };
 
-/**
- * Returns the URL to open, or `undefined` to refuse. Receiving the raw string
- * (not a parsed URL) lets a policy resolve relative links itself.
- */
-export type McpAppOpenLinkPolicy = (url: string) => string | undefined;
-
-/**
- * The MCP Apps link policy, shared by every frontend.
- *
- * Three independent rules, deliberately kept as ONE policy so a widget behaves
- * the same whichever framework hosts it:
- *
- * 1. **Scheme denylist**, not an allowlist. Only the schemes that execute script
- *    or render attacker-controlled HTML are refused (`javascript:`, `data:`,
- *    `vbscript:`, `blob:`, `file:`). Everything else is allowed, including
- *    app-defined deep links (`myapp:`, `whatsapp:`), which hand off to an OS
- *    handler rather than executing in the page. An allowlist could never
- *    enumerate those, and restricting to http/https would break them.
- * 2. **Embedded credentials refused** (`https://user:pw@host`): a widget must not
- *    hand the browser a URL carrying someone's credentials.
- * 3. **Path-relative links resolved** against the host document, so `/docs`,
- *    `./x` and `../x` open instead of failing URL parsing. Only those three
- *    forms: every string is technically a valid relative reference, so anything
- *    else stays refused rather than becoming a navigation on the host origin.
- *    This does mean a widget can reach a path of the HOST application - the same
- *    reach a normal anchor in the page would have.
- *
- * Rules 2 and 3 come from the Angular host, which enforced them before it moved
- * onto this session; rule 1 is the CopilotKit product decision (it matches the
- * Anthropic Software Directory policy: https origins plus owned custom URI
- * schemes). Merging them means no frontend overrides anything.
- */
-export const denyDangerousSchemes: McpAppOpenLinkPolicy = (url) => {
-  let parsed: URL;
-  let absolute = true;
-  try {
-    parsed = new URL(url);
-  } catch {
-    // Not absolute. Resolve only what is unambiguously a path reference: per the
-    // URL spec ANY string is a valid relative reference, so resolving blindly
-    // would turn "not a url" into a navigation on the host origin.
-    if (!/^(\/|\.\/|\.\.\/)/.test(url)) return undefined;
-    absolute = false;
-    try {
-      parsed = new URL(url, window.location.href);
-    } catch {
-      return undefined;
-    }
-    // A leading "/" does not guarantee the resolution stays on the host: per the
-    // URL spec a backslash is normalized to "/" inside the path of a
-    // special-scheme base, so "/\evil.com" parses as a protocol-relative
-    // authority and resolves to "http://evil.com/". Rule 3 promises a relative
-    // link reaches a path of the HOST application, so require the origin to be
-    // unchanged. Only reachable through the relative branch, so an absolute URL
-    // is still handed back exactly as the widget wrote it.
-    if (parsed.origin !== window.location.origin) return undefined;
-  }
-  if (MCP_OPEN_LINK_BLOCKED_SCHEMES.has(parsed.protocol)) return undefined;
-  if (parsed.username || parsed.password) return undefined;
-  // An absolute URL is handed back exactly as the widget wrote it: `href`
-  // normalisation would rewrite it (adding a trailing slash, reserialising a
-  // custom-scheme deep link). Only a relative link needs the resolved form,
-  // since the raw string is not openable on its own.
-  return absolute ? url : parsed.href;
-};
+export { denyDangerousSchemes } from "./open-link";
+export type { McpAppOpenLinkPolicy } from "./open-link";
 
 export interface McpAppSession {
   /** Send the latest incomplete arguments until complete input arrives. */
@@ -433,7 +329,7 @@ export interface McpAppSession {
    * Content is validated here exactly as it is on the store path: a rejected
    * value is not forwarded and surfaces through `onContentError`.
    */
-  syncContent(content: MCPAppsActivityContent): void;
+  syncContent(content: ɵMcpAppSnapshot): void;
   /**
    * Host-initiated display-mode change: the adapter's fullscreen close button
    * or Escape, or a viewport resize while fullscreen. Updates the host context,
@@ -480,6 +376,9 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   const settings = {
     ...MCP_APPS_SESSION_DEFAULTS,
     ...options,
+    useDataUrlProxy:
+      !options?.allowSameOriginFallback &&
+      (options?.useDataUrlProxy ?? MCP_APPS_SESSION_DEFAULTS.useDataUrlProxy),
     hostContext: {
       ...MCP_APPS_SESSION_DEFAULTS.hostContext,
       ...options?.hostContext,
@@ -531,6 +430,15 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   let bridge: AppBridge | null = null;
   let currentDisplayMode: McpAppsDisplayMode = "inline";
   let resourceMeta: McpUiResourceMeta | undefined;
+  const viewSupports = (mode: McpAppsDisplayMode) => {
+    const capabilities = bridge?.getAppCapabilities();
+    const modes = getViewDisplayModes(resourceMeta, capabilities);
+    return (
+      (!modes || modes.includes(mode)) &&
+      (!capabilities?.availableDisplayModes ||
+        capabilities.availableDisplayModes.includes(mode))
+    );
+  };
   // Fullscreen needs a gesture on this widget; the gate is page-wide (see
   // ./fullscreen-gate), so it watches the host page's gestures once.
   trackHostGestures(iframe.ownerDocument);
@@ -646,6 +554,23 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     }
   };
 
+  let lastPartialKey: string | undefined;
+  const sendToolInputPartial = (args: Record<string, unknown>) => {
+    if (inputSent || pendingToolInput || cancelled || disposed) return;
+    const key = keyOf(args);
+    if (key === lastPartialKey) return;
+    lastPartialKey = key;
+    pendingPartial = args;
+    flushPending();
+  };
+  const sendToolCancelled = (reason?: string) => {
+    if (cancelled || disposed || lastToolResultKey !== undefined) return;
+    cancelled = true;
+    pendingToolResult = undefined;
+    pendingCancellation = { reason };
+    flushPending();
+  };
+
   /**
    * Report content the schema rejected. RECOVERABLE: the session keeps running
    * and resumes as soon as valid content arrives, so this never goes through the
@@ -699,7 +624,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     // store's, so both go through the same schema here. A rejection is
     // RECOVERABLE (reported through onContentError, cleared when valid content
     // returns), not a fatal session error.
-    const parsedContent = MCPAppsActivityContentSchema.safeParse(content);
+    const parsedContent = ɵMcpAppSnapshotSchema.safeParse(content);
     if (!parsedContent.success) {
       reportContentRejected(content, parsedContent.error);
       return;
@@ -708,6 +633,11 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     if (identityKeyOf(validated) !== boundIdentity) return;
     const { toolInput, result } = validated;
     clearContentRejection();
+    if (result === undefined) {
+      if (validated.toolState === "cancelled") sendToolCancelled();
+      else if (toolInput) sendToolInputPartial(toolInput);
+      return;
+    }
 
     if (toolInput !== undefined || lastToolInputKey === undefined) {
       const args = toolInput ?? {};
@@ -743,13 +673,15 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   };
 
   /** True when this activity currently lives in the agent's message store. */
-  const activityInStore = (): boolean =>
-    !!getAgent()?.messages?.some(
+  const activityInStore = (): boolean => {
+    const agent: Partial<AbstractAgent> | undefined = getAgent();
+    return !!agent?.messages?.some(
       (m) =>
         m.id === messageId &&
         "activityType" in m &&
         m.activityType === MCPAppsActivityType,
     );
+  };
 
   /** Read from this widget's server through the thread-scoped agent queue. */
   const readResource = async (params: { uri: string }) => {
@@ -761,23 +693,33 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     const readOnlyAgent = agent as AbstractAgent & {
       ɵrunMcpResourceRead?: AbstractAgent["runAgent"];
     };
+    const parameters = {
+      forwardedProps: {
+        __proxiedMCPRequest: {
+          serverHash,
+          serverId,
+          method: "resources/read",
+          params,
+        },
+      },
+    };
+    // An unfinished activity needs its view before the agent goes idle.
+    // Only the runtime's isolated read path can run alongside that turn.
+    if (
+      agent.isRunning &&
+      readOnlyAgent.ɵrunMcpResourceRead &&
+      getContent().result === undefined
+    ) {
+      const read = await readOnlyAgent.ɵrunMcpResourceRead(parameters);
+      const result: unknown = read.result;
+      return result;
+    }
     const runResult = await mcpAppsRequestQueue.enqueue(
       agent,
-      () => {
-        const parameters = {
-          forwardedProps: {
-            __proxiedMCPRequest: {
-              serverHash,
-              serverId,
-              method: "resources/read",
-              params,
-            },
-          },
-        };
-        return readOnlyAgent.ɵrunMcpResourceRead
+      () =>
+        readOnlyAgent.ɵrunMcpResourceRead
           ? readOnlyAgent.ɵrunMcpResourceRead(parameters)
-          : agent.runAgent(parameters);
-      },
+          : agent.runAgent(parameters),
       {
         owner: queueOwner,
         timeoutMs: settings.idleTimeoutMs,
@@ -788,16 +730,17 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         dropAfterThreadSwitch: true,
       },
     );
-    return runResult.result;
+    const result: unknown = runResult.result;
+    return result;
   };
 
   const fetchResource = async (): Promise<FetchedResource> => {
     const { resourceUri } = boundResource;
-    const resultData = (await readResource({ uri: resourceUri })) as
-      | { contents?: FetchedResource[] }
-      | undefined;
+    const resultData = ReadResourceResultSchema.safeParse(
+      await readResource({ uri: resourceUri }),
+    );
     const resource = selectResource(
-      resultData?.contents,
+      resultData.data?.contents,
       resourceUri,
       opts.requireExactResourceUri,
     );
@@ -990,7 +933,8 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         },
       );
 
-      bridge.onopenlink = async ({ url }) => {
+      bridge.onopenlink = ({ url }) => Promise.resolve(openLink(url));
+      function openLink(url: string) {
         if (disposed) return { isError: true };
         // The bridge validates `url` as a string but not its scheme. The policy
         // decides (and may rewrite, e.g. resolving a relative link).
@@ -1004,7 +948,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         }
         window.open(allowed, "_blank", "noopener,noreferrer");
         return { isError: false };
-      };
+      }
 
       installHandlers(
         bridge,
@@ -1093,14 +1037,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       // oxlint-disable-next-line typescript/require-await -- the bridge expects a handler that returns a Promise
       bridge.onrequestdisplaymode = async ({ mode }) => {
         if (disposed) return { mode: currentDisplayMode };
-        const declaredByApp = getViewDisplayModes(
-          resource._meta?.ui,
-          bridge?.getAppCapabilities(),
-        );
         const available =
           isHostDisplayMode(mode) &&
           hostDisplayModes.includes(mode) &&
-          (!declaredByApp || declaredByApp.includes(mode)) &&
+          viewSupports(mode) &&
           (mode !== "fullscreen" || widgetMayEnterFullscreen(iframe));
         if (available) applyDisplayMode(mode);
         return { mode: currentDisplayMode };
@@ -1171,6 +1111,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         // getContent() - honors an update that arrived before initialize.
         if (messageId && activityInStore()) {
           pendingPartial = undefined;
+          lastPartialKey = undefined;
           pendingToolInput = undefined;
           pendingToolResult = undefined;
           lastToolInputKey = undefined;
@@ -1187,8 +1128,9 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       });
 
       const transport = new PostMessageTransport(win, win);
+      const isDisposed = () => disposed;
       await bridge.connect(transport);
-      if (disposed) {
+      if (isDisposed()) {
         await bridge.close();
         bridge = null;
         return;
@@ -1208,6 +1150,14 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         activitySub =
           getAgent()?.subscribe({
             onMessagesChanged: ({ messages }) => pushFromMessages(messages),
+            // A stopped stream may close without a final activity.
+            onRunFinalized: () => {
+              if (
+                lastPartialKey !== undefined &&
+                lastToolResultKey === undefined
+              )
+                sendToolCancelled();
+            },
           }) ?? null;
       }
     } catch (err) {
@@ -1221,18 +1171,8 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   void setup();
 
   return {
-    sendToolInputPartial(args) {
-      if (inputSent || pendingToolInput || cancelled || disposed) return;
-      pendingPartial = args;
-      flushPending();
-    },
-    sendToolCancelled(reason) {
-      if (cancelled || disposed) return;
-      cancelled = true;
-      pendingToolResult = undefined;
-      pendingCancellation = { reason };
-      flushPending();
-    },
+    sendToolInputPartial,
+    sendToolCancelled,
     sendToolInput(args) {
       if (cancelled || disposed) return;
       pendingToolInput = args;
@@ -1251,17 +1191,15 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       // content), so ignore the prop to avoid pushing a possibly-stale React
       // prop over it. Forward props only for activities absent from the store
       // (rendered from an external messages list).
-      if (messageId && activityInStore()) return;
-      pushFromContent(content);
+      // A view mounted mid-run can miss callbacks because AG-UI captures
+      // subscribers at run start. Re-read the applied store on each render.
+      if (messageId && activityInStore()) pushFromMessages();
+      else pushFromContent(content);
     },
     setDisplayMode(mode, containerDimensions) {
       if (disposed || !hostDisplayModes.includes(mode)) return;
-      const modes = getViewDisplayModes(
-        resourceMeta,
-        bridge?.getAppCapabilities(),
-      );
       // Users must always be able to dismiss the host's fullscreen surface.
-      if (mode !== "inline" && modes && !modes.includes(mode)) return;
+      if (mode !== "inline" && !viewSupports(mode)) return;
       // Leaving fullscreen at the host's initiative: no widget on the page may
       // take it back on the strength of the gesture that closed it.
       if (mode === "inline" && currentDisplayMode === "fullscreen") {

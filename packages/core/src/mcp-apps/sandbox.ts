@@ -1,11 +1,7 @@
 /**
- * Sandbox flags for both the proxy frame and the widget frame.
- *
- * SEP-1865 grants `allow-same-origin` only together with a Sandbox that has a
- * different origin from the Host. The proxy is loaded via `srcdoc`, which
- * inherits the host origin, so granting `allow-same-origin` here would give
- * the widget the host's cookies, storage and DOM. Without it the widget gets
- * an opaque origin and the postMessage relay still works.
+ * The inner widget and the optional srcdoc proxy need an opaque origin.
+ * The default data URL proxy has its own origin, so it can safely include
+ * the spec's allow-same-origin token without sharing the embedding page.
  */
 const SANDBOX_FLAGS = "allow-scripts allow-forms";
 

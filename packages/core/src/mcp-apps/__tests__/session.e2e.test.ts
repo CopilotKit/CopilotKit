@@ -182,7 +182,7 @@ describe("bindMcpApp", () => {
     );
     expect(readCall).toBeDefined();
     expect(iframe.getAttribute("data-testid")).toBe("mcp-app-iframe");
-    expect(iframe.srcdoc).toContain("sandbox-proxy-ready");
+    expect(iframe.src).toContain("sandbox-proxy-ready");
   });
 
   it("uses the isolated resource path when the agent provides one", async () => {
@@ -468,13 +468,15 @@ describe("bindMcpApp sandbox isolation", () => {
       { onSandboxReady },
     );
 
-    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+    expect(iframe.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-same-origin",
+    );
+    expect(iframe.src).toMatch(/^data:text\/html/);
     expect(resourceReady(captured)?.params).toEqual({
       html: "<html><body>Widget</body></html>",
       sandbox: "allow-scripts allow-forms",
     });
-    expect(iframe.srcdoc).not.toContain("allow-same-origin");
-    // The handshake still completes without allow-same-origin.
+    expect(iframe.hasAttribute("srcdoc")).toBe(false);
     expect(onSandboxReady).toHaveBeenCalledOnce();
   });
 
@@ -701,6 +703,57 @@ describe("bindMcpApp self-subscription (messageId)", () => {
     expect(input?.params?.arguments).toEqual({ a: 1 });
     expect(result).toBeDefined();
   });
+
+  it.each(["cancelled", "complete"])(
+    "reconciles a %s stream mounted after subscribers were captured",
+    async (outcome) => {
+      const { agent } = makeSubscribingAgent();
+      const { resourceUri, serverHash } = makeContent();
+      const partial = {
+        resourceUri,
+        serverHash,
+        toolState: "partial",
+        toolInput: { city: "Pa" },
+      } as const;
+      const message = {
+        id: "act-1",
+        role: "activity",
+        activityType: "mcp-apps",
+      } as const;
+      agent.messages = [{ ...message, content: partial }];
+      const iframe = mount();
+      const session = bindSelfDriving(iframe, agent, makeContent());
+      const captured = await connect(iframe);
+      session.syncContent(partial);
+      const done = makeContent({ toolInput: { city: "Paris" } });
+      agent.messages = [
+        {
+          ...message,
+          content:
+            outcome === "complete"
+              ? done
+              : { resourceUri, serverHash, toolState: "cancelled" },
+        },
+      ];
+      // No onMessagesChanged callback for this run. Even stale props trigger
+      // reconciliation with the store, and repeats cannot duplicate delivery.
+      session.syncContent(partial);
+      session.syncContent(done);
+      await tick(20);
+      const notices = captured.filter((m) =>
+        m.method?.startsWith("ui/notifications/tool-"),
+      );
+      expect(notices.map((m) => m.method)).toEqual([
+        "ui/notifications/tool-input-partial",
+        ...(outcome === "complete"
+          ? ["ui/notifications/tool-input", "ui/notifications/tool-result"]
+          : ["ui/notifications/tool-cancelled"]),
+      ]);
+      expect(notices[0].params.arguments).toEqual(partial.toolInput);
+      if (outcome === "complete")
+        expect(notices[1].params.arguments).toEqual(done.toolInput);
+    },
+  );
 
   it.each(["before", "after"])(
     "ignores stale syncContent props %s initialization when the activity is in the store",
@@ -1144,7 +1197,7 @@ describe("bindMcpApp real AG-UI activity updates", () => {
         }),
       );
       await vi.waitFor(() => {
-        expect(iframe.srcdoc).toContain("sandbox-proxy-ready");
+        expect(iframe.src).toContain("sandbox-proxy-ready");
       });
       const captured = captureOutgoing(iframe);
       fromIframe(iframe, {
@@ -1255,7 +1308,7 @@ describe("bindMcpApp real AG-UI activity updates", () => {
       }),
     );
     await vi.waitFor(() => {
-      expect(iframe.srcdoc).toContain("sandbox-proxy-ready");
+      expect(iframe.src).toContain("sandbox-proxy-ready");
     });
     const captured = captureOutgoing(iframe);
 
@@ -1346,7 +1399,7 @@ describe("CallToolResult payloads on the wire", () => {
       sessions.push(session);
       if (path === "props") session.syncContent(content);
       await vi.waitFor(() =>
-        expect(iframe.srcdoc).toContain("sandbox-proxy-ready"),
+        expect(iframe.src).toContain("sandbox-proxy-ready"),
       );
       const captured = captureOutgoing(iframe);
       fromIframe(iframe, {
@@ -1643,10 +1696,15 @@ describe("bindMcpApp ui/request-display-mode", () => {
     {
       modes: ["future", "fullscreen"],
       legacy: ["inline"],
+      expected: "inline",
+    },
+    {
+      modes: ["future", "fullscreen"],
+      legacy: ["inline", "fullscreen"],
       expected: "fullscreen",
     },
   ])(
-    "uses resource modes $modes ahead of legacy app capabilities",
+    "requires support from both resource modes $modes and app capabilities $legacy",
     async ({ modes, legacy, expected }) => {
       const agent = makeAgent(undefined, { availableDisplayModes: modes });
       const iframe = mount();

@@ -25,7 +25,7 @@ export type {
   ɵMcpFollowUpHost,
 } from "@copilotkit/core/mcp-apps/activity";
 
-import type { MCPAppsActivityContent } from "@copilotkit/core/mcp-apps/activity";
+import type { ɵMcpAppSnapshot } from "@copilotkit/core/mcp-apps/activity";
 import {
   ɵMcpAppHost,
   ɵmcpAppSessionOptionsKey,
@@ -50,12 +50,12 @@ export const MCPAppsActivityRenderer = defineComponent({
       required: true,
     },
     content: {
-      type: Object as PropType<MCPAppsActivityContent>,
+      type: Object as PropType<ɵMcpAppSnapshot>,
       required: true,
     },
     message: {
       type: Object as PropType<
-        VueActivityMessageRendererProps<MCPAppsActivityContent>["message"]
+        VueActivityMessageRendererProps<ɵMcpAppSnapshot>["message"]
       >,
       required: true,
     },

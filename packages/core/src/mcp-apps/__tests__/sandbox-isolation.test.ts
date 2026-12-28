@@ -461,6 +461,7 @@ describe("session CSP wiring", () => {
     sessions.push(
       bindMcpApp({
         iframe,
+        options: { useDataUrlProxy: false },
         getContent: () => content,
         getAgent: () => agent,
         host: {

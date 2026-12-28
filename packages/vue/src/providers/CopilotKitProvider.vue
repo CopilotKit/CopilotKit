@@ -50,8 +50,8 @@ import {
   OpenGenerativeUIContentSchema,
   OpenGenerativeUIToolRenderer,
 } from "../components/OpenGenerativeUIRenderer";
+import { ɵMcpAppSnapshotSchema } from "@copilotkit/core/mcp-apps/activity";
 import {
-  MCPAppsActivityContentSchema,
   MCPAppsActivityRenderer,
   MCPAppsActivityType,
 } from "../components/MCPAppsActivityRenderer";
@@ -385,7 +385,7 @@ const allRenderActivityMessages = computed(() =>
     builtIns: [
       {
         activityType: MCPAppsActivityType,
-        content: MCPAppsActivityContentSchema,
+        content: ɵMcpAppSnapshotSchema,
         // Reads the provider's `mcpApps` options from the CopilotKit context.
         render:
           MCPAppsActivityRenderer as unknown as VueActivityMessageRenderer<unknown>["render"],

@@ -312,11 +312,12 @@ describe("MCP Apps Activity Renderer E2E", () => {
       return iframe!;
     }
 
-    // The proxy is loaded via srcdoc, which inherits the host origin, so
-    // allow-same-origin would hand the widget the host's cookies and DOM.
-    it("gives the widget an opaque origin by default", async () => {
+    it("uses an isolated data URL proxy by default", async () => {
       const iframe = await mountSandbox();
-      expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+      expect(iframe.getAttribute("src")).toMatch(/^data:text\/html/);
+      expect(iframe.getAttribute("sandbox")).toBe(
+        "allow-scripts allow-same-origin",
+      );
     });
 
     it("restores allow-same-origin with mcpApps.allowSameOriginFallback", async () => {
@@ -731,7 +732,9 @@ describe("MCP Apps Activity Renderer E2E", () => {
 
       await waitFor(
         () => {
-          const iframes = document.querySelectorAll("iframe[srcdoc]");
+          const iframes = document.querySelectorAll(
+            "iframe[src^='data:text/html']",
+          );
           expect(iframes.length).toBe(2);
         },
         { timeout: 2000 },
@@ -802,7 +805,7 @@ describe("MCP Apps Activity Renderer E2E", () => {
       await agent.emit(runFinishedEvent());
     });
 
-    it("handles resource with no text or blob - iframe created but stuck waiting for sandbox", async () => {
+    it("rejects resources with neither text nor blob before loading the sandbox", async () => {
       const agent = new MockMCPProxyAgent();
       agent.setRunAgentResponse("resources/read", {
         contents: [
@@ -829,14 +832,12 @@ describe("MCP Apps Activity Renderer E2E", () => {
         }),
       );
       await agent.emit(runFinishedEvent());
-
-      await waitFor(
-        () => {
-          const iframe = document.querySelector("iframe[srcdoc]");
-          expect(iframe).not.toBeNull();
-        },
-        { timeout: 2000 },
-      );
+      await waitFor(() => {
+        expect(document.body.textContent).toContain(
+          "No resource content in response",
+        );
+        expect(document.querySelector("iframe[src],iframe[srcdoc]")).toBeNull();
+      });
     });
   });
 
@@ -878,7 +879,9 @@ describe("MCP Apps Activity Renderer E2E", () => {
       await waitFor(
         () => {
           expect(document.body.textContent ?? "").not.toContain("Loading...");
-          const iframe = document.querySelector("iframe[srcdoc]");
+          const iframe = document.querySelector(
+            "iframe[src^='data:text/html']",
+          );
           expect(iframe).not.toBeNull();
         },
         { timeout: 3000 },

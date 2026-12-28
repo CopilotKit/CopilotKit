@@ -1,23 +1,33 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { AbstractAgent, EventType } from "@ag-ui/client";
-import type { RunAgentInput } from "@ag-ui/client";
-import { MCPMock } from "@copilotkit/aimock/mcp";
-import { of } from "rxjs";
+import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+import { concat, of, Subject } from "rxjs";
 
-type Turn = { tools: string[]; message?: unknown };
+export type RuntimeFixture = {
+  origin: string;
+  calls: string[];
+  reads: string[];
+  turns: { tools: string[]; message?: unknown }[];
+  options: { blob?: boolean; resourceModes?: string[]; streaming?: boolean };
+  finish: (cancel?: boolean) => void;
+};
 
-// Only the tool choice is scripted. The runtime must discover the card,
-// execute it, produce the activity and enforce visibility on subsequent calls.
+// Only the model's choice and timing are scripted. The CopilotKit runtime
+// discovers the tools, executes calls and proxies resources over real HTTP.
 export async function withMcpAppsRuntime(
   html: string,
-  check: (fixture: {
-    origin: string;
-    calls: string[];
-    turns: Turn[];
-  }) => Promise<void>,
+  hostScript: string,
+  check: (fixture: RuntimeFixture) => Promise<void>,
+  getTimePort?: number,
 ) {
-  // The runtime initializes telemetry at import time. Keep this worker offline.
   process.env.COPILOTKIT_TELEMETRY_DISABLED = "true";
   const [{ CopilotKitRuntime }, { createCopilotKitNodeListener }] =
     await Promise.all([
@@ -25,62 +35,144 @@ export async function withMcpAppsRuntime(
       import("@copilotkit/runtime/node"),
     ]);
   const calls: string[] = [];
-  const turns: Turn[] = [];
-  const mcp = new MCPMock({ port: 0 });
+  const reads: string[] = [];
+  const turns: RuntimeFixture["turns"] = [];
+  const options: RuntimeFixture["options"] = {};
   const resourceUri = "ui://fixture/card";
   const mimeType = "text/html;profile=mcp-app";
-  mcp.addResource(
-    { uri: resourceUri, name: "Card", mimeType },
-    { text: html, mimeType },
-  );
-  for (const [name, audience] of [
-    ["card", "model"],
-    ["lookup", "app"],
-  ]) {
-    const tool = {
-      name,
-      inputSchema: { type: "object", properties: {} },
-      _meta: { ui: { resourceUri, visibility: [audience] } },
-    };
-    mcp.addTool(tool).onToolCall(name, () => {
-      calls.push(name);
-      return name + " result";
-    });
-  }
+  const catalog = ["card", "lookup"].map((name) => ({
+    name,
+    inputSchema: {
+      type: "object" as const,
+      properties: { id: { type: "integer" } },
+    },
+    _meta: {
+      ui: { resourceUri, visibility: [name === "card" ? "model" : "app"] },
+    },
+  }));
 
+  const mcp = createServer((req, res) => {
+    void serveMcp(req, res).catch((error: Error) => res.destroy(error));
+  });
+  async function serveMcp(
+    req: import("node:http").IncomingMessage,
+    res: import("node:http").ServerResponse,
+  ) {
+    const sdk = new Server(
+      { name: "cards", version: "1" },
+      { capabilities: { tools: {}, resources: {} } },
+    );
+    sdk.setRequestHandler(ListToolsRequestSchema, ({ params }) =>
+      params?.cursor === "more"
+        ? { tools: [catalog[0]] }
+        : { tools: [catalog[1]], nextCursor: "more" },
+    );
+    sdk.setRequestHandler(CallToolRequestSchema, ({ params }) => {
+      calls.push(params.name);
+      return params.name === "card"
+        ? {
+            content: [{ type: "text", text: "card result" }],
+            structuredContent: { answer: 42 },
+            _meta: { trace: "one" },
+          }
+        : { content: [{ type: "text", text: "found" }] };
+    });
+    sdk.setRequestHandler(ReadResourceRequestSchema, ({ params: { uri } }) => {
+      reads.push(uri);
+      if (uri === "data://fixture")
+        return { contents: [{ uri, text: "local data" }] };
+      if (uri !== resourceUri) throw Error("Unknown resource");
+      const body = options.blob
+        ? { blob: Buffer.from(html).toString("base64") }
+        : { text: html };
+      return {
+        contents: [
+          {
+            uri,
+            mimeType,
+            ...body,
+            _meta: {
+              ui: {
+                availableDisplayModes: options.resourceModes,
+                csp: { baseUriDomains: ["https://cdn.example"] },
+              },
+            },
+          },
+        ],
+      };
+    });
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    res.once("close", () => void sdk.close());
+    await sdk.connect(transport);
+    await transport.handleRequest(req, res);
+  }
+  const continuation = new Subject<BaseEvent>();
+  let finish: RuntimeFixture["finish"];
   class CardAgent extends AbstractAgent {
     clone() {
       return new CardAgent();
     }
     run({ runId, threadId, messages, tools }: RunAgentInput) {
       const last = messages.at(-1);
-      turns.push({
-        tools: tools.map((tool) => tool.name),
-        message: last?.content,
-      });
+      const names = tools.map((tool) => tool.name);
+      turns.push({ tools: names, message: last?.content });
       const start = { type: EventType.RUN_STARTED, runId, threadId } as const;
-      const finish = { type: EventType.RUN_FINISHED, runId, threadId } as const;
-      if (last?.role === "user") return of(start, finish);
-      const card = tools.find((tool) => tool.name === "card");
-      if (!card) throw new Error("Runtime did not discover the card");
+      const end = { type: EventType.RUN_FINISHED, runId, threadId } as const;
+      if (last?.role === "user") return of(start, end);
+      const toolCallName = getTimePort ? "get-time" : "card";
+      if (!names.includes(toolCallName))
+        throw Error("Runtime did not discover " + toolCallName);
       const toolCallId = "show-card";
-      return of(
-        start,
-        {
-          type: EventType.TOOL_CALL_START,
-          toolCallId,
-          toolCallName: card.name,
-        },
-        { type: EventType.TOOL_CALL_ARGS, toolCallId, delta: "{}" },
-        { type: EventType.TOOL_CALL_END, toolCallId },
-        finish,
-      );
+      const begin = {
+        type: EventType.TOOL_CALL_START,
+        toolCallId,
+        toolCallName,
+      } as const;
+      const args = (delta: string) =>
+        ({ type: EventType.TOOL_CALL_ARGS, toolCallId, delta }) as const;
+      const done = { type: EventType.TOOL_CALL_END, toolCallId } as const;
+      if (getTimePort) return of(start, begin, args("{}"), done, end);
+      if (!options.streaming)
+        return of(start, begin, args('{"id":7}'), done, end);
+      finish = (cancel) => {
+        if (cancel)
+          continuation.next({
+            type: EventType.RUN_ERROR,
+            message: "user stopped",
+          });
+        else {
+          continuation.next(args("7}"));
+          continuation.next(done);
+          continuation.next(end);
+        }
+        continuation.complete();
+      };
+      return concat(of(start, begin, args('{"id":')), continuation);
     }
   }
 
   const server = createServer();
   try {
-    const url = await mcp.start();
+    let url: string;
+    if (getTimePort !== undefined) {
+      if (
+        !Number.isInteger(getTimePort) ||
+        getTimePort < 1 ||
+        getTimePort > 65535
+      )
+        throw Error("Invalid MCP_APPS_GET_TIME_PORT");
+      url = "http://127.0.0.1:" + getTimePort + "/mcp";
+    } else {
+      mcp.listen(0, "127.0.0.1");
+      await once(mcp, "listening");
+      const endpoint = mcp.address();
+      if (!endpoint || typeof endpoint === "string")
+        throw Error("No MCP address");
+      url = "http://127.0.0.1:" + endpoint.port;
+    }
     const runtime = new CopilotKitRuntime({
       agents: { default: new CardAgent() },
       identifyUser: () => ({ id: "test", name: "Test" }),
@@ -95,7 +187,13 @@ export async function withMcpAppsRuntime(
       if (req.url === "/") {
         res
           .writeHead(200, { "Content-Type": "text/html" })
-          .end("<!doctype html><main></main>");
+          .end('<!doctype html><main></main><script src="/host.js"></script>');
+        return;
+      }
+      if (req.url === "/host.js") {
+        res
+          .writeHead(200, { "Content-Type": "application/javascript" })
+          .end(hostScript);
         return;
       }
       void handle(req, res).catch((error: Error) => res.destroy(error));
@@ -104,15 +202,21 @@ export async function withMcpAppsRuntime(
     await once(server, "listening");
     const address = server.address();
     if (!address || typeof address === "string")
-      throw new Error("No HTTP address");
+      throw Error("No runtime address");
     await check({
-      origin: `http://127.0.0.1:${address.port}`,
+      origin: "http://127.0.0.1:" + address.port,
       calls,
+      reads,
       turns,
+      options,
+      finish: (cancel) => finish(cancel),
     });
   } finally {
-    server.close();
-    server.closeAllConnections();
-    await mcp.stop();
+    continuation.complete();
+    for (const listener of [server, mcp]) {
+      if (!listener.listening) continue;
+      listener.close();
+      listener.closeAllConnections();
+    }
   }
 }

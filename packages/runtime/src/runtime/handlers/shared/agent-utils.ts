@@ -189,9 +189,11 @@ export function configureAgentForRequest(params: {
     }
   }
 
-  if (isIntelligenceRuntime(runtime) && typeof agent.use === "function") {
-    // Ordinary runs need no middleware without selected servers. Proxy requests
-    // still need the upstream guard so they cannot fall through to the model.
+  if (isMcpProxyRequest && typeof agent.use !== "function") {
+    throw new Error("MCP proxy requests require agent middleware");
+  }
+  if (typeof agent.use === "function") {
+    // A proxy request must terminate here even if this agent has no servers.
     const mcpServers = resolveMcpAppsServers(
       runtime.mcpApps?.servers ?? [],
       agentId,
@@ -200,15 +202,11 @@ export function configureAgentForRequest(params: {
       agent.use(
         new CopilotKitMCPAppsMiddleware({
           mcpServers,
-          discoveryFailureMode: "throw",
+          ...(isIntelligenceRuntime(runtime)
+            ? { discoveryFailureMode: "throw" as const }
+            : {}),
         }),
       );
-    }
-  } else if (runtime.mcpApps?.servers?.length) {
-    const mcpServers = resolveMcpAppsServers(runtime.mcpApps.servers, agentId);
-
-    if (mcpServers.length > 0 && typeof agent.use === "function") {
-      agent.use(new CopilotKitMCPAppsMiddleware({ mcpServers }));
     }
   }
 
