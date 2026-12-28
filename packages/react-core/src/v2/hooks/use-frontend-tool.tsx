@@ -49,6 +49,7 @@ export function useFrontendTool<
     // a changed WebMCP config re-registers without churning on identity.
   }, [
     tool.name,
+    tool.agentId,
     tool.available,
     copilotkit,
     depsVersion,
