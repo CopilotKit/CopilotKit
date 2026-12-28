@@ -186,6 +186,14 @@ function resolveTimeouts(value: WebhookServerArgs["timeouts"]): {
   return { requestMs, headersMs };
 }
 
+function requireCredential(name: string, value: unknown): void {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error(
+      `[whatsapp] ${name} is required and must not be empty or blank`,
+    );
+  }
+}
+
 /**
  * Owns the inbound webhook HTTP server: GET verify, signed POST intake, and a
  * GET / health check.
@@ -209,6 +217,11 @@ export class WebhookServer {
   );
 
   constructor(args: WebhookServerArgs) {
+    // An HMAC keyed with "" is one anyone can compute, and an empty verify
+    // token matches an empty hub.verify_token. A missing env var must stop
+    // the server, not open it.
+    requireCredential("appSecret", args.appSecret);
+    requireCredential("verifyToken", args.verifyToken);
     this.args = args;
     this.maxBodyBytes = resolveMaxBodyBytes(args.maxBodyBytes);
     this.bufferBudget = BUFFER_BUDGET_FACTOR * this.maxBodyBytes;
