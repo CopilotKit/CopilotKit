@@ -528,6 +528,66 @@ describe("useHumanInTheLoop", () => {
       expect(rendererAgentIds()).toEqual([]);
     });
 
+    it.each([
+      ["both components are mounted", true],
+      ["the later component replaces it in one tick", false],
+    ])(
+      "keeps a later component's renderer on scope disposal when %s",
+      async (_label, isLaterMountedFirst) => {
+        const createToolUser = (description: string) =>
+          defineComponent({
+            setup() {
+              useHumanInTheLoop({
+                name: "sharedLifecycleTool",
+                description,
+                agentId: "agent-a",
+                parameters: z.object({}),
+                render: () => null,
+              });
+              return {};
+            },
+            template: `<div />`,
+          });
+        const isEarlierMounted = ref(true);
+        const isLaterMounted = ref(false);
+        const Host = defineComponent({
+          components: {
+            Earlier: createToolUser("earlier"),
+            Later: createToolUser("later"),
+          },
+          setup: () => ({ isEarlierMounted, isLaterMounted }),
+          template: `<Later v-if="isLaterMounted" /><Earlier v-if="isEarlierMounted" />`,
+        });
+        const { getCore } = mountWithProvider(() => h(Host));
+        const renderedDescriptions = () =>
+          getCore()
+            .renderToolCalls.filter(
+              (renderer) => renderer.name === "sharedLifecycleTool",
+            )
+            .map((renderer) => {
+              const vnode = renderer.render({
+                name: "sharedLifecycleTool",
+                toolCallId: "tc-shared",
+                args: {},
+                status: "executing",
+                result: undefined,
+              }) as { props?: Record<string, unknown> };
+              return vnode.props?.description;
+            });
+        expect(renderedDescriptions()).toEqual(["earlier"]);
+
+        isLaterMounted.value = true;
+        if (isLaterMountedFirst) await nextTick();
+        isEarlierMounted.value = false;
+        await nextTick();
+        expect(renderedDescriptions()).toEqual(["later"]);
+
+        isLaterMounted.value = false;
+        await nextTick();
+        expect(renderedDescriptions()).toEqual([]);
+      },
+    );
+
     it("leaves agentId undefined for an unscoped HITL tool", () => {
       const { renderer } = mountHitlTool();
       const vnode = renderer.render({
