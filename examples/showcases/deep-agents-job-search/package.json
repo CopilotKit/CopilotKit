@@ -1,0 +1,27 @@
+{
+  "name": "copilotkit-deepagents",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@copilotkit/react-core": "^1.51.0",
+    "@copilotkit/react-ui": "^1.51.0",
+    "@copilotkit/runtime": "^1.51.0",
+    "lucide-react": "^0.562.0",
+    "next": "16.4.6",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}

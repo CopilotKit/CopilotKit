@@ -1,0 +1,13 @@
+{
+  "title": "LlamaIndex",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart",
+    "---App Control---",
+    "shared-state",
+    "---LlamaIndex---",
+    "multi-agent-flows"
+  ]
+}

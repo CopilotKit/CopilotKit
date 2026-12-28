@@ -1,0 +1,9 @@
+{
+  "title": "AG2",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart"
+  ]
+}

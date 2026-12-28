@@ -1,0 +1,19 @@
+{
+  "title": "Mastra",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart",
+    "---Basics---",
+    {
+      "title": "AG-UI Streams",
+      "defaultOpen": true,
+      "pages": [
+        "threads-import"
+      ]
+    },
+    "---Mastra---",
+    "background-tasks"
+  ]
+}

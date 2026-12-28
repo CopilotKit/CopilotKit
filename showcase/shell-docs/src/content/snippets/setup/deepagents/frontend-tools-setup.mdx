@@ -1,0 +1,106 @@
+<Steps>
+  <Step>
+    ### Wire CopilotKit middleware into your agent
+
+    Deep Agents compile to LangGraph graphs, and `CopilotKitMiddleware` is the
+    bridge. It reads the frontend tools from the request. It adds them to the
+    tool list that the model sees. Without the middleware, a tool that you
+    register with `useFrontendTool` or `useComponent` never reaches the model.
+
+    <Tabs groupId="agent_language" items={['Python', 'TypeScript']} persist>
+      <Tab value="Python">
+        ```python title="agent.py"
+        from deepagents import create_deep_agent
+        from copilotkit import CopilotKitMiddleware
+
+        agent = create_deep_agent(
+            model="openai:gpt-6-luna",
+            tools=[],  # Backend tools go here
+            middleware=[CopilotKitMiddleware()],
+            system_prompt=SYSTEM_PROMPT,
+        )
+        ```
+      </Tab>
+      <Tab value="TypeScript">
+        In TypeScript, define your custom state as a middleware with
+        `createMiddleware`, and pass it to `createDeepAgent` together with
+        `copilotkitMiddleware`:
+
+        ```ts title="agent.ts"
+        import { createMiddleware } from "langchain";
+        import { copilotkitMiddleware } from "@copilotkit/sdk-js/langgraph";
+        import { z } from "zod";
+
+        export const yourStateMiddleware = createMiddleware({
+          name: "YourAgentState",
+          stateSchema: z.object({
+            yourAdditionalProperty: z.string().optional(),
+          }),
+        });
+
+        // Pass both middlewares when constructing the agent:
+        // createDeepAgent({ middleware: [yourStateMiddleware, copilotkitMiddleware], ... })
+        ```
+      </Tab>
+    </Tabs>
+
+    Without the middleware the run still completes, and the tool is never
+    called, because the model was never told the tool exists. You do not
+    write code to call a frontend tool: the middleware adds it to every model
+    call, and the agent calls it like any other tool.
+
+  </Step>
+  <Step>
+    ### Tell the model when to call it
+
+    The forwarded tool arrives on every run, but a model with no instruction
+    about it will answer in prose and never call it. Name the tool in
+    `system_prompt` and say what it is for.
+
+    ```python title="agent.py"
+    SYSTEM_PROMPT = """
+    You are a data visualization assistant.
+
+    When the user asks for a chart, call `render_bar_chart` with a concise
+    title and a `data` array of `{label, value}` items.
+
+    Keep chat responses brief and let the chart do the talking.
+    """
+    ```
+
+  </Step>
+  <Step>
+    ### Register a tool in the browser
+
+    Deep Agents has no live demo on these pages yet, so the demo code below
+    does not show for it. Here is a minimal frontend tool to start from. It
+    says hello to the user:
+
+    ```tsx title="page.tsx"
+    import { z } from "zod";
+    import { useFrontendTool } from "@copilotkit/react-core/v2";
+
+    export function Page() {
+      // ...
+
+      useFrontendTool({
+        name: "sayHello",
+        description: "Say hello to the user",
+        parameters: z.object({
+          name: z.string().describe("The name of the user to say hello to"),
+        }),
+        handler: async ({ name }) => {
+          alert(`Hello, ${name}!`);
+          return `Said hello to ${name}!`;
+        },
+      });
+
+      // ...
+    }
+    ```
+
+    Ask the agent: `Say hello to Ada.` The browser shows an alert with
+    `Hello, Ada!`, and the agent replies after it gets the result.
+
+  </Step>
+</Steps>

@@ -1,0 +1,76 @@
+{
+  "title": "Docs",
+  "pages": [
+    "quickstart",
+    "(shared)/build-with-agents",
+    "[Intelligence](/intelligence/overview)",
+    "---Basics---",
+    {
+      "title": "Chat",
+      "pages": [
+        "[Prebuilt Components](/prebuilt-components)",
+        "prebuilt-components",
+        "custom-look-and-feel",
+        "multimodal-attachments",
+        "voice",
+        "generative-ui/reasoning"
+      ]
+    },
+    {
+      "title": "Threads",
+      "pages": [
+        "prebuilt-components/copilot-threads-drawer",
+        "headless-threads"
+      ]
+    },
+    "frontend-tools",
+    "---Generative UI---",
+    "[Overview](/generative-ui)",
+    {
+      "title": "Controlled",
+      "pages": [
+        "generative-ui/tool-based",
+        "generative-ui/tool-rendering",
+        "generative-ui/state-rendering"
+      ]
+    },
+    {
+      "title": "Declarative",
+      "pages": [
+        "generative-ui/components",
+        "generative-ui/a2ui",
+        "generative-ui/json-render",
+        "generative-ui/hashbrown"
+      ]
+    },
+    {
+      "title": "Open-ended",
+      "pages": [
+        "generative-ui/mcp-apps",
+        "generative-ui/open-generative-ui"
+      ]
+    },
+    "---Interactivity---",
+    {
+      "title": "Shared state",
+      "pages": [
+        "[Shared State](/shared-state)",
+        "shared-state/rendering-in-app",
+        "shared-state/streaming",
+        "shared-state/agent-readonly"
+      ]
+    },
+    {
+      "title": "Human-in-the-loop",
+      "pages": [
+        "[HITL Overview](/human-in-the-loop)",
+        "human-in-the-loop/useInterrupt",
+        "human-in-the-loop/headless",
+        "human-in-the-loop/governed-actions"
+      ]
+    },
+    "(shared)/webmcp",
+    "---Agent capabilities---",
+    "(shared)/multi-agent/subagents"
+  ]
+}

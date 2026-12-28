@@ -1,0 +1,41 @@
+{
+  "framework": "ag2",
+  "features": {
+    "agentic-chat": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/prebuilt-components",
+      "shell_docs_path": "/prebuilt-components/chat"
+    },
+    "hitl-in-chat": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/human-in-the-loop",
+      "shell_docs_path": "/human-in-the-loop"
+    },
+    "tool-rendering": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/generative-ui/tool-rendering",
+      "shell_docs_path": "/generative-ui/tool-rendering"
+    },
+    "gen-ui-tool-based": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/generative-ui/display",
+      "shell_docs_path": "/generative-ui/display"
+    },
+    "gen-ui-agent": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/generative-ui/state-rendering",
+      "shell_docs_path": "/generative-ui/state-rendering"
+    },
+    "shared-state-read-write": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/shared-state",
+      "shell_docs_path": "/shared-state"
+    },
+    "shared-state-streaming": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/shared-state",
+      "shell_docs_path": "/shared-state"
+    },
+    "subagents": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/multi-agent/subagents",
+      "shell_docs_path": "/multi-agent/subagents"
+    },
+    "auth": {
+      "og_docs_url": "https://docs.copilotkit.ai/ag2/auth",
+      "shell_docs_path": "/auth"
+    }
+  }
+}

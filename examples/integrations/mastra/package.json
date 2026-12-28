@@ -1,0 +1,68 @@
+{
+  "name": "starter",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm run dev:ui\" \"npm run dev:agent\" --names ui,agent --prefix-colors blue,green --kill-others",
+    "dev:agent": "mastra dev",
+    "dev:ui": "next dev --turbopack",
+    "dev:debug": "LOG_LEVEL=debug npm run dev",
+    "build": "next build",
+    "start": "next start",
+    "channel": "tsx --tsconfig tsconfig.channel.json channel-host.mts",
+    "typecheck:channel": "tsc -p tsconfig.channel.json --noEmit"
+  },
+  "dependencies": {
+    "@ag-ui/client": "1.0.5",
+    "@ag-ui/mastra": "2.1.1",
+    "@ai-sdk/anthropic": "^2.0.109",
+    "@ai-sdk/google": "^2.0.102",
+    "@ai-sdk/openai": "^2.0.42",
+    "@copilotkit/channels": "0.13.0",
+    "@copilotkit/react-core": "1.92.0",
+    "@copilotkit/runtime": "1.92.0",
+    "@libsql/client": "^0.15.15",
+    "@mastra/client-js": "1.23.2",
+    "@mastra/core": "1.41.0",
+    "@mastra/libsql": "1.1.0-alpha.2",
+    "@mastra/memory": "1.20.2",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "dotenv": "^16.4.7",
+    "hono": "^4",
+    "libsql": "^0.5.22",
+    "lucide-react": "^0.525.0",
+    "mastra": "1.1.0-alpha.3",
+    "next": "16.4.6",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "tailwind-merge": "^3.5.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "concurrently": "^9.1.2",
+    "tailwindcss": "^4",
+    "tsx": "^4.19.2",
+    "typescript": "^5"
+  },
+  "overrides": {
+    "@ag-ui/client": "1.0.5",
+    "@ag-ui/core": "1.0.5",
+    "@ag-ui/encoder": "1.0.5",
+    "@ag-ui/proto": "1.0.5",
+    "@mastra/loggers": "1.2.0",
+    "@mastra/deployer": "1.41.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "@ag-ui/client": "1.0.5",
+      "@ag-ui/core": "1.0.5",
+      "@ag-ui/encoder": "1.0.5",
+      "@ag-ui/proto": "1.0.5"
+    }
+  }
+}

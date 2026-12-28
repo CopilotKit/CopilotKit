@@ -1,0 +1,5 @@
+{
+  "title": "Open Agent Spec",
+  "root": true,
+  "pages": ["---Agent Spec---", "langgraph", "wayflow"]
+}

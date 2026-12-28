@@ -1,0 +1,189 @@
+import AgentNameBinding from "@/snippets/agent-name-binding.mdx";
+import RuntimeLanguages from "@/snippets/runtime-languages.mdx";
+
+
+Your frontend needs a server endpoint that reaches your agents and keeps API keys off the client. The Copilot Runtime is that endpoint. You set it up during the [quickstart](/quickstart).
+
+<RuntimeLanguages />
+
+## Setting Up the Runtime
+
+The runtime is a lightweight server endpoint that you add to your backend:
+
+```npm
+npm install @copilotkit/runtime
+```
+
+Here's a minimal example using Next.js. `createCopilotRuntimeHandler` returns a
+plain fetch handler. It lives at a **catch-all**
+path and exports **GET, POST, PATCH, and DELETE**, so the runtime can serve its sub-routes (`/info`,
+agent runs, threads) rather than a single URL:
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts" doctest="component"
+import {
+  CopilotRuntime,
+  createCopilotRuntimeHandler,
+  InMemoryAgentRunner,
+} from "@copilotkit/runtime/v2";
+
+const runtime = new CopilotRuntime({
+  agents: {
+    // your agents go here
+  },
+  runner: new InMemoryAgentRunner(),
+});
+
+const handler = createCopilotRuntimeHandler({
+  runtime,
+  basePath: "/api/copilotkit",
+});
+
+export const GET = handler;
+export const POST = handler;
+export const PATCH = handler;
+export const DELETE = handler;
+```
+
+With the route in place, `GET /api/copilotkit/info` returns a JSON description of the
+runtime and the agents it has registered. Tooling and the frontend read this route to
+discover your runtime. Open it to confirm that the endpoint works.
+
+Then point your frontend at the endpoint:
+
+<FrontendOnly frontend="react">
+```tsx
+<CopilotKit runtimeUrl="/api/copilotkit" useSingleEndpoint={false}>
+  <YourApp />
+</CopilotKit>
+```
+
+<Callout type="warn">
+  `useSingleEndpoint={false}` selects the REST transport, which is what
+  `createCopilotRuntimeHandler` serves by default. If you omit the prop,
+  `<CopilotKit>` reads `GET /info` and picks the transport itself. See [Provider
+  and handler pairs](/backend/runtime-endpoints#provider-and-handler-pairs).
+
+  To keep a single POST-only URL instead, pass `mode: "single-route"` to
+  `createCopilotRuntimeHandler` at a plain `route.ts` and omit this prop.
+</Callout>
+</FrontendOnly>
+
+<FrontendOnly frontend="angular">
+```ts title="src/app/app.config.ts"
+import { provideCopilotKit } from "@copilotkit/angular";
+
+provideCopilotKit({
+  runtimeUrl: "/api/copilotkit",
+})
+```
+</FrontendOnly>
+
+For setup with other backend frameworks (Express, NestJS, Node.js HTTP), see the [quickstart](/quickstart).
+
+<AgentNameBinding />
+
+## The Default Agent
+
+If you register an agent with the name `"default"`, CopilotKit's prebuilt UI components will use it automatically without any additional configuration on the frontend. This is useful when you have one primary agent and don't want to specify an `agentId` everywhere.
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+const runtime = new CopilotRuntime({
+  agents: {
+    // Frontend APIs use this agent when no other agent id is selected.
+    default: new HttpAgent({ url: "https://my-agent.example.com" }),
+  },
+});
+```
+
+When you register multiple agents, the `"default"` agent powers the chat unless a specific agent is selected. Other agents remain addressable through the frontend agent API.
+
+## What the Runtime Provides
+
+### Authentication and Security
+
+The runtime runs on your server, which means agent communication stays server-side. This gives you a trusted environment to enforce authentication, validate requests, and keep API keys secure. The runtime does not authenticate requests by default. Add your check in the `onRequest` hook of `createCopilotRuntimeHandler`.
+
+### AG-UI Middleware
+
+The [AG-UI protocol](/agentic-protocols/ag-ui) supports a middleware layer (`agent.use`) for logging, guardrails, request transformation, and more. Because the runtime runs server-side, this middleware executes in a trusted environment where it cannot be tampered with by the client.
+
+### Agent Routing
+
+When you register multiple agents with the runtime, it handles discovery and routing automatically. Your frontend doesn't need to know the details of where each agent lives or how to reach it.
+
+### CopilotKit Intelligence
+
+Features like [threads](/AG-UI-Streams) and the [inspector](/inspector) are provided through the runtime and CopilotKit Intelligence. These give you conversation persistence and debugging capabilities with no extra setup.
+
+## Built-in Middleware
+
+The runtime has built-in middleware options that you can enable directly on `CopilotRuntime`, without a call to `.use()` on each agent. This section covers two of them.
+
+### A2UI
+
+Pass `a2ui: {}` to automatically apply `A2UIMiddleware` to all registered agents:
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+const runtime = new CopilotRuntime({
+  agents: { default: myAgent },
+  a2ui: {}, // enables A2UI rendering for all agents
+});
+```
+
+To scope it to specific agents only, pass an `agents` list:
+
+```ts
+const runtime = new CopilotRuntime({
+  agents: { "my-agent": myAgent },
+  a2ui: { agents: ["my-agent"] },
+});
+```
+
+<FrontendOnly frontend="react">
+On the frontend, the A2UI renderer activates automatically. Configure `a2ui`
+only when you want to override its defaults:
+
+```tsx
+<CopilotKit
+  runtimeUrl="/api/copilotkit"
+  useSingleEndpoint={false}
+  a2ui={{ theme: myCustomTheme }}
+>
+  {children}
+</CopilotKit>
+```
+</FrontendOnly>
+
+<FrontendOnly frontend="angular">
+In Angular, A2UI turns on only when you set `a2ui.catalog`:
+
+```ts title="src/app/app.config.ts"
+import { basicCatalog } from "@copilotkit/angular/a2ui";
+
+provideCopilotKit({
+  runtimeUrl: "/api/copilotkit",
+  a2ui: { catalog: basicCatalog, theme: myCustomTheme },
+})
+```
+</FrontendOnly>
+
+### mcpApps
+
+Pass `mcpApps` to configure MCP servers for all agents from a single place:
+
+```ts title="app/api/copilotkit/[[...slug]]/route.ts"
+const runtime = new CopilotRuntime({
+  agents: { default: myAgent },
+  mcpApps: {
+    servers: [
+      { type: "http", url: "http://localhost:3108/mcp", serverId: "my-server" },
+    ],
+  },
+});
+```
+
+Each server entry optionally accepts an `agentId` field to scope that server to a single agent. Without it, the server is available to all agents.
+
+## What If I Want to Connect to My AG-UI Agent Directly?
+
+To connect the frontend to an AG-UI agent without the runtime, see [Self-managed agents](/backend/self-managed-agents).

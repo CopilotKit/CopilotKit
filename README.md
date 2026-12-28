@@ -1,217 +1,267 @@
-
-<img width="4096" height="1588" alt="header" src="https://github.com/user-attachments/assets/dd638592-fb74-4e22-8c55-49dfc4d0e462" />
-
-
-<br>
-  <div align="start" style="display:flex;justify-content:start;gap:16px;height:20px;margin: 0;">
-  <a href="https://www.npmjs.com/package/@copilotkit/react-core" target="_blank">
-    <img src="https://img.shields.io/npm/v/%40copilotkit%2Freact-core?logo=npm&logoColor=%23FFFFFF&label=Version&color=%236963ff" alt="NPM">
-  </a>
-
-  <a href="https://github.com/copilotkit/copilotkit/blob/main/LICENSE" target="_blank">
-    <img src="https://img.shields.io/github/license/copilotkit/copilotkit?color=%236963ff&label=License" alt="MIT">
-  </a>
-
-  <a href="https://discord.gg/6dffbvGU3D" target="_blank">
-    <img src="https://img.shields.io/discord/1122926057641742418?logo=discord&logoColor=%23FFFFFF&label=Discord&color=%236963ff" alt="Discord">
-  </a>
-  </div>
-  <br/>
-  <div>
-    <a href="https://www.producthunt.com/posts/copilotkit" target="_blank">
-    <img src="https://api.producthunt.com/widgets/embed-image/v1/top-post-badge.svg?post_id=428778&theme=light&period=daily">
-  </a>
-  </div>
-
-## ⚡️ Quick Install
-
-```
-  npx copilotkit@latest init
-```
-
-<br/>
-
-<a href="https://docs.copilotkit.ai/?ref=github_readme">Read the Docs →</a>&nbsp;&nbsp;&nbsp;
-<a href="https://cloud.copilotkit.ai?ref=github_readme">Try Copilot Cloud →</a>&nbsp;&nbsp;&nbsp;
-<a href="https://discord.gg/6dffbvGU3D?ref=github_readme">Join our Discord →</a>
-
-## 🚀 Getting Started
-
-1. Install: Run a simple CLI command
-1. Configure: Add CopilotKit provider to your app
-1. Customize: Use headless UI or the customizable pre-built components
-1. Deploy: You're done!
+<div align="center">
 
 <br />
-  <a href="https://docs.copilotkit.ai/#get-started-now?ref=github_readme" target="_blank">
-    Complete getting started guide →
-  </a>
+
+<img alt="CopilotKit" src="assets/readme/logo-light.svg#gh-light-mode-only" width="400">
+<img alt="CopilotKit" src="assets/readme/logo-dark.svg#gh-dark-mode-only" width="400">
+
 <br />
+
+**[Docs](https://docs.copilotkit.ai/?ref=github_readme)** ·
+**[Examples](https://www.copilotkit.ai/examples?ref=github_readme)** ·
+**[Intelligence](https://www.copilotkit.ai/copilotkit-intelligence?ref=github_readme)** ·
+**[OpenBot](https://open.bot/?ref=github_readme)** ·
+**[Discord](https://discord.gg/6dffbvGU3D?ref=github_readme)**
+
 <br />
 
-<img width="4096" height="2341" alt="Best in class support across the ecosystem" src="https://github.com/user-attachments/assets/bf399131-2a92-49f8-8748-38ed72353f9c" />
+<a href="https://www.copilotkit.ai/talk-to-an-engineer?ref=github_readme"><img src="assets/readme/talk-to-an-engineer.svg" alt="Talk to an engineer" width="232" height="44"></a>
 
+<br />
 
-## ✨ Why CopilotKit?
+<a href="https://www.npmjs.com/package/@copilotkit/react-core"><img src="https://img.shields.io/npm/v/%40copilotkit%2Freact-core?logo=npm&logoColor=white&label=npm&color=6666fc" alt="npm version"></a>
+<a href="https://github.com/CopilotKit/CopilotKit/stargazers"><img src="https://img.shields.io/github/stars/CopilotKit/CopilotKit?style=flat&logo=github&logoColor=white&label=stars&color=6666fc" alt="GitHub stars"></a>
+<a href="https://discord.gg/6dffbvGU3D"><img src="https://img.shields.io/discord/1122926057641742418?logo=discord&logoColor=white&label=discord&color=6666fc" alt="Discord"></a>
+<a href="https://github.com/CopilotKit/CopilotKit/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-6666fc" alt="License: MIT"></a>
 
-- Minutes to integrate - Get started quickly with our CLI
-- Framework agnostic - Works with React, Next.js, AGUI and more
-- Production-ready UI - Use customizable components or build with headless UI
-- Built-in security - Prompt injection protection
-- Open source - Full transparency and community-driven
+<br />
 
-## 🧑‍💻 Real life use cases
+<a href="https://trendshift.io/repositories/5730"><img src="https://trendshift.io/api/badge/repositories/5730" alt="CopilotKit/CopilotKit on Trendshift" width="250" height="55"></a>
 
-<span>Deploy deeply-integrated AI assistants & agents that work alongside your users inside your applications.</span>
+</div>
 
-<img width="4096" height="2725" alt="Headless UI" src="https://github.com/user-attachments/assets/612119b3-2509-4fe7-960b-5d3d26423b3b" />
+<br />
 
+**CopilotKit is the open-source stack for putting AI agents in front of real users.** Bring the agent you already built, on any framework, and give it chat, generative UI, shared state, and human-in-the-loop in React, Angular, Vue, React Native, Slack, and Microsoft Teams.
 
-## 🖥️ Code Samples
+When it goes to production, add **CopilotKit Intelligence** and your agents keep getting better: conversations that pick up where users left off, memory across sessions, and **Continual Learning** that turns real use into Skills you review and publish.
 
-<span>Drop in these building blocks and tailor them to your needs.</span>
+We're also the team behind **[AG-UI](https://github.com/ag-ui-protocol/ag-ui)**, the open Agent–User Interaction protocol adopted by Google, Microsoft, AWS, LangChain, Mastra, PydanticAI, and more.
 
-<h3>Build with Headless APIs and Pre-Built Components</h3>
+## What's new
 
-```ts
-// Headless UI with full control
-const { visibleMessages, appendMessage, setMessages, ... } = useCopilotChat();
+| What's new                                                                                                                                                                 | What it is                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🪁 **[OpenBot for Business](https://open.bot/business?ref=github_readme)**                                                                                                 | AI coworkers your company owns, running on your own infrastructure. **[Now in early access →](https://open.bot/business?ref=github_readme)** |
+| 🔁 **[Continual Learning](https://www.copilotkit.ai/clif?ref=github_readme)**                                                                                              | Agents learn from full-stack trajectories (what the agent did _and_ what your users did), captured over AG-UI.                               |
+| 🤖 **[OpenBot](https://open.bot/?ref=github_readme)**                                                                                                                      | Open-source AI coworkers that each get a computer of their own. MIT licensed. [Source on GitHub](https://github.com/CopilotKit/OpenBot).     |
+| 🧩 **[AG-UI 1.0](https://docs.copilotkit.ai/agentic-protocols/ag-ui?ref=github_readme)** + **[A2UI 1.0](https://docs.copilotkit.ai/generative-ui/a2ui?ref=github_readme)** | CopilotKit now speaks AG-UI 1.0 and the A2UI 1.0 spec for declarative generative UI.                                                         |
+| 💬 **[Channels](https://docs.copilotkit.ai/slack?ref=github_readme)**                                                                                                      | Write Channels JSX once. Render native Block Kit in Slack and Adaptive Cards in Microsoft Teams.                                             |
 
-// Pre-built components with deep customization options (CSS + pass custom sub-components)
-<CopilotPopup 
-  instructions={"You are assisting the user as best as you can. Answer in the best way possible given the data you have."} 
-  labels={{ title: "Popup Assistant", initial: "Need any help?" }} 
-/>
+Full changelog in **[What's New](https://docs.copilotkit.ai/whats-new?ref=github_readme)**.
+
+## Quick start
+
+**Let your coding agent do it.** Paste this prompt into Claude Code, Cursor, Codex, or any coding agent running in your project. It inspects your app and walks you through the integration.
+
+```text
+Help me get started with CopilotKit. From the root of my project, run this
+command and follow the instructions:
+
+npx --yes copilotkit@latest onboard start
+```
+
+**Start a new project.** Scaffolds a fresh app in its own directory. It won't touch an app you already have.
+
+```bash
+npx copilotkit@latest create
+```
+
+**Give your coding agent CopilotKit skills.** Helps it build features and debug issues once you're set up ([learn more](https://docs.copilotkit.ai/build-with-agents?ref=github_readme)).
+
+```bash
+npx copilotkit@latest skills install
+```
+
+<details>
+<summary><b>Prefer to wire it up by hand? Here's a Next.js app in three files.</b></summary>
+
+<br />
+
+```bash
+npm install @copilotkit/react-core @copilotkit/runtime
+```
+
+```bash
+# .env.local
+OPENAI_API_KEY=your_openai_api_key
 ```
 
 ```ts
-// Frontend actions + generative UI, with full streaming support
-useCopilotAction({
-  name: "appendToSpreadsheet",
-  description: "Append rows to the current spreadsheet",
-  parameters: [
-    { name: "rows", type: "object[]", attributes: [{ name: "cells", type: "object[]", attributes: [{ name: "value", type: "string" }] }] }
-  ],
-  render: ({ status, args }) => <Spreadsheet data={canonicalSpreadsheetData(args.rows)} />,
-  handler: ({ rows }) => setSpreadsheet({ ...spreadsheet, rows: [...spreadsheet.rows, ...canonicalSpreadsheetData(rows)] }),
+// app/api/copilotkit/[[...slug]]/route.ts
+import {
+  CopilotRuntime,
+  createCopilotRuntimeHandler,
+  BuiltInAgent,
+} from "@copilotkit/runtime/v2";
+
+const runtime = new CopilotRuntime({
+  agents: { default: new BuiltInAgent({ model: "openai:gpt-6-luna" }) },
 });
+
+const handler = createCopilotRuntimeHandler({
+  runtime,
+  basePath: "/api/copilotkit",
+});
+export { handler as GET, handler as POST, handler as PATCH, handler as DELETE };
 ```
 
-<h3>Integrate In-App CoAgents with LangGraph</h3>
+```tsx
+// app/page.tsx
+"use client";
+import { CopilotKitProvider, CopilotSidebar } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
 
-```ts
-// Share state between app and agent
-const { agentState } = useCoAgent({ 
-  name: "basic_agent", 
-  initialState: { input: "NYC" } 
-});![banner](https://github.com/user-attachments/assets/b4d76fab-7439-4010-9319-a5b16546b569)
-![class-support-ecosystem](https://github.com/user-attachments/assets/65de96b7-dc12-4c3d-a704-30c2d3b0ea3c)
-![form-filling-copilot](https://github.com/user-attachments/assets/46b0ad80-33dc-4a49-94ba-f270a32fc123)
-![chat-with-your-data](https://github.com/user-attachments/assets/4ffd9b7a-86d9-4b22-9c17-148de581e7c6)
-![state-machine-copilot](https://github.com/user-attachments/assets/65581290-f4bd-4486-840b-27d3d0c77bc8)
-
-
-// agentic generative UI
-useCoAgentStateRender({
-  name: "basic_agent",
-  render: ({ state }) => <WeatherDisplay {...state.final_response} />,
-});
-
-// Human in the Loop (Approval)
-useCopilotAction({
-  name: "email_tool",
-  parameters: [
-    {
-      name: "email_draft",
-      type: "string",
-      description: "The email content",
-      required: true,
-    },
-  ],
-  renderAndWaitForResponse: ({ args, status, respond }) => {
-    return (
-      <EmailConfirmation
-        emailContent={args.email_draft || ""}
-        isExecuting={status === "executing"}
-        onCancel={() => respond?.({ approved: false })}
-        onSend={() =>
-          respond?.({
-            approved: true,
-            metadata: { sentAt: new Date().toISOString() },
-          })
-        }
-      />
-    );
-  },
-});
+export default function Page() {
+  return (
+    <CopilotKitProvider runtimeUrl="/api/copilotkit">
+      <main>
+        <h1>Your App</h1>
+        <CopilotSidebar />
+      </main>
+    </CopilotKitProvider>
+  );
+}
 ```
 
-```ts
-// intermediate agent state streaming (supports both LangGraph.js + LangGraph python)
-const modifiedConfig = copilotKitCustomizeConfig(config, {
-  emitIntermediateState: [{ 
-    stateKey: "outline", 
-    tool: "set_outline", 
-    toolArgument: "outline" 
-  }],
-});
-const response = await ChatOpenAI({ model: "gpt-4o" }).invoke(messages, modifiedConfig);
+Already running LangGraph, CrewAI, Mastra, or another framework? Swap the Built-in Agent for yours using that framework's [quickstart](https://docs.copilotkit.ai/quickstart?ref=github_readme).
+
+</details>
+
+https://github.com/user-attachments/assets/4af4c22a-1638-4328-add7-ede088afea64
+
+## How it works
+
+<img alt="Your users on React, Angular, Vue, React Native, Slack and Teams connect through CopilotKit's frontend SDKs and Copilot Runtime, over AG-UI, to your agents on LangGraph, CrewAI, Mastra, Google ADK, PydanticAI and more. CopilotKit Intelligence sits underneath for production." src="assets/readme/architecture-light.svg#gh-light-mode-only" width="880">
+<img alt="Your users on React, Angular, Vue, React Native, Slack and Teams connect through CopilotKit's frontend SDKs and Copilot Runtime, over AG-UI, to your agents on LangGraph, CrewAI, Mastra, Google ADK, PydanticAI and more. CopilotKit Intelligence sits underneath for production." src="assets/readme/architecture-dark.svg#gh-dark-mode-only" width="880">
+
+Your agent handles reasoning and execution. CopilotKit turns its work into a product experience. Events stream over **AG-UI**, so the agent can show its work as it happens, read what the user is looking at, call tools that render UI, and pause for a person to approve the next step. Your agent logic stays the same on every surface.
+
+## What you can build
+
+https://github.com/user-attachments/assets/72b7b4f3-b6e7-460c-a932-5746fe3c8db3
+
+| Feature                                                                                                                               | What it does                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **[Chat components](https://docs.copilotkit.ai/prebuilt-components?ref=github_readme)**                                               | Start with a working chat, replace the parts you need with slots, or go fully Headless UI. |
+| **[Generative UI](https://docs.copilotkit.ai/concepts/generative-ui-overview?ref=github_readme)**                                     | Agents render real UI, from your own components to A2UI specs to sandboxed MCP Apps.       |
+| **[Shared state](https://docs.copilotkit.ai/shared-state?ref=github_readme)**                                                         | One state layer that both the agent and your UI read and write in real time.               |
+| **[Human-in-the-loop](https://docs.copilotkit.ai/human-in-the-loop?ref=github_readme)**                                               | Agents pause for input, confirmation, or edits before they act.                            |
+| **[Frontend tools](https://docs.copilotkit.ai/frontend-tools?ref=github_readme)**                                                     | Let the agent take actions inside your app, with your code doing the work.                 |
+| **[AG-UI Streams](https://docs.copilotkit.ai/threads?ref=github_readme)**                                                             | Conversations that survive reloads, devices, and sessions, with generative UI intact.      |
+| **[Voice](https://docs.copilotkit.ai/voice?ref=github_readme)** and **[WebMCP](https://docs.copilotkit.ai/webmcp?ref=github_readme)** | Talk to your agent, and expose your app's actions to browser agents.                       |
+| **[Inspector](https://docs.copilotkit.ai/inspector?ref=github_readme)**                                                               | A localhost overlay that shows threads, agents, and learning as you build.                 |
+
+### Full control with `useAgent`
+
+Every component is built on hooks you can use directly. `useAgent` sits right on top of AG-UI and gives you programmatic control of the agent connection.
+
+```tsx
+import { useAgent } from "@copilotkit/react-core/v2";
+
+function CityPicker() {
+  const { agent } = useAgent({ agentId: "my_agent" });
+
+  return (
+    <div>
+      <h1>{agent.state.city}</h1>
+      <button onClick={() => agent.setState({ city: "NYC" })}>Set city</button>
+    </div>
+  );
+}
 ```
-## 🏆 Featured Examples
 
+More in the [programmatic control docs](https://docs.copilotkit.ai/programmatic-control?ref=github_readme).
 
-<p align="center">
-  <a href="https://www.copilotkit.ai/examples/form-filling-copilot">
-    <img width="290" height="304" alt="Banner 2 A" src="https://github.com/user-attachments/assets/90c42b54-8931-45ad-9c0b-53f7f67453a1" />
-  </a>
-  <a href="https://www.copilotkit.ai/examples/state-machine-copilot">
-    <img width="290" height="304" alt="Banner 2 A-1" src="https://github.com/user-attachments/assets/609c62eb-76af-4866-a353-5e3545470ec3" />
-  </a>
-  <a href="https://www.copilotkit.ai/examples/chat-with-your-data">
-    <img width="290" height="304" alt="Banner 2 A-2" src="https://github.com/user-attachments/assets/c614ac4e-d2b3-4514-9ef1-fdba04c0a082" />
-  </a>
-</p>
+### Generative UI, three ways
 
-## 🖥️ AG-UI: The Agent–User Interaction Protocol
-Connect agent workflow to user-facing apps, with deep partnerships and 1st-party integrations across the agentic stack—including LangGraph, CrewAI, and more.
+https://github.com/user-attachments/assets/3cfacac0-4ffd-457a-96f9-d7951e4ab7b6
 
+| Type                                                                                           | The agent…                                         | Built on                   |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------- |
+| **[Controlled](https://docs.copilotkit.ai/concepts/generative-ui-overview?ref=github_readme)** | picks from components you registered               | AG-UI tool calls and state |
+| **[Declarative](https://docs.copilotkit.ai/generative-ui/a2ui?ref=github_readme)**             | describes UI as a structured spec your app renders | A2UI                       |
+| **[Open-ended](https://docs.copilotkit.ai/generative-ui/mcp-apps?ref=github_readme)**          | ships a full interface that runs in a sandbox      | MCP Apps                   |
 
-  <a href="https://github.com/ag-ui-protocol/ag-ui" target="_blank">
-   Learn more in the AG-UI README →
-  </a>
+Want to go deeper? The [Generative UI educational repo](https://github.com/CopilotKit/CopilotKit/tree/main/examples/showcases/generative-ui) walks through all three.
 
-## 🤝 Community
-<h3>Have questions or need help?</h3>
-  <a href="https://discord.gg/6dffbvGU3D?ref=github_readme" target="_blank">
-   Join our Discord →
-  </a> </br>
-    <a href="https://docs.copilotkit.ai/?ref=github_readme" target="_blank">
-  Read the Docs →
-  </a> </br>
-    <a href="https://cloud.copilotkit.ai?ref=github_readme" target="_blank">
-   Try Copilot Cloud →
-  </a>
-<h3>Stay up to date with our latest releases!</h3>
-  <a href="https://www.linkedin.com/company/copilotkit/" target="_blank">
-   Follow us on LinkedIn →
-  </a> </br>
-    <a href="https://x.com/copilotkit" target="_blank">
-   Follow us on X →
-  </a> 
-  
-## 🙋🏽‍♂️ Contributing
+## Works with your stack
 
-Thanks for your interest in contributing to CopilotKit! 💜
+One agent backend. Every frontend.
 
-We value all contributions, whether it's through code, documentation, creating demo apps, or just spreading the word.
+| Surface                         | Status                             | Get started                                                                                                               |
+| ------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| ⚛️ React / Next.js              | ✅ GA                              | [Quickstart](https://docs.copilotkit.ai/quickstart?ref=github_readme)                                                     |
+| 🅰️ Angular                      | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/angular?ref=github_readme)                                                        |
+| 💚 Vue                          | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/vue?ref=github_readme)                                                            |
+| 📱 React Native                 | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/react-native?ref=github_readme)                                                   |
+| 💬 Slack / Microsoft Teams      | ✅ GA on cloud-hosted Intelligence | [Slack](https://docs.copilotkit.ai/slack?ref=github_readme) · [Teams](https://docs.copilotkit.ai/teams?ref=github_readme) |
+| 💬 Discord / WhatsApp           | ✅ Channels SDK adapters           | [Channels](https://www.copilotkit.ai/channels?ref=github_readme)                                                          |
+| 🔜 Google Chat / iMessage / SMS | 🟡 On the roadmap                  | [Channels](https://www.copilotkit.ai/channels?ref=github_readme)                                                          |
+| 🪁 OpenBot for Business         | ✨ Early access                    | [Request early access](https://open.bot/business?ref=github_readme)                                                       |
 
-Here are a few useful resources to help you get started:
+**Agent frameworks.** [LangGraph](https://docs.copilotkit.ai/langgraph-python?ref=github_readme) · [Deep Agents](https://docs.copilotkit.ai/deepagents?ref=github_readme) · [CrewAI](https://docs.copilotkit.ai/crewai-crews?ref=github_readme) · [Mastra](https://docs.copilotkit.ai/mastra?ref=github_readme) · [Google ADK](https://docs.copilotkit.ai/google-adk?ref=github_readme) · [PydanticAI](https://docs.copilotkit.ai/pydantic-ai?ref=github_readme) · [Microsoft Agent Framework](https://docs.copilotkit.ai/ms-agent-python?ref=github_readme) · [AWS Strands](https://docs.copilotkit.ai/strands?ref=github_readme) · [Claude Agent SDK](https://docs.copilotkit.ai/claude-sdk-python?ref=github_readme) · [LlamaIndex](https://docs.copilotkit.ai/llamaindex?ref=github_readme) · [Agno](https://docs.copilotkit.ai/agno?ref=github_readme) · [AG2](https://docs.copilotkit.ai/ag2?ref=github_readme) · [A2A](https://docs.copilotkit.ai/a2a?ref=github_readme) · or CopilotKit's [Built-in Agent](https://docs.copilotkit.ai/quickstart?ref=github_readme).
 
-- For code contributions, [CONTRIBUTING.md](./CONTRIBUTING.md).
-- For documentation-related contributions, [check out the documentation contributions guide](https://docs.copilotkit.ai/contributing/docs-contributions?ref=github_readme).
+## CopilotKit Intelligence
 
-- Want to contribute but not sure how? [Join our Discord](https://discord.gg/6dffbvGU3D) and we'll help you out!
+<img alt="The Continual Learning loop: users and agents work together, full-stack trajectories are captured over AG-UI, they become evidence-backed insights, you review and publish Skills, and Skill delivery brings them to the agent on the next task." src="assets/readme/learning-loop-light.svg#gh-light-mode-only" width="880">
+<img alt="The Continual Learning loop: users and agents work together, full-stack trajectories are captured over AG-UI, they become evidence-backed insights, you review and publish Skills, and Skill delivery brings them to the agent on the next task." src="assets/readme/learning-loop-dark.svg#gh-dark-mode-only" width="880">
 
-## 📄 License
+Most agents plateau at launch quality. **CopilotKit Intelligence** is the production layer that keeps yours improving. It works with the CopilotKit app and agent framework you already run, cloud-hosted or self-hosted on your own infrastructure.
 
-This repository's source code is available under the [MIT License](https://github.com/CopilotKit/CopilotKit/blob/main/LICENSE).
+- **[Continual Learning](https://docs.copilotkit.ai/learning?ref=github_readme)**: real use of your app becomes evidence-backed insights, then Skills you review and publish. Every learned behavior traces back to its source.
+- **[AG-UI Streams](https://docs.copilotkit.ai/threads?ref=github_readme)**: conversations pick up where users left off, with messages, generative UI, and live runs restored as they were.
+- **[User Memories](https://docs.copilotkit.ai/intelligence/memories?ref=github_readme)**: durable facts and preferences carried across conversations, recalled semantically.
+- **[Product Analytics](https://docs.copilotkit.ai/intelligence/analytics?ref=github_readme)**: see what users ask for, what agents do, and where people get value.
+- **[Channels](https://docs.copilotkit.ai/intelligence/channels?ref=github_readme)**: Slack and Microsoft Teams infrastructure for the agent you already built.
+- **[Self-hosted](https://docs.copilotkit.ai/intelligence/self-hosting?ref=github_readme)**: the same platform inside your Kubernetes cluster, VPC, or air-gapped environment.
+
+The Developer plan is free. 👉 **[Connect Intelligence in 5 minutes →](https://docs.copilotkit.ai/intelligence/quickstart?ref=github_readme)** · [Compare open source and Intelligence](https://docs.copilotkit.ai/concepts/oss-vs-enterprise?ref=github_readme)
+
+## AI coworkers, built on CopilotKit
+
+<img alt="The agentic product stack, bottom to top: the AG-UI protocol, the open-source CopilotKit SDKs, CopilotKit Intelligence, and on top OpenBot (MIT) and OpenBot for Business (commercial)." src="assets/readme/stack-light.svg#gh-light-mode-only" width="880">
+<img alt="The agentic product stack, bottom to top: the AG-UI protocol, the open-source CopilotKit SDKs, CopilotKit Intelligence, and on top OpenBot (MIT) and OpenBot for Business (commercial)." src="assets/readme/stack-dark.svg#gh-dark-mode-only" width="880">
+
+We build real products on this stack, and open-source them.
+
+**[OpenBot](https://open.bot/?ref=github_readme)** is an open-source agent workspace for your employees. Every AI coworker gets a computer of its own, with a browser, files, and tools, and every action is decided before it happens and recorded after. Bring any AG-UI agent and any model. The source is at [CopilotKit/OpenBot](https://github.com/CopilotKit/OpenBot).
+
+**[OpenBot for Business](https://open.bot/business?ref=github_readme)** brings that workspace to your whole company. Its AI coworkers work in your company's tools, learn new tasks from the people they work with, and run on your own infrastructure. Start with a proof of concept alongside our engineers, then roll it out to more teams.
+
+OpenBot for Business is in early access today. 👉 **[Request early access →](https://open.bot/business?ref=github_readme)**
+
+<table>
+  <tr>
+    <td width="25%" valign="top"><b><a href="https://open.bot/?ref=github_readme">OpenBot</a></b><br /><sub>AI coworkers, each with a computer of its own.</sub><br /><br /><a href="https://github.com/CopilotKit/OpenBot"><img src="https://img.shields.io/github/stars/CopilotKit/OpenBot?style=flat&color=6666fc&label=%E2%98%85" alt="OpenBot stars"></a></td>
+    <td width="25%" valign="top"><b><a href="https://github.com/CopilotKit/OpenDots">OpenDots</a></b><br /><sub>Always-on coworkers for text, calls, and Slack.</sub><br /><br /><img src="https://img.shields.io/github/stars/CopilotKit/OpenDots?style=flat&color=6666fc&label=%E2%98%85" alt="OpenDots stars"></td>
+    <td width="25%" valign="top"><b><a href="https://github.com/CopilotKit/openfuse">OpenFuse</a></b><br /><sub>A personal agent for iOS, Android, and web.</sub><br /><br /><img src="https://img.shields.io/github/stars/CopilotKit/openfuse?style=flat&color=6666fc&label=%E2%98%85" alt="OpenFuse stars"></td>
+    <td width="25%" valign="top"><b><a href="https://github.com/CopilotKit/OpenTag">OpenTag</a></b><br /><sub>An on-call triage bot for Slack and Teams.</sub><br /><br /><img src="https://img.shields.io/github/stars/CopilotKit/OpenTag?style=flat&color=6666fc&label=%E2%98%85" alt="OpenTag stars"></td>
+  </tr>
+</table>
+
+## AG-UI: the Agent–User Interaction protocol
+
+AG-UI is the open, event-based protocol that connects agents to the people using them. MCP connects agents to tools, A2A connects agents to each other, and AG-UI connects them to your users. CopilotKit is built on it, and it has first-party integrations across LangChain, CrewAI, Mastra, PydanticAI, Google ADK, AWS, Microsoft, and more.
+
+```bash
+npx create-ag-ui-app my-agent-app
+```
+
+👉 **[Explore AG-UI on GitHub →](https://github.com/ag-ui-protocol/ag-ui)**
+
+## Community
+
+**[Discord](https://discord.gg/6dffbvGU3D?ref=github_readme)** · **[Docs](https://docs.copilotkit.ai/?ref=github_readme)** · **[X](https://x.com/copilotkit)** · **[LinkedIn](https://www.linkedin.com/company/copilotkit/)** · **[Blog](https://www.copilotkit.ai/blog?ref=github_readme)**
+
+## Contributing
+
+Thanks for your interest in contributing to CopilotKit! 💜 We value every contribution, whether it's code, docs, a demo app, or spreading the word.
+
+- **Code:** start with [CONTRIBUTING.md](./CONTRIBUTING.md).
+- **Docs:** see the [docs contribution guide](https://docs.copilotkit.ai/contributing/docs-contributions?ref=github_readme).
+- **Not sure where to start?** [Join our Discord](https://discord.gg/6dffbvGU3D) and we'll help you find something.
+
+## License
+
+The source code in this repository is available under the [MIT License](./LICENSE).

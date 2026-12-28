@@ -1,0 +1,406 @@
+---
+title: "CopilotChatInput"
+description: "Primary text input and control surface for chat interactions"
+---
+
+## Overview
+
+`CopilotChatInput` is the primary text input and control surface for chat interactions. It provides a multi-line textarea that auto-grows up to 5 rows, action buttons for sending messages, voice transcription, and file attachment, and an optional tools menu for declarative command surfaces. [`CopilotChatView`](/reference/components/CopilotChatView) renders it below the transcript. The placeholder and button labels come from [`useCopilotChatConfiguration`](/reference/hooks/useCopilotChatConfiguration).
+
+The component operates in three modes: `"input"` (default text entry), `"transcribe"` (replaces the textarea with an audio recorder), and `"processing"` (indicates background processing is underway). When text spans multiple rows, the layout stacks the textarea above the control row.
+
+## Import
+
+```tsx
+import { CopilotChatInput } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
+```
+
+## Props
+
+<PropertyReference
+  name="mode"
+  type='"input" | "transcribe" | "processing"'
+  default='"input"'
+>
+  The current operating mode of the input component.
+
+  - `"input"`: standard text entry, with the textarea and the send button.
+  - `"transcribe"`: replaces the textarea with the audio recorder for voice input.
+  - `"processing"`: shows that background processing is underway.
+</PropertyReference>
+
+<PropertyReference name="value" type="string">
+  The current text value of the input. Use together with `onChange` for
+  controlled mode.
+</PropertyReference>
+
+<PropertyReference name="onChange" type="(value: string) => void">
+  Callback invoked when the input text changes. Use together with `value` for
+  controlled mode.
+</PropertyReference>
+
+<PropertyReference name="autoFocus" type="boolean">
+  When `true`, the textarea receives focus automatically on mount.
+</PropertyReference>
+
+<PropertyReference name="isRunning" type="boolean" default="false">
+  Whether the agent is currently executing. When `true`, the send button may be
+  replaced with a stop button, and the input may show a processing state.
+</PropertyReference>
+
+<PropertyReference name="onSubmitMessage" type="(value: string) => void">
+  Callback invoked when the user submits a message (by pressing Enter or
+  clicking the send button). Receives the current text value.
+</PropertyReference>
+
+<PropertyReference name="onStop" type="() => void">
+  Callback invoked when the user clicks the stop button during agent execution.
+</PropertyReference>
+
+<PropertyReference name="onStartTranscribe" type="() => void">
+  Callback invoked when the user initiates voice transcription. Typically
+  switches the component to `"transcribe"` mode.
+</PropertyReference>
+
+<PropertyReference name="onCancelTranscribe" type="() => void">
+  Callback invoked when the user cancels an in-progress voice transcription.
+</PropertyReference>
+
+<PropertyReference name="onFinishTranscribe" type="() => void">
+  Called when the user clicks the finish button, after
+  `onFinishTranscribeWithAudio`. Use it to set `mode` back to `"input"`. The
+  finish button renders only when this prop is set.
+</PropertyReference>
+
+<PropertyReference
+  name="onFinishTranscribeWithAudio"
+  type="(audioBlob: Blob) => Promise<void>"
+>
+  Callback invoked when the user finishes voice transcription with an audio
+  recording. Receives the recorded audio as a `Blob`. Use this when you need to
+  send the raw audio for server-side speech-to-text processing.
+</PropertyReference>
+
+<PropertyReference name="onAddFile" type="() => void">
+  Callback invoked when the user picks the attach item in the add-menu (+)
+  button. The menu lists this item only when `onAddFile` is set.
+</PropertyReference>
+
+<PropertyReference name="toolsMenu" type="(ToolsMenuItem | '-')[]">
+  Declarative configuration for a tools menu. Each entry is either a
+  `ToolsMenuItem` object or a separator string `"-"`. See
+  [ToolsMenuItem](#toolsmenuitem) for the item structure. The items appear in
+  the add-menu (+) button, after the attach item.
+</PropertyReference>
+
+<PropertyReference
+  name="children"
+  type="(props: { textArea: React.ReactElement; sendButton: React.ReactElement; addMenuButton: React.ReactElement; startTranscribeButton: React.ReactElement; cancelTranscribeButton: React.ReactElement; finishTranscribeButton: React.ReactElement; audioRecorder: React.ReactElement; disclaimer: React.ReactElement }) => React.ReactNode"
+>
+  Optional render-prop function that replaces the input's markup. It receives
+  each slot as a rendered element, and also the input props, such as `mode`,
+  `isRunning`, and `onSubmitMessage`. Place the slot elements you need, such as
+  `textArea` and `sendButton`, in your layout. The textarea still auto-grows.
+</PropertyReference>
+
+## Slots
+
+All slot props follow the CopilotKit slot system: each accepts a replacement React component, a `className` string that is merged into the default component's classes, or a partial props object that extends the default component.
+
+<PropertyReference name="textArea" type="SlotValue<typeof CopilotChatInput.TextArea>">
+  Slot for the text input area. Defaults to an auto-growing textarea that expands up to 5 rows.
+
+**As a className:**
+
+```tsx
+<CopilotChatInput textArea="font-mono text-sm" />
+```
+
+</PropertyReference>
+
+<PropertyReference name="sendButton" type="SlotValue<typeof CopilotChatInput.SendButton>">
+  Slot for the send/submit button. Defaults to an arrow icon button that submits the current message.
+
+**As a replacement component:**
+
+```tsx
+<CopilotChatInput
+  sendButton={({ onClick }) => (
+    <button
+      onClick={onClick}
+      className="bg-blue-500 text-white px-3 py-1 rounded"
+    >
+      Send
+    </button>
+  )}
+/>
+```
+
+</PropertyReference>
+
+<PropertyReference name="startTranscribeButton" type="SlotValue<typeof CopilotChatInput.StartTranscribeButton>">
+  Slot for the button that initiates voice transcription. Only rendered when
+  `onStartTranscribe` is provided.
+</PropertyReference>
+
+<PropertyReference name="cancelTranscribeButton" type="SlotValue<typeof CopilotChatInput.CancelTranscribeButton>">
+  Slot for the button that cancels an in-progress voice transcription. Only
+  rendered during `"transcribe"` mode, and only when `onCancelTranscribe` is
+  set.
+</PropertyReference>
+
+<PropertyReference name="finishTranscribeButton" type="SlotValue<typeof CopilotChatInput.FinishTranscribeButton>">
+  Slot for the button that completes voice transcription. Only rendered during
+  `"transcribe"` mode, and only when `onFinishTranscribe` is set.
+</PropertyReference>
+
+<PropertyReference name="addMenuButton" type="SlotValue<typeof CopilotChatInput.AddMenuButton>">
+  Slot for the add-menu (+) button. The button always renders. It lists an
+  attach item when `onAddFile` is set, then the `toolsMenu` items. It is
+  disabled when it has no items or when `mode` is `"transcribe"`.
+</PropertyReference>
+
+<PropertyReference name="audioRecorder" type="SlotValue<typeof CopilotChatAudioRecorder>">
+  Slot for the audio recorder component displayed during `"transcribe"` mode.
+  Defaults to [`CopilotChatAudioRecorder`](#copilotchataudiorecorder).
+</PropertyReference>
+
+## ToolsMenuItem
+
+The `ToolsMenuItem` type defines items in the tools menu. Items can trigger actions directly or contain nested submenus.
+
+```ts
+type ToolsMenuItem = { label: string } & (
+  | { action: () => void }
+  | { items: (ToolsMenuItem | "-")[] }
+);
+```
+
+<PropertyReference name="label" type="string" required>
+  The display text for the menu item.
+</PropertyReference>
+
+<PropertyReference name="action" type="() => void">
+  Callback invoked when the item is selected. Mutually exclusive with `items`.
+</PropertyReference>
+
+<PropertyReference name="items" type="(ToolsMenuItem | '-')[]">
+  Nested submenu items. Each entry is either another `ToolsMenuItem` or a
+  separator string `"-"`. Mutually exclusive with `action`.
+</PropertyReference>
+
+### Separators
+
+Use the string `"-"` as an array entry to render a visual separator between menu items:
+
+```tsx
+toolsMenu={[
+  { label: "Search", action: () => search() },
+  "-",
+  { label: "Settings", action: () => openSettings() },
+]}
+```
+
+### Nested Submenus
+
+Menu items with an `items` array render as expandable submenus:
+
+```tsx
+toolsMenu={[
+  {
+    label: "Export",
+    items: [
+      { label: "As PDF", action: () => exportPDF() },
+      { label: "As CSV", action: () => exportCSV() },
+      "-",
+      { label: "Print", action: () => printDoc() },
+    ],
+  },
+]}
+```
+
+## CopilotChatAudioRecorder
+
+A visual audio waveform component used during transcription mode. It displays a real-time waveform visualization of the microphone input and exposes an imperative API via `ref`.
+
+### Import
+
+```tsx
+import { CopilotChatAudioRecorder } from "@copilotkit/react-core/v2";
+```
+
+### Imperative API
+
+The component exposes the following imperative methods via React `ref`:
+
+<PropertyReference name="state" type='"idle" | "recording" | "processing"'>
+  The current state of the recorder.
+</PropertyReference>
+
+<PropertyReference name="start" type="() => Promise<void>">
+  Begins audio recording and starts the waveform visualization.
+</PropertyReference>
+
+<PropertyReference name="stop" type="() => Promise<Blob>">
+  Stops recording and resolves with the recorded audio.
+</PropertyReference>
+
+<PropertyReference name="dispose" type="() => void">
+  Cleans up all resources (media stream, audio context, etc.) used by the
+  recorder.
+</PropertyReference>
+
+### Usage
+
+```tsx
+function CustomRecorder() {
+  const recorderRef = useRef(null);
+
+  return (
+    <div>
+      <CopilotChatAudioRecorder ref={recorderRef} />
+      <button onClick={() => recorderRef.current?.start()}>Record</button>
+      <button onClick={() => recorderRef.current?.stop()}>Stop</button>
+    </div>
+  );
+}
+```
+
+## Usage
+
+### Basic Chat Input
+
+```tsx
+function ChatInput() {
+  const [value, setValue] = useState("");
+
+  return (
+    <CopilotChatInput
+      value={value}
+      onChange={setValue}
+      onSubmitMessage={(text) => {
+        sendMessage(text);
+        setValue("");
+      }}
+      autoFocus
+    />
+  );
+}
+```
+
+### With Voice Transcription
+
+```tsx
+function VoiceInput() {
+  const [mode, setMode] = useState<"input" | "transcribe">("input");
+  const [value, setValue] = useState("");
+
+  return (
+    <CopilotChatInput
+      mode={mode}
+      value={value}
+      onChange={setValue}
+      onSubmitMessage={(text) => sendMessage(text)}
+      onStartTranscribe={() => setMode("transcribe")}
+      onCancelTranscribe={() => setMode("input")}
+      onFinishTranscribe={() => setMode("input")}
+      onFinishTranscribeWithAudio={async (blob) => {
+        const text = await transcribeAudio(blob);
+        setValue(text);
+      }}
+    />
+  );
+}
+```
+
+### With Tools Menu
+
+```tsx
+function InputWithTools() {
+  return (
+    <CopilotChatInput
+      onSubmitMessage={(text) => sendMessage(text)}
+      toolsMenu={[
+        { label: "Search the web", action: () => triggerSearch() },
+        { label: "Analyze data", action: () => triggerAnalysis() },
+        "-",
+        {
+          label: "Export",
+          items: [
+            { label: "As PDF", action: () => exportPDF() },
+            { label: "As Markdown", action: () => exportMarkdown() },
+          ],
+        },
+      ]}
+    />
+  );
+}
+```
+
+### With Stop Button During Execution
+
+```tsx
+function ChatInputWithAgent() {
+  const { agent } = useAgent();
+  const { copilotkit } = useCopilotKit();
+
+  return (
+    <CopilotChatInput
+      isRunning={agent.isRunning}
+      onSubmitMessage={(text) => {
+        agent.addMessage({
+          role: "user",
+          content: text,
+          id: crypto.randomUUID(),
+        });
+        // Drive the run through CopilotKit so registered frontend tools
+        // execute and the run is tracked for stop.
+        copilotkit.runAgent({ agent });
+      }}
+      onStop={() => copilotkit.stopAgent({ agent })}
+      autoFocus
+    />
+  );
+}
+```
+
+### Custom Layout with Children Render Prop
+
+```tsx
+function CustomLayoutInput() {
+  return (
+    <CopilotChatInput onSubmitMessage={(text) => sendMessage(text)}>
+      {({ textArea, sendButton }) => (
+        <div className="flex items-end gap-2 rounded-xl border p-2">
+          {textArea}
+          {sendButton}
+        </div>
+      )}
+    </CopilotChatInput>
+  );
+}
+```
+
+### Styled Slots
+
+```tsx
+function StyledInput() {
+  return (
+    <CopilotChatInput
+      onSubmitMessage={(text) => sendMessage(text)}
+      textArea="font-mono text-sm bg-gray-50 rounded-lg"
+      sendButton="bg-green-500 hover:bg-green-600 text-white rounded-full"
+    />
+  );
+}
+```
+
+## Behavior
+
+- **Auto-Growing Textarea**: The default textarea automatically expands as the user types, up to a maximum of 5 rows. After reaching the maximum, the textarea becomes scrollable.
+- **Layout Stacking**: When the input text spans multiple rows, the layout switches from inline (textarea and buttons side by side) to stacked (textarea above the control row containing the action buttons).
+- **Mode Switching**: Setting `mode` to `"transcribe"` replaces the textarea with the `audioRecorder` slot component. The transcription control buttons (`cancelTranscribeButton`, `finishTranscribeButton`) replace the standard send button.
+- **Controlled and Uncontrolled**: The component supports both controlled mode (via `value` and `onChange`) and uncontrolled mode (internal state management).
+- **Tools Menu**: The `toolsMenu` prop enables a declarative menu with support for flat items, separators (`"-"`), and nested submenus. The items appear in the add-menu (+) button, which always renders and is disabled when it has no items.
+- **Slot System**: Each slot prop accepts three forms -- a replacement component, a className string merged into the default, or a partial props object that extends the default component's props.

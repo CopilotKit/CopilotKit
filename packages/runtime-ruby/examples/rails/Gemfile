@@ -1,0 +1,4 @@
+source 'https://rubygems.org'
+gem 'rails', '8.1.4.1'
+gem 'copilotkit-runtime', path: '../..'
+gem 'webrick', '~> 1.8'

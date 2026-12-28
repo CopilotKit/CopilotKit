@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "description": "D6 fixtures for langgraph-python / interrupt-headless. The initial scheduling calls are shared with gen-ui-interrupt.json.",
+    "sourceFile": "harness/fixtures/d5/interrupt-headless.json",
+    "created": "2026-05-21"
+  },
+  "fixtures": [
+    {
+      "_comment": "interrupt-headless sales-call pill — second leg: confirm the slot after receiving this call's tool result.",
+      "match": {
+        "userMessage": "intro call with the sales team",
+        "toolCallId": "call_d5_schedule_sales_001",
+        "context": "langgraph-python"
+      },
+      "response": {
+        "content": "Booked: Sales intro call confirmed for the slot you picked."
+      }
+    },
+    {
+      "_comment": "interrupt-headless alice-1on1 pill — second leg: confirm the slot after receiving this call's tool result.",
+      "match": {
+        "userMessage": "1:1 with Alice",
+        "toolCallId": "call_d5_schedule_alice_001",
+        "context": "langgraph-python"
+      },
+      "response": {
+        "content": "Scheduled: 1:1 with Alice locked in for the slot you picked."
+      }
+    }
+  ]
+}

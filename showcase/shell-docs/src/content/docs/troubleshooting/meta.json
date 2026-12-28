@@ -1,0 +1,9 @@
+{
+  "title": "Troubleshooting",
+  "pages": [
+    "error-reference",
+    "error-debugging",
+    "inspector-dev-console",
+    "hook-explorer"
+  ]
+}

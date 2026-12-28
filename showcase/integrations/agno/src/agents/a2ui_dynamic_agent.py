@@ -1,0 +1,98 @@
+"""Agno agent for the Vantage Threads declarative A2UI demo."""
+
+from __future__ import annotations
+
+import json
+from contextvars import ContextVar
+
+import openai
+from _shared.a2ui_sales import (
+    SALES_ANALYST_PROMPT,
+    SALES_CATALOG_ID,
+    sales_render_tool_description,
+    with_app_context,
+)
+from ag_ui.core import Context
+from agents._header_forwarding import get_forwarded_headers
+from agno.agent.agent import Agent
+from agno.models.openai import OpenAIChat
+from agno.run import RunContext
+from dotenv import load_dotenv
+
+from tools import (
+    RENDER_A2UI_TOOL_SCHEMA,
+    build_a2ui_operations_from_tool_call,
+)
+
+load_dotenv()
+
+
+SYSTEM_PROMPT = (
+    SALES_ANALYST_PROMPT + " Pass a `context` string summarizing what to render."
+)
+app_context: ContextVar[tuple[Context, ...]] = ContextVar(
+    "a2ui_app_context", default=()
+)
+
+
+def sales_instructions() -> str:
+    return with_app_context(SYSTEM_PROMPT, app_context.get())
+
+
+def generate_a2ui(run_context: RunContext, context: str) -> str:
+    """Generate dynamic A2UI components from a brief and the app's sales data."""
+    system_prompt = with_app_context(
+        "Generate a useful dashboard UI.", app_context.get()
+    )
+    if context and context.strip():
+        system_prompt = f"{system_prompt}\n\nConversation context:\n{context}"
+
+    # Forward request-scoped headers to the secondary model, including the
+    # fixture selector used by aimock.
+    forwarded_headers = get_forwarded_headers()
+    client = openai.OpenAI(default_headers=forwarded_headers or None)
+    response = client.chat.completions.create(
+        reasoning_effort="none",
+        model="gpt-6-luna",
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": (
+                    "Generate a dynamic A2UI dashboard based on the conversation."
+                ),
+            },
+        ],
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    **RENDER_A2UI_TOOL_SCHEMA,
+                    "description": sales_render_tool_description(
+                        RENDER_A2UI_TOOL_SCHEMA["description"]
+                    ),
+                },
+            }
+        ],
+        tool_choice={
+            "type": "function",
+            "function": {"name": "render_a2ui"},
+        },
+    )
+
+    choice = response.choices[0]
+    if choice.message.tool_calls:
+        args = json.loads(choice.message.tool_calls[0].function.arguments)
+        args["catalogId"] = SALES_CATALOG_ID
+        result = build_a2ui_operations_from_tool_call(args)
+        return json.dumps(result)
+
+    return json.dumps({"error": "LLM did not call render_a2ui"})
+
+
+agent = Agent(
+    model=OpenAIChat(reasoning_effort="none", id="gpt-6-luna", timeout=120),
+    tools=[generate_a2ui],
+    tool_call_limit=4,
+    instructions=sales_instructions,
+)

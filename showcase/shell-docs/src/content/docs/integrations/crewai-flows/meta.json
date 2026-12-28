@@ -1,0 +1,12 @@
+{
+  "title": "CrewAI Flows",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart",
+    "---CrewAI Flows---",
+    "advanced",
+    "multi-agent-flows"
+  ]
+}

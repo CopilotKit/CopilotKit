@@ -1,0 +1,353 @@
+---
+title: Interactive messages and approvals
+nav_title: Interactive messages and approvals
+icon: "lucide/MousePointerClick"
+description: Render portable Slack and Teams UI, handle actions, and resume interrupted agent runs without blocking a managed delivery.
+doc_type: how-to
+---
+
+Channels JSX renders portable components as native channel UI. Use it for
+buttons, summaries, and human approval without maintaining provider payloads
+by hand.
+
+<FrontendOnly frontend="slack">
+
+On Slack, Channels JSX renders as Block Kit. Button clicks return as
+`block_actions` events through the signed managed webhook.
+
+<Callout type="info" title="Use the current Slack manifest">
+  Newly generated Slack manifests enable **Interactivity** and configure the
+  managed callback URL. If the app came from an older manifest, do these steps
+  before you test buttons:
+
+  1. Open the Channel in Intelligence.
+  2. Copy the generated manifest from its Slack setup instructions.
+  3. Apply the manifest to the app and reinstall the app.
+  4. Paste the current Bot User OAuth token into Intelligence.
+
+  See [Configure the Channel in Intelligence](/channels/intelligence).
+</Callout>
+
+</FrontendOnly>
+
+<FrontendOnly frontend="teams">
+
+On Microsoft Teams, Channels JSX renders as Adaptive Cards. Buttons render with
+`Action.Submit`, and clicks return to the managed connection as message
+activities. A Teams `Action.Submit` activity can arrive without a source
+message ref; in that case, `message.ref.id` is empty.
+
+</FrontendOnly>
+
+## Enable Channels JSX
+
+The package is ESM-only. Keep `"type": "module"` in `package.json` and add:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "jsx": "react-jsx",
+    "jsxImportSource": "@copilotkit/channels",
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["*.ts", "*.tsx"]
+}
+```
+
+## Post a native action
+
+Define a named component and register it on the Channel:
+
+```tsx title="approval-card.tsx"
+import {
+  Actions,
+  Button,
+  Header,
+  Message,
+  Section,
+} from "@copilotkit/channels/ui";
+
+export function ApprovalCard({ summary }: { summary: string }) {
+  return (
+    <Message>
+      <Header>Approval required</Header>
+      <Section>{summary}</Section>
+      <Actions>
+        <Button
+          style="primary"
+          value={{ approved: true }}
+          onClick={async ({ thread, message, action }) => {
+            const value = action.value;
+            if (value === undefined) {
+              await thread.post(
+                "The approval value was missing. Please try again.",
+              );
+              return;
+            }
+
+            // Refuses a click that may not resume, before the card changes.
+            await thread.assertCanResume();
+
+            if (message.ref.id) {
+              try {
+                await thread.update(
+                  message.ref,
+                  <Message>
+                    <Header>Approved</Header>
+                    <Section>{summary}</Section>
+                  </Message>,
+                );
+              } catch {
+                // Updating the card is best-effort; always resume the agent.
+              }
+            }
+            await thread.resume(value);
+          }}
+        >
+          Approve
+        </Button>
+        <Button
+          style="danger"
+          value={{ approved: false }}
+          onClick={async ({ thread, message, action }) => {
+            const value = action.value;
+            if (value === undefined) {
+              await thread.post(
+                "The approval value was missing. Please try again.",
+              );
+              return;
+            }
+
+            // Refuses a click that may not resume, before the card changes.
+            await thread.assertCanResume();
+
+            if (message.ref.id) {
+              try {
+                await thread.update(
+                  message.ref,
+                  <Message>
+                    <Header>Rejected</Header>
+                    <Section>{summary}</Section>
+                  </Message>,
+                );
+              } catch {
+                // Updating the card is best-effort; always resume the agent.
+              }
+            }
+            await thread.resume(value);
+          }}
+        >
+          Reject
+        </Button>
+      </Actions>
+    </Message>
+  );
+}
+```
+
+<FrontendOnly frontend="slack">
+
+```tsx title="channel.tsx"
+import { createChannel } from "@copilotkit/channels";
+import { ApprovalCard } from "./approval-card.js";
+import { makeAgent } from "./agent.js";
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing ${name}`);
+  return value;
+}
+
+const channel = createChannel({
+  name: required("CHANNEL_CODE"),
+  identifyUser: "platform",
+  agent: makeAgent,
+  components: [ApprovalCard],
+});
+
+channel.onInterrupt<{ summary: string }>(
+  "on_interrupt",
+  async ({ payload, thread }) => {
+    await thread.post(<ApprovalCard summary={payload.summary} />);
+  },
+);
+```
+
+</FrontendOnly>
+
+<FrontendOnly frontend="teams">
+
+```tsx title="channel.tsx"
+import { createChannel } from "@copilotkit/channels";
+import { ApprovalCard } from "./approval-card.js";
+import { makeAgent } from "./agent.js";
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing ${name}`);
+  return value;
+}
+
+const channel = createChannel({
+  name: required("CHANNEL_CODE"),
+  identifyUser: "platform",
+  agent: makeAgent,
+  components: [ApprovalCard],
+});
+
+channel.onInterrupt<{ summary: string }>(
+  "on_interrupt",
+  async ({ payload, thread }) => {
+    await thread.post(<ApprovalCard summary={payload.summary} />);
+  },
+);
+```
+
+</FrontendOnly>
+
+Registration lets the action registry rebuild a named component when a later
+click arrives. Keep component props JSON-serializable.
+
+Treat an interaction message as updateable only when `message.ref.id` is
+non-empty. The card update in this example is best-effort: a missing ref or a
+failed update must not prevent `thread.resume(value)` from continuing the
+approval.
+
+`thread.assertCanResume()` applies the same rules as `resume` and consumes
+nothing, so a refused click throws before the card changes. Let the error
+propagate: the SDK refuses the click and logs why. On Slack, including managed
+Slack, the person who clicked also sees a private message saying why, as they
+do in WhatsApp and in a Teams personal chat, where a reply is already private.
+In a Teams group chat or channel and on Discord the refusal is only logged,
+because there is no reply limited to the clicker, so the click appears to do
+nothing. A `catch` around either call hides the refusal.
+
+Only one control posted during a run can resume it, whether `onInterrupt` or a
+tool posted it. Once Approve has resumed the run, Reject and a second click on
+Approve are refused as already answered, even while the resumed run is still
+going. Two clicks at the same moment can both pass `assertCanResume`, so both
+can update the card and it can show the choice that lost, but only one resumes.
+
+## Choose who can approve
+
+By default only the provider account that started the run can resume it. To let
+anyone in the conversation approve, pass the same option to both calls:
+
+```ts
+await thread.assertCanResume({ answerableBy: "conversation" });
+// update the card
+await thread.resume(value, { answerableBy: "conversation" });
+```
+
+The check matches the account id that started the chain, whatever its kind, so
+a chain started by a bot can be resumed only by that bot. If people should
+approve bot-started runs, pass `answerableBy: "conversation"`. The same applies
+to a run whose starting account has no id: without the option, clicks on its
+cards are refused.
+
+### Migrating to initiator-only approvals
+
+Earlier versions let anyone in the conversation resume. After upgrading:
+
+- Pass `answerableBy: "conversation"` to `resume` wherever a teammate is meant
+  to approve, or the click is refused. Cards already posted follow the new
+  default too.
+- Add `await thread.assertCanResume()` before anything a refused click must not
+  do, passing the same `answerableBy` value as `resume`. For teammate approvals,
+  use `await thread.assertCanResume({ answerableBy: "conversation" })`. A handler
+  that updates the card and then calls `resume` would otherwise show "Approved"
+  on a click that was refused.
+- Don't swallow errors from `resume`. Refusals reach the SDK as errors with
+  stable codes: `channel_action_not_initiator`,
+  `channel_action_already_claimed`, and `channel_choice_initiator_unknown`.
+- A second control of a run no longer starts a second resumed run. Cards posted
+  before the upgrade keep the old limit: each control is one-use, so two
+  different controls on such a card can still each resume.
+- `awaitChoice` inside a resumed run now belongs to the person who started the
+  chain, not whoever resumed it.
+
+## Use post-and-resume for managed approvals
+
+Managed deliveries cannot wait inside `thread.awaitChoice()`. The click arrives
+as a separate claimed delivery, so blocking the first delivery would prevent the
+approval from being processed.
+
+For an agent that emits the SDK-supported `on_interrupt` event, the safe flow
+is:
+
+1. The agent emits an `on_interrupt` event.
+2. `channel.onInterrupt` posts the registered component and returns.
+3. Intelligence acknowledges the original turn.
+4. A later click calls `thread.assertCanResume()`, updates the card when
+   possible, and calls `thread.resume(value)`.
+5. The SDK re-enters the agent with the approval result.
+
+To check the flow, ask the agent for an action that needs approval. The
+**Approval required** card appears. Click **Approve**. The card changes to
+**Approved**, and the agent continues with `{ approved: true }`.
+
+The selected agent framework decides how it emits and consumes the interrupt.
+Follow its [human-in-the-loop guide](/human-in-the-loop) for the agent-side
+interrupt; keep the Channel handler limited to portable presentation and
+`resume`.
+
+<Callout type="info" title="Framework interrupt support is not universal">
+  Only a DeepAgent tool-driven approval is tested on the managed path. It emits
+  `on_interrupt`, returns from delivery, then resumes from a later interaction.
+  For every other backend, follow its human-in-the-loop guide. Then run a real
+  provider test and make sure that:
+
+  - the interrupt reaches `onInterrupt`
+  - the handler returns
+  - the later click calls `resume`
+  - the agent consumes the value
+
+  The default `sanitizeAgentEvents` behavior repairs a known event-validation
+  issue. It does not add framework interrupt support.
+</Callout>
+
+<Callout type="info" title="Restart durability for callbacks">
+  On the managed connection, the SDK stores action snapshots in Intelligence by
+  default. A click on a card from a registered component still runs after a
+  restart. Pass `createChannel({ store: { adapter } })` only to use your own
+  backend. See [Persistence and scaling](/channels/persistence-and-scaling).
+</Callout>
+
+## Capability differences
+
+Text and sections are the portable baseline. Interactive behavior also depends
+on the selected provider's app configuration:
+
+<FrontendOnly frontend="slack">
+
+- Slack can deliver buttons, selects, and inputs through Block Kit. Current
+  generated manifests enable Interactivity; for an older app, open the Channel
+  in Intelligence, apply the generated manifest from its Slack setup
+  instructions, and reinstall it. See
+  [Configure the Channel in Intelligence](/channels/intelligence).
+
+</FrontendOnly>
+
+<FrontendOnly frontend="teams">
+
+- Teams can deliver `Action.Submit` buttons in Adaptive Cards as message
+  activities.
+
+</FrontendOnly>
+
+Other provider-specific features remain capability-gated:
+
+- Incoming reactions can be handled when Intelligence delivers them, and the
+  managed adapter supports adding or removing documented portable reactions.
+- Modal open/submit callbacks are direct-adapter capabilities, not part of the
+  managed Slack or Teams realtime path.
+- Ephemeral messages, conversation titles, and suggested prompts may return
+  `{ ok: false }`; check the result when your workflow depends on them.
+
+Use the [JSX callback reference](/reference/channels/types/JSXCallbacks) for
+handler arguments and the [Thread API](/reference/channels/classes/Thread) for
+post, update, and resume signatures.

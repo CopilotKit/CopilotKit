@@ -1,0 +1,40 @@
+name: "Security: Fork PR Alert"
+
+on:
+  # Fork pull_request tokens are read-only, and GitHub blocks
+  # pull_request_target on public repositories by default. So this API-only
+  # monitor polls from the default branch. It never checks out or runs PR code.
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Print what would be posted, post nothing"
+        type: boolean
+        default: true
+
+permissions: {}
+
+# Two runs at once could both post the same alert.
+concurrency:
+  group: fork-pr-alert
+  cancel-in-progress: false
+
+jobs:
+  fork-pr-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # find the last successful run
+      contents: read # check out the script from this repository
+      pull-requests: write # read PRs and comment on them
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Check for suspicious patterns
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: node .github/scripts/fork-pr-alert.mjs

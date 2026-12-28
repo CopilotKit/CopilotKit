@@ -1,0 +1,22 @@
+```tsx title="layout.tsx"
+import "./globals.css";
+import { ReactNode } from "react";
+import { CopilotKit } from "@copilotkit/react-core/v2"; // [!code highlight]
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        {/* Point the provider at your Copilot Runtime endpoint */}
+        {/* [!code highlight:6] */}
+        <CopilotKit
+          runtimeUrl="/api/copilotkit"
+          agent="sample_agent" // the name of the agent you want to use
+        >
+          {children}
+        </CopilotKit>
+      </body>
+    </html>
+  );
+}
+```

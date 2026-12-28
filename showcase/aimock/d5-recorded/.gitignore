@@ -1,0 +1,4 @@
+# aimock writes per-call fixture files to `recorded/` while it runs in
+# `--record` mode (see showcase/docker-compose.record.yml). Anything left
+# in `recorded/` is recording-session scratch and must not be committed.
+recorded/

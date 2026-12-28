@@ -1,0 +1,246 @@
+<Steps>
+  <Step>
+    ### Import the hook
+
+    First, import `useAgent` from the v2 package:
+
+    ```tsx title="page.tsx"
+    import { useAgent } from "@copilotkit/react-core/v2"; // [!code highlight]
+    ```
+
+  </Step>
+
+  <Step>
+    ### Access your agent
+
+    Call the hook to get a reference to your agent:
+
+    ```tsx title="page.tsx"
+    export function AgentInfo() {
+      const { agent } = useAgent(); // [!code highlight]
+
+      return (
+        <div>
+          {/* [!code highlight:4] */}
+          <p>Agent ID: {agent.agentId}</p>
+          <p>Thread ID: {agent.threadId}</p>
+          <p>Status: {agent.isRunning ? "Running" : "Idle"}</p>
+          <p>Messages: {agent.messages.length}</p>
+        </div>
+      );
+    }
+    ```
+
+    <Callout type="info">
+      Without an `agentId`, the hook uses the agent of the surrounding chat, then the provider's agent, then the agent named `default`. To use another agent, pass its id:
+      ```ts
+      const { agent } = useAgent({ agentId: "myAgent" });
+      ```
+    </Callout>
+
+    The hook will throw an error if no agent is configured, so you can safely use `agent` without null checks.
+
+  </Step>
+
+  <Step>
+    ### Display messages
+
+    Access the agent's conversation history:
+
+    ```tsx title="page.tsx"
+    export function MessageList() {
+      const { agent } = useAgent();
+
+      return (
+        <div>
+          {/* [!code highlight:6] */}
+          {agent.messages.map((msg) => (
+            <div key={msg.id}>
+              <strong>{msg.role}:</strong>
+              <span>{typeof msg.content === "string" ? msg.content : null}</span>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    ```
+
+  </Step>
+
+  <Step>
+    ### Show running status
+
+    Add a loading indicator when the agent is running:
+
+    ```tsx title="page.tsx"
+    export function AgentStatus() {
+      const { agent } = useAgent();
+
+      return (
+        <div>
+          {/* [!code highlight:8] */}
+          {agent.isRunning ? (
+            <div>
+              <div className="spinner" />
+              <span>Agent is running...</span>
+            </div>
+          ) : (
+            <span>Ready</span>
+          )}
+        </div>
+      );
+    }
+    ```
+
+  </Step>
+
+  <Step>
+    ### Run the agent
+
+    Use `copilotkit.runAgent()` to trigger your agent programmatically:
+
+    ```tsx title="page.tsx"
+    import { useAgent } from "@copilotkit/react-core/v2";
+    import { useCopilotKit } from "@copilotkit/react-core/v2";
+    import { randomUUID } from "@copilotkit/react-core/v2";
+
+    export function RunAgent() {
+      const { agent } = useAgent();
+      // [!code highlight:1]
+      const { copilotkit } = useCopilotKit();
+
+      const handleRun = async () => {
+        agent.addMessage({
+          id: randomUUID(),
+          role: "user",
+          content: "Hello, agent!",
+        });
+
+        // [!code highlight:1]
+        await copilotkit.runAgent({ agent });
+      };
+
+      return <button onClick={handleRun}>Send</button>;
+    }
+    ```
+
+    `copilotkit.runAgent()` orchestrates the full agent lifecycle: executing frontend tools, handling follow-up runs, and streaming results. This is the same method `<CopilotChat />` uses internally.
+
+    Click **Send**. `MessageList` shows "Hello, agent!" and then the reply of the agent. While the agent runs, `AgentStatus` shows "Agent is running...". When the run ends, it shows "Ready".
+
+  </Step>
+</Steps>
+
+## Working with State
+
+Agents expose their state through the `agent.state` property. This state is shared between your application and the agent - both can read and modify it.
+
+### Reading State
+
+Access your agent's current state:
+
+```tsx title="page.tsx"
+export function StateDisplay() {
+  const { agent } = useAgent();
+
+  return (
+    <div>
+      <h3>Agent State</h3>
+      {/* [!code highlight:1] */}
+      <pre>{JSON.stringify(agent.state, null, 2)}</pre>
+
+      {/* Access specific properties */}
+      {/* [!code highlight:2] */}
+      {agent.state.user_name && <p>User: {agent.state.user_name}</p>}
+      {agent.state.preferences && (
+        <p>Preferences: {JSON.stringify(agent.state.preferences)}</p>
+      )}
+    </div>
+  );
+}
+```
+
+Your component automatically re-renders when the agent's state changes.
+
+### Updating State
+
+Update state that your agent can access:
+
+```tsx title="page.tsx"
+export function ThemeSelector() {
+  const { agent } = useAgent();
+
+  const updateTheme = (theme: string) => {
+    // [!code highlight:4]
+    agent.setState({
+      ...agent.state,
+      user_theme: theme,
+    });
+  };
+
+  return (
+    <div>
+      {/* [!code highlight:2] */}
+      <button onClick={() => updateTheme("dark")}>Dark Mode</button>
+      <button onClick={() => updateTheme("light")}>Light Mode</button>
+      <p>Current: {agent.state.user_theme || "default"}</p>
+    </div>
+  );
+}
+```
+
+State updates are immediately available to your agent in its next execution.
+
+## Subscribing to Agent Events
+
+You can subscribe to agent events using the `subscribe()` method. This is useful for logging, monitoring, or responding to specific agent behaviors.
+
+### Basic Event Subscription
+
+```tsx title="page.tsx"
+import { useEffect } from "react";
+import { useAgent } from "@copilotkit/react-core/v2";
+import type { AgentSubscriber } from "@copilotkit/react-core/v2";
+
+export function EventLogger() {
+  const { agent } = useAgent();
+
+  useEffect(() => {
+    // [!code highlight:15]
+    const subscriber: AgentSubscriber = {
+      onCustomEvent: ({ event }) => {
+        console.log("Custom event:", event.name, event.value);
+      },
+      onRunStartedEvent: () => {
+        console.log("Agent started running");
+      },
+      onRunFinalized: () => {
+        console.log("Agent finished running");
+      },
+      onStateChanged: (state) => {
+        console.log("State changed:", state);
+      },
+    };
+
+    // [!code highlight:2]
+    const { unsubscribe } = agent.subscribe(subscriber);
+    return () => unsubscribe();
+  }, [agent]);
+
+  return null;
+}
+```
+
+### Available Events
+
+The `AgentSubscriber` interface provides:
+
+- **`onCustomEvent`** - Custom events emitted by the agent
+- **`onRunStartedEvent`** - Agent starts running
+- **`onRunFinalized`** - Agent finishes running
+- **`onStateChanged`** - Agent's state changes
+- **`onMessagesChanged`** - Messages are added or modified
+
+## Rendering Tool Calls
+
+To render tool calls in your own message list, see [Headless UI](/custom-look-and-feel/headless-ui).

@@ -1,0 +1,11 @@
+{
+  "title": "Pydantic AI",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart",
+    "---Pydantic AI---",
+    "multi-agent-flows"
+  ]
+}

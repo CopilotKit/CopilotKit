@@ -1,0 +1,9 @@
+{
+  "title": "Agno",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart"
+  ]
+}

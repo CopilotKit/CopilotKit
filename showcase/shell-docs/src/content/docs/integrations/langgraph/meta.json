@@ -1,0 +1,20 @@
+{
+  "title": "LangChain",
+  "root": true,
+  "pages": [
+    "index",
+    "---Basics---",
+    {
+      "title": "AG-UI Streams",
+      "defaultOpen": true,
+      "pages": ["threads-import"]
+    },
+    "---LangGraph---",
+    "agent-app-context",
+    "configurable",
+    "subgraphs",
+    "guardrails",
+    "deploy-agentcore",
+    "deploy-langsmith"
+  ]
+}

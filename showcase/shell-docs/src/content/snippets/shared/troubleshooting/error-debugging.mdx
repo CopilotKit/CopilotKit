@@ -1,0 +1,124 @@
+# How to Debug Errors
+
+When a chat request fails, you need to see the error. In development, show it in the UI. In production, send it to your error tracker with `onError`.
+
+## Quick Setup
+
+```tsx
+import { CopilotKit } from "@copilotkit/react-core/v2";
+
+export default function App() {
+  return (
+    <CopilotKit
+      runtimeUrl="<your-runtime-url>"
+      showDevConsole={true} // [!code highlight]
+    >
+      {/* Your app */}
+    </CopilotKit>
+  );
+}
+```
+
+`showDevConsole` shows error banners and toasts only. To inspect AG-UI events, use the Inspector, which `enableInspector` controls.
+
+<Callout type="warning">
+  Avoid showing the dev console in production as it exposes internal error details to end users.
+</Callout>
+
+## Programmatic Error Handling (v2)
+
+The v2 API provides an `onError` callback on both `CopilotKitProvider` and `CopilotChat` for programmatic error handling. No `publicApiKey` is required.
+
+### Provider-Level Error Handling
+
+Catches all errors across the entire application:
+
+```tsx
+import { CopilotKitProvider } from "@copilotkit/react-core/v2";
+
+<CopilotKitProvider
+  runtimeUrl="/api/copilotkit"
+  onError={(event) => {
+    // event.code — error type (e.g. "runtime_info_fetch_failed", "agent_run_failed")
+    // event.error — the Error object
+    // event.context — additional context (agentId, toolName, etc.)
+    console.error(`[CopilotKit ${event.code}]`, event.error.message);
+    errorTracker.capture(event);
+  }}
+>
+  <App />
+</CopilotKitProvider>
+```
+
+### Chat-Level Error Handling
+
+This handler is scoped to a specific chat's agent and fires in addition to the provider-level handler:
+
+```tsx
+import { CopilotChat } from "@copilotkit/react-core/v2";
+
+<CopilotChat
+  agentId="my-agent"
+  onError={(event) => {
+    showToast(`Agent error: ${event.error.message}`);
+  }}
+/>
+```
+
+### Errors Replayed From Thread History
+
+Connecting to an existing thread replays its history, including a `RUN_ERROR` from an earlier run. `onError` receives that error with the code `agent_run_error_event`, like a live failure. `event.context.phase` tells them apart: `"live"` for a run happening now, `"replay"` for thread history, and `"unknown"` when the connection can't tell.
+
+If your handler shows a banner, skip only `"replay"`. Keep `"unknown"` visible, so a live failure is never hidden:
+
+```tsx
+import {
+  CopilotKitProvider,
+  CopilotKitCoreErrorCode,
+} from "@copilotkit/react-core/v2";
+
+<CopilotKitProvider
+  runtimeUrl="/api/copilotkit"
+  onError={(event) => {
+    errorTracker.capture(event); // Still record every error.
+    if (
+      event.code === CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT &&
+      event.context.phase === "replay"
+    ) {
+      return; // An earlier run's failure, replayed on connect.
+    }
+    showErrorBanner(event.error.message);
+  }}
+>
+  <App />
+</CopilotKitProvider>
+```
+
+### Error Codes
+
+| Code | Description |
+|------|-------------|
+| `runtime_info_fetch_failed` | Could not reach the runtime `/info` endpoint |
+| `agent_connect_failed` | Agent connection (thread setup) failed |
+| `agent_run_failed` | Agent run rejected (e.g. network error) |
+| `agent_run_failed_event` | Agent's `onRunFailed` subscriber fired |
+| `agent_run_error_event` | Agent sent a `RUN_ERROR` event |
+| `tool_argument_parse_failed` | Tool call arguments were not valid JSON |
+| `tool_handler_failed` | A frontend tool handler threw an error |
+
+<Callout type="info">
+  Need to see the raw AG-UI events flowing between runtime and client? Use the [AG-UI Event Inspector](/troubleshooting/event-inspector) in VS Code for a live, filterable event stream.
+</Callout>
+
+<Callout type="info">
+  Need to see the full event pipeline (what events your agent emits, whether they reach the client, and where they're dropped)? See [Debug Mode](/troubleshooting/debug-mode) for detailed AG-UI event logging.
+</Callout>
+
+## Troubleshooting
+
+### Development Debugging Issues
+
+- **Dev console not showing:**
+  - Confirm `showDevConsole={true}`
+  - Check for JavaScript errors in the browser console
+  - Make sure that no CSS is hiding the error banner

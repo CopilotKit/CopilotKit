@@ -1,0 +1,13 @@
+{
+  "title": "AWS Strands",
+  "root": true,
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart",
+    "---AWS Strands---",
+    "deploy-agentcore",
+    "---Intelligence---",
+    "threads-import"
+  ]
+}
