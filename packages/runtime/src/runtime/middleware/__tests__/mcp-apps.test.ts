@@ -197,6 +197,12 @@ test("unknown and disallowed proxy requests never reach the network or agent", a
     });
     for (const request of [
       { serverId: "unknown", method: "resources/read" },
+      {
+        serverId: "unknown",
+        serverHash: getServerHash({ type: "http", url: fixture.url }),
+        method: "tools/call",
+        params: { name: "card" },
+      },
       { serverId: "cards", method: "tools/list" },
     ]) {
       const events = await firstValueFrom(

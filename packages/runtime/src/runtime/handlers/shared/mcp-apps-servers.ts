@@ -90,15 +90,13 @@ export class CopilotKitMCPAppsMiddleware extends MCPAppsMiddleware {
           const serverId = "serverId" in request ? request.serverId : undefined;
           const serverHash =
             "serverHash" in request ? request.serverHash : undefined;
-          const named =
-            typeof serverId === "string" && serverId
-              ? this.#servers.filter((server) => server.serverId === serverId)
-              : [];
-          const matches = named.length
-            ? named
-            : this.#servers.filter(
-                (server) => getServerHash(server) === serverHash,
-              );
+          // An explicit ID selects an account. Only use the endpoint hash
+          // when the widget supplied no ID.
+          const matches = this.#servers.filter((server) =>
+            serverId !== undefined
+              ? server.serverId === serverId
+              : getServerHash(server) === serverHash,
+          );
           if (matches.length !== 1)
             throw new Error("Unknown or ambiguous MCP server");
           const server = matches[0];
@@ -184,7 +182,7 @@ async function callVisibleTool(server: MCPClientConfig, request: unknown) {
         return await client.callTool(params);
       }
       cursor = page.nextCursor;
-      if (!cursor || seen.has(cursor)) break;
+      if (!cursor || seen.has(cursor) || seen.size >= 99) break;
       seen.add(cursor);
     } while (cursor);
     throw new Error("Tool not visible to apps");

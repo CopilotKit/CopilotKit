@@ -221,6 +221,25 @@ is deterministic. Both packed libraries contain net8.0 assemblies. CI installs
 .NET 8 and runs the same tests and complete shared suite. This does not prove
 hosted-model, browser, or deployed-platform behavior.
 
+## MCP widget tool visibility
+
+[SEP-1865](https://github.com/modelcontextprotocol/ext-apps/blob/v2.2.0/specification/2026-01-26/apps.mdx#visibility)
+requires separate checks for model discovery and app calls. Omitted visibility
+allows both. An explicit list must contain the caller.
+
+At `e5f18af973`, the TypeScript runtime denied model-only and empty visibility.
+The previous assertions tried to read `content[0]` from the denial in
+[CI](https://github.com/CopilotKit/CopilotKit/actions/runs/52380093595/job/162018343627).
+With the corrected assertions, the same two cases failed locally in Python,
+Go, Ruby Rack and .NET with `Only app-visible tools may execute from the widget`
+(`1 !== 0`). Each proxy now checks the listing on the authenticated session
+before executing a widget tool. The tests check the response, tool call count
+and absence of an extra model turn.
+
+The five cases passed on all five local drivers with the commands below
+and `CASE_FILTER=mcp-apps.visibility`. The .NET 8 driver ran with
+`dotnet --roll-forward Major` on .NET 9. This covers local sockets.
+
 ## MCP model visibility and account selection
 
 Baseline: `f2926a54e3c0b2140b95c3bd984c1ac6c0d96649`.
@@ -230,10 +249,8 @@ The five `mcp-apps.visibility-*` cases cover omitted, model, app, both, and empt
 Before the fixes, `mcp-apps.visibility-app` failed in Python, Go, Ruby, and .NET:
 `Explicit visibility must include model before a tool enters model input` (`true !== false`).
 Discovery now excludes a tool when its explicit visibility does not include `model`.
-The cases also call each tool through the iframe proxy and require a tool result without another agent invocation.
-This preserves UI access independently of model visibility.
-The released TypeScript MCP Apps middleware already passes these cases.
-The source contract is the MCP Apps tool `_meta.ui.visibility` field and upstream middleware 0.1.0.
+The original cases also required every iframe call to succeed. The widget execution
+checks below correct that assumption.
 
 The four `mcp-apps.server-selection-*` cases register two accounts at one URL with distinct credential headers.
 Before the fixes, every native runtime sent requests for an ambiguous hash and for an unknown explicit ID.

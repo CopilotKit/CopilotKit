@@ -51,6 +51,27 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
 {
     public string Description => next.Description;
     private sealed record UiTool(JsonObject Tool, McpAppServer Server, string ResourceUri);
+    private static async IAsyncEnumerable<JsonObject> VisibleTools(
+        McpHttpSession session, string audience, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? cursor = null; var seen = new HashSet<string>(StringComparer.Ordinal);
+        do
+        {
+            var response = await session.RequestAsync("tools/list", cursor is null ? new JsonObject() : new JsonObject { ["cursor"] = cursor }, cancellationToken);
+            if (response?["tools"] is not JsonArray listed) throw new RuntimeRequestException(502, "MCP server returned an invalid tool list");
+            foreach (var tool in listed.OfType<JsonObject>())
+            {
+                var meta = tool["_meta"] as JsonObject;
+                var ui = meta?["ui"] as JsonObject;
+                if (ui?.ContainsKey("visibility") == true &&
+                    (ui["visibility"] is not JsonArray visibility || !visibility.Any(value => A2UIValidation.Text(value) == audience))) continue;
+                yield return tool;
+            }
+            cursor = A2UIValidation.Text(response["nextCursor"]);
+            if (cursor is not null && (!seen.Add(cursor) || seen.Count > 100)) throw new RuntimeRequestException(502, "MCP pagination limit exceeded");
+        } while (cursor is not null);
+    }
+
     public async IAsyncEnumerable<JsonObject> RunAsync(JsonObject input, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         if (input["forwardedProps"]?["__proxiedMCPRequest"] is JsonObject proxy)
@@ -66,6 +87,18 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
                 var server = matches.Length == 1 ? matches[0] : throw new RuntimeRequestException(404, "Unknown or ambiguous MCP server");
                 await using var session = new McpHttpSession(server, httpClient);
                 await session.InitializeAsync(cancellationToken);
+                if (method == "tools/call")
+                {
+                    var name = A2UIValidation.Text(proxy["params"]?["name"]);
+                    var allowed = false;
+                    await foreach (var tool in VisibleTools(session, "app", cancellationToken))
+                    {
+                        if (name is null || A2UIValidation.Text(tool["name"]) != name) continue;
+                        allowed = true;
+                        break;
+                    }
+                    if (!allowed) throw new RuntimeRequestException(403, "Tool not visible to apps");
+                }
                 result = await session.RequestAsync(method, proxy["params"] as JsonObject, cancellationToken, notification: method == "notifications/message");
                 if (method == "notifications/message") result = new JsonObject { ["success"] = true };
             }
@@ -81,25 +114,15 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
             {
                 await using var session = new McpHttpSession(server, httpClient);
                 await session.InitializeAsync(cancellationToken);
-                string? cursor = null; var seen = new HashSet<string>(StringComparer.Ordinal);
-                do
+                await foreach (var tool in VisibleTools(session, "model", cancellationToken))
                 {
-                    var response = await session.RequestAsync("tools/list", cursor is null ? new JsonObject() : new JsonObject { ["cursor"] = cursor }, cancellationToken);
-                    if (response?["tools"] is not JsonArray listed) throw new RuntimeRequestException(502, "MCP server returned an invalid tool list");
-                    foreach (var tool in listed.OfType<JsonObject>())
-                    {
-                        var meta = tool["_meta"] as JsonObject;
-                        var ui = meta?["ui"] as JsonObject;
-                        if (ui?.ContainsKey("visibility") == true &&
-                            (ui["visibility"] is not JsonArray visibility || !visibility.Any(value => A2UIValidation.Text(value) == "model"))) continue;
-                        var resource = A2UIValidation.Text(ui?["resourceUri"]) ?? A2UIValidation.Text(meta?["ui/resourceUri"]);
-                        if (resource is null || A2UIValidation.Text(tool["name"]) is not { } name) continue;
-                        tools.Add(new UiTool(new JsonObject { ["name"] = name, ["description"] = (A2UIValidation.Text(tool["description"]) ?? "") + "\n[UI Resource: " + resource + "]", ["parameters"] = tool["inputSchema"]?.DeepClone() ?? new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() } }, server, resource));
-                        if (tools.Count > 1000) throw new RuntimeRequestException(502, "MCP tool limit exceeded");
-                    }
-                    cursor = A2UIValidation.Text(response["nextCursor"]);
-                    if (cursor is not null && (!seen.Add(cursor) || seen.Count > 100)) throw new RuntimeRequestException(502, "MCP pagination limit exceeded");
-                } while (cursor is not null);
+                    var meta = tool["_meta"] as JsonObject;
+                    var ui = meta?["ui"] as JsonObject;
+                    var resource = A2UIValidation.Text(ui?["resourceUri"]) ?? A2UIValidation.Text(meta?["ui/resourceUri"]);
+                    if (resource is null || A2UIValidation.Text(tool["name"]) is not { } name) continue;
+                    tools.Add(new UiTool(new JsonObject { ["name"] = name, ["description"] = (A2UIValidation.Text(tool["description"]) ?? "") + "\n[UI Resource: " + resource + "]", ["parameters"] = tool["inputSchema"]?.DeepClone() ?? new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() } }, server, resource));
+                    if (tools.Count > 1000) throw new RuntimeRequestException(502, "MCP tool limit exceeded");
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception) { report?.Invoke("mcp.discovery_failed"); }
