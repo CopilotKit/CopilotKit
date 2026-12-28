@@ -1,4 +1,8 @@
-import { ɵMcpAppHost } from "@copilotkit/core/mcp-apps/activity";
+import { CopilotKitCore } from "@copilotkit/core";
+import {
+  MCPAppsActivityContentSchema,
+  ɵMcpAppHost,
+} from "@copilotkit/core/mcp-apps/activity";
 import * as renderer from "@copilotkit/core/mcp-apps";
 import type { AbstractAgent } from "@ag-ui/client";
 
@@ -11,6 +15,30 @@ let turns = 0;
 interface Request {
   method: string;
   params: { uri?: string; name?: string };
+}
+
+export async function mountRuntime() {
+  const core = new CopilotKitCore({
+    runtimeUrl: location.origin + "/api/copilotkit",
+    runtimeTransport: "rest",
+    deferInitialConnection: true,
+  });
+  await core.reconnect();
+  const agent = core.getAgent("default");
+  if (!agent) throw new Error("Missing runtime agent");
+  await core.runAgent({ agent });
+  const activity = agent.messages.find(
+    (message) =>
+      message.role === "activity" && message.activityType === "mcp-apps",
+  );
+  if (activity?.role !== "activity") throw new Error("Missing MCP activity");
+  const app = new ɵMcpAppHost({
+    host: core,
+    importRenderer: async () => renderer,
+  });
+  app.setAgent(agent);
+  app.setContent(MCPAppsActivityContentSchema.parse(activity.content));
+  app.setContainer(document.querySelector("main")!);
 }
 
 export function mount(
@@ -68,11 +96,6 @@ export function mount(
           newMessages: [],
         };
       }
-      if (request.params.name === "restricted")
-        return {
-          result: { error: "Tool not visible to apps" },
-          newMessages: [],
-        };
       if (request.method !== "tools/call" || request.params.name !== "lookup")
         throw Error("Unexpected tool");
       return {

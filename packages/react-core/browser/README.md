@@ -11,15 +11,16 @@ Run just these cases with
 
 The host loads the built core package. The view in `packages/core/browser`
 uses core's installed `@modelcontextprotocol/ext-apps` SDK. Playwright drives
-real nested iframes and JSON-RPC over postMessage. The local agent fixture
-supplies resources, tool results and a fixed sampling response. No model,
-API key or external server is required.
+real nested iframes and JSON-RPC over postMessage. No model, API key or
+external server is required.
 
 These tests cover the host side of the
 [2026-01-26 specification](https://github.com/modelcontextprotocol/ext-apps/blob/v2.2.0/specification/2026-01-26/apps.mdx)
-and optional SDK features. Runtime tests check discovery and tool visibility
-against a local MCP server. Keep the two boundaries separate so browser tests
-stay deterministic.
+and optional SDK features. One test runs the built CopilotKit Runtime over
+HTTP with a deterministic agent and an AIMock MCP server. It checks discovery,
+resource loading, app-only and model-only tool visibility, and a chat follow-up.
+The remaining cases use local fixtures to isolate host behavior and supply
+a fixed sampling response.
 
 ## Open Generative UI
 

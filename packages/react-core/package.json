@@ -229,7 +229,13 @@
     "targets": {
       "test:browser": {
         "dependsOn": [
-          "^build"
+          "^build",
+          {
+            "target": "build",
+            "projects": [
+              "@copilotkit/runtime"
+            ]
+          }
         ]
       }
     }

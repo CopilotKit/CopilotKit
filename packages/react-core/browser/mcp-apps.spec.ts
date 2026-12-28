@@ -2,11 +2,12 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { build } from "esbuild";
 
-import type { mount } from "./fixtures/mcp-host";
+import type { mount, mountRuntime } from "./fixtures/mcp-host";
+import { withMcpAppsRuntime } from "../../runtime/browser/mcp-apps.mjs";
 
 declare global {
   interface Window {
-    fixture: { mount: typeof mount };
+    fixture: { mount: typeof mount; mountRuntime: typeof mountRuntime };
     host: ReturnType<typeof mount>;
   }
 }
@@ -377,17 +378,47 @@ test("optional SDK handlers support view state, downloads and deterministic samp
   expect(state.turns).toBe(0);
 });
 
-test("a denied tool call reaches the view as a JSON-RPC error", async ({
+test("the runtime delivers the widget, enforces tool visibility and receives chat", async ({
   page,
 }) => {
-  const view = await open(page);
-  const error = await view.locator("body").evaluate(() =>
-    window.app.callServerTool({ name: "restricted" }).then(
-      () => null,
-      (e: Error) => e.message,
-    ),
-  );
-  expect(error).toContain("Tool not visible to apps");
+  await withMcpAppsRuntime(widget, async (runtime) => {
+    await page.goto(runtime.origin);
+    await page.addScriptTag({ content: hostScript });
+    await page.evaluate(() => window.fixture.mountRuntime());
+    const view = page
+      .frameLocator("main > iframe")
+      .frameLocator("iframe")
+      .locator("body");
+    await expect(view).toHaveAttribute("data-ready", "true");
+    const result = await view.evaluate(async () => {
+      const { app, events } = window;
+      const lookup = await app.callServerTool({ name: "lookup" });
+      const denied = await app.callServerTool({ name: "card" }).then(
+        () => null,
+        (error: Error) => error.message,
+      );
+      await app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: "from the widget" }],
+      });
+      return { events, lookup, denied };
+    });
+    await expect
+      .poll(() => runtime.turns)
+      .toEqual([
+        { tools: ["card"] },
+        { tools: ["card"], message: "from the widget" },
+      ]);
+    expect(result.events).toMatchObject([
+      ["toolinput", { arguments: {} }],
+      ["toolresult", { content: [{ type: "text", text: "card result" }] }],
+    ]);
+    expect(result.lookup.content).toEqual([
+      { type: "text", text: "lookup result" },
+    ]);
+    expect(result.denied).toContain("Tool not visible to apps");
+    expect(runtime.calls).toEqual(["card", "lookup"]);
+  });
 });
 
 test("the standalone proxy can use the spec flags without inheriting the host origin", async ({
