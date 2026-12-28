@@ -15,25 +15,43 @@
 //     in as a superuser first (see 1779989200_lockdown_baseline_updateRule).
 //
 // Public list/view on both collections stay unchanged.
+//
+// Why raw SQL and not dao.saveCollection(): in PocketBase 0.22 every save of
+// an existing collection drops and rebuilds all indexes of its record table,
+// even when only a rule changed. diag_events has millions of rows, and the
+// server does not listen until migrations finish. Rules live only in
+// _collections (SQL NULL = superuser-only), so update just those columns.
 migrate(
   (db) => {
-    const dao = new Dao(db);
-    const diag = dao.findCollectionByNameOrId("diag_events");
-    diag.createRule = null;
-    diag.updateRule = null;
-    dao.saveCollection(diag);
-    const baseline = dao.findCollectionByNameOrId("baseline");
-    baseline.createRule = null;
-    dao.saveCollection(baseline);
+    const update = (sql, name) => {
+      const result = db.newQuery(sql).bind({ name }).execute();
+      if (result.rowsAffected() !== 1) {
+        throw new Error(`collection ${name} not found`);
+      }
+    };
+    update(
+      "UPDATE _collections SET createRule = NULL, updateRule = NULL WHERE name = {:name}",
+      "diag_events",
+    );
+    update(
+      "UPDATE _collections SET createRule = NULL WHERE name = {:name}",
+      "baseline",
+    );
   },
   (db) => {
-    const dao = new Dao(db);
-    const diag = dao.findCollectionByNameOrId("diag_events");
-    diag.createRule = "";
-    diag.updateRule = "";
-    dao.saveCollection(diag);
-    const baseline = dao.findCollectionByNameOrId("baseline");
-    baseline.createRule = "";
-    dao.saveCollection(baseline);
+    const update = (sql, name) => {
+      const result = db.newQuery(sql).bind({ name }).execute();
+      if (result.rowsAffected() !== 1) {
+        throw new Error(`collection ${name} not found`);
+      }
+    };
+    update(
+      "UPDATE _collections SET createRule = '', updateRule = '' WHERE name = {:name}",
+      "diag_events",
+    );
+    update(
+      "UPDATE _collections SET createRule = '' WHERE name = {:name}",
+      "baseline",
+    );
   },
 );
