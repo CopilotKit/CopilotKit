@@ -251,8 +251,8 @@ describe("ChunkedMessageStream", () => {
     const slack = makeFakeSlack();
     const s = new ChunkedMessageStream({
       ...slack,
-      // Odd limit + no whitespace: 49 CJK chars put the emoji's high
-      // surrogate exactly on the hard cut at 50, mid-pair.
+      // Even limit 50 + no whitespace: 49 CJK chars put the emoji's
+      // high surrogate at index 49, so the cut at 50 falls between its halves.
       limit: 50,
       minIntervalMs: 0,
     });
