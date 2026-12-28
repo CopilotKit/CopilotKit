@@ -6,6 +6,7 @@ const PROBE_ID = /^d[456]-[a-z0-9-]+$/i;
 const EXPIRY_MS = 24 * 60 * 60 * 1000;
 const SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 let lastSweepAt = 0;
+let sweepInProgress = false;
 
 type Thread = {
   thread_id: string;
@@ -56,41 +57,52 @@ async function deleteIfEligible(
 }
 
 async function sweepExpired(now: number): Promise<number> {
-  if (now - lastSweepAt < SWEEP_INTERVAL_MS) return 0;
-  lastSweepAt = now;
+  if (sweepInProgress || now - lastSweepAt < SWEEP_INTERVAL_MS) return 0;
+  sweepInProgress = true;
   let deleted = 0;
-  // The pinned in-memory runtime scans all threads for search and all runs
-  // for each delete. Two old threads per sweep caps work on the event loop.
-  for (const status of ["idle", "error"]) {
-    if (deleted >= 2) break;
-    const response = await fetch(`${AGENT_URL}/threads/search`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        metadata: { showcase_probe: true },
-        status,
-        sort_by: "updated_at",
-        sort_order: "asc",
-        limit: 2,
-      }),
-      signal: AbortSignal.timeout(3_000),
-    });
-    if (!response.ok) throw new Error(`thread search: HTTP ${response.status}`);
-    const threads = (await response.json()) as Thread[];
-    if (!Array.isArray(threads))
-      throw new Error("invalid thread search response");
-    for (const thread of threads) {
+  try {
+    // The pinned in-memory runtime scans all threads for search and all runs
+    // for each delete. Two old threads per sweep caps work on the event loop.
+    for (const status of ["idle", "error"]) {
       if (deleted >= 2) break;
-      if (
-        !UUID.test(thread.thread_id) ||
-        !isOwned(thread) ||
-        !isFinished(thread)
-      )
-        continue;
-      const updatedAt = Date.parse(thread.updated_at);
-      if (!Number.isFinite(updatedAt) || now - updatedAt < EXPIRY_MS) continue;
-      if (await deleteIfEligible(thread.thread_id)) deleted++;
+      const response = await fetch(`${AGENT_URL}/threads/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          metadata: { showcase_probe: true },
+          status,
+          sort_by: "updated_at",
+          sort_order: "asc",
+          limit: 2,
+        }),
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (!response.ok)
+        throw new Error(`thread search: HTTP ${response.status}`);
+      const threads = (await response.json()) as Thread[];
+      if (!Array.isArray(threads))
+        throw new Error("invalid thread search response");
+      for (const thread of threads) {
+        if (deleted >= 2) break;
+        if (
+          !UUID.test(thread.thread_id) ||
+          !isOwned(thread) ||
+          !isFinished(thread)
+        )
+          continue;
+        const updatedAt = Date.parse(thread.updated_at);
+        if (!Number.isFinite(updatedAt) || now - updatedAt < EXPIRY_MS)
+          continue;
+        if (await deleteIfEligible(thread.thread_id)) deleted++;
+      }
     }
+    lastSweepAt = now;
+  } catch {
+    // Keep the work budget after a partial deletion, but let the next
+    // cleanup retry a failed search that made no progress.
+    if (deleted > 0) lastSweepAt = now;
+  } finally {
+    sweepInProgress = false;
   }
   return deleted;
 }
@@ -130,12 +142,7 @@ export async function cleanupProbeThreadRequest(
         failures.push(error instanceof Error ? error.message : String(error));
       }
     }
-    let expired = 0;
-    try {
-      expired = await sweepExpired(Date.now());
-    } catch {
-      // Expiry is a fallback; an unavailable search must not undo exact cleanup.
-    }
+    const expired = await sweepExpired(Date.now());
     if (failures.length > 0) {
       return Response.json({ deleted, expired, failures }, { status: 502 });
     }

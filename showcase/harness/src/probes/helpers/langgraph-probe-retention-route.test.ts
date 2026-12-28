@@ -172,4 +172,127 @@ describe("LangGraph probe retention endpoint", () => {
       ),
     ).toHaveLength(1);
   });
+
+  it("retries the expiry sweep after a failed search instead of waiting an interval", async () => {
+    vi.resetModules();
+    const { cleanupProbeThreadRequest: handle } =
+      await import("../../../../integrations/_shared/ts/langgraph-probe-retention.js");
+    const oldThread = {
+      thread_id: threadId,
+      status: "idle",
+      updated_at: "2020-01-01T00:00:00Z",
+      metadata: { showcase_probe: true, showcase_probe_id: testId },
+    };
+    let searches = 0;
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, options) => {
+        if (String(url).endsWith("/threads/search")) {
+          searches++;
+          if (searches === 1) return new Response(null, { status: 503 });
+          const body = JSON.parse(String(options?.body));
+          return Response.json(body.status === "idle" ? [oldThread] : []);
+        }
+        if (options?.method === "DELETE")
+          return new Response(null, { status: 204 });
+        return Response.json(oldThread);
+      });
+
+    const first = await handle(
+      new Request("http://localhost/api/probe-threads", {
+        method: "POST",
+        body: JSON.stringify({ testId, threadIds: [] }),
+      }),
+    );
+    expect(await first.json()).toEqual({ deleted: 0, expired: 0 });
+
+    const second = await handle(
+      new Request("http://localhost/api/probe-threads", {
+        method: "POST",
+        body: JSON.stringify({ testId, threadIds: [] }),
+      }),
+    );
+
+    expect(await second.json()).toEqual({ deleted: 0, expired: 1 });
+    expect(
+      fetchMock.mock.calls.filter(
+        ([, options]) => options?.method === "DELETE",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("reports expiry deletions performed before a later sweep step fails", async () => {
+    vi.resetModules();
+    const { cleanupProbeThreadRequest: handle } =
+      await import("../../../../integrations/_shared/ts/langgraph-probe-retention.js");
+    const oldThread = {
+      thread_id: threadId,
+      status: "idle",
+      updated_at: "2020-01-01T00:00:00Z",
+      metadata: { showcase_probe: true, showcase_probe_id: testId },
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, options) => {
+        if (String(url).endsWith("/threads/search")) {
+          const body = JSON.parse(String(options?.body));
+          if (body.status === "idle") return Response.json([oldThread]);
+          return new Response(null, { status: 503 });
+        }
+        if (options?.method === "DELETE")
+          return new Response(null, { status: 204 });
+        return Response.json(oldThread);
+      });
+
+    const response = await handle(
+      new Request("http://localhost/api/probe-threads", {
+        method: "POST",
+        body: JSON.stringify({ testId, threadIds: [] }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ deleted: 0, expired: 1 });
+    expect(
+      fetchMock.mock.calls.filter(
+        ([, options]) => options?.method === "DELETE",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("allows only one sweep in flight and throttles a successful sweep", async () => {
+    vi.resetModules();
+    const { cleanupProbeThreadRequest: handle } =
+      await import("../../../../integrations/_shared/ts/langgraph-probe-retention.js");
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const search = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => {
+        await blocked;
+        return Response.json([]);
+      });
+    const runCleanup = () =>
+      handle(
+        new Request("http://localhost/api/probe-threads", {
+          method: "POST",
+          body: JSON.stringify({ testId, threadIds: [] }),
+        }),
+      );
+    const first = runCleanup();
+    await vi.waitFor(() => expect(search).toHaveBeenCalledTimes(1));
+    try {
+      expect(await (await runCleanup()).json()).toEqual({
+        deleted: 0,
+        expired: 0,
+      });
+    } finally {
+      release();
+    }
+    await first;
+    await runCleanup();
+    expect(search).toHaveBeenCalledTimes(2);
+  });
 });
