@@ -2,6 +2,7 @@
 title: Governed Action Approval UI
 icon: "lucide/ShieldCheck"
 description: Gate side-effecting agent actions with an approval card in your React Native app before they run.
+snippet_framework: built-in-agent
 ---
 
 ## What is this?
@@ -40,7 +41,7 @@ The app handles each verdict the same way every time:
 
 ## The approval card
 
-Both patterns below render the same card, built from React Native views:
+Either approval path shown below can render this card, built from React Native views. Only pass an `allow` or `deny` verdict from your trusted backend, never from the model:
 
 ```tsx title="src/GovernedActionCard.tsx"
 import { useEffect } from "react";
@@ -100,6 +101,14 @@ export function GovernedActionCard({
   );
 }
 ```
+
+<WhenFrameworkHas flag="interrupt_pattern" absent>
+
+The Built-in Agent does not emit resumable interrupts for this pattern. Use [tool-call approval](#tool-call-approval-with-usehumanintheloop) to show the card and return the user's decision to the agent. No Python agent is needed.
+
+</WhenFrameworkHas>
+
+<WhenFrameworkHas flag="interrupt_pattern" equals="native">
 
 ## Inline approval with `useInterrupt`
 
@@ -191,14 +200,17 @@ def send_email(to: str, subject: str, body: str) -> str:
     return "The user did not approve this action. The email was not sent."
 ```
 
-For other agent frameworks, see [Pausing the Agent for Input](/human-in-the-loop/useInterrupt) for how each one emits an interrupt. On the Built-in Agent, interrupts are temporarily unavailable, so use the tool-call pattern below.
+The Python example is specific to LangGraph. See [Pausing the Agent for Input](/human-in-the-loop/useInterrupt) for the pause and resume contract for your agent framework.
+
+</WhenFrameworkHas>
 
 ## Tool-call approval with `useHumanInTheLoop`
 
-For pauses the model decides on, register the approval checkpoint as a human-in-the-loop [frontend tool](/frontend-tools). To compare this pattern with interrupts, see the [HITL Overview](/human-in-the-loop). The model asks to call `approve_governed_action`, your UI renders the card, and the tool result tells the agent whether it may continue:
+For pauses the model decides on, register the approval checkpoint as a human-in-the-loop [frontend tool](/frontend-tools). To compare this pattern with interrupts, see the [HITL Overview](/human-in-the-loop). The model calls `approve_governed_action`, the UI renders the card, and the tool returns the user's decision. The tool always asks the user. Model-generated arguments describe a proposal, not a policy verdict.
 
 ```tsx title="src/GovernedActionTool.tsx"
 import { ToolCallStatus, useHumanInTheLoop } from "@copilotkit/react-native/headless";
+import { Button } from "react-native";
 import { z } from "zod";
 import { GovernedActionCard } from "./GovernedActionCard";
 
@@ -207,8 +219,7 @@ const governedActionSchema = z.object({
   summary: z.string(),
   tool: z.string(),
   reference: z.string(),
-  verdict: z.enum(["allow", "deny", "require_approval"]),
-  arguments: z.record(z.unknown()),
+  arguments: z.record(z.string(), z.unknown()),
 });
 
 export function useGovernedActionTool() {
@@ -221,12 +232,23 @@ export function useGovernedActionTool() {
         return null;
       }
 
+      const proposal = governedActionSchema.safeParse(args);
+      if (!proposal.success) {
+        return (
+          <Button
+            title="Reject incomplete proposal"
+            onPress={() => respond({ approved: false, reason: "invalid_proposal" })}
+          />
+        );
+      }
+
+      const action = { ...proposal.data, verdict: "require_approval" as const };
       const answer = (approved: boolean) =>
-        respond({ approved, actionId: args.id, reference: args.reference });
+        respond({ approved, actionId: action.id, reference: action.reference });
 
       return (
         <GovernedActionCard
-          action={args}
+          action={action}
           onApprove={() => answer(true)}
           onReject={() => answer(false)}
           onBlock={() => answer(false)}
@@ -239,7 +261,31 @@ export function useGovernedActionTool() {
 
 The card shows only while the call is running, which is when `respond` is set. The rendered chat from `/components` draws it in the conversation. In your own chat, render tool calls with `useRenderToolCall`. See [Headless UI](/custom-look-and-feel/headless-ui).
 
-Ask the agent to send an email. The approval card shows the tool, the reference, and the arguments. Tap **Reject**, and the agent replies that it did not send the email.
+<WhenFrameworkHas flag="interrupt_pattern" absent>
+
+### Try it with the Built-in Agent
+
+In the [React Native quickstart](/react-native/built-in-agent), register the tool in the same component that renders the chat, beneath `CopilotKitProvider`. Replace the existing chat with `ApprovalChat` so the tool and chat use the same agent:
+
+```tsx title="src/ApprovalChat.tsx"
+import { CopilotChat } from "@copilotkit/react-native/components";
+import { useGovernedActionTool } from "./GovernedActionTool";
+
+export function ApprovalChat() {
+  useGovernedActionTool();
+  return <CopilotChat />;
+}
+```
+
+For a dry run, add this instruction to the quickstart agent's `prompt`:
+
+> When asked to send a demo email, call `approve_governed_action` with an id, summary, tool, reference, and arguments for the proposal. After the tool returns, report whether the user approved or rejected it. Never send an email.
+
+Ask the agent to propose sending a demo email. Tap **Reject** or **Approve and run**. The card returns the decision; neither choice sends email in this demo.
+
+</WhenFrameworkHas>
+
+To connect a real write, the server must independently validate the user and policy and bind the decision to the exact stored proposal. The model's tool call and the client result alone do not authorize execution.
 
 ## Recommended guardrails
 
