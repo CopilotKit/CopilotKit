@@ -31,6 +31,7 @@ import {
 } from "@copilotkit/runtime/v2";
 import { HttpAgent } from "@ag-ui/client";
 import { createTranscriptionService } from "@/lib/transcription-service";
+import { closeThreadRoutes } from "../../../../../_shared/ts/voice-route-hooks";
 
 const AGENT_URL = process.env.AGENT_URL || "http://localhost:8000";
 
@@ -60,6 +61,7 @@ function getHandler(): (req: Request) => Promise<Response> {
   cachedHandler = createCopilotRuntimeHandler({
     runtime,
     basePath: "/api/copilotkit-voice",
+    hooks: { onBeforeHandler: closeThreadRoutes },
   });
   return cachedHandler;
 }

@@ -21,6 +21,7 @@ import { createTranscriptionService } from "@/lib/transcription-service";
 // into ALS for the factory's `forwardingFetch` to re-attach on outbound
 // LLM calls. See @/lib/header-forwarding for the full rationale.
 import { withForwardedHeaders } from "@/lib/header-forwarding";
+import { closeThreadRoutes } from "../../../../../_shared/ts/voice-route-hooks";
 
 let cachedHandler: ((req: Request) => Promise<Response>) | null = null;
 function getHandler(): (req: Request) => Promise<Response> {
@@ -35,6 +36,7 @@ function getHandler(): (req: Request) => Promise<Response> {
   cachedHandler = createCopilotRuntimeHandler({
     runtime,
     basePath: "/api/copilotkit-voice",
+    hooks: { onBeforeHandler: closeThreadRoutes },
   });
   return cachedHandler;
 }

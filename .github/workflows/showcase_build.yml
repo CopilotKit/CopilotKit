@@ -148,6 +148,7 @@ jobs:
           filters: |
             shared_theme:
               - 'showcase/integrations/_shared/ts/theme.ts'
+              - 'showcase/integrations/_shared/ts/voice-route-hooks.ts'
             shared_a2ui_sales:
               - 'showcase/integrations/_shared/a2ui_sales.py'
             workflow_config:

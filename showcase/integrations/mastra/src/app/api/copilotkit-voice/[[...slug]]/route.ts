@@ -29,6 +29,7 @@ import { getLocalAgent } from "@ag-ui/mastra";
 import { createTranscriptionService } from "@/lib/transcription-service";
 import { mastra } from "@/mastra";
 import { withForwardedHeaders } from "@/mastra/_header_forwarding";
+import { closeThreadRoutes } from "../../../../../_shared/ts/voice-route-hooks";
 
 const voiceDemoAgent = getLocalAgent({
   mastra,
@@ -58,6 +59,7 @@ function getHandler(): (req: Request) => Promise<Response> {
   cachedHandler = createCopilotRuntimeHandler({
     runtime,
     basePath: "/api/copilotkit-voice",
+    hooks: { onBeforeHandler: closeThreadRoutes },
   });
   return cachedHandler;
 }

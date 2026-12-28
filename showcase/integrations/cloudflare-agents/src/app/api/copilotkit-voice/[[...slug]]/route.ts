@@ -23,6 +23,7 @@ import {
 } from "@copilotkit/runtime/v2";
 import { cloudflareAgent, withForwardedHeaders } from "@/lib/cloudflare-agents";
 import { createTranscriptionService } from "@/lib/transcription-service";
+import { closeThreadRoutes } from "../../../../../_shared/ts/voice-route-hooks";
 
 // Point at the tool-free /voice endpoint so aimock returns a direct text
 // response instead of a tool call that the agent can't summarize.
@@ -46,6 +47,7 @@ function getHandler(): (req: Request) => Promise<Response> {
   cachedHandler = createCopilotRuntimeHandler({
     runtime,
     basePath: "/api/copilotkit-voice",
+    hooks: { onBeforeHandler: closeThreadRoutes },
   });
   return cachedHandler;
 }
