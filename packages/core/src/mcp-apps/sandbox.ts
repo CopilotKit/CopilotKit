@@ -50,6 +50,8 @@ export interface SandboxCspDomains {
   resourceDomains?: string[];
   /** Origins the widget may embed in nested frames (`frame-src`). */
   frameDomains?: string[];
+  /** Origins allowed for HTML base elements. */
+  baseUriDomains?: string[];
 }
 
 /** The valid host sources in `domains`, each with a leading space. */
@@ -92,13 +94,7 @@ function hostSources(domains: unknown): string {
  * it declares none. `img-src`, `style-src`, `font-src` and `media-src` allow
  * no remote host but the resource's `resourceDomains` (also added to
  * `script-src`) and `'self'`. In this sandbox `'self'` is the host page's own
- * origin, not an isolated one, so these directives (and the `default-src
- * 'self'` fallback) still let the widget load from the host app. `form-action 'none'` stops any form submission: a widget talks
- * to its host over the bridge, and a form could otherwise post its data to a
- * declared frame domain.
- * `'unsafe-eval'` stays in `script-src`: widgets that run generated code
- * (the three.js example builds its scene with `new Function`) need it, and it
- * grants no reach beyond the `'unsafe-inline'` scripts the widget already runs.
+ * origin. Form submission, plugins and undeclared resource types are blocked.
  *
  * @param csp The resource's `_meta.ui.csp`. A plain array is read as
  *   `resourceDomains`, as before.
@@ -109,17 +105,16 @@ export function buildSandboxHTML(csp?: string[] | SandboxCspDomains): string {
     ? { resourceDomains: csp }
     : (csp ?? {});
   const resourceSrc = hostSources(domains.resourceDomains);
-  const scriptSrc =
-    "'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:*" +
-    resourceSrc;
+  const scriptSrc = "'self' 'unsafe-inline'" + resourceSrc;
   const connectSrc = hostSources(domains.connectDomains).trim() || "'none'";
+  const baseUri = hostSources(domains.baseUriDomains).trim() || "'self'";
   const frameSrc = hostSources(domains.frameDomains).trim() || "'none'";
 
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:${resourceSrc}; media-src 'self' data: blob:${resourceSrc}; font-src 'self' data: blob:${resourceSrc}; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline' data: blob:${resourceSrc}; connect-src ${connectSrc}; frame-src ${frameSrc}; form-action 'none'; base-uri 'self';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; object-src 'none'; img-src 'self' data:${resourceSrc}; media-src 'self' data:${resourceSrc}; font-src 'self' data:${resourceSrc}; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'${resourceSrc}; connect-src ${connectSrc}; frame-src ${frameSrc}; form-action 'none'; base-uri ${baseUri};" />
 <style>html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden}*{box-sizing:border-box}iframe{background-color:transparent;border:none;padding:0;overflow:hidden;width:100%;height:100%}</style>
 </head>
 <body>
@@ -164,4 +159,39 @@ window.parent.postMessage({jsonrpc:"2.0",method:"ui/notifications/sandbox-proxy-
 </script>
 </body>
 </html>`;
+}
+
+/** Load the trusted proxy and return the sandbox flags for the inner view. */
+export function ɵloadMcpSandbox(
+  iframe: HTMLIFrameElement,
+  csp: SandboxCspDomains | undefined,
+  settings: { useDataUrlProxy: boolean; allowSameOriginFallback: boolean },
+): string {
+  // A data URL gets its own origin. Never give allow-same-origin to
+  // a host-origin srcdoc unless the caller opted into the legacy fallback.
+  const sandbox = ɵmcpAppSandboxFlags(
+    !settings.useDataUrlProxy && settings.allowSameOriginFallback,
+  );
+  iframe.setAttribute(
+    "sandbox",
+    settings.useDataUrlProxy ? "allow-scripts allow-same-origin" : sandbox,
+  );
+  // Cross-frontend MCP-apps surface contract: every frontend must expose the
+  // sandbox iframe under the SAME testid so one shared probe (harness
+  // `d5-mcp-apps`) and one shared e2e spec can assert the surface mounted
+  // without per-frontend selectors.
+  iframe.setAttribute("data-testid", "mcp-app-iframe");
+  iframe.setAttribute("title", "Interactive MCP application");
+
+  // The CSP comes from the resource's declared `_meta.ui.csp`; a directive
+  // it leaves out is denied (see buildSandboxHTML).
+  const proxy = buildSandboxHTML(csp);
+  if (settings.useDataUrlProxy) {
+    iframe.removeAttribute("srcdoc");
+    iframe.src = "data:text/html;charset=utf-8," + encodeURIComponent(proxy);
+  } else {
+    iframe.srcdoc = proxy;
+  }
+
+  return sandbox;
 }

@@ -1,4 +1,5 @@
-import { MCPAppsMiddleware, getServerHash } from "@ag-ui/mcp-apps-middleware";
+import { CopilotKitMCPAppsMiddleware as MCPAppsMiddleware } from "../../handlers/shared/mcp-apps-servers";
+import { getServerHash } from "@ag-ui/mcp-apps-middleware";
 import { expect, test, vi } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -70,6 +71,20 @@ async function server() {
   };
   mock.addTool(tool);
   mock.onToolCall("card", () => "rendered card");
+  const called = vi.fn();
+  for (const audience of ["app", "model"]) {
+    const name = audience + "-only";
+    const scopedTool = {
+      ...tool,
+      name,
+      _meta: { ui: { visibility: [audience], resourceUri: "ui://card" } },
+    };
+    mock.addTool(scopedTool);
+    mock.onToolCall(name, () => {
+      called(name);
+      return name;
+    });
+  }
   mock.addResource(
     { uri: "ui://card", name: "Card", mimeType: "text/html+mcp" },
     { text: "<h1>Card</h1>", mimeType: "text/html+mcp" },
@@ -121,6 +136,7 @@ async function server() {
   return {
     url: `http://127.0.0.1:${address.port}`,
     requests,
+    called,
     async teardown(): Promise<void> {
       await new Promise<void>((resolve) => {
         proxy.closeAllConnections();
@@ -385,6 +401,78 @@ test("activity hashes exclude credentials and remain valid for proxy selection",
     expect(proxied.at(-1)).toMatchObject({
       result: { contents: [expect.objectContaining({ uri: "ui://card" })] },
     });
+  } finally {
+    await fixture.teardown();
+  }
+});
+
+test("widget tool calls respect server visibility and model discovery excludes app-only tools", async () => {
+  const fixture = await server();
+  try {
+    const config = {
+      type: "http" as const,
+      url: fixture.url,
+      serverId: "cards",
+      headers: { Authorization: "Bearer fixture-secret" },
+    };
+    const middleware = new MCPAppsMiddleware({ mcpServers: [config] });
+    const agent = new TestAgent();
+    await firstValueFrom(middleware.run(input(), agent).pipe(toArray()));
+    const tools = agent.called.mock.calls[0]![0].tools;
+    expect(tools).not.toContainEqual(
+      expect.objectContaining({ name: "app-only" }),
+    );
+    expect(tools).toContainEqual(
+      expect.objectContaining({ name: "model-only" }),
+    );
+    agent.called.mockClear();
+    const call = async (name: string, selector: Record<string, string>) => {
+      const events = await firstValueFrom(
+        middleware
+          .run(
+            input({
+              __proxiedMCPRequest: {
+                ...selector,
+                method: "tools/call",
+                params: {
+                  name,
+                  arguments: {},
+                  _meta: { ui: { visibility: ["app"] } },
+                },
+              },
+            }),
+            agent,
+          )
+          .pipe(toArray()),
+      );
+      expect(events.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_FINISHED,
+      ]);
+      return events.at(-1);
+    };
+    expect(await call("model-only", { serverId: "cards" })).toMatchObject({
+      result: { error: expect.stringContaining("not visible") },
+    });
+    expect(await call("unknown", { serverId: "cards" })).toMatchObject({
+      result: { error: expect.stringContaining("not visible") },
+    });
+    expect(fixture.called).not.toHaveBeenCalled();
+    expect(
+      await call("app-only", { serverHash: getServerHash(config) }),
+    ).toMatchObject({
+      result: { content: [{ type: "text", text: "app-only" }] },
+    });
+    expect(fixture.called).toHaveBeenCalledExactlyOnceWith("app-only");
+    expect(await call("card", { serverId: "cards" })).toMatchObject({
+      result: { content: [{ type: "text", text: "rendered card" }] },
+    });
+    expect(agent.called).not.toHaveBeenCalled();
+    expect(
+      fixture.requests.every(
+        (r) => r.authorization === "Bearer fixture-secret",
+      ),
+    ).toBe(true);
   } finally {
     await fixture.teardown();
   }

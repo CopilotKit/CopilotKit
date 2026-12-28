@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpAgent } from "@ag-ui/client";
-import { McpAppHost } from "../host";
+import { McpAppHost, sessionOptionsKey } from "../host";
 import type { McpAppsRendererModule } from "../host";
 import type { BindMcpAppOptions, McpAppSession } from "../session";
 import type { MCPAppsActivityContent } from "../content-schema";
@@ -22,6 +22,8 @@ function fakeRenderer() {
     bindMcpApp(options) {
       binds.push(options);
       const session = {
+        sendToolInputPartial: vi.fn(),
+        sendToolCancelled: vi.fn(),
         sendToolInput: vi.fn(),
         sendToolResult: vi.fn(),
         syncContent: vi.fn(),
@@ -65,6 +67,20 @@ async function bound(options: { scopeToWidget?: boolean } = {}) {
 describe("McpAppHost", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it("recognizes replaced and revoked SDK callbacks on otherwise identical options", () => {
+    const download = () => Promise.resolve({ isError: false });
+    const key = sessionOptionsKey({ handlers: { ondownloadfile: download } });
+    expect(sessionOptionsKey({ handlers: { ondownloadfile: download } })).toBe(
+      key,
+    );
+    expect(
+      sessionOptionsKey({
+        handlers: { ondownloadfile: () => Promise.resolve({ isError: false }) },
+      }),
+    ).not.toBe(key);
+    expect(sessionOptionsKey({ handlers: {} })).not.toBe(key);
+  });
+
   it("creates the iframe in the container and binds a session to it", async () => {
     const { container, renderer } = await bound();
     const iframe = container.querySelector("iframe")!;
@@ -84,6 +100,27 @@ describe("McpAppHost", () => {
       loading: false,
       prefersBorder: true,
     });
+  });
+
+  it("keeps a retiring view hidden until teardown, without removing its replacement", async () => {
+    const { app, renderer, container, hooks } = await bound();
+    const first = renderer.binds[0]!.iframe;
+    let acknowledge!: () => void;
+    const closing = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    renderer.sessions[0]!.teardown.mockReturnValue(closing);
+    app.setContent(content("ui://replacement"));
+    expect(first.style.display).toBe("none");
+    expect(first.hasAttribute("data-testid")).toBe(false);
+    await vi.waitFor(() => expect(renderer.binds).toHaveLength(2));
+    hooks.onRequestTeardown?.();
+    expect(container.querySelectorAll("iframe")).toHaveLength(2);
+    acknowledge();
+    await closing;
+    expect([...container.querySelectorAll("iframe")]).toEqual([
+      renderer.binds[1]!.iframe,
+    ]);
   });
 
   it("sizes the iframe, capping the height at 5000px", async () => {

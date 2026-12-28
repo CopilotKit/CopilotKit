@@ -10,8 +10,12 @@ In CopilotKit `1.93.0` and `2.0`, list the hosts your widget connects to in
 `connectDomains`. If your widget uses `fetch` to reach your page's own origin,
 include that origin too. List hosts for nested iframes in `frameDomains`.
 
-Widgets can still load scripts from your page's origin, from `localhost`
-on any port, and from hosts listed in `resourceDomains`.
+Widgets can load scripts from your page's origin and hosts listed in
+`resourceDomains`. In 1.93.0, scripts can also load from any `localhost` port.
+In 2.0, declare those ports explicitly. Bundle scripts and styles inline or
+serve them from an allowed origin. The 2.0 sandbox blocks `eval`, `new Function`,
+`blob:` assets, and `data:` scripts and styles. List external origins for
+`<base href>` in `baseUriDomains`.
 
 **What changes**
 

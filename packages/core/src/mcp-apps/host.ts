@@ -17,6 +17,23 @@ import type {
   McpAppSessionOptions,
 } from "./session";
 
+const handlerIds = new WeakMap<object, number>();
+let nextHandlerId = 0;
+
+/** Inline option objects are recreated on render. Compare values, including
+ * callback identities so a replaced or revoked handler cannot stay active. */
+export function sessionOptionsKey(options?: McpAppSessionOptions): string {
+  return JSON.stringify(options ?? null, (_key, value: unknown) => {
+    if (typeof value !== "function") return value;
+    let id = handlerIds.get(value);
+    if (id === undefined) {
+      id = ++nextHandlerId;
+      handlerIds.set(value, id);
+    }
+    return id;
+  });
+}
+
 /** The part of the bridge module the host uses, loaded on demand. */
 export interface McpAppsRendererModule {
   bindMcpApp(options: BindMcpAppOptions): McpAppSession;
@@ -266,8 +283,9 @@ export class McpAppHost {
       this.#setState({ ...this.#state, loading: false, error: err.message });
       if (scoped) {
         // Blank the widget, so a failed app does not stay interactive.
-        this.#session?.teardown();
+        void this.#session?.teardown();
         this.#session = null;
+        iframe.removeAttribute("src");
         iframe.removeAttribute("srcdoc");
         iframe.removeAttribute("data-mcp-app-initialized");
       }
@@ -293,6 +311,11 @@ export class McpAppHost {
                 loading: false,
                 prefersBorder: resource._meta?.ui?.prefersBorder === true,
               });
+            },
+            onRequestTeardown: () => {
+              if (!isCurrent()) return;
+              this.#unbind();
+              this.#setState({ ...INITIAL_STATE, loading: false });
             },
             onInitialized: () => {
               if (isCurrent()) {
@@ -392,10 +415,22 @@ export class McpAppHost {
     this.#releaseFullscreen?.();
     this.#releaseFullscreen = null;
     this.#generation += 1;
-    this.#session?.teardown();
+    const iframe = this.#iframe;
+    const closing = this.#session?.teardown();
     this.#session = null;
-    this.#iframe?.remove();
     this.#iframe = null;
+    if (iframe && closing) {
+      // Keep the retiring frame connected only for its teardown response.
+      // A new bind may already have installed another iframe by then.
+      iframe.style.display = "none";
+      iframe.removeAttribute("data-testid");
+      void closing.then(
+        () => iframe.remove(),
+        () => iframe.remove(),
+      );
+    } else {
+      iframe?.remove();
+    }
   }
 
   #setState(state: McpAppHostState) {

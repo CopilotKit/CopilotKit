@@ -28,6 +28,7 @@ export type {
 import type { MCPAppsActivityContent } from "@copilotkit/core/mcp-apps/activity";
 import {
   ɵMcpAppHost,
+  ɵmcpAppSessionOptionsKey,
   ɵdialogRoleForMode,
   ɵshowDialogForMode,
 } from "@copilotkit/core/mcp-apps/activity";
@@ -106,7 +107,7 @@ export const MCPAppsActivityRenderer = defineComponent({
     // Options written inline in a template are a new object on every parent
     // render; a new host object would reload the widget, so the watcher
     // follows their content.
-    const mcpAppsKey = () => JSON.stringify(mcpAppsOptions() ?? null);
+    const mcpAppsKey = () => ɵmcpAppSessionOptionsKey(mcpAppsOptions());
     const containerRef = ref<HTMLDialogElement | null>(null);
     const exitButtonRef = ref<HTMLButtonElement | null>(null);
     // The shared host owns the iframe, its size and its state, and binds the

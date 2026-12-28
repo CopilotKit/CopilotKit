@@ -514,7 +514,7 @@ test("matches the React SDK sandbox and resource CSP contract", async () => {
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
   expect(frame.getAttribute("src")).toBeNull();
   expect(frame.srcdoc).toContain(
-    "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:* https://cdn.example.com",
+    "script-src 'self' 'unsafe-inline' https://cdn.example.com",
   );
   expect(frame.srcdoc).toContain(
     'inner.setAttribute("sandbox","allow-scripts allow-forms")',
@@ -1428,6 +1428,32 @@ async function frameRequest(
     .map(([message]) => message as Record<string, any>)
     .find((message) => message?.id === id);
 }
+
+test("passes optional SDK handlers from provideMCPApps to the shared session", async () => {
+  const download = vi.fn(() => Promise.resolve({ isError: false }));
+  configureWithRealCore(new CopilotKitCore({}), {
+    hostCapabilities: { downloadFile: {} },
+    handlers: { ondownloadfile: download },
+  });
+  const { fixture, frame, postMessage } = await bootWidget(createAgent());
+  const response = await frameRequest(
+    fixture,
+    frame,
+    postMessage,
+    "download",
+    "ui/download-file",
+    {
+      contents: [
+        {
+          type: "resource",
+          resource: { uri: "file:///report.txt", text: "report" },
+        },
+      ],
+    },
+  );
+  expect(response?.result).toMatchObject({ isError: false });
+  expect(download).toHaveBeenCalledOnce();
+});
 
 test("announces updateModelContext when the core stores model context", async () => {
   const core = new CopilotKitCore({});

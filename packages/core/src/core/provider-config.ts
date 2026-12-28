@@ -1,3 +1,4 @@
+import type { McpAppSessionOptions } from "../mcp-apps/session";
 import type { AbstractAgent } from "@ag-ui/client";
 import {
   COPILOT_CLOUD_CHAT_URL,
@@ -667,41 +668,7 @@ export interface ɵCopilotKitProviderBaseOptions {
    * mcpApps: { hostContext: { availableDisplayModes: ["inline"] } }
    * ```
    */
-  mcpApps?: {
-    /** Maximum time to wait for a busy agent before a queued request fails. */
-    idleTimeoutMs?: number;
-    /** Maximum time to wait for the sandbox proxy initialization handshake. */
-    initializationTimeoutMs?: number;
-    /** Host identity announced during the MCP Apps initialization handshake. */
-    hostInfo?: { name: string; version: string };
-    /** Additional protocol capabilities announced to embedded MCP Apps. */
-    hostCapabilities?: Record<string, unknown>;
-    /**
-     * Additional non-secret UI context announced to embedded MCP Apps.
-     * `availableDisplayModes` narrows the display modes widgets may obtain
-     * (`inline` always stays); `theme` overrides the `.dark` detection.
-     */
-    hostContext?: Record<string, unknown>;
-    /**
-     * Restore `allow-same-origin` on the MCP App sandbox. Default `false`.
-     *
-     * **Unsafe.** The widget then runs with your page's origin: it can read
-     * your cookies, storage and DOM, and call your APIs as the signed-in user.
-     * Only set it for widgets you wrote and trust that need `localStorage`,
-     * `IndexedDB` or cookies. By default widgets get an opaque origin.
-     */
-    allowSameOriginFallback?: boolean;
-    /**
-     * Let MCP Apps report their state to the model through
-     * `ui/update-model-context`. Default `false`.
-     *
-     * **Security.** The reported state goes with every later run of the
-     * conversation, and the built-in agent puts it in the system prompt. The
-     * user does not see it. With this on, the widget of any MCP server your
-     * agent uses can write there. Only enable it for MCP servers you trust.
-     */
-    modelContext?: boolean;
-  };
+  mcpApps?: McpAppSessionOptions;
   /**
    * Turns on interaction capture (`@copilotkit/learning`). `true` records
    * with the default options; pass an object for options. `false` or

@@ -6,6 +6,7 @@ export * from "./display-mode";
 export * from "./follow-up";
 export {
   McpAppHost as ɵMcpAppHost,
+  sessionOptionsKey as ɵmcpAppSessionOptionsKey,
   loadMcpAppsRenderer as ɵloadMcpAppsRenderer,
   MCP_APPS_RENDERER_MISSING_MESSAGE as ɵMCP_APPS_RENDERER_MISSING_MESSAGE,
   MCP_APPS_NO_AGENT_MESSAGE as ɵMCP_APPS_NO_AGENT_MESSAGE,

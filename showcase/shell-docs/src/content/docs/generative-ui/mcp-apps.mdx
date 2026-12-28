@@ -151,8 +151,8 @@ do with `vite-plugin-singlefile`.
 ### Network access
 
 By default, the sandbox blocks `fetch` requests and nested iframes.
-Widgets can still load assets from your page's origin. The sandbox also
-allows scripts from `localhost` on any port.
+Widgets can still load assets from your page's origin. In 2.0, list any other
+script origin, including a different `localhost` port, in `resourceDomains`.
 
 On the MCP server, declare hosts in the UI resource's `_meta.ui.csp`.
 CopilotKit uses these lists to build the widget's Content Security Policy (CSP).
@@ -160,7 +160,8 @@ CopilotKit uses these lists to build the widget's Content Security Policy (CSP).
 | Field             | What it allows                                                                                   | If you leave it out                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
 | `connectDomains`  | `fetch`, `XMLHttpRequest`, WebSocket, `EventSource`, and `sendBeacon` (`connect-src`)            | All blocked, even to your page's origin                    |
-| `resourceDomains` | Scripts, styles, fonts, images, and media (`script-src`, `style-src`, `font-src`, `img-src`, `media-src`) | Your page's origin, inline code, `data:`, `blob:`, and `localhost` (scripts only) |
+| `resourceDomains` | Scripts, styles, fonts, images, and media (`script-src`, `style-src`, `font-src`, `img-src`, `media-src`) | Your page's origin, inline scripts and styles, and `data:` for images, media, and fonts |
+| `baseUriDomains`  | Origins allowed in `<base href>` (`base-uri`) | Your page's origin |
 | `frameDomains`    | Nested iframes, and navigation of the widget's own frame (`frame-src`)                           | All blocked                                                |
 
 ```ts title="MCP server resource"

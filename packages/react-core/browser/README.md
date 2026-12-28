@@ -1,8 +1,27 @@
-# Open Generative UI browser regressions
+# Browser regressions
 
 Run `pnpm nx run @copilotkit/react-core:test:browser` from the workspace root.
 Install the matching Chromium first with
 `pnpm --dir packages/react-core exec playwright install chromium`.
+
+## MCP Apps
+
+Run just these cases with
+`pnpm nx run @copilotkit/react-core:test:browser -- mcp-apps.spec.ts`.
+
+The host loads the built core package. The view in `packages/core/browser`
+uses core's installed `@modelcontextprotocol/ext-apps` SDK. Playwright drives
+real nested iframes and JSON-RPC over postMessage. The local agent fixture
+supplies resources, tool results and a fixed sampling response. No model,
+API key or external server is required.
+
+These tests cover the host side of the
+[2026-01-26 specification](https://github.com/modelcontextprotocol/ext-apps/blob/v2.2.0/specification/2026-01-26/apps.mdx)
+and optional SDK features. Runtime tests check discovery and tool visibility
+against a local MCP server. Keep the two boundaries separate so browser tests
+stay deterministic.
+
+## Open Generative UI
 
 The harness bundles the real React renderer and Websandbox. No iframe, script
 execution, or browser readiness event is mocked. It listens on localhost only.

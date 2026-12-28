@@ -30,6 +30,37 @@ const toolsCall = (name: string) => ({
 });
 
 describe("sandbox CSP", () => {
+  it("enforces the SEP-1865 default policy without implicit script sources", () => {
+    const csp = cspOf(buildSandboxHTML());
+    for (const name of [
+      "default-src",
+      "object-src",
+      "frame-src",
+      "form-action",
+    ]) {
+      expect(csp.get(name)).toEqual(["'none'"]);
+    }
+    for (const name of ["style-src", "script-src"]) {
+      expect(csp.get(name)).toEqual(["'self'", "'unsafe-inline'"]);
+    }
+    for (const name of ["img-src", "media-src"]) {
+      expect(csp.get(name)).toEqual(["'self'", "data:"]);
+    }
+    expect(csp.get("base-uri")).toEqual(["'self'"]);
+  });
+
+  it("filters base URI declarations independently of resource domains", () => {
+    const csp = cspOf(
+      buildSandboxHTML({
+        baseUriDomains: ["https://base.example", "bad; connect-src *"],
+        resourceDomains: ["https://scripts.example"],
+      }),
+    );
+    expect(csp.get("base-uri")).toEqual(["https://base.example"]);
+    expect(csp.get("script-src")).not.toContain("https://base.example");
+    expect(csp.get("connect-src")).toEqual(["'none'"]);
+  });
+
   it("denies network connections by default", () => {
     expect(cspOf(buildSandboxHTML()).get("connect-src")).toEqual(["'none'"]);
   });

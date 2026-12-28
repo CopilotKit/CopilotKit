@@ -289,6 +289,8 @@ describe("bindMcpApp", () => {
       { autoResize: false },
     );
     const onResult = vi.fn();
+    const onTeardown = vi.fn(async () => ({}));
+    app.onteardown = onTeardown;
     app.addEventListener("toolresult", onResult);
     try {
       await app.connect(view);
@@ -323,7 +325,10 @@ describe("bindMcpApp", () => {
       expect(agent.addMessageCalls).toContainEqual(
         expect.objectContaining({ role: "user", content: "From widget" }),
       );
+      await session.teardown();
+      expect(onTeardown).toHaveBeenCalledOnce();
     } finally {
+      await session.teardown();
       await app.close();
       await relay.close();
     }
@@ -370,6 +375,51 @@ describe("bindMcpApp", () => {
     );
     expect(call).toBeDefined();
     expect(call?.role).toBe("assistant");
+  });
+
+  it("buffers the latest partial input, then cancels exactly once before initialization", async () => {
+    const iframe = mount();
+    const { session, captured } = await bindAndConnect(iframe, makeAgent());
+    session.sendToolInputPartial({ a: 1 });
+    session.sendToolInputPartial({ a: 2 });
+    session.sendToolCancelled();
+    session.sendToolCancelled("again");
+    session.sendToolInput({ a: 3 });
+    session.syncContent(makeContent());
+    session.sendToolResult({ content: [] });
+    const notifications = () =>
+      captured.filter((m) => m.method?.startsWith("ui/notifications/tool-"));
+    expect(notifications()).toEqual([]);
+    fromIframe(iframe, {
+      jsonrpc: "2.0",
+      method: "ui/notifications/initialized",
+      params: {},
+    });
+    await vi.waitFor(() => expect(notifications()).toHaveLength(2));
+    expect(notifications()).toMatchObject([
+      {
+        method: "ui/notifications/tool-input-partial",
+        params: { arguments: { a: 2 } },
+      },
+      { method: "ui/notifications/tool-cancelled" },
+    ]);
+  });
+
+  it("delivers empty arguments before a result-only activity", async () => {
+    const iframe = mount();
+    const { session, captured } = await bindAndConnect(iframe, makeAgent());
+    session.syncContent(makeContent({ toolInput: undefined }));
+    fromIframe(iframe, {
+      jsonrpc: "2.0",
+      method: "ui/notifications/initialized",
+      params: {},
+    });
+    await vi.waitFor(() =>
+      expect(captured.slice(-2)).toMatchObject([
+        { method: "ui/notifications/tool-input", params: { arguments: {} } },
+        { method: "ui/notifications/tool-result", params: { content: [] } },
+      ]),
+    );
   });
 
   it("fires onInitialized when the widget reports initialized", async () => {

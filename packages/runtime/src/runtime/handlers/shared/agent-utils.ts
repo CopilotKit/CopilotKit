@@ -3,7 +3,6 @@ import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
 import { A2UIMiddleware } from "@ag-ui/a2ui-middleware";
 import { OpenGenerativeUIMiddleware } from "../../event-transforms";
-import { MCPAppsMiddleware } from "@ag-ui/mcp-apps-middleware";
 import { MCPMiddleware } from "@ag-ui/mcp-middleware";
 import {
   A2UIPassThroughMiddleware,
@@ -23,7 +22,10 @@ import {
   mergeForwardableHeaders,
   resolveForwardHeadersPolicy,
 } from "../header-utils";
-import { resolveMcpAppsServers } from "./mcp-apps-servers";
+import {
+  CopilotKitMCPAppsMiddleware,
+  resolveMcpAppsServers,
+} from "./mcp-apps-servers";
 import { resolveIntelligenceUser } from "./resolve-intelligence-user";
 import { grantAllowsMemory, resolveWebMemory } from "./memory-policy";
 import { errorResponse } from "./json-response";
@@ -196,14 +198,17 @@ export function configureAgentForRequest(params: {
     );
     if (mcpServers.length > 0 || isMcpProxyRequest) {
       agent.use(
-        new MCPAppsMiddleware({ mcpServers, discoveryFailureMode: "throw" }),
+        new CopilotKitMCPAppsMiddleware({
+          mcpServers,
+          discoveryFailureMode: "throw",
+        }),
       );
     }
   } else if (runtime.mcpApps?.servers?.length) {
     const mcpServers = resolveMcpAppsServers(runtime.mcpApps.servers, agentId);
 
     if (mcpServers.length > 0 && typeof agent.use === "function") {
-      agent.use(new MCPAppsMiddleware({ mcpServers }));
+      agent.use(new CopilotKitMCPAppsMiddleware({ mcpServers }));
     }
   }
 

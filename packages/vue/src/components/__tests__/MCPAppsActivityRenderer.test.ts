@@ -246,9 +246,7 @@ describe("MCPAppsActivityRenderer", () => {
     });
 
     const iframe = await waitForSandboxIframe(wrapper);
-    expect(iframe.srcdoc).toContain(
-      "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:*;",
-    );
+    expect(iframe.srcdoc).toContain("script-src 'self' 'unsafe-inline';");
     // Nothing declared: no network and no frames (SEP-1865 default).
     expect(iframe.srcdoc).toContain("connect-src 'none';");
     expect(iframe.srcdoc).toContain("frame-src 'none';");

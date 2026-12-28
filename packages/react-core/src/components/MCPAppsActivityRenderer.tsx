@@ -30,6 +30,7 @@ import type {
 } from "@copilotkit/core/mcp-apps/activity";
 import {
   ɵMcpAppHost,
+  ɵmcpAppSessionOptionsKey,
   ɵdialogRoleForMode,
   ɵshowDialogForMode,
 } from "@copilotkit/core/mcp-apps/activity";
@@ -170,7 +171,7 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
     );
     // Options written inline in JSX are a new object on every parent render;
     // a new host object would reload the widget. Key it on their content.
-    const mcpAppsKey = JSON.stringify(sessionOptions ?? null);
+    const mcpAppsKey = ɵmcpAppSessionOptionsKey(sessionOptions);
 
     // A new host or new session options need a new host object. The memo
     // reruns only when the key changes, and then `sessionOptions` holds the

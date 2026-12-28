@@ -16,9 +16,11 @@ import type {
   CallToolResult,
   Implementation,
 } from "@modelcontextprotocol/client";
+import { ReadResourceResultSchema } from "@modelcontextprotocol/core";
 import * as z from "zod";
+import { installHandlers, resolveCapabilities } from "./capabilities";
 import { randomUUID } from "@copilotkit/shared";
-import { buildSandboxHTML, ɵmcpAppSandboxFlags } from "./sandbox";
+import { ɵloadMcpSandbox } from "./sandbox";
 import {
   mcpAppsRequestQueue,
   MCP_APPS_QUEUE_IDLE_TIMEOUT_MS,
@@ -47,7 +49,6 @@ import type {
   McpAppsDisplayMode,
 } from "./display-mode";
 import {
-  MCP_APPS_MODEL_CONTEXT_CAPABILITY,
   McpModelContextError,
   ɵbuildModelContextEntry,
   ɵmodelContextKey,
@@ -170,6 +171,8 @@ export interface McpAppSessionHooks {
   onSizeChanged?(size: { width?: number; height?: number }): void;
   /** The widget finished initializing (safe to push tool input/result). */
   onInitialized?(): void;
+  /** The view asks the host to dismiss it. */
+  onRequestTeardown?(): void;
   /** The sandbox proxy is ready and its resource has been sent. */
   onSandboxReady?(): void;
   /** The fetched resource metadata (e.g. prefersBorder) is available. */
@@ -284,6 +287,22 @@ export interface McpAppSessionOptions {
   hostInfo?: McpAppHostInfo;
   /** Protocol capabilities announced to embedded MCP Apps. */
   hostCapabilities?: McpUiHostCapabilities & Record<string, unknown>;
+  /**
+   * Optional SDK handlers for host-owned features. A capability must also
+   * be enabled in hostCapabilities. Hosts decide consent and storage policy.
+   */
+  handlers?: Partial<
+    Pick<
+      AppBridge,
+      "ondownloadfile" | "oncreatesamplingmessage" | "onsetviewstate"
+    >
+  >;
+  /**
+   * Load the proxy from a unique opaque data URL, so it can carry the
+   * spec's allow-same-origin flag without inheriting the host origin.
+   * Requires frame-src data: on the embedding page. The view stays isolated.
+   */
+  useDataUrlProxy?: boolean;
   /** Non-secret UI context announced to embedded MCP Apps. */
   hostContext?: Record<string, unknown>;
   /**
@@ -322,6 +341,8 @@ export const MCP_APPS_SESSION_DEFAULTS: Readonly<
     logging: {},
     message: { text: {} },
   },
+  handlers: {},
+  useDataUrlProxy: false,
   hostContext: { platform: "web" },
   allowSameOriginFallback: false,
   modelContext: false,
@@ -394,6 +415,10 @@ export const denyDangerousSchemes: McpAppOpenLinkPolicy = (url) => {
 };
 
 export interface McpAppSession {
+  /** Send the latest incomplete arguments until complete input arrives. */
+  sendToolInputPartial(args: Record<string, unknown>): void;
+  /** Signal an interrupted execution, distinct from a tool error result. */
+  sendToolCancelled(reason?: string): void;
   /** Forward the tool call input to the widget (host -> app). Buffered until ready. */
   sendToolInput(args: Record<string, unknown>): void;
   /** Forward the tool result to the widget (host -> app). Buffered until ready. */
@@ -426,8 +451,8 @@ export interface McpAppSession {
   ): void;
   /** The display mode currently applied. */
   getDisplayMode(): McpAppsDisplayMode;
-  /** Disconnect the bridge and release listeners. Does NOT remove the iframe. */
-  teardown(): void;
+  /** Stop accepting work immediately. Wait for the view's acknowledgement before removing its iframe. */
+  teardown(): void | Promise<void>;
 }
 
 /**
@@ -455,6 +480,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   const settings = {
     ...MCP_APPS_SESSION_DEFAULTS,
     ...options,
+    hostContext: {
+      ...MCP_APPS_SESSION_DEFAULTS.hostContext,
+      ...options?.hostContext,
+    },
     hostCapabilities: {
       ...MCP_APPS_SESSION_DEFAULTS.hostCapabilities,
       ...options?.hostCapabilities,
@@ -480,17 +509,12 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     serverHash,
     serverId,
   }))(getContent());
-  // Announce the capability only when the context is really stored, and never
-  // keep one a frontend passed in its options without the opt-in and the
-  // storage behind it.
-  const { updateModelContext: _ignored, ...capabilitiesWithoutModelContext } =
-    settings.hostCapabilities;
-  const hostCapabilities = modelContextStore
-    ? {
-        ...capabilitiesWithoutModelContext,
-        updateModelContext: MCP_APPS_MODEL_CONTEXT_CAPABILITY,
-      }
-    : capabilitiesWithoutModelContext;
+  const handlers = options?.handlers ?? {};
+  const hostCapabilities = resolveCapabilities(
+    settings.hostCapabilities,
+    handlers,
+    Boolean(modelContextStore),
+  );
 
   // Ownership token for this session's queued work. Widget-scoped requests
   // (resources/read, tools/call) exist only to feed THIS iframe, so `teardown`
@@ -506,6 +530,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   let ready = false;
   let bridge: AppBridge | null = null;
   let currentDisplayMode: McpAppsDisplayMode = "inline";
+  let resourceMeta: McpUiResourceMeta | undefined;
   // Fullscreen needs a gesture on this widget; the gate is page-wide (see
   // ./fullscreen-gate), so it watches the host page's gestures once.
   trackHostGestures(iframe.ownerDocument);
@@ -579,6 +604,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     if (!disposed) hooks?.onDisplayModeChange?.(mode);
   };
   let pendingToolInput: Record<string, unknown> | undefined;
+  let pendingPartial: Record<string, unknown> | undefined;
+  let pendingCancellation: { reason?: string } | undefined;
+  let inputSent = false;
+  let cancelled = false;
   let pendingToolResult: CallToolResult | undefined;
   // Self-driving mode (messageId set): dedup keys so a re-emitted activity with
   // unchanged tool input/result does not re-notify the widget, and the agent
@@ -598,9 +627,18 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   /** Flush any buffered tool input/result to the widget once it is initialized. */
   const flushPending = () => {
     if (!ready || !bridge) return;
+    if (pendingPartial) {
+      void bridge.sendToolInputPartial({ arguments: pendingPartial });
+      pendingPartial = undefined;
+    }
     if (pendingToolInput !== undefined) {
       void bridge.sendToolInput({ arguments: pendingToolInput });
+      inputSent = true;
       pendingToolInput = undefined;
+    }
+    if (pendingCancellation) {
+      void bridge.sendToolCancelled(pendingCancellation);
+      pendingCancellation = undefined;
     }
     if (pendingToolResult !== undefined) {
       void bridge.sendToolResult(pendingToolResult);
@@ -646,6 +684,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
    * whichever one produced the content.
    */
   const pushFromContent = (content: unknown) => {
+    if (disposed || cancelled) return;
     // Identity guard: only forward tool input/result for the resource this
     // session is bound to. If the store activity for this messageId has been
     // replaced by a different widget (resourceUri/serverHash/serverId), pushing
@@ -670,11 +709,12 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     const { toolInput, result } = validated;
     clearContentRejection();
 
-    if (toolInput !== undefined) {
-      const key = keyOf(toolInput);
+    if (toolInput !== undefined || lastToolInputKey === undefined) {
+      const args = toolInput ?? {};
+      const key = keyOf(args);
       if (key !== lastToolInputKey) {
         lastToolInputKey = key;
-        pendingToolInput = toolInput;
+        pendingToolInput = args;
         flushPending();
       }
     }
@@ -711,13 +751,13 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         m.activityType === MCPAppsActivityType,
     );
 
-  /** Fetch the widget resource (`resources/read`) through the agent proxy queue. */
-  const fetchResource = async (): Promise<FetchedResource> => {
+  /** Read from this widget's server through the thread-scoped agent queue. */
+  const readResource = async (params: { uri: string }) => {
     const agent = getAgent();
-    if (!agent) {
+    if (disposed || !agent) {
       throw new Error("No agent available to fetch resource");
     }
-    const { resourceUri, serverHash, serverId } = getContent();
+    const { serverHash, serverId } = boundResource;
     const readOnlyAgent = agent as AbstractAgent & {
       ɵrunMcpResourceRead?: AbstractAgent["runAgent"];
     };
@@ -730,7 +770,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
               serverHash,
               serverId,
               method: "resources/read",
-              params: { uri: resourceUri },
+              params,
             },
           },
         };
@@ -748,7 +788,12 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         dropAfterThreadSwitch: true,
       },
     );
-    const resultData = runResult.result as
+    return runResult.result;
+  };
+
+  const fetchResource = async (): Promise<FetchedResource> => {
+    const { resourceUri } = boundResource;
+    const resultData = (await readResource({ uri: resourceUri })) as
       | { contents?: FetchedResource[] }
       | undefined;
     const resource = selectResource(
@@ -787,7 +832,20 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     activitySub = null;
     const b = bridge;
     bridge = null;
-    void b?.close();
+    if (!b) return;
+    const close = async () => {
+      if (ready && iframe.isConnected) {
+        try {
+          await b.teardownResource({}, { timeout: 500 });
+        } catch {
+          // A missing handler or unresponsive view must not block unmount.
+        }
+      }
+      await b.close();
+    };
+    return close().catch((error: unknown) => {
+      console.warn("[MCPAppsRenderer] Could not close the bridge", error);
+    });
   };
 
   /**
@@ -798,23 +856,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     try {
       const resource = await fetchResource();
       if (disposed) return;
+      resourceMeta = resource._meta?.ui;
       hooks?.onResource?.(resource);
 
-      // Configure the sandbox iframe (contract shared across frontends). The
-      // same flags go to the widget frame in sandbox-resource-ready below.
-      const sandbox = ɵmcpAppSandboxFlags(settings.allowSameOriginFallback);
-      iframe.setAttribute("sandbox", sandbox);
-      // Cross-frontend MCP-apps surface contract: every frontend must expose the
-      // sandbox iframe under the SAME testid so one shared probe (harness
-      // `d5-mcp-apps`) and one shared e2e spec can assert the surface mounted
-      // without per-frontend selectors.
-      iframe.setAttribute("data-testid", "mcp-app-iframe");
-      iframe.setAttribute("title", "Interactive MCP application");
-
-      // The CSP comes from the resource's declared `_meta.ui.csp`; a directive
-      // it leaves out is denied (see buildSandboxHTML).
-      iframe.srcdoc = buildSandboxHTML(resource._meta?.ui?.csp);
-
+      const sandbox = ɵloadMcpSandbox(iframe, resourceMeta?.csp, settings);
       const win = iframe.contentWindow;
       if (!win) {
         throw new Error("Sandbox iframe has no contentWindow");
@@ -860,7 +905,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
             `[MCPAppsRenderer] Timed out after ${settings.initializationTimeoutMs}ms waiting for the MCP App sandbox to initialize.`,
           ),
         );
-        closeSession();
+        void closeSession();
       }, settings.initializationTimeoutMs);
 
       bridge.addEventListener("sandboxready", () => {
@@ -884,6 +929,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         MESSAGE_METHOD,
         { params: messageParams, result: McpUiMessageResultSchema },
         (params) => {
+          if (disposed) return { isError: true };
           const currentAgent = getAgent();
           if (!currentAgent) {
             console.warn("[MCPAppsRenderer] ui/message: No agent available");
@@ -945,6 +991,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       );
 
       bridge.onopenlink = async ({ url }) => {
+        if (disposed) return { isError: true };
         // The bridge validates `url` as a string but not its scheme. The policy
         // decides (and may rewrite, e.g. resolving a relative link).
         const allowed = openLinkPolicy(url);
@@ -959,8 +1006,22 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         return { isError: false };
       };
 
+      installHandlers(
+        bridge,
+        handlers,
+        hostCapabilities,
+        () => ready && !disposed,
+      );
+
+      // Reading additional resources is opt-in. The view never chooses a server.
+      if (hostCapabilities.serverResources) {
+        bridge.onreadresource = async (params) =>
+          ReadResourceResultSchema.parse(await readResource(params));
+      }
+
       bridge.oncalltool = async (params) => {
-        const { serverHash, serverId } = getContent();
+        if (disposed) throw new Error("The MCP App session is closed.");
+        const { serverHash, serverId } = boundResource;
         const currentAgent = getAgent();
         if (!serverHash) {
           throw new Error("No server hash available for proxying");
@@ -1002,9 +1063,19 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
           }
           throw err;
         }
-        return MCPAppsActivityContentSchema.shape.result.parse(
-          runResult.result ?? {},
-        );
+        const result: unknown = runResult.result;
+        // The runtime returns proxy errors in RUN_FINISHED. Do not turn a
+        // denied tool into a successful empty result via the content default.
+        if (
+          result &&
+          typeof result === "object" &&
+          "error" in result &&
+          typeof result.error === "string" &&
+          !("content" in result)
+        ) {
+          throw new Error(result.error);
+        }
+        return MCPAppsActivityContentSchema.shape.result.parse(result ?? {});
       };
 
       // Grant only modes the host renders and the view supports. The SDK
@@ -1087,7 +1158,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         if (!disposed) hooks?.onSizeChanged?.({ width, height });
       });
       bridge.addEventListener("initialized", () => {
-        if (disposed) return;
+        if (disposed || ready) return;
         ready = true;
         hooks?.onInitialized?.();
         // Self-driving: reconcile the buffers BEFORE the first flush. When this
@@ -1099,6 +1170,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         // ahead of (or instead of) the applied one; reading from the store - not
         // getContent() - honors an update that arrived before initialize.
         if (messageId && activityInStore()) {
+          pendingPartial = undefined;
           pendingToolInput = undefined;
           pendingToolResult = undefined;
           lastToolInputKey = undefined;
@@ -1106,6 +1178,9 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
           pushFromMessages();
         }
         flushPending();
+      });
+      bridge.addEventListener("requestteardown", () => {
+        if (!disposed && ready) hooks?.onRequestTeardown?.();
       });
       bridge.addEventListener("loggingmessage", (p) => {
         console.log("[MCPAppsRenderer] App log:", p);
@@ -1146,13 +1221,28 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   void setup();
 
   return {
+    sendToolInputPartial(args) {
+      if (inputSent || pendingToolInput || cancelled || disposed) return;
+      pendingPartial = args;
+      flushPending();
+    },
+    sendToolCancelled(reason) {
+      if (cancelled || disposed) return;
+      cancelled = true;
+      pendingToolResult = undefined;
+      pendingCancellation = { reason };
+      flushPending();
+    },
     sendToolInput(args) {
+      if (cancelled || disposed) return;
       pendingToolInput = args;
       flushPending();
     },
     sendToolResult(result) {
+      if (cancelled || disposed) return;
       pendingToolResult =
         MCPAppsActivityContentSchema.shape.result.parse(result);
+      if (!inputSent && !pendingToolInput) pendingToolInput = {};
       flushPending();
     },
     syncContent(content) {
@@ -1165,9 +1255,13 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       pushFromContent(content);
     },
     setDisplayMode(mode, containerDimensions) {
-      // A host-initiated change is bound by what this host offers, like a
-      // widget request; the app declaration only limits widget requests.
-      if (!hostDisplayModes.includes(mode)) return;
+      if (disposed || !hostDisplayModes.includes(mode)) return;
+      const modes = getViewDisplayModes(
+        resourceMeta,
+        bridge?.getAppCapabilities(),
+      );
+      // Users must always be able to dismiss the host's fullscreen surface.
+      if (mode !== "inline" && modes && !modes.includes(mode)) return;
       // Leaving fullscreen at the host's initiative: no widget on the page may
       // take it back on the strength of the gesture that closed it.
       if (mode === "inline" && currentDisplayMode === "fullscreen") {
@@ -1178,8 +1272,6 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     getDisplayMode() {
       return currentDisplayMode;
     },
-    teardown() {
-      closeSession();
-    },
+    teardown: closeSession,
   };
 }

@@ -68,6 +68,8 @@ export {
   ɵresolveProviderConfig,
   ɵtoolRendererShapeChanged,
 } from "./provider-config";
+// Vue declaration emit needs a stable name for the provider's nested options.
+export type { McpAppSessionOptions as ɵMcpAppSessionOptions } from "../mcp-apps/session";
 export type {
   ɵCopilotKitLearningOptions,
   ɵCopilotKitProviderBaseOptions,
