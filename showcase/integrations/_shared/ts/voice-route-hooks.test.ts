@@ -62,4 +62,15 @@ describe("voice routes", () => {
     );
     expect(source).toContain("hooks: { onBeforeHandler: closeThreadRoutes },");
   });
+
+  it.each(slugs)("%s has the shared hook in its image build", (slug) => {
+    const dockerfile = readFileSync(
+      path.join(INTEGRATIONS_DIR, slug, "Dockerfile"),
+      "utf8",
+    );
+    // Some images copy everything, others list each shared file.
+    expect(dockerfile).toMatch(
+      /^COPY (?:--\S+ )*(?:\. |_shared\/ts\/voice-route-hooks\.ts )/m,
+    );
+  });
 });

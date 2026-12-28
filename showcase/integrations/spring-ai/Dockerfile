@@ -51,6 +51,7 @@ COPY public/ public/
 # The root layout inlines the shared theme bootstrap (_shared -> ../_shared,
 # dereferenced into the build context by stage_shared / showcase_build).
 COPY _shared/ts/theme.ts ./_shared/ts/theme.ts
+COPY _shared/ts/voice-route-hooks.ts ./_shared/ts/voice-route-hooks.ts
 RUN npm run build
 
 # Stage 3: Production runtime (JRE + Node, no JDK, no Maven)
