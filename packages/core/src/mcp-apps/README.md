@@ -32,8 +32,9 @@ synchronous activity registration.
   and `McpAppsDisplayMode` carries only those two; `pip` exists in the spec but
   is never granted. A request for an unavailable mode leaves the mode untouched
   and answers with the mode still applied.
-- A mode the app did not list in `appCapabilities.availableDisplayModes` at
-  `ui/initialize` is refused the same way. `options.hostContext.availableDisplayModes`
+- The SDK reads supported modes from the resource's `_meta.ui.availableDisplayModes`.
+  If absent, it uses `appCapabilities.availableDisplayModes` from `ui/initialize`.
+  The host refuses requests outside that list. `options.hostContext.availableDisplayModes`
   narrows what the host offers (`inline` always stays); React exposes it as
   `<CopilotKitProvider mcpApps>`, Vue as `<CopilotKitProvider :mcp-apps>`,
   Angular as `provideMCPApps()`.

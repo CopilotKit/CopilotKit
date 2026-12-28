@@ -14,7 +14,10 @@ import type { MCPAppsActivityContent } from "../content-schema";
 // ---------------------------------------------------------------------------
 // Minimal agent mock: only what bindMcpApp + the request queue touch.
 // ---------------------------------------------------------------------------
-function makeAgent(overrides?: Partial<Record<string, unknown>>) {
+function makeAgent(
+  overrides?: Partial<Record<string, unknown>>,
+  resourceUi?: Record<string, unknown>,
+) {
   const addMessageCalls: Array<{ id: string; role: string; content: string }> =
     [];
   const runAgentCalls: Array<any> = [];
@@ -41,6 +44,7 @@ function makeAgent(overrides?: Partial<Record<string, unknown>>) {
                 uri: req.params?.uri,
                 mimeType: "text/html",
                 text: "<html><body>Widget</body></html>",
+                _meta: { ui: resourceUi },
               },
             ],
           },
@@ -1583,6 +1587,27 @@ describe("bindMcpApp ui/request-display-mode", () => {
     expect(onDisplayModeChange).not.toHaveBeenCalled();
     expect(contextChanges(captured)).toHaveLength(0);
   });
+
+  it.each([
+    { modes: ["inline"], legacy: ["inline", "fullscreen"], expected: "inline" },
+    {
+      modes: ["future", "fullscreen"],
+      legacy: ["inline"],
+      expected: "fullscreen",
+    },
+  ])(
+    "uses resource modes $modes ahead of legacy app capabilities",
+    async ({ modes, legacy, expected }) => {
+      const agent = makeAgent(undefined, { availableDisplayModes: modes });
+      const iframe = mount();
+      const { session, captured } = await bindAndConnect(iframe, agent);
+      await initialize(iframe, { availableDisplayModes: legacy });
+      await requestMode(iframe, "fs", "fullscreen");
+
+      expect(responseTo(captured, "fs").result).toEqual({ mode: expected });
+      expect(session.getDisplayMode()).toBe(expected);
+    },
+  );
 
   it("narrows the modes on offer to the configured availableDisplayModes", async () => {
     const agent = makeAgent();

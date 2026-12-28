@@ -94,6 +94,26 @@ describe("CallToolResult contract", () => {
   // than a hardcoded expectation: the point is that the two agree.
   it.each([
     {
+      label: "an annotation with a non-ISO timestamp",
+      result: {
+        content: [
+          {
+            type: "text",
+            text: "ok",
+            annotations: { lastModified: "yesterday" },
+          },
+        ],
+      },
+    },
+    {
+      label: "resource_link.icons that is not an array",
+      result: {
+        content: [
+          { type: "resource_link", uri: "ui://x", name: "n", icons: 42 },
+        ],
+      },
+    },
+    {
       label: "resource_link.title that is not a string",
       result: {
         content: [

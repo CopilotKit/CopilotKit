@@ -1,5 +1,6 @@
 import {
   AppBridge,
+  getViewDisplayModes,
   MESSAGE_METHOD,
   McpUiMessageRequestSchema,
   McpUiMessageResultSchema,
@@ -1006,11 +1007,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         );
       };
 
-      // ui/request-display-mode: grant a mode only when this host renders it
-      // AND, when the app declared `appCapabilities.availableDisplayModes` at
-      // initialize, the app listed it too. An unavailable request leaves the
-      // mode untouched and answers with the mode still applied, not a
-      // hardcoded fallback. The widget learns the new mode through
+      // Grant only modes the host renders and the view supports. The SDK
+      // checks the resource first, then legacy initialization capabilities.
+      // An unavailable request returns the current mode without changing it.
+      // The widget learns the new mode through
       // `host-context-changed` (its SDK caches host context from that
       // notification, not from this response), which `applyDisplayMode` emits.
       //
@@ -1022,8 +1022,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       // oxlint-disable-next-line typescript/require-await -- the bridge expects a handler that returns a Promise
       bridge.onrequestdisplaymode = async ({ mode }) => {
         if (disposed) return { mode: currentDisplayMode };
-        const declaredByApp =
-          bridge?.getAppCapabilities()?.availableDisplayModes;
+        const declaredByApp = getViewDisplayModes(
+          resource._meta?.ui,
+          bridge?.getAppCapabilities(),
+        );
         const available =
           isHostDisplayMode(mode) &&
           hostDisplayModes.includes(mode) &&
