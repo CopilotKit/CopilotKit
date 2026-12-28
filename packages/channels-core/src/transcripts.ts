@@ -79,7 +79,9 @@ export class Transcripts {
       items = items.filter((e) => q.platforms!.includes(e.platform));
     if (q.threadId) items = items.filter((e) => e.threadId === q.threadId);
     if (q.roles) items = items.filter((e) => q.roles!.includes(e.role));
-    if (q.limit !== undefined) items = items.slice(-q.limit);
+    // `slice(-0)` is `slice(0)`, the whole array, so a limit of 0 needs its
+    // own branch to mean "no entries" and not "every entry".
+    if (q.limit !== undefined) items = q.limit > 0 ? items.slice(-q.limit) : [];
     return items; // oldest-first
   }
 

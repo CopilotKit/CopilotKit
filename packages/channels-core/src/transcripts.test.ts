@@ -63,6 +63,17 @@ describe("Transcripts", () => {
     expect(last[0]!.text).toBe("c");
   });
 
+  it.each([0, -1])(
+    "list with limit %i: returns no entries, not the whole transcript",
+    async (limit) => {
+      const t = new Transcripts(new MemoryStore());
+      await t.append(thread, { role: "user", text: "a" }, { userId: "u" });
+      await t.append(thread, { role: "user", text: "b" }, { userId: "u" });
+      await t.append(thread, { role: "user", text: "c" }, { userId: "u" });
+      expect(await t.list({ userId: "u", limit })).toEqual([]);
+    },
+  );
+
   it("bogus retention string throws at construction", () => {
     expect(
       () => new Transcripts(new MemoryStore(), { retention: "bogus" }),
