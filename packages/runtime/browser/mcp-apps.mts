@@ -19,9 +19,11 @@ export async function withMcpAppsRuntime(
 ) {
   // The runtime initializes telemetry at import time. Keep this worker offline.
   process.env.COPILOTKIT_TELEMETRY_DISABLED = "true";
-  const { CopilotKitRuntime } = await import("@copilotkit/runtime");
-  const { createCopilotKitNodeListener } =
-    await import("@copilotkit/runtime/node");
+  const [{ CopilotKitRuntime }, { createCopilotKitNodeListener }] =
+    await Promise.all([
+      import("@copilotkit/runtime"),
+      import("@copilotkit/runtime/node"),
+    ]);
   const calls: string[] = [];
   const turns: Turn[] = [];
   const mcp = new MCPMock({ port: 0 });
