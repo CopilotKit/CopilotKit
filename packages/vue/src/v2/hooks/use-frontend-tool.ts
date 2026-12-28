@@ -61,7 +61,7 @@ export function useFrontendTool<T extends Record<string, unknown>>(
         );
       }
       // getTool reads the live agentId, so it misses a tool that is about to move off this key.
-      core.removeTool(name, agentId);
+      core.removeHookFrontendTool(name, agentId);
       core.addTool(tool);
       registrations.set(key, registration);
 
@@ -80,7 +80,7 @@ export function useFrontendTool<T extends Record<string, unknown>>(
       onCleanup(() => {
         if (registrations.get(key) !== registration) return;
         registrations.delete(key);
-        core.removeTool(name, agentId);
+        core.removeHookFrontendTool(name, agentId);
       });
     },
     { immediate: true },

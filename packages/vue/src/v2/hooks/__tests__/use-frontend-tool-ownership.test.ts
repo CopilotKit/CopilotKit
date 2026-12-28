@@ -154,3 +154,109 @@ describe.each(registrations)(
     });
   },
 );
+
+function mountToolOverProvider(
+  register: (tool: SharedNameTool) => void,
+  tool: SharedNameTool,
+) {
+  const isMounted = ref(true);
+  const agents = {
+    first: new StateCapturingAgent([], "first"),
+    second: new StateCapturingAgent([], "second"),
+  };
+
+  const ToolUser = defineComponent({
+    setup() {
+      register(tool);
+      return {};
+    },
+    template: `<div />`,
+  });
+  const Host = defineComponent({
+    components: { ToolUser },
+    setup: () => ({ isMounted }),
+    template: `<ToolUser v-if="isMounted" />`,
+  });
+  const { wrapper, getCore } = mountWithProvider(() => h(Host), {
+    agents__unsafe_dev_only: agents,
+    frontendTools: [createTool("provider", "second")],
+  });
+
+  const offeredTo = async (id: keyof typeof agents) => {
+    await getCore().runAgent({ agent: agents[id] });
+    return agents[id]
+      .lastRunInput!.tools.filter(({ name }) => name === TOOL_NAME)
+      .map(({ description }) => description);
+  };
+
+  return {
+    getCore,
+    offered: async () => ({
+      first: await offeredTo("first"),
+      second: await offeredTo("second"),
+    }),
+    syncProvider: () =>
+      wrapper.setProps({ frontendTools: [createTool("synced", "second")] }),
+    unmountTool: async () => {
+      isMounted.value = false;
+      await nextTick();
+    },
+  };
+}
+
+describe.each(registrations)(
+  "useFrontendTool over a provider tool with %s",
+  (_label, register) => {
+    beforeEach(() => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("keeps the provider's tool when a tool moves onto its agent and away again", async () => {
+      const tool = createTool("hook", "first");
+      const tools = mountToolOverProvider(register, tool);
+      expect(await tools.offered()).toEqual({
+        first: ["hook"],
+        second: ["provider"],
+      });
+
+      tool.agentId = "second";
+      await nextTick();
+      expect(await tools.offered()).toEqual({ first: [], second: ["hook"] });
+
+      tool.agentId = "first";
+      await nextTick();
+      expect(await tools.offered()).toEqual({
+        first: ["hook"],
+        second: ["provider"],
+      });
+    });
+
+    it("keeps the provider's tool when it syncs before the component unmounts", async () => {
+      const tools = mountToolOverProvider(
+        register,
+        createTool("hook", "second"),
+      );
+      await tools.syncProvider();
+      expect(await tools.offered()).toEqual({ first: [], second: ["hook"] });
+
+      await tools.unmountTool();
+      expect(await tools.offered()).toEqual({ first: [], second: ["synced"] });
+    });
+
+    it("does not bring back a provider tool that was removed directly", async () => {
+      const tools = mountToolOverProvider(
+        register,
+        createTool("hook", "first"),
+      );
+      tools.getCore().removeTool(TOOL_NAME, "second");
+
+      await tools.unmountTool();
+      expect(await tools.offered()).toEqual({ first: [], second: [] });
+    });
+  },
+);
