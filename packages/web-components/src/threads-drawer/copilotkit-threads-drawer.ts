@@ -413,7 +413,15 @@ export class CopilotKitThreadsDrawer extends LitElement {
         if (!presentIds.has(id)) this._seenNamed.delete(id);
       }
       this._justRevealed = revealed;
+    }
 
+    // Reconcile against the visible set whenever it can change: a `threads`
+    // update OR a filter switch (which hides/shows rows without touching
+    // `threads`). A stale id must not outlive the row the user is acting on.
+    if (
+      changed.has("threads") ||
+      changed.has("_filter" as keyof CopilotKitThreadsDrawer)
+    ) {
       // Auto-dismiss a pending confirm-delete whose target is no longer in the
       // visible threads (the consumer removed/archived/filtered it away while
       // the dialog was open). Without this the dialog could emit `delete` with a
@@ -1036,8 +1044,15 @@ export class CopilotKitThreadsDrawer extends LitElement {
     if (visible.length === 0) {
       return html`
         <div class="state" part="empty" data-testid="drawer-empty">
-          <slot name="empty">No threads yet.</slot>
+          <slot name="empty"
+            >${
+              this.threads.length > 0
+                ? "No matching threads loaded."
+                : "No threads yet."
+            }</slot
+          >
         </div>
+        ${this._renderFetchMore()}
       `;
     }
     return html`
