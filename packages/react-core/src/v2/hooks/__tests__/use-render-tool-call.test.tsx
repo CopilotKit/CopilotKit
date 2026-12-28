@@ -177,6 +177,29 @@ describe("useRenderToolCall — opt-in default tool-call rendering", () => {
     );
   });
 
+  it.each([
+    ["billing", "billing"],
+    ["support", "global"],
+  ])("for agent %s, selects the %s wildcard renderer", (agentId, expected) => {
+    mockUseChatConfig.mockReturnValue({ agentId });
+
+    function Harness() {
+      useRenderTool(
+        { name: "*", agentId: "sales", render: () => <div>sales</div> },
+        [],
+      );
+      useRenderTool({ name: "*", render: () => <div>global</div> }, []);
+      useRenderTool(
+        { name: "*", agentId: "billing", render: () => <div>billing</div> },
+        [],
+      );
+      return <ResolverProbe />;
+    }
+
+    render(<Harness />);
+    expect(screen.getByText(expected)).toBeDefined();
+  });
+
   // Scenario 3: no hook -> nothing renders (no leaked card in production).
   it("renders nothing when no renderer is registered", () => {
     function Harness() {
