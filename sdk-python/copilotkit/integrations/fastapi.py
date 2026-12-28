@@ -106,7 +106,11 @@ async def handler(request: Request, sdk: CopilotKitRemoteEndpoint):
         )
 
     # handle /agent/name request for executing an agent
-    if method == "POST" and (match := re.match(r"agent/([a-zA-Z0-9_-]+)", path)):
+    # Anchor with ``/?$`` so this route only matches the bare ``agent/<name>``
+    # path. Without the anchor it also matched ``agent/<name>/state`` (capturing
+    # ``<name>``), shadowing the dedicated get-state route below and dispatching
+    # state requests to execute_agent. The optional trailing slash is preserved.
+    if method == "POST" and (match := re.match(r"agent/([a-zA-Z0-9_-]+)/?$", path)):
         name = match.group(1)
         body = body or {}
 
