@@ -35,6 +35,13 @@ export const POST = async (req: NextRequest) => {
       runtime,
       basePath: "/api/copilotkit-declarative-hashbrown",
       mode: "single-route",
+      hooks: {
+        onBeforeHandler: ({ request, route }) => {
+          if (request.method === "GET" && route.method.startsWith("threads/")) {
+            throw Response.json({ error: "Forbidden" }, { status: 403 });
+          }
+        },
+      },
     });
     return await copilotHandler(req);
   } catch (error: unknown) {

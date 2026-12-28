@@ -39,11 +39,19 @@ function getHandler(): (req: Request) => Promise<Response> {
       default: voiceDemoAgent,
     },
     transcriptionService: createTranscriptionService(),
+    threads: { access: "owner" },
   });
 
   cachedHandler = createCopilotRuntimeHandler({
     runtime,
     basePath: "/api/copilotkit-voice",
+    hooks: {
+      onBeforeHandler: ({ request, route }) => {
+        if (request.method === "GET" && route.method.startsWith("threads/")) {
+          throw Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+      },
+    },
   });
   return cachedHandler;
 }
