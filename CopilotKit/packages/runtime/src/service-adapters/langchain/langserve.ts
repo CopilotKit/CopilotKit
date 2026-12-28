@@ -49,9 +49,7 @@ export class RemoteChain {
   async inferLangServeParameters() {
     const supportedTypes = ["string", "number", "boolean"];
 
-    let end = this.chainUrl.length;
-    while (end > 0 && this.chainUrl[end - 1] === "/") end--;
-    let schemaUrl = this.chainUrl.slice(0, end) + "/input_schema";
+    let schemaUrl = this.chainUrl.replace(/\/+$/, "") + "/input_schema";
     let schema = await fetch(schemaUrl)
       .then((res) => res.json())
       .catch(() => {
