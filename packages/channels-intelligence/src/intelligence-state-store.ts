@@ -40,7 +40,12 @@ export interface IntelligenceStateStoreConfig {
 export class IntelligenceStateStore implements StateStore {
   private readonly local = new MemoryStore();
 
-  constructor(private readonly cfg: IntelligenceStateStoreConfig) {}
+  /** `cfg.baseUrl` without trailing slashes, so paths join with one `/`. */
+  private readonly baseUrl: string;
+
+  constructor(private readonly cfg: IntelligenceStateStoreConfig) {
+    this.baseUrl = cfg.baseUrl.replace(/\/+$/u, "");
+  }
 
   /** Resolve the fetch implementation (injected config, else global), throwing
    * a clear error when neither is available (e.g. old Node without `fetch`). */
@@ -59,7 +64,7 @@ export class IntelligenceStateStore implements StateStore {
    * the JSON response. Throws (fail-loud) on any non-2xx, with the status and a
    * truncated body for diagnosis. */
   private async post<T>(path: string, body: unknown): Promise<T> {
-    const res = await this.fetchImpl()(`${this.cfg.baseUrl}${path}`, {
+    const res = await this.fetchImpl()(`${this.baseUrl}${path}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
