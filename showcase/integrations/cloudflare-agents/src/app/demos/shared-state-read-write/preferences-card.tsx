@@ -20,7 +20,7 @@ export interface Preferences {
   interests: string[];
 }
 
-export const INTEREST_OPTIONS = [
+const INTEREST_OPTIONS = [
   "Cooking",
   "Travel",
   "Tech",

@@ -812,6 +812,7 @@ export function StackRows({
   }));
   if (cue.values !== values) setCue({ values, run: cue.run + 1 });
   useEffect(() => {
+    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent -- tells the parent which stack the cue played for, so the next page does not replay it
     onShown?.(values);
   }, [values, onShown]);
   const [open, setOpen] = useState<"frontend" | "framework" | null>(null);

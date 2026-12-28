@@ -8,7 +8,7 @@
 // callback, which resolves the pending frontend-tool Promise back in
 // the parent page.
 
-import React, { useEffect, useState } from "react";
+import React, { useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 export type PendingApproval = {
@@ -21,13 +21,16 @@ type Props = {
   onResolve: (result: { approved: boolean; reason?: string }) => void;
 };
 
+const subscribeNoop = () => () => {};
+
 export function ApprovalDialog({ pending, onResolve }: Props) {
   const [reason, setReason] = useState("");
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  // The portal needs document.body, which exists only on the client.
+  const mounted = useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false,
+  );
 
   if (!mounted) return null;
 
@@ -53,10 +56,14 @@ export function ApprovalDialog({ pending, onResolve }: Props) {
             {pending.context}
           </p>
         )}
-        <label className="mb-1 block text-xs font-medium text-[#57575B] dark:text-muted-foreground">
+        <label
+          htmlFor="approval-dialog-reason"
+          className="mb-1 block text-xs font-medium text-[#57575B] dark:text-muted-foreground"
+        >
           Note (optional)
         </label>
         <textarea
+          id="approval-dialog-reason"
           data-testid="approval-dialog-reason"
           value={reason}
           onChange={(e) => setReason(e.target.value)}

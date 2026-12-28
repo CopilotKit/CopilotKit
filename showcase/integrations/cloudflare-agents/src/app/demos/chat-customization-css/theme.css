@@ -17,6 +17,7 @@
  *   https://docs.copilotkit.ai/custom-look-and-feel/customize-built-in-ui-components
  */
 
+/* impeccable-disable overused-font: the demo's own editorial theme; Fraunces is part of the look that this stylesheet shows */
 /* @region[google-fonts] */
 @import url("https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap");
 /* @endregion[google-fonts] */

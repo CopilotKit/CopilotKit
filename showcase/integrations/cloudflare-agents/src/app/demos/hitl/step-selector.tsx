@@ -44,6 +44,7 @@ export function StepSelector({
           <div className="space-y-1">
             {localSteps.map((step, i) => (
               <label
+                // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- items are edited in place and never reordered, and the text can repeat, so the position is the identity
                 key={i}
                 className="flex items-center gap-3 rounded-md p-2 hover:bg-neutral-50 dark:hover:bg-muted cursor-pointer transition-colors"
                 data-testid="step-item"

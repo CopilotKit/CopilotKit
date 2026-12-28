@@ -3,7 +3,7 @@
 // @region[support-tickets]
 // Mock tickets the "operator" is working through. Hard-coded so the
 // agent has real-looking data to reference when asked to take an action.
-export const SUPPORT_TICKETS = [
+const SUPPORT_TICKETS = [
   {
     id: "#12345",
     customer: "Jordan Rivera",

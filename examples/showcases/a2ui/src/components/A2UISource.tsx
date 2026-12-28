@@ -157,6 +157,7 @@ function Node({ name, value, path, depth, last, open, toggle }: NodeProps) {
       {isOpen && (
         <>
           {entries.map(([childName, child], index) => (
+            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- an array item in the source tree has no name: its position is its identity, as in the path
             <Node
               key={childName ?? index}
               name={childName}

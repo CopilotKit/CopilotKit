@@ -58,7 +58,9 @@ export function ConnectionsProvider({
   children: ReactNode;
 }) {
   const [connections, setConnections] = useState<Connection[]>([]);
-  const [loading, setLoading] = useState(signedIn);
+  // Loading until the first list arrives; nothing loads while signed out.
+  const [loaded, setLoaded] = useState(false);
+  const loading = signedIn && !loaded;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -72,7 +74,7 @@ export function ConnectionsProvider({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setLoading(false);
+      setLoaded(true);
     }
   }, []);
 

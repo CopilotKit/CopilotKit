@@ -26,6 +26,7 @@ import { StoredVersion } from "./stored-version";
  * The right side of the page: the live A2UI surface the agent draws into,
  * version arrows to step through earlier versions, and quick actions.
  */
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- one surface view with its empty, streaming and version states; each branch is a few lines
 export function Canvas() {
   const { surface, versions, viewing, setViewing, streaming, repairing } =
     useCanvasVersions();

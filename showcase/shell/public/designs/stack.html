@@ -1,4 +1,5 @@
 <!doctype html>
+<!-- impeccable-disable dark-glow: an archived design exploration of the stack diagram, kept as drawn; the glow marks the two layers it explores -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -16,7 +17,7 @@
         --border: #1e1e2a;
         --text: #e8e8f0;
         --text-dim: #8888a0;
-        --text-faint: #444460;
+        --text-faint: #7e7e91;
         --blue: #4d7cff;
         --cyan: #22d3ee;
         --violet: #8b5cf6;
@@ -78,7 +79,7 @@
       }
       .layer-label .tag {
         font-family: "IBM Plex Mono", monospace;
-        font-size: 9px;
+        font-size: 12px;
         text-transform: uppercase;
         letter-spacing: 2px;
         padding: 4px 10px;
@@ -91,7 +92,7 @@
         height: 1px;
       }
       .layer-label .desc {
-        font-size: 11px;
+        font-size: 12px;
         color: var(--text-faint);
         white-space: nowrap;
       }
@@ -125,7 +126,7 @@
       }
       .chip.sm {
         padding: 6px 12px;
-        font-size: 11px;
+        font-size: 12px;
       }
 
       .chip-frontend {
@@ -197,7 +198,7 @@
         color: #f8a0cc;
       }
       .chip-protocol:hover {
-        border-color: rgba(244, 114, 182, 0.5);
+        border-color: rgba(244, 114, 182, 0.8);
         background: rgba(244, 114, 182, 0.1);
       }
 
@@ -214,7 +215,7 @@
       }
       .subgroup-label {
         font-family: "IBM Plex Mono", monospace;
-        font-size: 8px;
+        font-size: 12px;
         text-transform: uppercase;
         letter-spacing: 1.5px;
         color: var(--text-faint);
@@ -240,13 +241,13 @@
         border: 2px solid;
         position: relative;
       }
-      .central-node h3 {
+      .central-node h2 {
         font-size: 18px;
         font-weight: 700;
         letter-spacing: 0.5px;
       }
       .central-node p {
-        font-size: 11px;
+        font-size: 12px;
         margin-top: 2px;
       }
       .copilotkit-node {
@@ -256,7 +257,7 @@
         box-shadow: 0 0 60px rgba(34, 197, 94, 0.08);
       }
       .copilotkit-node p {
-        color: rgba(34, 197, 94, 0.5);
+        color: rgba(34, 197, 94, 0.75);
       }
       .agui-node {
         background: rgba(244, 114, 182, 0.06);
@@ -265,7 +266,7 @@
         box-shadow: 0 0 40px rgba(244, 114, 182, 0.06);
       }
       .agui-node p {
-        color: rgba(244, 114, 182, 0.5);
+        color: rgba(244, 114, 182, 0.8);
       }
 
       /* Vertical connectors */
@@ -342,7 +343,7 @@
       .annotation {
         text-align: center;
         padding: 4px 0;
-        font-size: 10px;
+        font-size: 12px;
         font-family: "IBM Plex Mono", monospace;
         color: var(--text-faint);
         letter-spacing: 0.5px;
@@ -370,13 +371,13 @@
       }
       .protocol-wing .wing-label {
         font-family: "IBM Plex Mono", monospace;
-        font-size: 8px;
+        font-size: 12px;
         text-transform: uppercase;
         letter-spacing: 1.5px;
         color: var(--text-faint);
       }
       .protocol-wing .wing-desc {
-        font-size: 9px;
+        font-size: 12px;
         color: var(--text-faint);
         text-align: center;
         line-height: 1.4;
@@ -426,7 +427,7 @@
       .frameworks-center .chip {
         white-space: nowrap;
         padding: 6px 12px;
-        font-size: 11px;
+        font-size: 12px;
       }
     </style>
   </head>
@@ -516,7 +517,7 @@
             <div
               style="
                 font-family: &quot;IBM Plex Mono&quot;, monospace;
-                font-size: 8px;
+                font-size: 12px;
                 color: var(--text-faint);
                 letter-spacing: 1px;
               "
@@ -538,7 +539,7 @@
             <div
               style="
                 font-family: &quot;IBM Plex Mono&quot;, monospace;
-                font-size: 8px;
+                font-size: 12px;
                 color: var(--text-faint);
                 letter-spacing: 1px;
               "
@@ -609,7 +610,7 @@
             <div
               style="
                 font-family: &quot;IBM Plex Mono&quot;, monospace;
-                font-size: 8px;
+                font-size: 12px;
                 color: var(--text-faint);
                 letter-spacing: 1px;
               "
@@ -631,7 +632,7 @@
             <div
               style="
                 font-family: &quot;IBM Plex Mono&quot;, monospace;
-                font-size: 8px;
+                font-size: 12px;
                 color: var(--text-faint);
                 letter-spacing: 1px;
               "
@@ -732,7 +733,7 @@
       <!-- CORE: CopilotKit -->
       <div class="central">
         <div class="central-node copilotkit-node">
-          <h3>CopilotKit</h3>
+          <h2>CopilotKit</h2>
           <p>Runtime · SDK · React Bindings</p>
         </div>
       </div>
@@ -742,7 +743,7 @@
       <!-- CORE: AG-UI Protocol -->
       <div class="central">
         <div class="central-node agui-node">
-          <h3>AG-UI Protocol</h3>
+          <h2>AG-UI Protocol</h2>
           <p>Agent ↔ UI interop standard</p>
         </div>
       </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   UseAgentUpdate,
   useAgent,
@@ -64,6 +64,29 @@ export function useCanvasRepair(surface: RepairableSurface | undefined) {
   // failure, the retry delay). The agent's own running flag turns on a moment
   // later, which would leave a gap.
   const [inFlight, setInFlight] = useState(false);
+  // On after a failed hand-back: inFlight stays on until the retry delay ends.
+  const [retryWait, setRetryWait] = useState(false);
+  // Whether the current hand-back run reached RUN_FINISHED. A hand-back starts
+  // only while no other run is going, so the next RUN_FINISHED is its own.
+  const finished = useRef(false);
+
+  useEffect(() => {
+    const subscription = agent.subscribe({
+      onRunFinishedEvent: () => {
+        finished.current = true;
+      },
+    });
+    return () => subscription.unsubscribe();
+  }, [agent]);
+
+  useEffect(() => {
+    if (!retryWait) return;
+    const timer = setTimeout(() => {
+      setRetryWait(false);
+      setInFlight(false);
+    }, RETRY_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [retryWait]);
 
   const messages = agent.messages;
   const turn = messages.filter((m) => m.role === "user").length;
@@ -82,25 +105,19 @@ export function useCanvasRepair(surface: RepairableSurface | undefined) {
       [turn]: (previous[turn] ?? 0) + 1,
     }));
     setInFlight(true);
-    let finished = false;
-    const { unsubscribe } = agent.subscribe({
-      onRunFinishedEvent: () => {
-        finished = true;
-      },
-    });
+    finished.current = false;
     copilotkit
       .runAgent({ agent })
       .catch((error: unknown) => {
         console.error("[canvas] Handing back the render result failed", error);
       })
       .finally(() => {
-        unsubscribe();
-        if (finished) {
+        if (finished.current) {
           setDelivered((previous) => new Set(previous).add(pendingResult));
           setInFlight(false);
         } else {
           console.warn("[canvas] The render result did not reach the agent");
-          setTimeout(() => setInFlight(false), RETRY_DELAY_MS);
+          setRetryWait(true);
         }
       });
   }, [pendingResult, allowed, running, inFlight, agent, copilotkit, turn]);

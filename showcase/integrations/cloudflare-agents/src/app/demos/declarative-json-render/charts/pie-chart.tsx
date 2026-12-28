@@ -105,6 +105,7 @@ export function PieChart({ title, description, data }: PieChartComponentProps) {
                 const val = Number(item.value) || 0;
                 const pct = total > 0 ? ((val / total) * 100).toFixed(0) : 0;
                 return (
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the list comes from the agent with no stable id and is never reordered, so its position is its identity
                   <div key={i} className="flex items-center gap-3 text-sm">
                     <span
                       className="inline-block h-3 w-3 rounded-full shrink-0"

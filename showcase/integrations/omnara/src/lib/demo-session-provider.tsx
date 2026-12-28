@@ -77,6 +77,9 @@ export function DemoSessionProvider({
   const [state, setState] = useState<SessionState>({ status: "loading" });
   const { status } = state;
 
+  // The cleanup aborts the request, and each setter runs only when the
+  // request was not aborted, so a stale response never writes state.
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect, react-doctor/no-set-state-after-await-in-effect -- see above
   useEffect(() => {
     if (status !== "loading") return;
 

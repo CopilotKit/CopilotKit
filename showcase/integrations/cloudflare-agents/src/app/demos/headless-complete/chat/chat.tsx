@@ -84,7 +84,7 @@ export function Chat({ agentId }: { agentId: string }) {
           console.error("[headless-complete] runAgent failed", err),
         );
     },
-    [agent, copilotkit, consumeAttachments],
+    [agent, copilotkit, consumeAttachments, stickRef],
   );
 
   const handleSend = useCallback(() => {
@@ -110,7 +110,7 @@ export function Chat({ agentId }: { agentId: string }) {
     agent.setMessages([]);
     setInput("");
     stickRef.current = true;
-  }, [agent]);
+  }, [agent, stickRef]);
   // @endregion[page-send-message]
 
   const showTypingIndicator = useTypingIndicator(messages, agent.isRunning);

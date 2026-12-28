@@ -690,6 +690,7 @@ function DHomeLayout({
   );
 }
 
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- the layout picks between the docs' page kinds; each branch is a few lines
 export function ProtoLayout({
   variant,
   liveNav,

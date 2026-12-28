@@ -49,6 +49,7 @@ export function InlineAgentStateCard({
         <ol className="mt-3 space-y-2">
           {steps.map((step, idx) => (
             <li
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- items are edited in place and never reordered, and the text can repeat, so the position is the identity
               key={step.id ?? idx}
               data-testid="agent-step"
               data-status={step.status}

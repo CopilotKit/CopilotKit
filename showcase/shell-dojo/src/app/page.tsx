@@ -1,6 +1,12 @@
 "use client";
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import {
+  useState,
+  useMemo,
+  useCallback,
+  useEffect,
+  useSyncExternalStore,
+} from "react";
 import {
   getIntegrations,
   getFeatureCategories,
@@ -146,19 +152,26 @@ function prettifyTag(tag: string): string {
     .join(" ");
 }
 
+// The runtime config exists only on the client: false while rendering on the
+// server and hydrating, true after.
+const subscribeNoop = () => () => {};
+
 export default function DojoPage() {
   // Wait for the runtime config before showing staging previews or deriving
   // iframe URLs. SSR and the initial hydration render use the public catalog.
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const mounted = useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false,
+  );
 
   const integrations = useMemo(() => {
-    const previewSlugs = mounted
-      ? getRuntimeConfig().previewIntegrationSlugs
-      : [];
+    const previewSlugs = new Set(
+      mounted ? getRuntimeConfig().previewIntegrationSlugs : [],
+    );
     return getIntegrations().filter(
       (integration) =>
-        integration.deployed || previewSlugs.includes(integration.slug),
+        integration.deployed || previewSlugs.has(integration.slug),
     );
   }, [mounted]);
   const categories = useMemo(() => getFeatureCategories(), []);

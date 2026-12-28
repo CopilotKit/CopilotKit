@@ -5,6 +5,7 @@ const INTEGRATION_SLUG = "cloudflare-agents";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+// react-doctor-disable-next-line react-doctor/nextjs-no-side-effect-in-get-handler -- health probe: monitors call GET, and the POST it sends runs one read-only smoke prompt against this app's own runtime
 export async function GET() {
   const start = Date.now();
   // Hit our own /api/copilotkit endpoint — tests the full deployed stack

@@ -11,6 +11,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 
 export function TypingIndicator() {
   return (
+    // react-doctor-disable-next-line react-doctor/duplicate-jsx-subtree -- each demo folder stays self-contained, so this card repeats one in a sibling demo
     <div className="flex w-full items-start gap-3">
       <Avatar className="h-8 w-8 shrink-0 border bg-muted text-muted-foreground">
         <AvatarFallback className="bg-muted text-muted-foreground">

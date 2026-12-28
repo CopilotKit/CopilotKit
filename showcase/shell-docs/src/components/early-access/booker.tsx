@@ -123,13 +123,17 @@ function useChannelTimes(channel: EarlyAccessChannelId) {
    */
   const readAt = useRef<number | null>(null);
   const lastReadFailed = useRef(false);
+  /** The running read's timeout, cleared when the read ends or on unmount. */
+  const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(
     (silent: boolean) => {
       current.current?.abort();
+      if (timeout.current !== null) clearTimeout(timeout.current);
       const controller = new AbortController();
       current.current = controller;
       const timer = setTimeout(() => controller.abort(), CLIENT_TIMEOUT_MS);
+      timeout.current = timer;
       const sentAt = Date.now();
       const settle = (read: TimesRead) => {
         if (current.current !== controller) return;
@@ -150,10 +154,14 @@ function useChannelTimes(channel: EarlyAccessChannelId) {
         headers: { Accept: "application/json" },
         cache: "no-store",
       })
-        .then((response) => response.json())
+        // An error response always means "error"; readTimes reads null so.
+        .then((response) => (response.ok ? response.json() : null))
         .then((body: unknown) => settle(readTimes(body)))
         .catch(() => settle({ kind: "error" }))
-        .finally(() => clearTimeout(timer));
+        .finally(() => {
+          clearTimeout(timer);
+          if (timeout.current === timer) timeout.current = null;
+        });
     },
     [channel],
   );
@@ -171,6 +179,8 @@ function useChannelTimes(channel: EarlyAccessChannelId) {
       document.removeEventListener("visibilitychange", onVisible);
       current.current?.abort();
       current.current = null;
+      if (timeout.current !== null) clearTimeout(timeout.current);
+      timeout.current = null;
     };
   }, [load]);
 
@@ -250,6 +260,7 @@ type Outcome = "open" | "booked" | "notice" | "unconfirmed";
  * none to show, a link books on copilotkit.ai instead. Its telemetry carries
  * the channel, never the reader's details.
  */
+// react-doctor-disable-next-line react-doctor/no-high-complexity-react-function, react-doctor/no-giant-component -- the booker's day, time, and dialog states share one component so its focus and announcements stay in step
 export function ChannelDemoBooker({
   channel,
 }: {
@@ -263,6 +274,7 @@ export function ChannelDemoBooker({
   // browser's zone exist only in the browser, so they are read once, after
   // hydration; from then on only the reader's own pick changes it.
   const [timeZone, setTimeZone] = useState<string | null>(null);
+  // react-doctor-disable-next-line react-doctor/rendering-hydration-no-flicker -- reads browser-only storage once, after hydration, so the server render and the first client render agree
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- reads browser-only storage once, after hydration
     setTimeZone(initialTimeZone());

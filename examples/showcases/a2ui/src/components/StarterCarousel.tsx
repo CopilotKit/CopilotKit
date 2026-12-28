@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent, Ref } from "react";
 import { ThreadIcon } from "../lib/thread-icons";
 import { useMediaQuery } from "../lib/use-media-query";
@@ -54,7 +54,9 @@ export function StarterCarousel({
   // The wheel steps one card per notch, sideways or down; the page under
   // the welcome does not scroll while the pointer is on the strip.
   const moveRef = useRef(move);
-  moveRef.current = move;
+  useLayoutEffect(() => {
+    moveRef.current = move;
+  });
   useEffect(() => {
     const element = viewport.current;
     if (!element) return;
@@ -86,7 +88,9 @@ export function StarterCarousel({
   };
 
   if (count === 0) return null;
-  const track = [...starters, ...starters, ...starters];
+  const track = [0, 1, 2].flatMap((copy) =>
+    starters.map((starter) => ({ starter, key: `${copy}:${starter.title}` })),
+  );
   const first = count + start;
 
   return (
@@ -123,11 +127,11 @@ export function StarterCarousel({
             } as CSSProperties
           }
         >
-          {track.map((starter, index) => {
+          {track.map(({ starter, key }, index) => {
             const shown = index >= first && index < first + perView;
             return (
               <button
-                key={`${starter.title}-${index}`}
+                key={key}
                 type="button"
                 className="starter-slip"
                 aria-hidden={!shown}
