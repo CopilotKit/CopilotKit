@@ -28,8 +28,8 @@
  *   3. CONFIRM SCAN (§3). If S1 non-empty, wait ~60s and re-READ (NOT re-probe
  *      — re-probing a sick pool deepens the incident). Confirmed set C = S1 ∩ S2.
  *   4. STATE MACHINE (§5). Per slug: OPEN (post + set lastAlertAt), hourly
- *      re-post (1h gate), CLOSE on positive fresh-healthy evidence, HOLD when
- *      inconclusive. State is one JSON map persisted in `alert_state`.
+ *      re-post (1h gate), CLOSE on positive evidence (≥1 healthy cell), HOLD
+ *      when inconclusive. State is one JSON map persisted in `alert_state`.
  *   5. ALERT (§4). ONE aggregated #oss-alerts message listing all gone
  *      integrations + since-when; a consolidated recovery notice on clear.
  */
@@ -53,7 +53,7 @@ import type {
 } from "./run-view.js";
 import {
   columnGone,
-  columnFreshHealthy,
+  columnRecovered,
   wiredSupportedCells,
 } from "./d0-gone-predicate.js";
 import type {
@@ -92,8 +92,8 @@ export const MAX_STATUS_PAGES = 200;
  * §E per-cell fault isolation: the degraded model substituted for a wired cell
  * whose `buildCellModel` THREW (a malformed featureId carrying `:`/`/` makes
  * `keyFor` throw). A gray/no-data model classifies `"unknown"` in the gone
- * predicate — so the column is neither gone nor fresh-healthy (fails safe: no
- * fabricated outage, no false recovery), and crucially the ONE bad cell does
+ * predicate — so that cell counts toward neither gone nor recovered (fails
+ * safe: no fabricated outage, no false recovery), and the ONE bad cell does
  * not abort the whole scan (which would suppress the entire outage monitor).
  * Mirrors the engine's own gray singletons (`UNSUPPORTED`/`NOT_WIRED_CELL`).
  */
@@ -628,7 +628,7 @@ export function createD0GoneMonitor(deps: D0GoneMonitorDeps): D0GoneMonitor {
   /**
    * ONE scan: shape rows → LiveStatusMap, run `buildCellModel` per wired cell
    * (mirroring page-stats), fold `columnGone`. Returns the set of currently
-   * fully-gone slugs AND the set of fresh-healthy slugs (for the CLOSE gate),
+   * fully-gone slugs AND the set of slugs with a healthy cell (the CLOSE gate),
    * plus the earliest red-D0 onset per gone slug (for `sinceAt`).
    */
   function scan(
@@ -732,10 +732,10 @@ export function createD0GoneMonitor(deps: D0GoneMonitorDeps): D0GoneMonitor {
         // ONLY for a genuinely NEW map entry below (an already-open slug keeps
         // its persisted `sinceAt`, F8), so it can never re-stamp a live outage.
         onsetBySlug.set(slug, Number.isNaN(earliest) ? nowMs : earliest);
-      } else if (columnFreshHealthy(goneInputs)) {
+      } else if (columnRecovered(goneInputs)) {
         healthy.add(slug);
       }
-      // else: inconclusive (stale / mixed-with-stale) — neither gone nor healthy.
+      // else: inconclusive (no healthy cell, but not all red) — neither.
     }
     return { gone, healthy, onsetBySlug };
   }
@@ -878,8 +878,8 @@ export function createD0GoneMonitor(deps: D0GoneMonitorDeps): D0GoneMonitor {
 
     // Load the durable outage map up front so the confirm-scan decision can
     // account for RECOVERY candidates (A2), not just OPEN candidates. A slug is
-    // a recovery candidate this tick when it is currently open AND s1 read it
-    // fresh-healthy.
+    // a recovery candidate this tick when it is currently open AND s1 read a
+    // healthy cell.
     const map = await loadMap();
     // Bucket-b: snapshot the loaded map so a PURE NO-OP tick (nothing opened,
     // re-posted, or recovered — the steady all-healthy case) can skip the
@@ -891,7 +891,7 @@ export function createD0GoneMonitor(deps: D0GoneMonitorDeps): D0GoneMonitor {
     );
 
     // §3 CONFIRM SCAN — run when EITHER there is a candidate-gone slug (OPEN
-    // confirm) OR a currently-open slug read fresh-healthy (RECOVERY confirm).
+    // confirm) OR a currently-open slug read healthy (RECOVERY confirm).
     // A2: recovery/CLOSE is now SYMMETRIC with OPEN — both require a second
     // agreeing read, so a single transient healthy read can no longer fire a
     // false "recovered" (mirrors the double-confirmed OPEN blip-rejection).
@@ -943,7 +943,7 @@ export function createD0GoneMonitor(deps: D0GoneMonitorDeps): D0GoneMonitor {
       }
     }
 
-    // §5.2 STATE MACHINE. Confirmed-gone = C; confirmed-fresh-healthy = H (both
+    // §5.2 STATE MACHINE. Confirmed-gone = C; confirmed-healthy = H (both
     // reads agreed). `now2` is the confirm-scan instant when a confirm ran.
     const healthy = confirmedHealthy;
     const repostMs = config.repostMinutes * 60_000;
@@ -1064,9 +1064,9 @@ export function createD0GoneMonitor(deps: D0GoneMonitorDeps): D0GoneMonitor {
       }
     }
 
-    // CLOSE / recovery: a slug clears ONLY on positive fresh-healthy evidence
-    // (§5.2 F1) — absence-of-gone is NOT recovery. Slugs that are neither
-    // confirmed-gone nor fresh-healthy HOLD (inconclusive).
+    // CLOSE / recovery: a slug clears ONLY on positive evidence, at least one
+    // healthy cell (§5.2 F1) — absence-of-gone is NOT recovery. Slugs that are
+    // neither confirmed-gone nor healthy HOLD (inconclusive).
     const recovered: Array<{ slug: string; sinceAt: string }> = [];
     for (const slug of Object.keys(map)) {
       if (confirmed.has(slug)) continue; // still gone → keep open
