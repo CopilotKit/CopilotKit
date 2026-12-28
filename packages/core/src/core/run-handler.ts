@@ -1,6 +1,8 @@
+import { EventType } from "@ag-ui/client";
 import type {
   AbstractAgent,
   AgentSubscriber,
+  BaseEvent,
   Message,
   RunAgentResult,
   ResumeEntry,
@@ -8,6 +10,8 @@ import type {
   ToolCall,
   ContentPart,
 } from "@ag-ui/client";
+import type { Observable } from "rxjs";
+import { tap } from "rxjs/operators";
 import {
   randomUUID,
   logger,
@@ -41,6 +45,179 @@ import { WebMCPRegistry } from "./webmcp";
  * takes no reason and whose signals never expose one.
  */
 const liveHITLStops = new WeakMap<AbortSignal, () => boolean>();
+
+interface AsyncContextStore<T> {
+  getStore(): T | undefined;
+  run<R>(store: T, callback: () => R): R;
+}
+
+interface ReentryInitToken {
+  active: boolean;
+}
+
+interface ReentryStartToken {
+  active: boolean;
+  release: () => void;
+}
+
+interface ReentryContext {
+  readonly initTokens: ReadonlyMap<AbstractAgent, ReentryInitToken>;
+  readonly startTokens: ReadonlyMap<AbstractAgent, ReentryStartToken>;
+}
+
+interface DetachSubjectLike {
+  next: () => void;
+  complete: () => void;
+}
+
+interface TrackedAgentPipeline {
+  isSettled: () => boolean;
+  isIdleAfterInitialize: () => boolean;
+  retireIfIdle: () => Promise<void>;
+  waitForDetachOrSettle: () => Promise<void>;
+}
+
+interface PendingAgentError {
+  error: Error;
+  code: CopilotKitCoreErrorCode;
+  context: Record<string, any>;
+}
+
+/**
+ * Wrap an `AgentSubscriber` with hook overrides while preserving the original
+ * subscriber instance as the `this` receiver for every unwrapped method,
+ * getter, setter, and property access (including ES private fields `#...` and
+ * frozen objects).
+ *
+ * Uses an empty extensible shadow target so Proxy invariants never throw even
+ * when `sub` itself is frozen or defines non-configurable own properties.
+ */
+function createSubscriberProxy(
+  sub: AgentSubscriber,
+  overrides: ReadonlyMap<PropertyKey, unknown>,
+): AgentSubscriber {
+  const boundMethods = new WeakMap<Function, Function>();
+  const bindMethod = (fn: Function): Function => {
+    let bound = boundMethods.get(fn);
+    if (!bound) {
+      bound = function (...args: unknown[]) {
+        return fn.apply(sub, args);
+      };
+      boundMethods.set(fn, bound);
+    }
+    return bound;
+  };
+
+  return new Proxy(Object.create(null) as AgentSubscriber, {
+    get(_shadow, prop) {
+      if (overrides.has(prop)) {
+        return overrides.get(prop);
+      }
+      const value = Reflect.get(sub, prop, sub);
+      return typeof value === "function" ? bindMethod(value) : value;
+    },
+    set(_shadow, prop, value) {
+      return Reflect.set(sub, prop, value, sub);
+    },
+    has(_shadow, prop) {
+      return overrides.has(prop) || Reflect.has(sub, prop);
+    },
+    deleteProperty(_shadow, prop) {
+      return Reflect.deleteProperty(sub, prop);
+    },
+    getPrototypeOf() {
+      return Reflect.getPrototypeOf(sub);
+    },
+    ownKeys() {
+      const keys = new Set<string | symbol>(Reflect.ownKeys(sub));
+      for (const key of overrides.keys()) {
+        if (typeof key === "string" || typeof key === "symbol") {
+          keys.add(key);
+        }
+      }
+      return Array.from(keys);
+    },
+    getOwnPropertyDescriptor(_shadow, prop) {
+      if (overrides.has(prop)) {
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: overrides.get(prop),
+        };
+      }
+      const desc = Reflect.getOwnPropertyDescriptor(sub, prop);
+      if (!desc) {
+        return undefined;
+      }
+      if ("value" in desc) {
+        return {
+          ...desc,
+          configurable: true,
+          value:
+            typeof desc.value === "function"
+              ? bindMethod(desc.value)
+              : desc.value,
+        };
+      }
+      return {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: desc.get ? () => desc.get!.call(sub) : undefined,
+        set: desc.set ? (v: unknown) => desc.set!.call(sub, v) : undefined,
+      };
+    },
+  });
+}
+
+/**
+ * Create a runtime-native async context store without static `node:*` imports
+ * so browser/UMD bundles stay dependency-free while Node/Deno/Bun/TC39
+ * runtimes preserve callback-owned reentry tracking across `await` boundaries.
+ */
+function createAsyncContextStorage<T>(): AsyncContextStore<T> | undefined {
+  const globalObj = globalThis as unknown as {
+    AsyncContext?: {
+      Variable?: new <V>() => {
+        get(): V | undefined;
+        run<R>(value: V, fn: () => R): R;
+      };
+    };
+    process?: {
+      getBuiltinModule?: (id: string) => unknown;
+    };
+  };
+  const AsyncContextVariable = globalObj.AsyncContext?.Variable;
+  if (typeof AsyncContextVariable === "function") {
+    const variable = new AsyncContextVariable<T>();
+    return {
+      getStore: () => variable.get(),
+      run: (store, callback) => variable.run(store, callback),
+    };
+  }
+  try {
+    const asyncHooks = globalObj.process?.getBuiltinModule?.(
+      "node:async_hooks",
+    ) as { AsyncLocalStorage?: new <V>() => AsyncContextStore<V> } | undefined;
+    if (typeof asyncHooks?.AsyncLocalStorage === "function") {
+      return new asyncHooks.AsyncLocalStorage<T>();
+    }
+  } catch {
+    // Ignore runtimes where getBuiltinModule is unavailable or restricted.
+  }
+  return undefined;
+}
+
+let reentryContextStorage = createAsyncContextStorage<ReentryContext>();
+
+function getReentryContextStorage():
+  | AsyncContextStore<ReentryContext>
+  | undefined {
+  if (!reentryContextStorage) {
+    reentryContextStorage = createAsyncContextStorage<ReentryContext>();
+  }
+  return reentryContextStorage;
+}
 
 /**
  * Edits `agent.messages` by replacing the array instead of changing it in
@@ -337,6 +514,57 @@ export class RunHandler {
   private _connectionGenerations = new WeakMap<AbstractAgent, object>();
   private _runGenerations = new WeakMap<AbstractAgent, object>();
 
+  /**
+   * FIFO serialization tail for in-flight `runAgent` calls per agent.
+   *
+   * `@ag-ui/client`'s `AbstractAgent.runAgent` sets `isRunning = true`
+   * synchronously and then yields at `await this.onInitialize(...)` before
+   * creating `activeRunDetach$` and `activeRunCompletionPromise`. Serializing
+   * `runAgent` per agent prevents a second send during that window (or before
+   * `agent.runAgent` starts) from seeing a no-op `detachActiveRun()` and
+   * overlapping or pre-empting the in-flight run.
+   *
+   * Each slot releases as soon as `agent.runAgent(...)` settles — before
+   * `processAgentResult` runs frontend tool handlers or recursive follow-ups —
+   * so follow-ups never deadlock and a new run after Stop is never blocked on
+   * a lingering tool handler.
+   */
+  private _runQueueTails = new WeakMap<
+    AbstractAgent,
+    {
+      promise: Promise<void>;
+      notifySuccessorWaiting: () => void;
+    }
+  >();
+
+  /**
+   * Release hook for an agent while a subscriber's `onAgentRunStarted`
+   * callback is synchronously executing on the call stack. Paired with
+   * `reentryContextStorage` (which tracks callback-owned reentry across
+   * `await` boundaries) so reentrant `core.runAgent` calls release the outer
+   * slot without deadlock while independent submissions arriving during
+   * unrelated async work preserve strict FIFO.
+   */
+  private _runStartedNotifiers = new WeakMap<AbstractAgent, () => void>();
+
+  /**
+   * Synchronous call-stack depth of `onInitialize` / `onRunInitialized`
+   * callbacks currently executing for each agent. Paired with
+   * `reentryContextStorage` to reject same-agent reentry into `runAgent` /
+   * `connectAgent` from within `onRunInitialized` (both synchronously and
+   * across `await` boundaries) while still serializing independent callers
+   * that arrive during an async `onRunInitialized` await (#6937).
+   */
+  private _onRunInitializedSyncDepth = new WeakMap<AbstractAgent, number>();
+
+  /**
+   * Tracks the active underlying `agent.runAgent` / `agent.connectAgent`
+   * pipeline on each agent across `@ag-ui/client`'s `await this.onInitialize`
+   * window so `detachActivePipeline` can wait for `activeRunDetach$` to be
+   * published and tear it down before starting a replacement pipeline.
+   */
+  private _activePipelines = new WeakMap<AbstractAgent, TrackedAgentPipeline>();
+
   private _interactionAbortControllers = new WeakMap<
     AbstractAgent,
     {
@@ -606,12 +834,691 @@ export class RunHandler {
     return !this._disabledCatalogComponents.has(name);
   }
 
+  private runWithInitContext<R>(
+    agent: AbstractAgent,
+    token: ReentryInitToken,
+    fn: () => R,
+  ): R {
+    const storage = getReentryContextStorage();
+    if (!storage) {
+      return fn();
+    }
+    const current = storage.getStore();
+    const initTokens = new Map(current?.initTokens);
+    initTokens.set(agent, token);
+    return storage.run(
+      {
+        initTokens,
+        startTokens: current?.startTokens ?? new Map(),
+      },
+      fn,
+    );
+  }
+
+  private runWithStartContext<R>(
+    agent: AbstractAgent,
+    token: ReentryStartToken,
+    fn: () => R,
+  ): R {
+    const storage = getReentryContextStorage();
+    if (!storage) {
+      return fn();
+    }
+    const current = storage.getStore();
+    const startTokens = new Map(current?.startTokens);
+    startTokens.set(agent, token);
+    return storage.run(
+      {
+        initTokens: current?.initTokens ?? new Map(),
+        startTokens: startTokens,
+      },
+      fn,
+    );
+  }
+
+  isInOnRunInitialized(agent: AbstractAgent): boolean {
+    if ((this._onRunInitializedSyncDepth.get(agent) ?? 0) > 0) {
+      return true;
+    }
+    return (
+      getReentryContextStorage()?.getStore()?.initTokens.get(agent)?.active ===
+      true
+    );
+  }
+
+  private releaseStartForReentry(agent: AbstractAgent): void {
+    this._runStartedNotifiers.get(agent)?.();
+    const startToken = getReentryContextStorage()
+      ?.getStore()
+      ?.startTokens.get(agent);
+    if (startToken?.active) {
+      startToken.release();
+    }
+  }
+
+  /**
+   * Detach any active pipeline on `agent`, including one suspended inside
+   * `@ag-ui/client`'s `await this.onInitialize(...)` window before
+   * `activeRunDetach$` and `activeRunCompletionPromise` are assigned.
+   *
+   * On the common path with no tracked pipeline, returns `agent.detachActiveRun()`
+   * directly without wrapping it in an extra `async` microtask so existing
+   * mount/run timing (e.g. Vue `nextTick` tests) matches `await agent.detachActiveRun()`.
+   */
+  private detachActivePipeline(agent: AbstractAgent): Promise<void> {
+    const activeBefore = this._activePipelines.get(agent);
+    if (!activeBefore || activeBefore.isSettled()) {
+      if (typeof agent.detachActiveRun !== "function") {
+        return Promise.resolve();
+      }
+      return agent.detachActiveRun();
+    }
+    return this.detachTrackedPipeline(agent, activeBefore);
+  }
+
+  private async detachTrackedPipeline(
+    agent: AbstractAgent,
+    targetPipeline: TrackedAgentPipeline,
+  ): Promise<void> {
+    const wasRunningBeforeDetach = Boolean(agent.isRunning);
+    if (typeof agent.detachActiveRun === "function") {
+      await agent.detachActiveRun();
+    }
+    if (
+      this._activePipelines.get(agent) === targetPipeline &&
+      !targetPipeline.isSettled()
+    ) {
+      await targetPipeline.waitForDetachOrSettle();
+      if (
+        wasRunningBeforeDetach &&
+        this._activePipelines.get(agent) === targetPipeline &&
+        !targetPipeline.isSettled() &&
+        !agent.isRunning
+      ) {
+        // Let the detached invoke() microtask run its finally block so
+        // `_activePipelines` is cleared before the next invocation starts.
+        await Promise.resolve();
+      }
+    }
+  }
+
+  /**
+   * Executes `invoke` (`agent.runAgent` or `agent.connectAgent`) while tracking
+   * its initialization and settlement lifecycle in `_activePipelines`.
+   *
+   * When `publishCompletion` is true (`runAgent`), also publishes a provisional
+   * `activeRunCompletionPromise` on `agent` before `invoke` begins so external
+   * serialization guards (`isRunCompletionAware`, e.g. React and Angular chat
+   * composers) observe the in-flight run during `@ag-ui/client`'s
+   * `await this.onInitialize(...)` window before `AbstractAgent` assigns its
+   * own completion promise.
+   */
+  private async trackAgentPipeline<T>(
+    agent: AbstractAgent,
+    publishCompletion: boolean,
+    invoke: () => Promise<T>,
+    onPipelineCreated?: (pipeline: TrackedAgentPipeline) => void,
+    onIdle?: () => void,
+  ): Promise<T> {
+    let settled = false;
+    let resolveSettled!: () => void;
+    const settledPromise = new Promise<void>((resolve) => {
+      resolveSettled = resolve;
+    });
+
+    let enteredOnInitialize = false;
+    let observedRunning = false;
+    let initialized = false;
+    let resolveInitialized!: () => void;
+    const initializedPromise = new Promise<void>((resolve) => {
+      resolveInitialized = resolve;
+    });
+
+    const markInitialized = () => {
+      if (initialized) return;
+      initialized = true;
+      resolveInitialized();
+    };
+
+    const enterInitSync = () => {
+      const depth = this._onRunInitializedSyncDepth.get(agent) ?? 0;
+      this._onRunInitializedSyncDepth.set(agent, depth + 1);
+    };
+    const leaveInitSync = () => {
+      const remaining = (this._onRunInitializedSyncDepth.get(agent) ?? 1) - 1;
+      if (remaining <= 0) {
+        this._onRunInitializedSyncDepth.delete(agent);
+      } else {
+        this._onRunInitializedSyncDepth.set(agent, remaining);
+      }
+    };
+
+    // Intercept `onInitialize` for the duration of this call so we observe the
+    // end of `@ag-ui/client`'s `await this.onInitialize(...)` even when a
+    // subscriber returns `{ stopPropagation: true }` or throws, and detect
+    // same-agent reentry from inside `onRunInitialized` callbacks (both
+    // synchronously and across `await` boundaries).
+    const agentInternals = agent as unknown as {
+      onInitialize?: (...args: unknown[]) => Promise<unknown>;
+      apply?: (
+        input: unknown,
+        events$: Observable<BaseEvent>,
+        subscribers: unknown,
+        options?: unknown,
+      ) => unknown;
+      activeRunDetach$?: unknown;
+      activeRunCompletionPromise?: Promise<void>;
+    };
+    const hadOwnOnInitialize = Object.prototype.hasOwnProperty.call(
+      agent,
+      "onInitialize",
+    );
+    const originalOnInitialize = agentInternals.onInitialize;
+    let wrappedOnInitialize:
+      | ((...args: unknown[]) => Promise<unknown>)
+      | undefined;
+    if (typeof originalOnInitialize === "function") {
+      wrappedOnInitialize = async (...args: unknown[]) => {
+        enteredOnInitialize = true;
+        if (agent.isRunning) {
+          observedRunning = true;
+        }
+        const outerInitToken: ReentryInitToken = { active: true };
+        let callArgs = args;
+        if (Array.isArray(args[1])) {
+          const wrappedSubscribers = args[1].map((sub) => {
+            if (!sub || typeof sub !== "object") {
+              return sub;
+            }
+            const original = (sub as AgentSubscriber).onRunInitialized;
+            if (typeof original !== "function") {
+              return sub;
+            }
+            const wrappedOnRunInitialized = (
+              params: Parameters<
+                NonNullable<AgentSubscriber["onRunInitialized"]>
+              >[0],
+            ) => {
+              const subInitToken: ReentryInitToken = { active: true };
+              let isAsync = false;
+              try {
+                const subResult = this.runWithInitContext(
+                  agent,
+                  subInitToken,
+                  () => {
+                    enterInitSync();
+                    try {
+                      return original.call(sub, params);
+                    } finally {
+                      leaveInitSync();
+                    }
+                  },
+                );
+                if (
+                  subResult &&
+                  typeof (subResult as PromiseLike<unknown>).then === "function"
+                ) {
+                  isAsync = true;
+                  return Promise.resolve(subResult).finally(() => {
+                    subInitToken.active = false;
+                  });
+                }
+                return subResult;
+              } finally {
+                if (!isAsync) {
+                  subInitToken.active = false;
+                }
+              }
+            };
+            return createSubscriberProxy(
+              sub as AgentSubscriber,
+              new Map<PropertyKey, unknown>([
+                ["onRunInitialized", wrappedOnRunInitialized],
+              ]),
+            );
+          });
+          callArgs = [args[0], wrappedSubscribers, ...args.slice(2)];
+        }
+        try {
+          let initResult: unknown;
+          enterInitSync();
+          try {
+            initResult = this.runWithInitContext(agent, outerInitToken, () =>
+              originalOnInitialize.apply(agent, callArgs),
+            );
+          } finally {
+            leaveInitSync();
+          }
+          return await initResult;
+        } finally {
+          outerInitToken.active = false;
+          markInitialized();
+        }
+      };
+      try {
+        agentInternals.onInitialize = wrappedOnInitialize;
+      } catch {
+        wrappedOnInitialize = undefined;
+        markInitialized();
+      }
+    } else {
+      markInitialized();
+    }
+
+    const ownCompletionDescriptor = Object.getOwnPropertyDescriptor(
+      agent,
+      "activeRunCompletionPromise",
+    );
+    let publishedProvisionalCompletion = false;
+    let provisionalCompletionActive = false;
+    if (
+      publishCompletion &&
+      agentInternals.activeRunCompletionPromise === undefined
+    ) {
+      try {
+        // Expose the provisional completion promise to independent callers
+        // while hiding it from reentrant callers inside `onRunInitialized` so
+        // completion-aware composers cannot deadlock on their own init. Once
+        // `AbstractAgent` assigns its own completion promise, convert back to a
+        // normal own data property.
+        Object.defineProperty(agent, "activeRunCompletionPromise", {
+          configurable: true,
+          enumerable: true,
+          get: () =>
+            this.isInOnRunInitialized(agent) ? undefined : settledPromise,
+          set: (value: Promise<void> | undefined) => {
+            provisionalCompletionActive = false;
+            Object.defineProperty(agent, "activeRunCompletionPromise", {
+              value,
+              writable: true,
+              configurable: true,
+              enumerable: true,
+            });
+          },
+        });
+        publishedProvisionalCompletion = true;
+        provisionalCompletionActive = true;
+      } catch {
+        try {
+          agentInternals.activeRunCompletionPromise = settledPromise;
+          publishedProvisionalCompletion = true;
+        } catch {
+          // Non-writable property on a custom or mocked agent — degrade safely.
+        }
+      }
+    }
+
+    const isIdleAfterInitialize = () =>
+      !settled &&
+      enteredOnInitialize &&
+      initialized &&
+      observedRunning &&
+      !agent.isRunning;
+
+    let idleSubscription: { unsubscribe?: () => void } | undefined;
+    let idleNotified = false;
+    const triggerIdle = () => {
+      if (idleNotified || !isIdleAfterInitialize()) return;
+      idleNotified = true;
+      idleSubscription?.unsubscribe?.();
+      onIdle?.();
+    };
+    const scheduleIdleCheck = () => {
+      if (idleNotified || !onIdle) return;
+      // Schedule via microtask so `applyInOrder` enqueues the terminal event
+      // synchronously and emitters that flip `isRunning = false` right after
+      // emitting RUN_FINISHED/RUN_ERROR are observed consistently.
+      queueMicrotask(triggerIdle);
+    };
+
+    let ownDetachSubject: DetachSubjectLike | undefined;
+    let ownCompletionPromise: Promise<void> | undefined;
+    let ownCompletionSettled = false;
+
+    // Intercept `apply` for the duration of this call to:
+    //  1. Capture this pipeline's own `AbstractAgent` detach/completion handles
+    //     so we can distinguish them from any later pipeline's handles and tell
+    //     whether `AbstractAgent`'s `finalize()` has already run.
+    //  2. Observe RUN_FINISHED / RUN_ERROR on the internal event stream before
+    //     application subscribers run, so `{ stopPropagation: true }` cannot
+    //     suppress the idle-queue wakeup while preserving exact subscriber order.
+    const hadOwnApply = Object.prototype.hasOwnProperty.call(agent, "apply");
+    const originalApply = agentInternals.apply;
+    let wrappedApply: typeof agentInternals.apply | undefined;
+    if (typeof originalApply === "function") {
+      wrappedApply = (
+        input: unknown,
+        events$: Observable<BaseEvent>,
+        subscribers: unknown,
+        options?: unknown,
+      ) => {
+        if (
+          ownDetachSubject === undefined &&
+          agentInternals.activeRunDetach$ !== undefined
+        ) {
+          ownDetachSubject =
+            agentInternals.activeRunDetach$ as DetachSubjectLike;
+        }
+        if (
+          ownCompletionPromise === undefined &&
+          agentInternals.activeRunCompletionPromise !== undefined &&
+          agentInternals.activeRunCompletionPromise !== settledPromise
+        ) {
+          ownCompletionPromise = agentInternals.activeRunCompletionPromise;
+          void ownCompletionPromise.then(() => {
+            ownCompletionSettled = true;
+          });
+        }
+        const observedEvents$ =
+          onIdle && events$ && typeof events$.pipe === "function"
+            ? events$.pipe(
+                tap((event) => {
+                  if (
+                    event?.type === EventType.RUN_FINISHED ||
+                    event?.type === EventType.RUN_ERROR
+                  ) {
+                    scheduleIdleCheck();
+                  }
+                }),
+              )
+            : events$;
+        let wrappedSubscribers = subscribers;
+        if (onIdle && Array.isArray(subscribers)) {
+          wrappedSubscribers = subscribers.map((sub) => {
+            if (!sub || typeof sub !== "object") {
+              return sub;
+            }
+            const typedSub = sub as AgentSubscriber;
+            const originalFinished = typedSub.onRunFinishedEvent;
+            const originalError = typedSub.onRunErrorEvent;
+            const originalEvent = typedSub.onEvent;
+            const hasFinished = typeof originalFinished === "function";
+            const hasError = typeof originalError === "function";
+            const hasEvent = typeof originalEvent === "function";
+            if (!hasFinished && !hasError && !hasEvent) {
+              return sub;
+            }
+            const wrapLifecycleHook = <Args extends unknown[], R>(
+              original: (...args: Args) => R,
+              shouldCheck: (...args: Args) => boolean,
+            ) => {
+              return (...args: Args): R => {
+                const check = shouldCheck(...args);
+                let isAsync = false;
+                try {
+                  const res = original.apply(sub, args);
+                  if (
+                    check &&
+                    res &&
+                    typeof (res as unknown as PromiseLike<unknown>).then ===
+                      "function"
+                  ) {
+                    isAsync = true;
+                    return Promise.resolve(res).finally(
+                      scheduleIdleCheck,
+                    ) as unknown as R;
+                  }
+                  return res;
+                } finally {
+                  if (check && !isAsync) {
+                    scheduleIdleCheck();
+                  }
+                }
+              };
+            };
+            const overrides = new Map<PropertyKey, unknown>();
+            if (hasFinished) {
+              overrides.set(
+                "onRunFinishedEvent",
+                wrapLifecycleHook(originalFinished, () => true),
+              );
+            }
+            if (hasError) {
+              overrides.set(
+                "onRunErrorEvent",
+                wrapLifecycleHook(originalError, () => true),
+              );
+            }
+            if (hasEvent) {
+              overrides.set(
+                "onEvent",
+                wrapLifecycleHook(originalEvent, (params) => {
+                  const eventType = params?.event?.type;
+                  return (
+                    eventType === EventType.RUN_FINISHED ||
+                    eventType === EventType.RUN_ERROR
+                  );
+                }),
+              );
+            }
+            return createSubscriberProxy(typedSub, overrides);
+          });
+        }
+        return originalApply.call(
+          agent,
+          input,
+          observedEvents$,
+          wrappedSubscribers,
+          options,
+        );
+      };
+      try {
+        agentInternals.apply = wrappedApply;
+      } catch {
+        wrappedApply = undefined;
+      }
+    }
+
+    if (
+      onIdle &&
+      wrappedApply === undefined &&
+      typeof agent.subscribe === "function"
+    ) {
+      try {
+        idleSubscription = agent.subscribe({
+          onRunFinishedEvent: scheduleIdleCheck,
+          onRunErrorEvent: scheduleIdleCheck,
+          onRunFinalized: scheduleIdleCheck,
+          onRunFailed: scheduleIdleCheck,
+        });
+      } catch {
+        // Custom/mocked agent with incompatible subscribe — degrade safely.
+      }
+    }
+
+    const retireOwnDetachHandle = async (): Promise<void> => {
+      if (
+        settled ||
+        !isIdleAfterInitialize() ||
+        ownDetachSubject === undefined ||
+        agentInternals.activeRunDetach$ !== ownDetachSubject ||
+        typeof ownDetachSubject.next !== "function" ||
+        typeof ownDetachSubject.complete !== "function"
+      ) {
+        return;
+      }
+      const completion =
+        ownCompletionPromise !== undefined &&
+        ownCompletionPromise !== settledPromise &&
+        agentInternals.activeRunCompletionPromise === ownCompletionPromise
+          ? ownCompletionPromise
+          : undefined;
+      ownDetachSubject.next();
+      ownDetachSubject.complete();
+      if (completion) {
+        await completion;
+      }
+      if (!settled) {
+        await Promise.resolve();
+      }
+    };
+
+    let retirePromise: Promise<void> | undefined;
+    const retireIfIdle = (): Promise<void> => {
+      if (settled || !isIdleAfterInitialize()) {
+        return Promise.resolve();
+      }
+      if (retirePromise) {
+        return retirePromise;
+      }
+      retirePromise = (async () => {
+        try {
+          if (typeof agent.detachActiveRun === "function") {
+            await agent.detachActiveRun();
+          }
+          if (!settled) {
+            await Promise.resolve();
+          }
+          if (!settled && isIdleAfterInitialize()) {
+            await retireOwnDetachHandle();
+          }
+        } catch {
+          // If detach rejects, keep queued waiters serialized until settlement.
+        } finally {
+          retirePromise = undefined;
+        }
+      })();
+      return retirePromise;
+    };
+
+    const pipeline: TrackedAgentPipeline = {
+      isSettled: () => settled,
+      isIdleAfterInitialize,
+      retireIfIdle,
+      waitForDetachOrSettle: async () => {
+        if (settled) return;
+        // If this pipeline is suspended inside `await onInitialize(...)` — or
+        // just finished `onInitialize` before `AbstractAgent` published
+        // `activeRunDetach$` — `detachActiveRun()` above returned early as a
+        // no-op. Wait for `onInitialize` to finish (or the pipeline to settle),
+        // yield until `AbstractAgent` publishes `activeRunDetach$`, then detach
+        // it cleanly.
+        let detachedAfterInit = false;
+        if (
+          enteredOnInitialize &&
+          !ownCompletionSettled &&
+          (!initialized || agentInternals.activeRunDetach$ === undefined)
+        ) {
+          if (!initialized) {
+            await Promise.race([settledPromise, initializedPromise]);
+          }
+          if (settled || ownCompletionSettled) return;
+          for (let tick = 0; tick < 5; tick++) {
+            if (
+              settled ||
+              ownCompletionSettled ||
+              agentInternals.activeRunDetach$ !== undefined
+            ) {
+              break;
+            }
+            await Promise.resolve();
+          }
+          if (settled || ownCompletionSettled) return;
+          if (
+            agentInternals.activeRunDetach$ !== undefined &&
+            typeof agent.detachActiveRun === "function"
+          ) {
+            detachedAfterInit = true;
+            await agent.detachActiveRun();
+          }
+        }
+        if (!settled && !ownCompletionSettled && isIdleAfterInitialize()) {
+          await retireOwnDetachHandle();
+        }
+        if (
+          !settled &&
+          (agent.isRunning ||
+            (ownCompletionPromise !== undefined && !ownCompletionSettled))
+        ) {
+          if (detachedAfterInit) {
+            await Promise.resolve();
+          }
+          if (!settled) {
+            await (ownCompletionPromise !== undefined && !agent.isRunning
+              ? Promise.race([settledPromise, ownCompletionPromise])
+              : settledPromise);
+          }
+        } else if (!settled && detachedAfterInit) {
+          // Allow the just-detached invoke() microtask to run its finally
+          // block and clear `_activePipelines` before the next invocation.
+          await Promise.resolve();
+        }
+      },
+    };
+    this._activePipelines.set(agent, pipeline);
+    onPipelineCreated?.(pipeline);
+
+    try {
+      return await invoke();
+    } finally {
+      settled = true;
+      idleSubscription?.unsubscribe?.();
+      markInitialized();
+      if (
+        wrappedOnInitialize !== undefined &&
+        agentInternals.onInitialize === wrappedOnInitialize
+      ) {
+        if (hadOwnOnInitialize) {
+          agentInternals.onInitialize = originalOnInitialize;
+        } else {
+          delete agentInternals.onInitialize;
+        }
+      }
+      if (wrappedApply !== undefined && agentInternals.apply === wrappedApply) {
+        if (hadOwnApply) {
+          agentInternals.apply = originalApply;
+        } else {
+          delete agentInternals.apply;
+        }
+      }
+      if (publishedProvisionalCompletion) {
+        if (provisionalCompletionActive) {
+          provisionalCompletionActive = false;
+          try {
+            if (ownCompletionDescriptor) {
+              Object.defineProperty(
+                agent,
+                "activeRunCompletionPromise",
+                ownCompletionDescriptor,
+              );
+            } else {
+              delete agentInternals.activeRunCompletionPromise;
+            }
+          } catch {
+            // Non-configurable or non-writable property — ignore.
+          }
+        } else if (
+          agentInternals.activeRunCompletionPromise === settledPromise
+        ) {
+          try {
+            if (ownCompletionDescriptor) {
+              agentInternals.activeRunCompletionPromise = undefined;
+            } else {
+              delete agentInternals.activeRunCompletionPromise;
+            }
+          } catch {
+            // Non-configurable or non-writable property — ignore.
+          }
+        }
+      }
+      if (this._activePipelines.get(agent) === pipeline) {
+        this._activePipelines.delete(agent);
+      }
+      resolveSettled();
+    }
+  }
+
   /**
    * Connect an agent (establish initial connection)
    */
   async connectAgent({
     agent,
   }: CopilotKitCoreConnectAgentParams): Promise<RunAgentResult> {
+    if (this.isInOnRunInitialized(agent)) {
+      throw new Error(
+        "Cannot call core.connectAgent() for the same agent from inside onRunInitialized; defer the connect until after initialization completes.",
+      );
+    }
     const connection = {};
     this._connectionGenerations.set(agent, connection);
     const incomingThreadId = agent.threadId ?? null;
@@ -641,7 +1548,7 @@ export class RunHandler {
       // interfering. This stays unconditional — both fresh restores and
       // churn re-connects need the previous socket torn down before a new
       // one can open.
-      await agent.detachActiveRun();
+      await this.detachActivePipeline(agent);
       if (
         this._connectionGenerations.get(agent) !== connection ||
         (agent.threadId ?? null) !== incomingThreadId
@@ -707,17 +1614,59 @@ export class RunHandler {
         return { result: undefined, newMessages: [] };
       }
 
-      const runAgentResult = await agent.connectAgent(
-        {
-          forwardedProps: this._internal.getPropertiesForAgent(agent.agentId),
-          tools: this.buildFrontendTools(agent.agentId),
-          context: this._internal.getContextForAgent(
-            agent.agentId,
-            agent.threadId,
+      const seenPipelines = new Set<object>();
+      while (true) {
+        if (
+          this._connectionGenerations.get(agent) !== connection ||
+          (agent.threadId ?? null) !== incomingThreadId
+        ) {
+          return { result: undefined, newMessages: [] };
+        }
+        const activePipeline = this._activePipelines.get(agent);
+        if (
+          !activePipeline ||
+          activePipeline.isSettled() ||
+          seenPipelines.has(activePipeline)
+        ) {
+          break;
+        }
+        seenPipelines.add(activePipeline);
+        await this.detachActivePipeline(agent);
+      }
+
+      const deferredConnectFailedErrors: PendingAgentError[] = [];
+      const flushDeferredConnectErrors = async (): Promise<void> => {
+        while (deferredConnectFailedErrors.length > 0) {
+          const next = deferredConnectFailedErrors.shift()!;
+          await this._internal.emitError(next);
+        }
+      };
+      let runAgentResult: RunAgentResult;
+      try {
+        runAgentResult = await this.trackAgentPipeline(agent, false, () =>
+          agent.connectAgent(
+            {
+              forwardedProps: this._internal.getPropertiesForAgent(
+                agent.agentId,
+              ),
+              tools: this.buildFrontendTools(agent.agentId),
+              context: this._internal.getContextForAgent(
+                agent.agentId,
+                agent.threadId,
+              ),
+            },
+            this.createAgentErrorSubscriber(agent, "connect", undefined, {
+              onRunFailed: (payload) => {
+                deferredConnectFailedErrors.push(payload);
+              },
+            }),
           ),
-        },
-        this.createAgentErrorSubscriber(agent, "connect"),
-      );
+        );
+      } catch (error) {
+        await flushDeferredConnectErrors();
+        throw error;
+      }
+      await flushDeferredConnectErrors();
 
       // Connecting ends when history is restored, not when a human answers.
       // Keeping this promise open would block run-activity reconnects while
@@ -793,99 +1742,41 @@ export class RunHandler {
      */
     followUpOf?: AbortController,
   ): Promise<RunAgentResult> {
-    this._connectionGenerations.set(agent, {});
-    this._runGenerations.set(agent, {});
-    ɵclearAgentInterruptState(agent);
-    // Agent ID is guaranteed to be set by validateAndAssignAgentId
-    if (agent.agentId) {
-      void this._internal.suggestionEngine.clearSuggestions(agent.agentId);
-    }
-
-    // Re-apply current headers (merged on top of the agent's own headers) so
-    // the token in effect right now is what this run carries — not a value
-    // resolved earlier (#1937).
-    const originatingThreadId = agent.threadId;
-    try {
-      const headersApplied = this._internal.prepareAgentHeadersForRun(
-        agent,
-        !(agent.agentId && originatingThreadId),
-      );
-      if (headersApplied) await headersApplied;
-    } catch (error) {
+    if (this.isInOnRunInitialized(agent)) {
       continuationHandoff?.cancel();
-      await this._internal.emitError({
-        error: error instanceof Error ? error : new Error(String(error)),
-        code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
-        context: {
-          agentId: agent.agentId,
-          threadId: originatingThreadId,
-        },
-      });
-      return { result: undefined, newMessages: [] };
+      throw new Error(
+        "Cannot call core.runAgent() for the same agent from inside onRunInitialized; defer the follow-up run until after initialization completes.",
+      );
     }
 
-    // Detach any active run (e.g. a long-lived connectAgent pipeline) before
-    // starting a new run.  We await the detach to ensure the previous pipeline
-    // has fully finalized — its activeRunCompletionPromise resolves once the
-    // observable finalize block runs, which happens synchronously after the
-    // takeUntil signal completes the chain.  This prevents a race where the new
-    // runAgent() overwrites activeRunDetach$ / activeRunCompletionPromise before
-    // the old pipeline can clean up, causing dropped runs.
-    //
-    // Historical note: an earlier version used fire-and-forget (`void`) here
-    // because awaiting caused a deadlock when connectAgent's
-    // ConnectNotImplementedError cleanup was still in-flight.  That deadlock
-    // was resolved in @ag-ui/client ≥0.0.42 where the catchError path
-    // (ConnectNotImplementedError → EMPTY) always runs the finalize block,
-    // so the completion promise now resolves reliably.
-    if (agent.detachActiveRun) {
-      try {
-        await agent.detachActiveRun();
-      } catch (error) {
-        continuationHandoff?.cancel();
-        throw error;
-      }
-    }
+    // Capture the thread this run was requested for before waiting in the
+    // queue so a thread switch during the wait cancels the stale queued run
+    // instead of dispatching its arguments against the new thread.
+    const queuedThreadId = agent.threadId ?? null;
 
-    const resumedRunId = this._internal.stateManager.getContinuationRunId(
-      agent,
-      {
-        threadId: agent.threadId,
-        resume,
-        forwardedProps,
-      },
-    );
-    const logicalHandoff =
-      continuationHandoff ??
-      (resumedRunId
-        ? this._internal.stateManager.markNextRunAsContinuation(
-            agent,
-            resumedRunId,
-          )
-        : undefined);
-
-    // Every run that is not a recursive follow-up gets its own controller;
-    // follow-ups share the controller of the run they continue. Whether a
-    // call is a follow-up is passed explicitly rather than inferred from the
-    // depth, because a run started after Stop, while the stopped run's tool
-    // handlers are still settling, must not inherit the aborted controller.
+    // Every run that is not a recursive follow-up gets its own controller upon
+    // entering the queue; follow-ups share the controller of the run they
+    // continue. Whether a call is a follow-up is passed explicitly rather than
+    // inferred from the depth, because a run started after Stop, while the
+    // stopped run's tool handlers are still settling, must not inherit the
+    // aborted controller. Registering the controller before awaiting
+    // `previousRun` ensures `stopAgent()` cancels already-queued runs while
+    // requests submitted after Stop receive a fresh controller.
     const isFollowUp = followUpOf !== undefined;
     const controller = followUpOf ?? new AbortController();
-    // The depth is claimed in the same synchronous step as the intercept
-    // decision, so two runs started in one tick cannot both see depth 0.
-    const depth = this._runDepths.get(agent) ?? 0;
-    this._runDepths.set(agent, depth + 1);
+    let controllerReleased = false;
+    const releaseController = () => {
+      if (controllerReleased || isFollowUp) return;
+      controllerReleased = true;
+      const controllers = this._runAbortControllers.get(agent);
+      controllers?.delete(controller);
+      if (controllers?.size === 0) this._runAbortControllers.delete(agent);
+    };
 
-    // A follow-up or a resume continues the request that started it. Anything
-    // else is a new request.
-    const continuedRunId =
-      resumedRunId ?? (continuationHandoff ? runId : undefined);
-    const requestId =
-      (continuationHandoff ? this._activeRequestIds.get(agent) : undefined) ??
-      (continuedRunId !== undefined
-        ? this._requestIdByRun.get(continuedRunId)
-        : undefined) ??
-      randomUUID();
+    if (isFollowUp && controller.signal.aborted) {
+      continuationHandoff?.cancel();
+      return { result: undefined, newMessages: [] };
+    }
 
     if (!isFollowUp) {
       const controllers =
@@ -894,182 +1785,520 @@ export class RunHandler {
       this._runAbortControllers.set(agent, controllers);
     }
 
-    if (depth === 0) {
-      // Intercept agent.abortRun() so that calling it directly (not via
-      // stopAgent) also aborts in-flight tool execution and prevents
-      // follow-up runs.
-      const originalAbortRun = agent.abortRun;
-      this._originalAbortRuns.set(agent, originalAbortRun);
-      agent.abortRun = () => {
-        this.abortAgentRuns(agent);
-        originalAbortRun.call(agent);
-      };
-    }
+    // If this call originates from an `onAgentRunStarted` subscriber for the
+    // same agent (synchronously or across an `await` boundary), release the
+    // outer run's queue slot so the nested run can complete instead of
+    // deadlocking while independent submissions preserve strict FIFO.
+    this.releaseStartForReentry(agent);
 
-    const previousRequestId = this._activeRequestIds.get(agent);
-    this._activeRequestIds.set(agent, requestId);
+    let activeRunPipeline: TrackedAgentPipeline | undefined;
+    let hasWaitingSuccessor = false;
+    const retireActiveRunIfIdle = () => {
+      if (hasWaitingSuccessor) {
+        void activeRunPipeline?.retireIfIdle();
+      }
+    };
+    let releaseRunSlot!: () => void;
+    const acquireRunSlot = (): Promise<void> | undefined => {
+      hasWaitingSuccessor = false;
+      const previousRun = this._runQueueTails.get(agent);
+      previousRun?.notifySuccessorWaiting();
+      let resolveSlot!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        resolveSlot = resolve;
+      });
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        if (this._runQueueTails.get(agent) === slotEntry) {
+          this._runQueueTails.delete(agent);
+        }
+        resolveSlot();
+      };
+      const slotEntry = {
+        promise,
+        notifySuccessorWaiting: () => {
+          hasWaitingSuccessor = true;
+          retireActiveRunIfIdle();
+        },
+      };
+      this._runQueueTails.set(agent, slotEntry);
+      releaseRunSlot = release;
+      return previousRun?.promise;
+    };
+
+    const previousRun = acquireRunSlot();
 
     try {
-      if (depth === 0) {
-        // Notify subscribers (e.g. the inspector) about the agent that is
-        // about to run. Per-thread clones are not in the agent registry, so
-        // onAgentsChanged never fires for them and they would otherwise be
-        // invisible to subscribers. Fired once while the agent has runs in
-        // flight; follow-ups and overlapping runs reuse the same instance and
-        // need no re-notification.
-        await this._internal.notifySubscribers(
-          (subscriber) =>
-            subscriber.onAgentRunStarted?.({
-              copilotkit: this.core,
-              agent,
-            }),
-          "Subscriber onAgentRunStarted error:",
-        );
+      if (previousRun) {
+        await previousRun;
       }
 
-      let logicalRunId = resumedRunId ?? runId;
-      const agentSubscriber = this.createAgentErrorSubscriber(
-        agent,
-        "run",
-        controller.signal,
-      );
-      let started = false;
-      const onRunStartedEvent = agentSubscriber.onRunStartedEvent;
-      const onRunInitialized = agentSubscriber.onRunInitialized;
-      agentSubscriber.onRunInitialized = async (params) => {
-        this._lastActiveThreadIdsByAgent.set(
-          this.getConnectRestoreKey(agent),
-          params.input.threadId,
-        );
-        logicalHandoff?.bind(params.input);
-        return onRunInitialized?.(params);
-      };
-      agentSubscriber.onRunStartedEvent = async (params) => {
-        started = true;
-        // A continuation keeps reporting under the run it continues; only an
-        // ordinary run adopts the id the transport assigned it.
-        if (!logicalHandoff) {
-          logicalRunId = params.input.runId;
-        }
-        return onRunStartedEvent?.(params);
-      };
-      // Only a run that finished cleanly can leave an advertised call open by
-      // mistake. An interrupted run leaves its calls for the interrupt's
-      // answer, a stopped run ends with a `cancelled` outcome, and a failed
-      // run never finished. The state manager tracks interrupts too, but only
-      // for registered agents, not the per-thread clones that runs use. A
-      // stream can carry more than one run, so one that ends any other way
-      // keeps every call open, even if a later run finishes cleanly.
-      let finishedCleanly = false;
-      let leftCallsOpen = false;
-      const onRunFinishedEvent = agentSubscriber.onRunFinishedEvent;
-      const onRunErrorEvent = agentSubscriber.onRunErrorEvent;
-      const onCustomEvent = agentSubscriber.onCustomEvent;
-      agentSubscriber.onRunFinishedEvent = (params) => {
-        const outcome = params.event.outcome?.type;
-        if (outcome === undefined || outcome === "success") {
-          finishedCleanly = true;
-        } else {
-          leftCallsOpen = true;
-        }
-        return onRunFinishedEvent?.(params);
-      };
-      agentSubscriber.onRunErrorEvent = (params) => {
-        leftCallsOpen = true;
-        return onRunErrorEvent?.(params);
-      };
-      agentSubscriber.onCustomEvent = (params) => {
-        if (params.event.name === "on_interrupt") leftCallsOpen = true;
-        return onCustomEvent?.(params);
-      };
-      // An internal continuation (a human-in-the-loop tool resolved and this is
-      // the recursive follow-up) deliberately does NOT pin the originating run
-      // id on the wire. Pinning it made the transport treat the follow-up as a
-      // resumption of a run it had already completed: it re-delivered that
-      // run's applied half — duplicating every tool call already on the
-      // message, each duplicate carrying empty arguments — and the follow-up's
-      // own tool call never reached client state, so its card never rendered.
-      //
-      // One logical run is still what everything downstream sees: the state
-      // manager re-stamps the continuation's events onto `runId` (passed to
-      // markNextRunAsContinuation), and `logicalRunId` below keeps the result
-      // reported under it. So external tracing still gets a single run without
-      // the wire having to lie about which invocation this is.
-      const pinRunIdOnWire = runId !== undefined && !continuationHandoff;
-      const tools = this.buildFrontendTools(agent.agentId);
-      const agentRunInput = {
-        forwardedProps: {
-          ...this._internal.getPropertiesForAgent(agent.agentId),
-          ...forwardedProps,
-          __copilotkitRequestId: requestId,
-        },
-        ...(resume !== undefined ? { resume } : {}),
-        ...(pinRunIdOnWire ? { runId } : {}),
-        tools,
-        // The thread actually run: a per-thread clone carries its own.
-        context: this._internal.getContextForAgent(
-          agent.agentId,
-          agent.threadId,
-        ),
-      };
-      const runAgentResult = await agent.runAgent(
-        agentRunInput,
-        agentSubscriber,
-      );
-      if (!started) {
-        logicalHandoff?.cancel();
+      if (
+        controller.signal.aborted ||
+        (agent.threadId ?? null) !== queuedThreadId
+      ) {
+        continuationHandoff?.cancel();
+        return { result: undefined, newMessages: [] };
       }
-      if (logicalRunId !== undefined) {
-        this.rememberRequestId(logicalRunId, requestId);
-      }
-      return await this.processAgentResult({
-        runAgentResult,
-        agent,
-        runId: logicalRunId,
-        runController: controller,
-        advertisedToolNames:
-          finishedCleanly && !leftCallsOpen
-            ? new Set(tools.map((tool) => tool.name))
-            : undefined,
-      });
-    } catch (error) {
-      logicalHandoff?.cancel();
-      const runError =
-        error instanceof Error ? error : new Error(String(error));
-      const context: Record<string, any> = {};
+
+      this._connectionGenerations.set(agent, {});
+      this._runGenerations.set(agent, {});
+      ɵclearAgentInterruptState(agent);
+      // Agent ID is guaranteed to be set by validateAndAssignAgentId
       if (agent.agentId) {
-        context.agentId = agent.agentId;
+        void this._internal.suggestionEngine.clearSuggestions(agent.agentId);
       }
-      await this._internal.emitError({
-        error: runError,
-        code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
-        context,
-      });
-      return { result: undefined, newMessages: [] };
-    } finally {
-      const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;
-      this._runDepths.set(agent, remainingDepth);
-      // Drop this chain's controller once the chain ends, so a finished,
-      // aborted run does not mark later errors as user-aborted.
-      if (!isFollowUp) {
-        const controllers = this._runAbortControllers.get(agent);
-        controllers?.delete(controller);
-        if (controllers?.size === 0) this._runAbortControllers.delete(agent);
+
+      // Re-apply current headers (merged on top of the agent's own headers) so
+      // the token in effect right now is what this run carries — not a value
+      // resolved earlier (#1937).
+      const originatingThreadId = agent.threadId;
+      try {
+        const headersApplied = this._internal.prepareAgentHeadersForRun(
+          agent,
+          !(agent.agentId && originatingThreadId),
+        );
+        if (headersApplied) await headersApplied;
+      } catch (error) {
+        continuationHandoff?.cancel();
+        releaseController();
+        releaseRunSlot();
+        await this._internal.emitError({
+          error: error instanceof Error ? error : new Error(String(error)),
+          code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
+          context: {
+            agentId: agent.agentId,
+            threadId: originatingThreadId,
+          },
+        });
+        return { result: undefined, newMessages: [] };
       }
-      // Restore the original abortRun only once none of the agent's runs is
-      // in flight: an overlapping run on the same agent still needs it.
-      if (remainingDepth === 0) {
-        const originalAbortRun = this._originalAbortRuns.get(agent);
-        if (originalAbortRun) {
-          agent.abortRun = originalAbortRun;
-          this._originalAbortRuns.delete(agent);
+
+      if (
+        controller.signal.aborted ||
+        (agent.threadId ?? null) !== queuedThreadId
+      ) {
+        continuationHandoff?.cancel();
+        return { result: undefined, newMessages: [] };
+      }
+
+      // Detach any active run (e.g. a long-lived connectAgent pipeline) before
+      // starting a new run.  We await the detach to ensure the previous pipeline
+      // has fully finalized — its activeRunCompletionPromise resolves once the
+      // observable finalize block runs, which happens synchronously after the
+      // takeUntil signal completes the chain.  This prevents a race where the new
+      // runAgent() overwrites activeRunDetach$ / activeRunCompletionPromise before
+      // the old pipeline can clean up, causing dropped runs.
+      //
+      // Historical note: an earlier version used fire-and-forget (`void`) here
+      // because awaiting caused a deadlock when connectAgent's
+      // ConnectNotImplementedError cleanup was still in-flight.  That deadlock
+      // was resolved in @ag-ui/client ≥0.0.42 where the catchError path
+      // (ConnectNotImplementedError → EMPTY) always runs the finalize block,
+      // so the completion promise now resolves reliably.
+      if (
+        typeof agent.detachActiveRun === "function" ||
+        this._activePipelines.has(agent)
+      ) {
+        try {
+          await this.detachActivePipeline(agent);
+        } catch (error) {
+          continuationHandoff?.cancel();
+          throw error;
         }
       }
-      if (previousRequestId === undefined) {
-        this._activeRequestIds.delete(agent);
-      } else {
-        this._activeRequestIds.set(agent, previousRequestId);
+
+      if (
+        controller.signal.aborted ||
+        (agent.threadId ?? null) !== queuedThreadId
+      ) {
+        continuationHandoff?.cancel();
+        return { result: undefined, newMessages: [] };
       }
+
+      const resumedRunId = this._internal.stateManager.getContinuationRunId(
+        agent,
+        {
+          threadId: agent.threadId,
+          resume,
+          forwardedProps,
+        },
+      );
+      const logicalHandoff =
+        continuationHandoff ??
+        (resumedRunId
+          ? this._internal.stateManager.markNextRunAsContinuation(
+              agent,
+              resumedRunId,
+            )
+          : undefined);
+
+      // The depth is claimed in the same synchronous step as the intercept
+      // decision, so two runs started in one tick cannot both see depth 0.
+      const depth = this._runDepths.get(agent) ?? 0;
+      this._runDepths.set(agent, depth + 1);
+
+      // A follow-up or a resume continues the request that started it. Anything
+      // else is a new request.
+      const continuedRunId =
+        resumedRunId ?? (continuationHandoff ? runId : undefined);
+      const requestId =
+        (continuationHandoff ? this._activeRequestIds.get(agent) : undefined) ??
+        (continuedRunId !== undefined
+          ? this._requestIdByRun.get(continuedRunId)
+          : undefined) ??
+        randomUUID();
+
+      if (depth === 0) {
+        // Intercept agent.abortRun() so that calling it directly (not via
+        // stopAgent) also aborts in-flight tool execution and prevents
+        // follow-up runs.
+        const originalAbortRun = agent.abortRun;
+        this._originalAbortRuns.set(agent, originalAbortRun);
+        agent.abortRun = () => {
+          this.abortAgentRuns(agent);
+          originalAbortRun.call(agent);
+        };
+      }
+
+      const previousRequestId = this._activeRequestIds.get(agent);
+      this._activeRequestIds.set(agent, requestId);
+
+      let runStateCleanedUp = false;
+      const cleanupRunState = () => {
+        if (runStateCleanedUp) return;
+        runStateCleanedUp = true;
+        const remainingDepth = (this._runDepths.get(agent) ?? 1) - 1;
+        this._runDepths.set(agent, remainingDepth);
+        // Drop this chain's controller once the chain ends, so a finished,
+        // aborted run does not mark later errors as user-aborted.
+        releaseController();
+        // Restore the original abortRun only once none of the agent's runs is
+        // in flight: an overlapping run on the same agent still needs it.
+        if (remainingDepth === 0) {
+          const originalAbortRun = this._originalAbortRuns.get(agent);
+          if (originalAbortRun) {
+            agent.abortRun = originalAbortRun;
+            this._originalAbortRuns.delete(agent);
+          }
+        }
+        if (previousRequestId === undefined) {
+          this._activeRequestIds.delete(agent);
+        } else {
+          this._activeRequestIds.set(agent, previousRequestId);
+        }
+      };
+
+      const deferredErrors: PendingAgentError[] = [];
+      let flushDeferredErrorsPromise: Promise<void> | undefined;
+      const flushDeferredErrors = async (): Promise<void> => {
+        while (deferredErrors.length > 0 || flushDeferredErrorsPromise) {
+          if (flushDeferredErrorsPromise) {
+            await flushDeferredErrorsPromise;
+            continue;
+          }
+          const runFlush = (async () => {
+            while (deferredErrors.length > 0) {
+              const next = deferredErrors.shift()!;
+              await this._internal.emitError(next);
+            }
+          })();
+          flushDeferredErrorsPromise = runFlush;
+          try {
+            await runFlush;
+          } finally {
+            if (flushDeferredErrorsPromise === runFlush) {
+              flushDeferredErrorsPromise = undefined;
+            }
+          }
+        }
+      };
+      let runFailedObserved = false;
+      const enqueueDeferredError = (payload: PendingAgentError) => {
+        runFailedObserved = true;
+        deferredErrors.push(payload);
+      };
+      const enqueueDeferredRunErrorEvent = (payload: PendingAgentError) => {
+        deferredErrors.push(payload);
+        // On an open-observable stream that goes idle after RUN_ERROR without
+        // completing, flush buffered errors once the event turn settles so
+        // `onError` fires (and any retry it starts can retire the idle run).
+        queueMicrotask(() => {
+          queueMicrotask(() => {
+            if (
+              !runFailedObserved &&
+              deferredErrors.length > 0 &&
+              activeRunPipeline?.isIdleAfterInitialize()
+            ) {
+              void flushDeferredErrors();
+            }
+          });
+        });
+      };
+
+      try {
+        if (depth === 0) {
+          // Notify subscribers (e.g. the inspector) about the agent that is
+          // about to run. Per-thread clones are not in the agent registry, so
+          // onAgentsChanged never fires for them and they would otherwise be
+          // invisible to subscribers. Fired once while the agent has runs in
+          // flight; follow-ups and overlapping runs reuse the same instance and
+          // need no re-notification.
+          //
+          // If a subscriber re-enters `core.runAgent({ agent })` inside
+          // `onAgentRunStarted` (either synchronously or across an `await`)
+          // and awaits it, `releaseForReentry` frees this run's queue slot so
+          // the nested run can complete instead of deadlocking, and we
+          // re-acquire a queue slot once notification finishes. Tracking is
+          // scoped to each subscriber invocation's callback-owned execution
+          // context so independent submissions arriving while a subscriber
+          // awaits unrelated async work preserve strict FIFO.
+          let releasedForRunStarted = false;
+          const releaseForReentry = () => {
+            releasedForRunStarted = true;
+            releaseRunSlot();
+          };
+          await this._internal.notifySubscribers((subscriber) => {
+            if (!subscriber.onAgentRunStarted) return;
+            const startToken: ReentryStartToken = {
+              active: true,
+              release: releaseForReentry,
+            };
+            let isAsync = false;
+            try {
+              const result = this.runWithStartContext(agent, startToken, () => {
+                this._runStartedNotifiers.set(agent, releaseForReentry);
+                try {
+                  return subscriber.onAgentRunStarted!({
+                    copilotkit: this.core,
+                    agent,
+                  });
+                } finally {
+                  if (
+                    this._runStartedNotifiers.get(agent) === releaseForReentry
+                  ) {
+                    this._runStartedNotifiers.delete(agent);
+                  }
+                }
+              });
+              if (
+                result &&
+                typeof (result as PromiseLike<void>).then === "function"
+              ) {
+                isAsync = true;
+                return Promise.resolve(result).finally(() => {
+                  startToken.active = false;
+                });
+              }
+              return result;
+            } finally {
+              if (!isAsync) {
+                startToken.active = false;
+              }
+            }
+          }, "Subscriber onAgentRunStarted error:");
+
+          if (
+            controller.signal.aborted ||
+            (agent.threadId ?? null) !== queuedThreadId
+          ) {
+            logicalHandoff?.cancel();
+            return { result: undefined, newMessages: [] };
+          }
+
+          if (releasedForRunStarted) {
+            const previousBeforeResume = acquireRunSlot();
+            if (previousBeforeResume) {
+              await previousBeforeResume;
+            }
+            if (
+              controller.signal.aborted ||
+              (agent.threadId ?? null) !== queuedThreadId
+            ) {
+              logicalHandoff?.cancel();
+              return { result: undefined, newMessages: [] };
+            }
+            this._connectionGenerations.set(agent, {});
+            this._runGenerations.set(agent, {});
+          }
+        }
+
+        const seenPipelines = new Set<object>();
+        while (true) {
+          if (
+            controller.signal.aborted ||
+            (agent.threadId ?? null) !== queuedThreadId
+          ) {
+            logicalHandoff?.cancel();
+            return { result: undefined, newMessages: [] };
+          }
+          const activePipeline = this._activePipelines.get(agent);
+          if (
+            !activePipeline ||
+            activePipeline.isSettled() ||
+            seenPipelines.has(activePipeline)
+          ) {
+            break;
+          }
+          seenPipelines.add(activePipeline);
+          await this.detachActivePipeline(agent);
+        }
+
+        let logicalRunId = resumedRunId ?? runId;
+        const agentSubscriber = this.createAgentErrorSubscriber(
+          agent,
+          "run",
+          controller.signal,
+          {
+            onRunFailed: enqueueDeferredError,
+            onRunErrorEvent: enqueueDeferredRunErrorEvent,
+          },
+        );
+        let started = false;
+        const onRunStartedEvent = agentSubscriber.onRunStartedEvent;
+        const onRunInitialized = agentSubscriber.onRunInitialized;
+        agentSubscriber.onRunInitialized = async (params) => {
+          this._lastActiveThreadIdsByAgent.set(
+            this.getConnectRestoreKey(agent),
+            params.input.threadId,
+          );
+          logicalHandoff?.bind(params.input);
+          return onRunInitialized?.(params);
+        };
+        agentSubscriber.onRunStartedEvent = async (params) => {
+          started = true;
+          // A continuation keeps reporting under the run it continues; only an
+          // ordinary run adopts the id the transport assigned it.
+          if (!logicalHandoff) {
+            logicalRunId = params.input.runId;
+          }
+          return onRunStartedEvent?.(params);
+        };
+        // Only a run that finished cleanly can leave an advertised call open by
+        // mistake. An interrupted run leaves its calls for the interrupt's
+        // answer, a stopped run ends with a `cancelled` outcome, and a failed
+        // run never finished. The state manager tracks interrupts too, but only
+        // for registered agents, not the per-thread clones that runs use. A
+        // stream can carry more than one run, so one that ends any other way
+        // keeps every call open, even if a later run finishes cleanly.
+        let finishedCleanly = false;
+        let leftCallsOpen = false;
+        const onRunFinishedEvent = agentSubscriber.onRunFinishedEvent;
+        const onRunErrorEvent = agentSubscriber.onRunErrorEvent;
+        const onCustomEvent = agentSubscriber.onCustomEvent;
+        agentSubscriber.onRunFinishedEvent = (params) => {
+          const outcome = params.event.outcome?.type;
+          if (outcome === undefined || outcome === "success") {
+            finishedCleanly = true;
+          } else {
+            leftCallsOpen = true;
+          }
+          return onRunFinishedEvent?.(params);
+        };
+        agentSubscriber.onRunErrorEvent = (params) => {
+          leftCallsOpen = true;
+          return onRunErrorEvent?.(params);
+        };
+        agentSubscriber.onCustomEvent = (params) => {
+          if (params.event.name === "on_interrupt") leftCallsOpen = true;
+          return onCustomEvent?.(params);
+        };
+        // An internal continuation (a human-in-the-loop tool resolved and this is
+        // the recursive follow-up) deliberately does NOT pin the originating run
+        // id on the wire. Pinning it made the transport treat the follow-up as a
+        // resumption of a run it had already completed: it re-delivered that
+        // run's applied half — duplicating every tool call already on the
+        // message, each duplicate carrying empty arguments — and the follow-up's
+        // own tool call never reached client state, so its card never rendered.
+        //
+        // One logical run is still what everything downstream sees: the state
+        // manager re-stamps the continuation's events onto `runId` (passed to
+        // markNextRunAsContinuation), and `logicalRunId` below keeps the result
+        // reported under it. So external tracing still gets a single run without
+        // the wire having to lie about which invocation this is.
+        const pinRunIdOnWire = runId !== undefined && !continuationHandoff;
+        const tools = this.buildFrontendTools(agent.agentId);
+        const agentRunInput = {
+          forwardedProps: {
+            ...this._internal.getPropertiesForAgent(agent.agentId),
+            ...forwardedProps,
+            __copilotkitRequestId: requestId,
+          },
+          ...(resume !== undefined ? { resume } : {}),
+          ...(pinRunIdOnWire ? { runId } : {}),
+          tools,
+          // The thread actually run: a per-thread clone carries its own.
+          context: this._internal.getContextForAgent(
+            agent.agentId,
+            agent.threadId,
+          ),
+        };
+        const runAgentResult = await this.trackAgentPipeline(
+          agent,
+          true,
+          () => agent.runAgent(agentRunInput, agentSubscriber),
+          (pipeline) => {
+            activeRunPipeline = pipeline;
+          },
+          () => {
+            retireActiveRunIfIdle();
+            if (!runFailedObserved && deferredErrors.length > 0) {
+              queueMicrotask(() => {
+                if (
+                  !runFailedObserved &&
+                  deferredErrors.length > 0 &&
+                  activeRunPipeline?.isIdleAfterInitialize()
+                ) {
+                  void flushDeferredErrors();
+                }
+              });
+            }
+          },
+        );
+        activeRunPipeline = undefined;
+        if (!started) {
+          logicalHandoff?.cancel();
+        }
+        if (logicalRunId !== undefined) {
+          this.rememberRequestId(logicalRunId, requestId);
+        }
+        releaseRunSlot();
+        await flushDeferredErrors();
+        return await this.processAgentResult({
+          runAgentResult,
+          agent,
+          runId: logicalRunId,
+          runController: controller,
+          advertisedToolNames:
+            finishedCleanly && !leftCallsOpen
+              ? new Set(tools.map((tool) => tool.name))
+              : undefined,
+        });
+      } catch (error) {
+        logicalHandoff?.cancel();
+        cleanupRunState();
+        releaseRunSlot();
+        await flushDeferredErrors();
+        const runError =
+          error instanceof Error ? error : new Error(String(error));
+        const context: Record<string, any> = {};
+        if (agent.agentId) {
+          context.agentId = agent.agentId;
+        }
+        await this._internal.emitError({
+          error: runError,
+          code: CopilotKitCoreErrorCode.AGENT_RUN_FAILED,
+          context,
+        });
+        return { result: undefined, newMessages: [] };
+      } finally {
+        cleanupRunState();
+      }
+    } finally {
+      releaseController();
+      releaseRunSlot();
     }
   }
 
@@ -2208,34 +3437,49 @@ export class RunHandler {
     agent: AbstractAgent,
     stream: "run" | "connect",
     runSignal?: AbortSignal,
+    deferredHandlers?: {
+      onRunFailed?: (payload: PendingAgentError) => void;
+      onRunErrorEvent?: (payload: PendingAgentError) => void;
+    },
   ): AgentSubscriber {
-    const emitAgentError = async (
+    const emitAgentError = (
       error: Error,
       code: CopilotKitCoreErrorCode,
       extraContext: Record<string, any> = {},
-    ) => {
+      defer?: (payload: PendingAgentError) => void,
+    ): void | Promise<void> => {
       const context: Record<string, any> = { ...extraContext };
       if (agent.agentId) {
         context.agentId = agent.agentId;
       }
-      await this._internal.emitError({
+      const payload: PendingAgentError = {
         error,
         code,
         context,
-      });
+      };
+      if (defer) {
+        defer(payload);
+        return;
+      }
+      return this._internal.emitError(payload);
     };
 
     return {
-      onRunFailed: async ({ error }: { error: Error }) => {
+      onRunFailed: ({ error }: { error: Error }) => {
         const code =
           error instanceof AgentThreadLockedError
             ? CopilotKitCoreErrorCode.AGENT_THREAD_LOCKED
             : CopilotKitCoreErrorCode.AGENT_RUN_FAILED_EVENT;
-        await emitAgentError(error, code, {
-          source: "onRunFailed",
-        });
+        return emitAgentError(
+          error,
+          code,
+          {
+            source: "onRunFailed",
+          },
+          deferredHandlers?.onRunFailed,
+        );
       },
-      onRunErrorEvent: async ({ event }) => {
+      onRunErrorEvent: ({ event }) => {
         // A user-initiated stop (stopAgent / agent.abortRun) makes the agent
         // emit a terminal RUN_ERROR — often code "abort" — as its cancellation
         // signal. That is expected, not a failure: surfacing it would pop an
@@ -2255,12 +3499,12 @@ export class RunHandler {
         // one in flight. Report it like Intelligence's 409 so one onError
         // branch covers both transports.
         if (event?.code === THREAD_ALREADY_RUNNING_ERROR_CODE) {
-          await emitAgentError(
+          return emitAgentError(
             new AgentThreadLockedError(agent.threadId),
             CopilotKitCoreErrorCode.AGENT_THREAD_LOCKED,
             { source: "onRunErrorEvent", event },
+            deferredHandlers?.onRunErrorEvent,
           );
-          return;
         }
 
         const eventError =
@@ -2281,7 +3525,7 @@ export class RunHandler {
           (rawError as any).code = event.code;
         }
 
-        await emitAgentError(
+        return emitAgentError(
           rawError,
           CopilotKitCoreErrorCode.AGENT_RUN_ERROR_EVENT,
           {
@@ -2293,6 +3537,7 @@ export class RunHandler {
             // a run stream only carries the run it started.
             phase: stream === "run" ? "live" : ɵgetConnectRunErrorPhase(event),
           },
+          deferredHandlers?.onRunErrorEvent,
         );
       },
     };

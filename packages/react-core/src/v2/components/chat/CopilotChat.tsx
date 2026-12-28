@@ -643,7 +643,8 @@ export function CopilotChat({
               onError: (event) => {
                 if (detached) return;
                 if (
-                  event.code !== CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED &&
+                  event.code !==
+                    CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED &&
                   event.code !== CopilotKitCoreErrorCode.AGENT_CONNECT_FAILED
                 ) {
                   return;
@@ -1013,6 +1014,12 @@ export function CopilotChat({
 
   const onSubmitInput = useCallback(
     async (value: string) => {
+      if (copilotkit.ɵisInOnRunInitialized?.(agent)) {
+        throw new Error(
+          "Cannot submit input for the same agent from inside onRunInitialized; defer the submission until after initialization completes.",
+        );
+      }
+
       // Block if uploads in progress (fast fail against current state before
       // the value is committed — re-checked against live state after the
       // await below, since an upload can start during the wait).
@@ -1156,6 +1163,12 @@ export function CopilotChat({
 
   const handleSelectSuggestion = useCallback(
     async (suggestion: Suggestion) => {
+      if (copilotkit.ɵisInOnRunInitialized?.(agent)) {
+        throw new Error(
+          "Cannot select a suggestion for the same agent from inside onRunInitialized; defer the submission until after initialization completes.",
+        );
+      }
+
       await enqueueSubmission(async () => {
         // Mirror onSubmitInput's send-serialization: if a run is in flight, wait
         // for it to settle before dispatching, so selecting a suggestion mid-run

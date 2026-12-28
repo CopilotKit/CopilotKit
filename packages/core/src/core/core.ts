@@ -1813,6 +1813,16 @@ export class CopilotKitCore {
   }
 
   /**
+   * @internal Whether execution is currently inside an `onRunInitialized`
+   * callback for `agent`. Framework composers check this before committing
+   * input or awaiting `activeRunCompletionPromise` so reentrant submissions
+   * reject promptly instead of clearing input and deadlocking.
+   */
+  ɵisInOnRunInitialized(agent: AbstractAgent): boolean {
+    return this.runHandler.isInOnRunInitialized(agent);
+  }
+
+  /**
    * Programmatically execute a registered frontend tool without going through an LLM turn.
    * The handler runs, render components show up in the UI, and both the tool call and
    * result messages are added to `agent.messages`.
