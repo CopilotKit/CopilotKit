@@ -122,6 +122,10 @@ describe("ɵresolveProviderConfig", () => {
     ["a runtimeUrl", { runtimeUrl: "/r" }],
     ["a key", { publicLicenseKey: "k" }],
     ["dev agents", { agents__unsafe_dev_only: { a: agent("a") } }],
+    // An explicitly empty map defers registration to after startup
+    // (Angular `updateRuntime`), so it is not a missing config.
+    ["empty dev agents", { agents__unsafe_dev_only: {} }],
+    ["empty selfManagedAgents", { selfManagedAgents: {} }],
   ])("has no diagnostics with %s", (_label, input) => {
     expect(ɵresolveProviderConfig(input).diagnostics).toEqual([]);
   });
