@@ -71,6 +71,8 @@ const inputSlotProps = computed<CopilotSidebarWelcomeScreenInputSlotProps>(
     isRunning: props.isRunning,
     inputMode: props.inputMode,
     inputToolsMenu: props.inputToolsMenu,
+    attachments: props.attachments,
+    onRemoveAttachment: props.onRemoveAttachment,
     canStop: props.canStop ?? Boolean(props.onStop),
     canAddFile: props.canAddFile ?? Boolean(props.onAddFile),
     canTranscribe: props.canTranscribe ?? Boolean(props.onStartTranscribe),
