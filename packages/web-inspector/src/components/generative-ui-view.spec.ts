@@ -262,6 +262,41 @@ describe("generative UI view helpers", () => {
     });
   });
 
+  it("keeps a bound child slot value in the props", () => {
+    const catalog = {
+      Card: {
+        props: {
+          type: "object",
+          properties: {
+            child: { $ref: "common_types.json#/$defs/ComponentId" },
+          },
+        },
+      },
+    };
+    const operations = [
+      {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "s1",
+          components: [
+            {
+              id: "root",
+              component: "Card",
+              child: { "@path": "/data/child" },
+            },
+          ],
+        },
+      },
+    ] as Parameters<typeof componentTree>[0];
+
+    expect(componentTree(operations, new Set(), catalog)).toEqual({
+      id: "root",
+      component: "Card",
+      props: { child: { "@path": "/data/child" } },
+      children: [],
+    });
+  });
+
   it("groups components by catalog, the provider catalog first", () => {
     const entries: [string, number][] = [
       ["Text", 1],
