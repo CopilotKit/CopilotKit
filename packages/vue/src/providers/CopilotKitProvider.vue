@@ -88,8 +88,8 @@ import type {
 const props = withDefaults(defineProps<CopilotKitProviderProps>(), {
   headers: () => ({}),
   properties: () => ({}),
-  agents__unsafe_dev_only: () => ({}),
-  selfManagedAgents: () => ({}),
+  // No `{}` defaults for the agent props: core tells an omitted prop apart
+  // from an explicitly empty record, which means agents may register later.
   frontendTools: () => [],
   humanInTheLoop: () => [],
   renderCustomMessages: () => [],

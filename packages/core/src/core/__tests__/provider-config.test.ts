@@ -122,6 +122,10 @@ describe("ɵresolveProviderConfig", () => {
     ["a runtimeUrl", { runtimeUrl: "/r" }],
     ["a key", { publicLicenseKey: "k" }],
     ["dev agents", { agents__unsafe_dev_only: { a: agent("a") } }],
+    // An explicitly empty record means agents may be registered after
+    // startup, so it is not a missing runtime config (#8825).
+    ["an explicitly empty dev agents record", { agents__unsafe_dev_only: {} }],
+    ["an explicitly empty selfManagedAgents record", { selfManagedAgents: {} }],
   ])("has no diagnostics with %s", (_label, input) => {
     expect(ɵresolveProviderConfig(input).diagnostics).toEqual([]);
   });

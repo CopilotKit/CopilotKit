@@ -74,6 +74,21 @@ describe("CopilotKit provider config", () => {
     expect(missing).toHaveLength(1);
   });
 
+  it("does not throw in production when agents register after startup", () => {
+    // A production build defines ngDevMode as false, which turns
+    // isDevMode() off and makes the missing-config diagnostic throw.
+    vi.stubGlobal("ngDevMode", false);
+    const copilotKit = injectCopilotKit({ agents: {} });
+    const late = agent("late");
+    copilotKit.updateRuntime({ selfManagedAgents: { late } });
+    expect(copilotKit.core.agents).toEqual({ late });
+  });
+
+  it("throws in production when no runtime config is given at all", () => {
+    vi.stubGlobal("ngDevMode", false);
+    expect(() => injectCopilotKit({})).toThrow(MISSING_CONFIG);
+  });
+
   it("applies runtimeTransport, debug and defaultThrottleMs at startup", () => {
     const copilotKit = injectCopilotKit({
       runtimeUrl: "/api/copilotkit",
