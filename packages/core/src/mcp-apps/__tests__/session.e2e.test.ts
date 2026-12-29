@@ -852,6 +852,39 @@ describe("bindMcpApp self-subscription (messageId)", () => {
     ]);
   });
 
+  it("cancels a stored partial if the run stopped before the bridge loaded", async () => {
+    const { agent } = makeSubscribingAgent();
+    const { resourceUri, serverHash } = makeContent();
+    agent.messages = [
+      {
+        id: "act-1",
+        role: "activity",
+        activityType: "mcp-apps",
+        content: {
+          resourceUri,
+          serverHash,
+          toolState: "partial",
+          toolInput: { city: "Pa" },
+        },
+      },
+    ];
+    const iframe = mount();
+    bindSelfDriving(iframe, agent, makeContent());
+    const captured = await connect(iframe);
+    await vi.waitFor(
+      () =>
+        expect(
+          captured
+            .filter((m) => m.method?.startsWith("ui/notifications/tool-"))
+            .map((m) => m.method),
+        ).toEqual([
+          "ui/notifications/tool-input-partial",
+          "ui/notifications/tool-cancelled",
+        ]),
+      { timeout: 1500 },
+    );
+  });
+
   it.each(["interrupted", "completed"])(
     "detects a missed %s run when the agent goes idle",
     async (outcome) => {

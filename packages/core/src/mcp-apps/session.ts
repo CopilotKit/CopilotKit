@@ -485,14 +485,16 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     if (!disposed) hooks?.onDisplayModeChange?.(mode);
   };
   // Subscribers added after a run starts can miss its final notification.
-  // Only watch a live, unfinished activity and reconcile the store first.
+  // A stored activity may already be idle by the time the lazy bridge loads.
+  // Only infer cancellation for external inputs if we observed an active run.
   let idleCheck: ReturnType<typeof setInterval> | undefined;
   const stopWatching = () => {
     clearInterval(idleCheck);
     idleCheck = undefined;
   };
   const watchPartial = () => {
-    if (!messageId || !boundAgent?.isRunning || idleCheck !== undefined) return;
+    if (!messageId || !boundAgent || idleCheck !== undefined) return;
+    if (!boundAgent.isRunning && !activityInStore()) return;
     idleCheck = setInterval(() => {
       if (!boundAgent.isRunning) finalizeActivity();
     }, 500);
