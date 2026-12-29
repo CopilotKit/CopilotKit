@@ -1,5 +1,21 @@
 # Shared regression evidence
 
+## Go MCP tool arguments
+
+Baseline: `b828c0336d1e498fe1407e1ad78489e079b46d75`.
+
+`TestMCPToolCallPreservesIntegerArguments` checks the JSON received by an MCP
+server. This Go-specific regression needs a native assertion because the shared
+JavaScript fixture parses the arguments into JavaScript numbers.
+
+```sh
+pnpm nx exec --projects=runtime-go -- go -C "$PWD/packages/runtime-go" test -run '^TestMCPToolCallPreservesIntegerArguments$' -v .
+```
+
+Before the fix, `tools/call` sent order ID `9007199254740992` for the requested
+`9007199254740993`. With the fix, the loopback server receives the exact ID.
+The assertion covers the outgoing request to the tool.
+
 ## Agent event identity
 
 Baseline: `d6de4ddd0f4ad09f4d0d07312cd07b945b519b54`.
