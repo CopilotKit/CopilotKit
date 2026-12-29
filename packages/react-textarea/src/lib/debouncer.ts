@@ -13,14 +13,19 @@ export class Debouncer<T extends any[]> {
     this.cancel();
 
     this.timeoutId = setTimeout(async () => {
+      const abortController = new AbortController();
+      this.activeAbortController = abortController;
+
       try {
-        this.activeAbortController = new AbortController();
-
         // Pass the signal to the async function, assuming it supports it
-        await func(...args, this.activeAbortController.signal);
-
-        this.activeAbortController = undefined;
-      } catch (error) {}
+        await func(...args, abortController.signal);
+      } catch {
+      } finally {
+        // A superseded invocation must not clear its successor's controller.
+        if (this.activeAbortController === abortController) {
+          this.activeAbortController = undefined;
+        }
+      }
     }, this.wait);
   };
 
