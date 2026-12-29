@@ -585,6 +585,9 @@ export function createStore<
 
   const startEffects = (): void => {
     for (const effect of effects) {
+      if (hasFatalError) {
+        return;
+      }
       const scheduledActions$ = actionsSubject
         .asObservable()
         .pipe(observeOn(asapScheduler));

@@ -620,6 +620,50 @@ describe("micro-redux", () => {
       );
     });
 
+    it.each([true, false])(
+      "does not leave effects running after a synchronous startup error (dispatch=%s)",
+      (dispatch) => {
+        let activeSubscriptions = 0;
+        const resourceEffect = createEffect(
+          () =>
+            new Observable<never>(() => {
+              activeSubscriptions += 1;
+              return () => {
+                activeSubscriptions -= 1;
+              };
+            }),
+          { dispatch: false },
+        );
+        const failure = new Error("startup failed");
+        const run = () =>
+          new Observable<never>((subscriber) => subscriber.error(failure));
+        const failingEffect = dispatch
+          ? createEffect(run)
+          : createEffect(run, { dispatch: false });
+        const store = createStore({
+          reducer: widenReducer(createReducer({ count: 0 })),
+          effects: [resourceEffect, failingEffect, resourceEffect],
+        });
+        const actionErrors: unknown[] = [];
+        const stateErrors: unknown[] = [];
+        store.actions$.subscribe({
+          error: (error) => actionErrors.push(error),
+        });
+        store.state$.subscribe({ error: (error) => stateErrors.push(error) });
+
+        store.init();
+        store.stop();
+        store.init();
+
+        expect(actionErrors).toEqual([failure]);
+        expect(stateErrors).toEqual([failure]);
+        expect(activeSubscriptions).toBe(0);
+        expect(() => store.dispatch({ type: "ping" })).toThrow(
+          "Store is in a failed state due to an effect error",
+        );
+      },
+    );
+
     it("fails fast when a non-dispatching effect errors", async () => {
       const reducer = createReducer({ count: 0 });
       const throwingEffect = createEffect(
