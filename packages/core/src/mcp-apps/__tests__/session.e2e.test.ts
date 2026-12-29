@@ -185,6 +185,61 @@ describe("bindMcpApp", () => {
     expect(iframe.src).toContain("sandbox-proxy-ready");
   });
 
+  it("allows only an unfinished widget to read during an active turn", async () => {
+    const content = makeContent();
+    const read = vi.fn(async () => ({
+      result: {
+        contents: [{ uri: content.resourceUri, text: "<p>streaming</p>" }],
+      },
+      newMessages: [],
+    }));
+    const active = makeAgent({ isRunning: true, ɵrunMcpResourceRead: read });
+    const ordinary = vi.spyOn(active, "runAgent");
+    const pending = {
+      resourceUri: content.resourceUri,
+      serverHash: content.serverHash,
+      toolState: "partial",
+    } as const;
+    const onResource = vi.fn();
+    const bind = (
+      agent: AbstractAgent,
+      value: typeof pending | MCPAppsActivityContent,
+    ) => {
+      const session = bindMcpApp({
+        iframe: mount(),
+        getContent: () => value,
+        getAgent: () => agent,
+        host: {
+          runAgent: async () => ({ result: undefined, newMessages: [] }),
+        },
+        hooks: { onResource },
+      });
+      sessions.push(session);
+    };
+    bind(active, content);
+    bind(active, pending);
+    const legacy = makeAgent({ isRunning: true });
+    bind(legacy, pending);
+    await vi.waitFor(
+      () =>
+        expect(onResource).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ text: "<p>streaming</p>" }),
+        ),
+      { interval: 2 },
+    );
+    expect(read).toHaveBeenCalledExactlyOnceWith({
+      forwardedProps: {
+        __proxiedMCPRequest: {
+          method: "resources/read",
+          params: { uri: content.resourceUri },
+          serverHash: content.serverHash,
+        },
+      },
+    });
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(legacy.runAgentCalls).toEqual([]);
+  });
+
   it("uses the isolated resource path when the agent provides one", async () => {
     const agent = makeAgent();
     const ordinaryRun = vi.spyOn(agent, "runAgent");
@@ -382,8 +437,9 @@ describe("bindMcpApp", () => {
     const { session, captured } = await bindAndConnect(iframe, makeAgent());
     session.sendToolInputPartial({ a: 1 });
     session.sendToolInputPartial({ a: 2 });
-    session.sendToolCancelled();
+    session.sendToolCancelled("stopped");
     session.sendToolCancelled("again");
+    session.sendToolInputPartial({ a: 4 });
     session.sendToolInput({ a: 3 });
     session.syncContent(makeContent());
     session.sendToolResult({ content: [] });
@@ -401,7 +457,42 @@ describe("bindMcpApp", () => {
         method: "ui/notifications/tool-input-partial",
         params: { arguments: { a: 2 } },
       },
-      { method: "ui/notifications/tool-cancelled" },
+      {
+        method: "ui/notifications/tool-cancelled",
+        params: { reason: "stopped" },
+      },
+    ]);
+  });
+
+  it("never delivers partial input after a full input, even across initialization", async () => {
+    const iframe = mount();
+    const { session, captured } = await bindAndConnect(iframe, makeAgent());
+    session.sendToolInput({ city: "Paris" });
+    session.sendToolInputPartial({ city: "Pa" });
+    fromIframe(iframe, {
+      jsonrpc: "2.0",
+      method: "ui/notifications/initialized",
+      params: {},
+    });
+    await vi.waitFor(
+      () => expect(captured.at(-1)?.method).toBe("ui/notifications/tool-input"),
+      { interval: 2 },
+    );
+    session.sendToolInputPartial({ city: "Par" });
+    session.sendToolCancelled("finished early");
+    session.sendToolCancelled("again");
+    await tick(5);
+    expect(
+      captured.filter((m) => m.method?.startsWith("ui/notifications/tool-")),
+    ).toMatchObject([
+      {
+        method: "ui/notifications/tool-input",
+        params: { arguments: { city: "Paris" } },
+      },
+      {
+        method: "ui/notifications/tool-cancelled",
+        params: { reason: "finished early" },
+      },
     ]);
   });
 
@@ -632,6 +723,9 @@ describe("bindMcpApp self-subscription (messageId)", () => {
     return {
       agent: base,
       unsubscribe,
+      finalize() {
+        subscriber?.onRunFinalized?.();
+      },
       get hasSubscriber() {
         return subscriber !== null;
       },
@@ -702,6 +796,35 @@ describe("bindMcpApp self-subscription (messageId)", () => {
     );
     expect(input?.params?.arguments).toEqual({ a: 1 });
     expect(result).toBeDefined();
+  });
+
+  it("cancels a displayed partial input once when a run ends without an activity", async () => {
+    const events = makeSubscribingAgent();
+    const iframe = mount();
+    const session = bindSelfDriving(iframe, events.agent, makeContent());
+    const captured = await connect(iframe);
+    events.finalize();
+    session.sendToolInputPartial({ city: "Pa" });
+    session.sendToolInputPartial({ city: "Pa" });
+    await vi.waitFor(
+      () =>
+        expect(captured.at(-1)?.method).toBe(
+          "ui/notifications/tool-input-partial",
+        ),
+      { interval: 2 },
+    );
+    events.finalize();
+    events.finalize();
+    session.sendToolInputPartial({ city: "Paris" });
+    await tick(5);
+    expect(
+      captured
+        .filter((m) => m.method?.startsWith("ui/notifications/tool-"))
+        .map((m) => m.method),
+    ).toEqual([
+      "ui/notifications/tool-input-partial",
+      "ui/notifications/tool-cancelled",
+    ]);
   });
 
   it.each(["cancelled", "complete"])(
@@ -1682,7 +1805,8 @@ describe("bindMcpApp ui/request-display-mode", () => {
       { onDisplayModeChange },
     );
     await initialize(iframe, { availableDisplayModes: ["inline"] });
-
+    session.setDisplayMode("fullscreen");
+    expect(session.getDisplayMode()).toBe("inline");
     await requestMode(iframe, "fs", "fullscreen");
 
     expect(responseTo(captured, "fs").result).toEqual({ mode: "inline" });
@@ -2032,6 +2156,16 @@ describe("bindMcpApp ui/request-display-mode", () => {
       expect(responseTo(captured, "back").result).toEqual({ mode: "inline" });
       expect(session.getDisplayMode()).toBe("inline");
     });
+  });
+
+  it("lets the host exit fullscreen even when the app only declares fullscreen", async () => {
+    const iframe = mount();
+    const { session } = await bindAndConnect(iframe, makeAgent());
+    await initialize(iframe, { availableDisplayModes: ["fullscreen"] });
+    session.setDisplayMode("fullscreen");
+    expect(session.getDisplayMode()).toBe("fullscreen");
+    session.setDisplayMode("inline");
+    expect(session.getDisplayMode()).toBe("inline");
   });
 
   it("applies a host-initiated change through setDisplayMode", async () => {

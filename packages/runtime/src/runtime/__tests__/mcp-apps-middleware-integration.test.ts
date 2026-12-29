@@ -125,6 +125,90 @@ describe("MCPAppsMiddleware integration", () => {
     return `${llm.url}/mcp`;
   }
 
+  it("isolates only renderer resource reads while enforcing SSE thread ownership", async () => {
+    const threadId = "mcp-renderer-read";
+    const url = await startMcpServer();
+    const runtime = new CopilotKitRuntime({
+      identifyUser: (request: Request) => ({
+        id: request.headers.get("x-user")!,
+        name: "Test",
+      }),
+      agents: { default: new MockNextAgent() },
+      mcpApps: { servers: [{ type: "http", url, serverId: "weather" }] },
+    });
+    const run = vi.spyOn(runtime.runner, "run");
+    const model = vi.spyOn(MockNextAgent.prototype, "run");
+    const send = (
+      runId: string,
+      method: string,
+      direct: boolean,
+      user = "owner",
+    ) =>
+      handleRunAgent({
+        runtime,
+        agentId: "default",
+        request: new Request("https://example.com/agent/default/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-user": user },
+          body: JSON.stringify(
+            createRunInput({
+              threadId,
+              runId,
+              forwardedProps: {
+                __copilotkitMcpResourceReadOnly: direct,
+                __proxiedMCPRequest: {
+                  method,
+                  serverId: "weather",
+                  params:
+                    method === "resources/read"
+                      ? { uri: "app://dashboard" }
+                      : { name: "get_weather", arguments: { city: "Paris" } },
+                },
+              },
+            }),
+          ),
+        }),
+      });
+    try {
+      const ordinary = await send("initial", "resources/read", false);
+      expect(await ordinary.text()).toContain("Dashboard content here");
+      expect(run).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ threadId, ownerId: "owner" }),
+      );
+      run.mockClear();
+      const denied = await send("denied", "resources/read", true, "another");
+      expect(denied.status).toBe(404);
+      const read = await send("read", "resources/read", true);
+      const events: unknown[] = (await read.text())
+        .split("\n")
+        .filter((line) => line.startsWith("data: "))
+        .map((line) => JSON.parse(line.slice(6)));
+      expect(events).toMatchObject([
+        { type: EventType.RUN_STARTED, threadId, runId: "read" },
+        {
+          type: EventType.RUN_FINISHED,
+          threadId,
+          runId: "read",
+          result: {
+            contents: [
+              { uri: "app://dashboard", text: "Dashboard content here" },
+            ],
+          },
+        },
+      ]);
+      expect(run).not.toHaveBeenCalled();
+      const tool = await send("tool", "tools/call", true);
+      expect(await tool.text()).toContain("Weather in Paris");
+      expect(run).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ threadId, ownerId: "owner" }),
+      );
+      expect(model).not.toHaveBeenCalled();
+    } finally {
+      model.mockRestore();
+      run.mockRestore();
+    }
+  });
+
   it("rejects unsupported policy before the runtime constructs middleware", async () => {
     const server = {
       type: "http" as const,
