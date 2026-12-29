@@ -230,7 +230,9 @@ test("loads the resource through the selected agent and boots the sandbox", asyn
       },
     },
   });
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  expect(frame.getAttribute("sandbox")).toBe(
+    "allow-scripts allow-same-origin allow-forms",
+  );
   expect(decodeURIComponent(frame.src)).toContain("Content-Security-Policy");
   expect(postMessage).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -514,7 +516,9 @@ test("matches the React SDK sandbox and resource CSP contract", async () => {
       "ui/notifications/sandbox-resource-ready",
   )?.[0];
 
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  expect(frame.getAttribute("sandbox")).toBe(
+    "allow-scripts allow-same-origin allow-forms",
+  );
   expect(frame.getAttribute("srcdoc")).toBeNull();
   expect(decodeURIComponent(frame.src)).toContain(
     "script-src 'self' 'unsafe-inline' https://cdn.example.com",
@@ -690,7 +694,7 @@ test("rejects a single resource with the wrong URI", async () => {
     () => Boolean(fixture.nativeElement.querySelector("[role=alert]")),
     "missing error",
   );
-  expect(fixture.nativeElement.querySelector("iframe").srcdoc).toBe("");
+  expect(fixture.nativeElement.querySelector("iframe")).toBeNull();
 });
 
 test("retains the positive finite height clamp", async () => {
@@ -819,7 +823,12 @@ test("reports failed follow-ups through the Angular error UI", async () => {
   expect(
     fixture.nativeElement.querySelector("[role=alert]")?.textContent,
   ).toContain("follow-up failed");
-  expect(decodeURIComponent(frame.src)).toBe("");
+  expect(frame.style.display).toBe("none");
+  await waitFor(
+    () => !frame.isConnected,
+    "failed widget was not removed after teardown",
+  );
+  expect(frame.hasAttribute("src")).toBe(false);
 });
 
 test.each([0, -1, Infinity, NaN])(

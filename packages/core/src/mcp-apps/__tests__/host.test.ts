@@ -69,7 +69,7 @@ async function bound(options: { scopeToWidget?: boolean } = {}) {
 describe("McpAppHost", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("recognizes replaced and revoked SDK callbacks on otherwise identical options", () => {
+  it("distinguishes replacing from revoking SDK callbacks on otherwise identical options", () => {
     const download = () => Promise.resolve({ isError: false });
     const key = sessionOptionsKey({ handlers: { ondownloadfile: download } });
     expect(sessionOptionsKey({ handlers: { ondownloadfile: download } })).toBe(
@@ -79,7 +79,7 @@ describe("McpAppHost", () => {
       sessionOptionsKey({
         handlers: { ondownloadfile: () => Promise.resolve({ isError: false }) },
       }),
-    ).not.toBe(key);
+    ).toBe(key);
     expect(sessionOptionsKey({ handlers: {} })).not.toBe(key);
   });
 
@@ -368,6 +368,24 @@ describe("McpAppHost", () => {
       requireExactResourceUri: true,
       cancelRunningWaitOnTeardown: true,
     });
+  });
+
+  it("hides a failed view and lets it respond before clearing its source", async () => {
+    const { renderer, hooks, container } = await bound({ scopeToWidget: true });
+    const iframe = container.querySelector("iframe")!;
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    renderer.sessions[0]!.teardown.mockReturnValue(promise);
+    iframe.srcdoc = "<p>widget</p>";
+    hooks.onFollowUpError!(new Error("failed"));
+    expect(iframe.style.display).toBe("none");
+    expect(iframe.srcdoc).toBe("<p>widget</p>");
+    resolve();
+    await promise;
+    expect(iframe.hasAttribute("srcdoc")).toBe(false);
+    expect(iframe.parentNode).toBeNull();
   });
 
   it("blanks a widget-scoped app when a follow-up fails", async () => {

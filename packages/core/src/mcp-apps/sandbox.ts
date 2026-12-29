@@ -6,9 +6,9 @@
 const SANDBOX_FLAGS = "allow-scripts allow-forms";
 
 /**
- * The flags used before the safe default, kept only for
- * `allowSameOriginFallback`. Unsafe with a `srcdoc` proxy: the widget runs
- * with the host origin.
+ * The opaque data URL proxy needs allow-forms so nested submit handlers
+ * can run. CSP blocks real form submissions. Only the explicit legacy
+ * fallback applies these flags to a host-origin srcdoc.
  */
 const SAME_ORIGIN_SANDBOX_FLAGS = "allow-scripts allow-same-origin allow-forms";
 
@@ -89,8 +89,9 @@ function hostSources(domains: unknown): string {
  * only the resource's `connectDomains` and `frameDomains`, and `'none'` when
  * it declares none. `img-src`, `style-src`, `font-src` and `media-src` allow
  * no remote host but the resource's `resourceDomains` (also added to
- * `script-src`) and `'self'`. In this sandbox `'self'` is the host page's own
- * origin. Form submission, plugins and undeclared resource types are blocked.
+ * `script-src`) and `'self'`. The default data URL has an opaque origin,
+ * so host assets need explicit resourceDomains. The srcdoc proxy also
+ * inherits the embedding page's CSP. Form navigation and plugins are blocked.
  *
  * @param csp The resource's `_meta.ui.csp`. A plain array is read as
  *   `resourceDomains`, as before.
@@ -170,7 +171,7 @@ export function ɵloadMcpSandbox(
   );
   iframe.setAttribute(
     "sandbox",
-    settings.useDataUrlProxy ? "allow-scripts allow-same-origin" : sandbox,
+    settings.useDataUrlProxy ? SAME_ORIGIN_SANDBOX_FLAGS : sandbox,
   );
   // Cross-frontend MCP-apps surface contract: every frontend must expose the
   // sandbox iframe under the SAME testid so one shared probe (harness

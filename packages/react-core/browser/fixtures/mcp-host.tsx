@@ -70,17 +70,30 @@ export function mount(options: {
       </button>
     );
   }
-  root.render(
-    <CopilotKitProvider
-      runtimeUrl={location.origin + "/api/copilotkit"}
-      runtimeTransport="rest"
-      mcpApps={mcpApps}
-    >
-      <Run />
-      <CopilotChat agentId="default" />
-    </CopilotKitProvider>,
-  );
+  const render = (config: MCPAppsOptions) =>
+    root.render(
+      <CopilotKitProvider
+        runtimeUrl={location.origin + "/api/copilotkit"}
+        runtimeTransport="rest"
+        mcpApps={config}
+      >
+        <Run />
+        <CopilotChat agentId="default" />
+      </CopilotKitProvider>,
+    );
+  render(mcpApps);
   return {
+    replaceHandlers: () =>
+      render({
+        ...mcpApps,
+        handlers: {
+          ...mcpApps.handlers,
+          onsetviewstate: ({ state }) => {
+            saved.push({ updated: state });
+            return Promise.resolve({});
+          },
+        },
+      }),
     state: () => ({ ...inspect(), saved, downloads }),
     destroy: () => root.unmount(),
   };

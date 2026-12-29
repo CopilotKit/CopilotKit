@@ -236,9 +236,24 @@ Go, Ruby Rack and .NET with `Only app-visible tools may execute from the widget`
 before executing a widget tool. The tests check the response, tool call count
 and absence of an extra model turn.
 
-The five cases passed on all five local drivers with the commands below
-and `CASE_FILTER=mcp-apps.visibility`. The .NET 8 driver ran with
-`dotnet --roll-forward Major` on .NET 9. This covers local sockets.
+All 149 shared cases passed on each of the five local drivers, including the
+five visibility cases. The .NET 8 driver ran on .NET 9.
+
+```sh
+pnpm nx run runtime-conformance:conformance -- -- packages/runtime-python/.venv/bin/python packages/runtime-python/examples/conformance.py
+pnpm nx exec --projects=runtime-go -- go build -o /tmp/runtime-go ./cmd/conformance
+pnpm nx run runtime-conformance:conformance -- -- /tmp/runtime-go
+pnpm nx run runtime-conformance:conformance -- -- ruby packages/runtime-ruby/examples/conformance.rb
+pnpm nx run runtime-dotnet:build
+pnpm nx run runtime-conformance:conformance -- -- dotnet --roll-forward Major packages/runtime-dotnet/driver/bin/Release/net8.0/Runtime.Driver.dll
+pnpm nx run runtime-conformance:conformance -- -- node tools/runtime-conformance/typescript-driver.mjs
+```
+
+The TypeScript AG-UI middleware also opens a widget while arguments stream.
+Its `partial` snapshot and subsequent completion or cancellation are specific
+to that middleware. The other drivers publish completed activities. The
+TypeScript tests in `packages/runtime/src/runtime/middleware/__tests__/mcp-apps.test.ts`
+cover these transitions, including interrupted streams and agent-owned results.
 
 ## MCP model visibility and account selection
 

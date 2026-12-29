@@ -42,23 +42,28 @@ export function installHandlers(
   const assertActive = () => {
     if (!isActive()) throw new Error("The MCP App session is inactive.");
   };
-  const { ondownloadfile, oncreatesamplingmessage, onsetviewstate } = handlers;
-  if (hostCapabilities.downloadFile && ondownloadfile) {
+  if (hostCapabilities.downloadFile && handlers.ondownloadfile) {
     bridge.ondownloadfile = (params, extra) => {
       assertActive();
-      return ondownloadfile(params, extra);
+      const callback = handlers.ondownloadfile;
+      if (!callback) throw new Error("The MCP App handler was revoked.");
+      return callback(params, extra);
     };
   }
-  if (hostCapabilities.sampling && oncreatesamplingmessage) {
+  if (hostCapabilities.sampling && handlers.oncreatesamplingmessage) {
     bridge.oncreatesamplingmessage = (params, extra) => {
       assertActive();
-      return oncreatesamplingmessage(params, extra);
+      const callback = handlers.oncreatesamplingmessage;
+      if (!callback) throw new Error("The MCP App handler was revoked.");
+      return callback(params, extra);
     };
   }
-  if (hostCapabilities.viewState && onsetviewstate) {
+  if (hostCapabilities.viewState && handlers.onsetviewstate) {
     bridge.onsetviewstate = (params, extra) => {
       assertActive();
-      return onsetviewstate(params, extra);
+      const callback = handlers.onsetviewstate;
+      if (!callback) throw new Error("The MCP App handler was revoked.");
+      return callback(params, extra);
     };
   }
 }

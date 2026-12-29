@@ -17,21 +17,12 @@ import type {
   McpAppSessionOptions,
 } from "./session";
 
-const handlerIds = new WeakMap<object, number>();
-let nextHandlerId = 0;
-
-/** Inline option objects are recreated on render. Compare values, including
- * callback identities so a replaced or revoked handler cannot stay active. */
+/** Handler presence changes the negotiated capabilities. Inline callbacks
+ * with the same capabilities can be refreshed without replacing the view. */
 export function sessionOptionsKey(options?: McpAppSessionOptions): string {
-  return JSON.stringify(options ?? null, (_key, value: unknown) => {
-    if (typeof value !== "function") return value;
-    let id = handlerIds.get(value);
-    if (id === undefined) {
-      id = ++nextHandlerId;
-      handlerIds.set(value, id);
-    }
-    return id;
-  });
+  return JSON.stringify(options ?? null, (_key, value: unknown) =>
+    typeof value === "function" ? true : value,
+  );
 }
 
 /** The part of the bridge module the host uses, loaded on demand. */
@@ -163,7 +154,22 @@ export class McpAppHost {
   #inlineSize: { width?: number; height?: number } = {};
 
   constructor(options: McpAppHostOptions) {
-    this.#options = options;
+    const session = options.sessionOptions;
+    this.#options = session?.handlers
+      ? {
+          ...options,
+          sessionOptions: { ...session, handlers: { ...session.handlers } },
+        }
+      : options;
+  }
+
+  /** Refresh callbacks in place so the active bridge sees the latest render. */
+  setHandlers(handlers: McpAppSessionOptions["handlers"]) {
+    const active = this.#options.sessionOptions?.handlers;
+    if (!active) return;
+    active.ondownloadfile = handlers?.ondownloadfile;
+    active.oncreatesamplingmessage = handlers?.oncreatesamplingmessage;
+    active.onsetviewstate = handlers?.onsetviewstate;
   }
 
   /** The current state. The same object until something changes. */
@@ -280,15 +286,8 @@ export class McpAppHost {
     const scoped = this.#options.scopeToWidget === true;
     const fail = (err: Error) => {
       if (!isCurrent()) return;
+      if (scoped) this.#unbind();
       this.#setState({ ...this.#state, loading: false, error: err.message });
-      if (scoped) {
-        // Blank the widget, so a failed app does not stay interactive.
-        void this.#session?.teardown();
-        this.#session = null;
-        iframe.removeAttribute("src");
-        iframe.removeAttribute("srcdoc");
-        iframe.removeAttribute("data-mcp-app-initialized");
-      }
     };
     loadMcpAppsRenderer(this.#options.importRenderer)
       .then((mod) => {
@@ -419,7 +418,14 @@ export class McpAppHost {
     const closing = this.#session?.teardown();
     this.#session = null;
     this.#iframe = null;
-    if (iframe && closing) {
+    if (!iframe) return;
+    const remove = () => {
+      iframe.remove();
+      iframe.removeAttribute("src");
+      iframe.removeAttribute("srcdoc");
+      iframe.removeAttribute("data-mcp-app-initialized");
+    };
+    if (closing) {
       // Keep the retiring frame connected only for its teardown response.
       // A new bind may already have installed another iframe by then.
       iframe.style.display = "none";
@@ -434,12 +440,9 @@ export class McpAppHost {
       ) {
         body.moveBefore(iframe, null);
       }
-      void closing.then(
-        () => iframe.remove(),
-        () => iframe.remove(),
-      );
+      void closing.then(remove, remove);
     } else {
-      iframe?.remove();
+      remove();
     }
   }
 

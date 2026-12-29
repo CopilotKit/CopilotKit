@@ -387,6 +387,15 @@ test("optional SDK handlers support view state, downloads and deterministic samp
   });
   const state = await page.evaluate(() => window.host.state());
   expect(state.saved).toEqual([{ tab: "graph" }]);
+  const original = await view.locator("body").elementHandle();
+  await page.evaluate(() => window.host.replaceHandlers());
+  await expect
+    .poll(async () => {
+      await original!.evaluate(() => window.app.setViewState({ tab: "table" }));
+      return page.evaluate(() => window.host.state().saved.at(-1));
+    })
+    .toEqual({ updated: { tab: "table" } });
+  expect(await original!.evaluate((body) => body.isConnected)).toBe(true);
   expect(state.downloads).toEqual([
     [
       {
@@ -449,7 +458,7 @@ test("the standalone proxy can use the spec flags without inheriting the host or
   const frame = page.locator(proxy);
   await expect(frame).toHaveAttribute(
     "sandbox",
-    "allow-scripts allow-same-origin",
+    "allow-scripts allow-same-origin allow-forms",
   );
   expect(
     await page
@@ -459,6 +468,40 @@ test("the standalone proxy can use the spec flags without inheriting the host or
   ).toBe("null");
   expect(await view.locator("body").evaluate(() => window.origin)).toBe("null");
   await expect(frame).toHaveCSS("height", "217px");
+});
+
+test("widget form handlers run and native submissions cannot leave the sandbox", async ({
+  page,
+  runtime,
+}) => {
+  const view = await open(page, runtime);
+  const outer = page.frameLocator(proxy);
+  await expect(
+    outer.locator('meta[http-equiv="Content-Security-Policy"]'),
+  ).toHaveAttribute("content", /form-action 'none'/);
+  const requests: string[] = [];
+  await page.route("https://example.invalid/**", async (route) => {
+    requests.push(route.request().url());
+    await route.abort();
+  });
+  const submitted = await view.locator("body").evaluate((body) => {
+    const form = document.createElement("form");
+    form.action = "https://example.invalid/submit";
+    body.appendChild(form);
+    let submitted = false;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submitted = true;
+    });
+    form.requestSubmit();
+    return submitted;
+  });
+  expect(submitted).toBe(true);
+  // Chromium can fire beforeunload before reporting a CSP violation.
+  // The proxy retires the navigating view, so check the network outside it.
+  await view.locator("form").evaluate((form) => form.submit());
+  await expect(outer.locator("iframe")).toHaveCount(0);
+  expect(requests).toEqual([]);
 });
 
 test("hosts with a restrictive frame-src can select the opaque srcdoc fallback", async ({

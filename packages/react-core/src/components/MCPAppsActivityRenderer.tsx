@@ -201,6 +201,9 @@ export const MCPAppsActivityRenderer: React.FC<MCPAppsActivityRendererProps> =
     useEffect(() => {
       app.setContent(content);
     }, [app, content]);
+    useLayoutEffect(() => {
+      app.setHandlers(sessionOptions?.handlers);
+    }, [app, sessionOptions?.handlers]);
     // Retire the view while its iframe is still connected.
     useLayoutEffect(() => {
       app.setContainer(containerRef.current);

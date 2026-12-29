@@ -12,55 +12,21 @@ import type {
 } from "@ag-ui/mcp-apps-middleware";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  CallToolResultSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { concat, defer, of, concatMap, from } from "rxjs";
+import {
+  catchError,
+  throwError,
+  concat,
+  defer,
+  of,
+  concatMap,
+  from,
+} from "rxjs";
 import type { Observable } from "rxjs";
-
-import type { McpAppsServerConfig } from "../../core/runtime";
-import { describeEndpoint } from "./describe-endpoint";
-
-const UNSUPPORTED_POLICY_KEYS = ["includeTools", "excludeTools"] as const;
-const MCP_APPS_POLICY_ISSUE =
-  "https://github.com/CopilotKit/CopilotKit/issues/5930";
-
-/**
- * Select the servers for an agent and validate the policy boundary owned by
- * the installed MCP Apps middleware.
- */
-export function resolveMcpAppsServers(
-  servers: readonly McpAppsServerConfig[],
-  agentId: string,
-): MCPClientConfig[] {
-  const violations: string[] = [];
-
-  for (const [index, server] of servers.entries()) {
-    const config = server as unknown as Record<string, unknown>;
-    for (const key of UNSUPPORTED_POLICY_KEYS) {
-      if (
-        Object.prototype.hasOwnProperty.call(config, key) &&
-        config[key] !== undefined
-      ) {
-        violations.push(
-          `${key} at server[${index}] (${server.serverId ?? describeEndpoint(server.url)})`,
-        );
-      }
-    }
-  }
-
-  if (violations.length > 0) {
-    throw new Error(
-      `Unsupported MCP Apps tool policy: ${violations.join(", ")}. ` +
-        `@ag-ui/mcp-apps-middleware owns per-server tool policy, and the ` +
-        `release the runtime depends on does not support these keys; see ` +
-        `${MCP_APPS_POLICY_ISSUE}.`,
-    );
-  }
-
-  return servers
-    .filter((server) => !server.agentId || server.agentId === agentId)
-    .map(({ agentId: _agentId, ...server }) => server as MCPClientConfig);
-}
 
 // AG-UI 0.1.x discovers only the first page and creates activities only after
 // execution. Keep its transport for non-tool RPCs and its AG-UI event handling,
@@ -99,6 +65,12 @@ export class CopilotKitMCPAppsMiddleware extends MCPAppsMiddleware {
               }
               return [...previous, ...calls.consume(event)];
             }),
+            catchError((error: unknown) =>
+              concat(
+                calls.cancel(),
+                throwError(() => error),
+              ),
+            ),
           );
           return concat(
             stream,
@@ -255,6 +227,22 @@ function activity(call: AppCall, content: Record<string, unknown>) {
   };
 }
 
+function agentResult(content: unknown) {
+  // AG-UI transports text. Preserve an encoded MCP result when available.
+  const text =
+    typeof content === "string" ? content : JSON.stringify(content ?? "");
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value && typeof value === "object" && "content" in value) {
+      const result = CallToolResultSchema.safeParse(value);
+      if (result.success) return result.data;
+    }
+  } catch {
+    // Plain text is a valid AG-UI tool result.
+  }
+  return { content: [{ type: "text", text }] };
+}
+
 /** Per-run state. Never execute a call replayed from conversation history. */
 class AppCalls {
   readonly #pending = new Map<string, AppCall>();
@@ -298,7 +286,15 @@ class AppCalls {
     if (event.type === EventType.TOOL_CALL_END) call.ended = true;
     if (event.type === EventType.TOOL_CALL_RESULT) {
       this.#pending.delete(id);
-      return [event, activity(call, { toolState: "cancelled" })];
+      // The agent executed this discovered tool itself. Finish the existing
+      // view without scheduling a second call against the MCP server.
+      return [
+        event,
+        activity(call, {
+          toolInput: partialJSONParse(call.args || "{}"),
+          result: agentResult(event.content),
+        }),
+      ];
     }
     return [event];
   }

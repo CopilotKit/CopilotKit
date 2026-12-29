@@ -1,3 +1,4 @@
+import { ɵMCP_APPS_SESSION_DEFAULTS } from "@copilotkit/core/mcp-apps/activity";
 import type { McpAppSessionOptions } from "@copilotkit/core/mcp-apps";
 import { InjectionToken } from "@angular/core";
 
@@ -10,26 +11,8 @@ export interface MCPAppsConfig extends McpAppSessionOptions {
   hostInfo?: MCPAppsHostInfo;
 }
 
-export const DEFAULT_MCP_APPS_CONFIG: Readonly<Required<MCPAppsConfig>> = {
-  idleTimeoutMs: 30_000,
-  initializationTimeoutMs: 30_000,
-  hostInfo: {
-    name: "CopilotKit MCP Apps Host",
-    version: "1.0.0",
-  },
-  hostCapabilities: {
-    openLinks: {},
-    serverTools: {},
-    logging: {},
-  },
-  handlers: {},
-  useDataUrlProxy: true,
-  hostContext: {
-    platform: "web",
-  },
-  allowSameOriginFallback: false,
-  modelContext: false,
-};
+export const DEFAULT_MCP_APPS_CONFIG: Readonly<Required<MCPAppsConfig>> =
+  ɵMCP_APPS_SESSION_DEFAULTS;
 
 /** Holds renderer behavior configuration registered via `provideMCPApps`. */
 export const MCP_APPS_CONFIG = new InjectionToken<Required<MCPAppsConfig>>(

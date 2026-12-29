@@ -464,6 +464,31 @@ describe("bindMcpApp", () => {
     ]);
   });
 
+  it("keeps a buffered imperative result when a late cancellation arrives", async () => {
+    const iframe = mount();
+    const { session, captured } = await bindAndConnect(iframe, makeAgent());
+    const result = { content: [], structuredContent: { total: 42 } };
+    session.sendToolResult(result);
+    session.sendToolCancelled();
+    fromIframe(iframe, {
+      jsonrpc: "2.0",
+      method: "ui/notifications/initialized",
+      params: {},
+    });
+    await vi.waitFor(() =>
+      expect(captured.at(-1)?.method).toBe("ui/notifications/tool-result"),
+    );
+    session.sendToolResult(result);
+    session.sendToolCancelled();
+    await tick(5);
+    expect(
+      captured.filter((m) => m.method?.startsWith("ui/notifications/tool-")),
+    ).toMatchObject([
+      { method: "ui/notifications/tool-input", params: { arguments: {} } },
+      { method: "ui/notifications/tool-result", params: result },
+    ]);
+  });
+
   it("never delivers partial input after a full input, even across initialization", async () => {
     const iframe = mount();
     const { session, captured } = await bindAndConnect(iframe, makeAgent());
@@ -560,7 +585,7 @@ describe("bindMcpApp sandbox isolation", () => {
     );
 
     expect(iframe.getAttribute("sandbox")).toBe(
-      "allow-scripts allow-same-origin",
+      "allow-scripts allow-same-origin allow-forms",
     );
     expect(iframe.src).toMatch(/^data:text\/html/);
     expect(resourceReady(captured)?.params).toEqual({
@@ -826,6 +851,38 @@ describe("bindMcpApp self-subscription (messageId)", () => {
       "ui/notifications/tool-cancelled",
     ]);
   });
+
+  it.each(["interrupted", "completed"])(
+    "detects a missed %s run when the agent goes idle",
+    async (outcome) => {
+      const { agent } = makeSubscribingAgent();
+      const iframe = mount();
+      const session = bindSelfDriving(iframe, agent, makeContent());
+      const captured = await connect(iframe);
+      Object.assign(agent, { isRunning: true });
+      session.sendToolInputPartial({ city: "Pa" });
+      if (outcome === "completed") {
+        agent.messages = [
+          {
+            id: "act-1",
+            role: "activity",
+            activityType: "mcp-apps",
+            content: makeContent(),
+          },
+        ];
+      }
+      Object.assign(agent, { isRunning: false });
+      await vi.waitFor(
+        () =>
+          expect(captured.at(-1)?.method).toBe(
+            outcome === "completed"
+              ? "ui/notifications/tool-result"
+              : "ui/notifications/tool-cancelled",
+          ),
+        { timeout: 2000 },
+      );
+    },
+  );
 
   it.each(["cancelled", "complete"])(
     "reconciles a %s stream mounted after subscribers were captured",

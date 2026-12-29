@@ -1204,12 +1204,14 @@ describe("MCP Apps Activity Renderer E2E", () => {
       const iframe = await mountSandbox();
       expect(iframe.getAttribute("src")).toMatch(/^data:text\/html/);
       expect(iframe.getAttribute("sandbox")).toBe(
-        "allow-scripts allow-same-origin",
+        "allow-scripts allow-same-origin allow-forms",
       );
     });
 
     it("restores allow-same-origin with mcpApps.allowSameOriginFallback", async () => {
       const iframe = await mountSandbox({ allowSameOriginFallback: true });
+      expect(iframe.getAttribute("src")).toBeNull();
+      expect(iframe.getAttribute("srcdoc")).toContain("sandbox-proxy-ready");
       expect(iframe.getAttribute("sandbox")).toBe(
         "allow-scripts allow-same-origin allow-forms",
       );

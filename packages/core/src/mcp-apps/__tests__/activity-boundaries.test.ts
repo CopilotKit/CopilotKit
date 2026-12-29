@@ -91,5 +91,7 @@ it("keeps the widget opaque for data URLs and clears stale srcdoc on a proxy cha
   expect(frame.src).toMatch(/^data:text\/html;charset=utf-8,/);
   expect(frame.title).toBe("Interactive MCP application");
   expect(frame.getAttribute("data-testid")).toBe("mcp-app-iframe");
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  expect(frame.getAttribute("sandbox")).toBe(
+    "allow-scripts allow-same-origin allow-forms",
+  );
 });

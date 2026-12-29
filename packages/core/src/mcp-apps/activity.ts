@@ -1,6 +1,7 @@
 // Activity registration uses the official MCP core schemas. Keep the client
 // and ext-apps bridge behind the dynamic import of @copilotkit/core/mcp-apps.
 export * from "./constants";
+export { MCP_APPS_SESSION_DEFAULTS as ɵMCP_APPS_SESSION_DEFAULTS } from "./session-defaults";
 export * from "./content-schema";
 export * from "./display-mode";
 export * from "./follow-up";

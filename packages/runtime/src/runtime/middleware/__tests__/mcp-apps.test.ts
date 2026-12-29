@@ -5,7 +5,15 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { AbstractAgent, EventType } from "@ag-ui/client";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
-import { Observable, of, firstValueFrom, toArray } from "rxjs";
+import {
+  Observable,
+  of,
+  concat,
+  tap,
+  Subject,
+  firstValueFrom,
+  toArray,
+} from "rxjs";
 import { MCPMock } from "@copilotkit/aimock";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
@@ -761,11 +769,69 @@ test("interrupted, invalid, agent-handled and unrelated calls are never executed
     };
     const unrelated = [{ ...begin, toolCallName: "other" }, args, end, finish];
     expect(await run(unrelated)).toEqual([start, ...unrelated]);
-    const endings: BaseEvent[][] = [
-      [error],
-      [end, finish],
-      [end, handled, finish],
-    ];
+    const interrupted = new TestAgent();
+    const failure = new Error("disconnected");
+    const disconnect = new Subject<BaseEvent>();
+    vi.spyOn(interrupted, "run").mockReturnValue(
+      // AG-UI applies events asynchronously. Disconnect after the partial
+      // has reached the middleware, as a network stream would.
+      concat(of(start, begin, args), disconnect),
+    );
+    const received: BaseEvent[] = [];
+    await expect(
+      firstValueFrom(
+        middleware.run(input(), interrupted).pipe(
+          tap((event) => {
+            received.push(event);
+            if (event.type === EventType.ACTIVITY_SNAPSHOT)
+              disconnect.error(failure);
+          }),
+          toArray(),
+        ),
+      ),
+    ).rejects.toBe(failure);
+    expect(received.slice(-2)).toMatchObject([
+      { type: EventType.ACTIVITY_SNAPSHOT, content: { toolState: "partial" } },
+      {
+        type: EventType.ACTIVITY_SNAPSHOT,
+        messageId: received.at(-2)?.messageId,
+        content: { toolState: "cancelled" },
+      },
+    ]);
+
+    const structured = {
+      content: [],
+      structuredContent: { count: 42 },
+      _meta: { secret: true },
+    };
+    for (const content of [handled.content, JSON.stringify(structured)]) {
+      const result = { ...handled, content };
+      const events = await run([
+        begin,
+        { ...args, delta: '{"title":"Hello"}' },
+        end,
+        result,
+        finish,
+      ]);
+      const snapshots = events.filter(
+        (event) => event.type === EventType.ACTIVITY_SNAPSHOT,
+      );
+      expect(snapshots).toHaveLength(2);
+      expect(snapshots[1]).toMatchObject({
+        messageId: snapshots[0].messageId,
+        content: {
+          toolInput: { title: "Hello" },
+          result:
+            content === handled.content
+              ? { content: [{ type: "text", text: content }] }
+              : structured,
+        },
+      });
+      expect(
+        events.filter((event) => event.type === EventType.TOOL_CALL_RESULT),
+      ).toEqual([result]);
+    }
+    const endings: BaseEvent[][] = [[error], [end, finish]];
     for (const tail of endings) {
       const events = await run([begin, args, ...tail]);
       const [partial, cancelled] = events.filter(
@@ -782,8 +848,7 @@ test("interrupted, invalid, agent-handled and unrelated calls are never executed
       const results = events.filter(
         (e) => e.type === EventType.TOOL_CALL_RESULT,
       );
-      if (tail.includes(handled)) expect(results).toEqual([handled]);
-      else if (tail.includes(finish))
+      if (tail.includes(finish))
         expect(results).toMatchObject([
           { content: '{"error":"MCP request failed"}', toolCallId: "c" },
         ]);

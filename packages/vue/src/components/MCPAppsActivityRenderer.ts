@@ -6,6 +6,7 @@ import {
   ref,
   shallowRef,
   watch,
+  watchEffect,
 } from "vue";
 import type { PropType } from "vue";
 import type { AbstractAgent } from "@ag-ui/client";
@@ -143,6 +144,7 @@ export const MCPAppsActivityRenderer = defineComponent({
       },
       { immediate: true },
     );
+    watchEffect(() => app.value?.setHandlers(mcpAppsOptions()?.handlers));
     // `flush: "post"` so the container element is mounted when this runs.
     watch(
       [

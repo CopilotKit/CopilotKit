@@ -24,10 +24,11 @@ import type { McpAppOpenLinkPolicy } from "./open-link";
 import { randomUUID } from "@copilotkit/shared";
 import { selectResource, ɵdecodeBase64 } from "./resource";
 import type { FetchedResource } from "./resource";
+import { createToolDelivery, keyOf } from "./tool-delivery";
+import { MCP_APPS_SESSION_DEFAULTS } from "./session-defaults";
 import { ɵloadMcpSandbox } from "./sandbox";
 import {
   mcpAppsRequestQueue,
-  MCP_APPS_QUEUE_IDLE_TIMEOUT_MS,
   MCPAppsQueueThreadChangedError,
 } from "./request-queue";
 import { ɵrunMcpFollowUp } from "./follow-up";
@@ -65,15 +66,6 @@ interface ActivityLike {
   id?: string;
   activityType?: string;
   content?: unknown;
-}
-
-/** JSON key for dedup; falls back to empty string on a cyclic/unserializable value. */
-function keyOf(value: unknown): string {
-  try {
-    return JSON.stringify(value) || "";
-  } catch {
-    return "";
-  }
 }
 
 export { ɵdecodeBase64 } from "./resource";
@@ -287,26 +279,7 @@ export interface McpAppSessionOptions {
   modelContext?: boolean;
 }
 
-/** Defaults every frontend inherits unless it overrides them. */
-export const MCP_APPS_SESSION_DEFAULTS: Readonly<
-  Required<McpAppSessionOptions>
-> = {
-  idleTimeoutMs: MCP_APPS_QUEUE_IDLE_TIMEOUT_MS,
-  initializationTimeoutMs: 30_000,
-  hostInfo: { name: "CopilotKit MCP Apps Host", version: "1.0.0" },
-  hostCapabilities: {
-    openLinks: {},
-    serverTools: {},
-    logging: {},
-    message: { text: {} },
-  },
-  handlers: {},
-  useDataUrlProxy: true,
-  hostContext: { platform: "web" },
-  allowSameOriginFallback: false,
-  modelContext: false,
-};
-
+export { MCP_APPS_SESSION_DEFAULTS } from "./session-defaults";
 export { denyDangerousSchemes } from "./open-link";
 export type { McpAppOpenLinkPolicy } from "./open-link";
 
@@ -511,17 +484,30 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     bridge?.setHostContext(hostContextFor(mode, containerDimensions));
     if (!disposed) hooks?.onDisplayModeChange?.(mode);
   };
-  let pendingToolInput: Record<string, unknown> | undefined;
-  let pendingPartial: Record<string, unknown> | undefined;
-  let pendingCancellation: { reason?: string } | undefined;
-  let inputSent = false;
-  let cancelled = false;
-  let pendingToolResult: CallToolResult | undefined;
-  // Self-driving mode (messageId set): dedup keys so a re-emitted activity with
-  // unchanged tool input/result does not re-notify the widget, and the agent
-  // subscription handle so teardown can unsubscribe.
-  let lastToolInputKey: string | undefined;
-  let lastToolResultKey: string | undefined;
+  // Subscribers added after a run starts can miss its final notification.
+  // Only watch a live, unfinished activity and reconcile the store first.
+  let idleCheck: ReturnType<typeof setInterval> | undefined;
+  const stopWatching = () => {
+    clearInterval(idleCheck);
+    idleCheck = undefined;
+  };
+  const watchPartial = () => {
+    if (!messageId || !boundAgent?.isRunning || idleCheck !== undefined) return;
+    idleCheck = setInterval(() => {
+      if (!boundAgent.isRunning) finalizeActivity();
+    }, 500);
+  };
+  const delivery = createToolDelivery(
+    () => (ready ? bridge : null),
+    watchPartial,
+    stopWatching,
+  );
+  function finalizeActivity() {
+    stopWatching();
+    pushFromMessages();
+    delivery.finalize();
+  }
+
   // Last content that failed validation, so the same rejection is not reported
   // again on every subsequent update. Shared by both sources: the widget has a
   // single error state, whether the content came from the store or from a prop.
@@ -531,45 +517,6 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   let sandboxTimer: ReturnType<typeof setTimeout> | undefined;
   let sandboxReady = false;
   let sandboxTimedOut = false;
-
-  /** Flush any buffered tool input/result to the widget once it is initialized. */
-  const flushPending = () => {
-    if (!ready || !bridge) return;
-    if (pendingPartial) {
-      void bridge.sendToolInputPartial({ arguments: pendingPartial });
-      pendingPartial = undefined;
-    }
-    if (pendingToolInput !== undefined) {
-      void bridge.sendToolInput({ arguments: pendingToolInput });
-      inputSent = true;
-      pendingToolInput = undefined;
-    }
-    if (pendingCancellation) {
-      void bridge.sendToolCancelled(pendingCancellation);
-      pendingCancellation = undefined;
-    }
-    if (pendingToolResult !== undefined) {
-      void bridge.sendToolResult(pendingToolResult);
-      pendingToolResult = undefined;
-    }
-  };
-
-  let lastPartialKey: string | undefined;
-  const sendToolInputPartial = (args: Record<string, unknown>) => {
-    if (inputSent || pendingToolInput || cancelled || disposed) return;
-    const key = keyOf(args);
-    if (key === lastPartialKey) return;
-    lastPartialKey = key;
-    pendingPartial = args;
-    flushPending();
-  };
-  const sendToolCancelled = (reason?: string) => {
-    if (cancelled || disposed || lastToolResultKey !== undefined) return;
-    cancelled = true;
-    pendingToolResult = undefined;
-    pendingCancellation = { reason };
-    flushPending();
-  };
 
   /**
    * Report content the schema rejected. RECOVERABLE: the session keeps running
@@ -609,7 +556,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
    * whichever one produced the content.
    */
   const pushFromContent = (content: unknown) => {
-    if (disposed || cancelled) return;
+    if (disposed || delivery.cancelled) return;
     // Identity guard: only forward tool input/result for the resource this
     // session is bound to. If the store activity for this messageId has been
     // replaced by a different widget (resourceUri/serverHash/serverId), pushing
@@ -634,26 +581,12 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     const { toolInput, result } = validated;
     clearContentRejection();
     if (result === undefined) {
-      if (validated.toolState === "cancelled") sendToolCancelled();
-      else if (toolInput) sendToolInputPartial(toolInput);
+      if (validated.toolState === "cancelled") delivery.cancel();
+      else if (toolInput) delivery.sendPartial(toolInput);
       return;
     }
 
-    if (toolInput !== undefined || lastToolInputKey === undefined) {
-      const args = toolInput ?? {};
-      const key = keyOf(args);
-      if (key !== lastToolInputKey) {
-        lastToolInputKey = key;
-        pendingToolInput = args;
-        flushPending();
-      }
-    }
-    const resultKey = keyOf(result);
-    if (resultKey !== lastToolResultKey) {
-      lastToolResultKey = resultKey;
-      pendingToolResult = result;
-      flushPending();
-    }
+    delivery.sendResult(result, toolInput);
   };
 
   /**
@@ -771,6 +704,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
     // an iframe that is going away. Requests already in flight keep running
     // (runAgent has no abort), and other widgets' queued work is untouched.
     mcpAppsRequestQueue.cancelOwner(queueOwner);
+    stopWatching();
     activitySub?.unsubscribe();
     activitySub = null;
     const b = bridge;
@@ -1110,15 +1044,10 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
         // ahead of (or instead of) the applied one; reading from the store - not
         // getContent() - honors an update that arrived before initialize.
         if (messageId && activityInStore()) {
-          pendingPartial = undefined;
-          lastPartialKey = undefined;
-          pendingToolInput = undefined;
-          pendingToolResult = undefined;
-          lastToolInputKey = undefined;
-          lastToolResultKey = undefined;
+          delivery.resetSeed();
           pushFromMessages();
         }
-        flushPending();
+        delivery.flush();
       });
       bridge.addEventListener("requestteardown", () => {
         if (!disposed && ready) hooks?.onRequestTeardown?.();
@@ -1151,13 +1080,7 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
           getAgent()?.subscribe({
             onMessagesChanged: ({ messages }) => pushFromMessages(messages),
             // A stopped stream may close without a final activity.
-            onRunFinalized: () => {
-              if (
-                lastPartialKey !== undefined &&
-                lastToolResultKey === undefined
-              )
-                sendToolCancelled();
-            },
+            onRunFinalized: finalizeActivity,
           }) ?? null;
       }
     } catch (err) {
@@ -1171,19 +1094,20 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
   void setup();
 
   return {
-    sendToolInputPartial,
-    sendToolCancelled,
+    sendToolInputPartial(args) {
+      if (!disposed) delivery.sendPartial(args);
+    },
+    sendToolCancelled(reason) {
+      if (!disposed) delivery.cancel(reason);
+    },
     sendToolInput(args) {
-      if (cancelled || disposed) return;
-      pendingToolInput = args;
-      flushPending();
+      if (!disposed) delivery.sendInput(args);
     },
     sendToolResult(result) {
-      if (cancelled || disposed) return;
-      pendingToolResult =
-        MCPAppsActivityContentSchema.shape.result.parse(result);
-      if (!inputSent && !pendingToolInput) pendingToolInput = {};
-      flushPending();
+      if (!disposed && !delivery.cancelled)
+        delivery.sendResult(
+          MCPAppsActivityContentSchema.shape.result.parse(result),
+        );
     },
     syncContent(content) {
       // Store precedence: when this activity lives in the agent's message store,
