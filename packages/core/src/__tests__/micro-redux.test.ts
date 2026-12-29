@@ -167,8 +167,12 @@ describe("micro-redux", () => {
           if (fail) throw new Error("projection failed");
           return value * 2;
         };
+        const selectValue = (state: { value: number }) => state.value;
         const selector = withInputs
-          ? createSelector((state: { value: number }) => state.value, project)
+          ? createSelector<{ value: number }, [typeof selectValue], number>(
+              selectValue,
+              project,
+            )
           : createSelector((state: { value: number }) => project(state.value));
         const initial = { value: 1 };
         const updated = { value: 2 };
