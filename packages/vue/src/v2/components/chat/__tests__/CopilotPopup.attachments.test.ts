@@ -83,8 +83,7 @@ async function dropFiles(container: HTMLElement, files: File[]) {
   });
 }
 
-describe("CopilotPopup attachments", () => {
-  it("renders attachment cards for files picked through the input", async () => {
+describe("CopilotPopup attachments", () => {  it("renders attachment cards for files picked through the input", async () => {
     const { container } = renderPopup(':welcome-screen="false"');
 
     const fileInput = container.querySelector(
@@ -105,6 +104,38 @@ describe("CopilotPopup attachments", () => {
     expect(screen.getAllByTestId("copilot-chat-attachment-item")).toHaveLength(
       1,
     );
+  });
+
+  it("keeps the queue visible when a custom input slot replaces the default input", async () => {
+    const { container } = renderWithCopilotKit({
+      agent: new NoopAgent(),
+      children: {
+        components: { CopilotPopup },
+        data() {
+          return { attachments: attachmentsConfig };
+        },
+        template: `
+          <div style="height: 400px;">
+            <CopilotPopup :attachments="attachments">
+              <template #input>
+                <div data-testid="custom-welcome-input">custom input</div>
+              </template>
+            </CopilotPopup>
+          </div>
+        `,
+      },
+    });
+
+    expect(screen.getByTestId("custom-welcome-input")).toBeTruthy();
+
+    await dropFiles(container, [
+      createFile("report.pdf", 128, "application/pdf"),
+    ]);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("copilot-chat-attachment-item")).toHaveLength(
+        1,
+      );
+    });
   });
 
   it("shows the drop overlay and accepts dropped files", async () => {

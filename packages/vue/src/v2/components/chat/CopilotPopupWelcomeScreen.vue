@@ -156,26 +156,24 @@ const inputEventProps = computed(() => {
           </slot>
         </div>
 
+        <CopilotChatAttachmentQueue
+          v-if="attachments && attachments.length > 0"
+          :attachments="attachments"
+          class-name="cpk:mb-2 cpk:px-4"
+          @remove-attachment="
+            (id: string) => onRemoveAttachment && onRemoveAttachment(id)
+          "
+        />
         <slot name="input" v-bind="inputSlotProps">
-          <div class="cpk:w-full">
-            <CopilotChatAttachmentQueue
-              v-if="attachments && attachments.length > 0"
-              :attachments="attachments"
-              class-name="cpk:mb-2"
-              @remove-attachment="
-                (id: string) => onRemoveAttachment && onRemoveAttachment(id)
-              "
-            />
-            <CopilotChatInput
-              :model-value="modelValue"
-              :is-running="isRunning"
-              :mode="inputMode"
-              :tools-menu="inputToolsMenu"
-              positioning="static"
-              :show-disclaimer="true"
-              v-bind="inputEventProps"
-            />
-          </div>
+          <CopilotChatInput
+            :model-value="modelValue"
+            :is-running="isRunning"
+            :mode="inputMode"
+            :tools-menu="inputToolsMenu"
+            positioning="static"
+            :show-disclaimer="true"
+            v-bind="inputEventProps"
+          />
         </slot>
       </div>
     </div>
