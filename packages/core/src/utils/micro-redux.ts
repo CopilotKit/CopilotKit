@@ -331,7 +331,7 @@ export function createReducer<
   }
 
   return (state: State | undefined, action: ReducerAction): State => {
-    const currentState = state ?? initialState;
+    const currentState = state === undefined ? initialState : state;
     const handlers = reducerMap.get(action.type);
 
     if (!handlers || handlers.length === 0) {
