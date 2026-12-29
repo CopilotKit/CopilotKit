@@ -100,6 +100,64 @@ describe("channel-wide mentions in Slack replies", () => {
     expect(body.get("text")).not.toMatch(/<!/);
   });
 
+  it("neutralizes plain @channel, @here and @everyone in every card text", async () => {
+    const text = (value: string): ChannelNode => ({
+      type: "text",
+      props: { value },
+    });
+    await makeAdapter().post(thread, [
+      section("@channel, (@Here) *@everyone* <@U1>"),
+      {
+        type: "fields",
+        props: {
+          children: [
+            {
+              type: "field",
+              props: { label: "To @here", children: [text("@channel")] },
+            },
+          ],
+        },
+      },
+      { type: "context", props: { children: [text("cc @everyone.")] } },
+    ]);
+
+    const blocks = JSON.parse(calls[0]!.body.get("blocks")!);
+    expect(blocks[0].text.text).toBe("＠channel, (＠Here) _＠everyone_ <@U1>");
+    expect(blocks[1].fields[0].text).toBe("*To ＠here*\n＠channel");
+    expect(blocks[2].elements[0].text).toBe("cc ＠everyone.");
+  });
+
+  it("neutralizes them in an updated and in an ephemeral card", async () => {
+    const adapter = makeAdapter();
+    const card = [section("Hi @channel")];
+    await adapter.update({ id: "200.5", channel: "C1" }, card);
+    await adapter.postEphemeral(thread, "U1", card, { fallbackToDM: false });
+
+    expect(
+      calls.map(({ body }) => JSON.parse(body.get("blocks")!)[0].text.text),
+    ).toEqual(["Hi ＠channel", "Hi ＠channel"]);
+  });
+
+  it.each([
+    "bob@here.com @channels-team @channel-team @hereby",
+    "https://example.com/@channel/1 <https://example.com/@here|link>",
+    "`@channel` and ```\n@here\n```",
+  ])("keeps card text that is no channel-wide mention: %s", async (text) => {
+    await makeAdapter().post(thread, [section(text)]);
+
+    expect(JSON.parse(calls[0]!.body.get("blocks")!)[0].text.text).toBe(text);
+  });
+
+  it("keeps plain @channel with allowChannelMentions", async () => {
+    await makeAdapter({ allowChannelMentions: true }).post(thread, [
+      section("Hi @channel"),
+    ]);
+
+    expect(JSON.parse(calls[0]!.body.get("blocks")!)[0].text.text).toBe(
+      "Hi @channel",
+    );
+  });
+
   it("neutralizes them in an updated accent card", async () => {
     await makeAdapter().update({ id: "200.5", channel: "C1" }, [
       {

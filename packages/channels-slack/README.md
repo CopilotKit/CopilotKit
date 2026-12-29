@@ -307,8 +307,8 @@ the old way.
 
 Replies can mention single users (`<@U…>`). By default they do not notify a
 whole channel or user group: `<!channel>`, `<!here>`, `<!everyone>` and
-`<!subteam^…>` are sent as plain text. Pass `allowChannelMentions: true` to let
-them notify.
+`<!subteam^…>` are sent as plain text, and so are the words `@channel`, `@here`
+and `@everyone` in cards. Pass `allowChannelMentions: true` to let them notify.
 
 ### Feedback buttons (opt-in)
 
