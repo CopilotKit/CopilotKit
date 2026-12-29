@@ -351,7 +351,7 @@ importers:
         version: 0.2.5
       '@ag-ui/a2a':
         specifier: ^0.0.6
-        version: 0.0.6(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))
+        version: 0.0.6(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))
       '@ag-ui/a2a-middleware':
         specifier: ^0.0.2
         version: 0.0.2(rxjs@7.8.1)
@@ -636,7 +636,7 @@ importers:
     dependencies:
       '@ag-ui/langgraph':
         specifier: 0.0.44
-        version: 0.0.44(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
+        version: 0.0.44(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
       '@copilotkit/react-core':
         specifier: workspace:*
         version: link:../../../../packages/react-core
@@ -2560,8 +2560,8 @@ importers:
         specifier: 1.0.5
         version: 1.0.5(zod@4.6.7)
       '@ag-ui/core':
-        specifier: 1.0.5
-        version: 1.0.5(zod@4.6.7)
+        specifier: 1.0.9
+        version: 1.0.9(zod@4.6.7)
       '@ag-ui/encoder':
         specifier: 1.0.5
         version: 1.0.5(zod@4.6.7)
@@ -2597,7 +2597,7 @@ importers:
         version: 0.6.0(zod@4.6.7)
       '@standard_ui/ag-ui':
         specifier: 0.6.0
-        version: 0.6.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)
+        version: 0.6.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)
       '@tanstack/ai':
         specifier: ^1.2.0
         version: 1.2.0(@opentelemetry/api@1.9.1)(zod@4.6.7)
@@ -2732,7 +2732,7 @@ importers:
     dependencies:
       '@ag-ui/langgraph':
         specifier: 0.0.46
-        version: 0.0.46(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
+        version: 0.0.46(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
       '@copilotkit/shared':
         specifier: workspace:*
         version: link:../shared
@@ -3533,6 +3533,14 @@ packages:
 
   '@ag-ui/core@1.0.5':
     resolution: {integrity: sha512-W7xg7E/bVco3svYxZCp3CMqJ6/fB15U7yAaMS3mhLCwwlJXFzZJ/bGwMqnNrx6Afmj1WmnjFKzliYds+KFXMMQ==}
+    peerDependencies:
+      zod: ^3.25.18 || ^4.0.0
+    peerDependenciesMeta:
+      zod:
+        optional: true
+
+  '@ag-ui/core@1.0.9':
+    resolution: {integrity: sha512-qo5xqRpRPzcykzMHFWedkaKFvUlI9NBh2tEC5vyYgmMEiCTcFd7RjU9IFXnHF87w/IfwhF7vsvdFbtgGS7XFqw==}
     peerDependencies:
       zod: ^3.25.18 || ^4.0.0
     peerDependenciesMeta:
@@ -24402,11 +24410,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@ag-ui/a2a@0.0.6(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))':
+  '@ag-ui/a2a@0.0.6(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))':
     dependencies:
       '@a2a-js/sdk': 0.2.5
       '@ag-ui/client': 1.0.5(zod@4.6.7)
-      '@ag-ui/core': 1.0.5(zod@4.6.7)
+      '@ag-ui/core': 1.0.9(zod@4.6.7)
       rxjs: 7.8.1
     transitivePeerDependencies:
       - supports-color
@@ -24481,6 +24489,10 @@ snapshots:
     optionalDependencies:
       zod: 4.6.7
 
+  '@ag-ui/core@1.0.9(zod@4.6.7)':
+    optionalDependencies:
+      zod: 4.6.7
+
   '@ag-ui/encoder@0.0.36':
     dependencies:
       '@ag-ui/core': 0.0.36
@@ -24514,11 +24526,11 @@ snapshots:
       - react-dom
       - ws
 
-  '@ag-ui/langgraph@0.0.44(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)':
+  '@ag-ui/langgraph@0.0.44(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)':
     dependencies:
       '@ag-ui/a2ui-toolkit': 0.0.4
       '@ag-ui/client': 1.0.5(zod@4.6.7)
-      '@ag-ui/core': 1.0.5(zod@4.6.7)
+      '@ag-ui/core': 1.0.9(zod@4.6.7)
       '@langchain/core': 1.5.2(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
       '@langchain/langgraph-sdk': 1.11.0(@langchain/core@1.5.2(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(ws@8.23.1))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       langchain: 1.5.11(@langchain/core@1.5.2(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
@@ -24533,11 +24545,11 @@ snapshots:
       - react-dom
       - ws
 
-  '@ag-ui/langgraph@0.0.46(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)':
+  '@ag-ui/langgraph@0.0.46(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)':
     dependencies:
       '@ag-ui/a2ui-toolkit': 0.0.5
       '@ag-ui/client': 1.0.5(zod@4.6.7)
-      '@ag-ui/core': 1.0.5(zod@4.6.7)
+      '@ag-ui/core': 1.0.9(zod@4.6.7)
       '@langchain/core': 1.5.2(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1)
       '@langchain/langgraph-sdk': 1.11.0(@langchain/core@1.5.2(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(ws@8.23.1))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       langchain: 1.5.11(@langchain/core@1.5.2(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(ws@8.23.1))(@opentelemetry/api@1.9.1)(@opentelemetry/sdk-trace-base@2.12.0(@opentelemetry/api@1.9.1))(openai@7.51.0(@aws-sdk/credential-provider-node@3.972.29)(google-auth-library@10.6.2)(undici@6.29.2)(ws@8.23.1)(zod@4.6.7))(react-dom@19.2.3(react@19.2.3))(react@19.2.3)(ws@8.23.1)
@@ -36326,6 +36338,16 @@ snapshots:
   '@standard_ui/ag-ui@0.6.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.5(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)':
     dependencies:
       '@ag-ui/core': 1.0.5(zod@4.6.7)
+      '@standard_ui/client': 0.6.0(zod@4.6.7)
+      '@standard_ui/core': 0.6.0(zod@4.6.7)
+      zod: 4.6.7
+    optionalDependencies:
+      '@ag-ui/client': 1.0.5(zod@4.6.7)
+      rxjs: 7.8.1
+
+  '@standard_ui/ag-ui@0.6.0(@ag-ui/client@1.0.5(zod@4.6.7))(@ag-ui/core@1.0.9(zod@4.6.7))(rxjs@7.8.1)(zod@4.6.7)':
+    dependencies:
+      '@ag-ui/core': 1.0.9(zod@4.6.7)
       '@standard_ui/client': 0.6.0(zod@4.6.7)
       '@standard_ui/core': 0.6.0(zod@4.6.7)
       zod: 4.6.7
