@@ -212,6 +212,19 @@ describe("ChunkedMessageStream", () => {
     expect(lastForSecondId?.text.startsWith("```python\n")).toBe(true);
   });
 
+  it("continuation chunk gets no opener for a literal underscore in an earlier chunk", async () => {
+    const discord = makeFakeDiscord();
+    const s = new ChunkedMessageStream({
+      ...discord,
+      limit: 50,
+      minIntervalMs: 0,
+    });
+    s.append("Set the user_id field.\n" + longString(60));
+    await s.finish();
+    const second = discord.updates.filter((u) => u.id === "2.0").at(-1);
+    expect(second?.text.startsWith("lorem")).toBe(true);
+  });
+
   it("continuation chunk re-opens a fence without language when none was specified", async () => {
     const discord = makeFakeDiscord();
     const s = new ChunkedMessageStream({

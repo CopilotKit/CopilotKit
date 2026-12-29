@@ -133,9 +133,9 @@ function scanBracketStack(text: string): string[] {
   // `*` inside a later `**` and wrongly classify a marker with real content
   // as empty (e.g. `"*ab**"` would lose its open italic).
   const stack: { marker: string; index: number }[] = [];
-  const tryToggle = (m: string, index: number) => {
+  const tryToggle = (m: string, index: number, canOpen = true) => {
     if (stack[stack.length - 1]?.marker === m) stack.pop();
-    else stack.push({ marker: m, index });
+    else if (canOpen) stack.push({ marker: m, index });
   };
 
   let i = 0;
@@ -149,11 +149,10 @@ function scanBracketStack(text: string): string[] {
     } else if (text.startsWith("~~", i)) {
       tryToggle("~~", i);
       i += 2;
-    } else if (text[i] === "*") {
-      tryToggle("*", i);
-      i += 1;
-    } else if (text[i] === "_") {
-      tryToggle("_", i);
+    } else if (text[i] === "*" || text[i] === "_") {
+      if (!isLiteralMarker(text, i)) {
+        tryToggle(text[i]!, i, canOpenEmphasis(text, i));
+      }
       i += 1;
     } else {
       i += 1;
@@ -176,6 +175,37 @@ function scanBracketStack(text: string): string[] {
   }
 
   return stack.map((e) => e.marker);
+}
+
+/**
+ * True when the lone `*` or `_` at `i` is plain text rather than emphasis:
+ * escaped, surrounded by whitespace (`2 * 3`, a `* ` bullet), or an underscore
+ * inside a word (`user_id`).
+ */
+function isLiteralMarker(text: string, i: number): boolean {
+  const prev = text[i - 1] ?? " ";
+  const next = text[i + 1];
+  if (prev === "\\") return true;
+  if (next === undefined) return false;
+  if (/\s/.test(prev) && /\s/.test(next)) return true;
+  return text[i] === "_" && isWordChar(prev) && isWordChar(next);
+}
+
+/**
+ * True when the lone marker at `i` can open emphasis. One at the end of a word
+ * (`5* per seat`, `see note*.`) cannot, nor can the first underscore of a name
+ * like `_user_id`.
+ */
+function canOpenEmphasis(text: string, i: number): boolean {
+  if (/^_[\p{L}\p{N}]+_[\p{L}\p{N}]/u.test(text.slice(i))) return false;
+  const prev = text[i - 1] ?? " ";
+  const next = text[i + 1] ?? " ";
+  if (isWordChar(prev)) return isWordChar(next);
+  return i === text.length - 1 || !/\s/.test(next);
+}
+
+function isWordChar(char: string): boolean {
+  return /[\p{L}\p{N}]/u.test(char);
 }
 
 function hasContentAfterMarker(tail: string, marker: string): boolean {
@@ -256,9 +286,9 @@ export function detectOpenContext(text: string): OpenMarkdownContext {
 /** Like scanBracketStack but exposed for context detection (no whitespace strip). */
 function scanBracketStackForContext(text: string): string[] {
   const stack: string[] = [];
-  const tryToggle = (m: string) => {
+  const tryToggle = (m: string, canOpen = true) => {
     if (stack[stack.length - 1] === m) stack.pop();
-    else stack.push(m);
+    else if (canOpen) stack.push(m);
   };
   let i = 0;
   while (i < text.length) {
@@ -271,11 +301,10 @@ function scanBracketStackForContext(text: string): string[] {
     } else if (text.startsWith("~~", i)) {
       tryToggle("~~");
       i += 2;
-    } else if (text[i] === "*") {
-      tryToggle("*");
-      i += 1;
-    } else if (text[i] === "_") {
-      tryToggle("_");
+    } else if (text[i] === "*" || text[i] === "_") {
+      if (!isLiteralMarker(text, i)) {
+        tryToggle(text[i]!, canOpenEmphasis(text, i));
+      }
       i += 1;
     } else {
       i += 1;

@@ -54,4 +54,26 @@ describe("autoCloseOpenMarkdown", () => {
     expect(ac("**done**")).toBe("**done**");
     expect(ac(ac("**partial"))).toBe(ac("**partial"));
   });
+
+  // ── Literal markers ──────────────────────────────────────────────
+  it.each([
+    "Set the user_id field",
+    "2 * 3 = 6",
+    "* one\n* two\n* three",
+    "* **Name**: Ada",
+    "$5* per seat",
+    "see note*.",
+    "the user\\_id field",
+    "Use user_id in **config**",
+    "Rename _user_id to account",
+    "Call _get_name() first",
+    "_user_id_ in italics",
+  ])("leaves literal `*` and `_` alone: %j", (text) => {
+    expect(ac(text)).toBe(text);
+  });
+
+  it("still closes emphasis that contains a literal marker", () => {
+    expect(ac("_the user_id field")).toBe("_the user_id field_");
+    expect(ac("* *2 * 3")).toBe("* *2 * 3*");
+  });
 });

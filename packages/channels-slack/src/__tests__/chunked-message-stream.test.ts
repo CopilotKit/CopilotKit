@@ -219,6 +219,19 @@ describe("ChunkedMessageStream", () => {
     expect(lastForSecondTs?.text.startsWith("```python\n")).toBe(true);
   });
 
+  it("continuation chunk gets no opener for a literal underscore in an earlier chunk", async () => {
+    const slack = makeFakeSlack();
+    const s = new ChunkedMessageStream({
+      ...slack,
+      limit: 50,
+      minIntervalMs: 0,
+    });
+    s.append("Set the user_id field.\n" + longString(60));
+    await s.finish();
+    const second = slack.updates.filter((u) => u.ts === "2.0").at(-1);
+    expect(second?.text.startsWith("lorem")).toBe(true);
+  });
+
   it("continuation chunk re-opens a fence without language when none was specified", async () => {
     const slack = makeFakeSlack();
     const s = new ChunkedMessageStream({
