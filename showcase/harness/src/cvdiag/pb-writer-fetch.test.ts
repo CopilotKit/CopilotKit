@@ -12,7 +12,8 @@
  * Coverage:
  *   - GREEN: a batch persists to cvdiag_events via writer-role auth.
  *   - A WRONG writer key degrades to a no-op (zero rows) and NEVER throws
- *     (best-effort, pure-instrumentation contract).
+ *     (best-effort, pure-instrumentation contract). The refusal is logged once,
+ *     however many batches follow.
  *   - A pre-cached but EXPIRED/invalid token triggers a re-auth on 401 and the
  *     row still lands.
  *
@@ -21,7 +22,7 @@
  * green.
  */
 
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
@@ -193,8 +194,16 @@ describeMaybe("CvdiagFetchPbWriter — live PocketBase, WRITER-role auth", () =>
       writerIdentity: WRITER_IDENTITY,
     });
     const env = makeEnvelope("fetch-writer-badkey");
-    // Must resolve (never reject) — best-effort pure instrumentation.
-    await expect(writer.writeBatch([env])).resolves.toBeUndefined();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // Must resolve (never reject) — best-effort pure instrumentation.
+      await expect(writer.writeBatch([env])).resolves.toBeUndefined();
+      await expect(writer.writeBatch([env])).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toContain("auth failed status=400");
+    } finally {
+      warn.mockRestore();
+    }
     // And nothing persisted (auth failed → no Bearer token → bailed).
     expect(await countRows(env.test_id)).toBe(0);
   }, 30_000);

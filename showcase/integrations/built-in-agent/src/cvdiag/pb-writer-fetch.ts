@@ -36,7 +36,9 @@
  * BEST-EFFORT / NEVER-THROW: this mirrors the emitter's pure-instrumentation
  * contract (emit.ts §7 R5-F8) and `pb-writer.ts`. Every failure — an auth
  * rejection, a wrong key, a PB hiccup, an ACL 403, a network error — is
- * SWALLOWED and surfaced as a single `CVDIAG`-tagged `console.warn`. The
+ * SWALLOWED and surfaced as a single `CVDIAG`-tagged `console.warn`. A login
+ * that PocketBase REFUSES is logged once, not once per flush: it needs a config
+ * change, and one writer flushes for the whole life of the process. The
  * `writeBatch` promise RESOLVES whether every, some, or no rows persisted; it
  * NEVER rejects into `CvdiagEmitter.flush()` (which itself swallows). A CVDIAG
  * write failure must NEVER block, throw into, or false-red the boundary it
@@ -117,6 +119,16 @@ function toEventRecord(envelope: CvdiagEnvelope): Record<string, unknown> {
 }
 
 /**
+ * Outcome of a login. `refused` means PocketBase rejected the credentials, which
+ * only a config change can fix. `failed` can clear up by itself (network error,
+ * rate limit, 5xx, unusable response).
+ */
+type AuthResult = "ok" | "refused" | "failed";
+
+/** PocketBase 0.22 answers a wrong identity or password with 400. */
+const LOGIN_REFUSED_STATUSES: ReadonlySet<number> = new Set([400, 401, 403]);
+
+/**
  * A concrete, plain-`fetch`, WRITER-ROLE PB writer satisfying the emitter's
  * `CvdiagPbWriter` seam (`writeBatch(events) => Promise<void>`, never rejects).
  */
@@ -128,6 +140,8 @@ export class CvdiagFetchPbWriter {
   private readonly timeoutMs: number;
   /** Cached Bearer token; null until first auth (or after a 401 reset). */
   private token: string | null = null;
+  /** True once a refused login is logged; cleared by a login that works. */
+  private loginRefusalLogged = false;
 
   constructor(opts: CvdiagFetchPbWriterOptions) {
     // Strip a trailing slash so URL joins are unambiguous.
@@ -148,14 +162,13 @@ export class CvdiagFetchPbWriter {
   async writeBatch(events: CvdiagEnvelope[]): Promise<void> {
     if (events.length === 0) return;
     // Authenticate once up front. If auth fails, every event below would 401 —
-    // so warn once and bail rather than spamming a warn per event.
-    if (this.token === null) {
-      const ok = await this.ensureAuth();
-      if (!ok) return;
-    }
+    // so bail rather than spamming a warn per event.
+    if (this.token === null && (await this.ensureAuth()) !== "ok") return;
     for (const envelope of events) {
       try {
-        await this.createOne(toEventRecord(envelope), envelope);
+        const result = await this.createOne(toEventRecord(envelope), envelope);
+        // The rest of the batch would be refused too, one login per event.
+        if (result === "refused") return;
       } catch (err) {
         // `createOne` is itself never-throw; this guard covers a mapping throw
         // on a malformed envelope so one bad row can't abort the rest.
@@ -173,12 +186,13 @@ export class CvdiagFetchPbWriter {
    * (writer-role required) then rejects the anonymous request as 400 (verified
    * against PB 0.22.21). So keying the re-auth on 401 alone would never recover
    * a stale token. A genuine bad-row 400 simply retries once (harmless, fails
-   * again, warns once). Never throws.
+   * again, warns once). Returns "refused" when that re-auth is refused, so the
+   * caller can stop the batch. Never throws.
    */
   private async createOne(
     record: Record<string, unknown>,
     envelope: CvdiagEnvelope,
-  ): Promise<void> {
+  ): Promise<"refused" | void> {
     const url = `${this.baseUrl}/api/collections/${CVDIAG_EVENTS_COLLECTION}/records`;
     const body = JSON.stringify(record);
 
@@ -192,8 +206,10 @@ export class CvdiagFetchPbWriter {
     // Non-ok with a cached token → assume the token is stale/invalid (PB hides
     // auth expiry behind a createRule-anonymous 400). Re-auth ONCE and retry.
     this.token = null;
-    const ok = await this.ensureAuth();
-    if (!ok) {
+    const auth = await this.ensureAuth();
+    // `ensureAuth` already logged the refusal (once).
+    if (auth === "refused") return auth;
+    if (auth === "failed") {
       this.warn(
         envelope.boundary,
         `create failed status=${res.status} (re-auth failed)`,
@@ -221,11 +237,13 @@ export class CvdiagFetchPbWriter {
 
   /**
    * Auth-with-password as the WRITER ROLE against the `cvdiag_api_keys` auth
-   * collection. Caches the Bearer token on success; returns false (warns) on
-   * any failure. Never throws.
+   * collection. Caches the Bearer token on success. Warns on every "failed"
+   * login, but only on the first "refused" one until a login works again. Each
+   * call still tries, so a corrected password on the PocketBase side takes
+   * effect without a restart. Never throws.
    */
-  private async ensureAuth(): Promise<boolean> {
-    if (this.token !== null) return true;
+  private async ensureAuth(): Promise<AuthResult> {
+    if (this.token !== null) return "ok";
     const res = await this.post(
       `${this.baseUrl}/api/collections/${CVDIAG_API_KEYS_COLLECTION}/auth-with-password`,
       JSON.stringify({
@@ -236,16 +254,27 @@ export class CvdiagFetchPbWriter {
     );
     if (res === null) {
       this.warn("auth", "transport error", this.writerIdentity);
-      return false;
+      return "failed";
     }
     if (!res.ok) {
+      const refused = LOGIN_REFUSED_STATUSES.has(res.status);
+      if (refused) {
+        if (this.loginRefusalLogged) return "refused";
+        // Set before the next await: requests share this writer and can flush
+        // at the same time.
+        this.loginRefusalLogged = true;
+      }
       const body = await safeText(res);
       this.warn(
         "auth",
-        `auth failed status=${res.status} ${body}`,
+        `auth failed status=${res.status} ${body}` +
+          (refused
+            ? " (events are not saved; check CVDIAG_WRITER_KEY and " +
+              "CVDIAG_PB_URL; repeats are not logged)"
+            : ""),
         this.writerIdentity,
       );
-      return false;
+      return refused ? "refused" : "failed";
     }
     // Read the FULL body — the auth token is ~600 chars, so the warn-path
     // `safeText` (which 256-char clamps) would corrupt valid JSON.
@@ -254,14 +283,14 @@ export class CvdiagFetchPbWriter {
       text = await res.text();
     } catch {
       this.warn("auth", "auth body read failed", this.writerIdentity);
-      return false;
+      return "failed";
     }
     let token: unknown;
     try {
       token = (JSON.parse(text) as { token?: unknown }).token;
     } catch {
       this.warn("auth", "auth response was not JSON", this.writerIdentity);
-      return false;
+      return "failed";
     }
     if (typeof token !== "string" || token.length === 0) {
       this.warn(
@@ -269,10 +298,11 @@ export class CvdiagFetchPbWriter {
         "auth returned empty/non-string token",
         this.writerIdentity,
       );
-      return false;
+      return "failed";
     }
     this.token = token;
-    return true;
+    this.loginRefusalLogged = false;
+    return "ok";
   }
 
   /**
@@ -355,10 +385,13 @@ export function createCvdiagFetchPbWriterFromEnv(
   });
 }
 
-/** Read a Response body without throwing (used in warn paths). */
+/**
+ * Read a Response body without throwing (used in warn paths). Trimmed because
+ * PocketBase ends its JSON with a newline, which would split the log line.
+ */
 async function safeText(res: { text(): Promise<string> }): Promise<string> {
   try {
-    return (await res.text()).slice(0, 256);
+    return (await res.text()).slice(0, 256).trim();
   } catch {
     return "";
   }
