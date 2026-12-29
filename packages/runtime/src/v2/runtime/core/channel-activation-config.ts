@@ -47,6 +47,8 @@ export interface ChannelActivationConfig {
    * messages. Unset leaves the provider renderer's defaults in place.
    */
   replyContinuation?: ReplyContinuationOptions;
+  /** Optional per-Channel opt-in for channel-wide mentions in Slack replies. */
+  allowChannelMentions?: boolean;
   /** Identifier for the runtime instance activating this Channel. */
   runtimeInstanceId: string;
 }
@@ -160,6 +162,9 @@ export function deriveChannelActivationConfig(args: {
       : {}),
     ...(channel.replyContinuation !== undefined
       ? { replyContinuation: channel.replyContinuation }
+      : {}),
+    ...(channel.allowChannelMentions !== undefined
+      ? { allowChannelMentions: channel.allowChannelMentions }
       : {}),
     runtimeInstanceId,
   };

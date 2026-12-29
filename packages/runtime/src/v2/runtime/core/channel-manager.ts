@@ -397,6 +397,8 @@ export interface ChannelsIntelligenceModule {
       showToolStatus?: boolean;
       /** Optional per-Channel tuning for continuation messages on long replies. */
       replyContinuation?: ReplyContinuationOptions;
+      /** Optional per-Channel opt-in for channel-wide mentions in Slack replies. */
+      allowChannelMentions?: boolean;
       /** Intelligence app-api HTTP base URL, forwarded to the transport so the
        * managed realtime path enables file/history parity (HTTP-only) — OSS-476. */
       appApiBaseUrl?: string;
@@ -508,6 +510,9 @@ export async function defaultActivateChannel(
       : {}),
     ...(config.replyContinuation !== undefined
       ? { replyContinuation: config.replyContinuation }
+      : {}),
+    ...(config.allowChannelMentions !== undefined
+      ? { allowChannelMentions: config.allowChannelMentions }
       : {}),
     // Forward the app-api HTTP base URL so the transport wires file/history
     // (HTTP-only) on the NORMAL managed path — without this, Channels started by

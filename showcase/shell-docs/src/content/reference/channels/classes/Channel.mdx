@@ -28,6 +28,7 @@ both Slack and Teams for this Channel and keeps each delivery provider-scoped.
 | `identifyUser`   | `"platform" \| ChannelIdentifyUser`                    | Required identity policy. Returns one application user or `null` for each provider event.                                   |
 | `showToolStatus` | `boolean`                                              | Controls managed Slack tool-call progress. It is hidden by default; set `true` to show it.                                  |
 | `replyContinuation` | `ReplyContinuationOptions`                         | Managed Slack long-reply limits: `messageByteLimit`, `maxMessages`, and `truncationMarker`.                                 |
+| `allowChannelMentions` | `boolean`                                        | Lets managed Slack replies notify whole channels and user groups. Off by default.                                           |
 | `agent`          | `AbstractAgent \| (threadId: string) => AbstractAgent` | Agent instance or factory. Factory preferred; every turn clones the configured result.                                     |
 | `sanitizeAgentEvents` | `boolean`                                         | Defaults to `true`; repairs a known malformed AG-UI parent-message field in HTTP event streams.                             |
 | `tools`          | `ChannelTool[]`                                        | Typed tools forwarded to the agent.                                                                                         |
@@ -122,6 +123,7 @@ release a lock only when the supplied token still owns it.
 | `name`           | `string \| undefined`        | Declared Intelligence Channel Code.                                                                           |
 | `showToolStatus` | `boolean \| undefined`       | Managed Slack tool-call visibility preference from `createChannel()`.                                         |
 | `replyContinuation` | `ReplyContinuationOptions \| undefined` | Managed Slack continuation preference from `createChannel()`.                                      |
+| `allowChannelMentions` | `boolean \| undefined` | Managed Slack channel-wide mention opt-in from `createChannel()`.                                              |
 | `adapters`       | `readonly PlatformAdapter[]` | Attached transport snapshot. Managed Channels start empty and receive the Intelligence adapter at activation. |
 | `commandNames`   | `string[]`                   | Normalized names declared through `commands` or `onCommand`.                                                  |
 | `transcripts`    | `Transcripts`                | Optional SDK transcript API. It is not the managed provider-history store.                                    |
