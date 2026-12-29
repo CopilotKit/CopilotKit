@@ -1,7 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { compactEvents, EventType } from "@ag-ui/client";
 import { MockLanguageModelV3, simulateReadableStream } from "ai/test";
-import { BuiltInAgent, convertMessagesToVercelAISDKMessages } from "../index";
+import { z } from "zod";
+import {
+  BuiltInAgent,
+  convertMessagesToVercelAISDKMessages,
+  defineTool,
+} from "../index";
 import { EventSchemas } from "@ag-ui/core/schemas";
 import {
   createAgent,
@@ -308,6 +313,121 @@ describe("AI SDK Converter", () => {
           );
           expect(events.indexOf(event)).toBeLessThan(end);
         }
+      });
+
+      it("keeps each step's signed block in front of that step's tool call", async () => {
+        // Step 1: text, tool call. Step 2: signed thinking, tool call, no text.
+        let agent: ReturnType<typeof thinkingAgent>;
+        if (mode === "factory") {
+          agent = createAgent("aisdk", [
+            textStart("0"),
+            textDelta("Checking."),
+            toolCall("call-1", "lookup", {}),
+            toolResult("call-1", "lookup", "free"),
+            reasoningStart("0"),
+            {
+              ...reasoningDelta(""),
+              providerMetadata: { anthropic: { signature } },
+            },
+            reasoningEnd(),
+            toolCall("call-2", "confirm_booking", {}),
+            finish(),
+          ]);
+        } else {
+          let step = 0;
+          const model = new MockLanguageModelV3({
+            doStream: async () => {
+              step += 1;
+              const end = [
+                {
+                  type: "tool-call" as const,
+                  toolCallId: `call-${step}`,
+                  toolName: step === 1 ? "lookup" : "confirm_booking",
+                  input: "{}",
+                },
+                {
+                  type: "finish" as const,
+                  finishReason: {
+                    unified: "tool-calls" as const,
+                    raw: "tool_use",
+                  },
+                  usage: {
+                    inputTokens: {
+                      total: 1,
+                      noCache: 1,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 1, text: 1, reasoning: 0 },
+                  },
+                },
+              ];
+              return step === 1
+                ? {
+                    stream: simulateReadableStream({
+                      chunks: [
+                        { type: "text-start" as const, id: "0" },
+                        {
+                          type: "text-delta" as const,
+                          id: "0",
+                          delta: "Checking.",
+                        },
+                        { type: "text-end" as const, id: "0" },
+                        ...end,
+                      ],
+                    }),
+                  }
+                : {
+                    stream: simulateReadableStream({
+                      chunks: [
+                        { type: "reasoning-start" as const, id: "0" },
+                        {
+                          type: "reasoning-delta" as const,
+                          id: "0",
+                          delta: "",
+                          providerMetadata: { anthropic: { signature } },
+                        },
+                        { type: "reasoning-end" as const, id: "0" },
+                        ...end,
+                      ],
+                    }),
+                  };
+            },
+          });
+          agent = new BuiltInAgent({
+            model,
+            maxSteps: 2,
+            tools: [
+              defineTool({
+                name: "lookup",
+                description: "Look up free slots",
+                parameters: z.object({}),
+                execute: async () => "free",
+              }),
+            ],
+          });
+        }
+        agent.addMessage(messages[0]);
+        await agent.runAgent({ tools });
+
+        const parts = convertMessagesToVercelAISDKMessages(agent.messages)
+          .filter((message) => message.role !== "user")
+          .flatMap((message) =>
+            typeof message.content === "string"
+              ? [message.content]
+              : message.content.map((part) =>
+                  "toolCallId" in part
+                    ? `${part.type} ${part.toolCallId}`
+                    : part.type,
+                ),
+          );
+        expect(parts).toEqual([
+          "text",
+          "tool-call call-1",
+          "tool-result call-1",
+          "reasoning",
+          "tool-call call-2",
+        ]);
       });
     },
   );

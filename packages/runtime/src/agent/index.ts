@@ -1756,7 +1756,12 @@ export class BuiltInAgent extends AbstractAgent {
             reasoningMetadata,
           );
           reasoningMetadata = undefined;
-          if (encryptedValueEvent) subscriber.next(encryptedValueEvent);
+          if (encryptedValueEvent) {
+            subscriber.next(encryptedValueEvent);
+            // A tool call that follows needs its own assistant message. On the
+            // earlier one it would come before this block in the history.
+            messageId = randomUUID();
+          }
           const reasoningMsgEnd: ReasoningMessageEndEvent = {
             type: EventType.REASONING_MESSAGE_END,
             messageId: reasoningMessageId,

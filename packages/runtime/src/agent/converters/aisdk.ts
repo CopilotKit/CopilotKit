@@ -276,7 +276,12 @@ export async function* convertAISDKStream(
       reasoningMetadata,
     );
     reasoningMetadata = undefined;
-    if (encryptedValueEvent) yield encryptedValueEvent;
+    if (encryptedValueEvent) {
+      yield encryptedValueEvent;
+      // A tool call that follows needs its own assistant message. On the
+      // earlier one it would come before this block in the history.
+      messageId = randomUUID();
+    }
     const reasoningMsgEnd: ReasoningMessageEndEvent = {
       type: EventType.REASONING_MESSAGE_END,
       messageId: reasoningMessageId,
