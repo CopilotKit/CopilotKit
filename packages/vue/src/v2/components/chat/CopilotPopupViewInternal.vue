@@ -12,6 +12,7 @@ import { CopilotChatDefaultLabels } from "../../providers/types";
 import { useCopilotChatConfiguration } from "../../providers/useCopilotChatConfiguration";
 import CopilotChatToggleButton from "./CopilotChatToggleButton.vue";
 import CopilotChatView from "./CopilotChatView.vue";
+import { attachmentViewBindings } from "./attachment-view-bindings";
 import CopilotModalHeader from "./CopilotModalHeader.vue";
 import { forwardedSlotNames } from "./forwarded-slots";
 import type {
@@ -219,6 +220,7 @@ const chatViewEventProps = computed(() => {
 const chatViewBindings = computed(() => ({
   ...attrs,
   ...chatViewEventProps.value,
+  ...attachmentViewBindings(props),
 }));
 
 watch(

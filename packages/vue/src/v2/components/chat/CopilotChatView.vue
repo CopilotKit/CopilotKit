@@ -94,6 +94,7 @@ defineSlots<{
     suggestions: Suggestion[];
     loadingIndexes: ReadonlyArray<number>;
     attachments: Attachment[];
+    onRemoveAttachment?: (id: string) => void;
     modelValue: string;
     isRunning: boolean;
     inputMode: CopilotChatInputMode;
@@ -463,6 +464,7 @@ onBeforeUnmount(() => {
       :suggestions="suggestions"
       :loading-indexes="suggestionLoadingIndexes"
       :attachments="attachments ?? []"
+      :on-remove-attachment="onRemoveAttachment"
       :model-value="resolvedInputValue"
       :is-running="isRunning"
       :input-mode="inputMode"
