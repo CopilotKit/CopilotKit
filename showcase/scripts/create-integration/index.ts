@@ -1312,8 +1312,9 @@ export const maxDuration = 60;
 export async function GET() {
     const start = Date.now();
     // Hit our own /api/copilotkit endpoint — tests the full deployed stack
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL
-        || \`http://localhost:\${process.env.PORT || 10000}\`;
+    // Always call localhost: a configurable URL can point this check at another
+    // service.
+    const baseUrl = \`http://localhost:\${process.env.PORT || 10000}\`;
 
     try {
         const res = await fetch(\`\${baseUrl}/api/copilotkit\`, {
@@ -1410,10 +1411,7 @@ function generateEnvExample(args: CLIArgs): string {
     lines.push("");
   }
 
-  lines.push("# Showcase");
-  lines.push("NEXT_PUBLIC_BASE_URL=http://localhost:3000");
-
-  return lines.join("\n") + "\n";
+  return lines.join("\n");
 }
 
 function generateAgentServer(args: CLIArgs): string {

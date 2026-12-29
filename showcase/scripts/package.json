@@ -42,6 +42,7 @@
           "{workspaceRoot}/showcase/shell-docs/src/content/docs/generative-ui/components/standard-catalog.mdx",
           "{workspaceRoot}/showcase/*/Dockerfile",
           "{workspaceRoot}/showcase/integrations/*/Dockerfile",
+          "{workspaceRoot}/showcase/integrations/*/src/app/api/smoke/route.ts",
           "!{workspaceRoot}/showcase/pocketbase/Dockerfile",
           "{workspaceRoot}/examples/integrations/*/Dockerfile",
           "{workspaceRoot}/.github/workflows/showcase_build.yml",
