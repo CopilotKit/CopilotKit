@@ -543,7 +543,15 @@ describe("fixture collision detection", () => {
     // local fallback aliases. Browser-local Claude demos now get an AIMock
     // context header from server-side HttpAgent defaults instead of relying on
     // context-less prompt aliases.
-    const KNOWN_SHADOW_CEILING = 142;
+    // Bumped 142→143 after #7221: langgraph-python frontend-tools-async.json
+    // swapped the broad "project planning" fixtures' turnIndex:0 gate for
+    // hasToolResult false/true (a turnIndex gate broke repeated searches), so
+    // they now pair with the "Find my notes about project planning" pill
+    // fixtures (+2; the other integrations' copies are already counted). The
+    // pill fixtures come first in the file, so aimock's first-match order
+    // sends the pill prompt to them; the broad fixtures only catch other
+    // prompts that mention "project planning".
+    const KNOWN_SHADOW_CEILING = 143;
 
     const shadows: string[] = [];
 
