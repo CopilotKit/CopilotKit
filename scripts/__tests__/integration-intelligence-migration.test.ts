@@ -57,6 +57,7 @@ const MANAGED_ENTITLEMENT_CONTRACT_BY_SDK_VERSION = {
     "1.78.0": true,
     "1.79.0": true,
     "1.90.2": true,
+    "1.92.0": true,
   },
   "@copilotkit/react-core": {
     "1.62.2": false,
@@ -70,6 +71,7 @@ const MANAGED_ENTITLEMENT_CONTRACT_BY_SDK_VERSION = {
     "1.78.0": true,
     "1.79.0": true,
     "1.90.2": true,
+    "1.92.0": true,
   },
 } as const satisfies Readonly<
   Record<ManagedSdkPackageName, Readonly<Record<string, boolean>>>
@@ -92,6 +94,7 @@ const INTELLIGENCE_CLI_FRAMEWORKS = [
   "microsoft-agent-framework-py",
   "mcp-apps",
   "openai-agents-py",
+  "cloudflare-agents",
   "agentcore-langgraph",
   "agentcore-strands",
   "a2ui",
@@ -316,7 +319,7 @@ const LLAMAINDEX_RUNTIME_AGENT_CONTRACT = {
 
 const AGNO_RUNTIME_AGENT_CONTRACT = {
   registration: "default",
-  constructorName: "HttpAgent",
+  constructorName: "AgnoAgent",
   options: [
     {
       property: "url",
@@ -334,6 +337,18 @@ const STRANDS_RUNTIME_AGENT_CONTRACT = {
       property: "url",
       environmentReads: ["AGENT_URL", "STRANDS_AGENT_URL"],
       stringLiterals: ["http://localhost:8000"],
+    },
+  ],
+} as const satisfies RuntimeAgentContract;
+
+const CLOUDFLARE_AGENTS_RUNTIME_AGENT_CONTRACT = {
+  registration: "default",
+  constructorName: "CloudflareAgentsHttpAgent",
+  options: [
+    {
+      property: "url",
+      environmentReads: ["AGENT_URL"],
+      stringLiterals: ["http://localhost:8000", "/agents/assistant"],
     },
   ],
 } as const satisfies RuntimeAgentContract;
@@ -391,7 +406,10 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_RUNTIME_AGENT_CONTRACT,
+      constructorName: "CrewAIAgent",
+    },
   },
   {
     directory: "mastra",
@@ -409,7 +427,10 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+      constructorName: "PydanticAIAgent",
+    },
   },
   {
     directory: "openai-agents-python",
@@ -418,7 +439,19 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+      constructorName: "OpenAIAgentsHttpAgent",
+    },
+  },
+  {
+    directory: "cloudflare-agents",
+    frameworks: ["cloudflare-agents"],
+    runtimePath: "src/app/api/copilotkit/[[...slug]]/route.ts",
+    gatePath: "next.config.ts",
+    envPath: ".env.example",
+    readmePath: "README.md",
+    runtimeAgent: CLOUDFLARE_AGENTS_RUNTIME_AGENT_CONTRACT,
   },
   {
     directory: "llamaindex",
@@ -445,7 +478,10 @@ const INTELLIGENCE_TEMPLATE_CONTRACTS = [
     gatePath: "next.config.ts",
     envPath: ".env.example",
     readmePath: "README.md",
-    runtimeAgent: HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+    runtimeAgent: {
+      ...HTTP_LOCALHOST_SLASH_RUNTIME_AGENT_CONTRACT,
+      constructorName: "ADKAgent",
+    },
   },
   {
     directory: "strands-python",
@@ -3741,7 +3777,7 @@ jobs:
   ).toThrow();
 });
 
-test("the 18 Intelligence template directories back all 20 in-repo CLI frameworks", () => {
+test("the 19 Intelligence template directories back all 21 in-repo CLI frameworks", () => {
   const frameworks = INTELLIGENCE_TEMPLATE_CONTRACTS.flatMap(
     (contract) => contract.frameworks,
   );
@@ -3749,9 +3785,9 @@ test("the 18 Intelligence template directories back all 20 in-repo CLI framework
     (contract) => "runtimeAgent" in contract,
   );
 
-  expect(INTELLIGENCE_TEMPLATE_CONTRACTS).toHaveLength(18);
-  expect(ordinaryRuntimeContracts).toHaveLength(15);
-  expect(new Set(frameworks).size).toBe(20);
+  expect(INTELLIGENCE_TEMPLATE_CONTRACTS).toHaveLength(19);
+  expect(ordinaryRuntimeContracts).toHaveLength(16);
+  expect(new Set(frameworks).size).toBe(21);
   expect([...frameworks].sort()).toEqual(
     [...INTELLIGENCE_CLI_FRAMEWORKS].sort(),
   );

@@ -1,4 +1,4 @@
-# QA: Human in the Loop — LangGraph (Python)
+# QA: Human in the Loop — LangChain (Python)
 
 ## Prerequisites
 

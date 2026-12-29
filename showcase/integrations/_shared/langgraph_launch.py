@@ -14,7 +14,7 @@ def main() -> None:
     # langgraph-cli 0.4.34 drops disable_persistence during validation, then
     # passes False to run_server and overrides the exported environment flag.
     # Keep this forwarding in step with the pinned CLI if either API changes.
-    expected = {"langgraph-cli": "0.4.34", "langgraph-api": "0.16.0"}
+    expected = {"langgraph-cli": "0.4.34", "langgraph-api": "0.18.9"}
     for package, pinned in expected.items():
         installed = version(package)
         if installed != pinned:

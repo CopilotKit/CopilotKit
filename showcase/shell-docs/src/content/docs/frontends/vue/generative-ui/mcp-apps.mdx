@@ -66,10 +66,12 @@ Ask the agent to use a tool from your MCP server. The tool's UI appears in the c
 Each MCP App runs in a sandboxed iframe with an opaque origin. A widget can't
 read your page's cookies, storage or DOM. It can't read responses from your
 APIs either, unless an API allows cross-origin requests, for example with
-`Access-Control-Allow-Origin: *`. It can still send requests, so protect
-state-changing endpoints against cross-site request forgery as you would for
-any other site. The trade-off is that the widget can't use `localStorage`,
-`sessionStorage`, `IndexedDB` or cookies of its own either.
+`Access-Control-Allow-Origin: *`. It can still send some requests to your
+page's origin (for example, by loading an image) and to the hosts it declares
+(see [Network access](#network-access)), so protect state-changing endpoints
+against cross-site request forgery as you would for any other site. It can't
+submit forms (`form-action 'none'`). The trade-off is that the widget can't use
+`localStorage`, `sessionStorage`, `IndexedDB` or cookies of its own either.
 
 Requests a widget makes that need CORS, such as `<script type="module">` and
 `fetch`, are sent with `Origin: null`. Serve public widget assets with
@@ -77,6 +79,103 @@ Requests a widget makes that need CORS, such as `<script type="module">` and
 To avoid CORS entirely, bundle the widget into a single HTML file, as the
 [ext-apps examples](https://github.com/modelcontextprotocol/ext-apps/tree/main/examples)
 do with `vite-plugin-singlefile`.
+
+### Network access
+
+By default, the sandbox blocks `fetch` requests and nested iframes.
+Widgets can still load assets from your page's origin. The sandbox also
+allows scripts from `localhost` on any port.
+
+On the MCP server, declare hosts in the UI resource's `_meta.ui.csp`.
+CopilotKit uses these lists to build the widget's Content Security Policy (CSP).
+
+| Field             | What it allows                                                                                   | If you leave it out                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `connectDomains`  | `fetch`, `XMLHttpRequest`, WebSocket, `EventSource`, and `sendBeacon` (`connect-src`)            | All blocked, even to your page's origin                    |
+| `resourceDomains` | Scripts, styles, fonts, images, and media (`script-src`, `style-src`, `font-src`, `img-src`, `media-src`) | Your page's origin, inline code, `data:`, `blob:`, and `localhost` (scripts only) |
+| `frameDomains`    | Nested iframes, and navigation of the widget's own frame (`frame-src`)                           | All blocked                                                |
+
+```ts title="MCP server resource"
+{
+  uri: "ui://my-server/app.html",
+  mimeType: "text/html;profile=mcp-app",
+  text: appHtml,
+  _meta: {
+    ui: {
+      csp: {
+        connectDomains: ["https://api.example.com", "wss://live.example.com"],
+        resourceDomains: [
+          "https://cdn.example.com",
+          "https://fonts.googleapis.com",
+          "https://fonts.gstatic.com",
+        ],
+        frameDomains: ["https://www.youtube.com"],
+      },
+    },
+  },
+}
+```
+
+Each entry is a CSP host source, such as `https://api.example.com` or
+`https://*.example.com`, with an optional port and path. CopilotKit ignores an
+entry that is not a host source, for example a bare `*` or a value with spaces,
+quotes, or semicolons.
+
+#### Forms
+
+A widget cannot submit forms (`form-action 'none'`). Handle the `submit` event
+and send the data over the MCP Apps bridge, for example as a tool call:
+
+```ts title="Widget"
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const values = Object.fromEntries(new FormData(form));
+  await app.callServerTool({ name: "save_settings", arguments: values });
+});
+```
+
+#### Links
+
+A plain `<a href>` link does not work in a widget. The widget's frame cannot
+open new windows. When the frame starts to navigate away, CopilotKit removes the
+widget and relays no more of its messages, even if the target is in
+`frameDomains`. Ask the host to open the link with `ui/open-link` instead:
+
+```ts title="Widget"
+document.addEventListener("click", async (event) => {
+  const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+  if (!link) return;
+  event.preventDefault();
+  const { isError } = await app.openLink({ url: link.href });
+  if (isError) console.warn("The host refused to open", link.href);
+});
+```
+
+The host opens the link in a new tab. It refuses `javascript:`, `data:`,
+`vbscript:`, `blob:`, and `file:` URLs, and URLs that contain credentials.
+
+#### Find blocked requests
+
+When the policy blocks a request, the browser logs a CSP violation in the
+console. The message names the URL and the directive, for example:
+
+```text
+Refused to connect to 'https://api.example.com/items' because it violates the following Content Security Policy directive: "connect-src 'none'".
+```
+
+Add the host to the field for that directive: `connect-src` to
+`connectDomains`; `script-src`, `style-src`, `font-src`, `img-src`, or
+`media-src` to `resourceDomains`; `frame-src` to `frameDomains`. A
+`form-action` violation means the widget submitted a form; replace the form as
+shown above. When the host refuses a link, the console shows
+`[MCPAppsRenderer] ui/open-link rejected by policy:` and the URL.
+
+<Callout type="warn" title="Upgrading to 1.93.0 or 2.0">
+Declare hosts for connections and nested iframes. For styles, fonts, images,
+and media from other origins, add their hosts to `resourceDomains`.
+Replace form submissions with MCP Apps bridge calls. See
+[MCP Apps network sandbox](/migrate/mcp-apps-sandbox) for the upgrade steps.
+</Callout>
 
 The MCP Apps spec pairs `allow-same-origin` with a sandbox served from a
 separate origin. CopilotKit loads the sandbox inline, so it leaves

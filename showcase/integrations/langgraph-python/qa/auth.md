@@ -1,4 +1,4 @@
-# QA: Authentication — LangGraph (Python)
+# QA: Authentication — LangChain (Python)
 
 ## Prerequisites
 

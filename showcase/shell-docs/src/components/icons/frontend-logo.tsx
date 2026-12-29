@@ -2,6 +2,7 @@ import type React from "react";
 import { BiLogoMicrosoftTeams } from "react-icons/bi";
 import {
   SiAngular,
+  SiFlutter,
   SiGooglemessages,
   SiImessage,
   SiReact,
@@ -90,6 +91,7 @@ const FRONTEND_ICONS: Record<
   react: { Icon: SiReact, color: "#61DAFB" },
   vue: { Icon: SiVuedotjs, color: "#4FC08D" },
   "react-native": { Icon: TbBrandReactNative, color: "#61DAFB" },
+  flutter: { Icon: SiFlutter, color: "#02569B" },
   angular: { Icon: SiAngular, color: "#DD0031" },
   slack: { Icon: SlackColorLogo, color: "currentColor" },
   teams: { Icon: BiLogoMicrosoftTeams, color: "#6264A7" },

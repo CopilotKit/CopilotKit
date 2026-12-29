@@ -820,6 +820,102 @@ describe("IntelligenceAgent", () => {
       });
     });
 
+    // The gateway consumes a join token on first use, so a phoenix.js
+    // reconnect must carry a token minted for it, in connect mode: the
+    // channel rejoins in connect mode from the cursor.
+    it("reconnects the socket with a fresh connect-mode join token", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+        )
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-2" })),
+        );
+      const agent = createAgent();
+      agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+      await waitForConnection(agent);
+      getChannel(agent)!.triggerJoin("ok");
+      const socket = getSocket(agent)!;
+
+      // phoenix.js reconnects by calling connect() again.
+      socket.connect();
+      await flushAsyncWork();
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const [url] = mockFetch.mock.calls[1]!;
+      expect(url).toContain("/agent/my-agent/connect");
+      expect(getSocket(agent)).toBe(socket);
+      expect(socket.opts.params).toMatchObject({ join_token: "jt-2" });
+    });
+
+    // A run that ended while the socket was down has nothing to restore (the
+    // connect route answers 204). The run must end now, not after minutes of
+    // refresh retries.
+    it("ends the run at once when the reconnect finds nothing to restore (204)", async () => {
+      mockFetch
+        .mockResolvedValueOnce(
+          await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+        )
+        .mockResolvedValue(new Response(null, { status: 204 }));
+      const agent = createAgent();
+      let outcome: "completed" | "errored" | undefined;
+      agent.run(defaultInput).subscribe({
+        next: () => {},
+        error: () => (outcome = "errored"),
+        complete: () => (outcome = "completed"),
+      });
+      await waitForConnection(agent);
+      getChannel(agent)!.triggerJoin("ok");
+
+      getSocket(agent)!.connect();
+      await vi.waitFor(() => expect(outcome).toBe("completed"), {
+        timeout: 2_000,
+      });
+
+      // The refresh, then the rejoin's connect: no retry loop.
+      expect(mockFetch.mock.calls.length).toBeLessThanOrEqual(3);
+    });
+
+    // A hung connect request must not hold the reconnect forever.
+    it("aborts a hung join-token refresh after 15s and tries again", async () => {
+      vi.useFakeTimers();
+      try {
+        const signals: AbortSignal[] = [];
+        mockFetch
+          .mockResolvedValueOnce(
+            await jsonResponse(runtimeCredentials({ joinToken: "jt-1" })),
+          )
+          .mockImplementationOnce(
+            (_url: string, init: RequestInit) =>
+              new Promise(() => {
+                signals.push(init.signal!);
+              }),
+          )
+          .mockResolvedValueOnce(
+            await jsonResponse(runtimeCredentials({ joinToken: "jt-2" })),
+          );
+        const agent = createAgent();
+        agent.run(defaultInput).subscribe({ next: () => {}, error: () => {} });
+        await waitForConnection(agent);
+        getChannel(agent)!.triggerJoin("ok");
+        const socket = getSocket(agent)!;
+
+        socket.connect();
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        expect(signals[0]?.aborted).toBe(false);
+
+        // Timed out: the request is aborted and retried after the backoff.
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(signals[0]?.aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(mockFetch).toHaveBeenCalledTimes(3);
+        expect(socket.opts.params).toMatchObject({ join_token: "jt-2" });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     // A realtime endpoint that answers 503 never opens the socket. Each exhausted
     // session fetched fresh credentials and started over with no limit, so one chat
     // turn waited about 96 s before anything reached the developer (PE-84).
@@ -1575,6 +1671,58 @@ describe("IntelligenceAgent", () => {
       channel.triggerJoin("ok");
       expect(channel.pushLog).toHaveLength(0);
     });
+
+    // Opening a long thread must cost what the screen shows: a runtime with
+    // `connectReplayRunLimit` hands the limit over with the join credentials,
+    // and the join asks the gateway for only the thread's newest runs.
+    it("asks the gateway for only the runtime's newest runs when the credentials carry a limit", async () => {
+      const credentials = runtimeCredentials();
+      mockFetch.mockResolvedValueOnce(
+        await jsonResponse({
+          ...credentials,
+          realtime: { ...credentials.realtime, replayRunLimit: 3 },
+        }),
+      );
+
+      const agent = createAgent();
+      connectWithTestAccess(agent, defaultInput).subscribe({
+        next: () => {},
+        error: () => {},
+      });
+      await waitForConnection(agent);
+
+      const channel = getChannel(agent)!;
+      expect(channel.params).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: null,
+        replay_run_limit: 3,
+      });
+    });
+
+    it.each([0, -2, 1.5, "3", null])(
+      "joins as before when the credentials' limit is not a positive integer (%s)",
+      async (replayRunLimit) => {
+        const credentials = runtimeCredentials();
+        mockFetch.mockResolvedValueOnce(
+          await jsonResponse({
+            ...credentials,
+            realtime: { ...credentials.realtime, replayRunLimit },
+          }),
+        );
+
+        const agent = createAgent();
+        connectWithTestAccess(agent, defaultInput).subscribe({
+          next: () => {},
+          error: () => {},
+        });
+        await waitForConnection(agent);
+
+        expect(getChannel(agent)!.params).toEqual({
+          stream_mode: "connect",
+          last_seen_event_id: null,
+        });
+      },
+    );
 
     // The reconnect cursor is now controlled explicitly by the caller.
     // `connect()` preserves whatever cursor is in `sharedState.lastSeenEventIds`

@@ -36,36 +36,90 @@ const CSP_HOST_SOURCE =
   /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::(?:\d+|\*))?(?:\/[\w.~%/!$()*+=:@-]*)?$/i;
 
 /**
+ * The `_meta.ui.csp` origins a resource declares (SEP-1865). Each list is
+ * filtered with {@link CSP_HOST_SOURCE}; an empty or missing list allows
+ * nothing beyond the proxy's base policy.
+ */
+export interface SandboxCspDomains {
+  /** Origins the widget may `fetch`/WebSocket/beacon to (`connect-src`). */
+  connectDomains?: string[];
+  /**
+   * Origins for scripts, images, stylesheets, fonts and media (`script-src`,
+   * `img-src`, `style-src`, `font-src`, `media-src`).
+   */
+  resourceDomains?: string[];
+  /** Origins the widget may embed in nested frames (`frame-src`). */
+  frameDomains?: string[];
+}
+
+/** The valid host sources in `domains`, each with a leading space. */
+function hostSources(domains: unknown): string {
+  if (!Array.isArray(domains)) return "";
+  return domains
+    .filter(
+      (domain): domain is string =>
+        typeof domain === "string" && CSP_HOST_SOURCE.test(domain),
+    )
+    .map((domain) => " " + domain)
+    .join("");
+}
+
+/**
  * Build the sandbox-proxy HTML document loaded into the outer iframe.
  *
  * The proxy relays postMessage between the host and the inner sandboxed widget
  * and announces `ui/notifications/sandbox-proxy-ready` once ready. The host
- * sets the widget frame's sandbox flags in `sandbox-resource-ready`; the
- * template default is the safe one. Messages from the widget whose method
- * starts with `ui/notifications/sandbox-` are reserved for the proxy (spec
- * item 6) and are not relayed, so a widget cannot forge the handshake. `extraCspDomains`
- * (from the resource's `_meta.ui.csp`) are appended to the `script-src`/`frame-src`
- * CSP directives so a widget can load its own approved origins.
+ * sends the widget HTML and its frame's sandbox flags in
+ * `sandbox-resource-ready`; the template default is the safe one. Messages
+ * from the widget whose method starts with `ui/notifications/sandbox-` are
+ * reserved for the proxy (spec item 6) and are not relayed, so a widget cannot
+ * forge the handshake.
  *
- * @param extraCspDomains Optional additional origins allowed by the sandbox CSP.
+ * The relay is bound to the widget document the host sent. The proxy adds a
+ * small script to that document that reports `beforeunload`/`pagehide`
+ * (`ui/notifications/sandbox-widget-unloading`), which fires before a
+ * navigation's request starts, so before any later document can run. The
+ * proxy removes the frame and relays nothing more in either direction when:
+ * that report arrives, the frame loads a second document (a link, a redirect,
+ * `location=`), or a message carries an origin other than the one the
+ * widget's first message had. A page the widget navigated to never reaches
+ * the bridge. The sandbox flags carry over to the new page, so without
+ * `allow-same-origin` its origin is opaque too: the origin check alone cannot
+ * tell it from the widget, which is why the unload report and load count exist.
+ *
+ * The CSP denies by default (SEP-1865): `connect-src` and `frame-src` allow
+ * only the resource's `connectDomains` and `frameDomains`, and `'none'` when
+ * it declares none. `img-src`, `style-src`, `font-src` and `media-src` allow
+ * no remote host but the resource's `resourceDomains` (also added to
+ * `script-src`) and `'self'`. In this sandbox `'self'` is the host page's own
+ * origin, not an isolated one, so these directives (and the `default-src
+ * 'self'` fallback) still let the widget load from the host app. `form-action 'none'` stops any form submission: a widget talks
+ * to its host over the bridge, and a form could otherwise post its data to a
+ * declared frame domain.
+ * `'unsafe-eval'` stays in `script-src`: widgets that run generated code
+ * (the three.js example builds its scene with `new Function`) need it, and it
+ * grants no reach beyond the `'unsafe-inline'` scripts the widget already runs.
+ *
+ * @param csp The resource's `_meta.ui.csp`. A plain array is read as
+ *   `resourceDomains`, as before.
  * @returns The complete sandbox-proxy HTML document as a string.
  */
-export function buildSandboxHTML(extraCspDomains?: string[]): string {
-  const baseScriptSrc =
-    "'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:*";
-  const baseFrameSrc = "* blob: data: http://localhost:* https://localhost:*";
-  const domains = (extraCspDomains ?? []).filter(
-    (domain) => typeof domain === "string" && CSP_HOST_SOURCE.test(domain),
-  );
-  const extra = domains.length ? " " + domains.join(" ") : "";
-  const scriptSrc = baseScriptSrc + extra;
-  const frameSrc = baseFrameSrc + extra;
+export function buildSandboxHTML(csp?: string[] | SandboxCspDomains): string {
+  const domains: SandboxCspDomains = Array.isArray(csp)
+    ? { resourceDomains: csp }
+    : (csp ?? {});
+  const resourceSrc = hostSources(domains.resourceDomains);
+  const scriptSrc =
+    "'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:*" +
+    resourceSrc;
+  const connectSrc = hostSources(domains.connectDomains).trim() || "'none'";
+  const frameSrc = hostSources(domains.frameDomains).trim() || "'none'";
 
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: blob: 'unsafe-inline'; media-src * blob: data:; font-src * blob: data:; script-src ${scriptSrc}; style-src * blob: data: 'unsafe-inline'; connect-src *; frame-src ${frameSrc}; base-uri 'self';" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:${resourceSrc}; media-src 'self' data: blob:${resourceSrc}; font-src 'self' data: blob:${resourceSrc}; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline' data: blob:${resourceSrc}; connect-src ${connectSrc}; frame-src ${frameSrc}; form-action 'none'; base-uri 'self';" />
 <style>html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden}*{box-sizing:border-box}iframe{background-color:transparent;border:none;padding:0;overflow:hidden;width:100%;height:100%}</style>
 </head>
 <body>
@@ -74,17 +128,34 @@ if(window.self===window.top){throw new Error("This file must be used in an ifram
 const inner=document.createElement("iframe");
 inner.style="width:100%;height:100%;border:none;";
 inner.setAttribute("sandbox","${SANDBOX_FLAGS}");
-document.body.appendChild(inner);
-window.addEventListener("message",async(event)=>{
+let handedOver=false;
+let widgetOrigin=null;
+let loads=0;
+let closed=false;
+const close=()=>{closed=true;inner.remove();};
+const UNLOADING="ui/notifications/sandbox-widget-unloading";
+const guard="<script>(()=>{const n=()=>parent.postMessage({jsonrpc:'2.0',method:'"+UNLOADING+"',params:{}},'*');addEventListener('beforeunload',n);addEventListener('pagehide',n);})()<\\/script>";
+window.addEventListener("message",(event)=>{
+if(closed)return;
 if(event.source===window.parent){
 if(event.data&&event.data.method==="ui/notifications/sandbox-resource-ready"){
-const{html,sandbox}=event.data.params;
-if(typeof sandbox==="string")inner.setAttribute("sandbox",sandbox);
-if(typeof html==="string")inner.srcdoc=html;
-}else if(inner&&inner.contentWindow){
+if(handedOver)return;
+const{html,sandbox}=event.data.params||{};
+if(typeof html!=="string")return;
+const flags=typeof sandbox==="string"?sandbox:"${SANDBOX_FLAGS}";
+inner.setAttribute("sandbox",flags);
+handedOver=true;
+inner.addEventListener("load",()=>{if(++loads>1)close();});
+const doctype=/^\\s*<!doctype[^>]*>/i.exec(html);
+inner.srcdoc=doctype?doctype[0]+guard+html.slice(doctype[0].length):guard+html;
+document.body.appendChild(inner);
+}else if(handedOver&&inner.contentWindow){
 inner.contentWindow.postMessage(event.data,"*");
 }
-}else if(event.source===inner.contentWindow){
+}else if(handedOver&&event.source===inner.contentWindow){
+if(widgetOrigin===null)widgetOrigin=event.origin;
+else if(event.origin!==widgetOrigin){close();return;}
+if(event.data&&event.data.method===UNLOADING){close();return;}
 if(event.data&&typeof event.data.method==="string"&&event.data.method.startsWith("ui/notifications/sandbox-"))return;
 window.parent.postMessage(event.data,"*");
 }

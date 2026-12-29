@@ -1,4 +1,4 @@
-# QA: Frontend Tools (Async) — LangGraph (Python)
+# QA: Frontend Tools (Async) — LangChain (Python)
 
 ## Prerequisites
 

@@ -1343,7 +1343,8 @@ export function findSeoRedirect(pathname: string): SeoRedirectMatch | null {
   return findUnprefixed(pathname) ?? findUnderFrontend(pathname);
 }
 
-const FRONTEND_PREFIX = /^\/(vue|angular|react-native|slack|teams)(\/.+)$/;
+const FRONTEND_PREFIX =
+  /^\/(vue|angular|react-native|flutter|slack|teams)(\/.+)$/;
 
 /**
  * A framework page's redirect also applies under a frontend prefix:

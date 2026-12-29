@@ -17,8 +17,14 @@
 // invisible — the user only sees the assistant's final text summary.
 
 import React from "react";
-import { CopilotChat, useDefaultRenderTool } from "@copilotkit/react-core/v2";
+import {
+  CopilotChat,
+  useConfigureSuggestions,
+  useDefaultRenderTool,
+} from "@copilotkit/react-core/v2";
 import { DemoSessionProvider } from "@/lib/demo-session-provider";
+import { useFixturePreview } from "@/lib/fixture-preview";
+import { fixtureSuggestions } from "@/lib/fixture-suggestions";
 import { useSuggestions } from "./suggestions";
 
 export default function ToolRenderingDefaultCatchallDemo() {
@@ -26,6 +32,7 @@ export default function ToolRenderingDefaultCatchallDemo() {
     <DemoSessionProvider agent="tool-rendering-default-catchall">
       <div className="flex justify-center items-center h-full w-full">
         <div className="h-full w-full max-w-4xl px-6">
+          <ChatSuggestions />
           <Chat />
         </div>
       </div>
@@ -42,12 +49,27 @@ function Chat() {
   useDefaultRenderTool();
   // @endregion[default-catchall-zero-config]
 
-  useSuggestions();
-
   return (
     <CopilotChat
       agentId="tool-rendering-default-catchall"
       className="h-full rounded-2xl"
     />
   );
+}
+
+function ChatSuggestions() {
+  return useFixturePreview() ? <FixtureSuggestions /> : <DefaultSuggestions />;
+}
+
+function FixtureSuggestions() {
+  useConfigureSuggestions({
+    suggestions: fixtureSuggestions["tool-rendering-default-catchall"],
+    available: "always",
+  });
+  return null;
+}
+
+function DefaultSuggestions() {
+  useSuggestions();
+  return null;
 }

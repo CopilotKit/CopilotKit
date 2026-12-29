@@ -418,3 +418,42 @@ export function checkSupersededPublishedPins(
 
   return { followUps, problems };
 }
+
+/** What {@link registryDependents} needs to pick the packages to read. */
+export interface RegistryDependentsInputs {
+  /** Names of the packages that live under `community/`. */
+  readonly community: ReadonlySet<string>;
+  readonly config: ReleaseConfig;
+  /** The scopes publishing in this run. */
+  readonly releasing: ReadonlySet<ReleaseScope>;
+}
+
+/**
+ * The packages whose published manifests the registry gate reads: every
+ * package of every scope left out of this release, except community packages.
+ *
+ * Every package of a left-out scope is read, not only the dependents the
+ * workspace graph still names. A cross-scope dependency deleted from the tree
+ * before its own scope republished is gone from that graph, while the
+ * published manifest still carries it, and that published range is what an
+ * installing consumer resolves.
+ *
+ * Community packages pin the published `@copilotkit/*` versions they were
+ * built against exactly, by design (see pnpm-workspace.yaml). No other
+ * version can satisfy such a pin, so checking them would block every release
+ * of the scope they pin.
+ */
+export function registryDependents({
+  community,
+  config,
+  releasing,
+}: RegistryDependentsInputs): string[] {
+  const names: string[] = [];
+  for (const [scope, scopeConfig] of Object.entries(config.scopes)) {
+    if (releasing.has(scope as ReleaseScope)) continue;
+    for (const name of scopeConfig.packages) {
+      if (!community.has(name)) names.push(name);
+    }
+  }
+  return names;
+}

@@ -19,6 +19,7 @@ const FRAMEWORK_DISPLAY_ORDER: readonly string[] = [
   "langgraph-fastapi",
   "langgraph-typescript",
   "google-adk",
+  "google-adk-js",
   "strands",
   "strands-typescript",
   "mastra",
@@ -72,7 +73,10 @@ const PRIORITY_GROUPS: Pick<LandingIntegration, "id" | "name" | "choices">[] = [
   {
     id: "google-adk",
     name: "Google ADK",
-    choices: [{ slug: "google-adk", name: "Google ADK" }],
+    choices: [
+      { slug: "google-adk", name: "Python" },
+      { slug: "google-adk-js", name: "TypeScript" },
+    ],
   },
   {
     id: "strands",

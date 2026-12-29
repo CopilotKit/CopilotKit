@@ -36,8 +36,8 @@ real time. Common shapes:
 The backend pattern is always the same: map one streaming tool argument
 to one shared-state key. Each framework does this in its own way:
 
-- LangGraph Python: `StateStreamingMiddleware` with `StateItem(...)` entries.
-- LangGraph TypeScript: `copilotkitCustomizeConfig` with an
+- LangChain Python: `StateStreamingMiddleware` with `StateItem(...)` entries.
+- LangChain TypeScript: `copilotkitCustomizeConfig` with an
   `emitIntermediateState` mapping.
 - Direct SDK adapters: parse partial tool arguments in the streaming loop,
   and emit `STATE_SNAPSHOT` whenever the mapped value changes.

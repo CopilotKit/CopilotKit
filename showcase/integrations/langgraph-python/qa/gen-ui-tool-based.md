@@ -1,4 +1,4 @@
-# QA: Tool-Based Generative UI — LangGraph (Python)
+# QA: Tool-Based Generative UI — LangChain (Python)
 
 The demo registers two `useComponent` renderers (`render_bar_chart`,
 `render_pie_chart`) on a centered `<CopilotChat>`. The agent emits

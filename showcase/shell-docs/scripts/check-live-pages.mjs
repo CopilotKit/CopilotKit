@@ -25,6 +25,7 @@ const FOLDER_SLUG = {
   "claude-sdk-typescript": "claude-sdk-typescript",
   "crewai-flows": "crewai-crews",
   adk: "google-adk",
+  "google-adk-js": "google-adk-js",
   langgraph: "langgraph-python",
   llamaindex: "llamaindex",
   mastra: "mastra",

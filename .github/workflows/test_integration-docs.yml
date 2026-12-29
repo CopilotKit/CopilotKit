@@ -4,6 +4,8 @@ on:
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "showcase/shell-docs/src/content/**"
+      - "scripts/validate-docs-ag-ui-pins.mjs"
+      - "scripts/__tests__/validate-docs-ag-ui-pins.test.mjs"
       - "scripts/validate-docs-deprecated-imports.mjs"
       - "scripts/__tests__/validate-docs-deprecated-imports.test.mjs"
       - "scripts/docs-deprecated-imports-baseline.json"
@@ -24,6 +26,8 @@ on:
     branches: [main]
     paths:
       - "showcase/shell-docs/src/content/**"
+      - "scripts/validate-docs-ag-ui-pins.mjs"
+      - "scripts/__tests__/validate-docs-ag-ui-pins.test.mjs"
       - "scripts/validate-docs-deprecated-imports.mjs"
       - "scripts/__tests__/validate-docs-deprecated-imports.test.mjs"
       - "scripts/docs-deprecated-imports-baseline.json"
@@ -71,6 +75,8 @@ jobs:
       # ratchet against a baseline rather than a ban — see the validator's
       # header for why a ban reports 184 findings on a clean tree.
       - run: pnpm nx run repo-scripts:validate-docs-deprecated-imports
+      # Fails when docs @ag-ui pins drift from packages/runtime/package.json.
+      - run: pnpm nx run repo-scripts:validate-docs-ag-ui-pins
 
   doc-tests:
     runs-on: depot-ubuntu-24.04-4

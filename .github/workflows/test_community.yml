@@ -182,3 +182,9 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+      # Optional per package: install the packed tarball into a fresh app and
+      # load a page. Unit tests and linked demos consume source, so only this
+      # sees the package the way npm delivers it.
+      - name: Packed consumer
+        run: pnpm run --if-present test:consumer

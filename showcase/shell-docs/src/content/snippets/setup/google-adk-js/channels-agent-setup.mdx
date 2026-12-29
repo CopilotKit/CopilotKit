@@ -1,0 +1,44 @@
+An ADK JS agent runs inside the Channels process itself, so there is no agent
+server to start. Install the adapter and ADK in the Channels project:
+
+```bash title="Terminal"
+npm install @ag-ui/adk-js @google/adk
+```
+
+Set your Gemini key for the Channels process:
+
+```dotenv title=".env"
+GOOGLE_API_KEY=your_google_api_key
+```
+
+Return a new `ADKJSAgent` for every channel thread. Keep one session service
+for the whole process: ADK stores each thread's conversation there, under
+the thread id, so a thread picks up where it left off.
+
+```ts title="agent.ts"
+import { ADKJSAgent } from "@ag-ui/adk-js";
+import { Agent, InMemorySessionService } from "@google/adk";
+
+const sessionService = new InMemorySessionService();
+
+const assistant = new Agent({
+  name: "assistant",
+  model: "gemini-3.8-flash",
+  instruction: "Be helpful and fun!",
+});
+
+export function makeAgent(threadId: string) {
+  const agent = new ADKJSAgent({
+    appName: "channels_app",
+    agent: assistant,
+    sessionService,
+    userId: "channels",
+  });
+  agent.threadId = threadId;
+  return agent;
+}
+```
+
+`InMemorySessionService` forgets every thread when the process restarts. Use
+a durable ADK session service, such as `DatabaseSessionService`, to keep
+them.

@@ -42,7 +42,7 @@ Before starting, make sure the following are in place. [CopilotKit Intelligence 
 
 - A valid CopilotKit Intelligence license key (contact your CopilotKit account team if you do not have one)
 - Read access to the chart OCI registry at `oci://ghcr.io/copilotkit/charts/intelligence` (anonymous pulls are allowed for the released chart)
-- The latest released chart version. Check the [chart releases](https://github.com/CopilotKit/Intelligence/pkgs/container/charts%2Fintelligence) on GHCR; substitute the value into the `<chart-version>` placeholder used throughout this guide (e.g. `0.1.0-rc.16`).
+- A released chart version. Use 0.18.13 or later. Do not use 0.18.11 or 0.18.12: with the bundled PostgreSQL, or with an external database whose migration user cannot create roles, their migrations stop with `role "cpki_runtime" does not exist`. Do not use a version with `-rc` in it unless CopilotKit asked you to. Run `helm show chart oci://ghcr.io/copilotkit/charts/intelligence | grep '^version:'` to find the latest stable version. Replace `<chart-version>` with that version.
 
 **Cluster and tooling:**
 

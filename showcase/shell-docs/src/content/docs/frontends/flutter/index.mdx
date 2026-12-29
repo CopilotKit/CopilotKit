@@ -1,0 +1,290 @@
+---
+title: Flutter
+description: Connect a Flutter app to Copilot Runtime with CopilotKit.
+icon: "lucide/Smartphone"
+hideTOC: true
+---
+
+This guide takes a Flutter app to a working chat backed by [Copilot Runtime](/backend/copilot-runtime). It uses CopilotKit's `BuiltInAgent` on a small Node server.
+
+The runtime runs on your server, keeps model credentials out of the app, and exposes the `default` agent that the chat talks to.
+
+## Prerequisites
+
+- An OpenAI API key (or another model provider supported by [Model Selection](/model-selection))
+- Flutter 3.47 or later (Dart 3.13 or later)
+- Node.js 20 or later
+- A device, simulator, emulator or browser to run the app on. `copilotkit_flutter` supports iOS, Android, web (including WebAssembly builds), macOS, Windows and Linux.
+
+## Getting started
+
+<Steps>
+    <Step>
+        ### Create your Flutter app
+
+        If you don't have one already:
+
+        ```bash
+        flutter create my_copilot_app
+        cd my_copilot_app
+        ```
+    </Step>
+    <Step>
+        ### Install CopilotKit
+
+        `copilotkit_flutter` gives you the widgets and blocs for CopilotKit. The chat state is a bloc, so add `flutter_bloc` too:
+
+        ```bash
+        flutter pub add "copilotkit_flutter:^0.1.0" "flutter_bloc:^9.1.1"
+        ```
+
+        This guide uses `copilotkit_flutter` 0.1. The package is pre-1.0, so a 0.2 release can change the API. The `^0.1.0` pin keeps you on 0.1.x.
+
+        [`copilotkit_flutter`](https://pub.dev/packages/copilotkit_flutter) re-exports [`copilotkit`](https://pub.dev/packages/copilotkit), the pure Dart core, so you don't add it yourself.
+    </Step>
+    <Step>
+        ### Create the Copilot Runtime
+
+        Next to your Flutter app, not inside it, add a small Node server that hosts Copilot Runtime at `/api/copilotkit` and registers a `default` built-in agent:
+
+        <Callout type="warn" title="Already have an agent? Do not use BuiltInAgent">
+          `BuiltInAgent` is CopilotKit's own agent. It calls the model directly.
+          Registering it as `default` means chat talks to it, not to an agent you
+          already wrote. It replaces your agent rather than connecting to it.
+
+          If you already have a LangChain, CrewAI, Mastra, ADK, Pydantic AI, or
+          other agent, use your framework's quickstart for the runtime wiring so
+          it registers your agent instead. You can still use the Flutter
+          steps on this page.
+        </Callout>
+
+        ```bash
+        cd ..
+        mkdir runtime && cd runtime
+        npm init -y && npm pkg set type=module
+        npm install @copilotkit/runtime
+        npm install -D tsx typescript @types/node
+        ```
+
+        ```ts title="runtime/server.ts"
+        import { createServer } from "node:http";
+        import { BuiltInAgent, CopilotRuntime } from "@copilotkit/runtime/v2";
+        import { createCopilotNodeListener } from "@copilotkit/runtime/v2/node";
+
+        const runtime = new CopilotRuntime({
+          agents: {
+            default: new BuiltInAgent({
+              model: "openai:gpt-6-luna",
+              prompt: "You are a helpful assistant for a Flutter app.",
+            }),
+          },
+        });
+
+        const port = Number(process.env["PORT"] ?? 8200);
+
+        createServer(
+          createCopilotNodeListener({
+            runtime,
+            basePath: "/api/copilotkit",
+            cors: true,
+          }),
+        ).listen(port, () => {
+          console.log(
+            `Copilot Runtime listening at http://localhost:${port}/api/copilotkit`,
+          );
+        });
+        ```
+
+        <Callout type="info" title="The runtime runs as its own process">
+          The app reaches the runtime over the network, so `runtimeUrl` is an absolute URL. `cors: true` is only needed for Flutter web: without it, the browser blocks the app's requests to the runtime.
+        </Callout>
+    </Step>
+    <Step>
+        ### Connect to Copilot Runtime and add a chat
+
+        Wrap the app in `CopilotKit` and point it at the runtime. `CopilotChatProvider` gives its subtree a `CopilotChatBloc` for the `default` agent: its state holds the chat rows, which update as the reply streams in, the `ChatMessageSent` event sends a message, `isRunning` is `true` while the agent replies, and `error` holds the error that ended the last run.
+
+        Replace `lib/main.dart`:
+
+        ```dart title="lib/main.dart"
+        import 'package:copilotkit_flutter/copilotkit_flutter.dart';
+        import 'package:flutter/material.dart';
+        import 'package:flutter_bloc/flutter_bloc.dart';
+
+        // On the Android emulator, use http://10.0.2.2:8200/api/copilotkit.
+        final runtimeUrl = Uri.parse('http://localhost:8200/api/copilotkit');
+
+        void main() {
+          runApp(
+            CopilotKit( // [!code highlight:4]
+              runtimeUrl: runtimeUrl,
+              child: const MaterialApp(home: ChatPage()),
+            ),
+          );
+        }
+
+        class ChatPage extends StatelessWidget {
+          const ChatPage({super.key});
+
+          @override
+          Widget build(BuildContext context) {
+            return CopilotChatProvider( // [!code highlight:2]
+              agentId: 'default',
+              child: Scaffold(
+                appBar: AppBar(title: const Text('CopilotKit')),
+                body: const SafeArea(
+                  child: Column(
+                    children: [
+                      Expanded(child: MessageList()),
+                      Composer(),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+        }
+
+        class MessageList extends StatelessWidget {
+          const MessageList({super.key});
+
+          @override
+          Widget build(BuildContext context) {
+            final (rows, error) = context.select(
+              (CopilotChatBloc bloc) => (bloc.state.rows, bloc.state.error),
+            );
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                for (final row in rows)
+                  switch (row) {
+                    ChatMessageRow(message: UserMessage(:final content)) => ListTile(
+                      leading: const Icon(Icons.person),
+                      title: Text(content),
+                    ),
+                    ChatMessageRow(message: AssistantMessage(:final content)) =>
+                      ListTile(
+                        leading: const Icon(Icons.smart_toy),
+                        title: Text(content ?? ''),
+                      ),
+                    ChatMessageRow() => const SizedBox.shrink(),
+                    ChatToolCallRow(:final call) => ToolCallWidget(call: call),
+                  },
+                // The error that ended the last run, such as a missing API key.
+                if (error != null)
+                  ListTile(
+                    leading: const Icon(Icons.error_outline),
+                    title: Text('$error'),
+                  ),
+              ],
+            );
+          }
+        }
+
+        class Composer extends StatefulWidget {
+          const Composer({super.key});
+
+          @override
+          State<Composer> createState() => _ComposerState();
+        }
+
+        class _ComposerState extends State<Composer> {
+          final _controller = TextEditingController();
+
+          @override
+          void dispose() {
+            _controller.dispose();
+            super.dispose();
+          }
+
+          void _send() {
+            final bloc = context.read<CopilotChatBloc>();
+            // Keep what the user typed until the agent can take it.
+            if (bloc.state.isRunning) return;
+            bloc.add(ChatMessageSent(_controller.text)); // [!code highlight]
+            _controller.clear();
+          }
+
+          @override
+          Widget build(BuildContext context) {
+            final isRunning = context.select(
+              (CopilotChatBloc bloc) => bloc.state.isRunning,
+            );
+            return Padding(
+              padding: const EdgeInsets.all(8),
+              child: TextField(
+                controller: _controller,
+                onSubmitted: (_) => _send(),
+                decoration: InputDecoration(
+                  hintText: 'Ask something',
+                  // While the agent replies, a spinner takes the send button's place. // [!code highlight:13]
+                  suffixIcon: isRunning
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox.square(
+                            dimension: 24,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          icon: const Icon(Icons.send),
+                          tooltip: 'Send message',
+                          onPressed: _send,
+                        ),
+                ),
+              ),
+            );
+          }
+        }
+        ```
+
+        `ToolCallWidget` renders tool calls with the widgets you register for them; see [Next steps](#next-steps).
+    </Step>
+    <Step>
+        ### Run the runtime and app
+
+        Start Copilot Runtime in one terminal, from the folder that holds `runtime` and `my_copilot_app`:
+
+        ```bash
+        cd runtime
+        export OPENAI_API_KEY=sk-...
+        npx tsx server.ts
+        ```
+
+        Start the app in another terminal, from the same folder, on a simulator, an emulator or Chrome:
+
+        ```bash
+        cd my_copilot_app
+        flutter run # or: flutter run -d chrome
+        ```
+
+        Send a message, and you'll see the reply stream back through Copilot Runtime. If the run fails, the chat shows the error under your message.
+
+        <Accordions className="mb-4">
+            <Accordion title="Troubleshooting">
+                - **No response from the agent**: Confirm the runtime server is running and `http://localhost:8200/api/copilotkit/info` returns agent information.
+                - **Connection refused on the Android emulator**: The emulator reaches your machine at `10.0.2.2`, not `localhost`. Set `runtimeUrl` to `http://10.0.2.2:8200/api/copilotkit`. On a physical device, use your machine's LAN address.
+                - **Works in debug but not in a release build on Android**: Flutter adds the `INTERNET` permission only to the debug and profile manifests. Add `<uses-permission android:name="android.permission.INTERNET"/>` to `android/app/src/main/AndroidManifest.xml`.
+                - **Connection fails on macOS**: Add the `com.apple.security.network.client` entitlement to `macos/Runner/DebugProfile.entitlements` and `Release.entitlements`.
+                - **CORS errors on Flutter web**: Keep `cors: true` in `createCopilotNodeListener` for local development, or allow your app's origin in production, for example `cors: { origin: "https://app.example.com" }`.
+                - **"OpenAI API key is missing" in the chat**: Set `OPENAI_API_KEY` in the terminal running `npx tsx server.ts`, then restart the runtime.
+                - **The runtime logs a warning about threads and caller identity**: You can ignore it for this guide. It applies to listing and clearing threads, which the chat doesn't use.
+            </Accordion>
+        </Accordions>
+    </Step>
+
+</Steps>
+
+## Next steps
+
+The [example app](https://github.com/VeryGoodOpenSource/copilotkit_flutter_sdk/tree/copilotkit_flutter-v0.1.0/example) shows the rest of the SDK on the same runtime:
+
+1. [Frontend tools and generative UI](https://github.com/VeryGoodOpenSource/copilotkit_flutter_sdk/blob/copilotkit_flutter-v0.1.0/example/lib/demo/widgets/weather_demo.dart): render a tool call as a Flutter widget with `CopilotTool`.
+2. [Shared state](https://github.com/VeryGoodOpenSource/copilotkit_flutter_sdk/blob/copilotkit_flutter-v0.1.0/example/lib/demo/widgets/todo_panel.dart): read and update the agent's state from the app.
+3. [Human-in-the-loop](https://github.com/VeryGoodOpenSource/copilotkit_flutter_sdk/blob/copilotkit_flutter-v0.1.0/example/lib/demo/widgets/approval_demo.dart): ask the user for approval with `CopilotHumanInTheLoop`.
+
+Later:
+
+- [Copilot Runtime](/backend/copilot-runtime): the backend layer this app connects to.
+- [CopilotKit Intelligence](/intelligence/overview): add threads, memory and cloud-hosted or self-hosted operations.
+- [`copilotkit_flutter` on pub.dev](https://pub.dev/packages/copilotkit_flutter/versions/0.1.0): the widgets, blocs and their options.

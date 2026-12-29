@@ -1,4 +1,4 @@
-# QA: State Streaming — LangGraph (FastAPI)
+# QA: State Streaming — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

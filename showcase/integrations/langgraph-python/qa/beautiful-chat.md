@@ -1,4 +1,4 @@
-# QA: Beautiful Chat — LangGraph (Python)
+# QA: Beautiful Chat — LangChain (Python)
 
 ## Prerequisites
 

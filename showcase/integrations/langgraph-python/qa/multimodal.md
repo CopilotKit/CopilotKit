@@ -1,4 +1,4 @@
-# QA: Multimodal Attachments — LangGraph (Python)
+# QA: Multimodal Attachments — LangChain (Python)
 
 ## Prerequisites
 

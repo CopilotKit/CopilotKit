@@ -78,7 +78,7 @@ export function runtimeWorkflow(source) {
   }
   const seen = new Set();
   let inJobs = false;
-  let omit = false;
+  let currentJob;
   const result = [];
   let selection = [];
   const flush = () => {
@@ -91,9 +91,10 @@ export function runtimeWorkflow(source) {
       const job = /^  ([\w-]+):\s*$/.exec(line);
       if (job) {
         flush();
-        if (seen.has(job[1])) throw new Error(`Duplicate job: ${job[1]}`);
-        seen.add(job[1]);
-        omit = selectionJobs.has(job[1]);
+        currentJob = job[1];
+        if (seen.has(currentJob))
+          throw new Error(`Duplicate job: ${currentJob}`);
+        seen.add(currentJob);
       } else if (/^  [^\s#]/.test(line)) {
         throw new Error("Unsupported job header layout");
       } else if (/^\S/.test(line) && line !== "jobs:") {
@@ -101,7 +102,16 @@ export function runtimeWorkflow(source) {
         throw new Error("Expected jobs to be the final top-level mapping");
       }
     }
-    if (omit) selection.push(line);
+    // A runner label on the post-build redeploy job only affects scheduling.
+    // Keep runner labels on image build jobs in the runtime fingerprint.
+    if (
+      currentJob === "redeploy-staging" &&
+      /^    runs-on: [\w.-]+$/.test(line)
+    ) {
+      result.push("    runs-on: <runner>");
+      continue;
+    }
+    if (selectionJobs.has(currentJob)) selection.push(line);
     else result.push(line);
   }
   flush();

@@ -258,7 +258,7 @@ describe("framework nav", () => {
   });
 
   it("keeps frontend platform guides out of generated framework nav", () => {
-    const navTree = buildFrameworkNav("langgraph", "LangGraph (Python)");
+    const navTree = buildFrameworkNav("langgraph", "LangChain (Python)");
 
     expect(hasSectionPage(navTree, "Platforms", "React Native")).toBe(false);
     expect(hasSectionPage(navTree, "Platforms", "Vue")).toBe(false);
@@ -299,7 +299,7 @@ it("keeps the existing-thread guide discoverable in root and framework sidebars"
   };
   for (const nav of [
     buildFrameworkNav("built-in-agent"),
-    buildFrameworkNav("langgraph", "LangGraph (Python)"),
+    buildFrameworkNav("langgraph", "LangChain (Python)"),
     buildFrameworkNav("ag2", "AG2"),
   ]) {
     // A framework's own pages can carry an "AG-UI Streams" group too
@@ -323,7 +323,7 @@ it("nests Trajectories and Automatic Learning under Intelligence features", () =
   }
   for (const nav of [
     buildFrameworkNav("built-in-agent"),
-    buildFrameworkNav("langgraph", "LangGraph (Python)"),
+    buildFrameworkNav("langgraph", "LangChain (Python)"),
     buildFrameworkNav("ag2", "AG2"),
   ]) {
     const features = (slug: string) =>

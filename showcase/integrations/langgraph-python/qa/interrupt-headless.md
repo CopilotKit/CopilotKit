@@ -1,4 +1,4 @@
-# QA: Interrupt (Headless) — LangGraph (Python)
+# QA: Interrupt (Headless) — LangChain (Python)
 
 > Stub — authored for column completeness. This is a testing-kind demo
 > (see `kind: "testing"` in feature-registry.json) and does not warrant a

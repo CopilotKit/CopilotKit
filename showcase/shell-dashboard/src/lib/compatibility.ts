@@ -37,13 +37,13 @@ export interface CompatibilityPlatform {
 }
 
 const families: Record<string, { id: string; name: string; label: string }> = {
-  "langgraph-python": { id: "langgraph", name: "LangGraph", label: "Python" },
+  "langgraph-python": { id: "langgraph", name: "LangChain", label: "Python" },
   "langgraph-typescript": {
     id: "langgraph",
-    name: "LangGraph",
+    name: "LangChain",
     label: "TypeScript",
   },
-  "langgraph-fastapi": { id: "langgraph", name: "LangGraph", label: "FastAPI" },
+  "langgraph-fastapi": { id: "langgraph", name: "LangChain", label: "FastAPI" },
   "ms-agent-python": {
     id: "ms-agent-python",
     name: "MAF Python",

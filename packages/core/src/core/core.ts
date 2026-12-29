@@ -111,6 +111,26 @@ export interface CopilotKitCoreConfig {
   properties?: Record<string, unknown>;
   /** Ordered collection of frontend tools available to the core. */
   tools?: FrontendTool<any>[];
+  /**
+   * Expose all frontend tools to browser agents through WebMCP
+   * (`document.modelContext`), not only tools that opt in one by one.
+   * Defaults to `false`.
+   *
+   * When `true`, every tool that has a `handler` and a `description`, is not a
+   * human-in-the-loop tool, and does not set `webmcp` itself is registered with
+   * WebMCP. When `false`, only tools that set `webmcp: true` (or
+   * `webmcp: { annotations }`) are registered. A tool's own `webmcp` value
+   * always wins. See `setDefaultWebMCPTools`.
+   */
+  defaultWebMCPTools?: boolean;
+  /**
+   * When true, the constructor does not register any tool with WebMCP. Call
+   * {@link CopilotKitCore.startWebMCP} to register them, typically from a
+   * host's commit-phase effect. This keeps a core that a host constructs and
+   * then discards during render (React concurrent rendering, Suspense,
+   * StrictMode) from leaving callable tools on the page.
+   */
+  deferWebMCP?: boolean;
   /** Suggestions config for the core. */
   suggestionsConfig?: SuggestionsConfig[];
   /** Enable debug logging for the client-side event pipeline. */
@@ -421,7 +441,9 @@ export interface CopilotKitCoreFriendsAccess {
 
   // Getters for internal state
   readonly headers: Readonly<Record<string, string>>;
-  resolveHeaders():
+  resolveHeaders(
+    reportFailure?: boolean,
+  ):
     | Readonly<Record<string, string>>
     | Promise<Readonly<Record<string, string>>>;
   readonly credentials: RequestCredentials | undefined;
@@ -455,7 +477,10 @@ export interface CopilotKitCoreFriendsAccess {
    * awaited first; callers that need the write to have landed before
    * continuing must await a returned promise.
    */
-  prepareAgentHeadersForRun(agent: AbstractAgent): void | Promise<void>;
+  prepareAgentHeadersForRun(
+    agent: AbstractAgent,
+    reportFailure?: boolean,
+  ): void | Promise<void>;
 
   // References to delegate subsystems
   readonly suggestionEngine: {
@@ -530,6 +555,8 @@ export class CopilotKitCore {
     properties = {},
     agents__unsafe_dev_only = {},
     tools = [],
+    defaultWebMCPTools = false,
+    deferWebMCP = false,
     suggestionsConfig = [],
     debug,
     learning,
@@ -557,7 +584,7 @@ export class CopilotKitCore {
 
     // Initialize each subsystem
     this.agentRegistry.initialize(agents__unsafe_dev_only);
-    this.runHandler.initialize(tools);
+    this.runHandler.initialize(tools, { defaultWebMCPTools, deferWebMCP });
     this.suggestionEngine.initialize(suggestionsConfig);
     this.stateManager.initialize();
     // After agent initialization: the bridge reads the initial agents.
@@ -684,8 +711,11 @@ export class CopilotKitCore {
       code !== CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED &&
       isHeaderResolutionError(error)
     ) {
-      // Already reported once as HEADER_RESOLUTION_FAILED.
-      return;
+      if (!context.agentId || !context.threadId) {
+        return;
+      }
+      code = CopilotKitCoreErrorCode.HEADER_RESOLUTION_FAILED;
+      context = { ...context, source: "headers" };
     }
     await this.notifySubscribers(
       (subscriber) =>
@@ -783,10 +813,13 @@ export class CopilotKitCore {
    * a promise for an async builder. Concurrent calls share one builder call.
    * The returned object is shared; copy it before modifying.
    */
-  resolveHeaders():
+
+  resolveHeaders(
+    reportFailure = true,
+  ):
     | Readonly<Record<string, string>>
     | Promise<Readonly<Record<string, string>>> {
-    return this.headerSource.resolve();
+    return this.headerSource.resolve(reportFailure);
   }
 
   /** Changes only on `setHeaders` or a new source, never on a new token. */
@@ -1289,8 +1322,9 @@ export class CopilotKitCore {
    */
   private prepareAgentHeadersForRun(
     agent: AbstractAgent,
+    reportFailure = true,
   ): void | Promise<void> {
-    return this.agentRegistry.prepareAgentHeadersForRun(agent);
+    return this.agentRegistry.prepareAgentHeadersForRun(agent, reportFailure);
   }
 
   /**
@@ -1448,6 +1482,41 @@ export class CopilotKitCore {
 
   setTools(tools: FrontendTool<any>[]): void {
     this.runHandler.setTools(tools);
+  }
+
+  /**
+   * Whether tools that do not set `webmcp` are exposed to browser agents
+   * through WebMCP. See {@link CopilotKitCoreConfig.defaultWebMCPTools}.
+   */
+  get defaultWebMCPTools(): boolean {
+    return this.runHandler.defaultWebMCPTools;
+  }
+
+  /**
+   * Turn the WebMCP default on or off at runtime. The WebMCP registrations are
+   * reconciled at once: tools that only had the default are added or removed.
+   */
+  setDefaultWebMCPTools(enabled: boolean): void {
+    this.runHandler.setDefaultWebMCPTools(enabled);
+  }
+
+  /**
+   * Register this core's tools with WebMCP and keep them in sync. Needed only
+   * after {@link CopilotKitCoreConfig.deferWebMCP} or {@link stopWebMCP}.
+   * Calling it again while started does nothing.
+   */
+  startWebMCP(): void {
+    this.runHandler.startWebMCP();
+  }
+
+  /**
+   * Remove every WebMCP registration this core made, so browser agents can no
+   * longer call its tools. Tool changes register nothing until
+   * {@link startWebMCP} is called. Call it when the host that owns the core
+   * unmounts. The tools stay available to the core's own agents.
+   */
+  stopWebMCP(): void {
+    this.runHandler.stopWebMCP();
   }
 
   /**

@@ -197,7 +197,7 @@ describe("the channel pages' words", () => {
       const markdown = channelPageMarkdown(id);
       expect(markdown).toContain("## Backed by any agent");
       // A framework in several languages shows once, under its family's name.
-      expect(markdown.split("[LangGraph](").length - 1).toBe(1);
+      expect(markdown.split("[LangChain](").length - 1).toBe(1);
       expect(markdown).toContain("[Mastra](/mastra)");
       // CopilotKit's own built-in agent isn't one a reader brings.
       expect(markdown).not.toContain("(/built-in-agent)");

@@ -167,6 +167,7 @@ export interface FetchedResource {
       csp?: {
         connectDomains?: string[];
         resourceDomains?: string[];
+        frameDomains?: string[];
       };
     };
   };
@@ -824,8 +825,9 @@ export function bindMcpApp(opts: BindMcpAppOptions): McpAppSession {
       iframe.setAttribute("data-testid", "mcp-app-iframe");
       iframe.setAttribute("title", "Interactive MCP application");
 
-      const cspDomains = resource._meta?.ui?.csp?.resourceDomains;
-      iframe.srcdoc = buildSandboxHTML(cspDomains);
+      // The CSP comes from the resource's declared `_meta.ui.csp`; a directive
+      // it leaves out is denied (see buildSandboxHTML).
+      iframe.srcdoc = buildSandboxHTML(resource._meta?.ui?.csp);
 
       const win = iframe.contentWindow;
       if (!win) {

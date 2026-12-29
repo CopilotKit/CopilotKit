@@ -43,6 +43,13 @@ const ENTRIES = [
     group: "Mobile",
   },
   {
+    id: "flutter",
+    name: "Flutter",
+    summary: "Widgets and blocs for Flutter apps.",
+    kind: "app",
+    group: "Mobile",
+  },
+  {
     id: "slack",
     name: "Slack",
     summary: "Run your agent as a Slack bot.",
@@ -122,6 +129,20 @@ export const FRONTEND_GROUPS: readonly Frontend["group"][] = [
   "Mobile",
   "Channels",
 ];
+
+export const SURFACES = ["web", "mobile", "channel"] as const;
+
+export type Surface = (typeof SURFACES)[number];
+
+const GROUP_SURFACES: Record<Frontend["group"], Surface> = {
+  Web: "web",
+  Mobile: "mobile",
+  Channels: "channel",
+};
+
+export function surfaceOf(id: FrontendId): Surface {
+  return GROUP_SURFACES[FRONTENDS.find((f) => f.id === id)!.group];
+}
 
 /** The badge beside an early-access frontend's name. */
 export const EARLY_ACCESS_LABEL = "Early access";

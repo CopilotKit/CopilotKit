@@ -163,7 +163,7 @@ Already have threads in LangGraph, ADK, Mastra, or Strands? See
 
         <WhenFrameworkHas flag="thread_persistence_pattern" equals="langgraph">
           <Callout type="info" title="LangGraph persistence">
-            When you pass an explicit CopilotKit `threadId`, CopilotKit forwards it to your backend as the AG-UI `threadId`. A LangGraph backend can use that value directly, or map it to its own checkpoint/thread identifier, when you implement that mapping. LangGraph Platform thread IDs must be UUIDs. CopilotKit `useThreads` manages CopilotKit Intelligence thread records; rename, archive, and delete operations do not update LangGraph stores unless your backend adds that bridge.
+            When you pass an explicit CopilotKit `threadId`, CopilotKit forwards it to your backend as the AG-UI `threadId`. A LangGraph backend can use that value directly, or map it to its own checkpoint/thread identifier, when you implement that mapping. LangSmith Deployment (formerly LangGraph Platform) thread IDs must be UUIDs. CopilotKit `useThreads` manages CopilotKit Intelligence thread records; rename, archive, and delete operations do not update LangGraph stores unless your backend adds that bridge.
           </Callout>
         </WhenFrameworkHas>
 

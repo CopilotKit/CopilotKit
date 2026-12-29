@@ -1,4 +1,4 @@
-# QA: Open-Ended Generative UI (Minimal) — LangGraph (Python)
+# QA: Open-Ended Generative UI (Minimal) — LangChain (Python)
 
 ## Prerequisites
 

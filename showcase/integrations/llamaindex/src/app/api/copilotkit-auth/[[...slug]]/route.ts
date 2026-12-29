@@ -15,7 +15,8 @@ import {
   CopilotRuntime,
   createCopilotRuntimeHandler,
 } from "@copilotkit/runtime/v2";
-import { AbstractAgent, HttpAgent } from "@ag-ui/client";
+import type { AbstractAgent } from "@ag-ui/client";
+import { HttpAgent } from "@ag-ui/client";
 import { DEMO_AUTH_HEADER } from "@/app/demos/auth/demo-token";
 
 const AGENT_URL = process.env.AGENT_URL || "http://localhost:8000";
@@ -50,6 +51,11 @@ const handler = createCopilotRuntimeHandler({
             headers: { "content-type": "application/json" },
           },
         );
+      }
+    },
+    onBeforeHandler: ({ request, route }) => {
+      if (request.method === "GET" && route.method.startsWith("threads/")) {
+        throw Response.json({ error: "Forbidden" }, { status: 403 });
       }
     },
   },

@@ -8,7 +8,12 @@ import type { FrontendId } from "@/lib/frontends";
 // (`live-docs.ts`) and the client sidebar (`src/proto/live-tree.tsx`).
 
 /** Frameworks with docs but no showcase package, so no manifest. */
-export const DOCS_ONLY_FRAMEWORKS = ["a2a", "agent-spec", "deepagents"];
+export const DOCS_ONLY_FRAMEWORKS = [
+  "a2a",
+  "agent-spec",
+  "deepagents",
+  "google-adk-js",
+];
 
 /** The `docs/integrations/<folder>` a framework's own docs live in, when it isn't its slug. */
 export const DOCS_FOLDER_OVERRIDES: Record<string, string> = {
@@ -59,6 +64,7 @@ export function liveFrontend(segment: string | undefined) {
 export const LIVE_FRONTENDS: Record<string, FrontendId> = {
   vue: "vue",
   "react-native": "react-native",
+  flutter: "flutter",
   angular: "angular",
   slack: "slack",
   teams: "teams",
@@ -76,6 +82,7 @@ export const FRONTEND_FOLDERS: Partial<Record<FrontendId, string[]>> = {
   vue: ["frontends/vue"],
   angular: ["frontends/angular"],
   "react-native": ["frontends/react-native"],
+  flutter: ["frontends/flutter"],
   slack: ["frontends/slack", "channels"],
   teams: ["frontends/teams", "channels"],
 };

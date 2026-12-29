@@ -44,3 +44,23 @@ export function omnaraConfig(
     baseUrl: data.OMNARA_API_URL,
   };
 }
+
+export function omnaraFixtureConfig(
+  env: Readonly<Record<string, string | undefined>>,
+) {
+  const profile = env.OMNARA_FIXTURE_PROFILE?.trim();
+  const key = env.SHOWCASE_FIXTURE_SESSION_KEY;
+  if (env.OMNARA_FIXTURE_PROFILE === undefined && key === undefined) return;
+
+  const defaultProfile = env.OMNARA_PROFILE?.trim();
+  if (!defaultProfile || !profile || defaultProfile === profile) {
+    throw new OmnaraConfigurationError([
+      "OMNARA_PROFILE",
+      "OMNARA_FIXTURE_PROFILE",
+    ]);
+  }
+  if (!key || !/^[a-f0-9]{64}$/.test(key)) {
+    throw new OmnaraConfigurationError(["SHOWCASE_FIXTURE_SESSION_KEY"]);
+  }
+  return { profile, key };
+}

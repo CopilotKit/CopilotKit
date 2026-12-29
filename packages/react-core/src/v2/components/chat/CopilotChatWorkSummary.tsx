@@ -9,7 +9,10 @@ export interface CopilotChatWorkSummaryProps extends React.ButtonHTMLAttributes<
   isWorking: boolean;
   /** Whether the work (narration and tool calls) is showing. */
   isOpen: boolean;
-  /** The tool calls the reply made. */
+  /**
+   * The tool calls folded into the work. Calls drawn by their own renderer
+   * stay in place, so they aren't counted.
+   */
   calls: ToolCallEntry[];
   /**
    * How long the agent has worked on the reply, in ms, summed over its runs

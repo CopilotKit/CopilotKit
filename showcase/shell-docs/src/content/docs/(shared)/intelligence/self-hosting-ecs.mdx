@@ -135,10 +135,10 @@ Run the following commands in Bash. Keep the same shell open so the paths set in
   <Step>
     ### Unpack one release
 
-    Put the two release assets in an empty working directory. Set `CPKI_VERSION` to the version you obtained; `0.12.9` is an example published release.
+    Put the two release assets in an empty working directory. Set `CPKI_VERSION` to your release version. This example uses `0.18.13`. Use 0.18.13 or later for a new install. Do not use 0.18.11 or 0.18.12: if your database user cannot create roles, their migrations stop with `role "cpki_runtime" does not exist`.
 
     ```bash title="Terminal"
-    export CPKI_VERSION=0.12.9
+    export CPKI_VERSION=0.18.13
     export CPKI_DEPLOY_DIR="$PWD"
 
     tar -xzf "copilot-intelligence-ecs-${CPKI_VERSION}.tar.gz"
@@ -259,7 +259,7 @@ Run the following commands in Bash. Keep the same shell open so the paths set in
     Replace the hosts with `uiHostName` and `realtimeHostName`, and set the server-side key to the project key you just created. Pass `intelligence` to your existing `CopilotRuntime` as shown in the runtime guide. Do not append `/api`, `/runner`, or `/client` to these base URLs; the client adds the paths.
 
     <Callout type="info" title="Check your application's browser origin">
-      The `0.12.9` release template sets realtime `CHECK_ORIGIN` to `https://<uiHostName>`. The configurator has no additional browser-origin field. If your app runs on another origin, review the gateway origin configuration with your deployment team before testing its browser connection; changing the runtime's URLs alone does not change that setting.
+      The `0.18.13` release template sets realtime `CHECK_ORIGIN` to `https://<uiHostName>`. The configurator has no additional browser-origin field. If your app runs on another origin, review the gateway origin configuration with your deployment team before testing its browser connection; changing the runtime's URLs alone does not change that setting.
     </Callout>
 
     Send a message from your app. Confirm the realtime connection upgrades to a WebSocket, the response streams, and the thread appears in your self-hosted project. Reload the app and reopen that thread to check persistence. These checks exercise the user path beyond the three HTTP health probes.
@@ -271,7 +271,7 @@ Run the following commands in Bash. Keep the same shell open so the paths set in
 The Intelligence source repository provides an AWS evaluation environment under `deploy/ecs/examples/reference-environment/`. The bundle root's `README.md` contains the full **Quickstart: reference environment** commands, including output-to-parameter wiring.
 
 <Callout type="info" title="Obtain the reference templates separately">
-  The published `0.12.9` ECS archive does not contain `examples/reference-environment/`, even though its README refers to that directory. Obtain it from the matching source release or your CopilotKit account team before following the quickstart. The three production templates are already in the ECS archive.
+  The published `0.18.13` ECS archive does not contain `examples/reference-environment/`, even though its README refers to that directory. Obtain it from the matching source release or your CopilotKit account team before following the quickstart. The three production templates are already in the ECS archive.
 </Callout>
 
 After the unpack step above, you can retrieve the source with the GitHub CLI authenticated to an account that has Intelligence repository access:

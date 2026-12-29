@@ -4,8 +4,21 @@ import {
   createCopilotRuntimeHandler,
 } from "@copilotkit/runtime/v2";
 import { createAgents } from "@/lib/agents";
-import { omnaraConfig, OmnaraConfigurationError } from "@/lib/omnara-config";
-import { createVisitorSessions } from "@/lib/visitor-session";
+import {
+  isOmnaraD6Run,
+  isOmnaraFixtureProbe,
+  omnaraD6ProfileError,
+} from "@/lib/d6-preflight";
+import { createFixtureAgentRetention } from "@/lib/fixture-agent-retention";
+import {
+  omnaraConfig,
+  omnaraFixtureConfig,
+  OmnaraConfigurationError,
+} from "@/lib/omnara-config";
+import {
+  createVisitorSessions,
+  fixtureAccessDenied,
+} from "@/lib/visitor-session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,16 +29,30 @@ const basePath = "/api/copilotkit";
 function createHandler() {
   // Validate lazily: builds and health checks need no credentials.
   omnaraConfig(process.env);
-  const sessions = createVisitorSessions();
+  const fixture = omnaraFixtureConfig(process.env);
+  const archiveExpiredFixtureAgents =
+    fixture && createFixtureAgentRetention(process.env, fixture.profile);
+  const sessions = createVisitorSessions(fixture?.key);
   const runtimeHandler = createCopilotRuntimeHandler({
     runtime: new CopilotRuntime({
-      agents: ({ request }) =>
-        createAgents(process.env, sessions.requireSession(request).threadId),
+      agents: ({ request }) => {
+        const session = sessions.requireSession(request);
+        return createAgents(
+          process.env,
+          session.threadId,
+          session.fixture ? fixture?.profile : undefined,
+        );
+      },
       runner: new InMemoryAgentRunner(),
-      forwardHeaders: { deny: ["authorization"] },
+      forwardHeaders: { deny: ["authorization", "x-showcase-fixture-key"] },
     }),
     basePath,
     hooks: {
+      onRequest({ request }) {
+        // Authenticate runtime requests before routing. Session bootstrap is
+        // handled separately before requests reach this handler.
+        sessions.requireSession(request);
+      },
       async onBeforeHandler({ request, route }) {
         const session = sessions.requireSession(request);
         switch (route.method) {
@@ -53,6 +80,24 @@ function createHandler() {
                 { status: 403 },
               );
             }
+            if (route.method === "agent/run") {
+              if (
+                fixture &&
+                isOmnaraFixtureProbe(request) &&
+                !session.fixture
+              ) {
+                throw fixtureAccessDenied();
+              }
+              if (session.fixture || (!fixture && isOmnaraD6Run(request))) {
+                const error = await omnaraD6ProfileError(
+                  process.env,
+                  fixture?.profile,
+                );
+                if (error) throw Response.json({ error }, { status: 503 });
+              }
+              // Runs in the background: cleanup must not delay or fail a probe.
+              if (session.fixture) void archiveExpiredFixtureAgents?.();
+            }
             return;
           }
           default:
@@ -64,7 +109,10 @@ function createHandler() {
   return (request: Request) =>
     request.method === "POST" &&
     new URL(request.url).pathname === `${basePath}/session`
-      ? sessions.startOrResume(request)
+      ? sessions.startOrResume(
+          request,
+          Boolean(fixture) && isOmnaraFixtureProbe(request),
+        )
       : runtimeHandler(request);
 }
 // @endregion[runtime-setup]

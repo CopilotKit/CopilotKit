@@ -1,11 +1,11 @@
-name: LangGraph (Python)
+name: LangChain (Python)
 slug: langgraph-python
 category: popular
 language: python
 logo: /logos/langgraph-python.svg
 description: >-
-  The most feature-complete CopilotKit integration. LangGraph provides a flexible
-  graph-based framework for building agents with Python. Supports the full range of
+  The most feature-complete CopilotKit integration. LangChain builds agents in
+  Python on top of the LangGraph graph-based runtime. Supports the full range of
   CopilotKit features including generative UI, shared state, human-in-the-loop,
   sub-agents, and streaming.
 partner_docs: https://docs.copilotkit.ai/integrations/langgraph
@@ -23,7 +23,7 @@ interaction_modalities:
   - embedded
   - chat
 managed_platform:
-  name: LangGraph Platform
+  name: LangSmith Deployment
   url: https://langsmith.com
 not_supported_features: []
 features:

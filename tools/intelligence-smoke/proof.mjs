@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
-import { expectedCitationIds } from "./model.mjs";
+import { expectedCitationIds as defaultExpectedCitationIds } from "./model.mjs";
 
 const nonempty = (value) =>
   typeof value === "string" && value.trim().length > 0;
@@ -132,7 +132,90 @@ export async function verifyThread({
   }
 }
 
-/** Submit Learning through its public API, then independently read durable output twice. */
+/**
+ * Learning on a candidate without the old Learning run API (Intelligence PR
+ * 2715). Only the routes the service token reaches: read the new Container back
+ * by id and in the project's list, read its stats, and read its Skills. A new
+ * Container has no sources, no runs and no Skills.
+ */
+async function verifyLearningContainer({
+  request,
+  base,
+  container,
+  created,
+  threadId,
+  containerId,
+  sourceRunId,
+}) {
+  const timestamp = (value) =>
+    nonempty(value) && !Number.isNaN(Date.parse(value));
+  requireProof(
+    nonempty(created.name) &&
+      timestamp(created.createdAt) &&
+      timestamp(created.updatedAt),
+    "Invalid Learning Container response.",
+  );
+  const expected = JSON.stringify(canonical(created));
+  const read = await request("GET", container);
+  requireProof(
+    JSON.stringify(canonical(read?.container)) === expected,
+    "Learning Container read differs from the created Container.",
+  );
+  const page = await request("GET", base);
+  requireProof(
+    Array.isArray(page?.containers),
+    "Invalid Learning Container list.",
+  );
+  const listed = page.containers.filter((item) => item?.id === containerId);
+  requireProof(
+    listed.length === 1 && JSON.stringify(canonical(listed[0])) === expected,
+    "Learning Container list does not hold the created Container once.",
+  );
+  const projectPath = base.slice(0, -"/containers".length);
+  const stats = await request(
+    "GET",
+    `${projectPath}/container-stats?containerId=${encodeURIComponent(containerId)}`,
+  );
+  requireProof(
+    Array.isArray(stats?.stats) &&
+      stats.stats.length === 1 &&
+      stats.stats[0].containerId === containerId,
+    "Invalid Learning Container stats.",
+  );
+  const [stat] = stats.stats;
+  requireProof(
+    stat.threadCount === 0 &&
+      stat.pendingThreadCount === 0 &&
+      stat.unrecoverableRunCount === 0 &&
+      stat.lastRunStatus === null &&
+      stat.lastSucceededAt === null,
+    "Proof requires a new Learning Container.",
+  );
+  const output = await request("GET", `${container}/skills`);
+  requireProof(
+    Array.isArray(output?.skills),
+    "Invalid stored Learning output.",
+  );
+  requireProof(
+    output.skills.length === 0,
+    "Proof requires a new Learning Container.",
+  );
+  return {
+    threadId,
+    containerId,
+    sourceRunId,
+    container: created,
+    skills: 0,
+    run: "not_requested",
+  };
+}
+
+/**
+ * Submit Learning through its public API, then independently read durable output twice.
+ * With startRun false the candidate has no old Learning run API (Intelligence
+ * PR 2715 removed it with the thread binding routes): check the new Container
+ * through the routes the service token reaches, without asking for a run.
+ */
 export async function verifyLearning({
   request,
   projectId,
@@ -140,13 +223,16 @@ export async function verifyLearning({
   runId: sourceRunId,
   messageIds,
   containerId,
+  expectedCitationIds = defaultExpectedCitationIds,
+  startRun = true,
   timeoutMs = 900_000,
   now,
   sleep,
 }) {
   requireProof(
     /^[1-9]\d*$/.test(String(projectId)) &&
-      [threadId, containerId, sourceRunId].every(nonempty),
+      [threadId, containerId, sourceRunId].every(nonempty) &&
+      typeof startRun === "boolean",
     "Invalid Learning proof scope.",
   );
   requireProof(
@@ -177,6 +263,16 @@ export async function verifyLearning({
       created.container.projectId === Number(projectId),
     "Invalid Learning Container response.",
   );
+  if (!startRun)
+    return verifyLearningContainer({
+      request,
+      base,
+      container,
+      created: created.container,
+      threadId,
+      containerId,
+      sourceRunId,
+    });
   const preview = await request(
     "POST",
     `${container}/thread-binding-operations`,

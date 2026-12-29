@@ -6,9 +6,8 @@ description: Hosted Omnara agents connected through the published AG-UI adapter 
 partner_docs: https://docs.omnara.com
 repo: https://github.com/CopilotKit/CopilotKit/tree/main/showcase/integrations/omnara
 copilotkit_version: 1.79.0
-deployed: false
+deployed: true
 test_coverage: shared-d6
-# PNI-775 enables generated docs after hosted/session/probe evidence exists.
 docs_mode: hidden
 sort_order: 90
 generative_ui:
@@ -20,8 +19,7 @@ interaction_modalities:
 managed_platform:
   name: Omnara
   url: https://omnara.com
-# Implemented demo routes. Passing hosted coverage is tracked separately;
-# see PARITY_NOTES.md and PNI-773/774/775 before publishing this integration.
+# Hosted probe and parity evidence is tracked in PARITY_NOTES.md.
 features:
   - agentic-chat
   - frontend-tools

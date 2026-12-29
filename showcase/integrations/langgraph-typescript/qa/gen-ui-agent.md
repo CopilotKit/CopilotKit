@@ -1,4 +1,4 @@
-# QA: Agentic Generative UI — LangGraph (TypeScript)
+# QA: Agentic Generative UI — LangChain (JavaScript)
 
 ## Prerequisites
 

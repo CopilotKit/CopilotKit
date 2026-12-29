@@ -40,13 +40,13 @@ We're also the team behind **[AG-UI](https://github.com/ag-ui-protocol/ag-ui)**,
 
 ## What's new
 
-| What's new                                                                                                                                                                 | What it is                                                                                                                                                                            |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 🪁 **[CopilotKit Soar](https://www.copilotkit.ai/soar?ref=github_readme)**                                                                                                 | AI coworkers your company owns, running on your own servers. Powered by OpenBot. **[Now in early access →](https://intelligence.copilotkit.ai/?early_access=soar&ref=github_readme)** |
-| 🔁 **[Continual Learning](https://www.copilotkit.ai/clif?ref=github_readme)**                                                                                              | Agents learn from full-stack trajectories (what the agent did _and_ what your users did), captured over AG-UI.                                                                        |
-| 🤖 **[OpenBot](https://open.bot/?ref=github_readme)**                                                                                                                      | Open-source AI coworkers that each get a computer of their own. MIT licensed. [Source on GitHub](https://github.com/CopilotKit/OpenBot).                                              |
-| 🧩 **[AG-UI 1.0](https://docs.copilotkit.ai/agentic-protocols/ag-ui?ref=github_readme)** + **[A2UI 1.0](https://docs.copilotkit.ai/generative-ui/a2ui?ref=github_readme)** | CopilotKit now speaks AG-UI 1.0 and the A2UI 1.0 spec for declarative generative UI.                                                                                                  |
-| 💬 **[Channels](https://docs.copilotkit.ai/slack?ref=github_readme)**                                                                                                      | Write Channels JSX once. Render native Block Kit in Slack and Adaptive Cards in Microsoft Teams.                                                                                      |
+| What's new                                                                                                                                                                 | What it is                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🪁 **[OpenBot for Business](https://open.bot/business?ref=github_readme)**                                                                                                 | AI coworkers your company owns, running on your own infrastructure. **[Now in early access →](https://open.bot/business?ref=github_readme)** |
+| 🔁 **[Continual Learning](https://www.copilotkit.ai/clif?ref=github_readme)**                                                                                              | Agents learn from full-stack trajectories (what the agent did _and_ what your users did), captured over AG-UI.                               |
+| 🤖 **[OpenBot](https://open.bot/?ref=github_readme)**                                                                                                                      | Open-source AI coworkers that each get a computer of their own. MIT licensed. [Source on GitHub](https://github.com/CopilotKit/OpenBot).     |
+| 🧩 **[AG-UI 1.0](https://docs.copilotkit.ai/agentic-protocols/ag-ui?ref=github_readme)** + **[A2UI 1.0](https://docs.copilotkit.ai/generative-ui/a2ui?ref=github_readme)** | CopilotKit now speaks AG-UI 1.0 and the A2UI 1.0 spec for declarative generative UI.                                                         |
+| 💬 **[Channels](https://docs.copilotkit.ai/slack?ref=github_readme)**                                                                                                      | Write Channels JSX once. Render native Block Kit in Slack and Adaptive Cards in Microsoft Teams.                                             |
 
 Full changelog in **[What's New](https://docs.copilotkit.ai/whats-new?ref=github_readme)**.
 
@@ -189,16 +189,16 @@ Want to go deeper? The [Generative UI educational repo](https://github.com/Copil
 
 One agent backend. Every frontend.
 
-| Surface                                | Status                             | Get started                                                                                                               |
-| -------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| ⚛️ React / Next.js                     | ✅ GA                              | [Quickstart](https://docs.copilotkit.ai/quickstart?ref=github_readme)                                                     |
-| 🅰️ Angular                             | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/angular?ref=github_readme)                                                        |
-| 💚 Vue                                 | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/vue?ref=github_readme)                                                            |
-| 📱 React Native                        | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/react-native?ref=github_readme)                                                   |
-| 💬 Slack / Microsoft Teams             | ✅ GA on cloud-hosted Intelligence | [Slack](https://docs.copilotkit.ai/slack?ref=github_readme) · [Teams](https://docs.copilotkit.ai/teams?ref=github_readme) |
-| 💬 Discord / WhatsApp                  | ✅ Channels SDK adapters           | [Channels](https://www.copilotkit.ai/channels?ref=github_readme)                                                          |
-| 🔜 Google Chat / iMessage / SMS        | 🟡 On the roadmap                  | [Channels](https://www.copilotkit.ai/channels?ref=github_readme)                                                          |
-| 🪁 CopilotKit Soar, powered by OpenBot | ✨ Early access                    | [Get early access](https://intelligence.copilotkit.ai/?early_access=soar&ref=github_readme)                               |
+| Surface                         | Status                             | Get started                                                                                                               |
+| ------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| ⚛️ React / Next.js              | ✅ GA                              | [Quickstart](https://docs.copilotkit.ai/quickstart?ref=github_readme)                                                     |
+| 🅰️ Angular                      | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/angular?ref=github_readme)                                                        |
+| 💚 Vue                          | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/vue?ref=github_readme)                                                            |
+| 📱 React Native                 | ✅ Supported                       | [Quickstart](https://docs.copilotkit.ai/react-native?ref=github_readme)                                                   |
+| 💬 Slack / Microsoft Teams      | ✅ GA on cloud-hosted Intelligence | [Slack](https://docs.copilotkit.ai/slack?ref=github_readme) · [Teams](https://docs.copilotkit.ai/teams?ref=github_readme) |
+| 💬 Discord / WhatsApp           | ✅ Channels SDK adapters           | [Channels](https://www.copilotkit.ai/channels?ref=github_readme)                                                          |
+| 🔜 Google Chat / iMessage / SMS | 🟡 On the roadmap                  | [Channels](https://www.copilotkit.ai/channels?ref=github_readme)                                                          |
+| 🪁 OpenBot for Business         | ✨ Early access                    | [Request early access](https://open.bot/business?ref=github_readme)                                                       |
 
 **Agent frameworks.** [LangGraph](https://docs.copilotkit.ai/langgraph-python?ref=github_readme) · [Deep Agents](https://docs.copilotkit.ai/deepagents?ref=github_readme) · [CrewAI](https://docs.copilotkit.ai/crewai-crews?ref=github_readme) · [Mastra](https://docs.copilotkit.ai/mastra?ref=github_readme) · [Google ADK](https://docs.copilotkit.ai/google-adk?ref=github_readme) · [PydanticAI](https://docs.copilotkit.ai/pydantic-ai?ref=github_readme) · [Microsoft Agent Framework](https://docs.copilotkit.ai/ms-agent-python?ref=github_readme) · [AWS Strands](https://docs.copilotkit.ai/strands?ref=github_readme) · [Claude Agent SDK](https://docs.copilotkit.ai/claude-sdk-python?ref=github_readme) · [LlamaIndex](https://docs.copilotkit.ai/llamaindex?ref=github_readme) · [Agno](https://docs.copilotkit.ai/agno?ref=github_readme) · [AG2](https://docs.copilotkit.ai/ag2?ref=github_readme) · [A2A](https://docs.copilotkit.ai/a2a?ref=github_readme) · or CopilotKit's [Built-in Agent](https://docs.copilotkit.ai/quickstart?ref=github_readme).
 
@@ -220,16 +220,16 @@ The Developer plan is free. 👉 **[Connect Intelligence in 5 minutes →](https
 
 ## AI coworkers, built on CopilotKit
 
-<img alt="The agentic product stack, bottom to top: the AG-UI protocol, the open-source CopilotKit SDKs, CopilotKit Intelligence, and on top OpenBot (MIT) and CopilotKit Soar (commercial)." src="assets/readme/stack-light.svg#gh-light-mode-only" width="880">
-<img alt="The agentic product stack, bottom to top: the AG-UI protocol, the open-source CopilotKit SDKs, CopilotKit Intelligence, and on top OpenBot (MIT) and CopilotKit Soar (commercial)." src="assets/readme/stack-dark.svg#gh-dark-mode-only" width="880">
+<img alt="The agentic product stack, bottom to top: the AG-UI protocol, the open-source CopilotKit SDKs, CopilotKit Intelligence, and on top OpenBot (MIT) and OpenBot for Business (commercial)." src="assets/readme/stack-light.svg#gh-light-mode-only" width="880">
+<img alt="The agentic product stack, bottom to top: the AG-UI protocol, the open-source CopilotKit SDKs, CopilotKit Intelligence, and on top OpenBot (MIT) and OpenBot for Business (commercial)." src="assets/readme/stack-dark.svg#gh-dark-mode-only" width="880">
 
 We build real products on this stack, and open-source them.
 
 **[OpenBot](https://open.bot/?ref=github_readme)** is an open-source agent workspace for your employees. Every AI coworker gets a computer of its own, with a browser, files, and tools, and every action is decided before it happens and recorded after. Bring any AG-UI agent and any model. The source is at [CopilotKit/OpenBot](https://github.com/CopilotKit/OpenBot).
 
-**[CopilotKit Soar](https://www.copilotkit.ai/soar?ref=github_readme)** turns that core into one business-ready product. It gives each employee an AI coworker that works in your company's tools, learns new tasks from the people it works with, and runs on your own servers. Our engineers set it up with you, then hand you the keys.
+**[OpenBot for Business](https://open.bot/business?ref=github_readme)** brings that workspace to your whole company. Its AI coworkers work in your company's tools, learn new tasks from the people they work with, and run on your own infrastructure. Start with a proof of concept alongside our engineers, then roll it out to more teams.
 
-Soar is in early access today. 👉 **[Get early access →](https://intelligence.copilotkit.ai/?early_access=soar&ref=github_readme)**
+OpenBot for Business is in early access today. 👉 **[Request early access →](https://open.bot/business?ref=github_readme)**
 
 <table>
   <tr>

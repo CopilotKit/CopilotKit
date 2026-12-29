@@ -110,6 +110,17 @@ PY_MANIFESTS=$(
 # what this run created and never a developer's own environment.
 PRE_EXISTING_VENVS=$(find "$DIR" -maxdepth 4 -name .venv -type d 2>/dev/null | sort)
 
+# The uv.lock that `uv sync` uses for a manifest: its own, or, for a uv
+# workspace member, the workspace root's (uv ignores a member's own lock).
+has_uv_lock() {
+  local d="$1"
+  while :; do
+    [ -f "$d/uv.lock" ] && return 0
+    [ "$d" = "$DIR" ] && return 1
+    d="$(dirname "$d")"
+  done
+}
+
 for MANIFEST in $PY_MANIFESTS; do
   MDIR="$(dirname "$MANIFEST")"
   REL="${MANIFEST#"$REPO_ROOT/"}"
@@ -133,7 +144,7 @@ for MANIFEST in $PY_MANIFESTS; do
   # problem.
   INSTALL_FAILURE="the declared Python dependencies do not install from a clean state."
 
-  if [ -f "$MDIR/uv.lock" ] && command -v uv >/dev/null 2>&1; then
+  if has_uv_lock "$MDIR" && command -v uv >/dev/null 2>&1; then
     # A committed uv.lock is what a developer actually resolves, so reproduce
     # that rather than a free resolution. uv manages its own environment (at
     # the workspace root for a workspace member), so do not hand it one.

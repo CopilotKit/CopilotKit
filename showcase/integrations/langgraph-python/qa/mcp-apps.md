@@ -1,4 +1,4 @@
-# QA: MCP Apps — LangGraph (Python)
+# QA: MCP Apps — LangChain (Python)
 
 ## Prerequisites
 

@@ -160,10 +160,6 @@
         "serviceId": "7b99fa95-2124-4d19-838a-652464e351da"
       },
       {
-        "name": "showcase-intelligence-test-runner",
-        "serviceId": "4922b45b-6981-4559-be2f-fbbca9123323"
-      },
-      {
         "name": "docs-preview",
         "serviceId": "a5ff33b4-8b8d-4fbc-94b1-177374464bb8"
       },
@@ -1117,33 +1113,6 @@
       }
     },
     {
-      "name": "showcase-intelligence-test-runner",
-      "serviceId": "4922b45b-6981-4559-be2f-fbbca9123323",
-      "prodInstanceId": "4922b45b-6981-4559-be2f-fbbca9123323",
-      "stagingInstanceId": "f96bf2d4-f4f0-41b6-a7e9-547f33c38961",
-      "ciBuilt": false,
-      "gateValidated": false,
-      "gateIgnore": true,
-      "gatePolicy": {
-        "presence": "optional",
-        "image": "ignored"
-      },
-      "onlyEnvironment": "staging",
-      "domains": {
-        "staging": "",
-        "prod": ""
-      },
-      "probe": {
-        "staging": false,
-        "prod": false,
-        "driver": "shell"
-      },
-      "promoteTier": 2,
-      "autoUpdates": {
-        "staging": "unmanaged"
-      }
-    },
-    {
       "name": "showcase-langgraph-fastapi",
       "serviceId": "06cccb5c-59f4-46b5-8adc-7113e77011a4",
       "prodInstanceId": "105b7e01-acd0-48e2-9a09-541e2103e8d2",
@@ -1497,7 +1466,7 @@
     {
       "name": "showcase-omnara",
       "serviceId": "f23615d4-9ba9-4b10-b6c9-e4d400cc4eba",
-      "prodInstanceId": "f23615d4-9ba9-4b10-b6c9-e4d400cc4eba",
+      "prodInstanceId": "7e614138-e1b4-428b-a005-7a9e9e1999f6",
       "stagingInstanceId": "c5e4f332-6b5b-452e-aaf9-6ffea1ee9851",
       "ciBuilt": true,
       "gateValidated": true,
@@ -1506,19 +1475,19 @@
         "presence": "required",
         "image": "showcase-convention"
       },
-      "onlyEnvironment": "staging",
       "dispatchName": "omnara",
       "domains": {
         "staging": "showcase-omnara-staging.up.railway.app",
-        "prod": ""
+        "prod": "showcase-omnara-production.up.railway.app"
       },
       "probe": {
         "staging": true,
-        "prod": false,
+        "prod": true,
         "driver": "agent"
       },
       "promoteTier": 2,
       "healthcheckPath": {
+        "prod": "/api/health",
         "staging": "/api/health"
       },
       "autoUpdates": {
@@ -2302,6 +2271,10 @@
         "tier": 2
       },
       {
+        "name": "showcase-omnara",
+        "tier": 2
+      },
+      {
         "name": "showcase-langgraph-fastapi",
         "tier": 2
       },
@@ -2408,10 +2381,6 @@
     ],
     "skipped": [
       {
-        "name": "showcase-omnara",
-        "reason": "no \"prod\" environment in the SSOT — cannot be promoted (it exists in: staging)."
-      },
-      {
         "name": "showcase-intelligence-api",
         "reason": "no \"prod\" environment in the SSOT — cannot be promoted (it exists in: staging)."
       },
@@ -2433,10 +2402,6 @@
       },
       {
         "name": "showcase-intelligence-redis",
-        "reason": "no \"prod\" environment in the SSOT — cannot be promoted (it exists in: staging)."
-      },
-      {
-        "name": "showcase-intelligence-test-runner",
         "reason": "no \"prod\" environment in the SSOT — cannot be promoted (it exists in: staging)."
       },
       {

@@ -20,7 +20,7 @@ Before you begin, you'll need the following:
 - An OpenAI API key
 - Node.js 20+
 - Your favorite package manager
-- A LangSmith API key, only if you deploy the agent to LangGraph Platform
+- A LangSmith API key, only if you deploy the agent to LangSmith Deployment (formerly LangGraph Platform)
 
 ## Getting started
 
@@ -251,11 +251,11 @@ Before you begin, you'll need the following:
         ### Install CopilotKit packages
 
         ```npm
-        npm install @copilotkit/react-core @copilotkit/runtime @ag-ui/client@1.0.2
+        npm install @copilotkit/react-core @copilotkit/runtime @ag-ui/client@1.0.5
         ```
 
         The **FastAPI** route below imports `HttpAgent` from `@ag-ui/client`.
-        Version `1.0.2` matches the one `@copilotkit/runtime` uses.
+        That pinned version matches the one `@copilotkit/runtime` uses.
     </Step>
     <Step>
         ### Setup Copilot Runtime

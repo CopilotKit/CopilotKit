@@ -51,6 +51,38 @@ describe("describeAgentIdentity", () => {
     ).toBe("langgraph");
   });
 
+  // A snapshot of the `identity.type` values the AG-UI TypeScript adapters
+  // declare as of ag-ui-protocol/ag-ui#3566 (which added the ones after
+  // antigravity, including the community Cloudflare, Omnara and Spring AI
+  // adapters). It guards these values against runtime regressions; it does
+  // not follow upstream, so a new or renamed adapter type needs a matching
+  // entry here and in KNOWN_FRAMEWORKS, or it is reported as `other`.
+  it.each([
+    "langgraph",
+    "mastra",
+    "adk",
+    "antigravity",
+    "agno",
+    "crewai",
+    "ag2",
+    "aws-strands",
+    "pydantic-ai",
+    "llamaindex",
+    "openai-agents",
+    "a2a",
+    "claude-agent-sdk",
+    "claude-managed-agents",
+    "langchain",
+    "watsonx",
+    "cloudflare-agents",
+    "omnara",
+    "spring-ai",
+  ])("reports the %s adapter's declared type as itself", (type) => {
+    expect(describeAgentIdentity({ identity: { type } }, false).framework).toBe(
+      type,
+    );
+  });
+
   it("maps the google-adk-js alias to adk", () => {
     expect(
       describeAgentIdentity({ identity: { type: "google-adk-js" } }, false)

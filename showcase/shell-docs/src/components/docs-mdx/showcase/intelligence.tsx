@@ -45,7 +45,7 @@ const INTELLIGENCE_FEATURES = [
   },
   {
     title: "Automatic Learning",
-    body: "Turn real usage into skills you can review and publish.",
+    body: "Not offered on current plans. Skills you already published keep reaching your agent.",
     href: "/learning",
     Icon: LearningGlyph,
   },
@@ -69,7 +69,7 @@ const INTELLIGENCE_FEATURES = [
   },
   {
     title: "Inspector",
-    body: "Watch threads, learning, and tool calls from your app on localhost.",
+    body: "Watch threads and tool calls from your app on localhost.",
     href: "/inspector",
     Icon: PiMagnifyingGlassFill,
   },

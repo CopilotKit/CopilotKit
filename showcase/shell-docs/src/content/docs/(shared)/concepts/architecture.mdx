@@ -11,7 +11,7 @@ CopilotKit is a three-layer stack (**frontend, runtime, agent**) connected by th
 
 - **Frontend.** A framework-native SDK and prebuilt chat components that connect your UI to a running agent.
 - **Runtime.** A request handler mounted in your app server (Next.js, Express, Hono, Bun, Deno, Workers). Brokers auth, tool calls, and the AG-UI stream.
-- **Agent.** Any AG-UI-compatible backend: Built-in, LangGraph, Mastra, CrewAI, Pydantic AI, MAF, or your own.
+- **Agent.** Any AG-UI-compatible backend: Built-in, LangChain, Mastra, CrewAI, Pydantic AI, MAF, or your own.
 - **AG-UI** is the wire format: standard event types, transport-agnostic, framework-agnostic. Swap any layer without rewriting the others.
 
 ## The three layers
@@ -38,7 +38,7 @@ A request handler that mounts inside your application server (Next.js App Router
 
 ### 3. Agent
 
-The agent backend you choose: LangGraph, Mastra, CrewAI, Pydantic AI, Microsoft Agent Framework, the Built-in Agent, or any custom AG-UI-compatible implementation. The agent runs your prompt, calls tools, emits state, and streams events back to the runtime.
+The agent backend you choose: LangChain, Mastra, CrewAI, Pydantic AI, Microsoft Agent Framework, the Built-in Agent, or any custom AG-UI-compatible implementation. The agent runs your prompt, calls tools, emits state, and streams events back to the runtime.
 
 ## AG-UI: the protocol bridge
 

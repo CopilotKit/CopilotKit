@@ -11,6 +11,7 @@ import type { Message, ToolCall, ToolMessage } from "@ag-ui/core";
  *   to fan the stack out into its cards.
  * - `"turn"`: the agent works in the open (narration, then a row per call),
  *   and when the reply is done everything before it folds into "Worked for 9s".
+ *   A call drawn by its own renderer stays in place as part of the reply.
  * - `"separate"`: every call gets its own card, as before grouping existed.
  *
  * Only calls drawn by a renderer that opts into grouping (`group: true`) are
@@ -189,21 +190,32 @@ export interface TurnWork {
    */
   reasoningIds: readonly string[];
   /**
-   * The reply's last assistant message, when it has text and is part of the
-   * work (it also calls a tool). Its text is the answer, so it stays out.
+   * The reply's last work message, when it has text and no text comes after
+   * it. Its text is the answer, so it stays out.
    */
   replyTextMessageId?: string;
+  /**
+   * The calls that fold into the work. A call drawn by its own renderer
+   * isn't one of them: it stays in place as part of the reply.
+   */
   calls: ToolCallEntry[];
   /** No user message follows, so the agent may still be working on it. */
   isLatest: boolean;
 }
 
+const hasText = (message: Message) =>
+  message.role === "assistant" &&
+  typeof message.content === "string" &&
+  message.content.trim().length > 0;
+
 /**
  * Finds the working phase of every reply in `rendered`: its messages up to the
- * last one that calls a tool, plus the thinking and the silent messages that
- * trail it. Text in there was narration; the first text after the work is the
- * reply itself. Replies that called no tools are omitted, except the latest,
- * which may be about to.
+ * last one whose calls fold into a group, plus the thinking and the silent
+ * messages that trail it. Text in there was narration; the reply's last text
+ * is the answer. A call drawn by its own renderer (a question card, a draft)
+ * isn't work, so a reply that ends on one keeps the answer written before it.
+ * Replies with no grouped calls are omitted, except the latest, which may be
+ * about to make some.
  *
  * The trailing part matters: an agent that thinks once more after its last
  * tool call would otherwise leave those "Thought for 2 seconds" lines outside
@@ -225,26 +237,25 @@ export function getTurnWork(
     const isLatest = end === rendered.length;
 
     // A message's calls may sit in a group an earlier message owns, so
-    // collect every shown call first, then find the last message making one.
+    // collect every grouped call first, then find the last message making one.
     const calls: ToolCallEntry[] = [];
     for (const message of visible) {
       for (const segment of layouts.get(message.id)?.segments ?? []) {
         if (segment.kind === "group") calls.push(...segment.calls);
-        else if (segment.rendered) calls.push(segment.call);
       }
     }
-    const shown = new Set(calls.map((entry) => entry.toolCall.id));
+    const grouped = new Set(calls.map((entry) => entry.toolCall.id));
     let lastWork = -1;
     visible.forEach((message, index) => {
       if (
         message.role === "assistant" &&
-        message.toolCalls?.some((call) => shown.has(call.id))
+        message.toolCalls?.some((call) => grouped.has(call.id))
       ) {
         lastWork = index;
       }
     });
 
-    // Work runs past the last tool call, over the thinking and the silent
+    // Work runs past the last grouped call, over the thinking and the silent
     // messages that follow it, and stops at the text that answers. Only past
     // a real call, though: a reply that called nothing has no work summary to
     // fold into (it would read "Used 0 tools"), so folding its thinking would
@@ -255,30 +266,22 @@ export function getTurnWork(
       lastWork >= 0 && index < visible.length;
       index++
     ) {
-      const message = visible[index]!;
-      const content = message.content;
-      if (
-        message.role === "assistant" &&
-        typeof content === "string" &&
-        content.trim()
-      ) {
-        break;
-      }
+      if (hasText(visible[index]!)) break;
       workEnd = index;
     }
 
     const first = visible[0];
     if (first && (calls.length > 0 || isLatest)) {
-      let lastAssistant = -1;
-      visible.forEach((message, index) => {
-        if (message.role === "assistant") lastAssistant = index;
-      });
-      const replyText = visible[lastAssistant]?.content;
-      const endsWithWork =
-        lastAssistant >= 0 &&
-        lastAssistant <= workEnd &&
-        typeof replyText === "string" &&
-        replyText.trim().length > 0;
+      // The last work message's text answers when no text comes after it.
+      // Anything after it that writes nothing, like a card, doesn't change
+      // that.
+      const lastWorkMessage = visible[lastWork];
+      const replyTextMessageId =
+        lastWorkMessage &&
+        hasText(lastWorkMessage) &&
+        !visible.slice(lastWork + 1).some(hasText)
+          ? lastWorkMessage.id
+          : undefined;
 
       const work = visible.slice(0, workEnd + 1);
 
@@ -289,9 +292,7 @@ export function getTurnWork(
         reasoningIds: work
           .filter((message) => message.role === "reasoning")
           .map((message) => message.id),
-        replyTextMessageId: endsWithWork
-          ? visible[lastAssistant]!.id
-          : undefined,
+        replyTextMessageId,
         calls,
         isLatest,
       });

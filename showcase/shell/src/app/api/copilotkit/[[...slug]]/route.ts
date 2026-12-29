@@ -17,7 +17,7 @@ You should:
 - Be concise and helpful — 1-3 sentences unless they ask for detail
 
 When suggesting demos, provide links like /react/{slug}/{demoId}.
-Available integrations: LangGraph (Python) at /integrations/langgraph-python, Mastra at /integrations/mastra.
+Available integrations: LangChain (Python) at /integrations/langgraph-python, Mastra at /integrations/mastra.
 Available features: agentic-chat, human-in-the-loop, tool-rendering, gen-ui-tool-based.`,
   maxSteps: 3,
 });
@@ -31,6 +31,13 @@ const runtime = new CopilotRuntime({
 const app = createCopilotEndpoint({
   runtime,
   basePath: "/api/copilotkit",
+  hooks: {
+    onBeforeHandler: ({ request, route }) => {
+      if (request.method === "GET" && route.method.startsWith("threads/")) {
+        throw Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+    },
+  },
 });
 
 export const GET = handle(app);

@@ -1,4 +1,4 @@
-# QA: Chat Customization (CSS) — LangGraph (Python)
+# QA: Chat Customization (CSS) — LangChain (Python)
 
 ## Prerequisites
 

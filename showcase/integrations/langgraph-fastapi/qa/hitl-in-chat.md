@@ -1,4 +1,4 @@
-# QA: Human in the Loop — LangGraph (FastAPI)
+# QA: Human in the Loop — LangChain (Python, FastAPI)
 
 ## Prerequisites
 

@@ -1,5 +1,5 @@
-import { landingPage } from "@/lib/frontends";
-import type { FrontendId } from "@/lib/frontends";
+import { landingPage, surfaceOf } from "@/lib/frontends";
+import type { FrontendId, Surface } from "@/lib/frontends";
 import {
   FRONTEND_FOLDERS,
   LIVE_FRAMEWORKS,
@@ -21,8 +21,7 @@ import {
  *
  * A page that documents a showcase feature (`snippet_cell` frontmatter)
  * doesn't exist for a framework whose showcase manifest lists that feature
- * in `not_supported_features`. That's the only filter, besides the
- * frontends in early access, which have no pages here at all.
+ * in `not_supported_features`.
  */
 export interface PageIndex {
   /** Slugs (`""` is a folder's index) per folder: frontend folders and `integrations/<folder>`. */
@@ -33,6 +32,7 @@ export interface PageIndex {
   shared: string[];
   /** Per framework slug, the root and shared slugs it has no page for. */
   unsupported: Record<string, string[]>;
+  surfaces: Record<string, Surface[]>;
 }
 
 export type PageLocation =
@@ -83,6 +83,9 @@ export function whereIs(
     return { kind: "framework", folder: `integrations/${fwFolder}`, slug };
   }
   if (!slug || unsupported) return null;
+  if (index.surfaces[slug]?.includes(surfaceOf(frontend)) === false) {
+    return null;
+  }
   if (frontend === "react" && index.react.includes(slug)) {
     return { kind: "react", slug };
   }

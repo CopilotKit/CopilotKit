@@ -45,6 +45,7 @@ export interface Integration {
   a2ui_pattern?: "schema-loading" | "schema-inline" | "llm-driven" | null;
   a2ui_agent_form?: "langgraph-state-graph" | null;
   interrupt_pattern?: "native" | "promise-based" | null;
+  interrupt_resume?: "approval-value" | null;
   thread_persistence_pattern?: "langgraph" | "adk-session" | null;
   agent_config_pattern?: "shared-state" | "runtime-properties" | null;
   auth_pattern?:
@@ -168,6 +169,29 @@ const DOCS_ONLY_INTEGRATIONS: Integration[] = [
     sort_order: 13,
     // Deep Agents run on LangGraph, so `interrupt()` pauses them natively.
     interrupt_pattern: "native",
+    features: [],
+    demos: [],
+  },
+  {
+    name: "ADK JS",
+    slug: "google-adk-js",
+    category: "agent-framework",
+    language: "typescript",
+    description:
+      "Google ADK agents in TypeScript, run inside the CopilotKit runtime by @ag-ui/adk-js.",
+    partner_docs: null,
+    repo: "",
+    copilotkit_version: "",
+    backend_url: "",
+    deployed: true,
+    docs_mode: "generated",
+    sort_order: 16,
+    // `requestInputTool` and `requireConfirmation` end the run with an AG-UI
+    // interrupt, and a resume carries the user's answer back.
+    interrupt_pattern: "native",
+    thread_persistence_pattern: "adk-session",
+    agent_config_pattern: "shared-state",
+    auth_pattern: "runtime-onrequest",
     features: [],
     demos: [],
   },

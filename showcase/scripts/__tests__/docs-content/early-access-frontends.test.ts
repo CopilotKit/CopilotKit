@@ -63,6 +63,7 @@ const INDEX: PageIndex = {
   react: ["quickstart", "frontend-tools"],
   shared: ["generative-ui"],
   unsupported: {},
+  surfaces: {},
 };
 
 describe("the frontend list", () => {
@@ -72,6 +73,7 @@ describe("the frontend list", () => {
       "vue",
       "angular",
       "react-native",
+      "flutter",
       "slack",
       "teams",
       ...EARLY_ACCESS,

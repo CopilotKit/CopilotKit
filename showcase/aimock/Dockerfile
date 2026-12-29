@@ -1,6 +1,7 @@
 # Keep the inherited Alpine app fixed; use its musl-compatible Node executable.
 FROM node:22.23.4-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS node-runtime
-FROM ghcr.io/copilotkit/aimock@sha256:51d8e426ff99f42fa8050bb06548ff541adef2d759e5f83a33bdbf1b47a5f29d
+# aimock 1.61.0
+FROM ghcr.io/copilotkit/aimock@sha256:01313c8eba90073b0e0731c16f813a3a66deee2cc6a99c6243f2223146b67f1f
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 
 # Depth-organized fixture directories

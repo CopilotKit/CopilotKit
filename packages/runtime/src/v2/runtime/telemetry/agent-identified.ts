@@ -24,6 +24,7 @@ const KNOWN_FRAMEWORKS = new Set([
   "aws-strands",
   "microsoft-agent-framework",
   "claude-agent-sdk",
+  "claude-managed-agents",
   "openai-agents",
   "langroid",
   "antigravity",
@@ -32,6 +33,9 @@ const KNOWN_FRAMEWORKS = new Set([
   "langchain",
   "watsonx",
   "agent-spec",
+  "cloudflare-agents",
+  "omnara",
+  "spring-ai",
 ]);
 
 /** Declared values that name a listed framework another way. */

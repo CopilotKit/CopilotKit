@@ -1,6 +1,6 @@
-langchain==0.3.26
+langchain==0.3.30
 langgraph>=0.4.12,<0.7.0
-langsmith==0.4.4
+langsmith==0.7.31
 openai>=1.68.2,<2.0.0
 fastapi>=0.115.5,<1.0.0
 uvicorn>=0.29.0,<1.0.0

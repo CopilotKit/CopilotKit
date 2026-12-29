@@ -35,7 +35,7 @@ Intelligence rename, archive, and delete actions affect only Intelligence record
 
 ## Example: keep an existing LangGraph conversation
 
-This example uses a React app with a LangGraph agent registered as `support` in the CopilotKit runtime. Its durable checkpointer or LangGraph deployment already stores a conversation. [Connect the runtime to Intelligence](/intelligence/quickstart), then continue that conversation.
+This example uses a React app with a LangChain agent registered as `support` in the CopilotKit runtime. Its durable checkpointer or LangGraph deployment already stores a conversation. [Connect the runtime to Intelligence](/intelligence/quickstart), then continue that conversation.
 
 If you want to copy its earlier history, [import it first](/langgraph-python/threads-import). Import cannot merge that history into a record already created by live recording. Otherwise, continue without importing:
 
@@ -61,7 +61,7 @@ If you want to copy its earlier history, [import it first](/langgraph-python/thr
 
    Use your runtime's registered agent ID and your conversation's actual thread ID. This example uses the same UUID in both systems.
 
-   - LangGraph Platform requires UUID thread IDs.
+   - LangSmith Deployment (formerly LangGraph Platform) requires UUID thread IDs.
    - If your backend maps IDs, reuse the saved mapping on every run.
    - Do not generate a new ID or mapping when you reopen the conversation.
 

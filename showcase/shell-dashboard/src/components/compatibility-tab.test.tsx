@@ -119,7 +119,7 @@ describe("Compatibility tab", () => {
     expect(screen.queryByText("not applicable")).not.toBeInTheDocument();
     const headers = screen.getAllByRole("columnheader");
     expect(
-      headers.findIndex((h) => h.textContent?.includes("LangGraph")),
+      headers.findIndex((h) => h.textContent?.includes("LangChain")),
     ).toBeLessThan(
       headers.findIndex((h) => h.textContent?.includes("AWS Strands")),
     );
@@ -330,7 +330,7 @@ describe("Compatibility tab", () => {
     render(<CompatibilityTab />);
     fireEvent.click(screen.getByRole("button", { name: /Current score/ }));
     expect(
-      screen.getByRole("button", { name: "Expand LangGraph libraries" }),
+      screen.getByRole("button", { name: "Expand LangChain libraries" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Expand MAF Python libraries" }),
@@ -380,7 +380,7 @@ describe("Compatibility tab", () => {
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /All platforms/ }));
     expect(
-      screen.getByRole("button", { name: "Expand LangGraph libraries" }),
+      screen.getByRole("button", { name: "Expand LangChain libraries" }),
     ).toBeInTheDocument();
   });
 
@@ -419,7 +419,7 @@ describe("Compatibility tab", () => {
   it("marks only the minimum LangGraph TypeScript package as setting the score", () => {
     render(<CompatibilityTab />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Expand LangGraph libraries" }),
+      screen.getByRole("button", { name: "Expand LangChain libraries" }),
     );
 
     const primaryPackage = getMetricCell(
@@ -683,7 +683,7 @@ describe("Compatibility tab", () => {
     expect(screen.getByText("No matching platforms")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(
-      screen.getByRole("button", { name: "Expand LangGraph libraries" }),
+      screen.getByRole("button", { name: "Expand LangChain libraries" }),
     ).toBeInTheDocument();
   });
 
@@ -767,7 +767,7 @@ describe("Compatibility tab", () => {
     expect(search).toHaveValue("");
     expect(expand).toBeEnabled();
     expect(
-      screen.getByRole("button", { name: "Expand LangGraph libraries" }),
+      screen.getByRole("button", { name: "Expand LangChain libraries" }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("columnheader", {

@@ -42,7 +42,7 @@ export function LearningSetupPrompt({ scope }: { scope: DocsScope }) {
       scope={scope}
       feature="learning"
       onboardingIntent="add-learning"
-      summary="Use this pre-built prompt to set up Automatic Learning faster."
+      summary="The setup prompt reports that Automatic Learning is not offered right now. It changes nothing in your project."
       prompt={LEARNING_SETUP_PROMPT}
       copySurface="docs_learning_setup_prompt"
     />

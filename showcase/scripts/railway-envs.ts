@@ -1228,6 +1228,12 @@ export const SERVICES: Record<
     probeDriver: "agent",
     // The hosted Omnara profile controls model routing.
     environments: {
+      prod: {
+        instanceId: "7e614138-e1b4-428b-a005-7a9e9e1999f6",
+        healthcheckPath: "/api/health",
+        domain: "showcase-omnara-production.up.railway.app",
+        probe: true,
+      },
       staging: {
         instanceId: "c5e4f332-6b5b-452e-aaf9-6ffea1ee9851",
         healthcheckPath: "/api/health",
@@ -1722,20 +1728,6 @@ export const SERVICES: Record<
     environments: {
       staging: {
         instanceId: "4695150f-0de8-4b3b-b302-7a377621a200",
-        probe: false,
-      },
-    },
-  },
-  "showcase-intelligence-test-runner": {
-    serviceId: "4922b45b-6981-4559-be2f-fbbca9123323",
-    autoUpdates: { staging: "unmanaged" },
-    ciBuilt: false,
-    gateValidated: false,
-    gateIgnore: true,
-    probeDriver: "shell", // inert: staging probe is disabled
-    environments: {
-      staging: {
-        instanceId: "f96bf2d4-f4f0-41b6-a7e9-547f33c38961",
         probe: false,
       },
     },

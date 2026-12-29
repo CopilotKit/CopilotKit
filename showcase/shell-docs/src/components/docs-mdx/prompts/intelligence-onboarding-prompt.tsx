@@ -15,7 +15,7 @@ export type IntelligenceOnboardingFeature = "learning" | "threads";
 
 const FEATURE_COPY = {
   learning: {
-    title: "Build agents that get smarter with every use.",
+    title: "Build agents that keep context across sessions.",
     points: [
       {
         label: "AG-UI Streams",
@@ -23,7 +23,7 @@ const FEATURE_COPY = {
       },
       {
         label: "Automatic Learning",
-        body: "turns real usage into skills that improve your agent.",
+        body: "is not offered on current plans. Skills you already published keep reaching your agent.",
       },
     ],
   },

@@ -13,6 +13,7 @@ on:
           - channels
           - intelligence-langgraph
           - intelligence-mastra
+          - svelte
       bump:
         description: "Version bump level"
         required: true

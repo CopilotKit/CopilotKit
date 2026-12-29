@@ -79,6 +79,7 @@ export class WhatsAppAdapter implements PlatformAdapter {
       path: opts.path ?? "/webhook",
       verifyToken: opts.verifyToken,
       appSecret: opts.appSecret,
+      maxBodyBytes: opts.maxBodyBytes,
       onEvent: (body) => this.onWebhook(body),
     });
   }

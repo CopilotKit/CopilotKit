@@ -241,8 +241,8 @@ def main():
         extended_agent_card=public_agent_card,
     )
 
-    print(f"🗺️  Starting Itinerary Agent (LangGraph + A2A) on http://0.0.0.0:{port}")
-    uvicorn.run(server.build(), host="0.0.0.0", port=port)
+    print(f"🗺️  Starting Itinerary Agent (LangGraph + A2A) on http://127.0.0.1:{port}")
+    uvicorn.run(server.build(), host="127.0.0.1", port=port)
 
 
 if __name__ == "__main__":

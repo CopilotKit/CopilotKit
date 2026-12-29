@@ -8,6 +8,9 @@ dependencies = [
   "openai>=1.88.0",
   "yfinance>=0.2.63",
   "fastapi>=0.115.13",
+  # opentelemetry-api 1.46.0 changed _logs.get_logger(); fastapi >=0.163's
+  # telemetry still calls the old form and every request 500s.
+  "opentelemetry-api<1.46",
   "python-multipart>=0.0.20",
   "uvicorn>=0.34.3",
   "ag-ui-protocol>=0.1.8",

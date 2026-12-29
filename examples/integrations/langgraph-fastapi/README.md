@@ -1,6 +1,6 @@
-# CopilotKit <> LangGraph Starter
+# CopilotKit <> LangChain (Python, FastAPI) Starter
 
-This is a starter template for building AI agents using [LangGraph](https://www.langchain.com/langgraph) and [CopilotKit](https://copilotkit.ai). It provides a modern Next.js application with an integrated LangGraph agent to be built on top of.
+This is a starter template for building AI agents using [LangChain](https://www.langchain.com/langchain) and [CopilotKit](https://copilotkit.ai). The agent runs on the LangGraph runtime. It provides a modern Next.js application with an integrated LangChain agent to be built on top of.
 
 ## Prerequisites
 
@@ -12,7 +12,7 @@ This is a starter template for building AI agents using [LangGraph](https://www.
   - [pnpm](https://pnpm.io/installation)
   - [yarn](https://classic.yarnpkg.com/lang/en/docs/install/)
   - [bun](https://bun.sh/)
-- OpenAI API Key (for the LangGraph agent)
+- OpenAI API Key (for the LangChain agent)
 
 ## Getting Started
 

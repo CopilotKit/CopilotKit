@@ -1,7 +1,10 @@
-fastapi>=0.115.0
-uvicorn[standard]>=0.34.0
-python-dotenv
-pydantic
+# Direct dependencies. The Docker build and CI install requirements.lock,
+# which pins the full graph with hashes: after editing this file, run
+# showcase/scripts/lock-python-deps.sh google-adk and commit both files.
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+python-dotenv==1.2.4
+pydantic==2.14.4
 # Keep the Google agent/model pair reproducible. ADK 2.x requires GenAI <3.
 google-adk==2.14.0
 google-genai==2.34.0

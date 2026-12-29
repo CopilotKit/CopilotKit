@@ -17,7 +17,11 @@ export function sessionEnded() {
   return json({ error: "This chat session has ended. Start a new chat." }, 401);
 }
 
-export function createVisitorSessions() {
+export function fixtureAccessDenied() {
+  return json({ error: "Fixture session access denied." }, 403);
+}
+
+export function createVisitorSessions(fixtureKey?: string) {
   // Match the replay lifetime of the runtime's in-memory runner.
   const key = randomBytes(32);
   const sign = (scope: string) =>
@@ -28,19 +32,20 @@ export function createVisitorSessions() {
     if (!authorization?.startsWith("Bearer ")) return;
 
     const token = authorization.slice(7);
-    const [agentId, threadId, signature, extra] = token.split(".");
+    const [agentId, threadId, mode, signature, extra] = token.split(".");
     if (
       !isDemoAgentId(agentId) ||
       !/^[a-f0-9-]{36}$/.test(threadId ?? "") ||
+      (mode !== "default" && mode !== "fixture") ||
       !/^[A-Za-z0-9_-]{43}$/.test(signature ?? "") ||
       extra !== undefined
     ) {
       return;
     }
 
-    const expected = sign(`${agentId}.${threadId}`);
+    const expected = sign(`${agentId}.${threadId}.${mode}`);
     if (timingSafeEqual(expected, Buffer.from(signature, "base64url"))) {
-      return { agentId, threadId, token };
+      return { agentId, threadId, fixture: mode === "fixture", token };
     }
   }
 
@@ -50,7 +55,7 @@ export function createVisitorSessions() {
     return session;
   }
 
-  async function startOrResume(request: Request) {
+  async function startOrResume(request: Request, requiresFixture = false) {
     const body = await request.json().catch(() => null);
     const agentId: unknown = body?.agentId;
     if (!isDemoAgentId(agentId)) {
@@ -60,12 +65,27 @@ export function createVisitorSessions() {
     if (request.headers.has("authorization")) {
       const session = read(request);
       if (session?.agentId !== agentId) return sessionEnded();
+      if (requiresFixture && !session.fixture) return fixtureAccessDenied();
       return json({ threadId: session.threadId, token: session.token });
     }
 
-    // A public demo uses one thread and one Omnara identity per browser session.
+    const suppliedKey = request.headers.get("x-showcase-fixture-key");
+    const fixtureAuthorized =
+      fixtureKey !== undefined &&
+      suppliedKey !== null &&
+      /^[a-f0-9]{64}$/.test(suppliedKey) &&
+      timingSafeEqual(
+        Buffer.from(suppliedKey, "hex"),
+        Buffer.from(fixtureKey, "hex"),
+      );
+    if ((requiresFixture || suppliedKey !== null) && !fixtureAuthorized) {
+      return fixtureAccessDenied();
+    }
+
+    // The signed mode stays with this thread across runs and resumes.
     const threadId = randomUUID();
-    const scope = `${agentId}.${threadId}`;
+    const mode = fixtureAuthorized ? "fixture" : "default";
+    const scope = `${agentId}.${threadId}.${mode}`;
     const token = `${scope}.${sign(scope).toString("base64url")}`;
     return json({ threadId, token });
   }

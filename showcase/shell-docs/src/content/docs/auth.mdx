@@ -112,10 +112,10 @@ The runtime delivers `properties` to the agent as AG-UI `forwardedProps` (run pa
 
 LangGraph supports two deployment modes. The frontend code above is the same in both, but the backend wiring differs in where the resolved user identity lands. Pick the tab that matches where your agent runs.
 
-<Tabs items={['LangGraph Platform', 'Self-hosted (FastAPI)']}>
-<Tab value="LangGraph Platform">
+<Tabs items={['LangSmith Deployment', 'Self-hosted (FastAPI)']}>
+<Tab value="LangSmith Deployment">
 
-On LangGraph Platform (and on `langgraph dev`), authentication is a managed service. You declare an `@auth.authenticate` handler, and the server runs it on every request before the graph starts. The forwarded `Authorization` header arrives as the handler's `authorization` argument, and the handler's return value becomes available to every node in the run.
+On LangSmith Deployment, formerly LangGraph Platform (and on `langgraph dev`), authentication is a managed service. You declare an `@auth.authenticate` handler, and the server runs it on every request before the graph starts. The forwarded `Authorization` header arrives as the handler's `authorization` argument, and the handler's return value becomes available to every node in the run.
 
 ```python title="backend/auth.py"
 from langgraph_sdk import Auth
@@ -150,7 +150,7 @@ async def my_agent_node(state: AgentState, config: RunnableConfig):
     return state
 ```
 
-For full handler details, see the [LangGraph Platform Authentication documentation](https://docs.langchain.com/langsmith/auth#authentication).
+For full handler details, see the [LangSmith Deployment authentication documentation](https://docs.langchain.com/langsmith/auth#authentication).
 
 </Tab>
 <Tab value="Self-hosted (FastAPI)">

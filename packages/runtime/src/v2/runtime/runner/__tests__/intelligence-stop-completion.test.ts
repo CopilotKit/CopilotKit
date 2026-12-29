@@ -51,7 +51,7 @@ async function setup(batch = false) {
   // transport and supply the same protocol transport for the older CI lane.
   const needsWebSocket = typeof globalThis.WebSocket === "undefined";
   if (needsWebSocket) vi.stubGlobal("WebSocket", WebSocket);
-  const server = new WebSocketServer({ port: 0 });
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const address = server.address();
   if (typeof address !== "object" || address === null)
@@ -312,6 +312,9 @@ test("Stop closes partial text and tool calls before its single terminal event",
     expect(await fixture.runner.stop({ threadId: "thread-1" })).toBe(false);
     await vi.waitFor(() => expect(fixture.pending.length).toBeGreaterThan(0));
     fixture.acceptPending();
+    // The run's ending travels in a batch of its own, after the closers.
+    await vi.waitFor(() => expect(fixture.pending.length).toBeGreaterThan(0));
+    fixture.acceptPending();
 
     expect(await stopping).toBe(true);
     expect(fixture.events.map((event) => event.type)).toEqual([
@@ -395,7 +398,7 @@ test("Stop does not report success if terminal delivery is permanently rejected"
   }
 });
 
-test("Stop rejects after the durability deadline instead of acknowledging an unreleased lock", async () => {
+test("Stop rejects after the durability deadline instead of acknowledging an unreleased lock, and the ending still lands", async () => {
   const fixture = await setup();
   try {
     fixture.start();
@@ -413,7 +416,15 @@ test("Stop rejects after the durability deadline instead of acknowledging an unr
     expect(await fixture.runner.isRunning({ threadId: "thread-1" })).toBe(
       false,
     );
-    expect(fixture.errors).toHaveLength(1);
+    // The run keeps its stream open, and so its lock, to deliver its ending.
+    expect(fixture.errors).toHaveLength(0);
+
+    vi.useRealTimers();
+    fixture.acceptPending();
+    await vi.waitFor(() => expect(fixture.locks.has("thread-1")).toBe(false));
+    expect(
+      fixture.events.filter((event) => event.type === EventType.RUN_FINISHED),
+    ).not.toHaveLength(0);
   } finally {
     vi.useRealTimers();
     await fixture.teardown();

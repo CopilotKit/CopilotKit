@@ -22,6 +22,7 @@ import type { AbstractAgent, AgentSubscriber } from "@ag-ui/client";
 import type { InspectorOpenSource } from "../lib/telemetry.js";
 import type { InspectorLearningSnapshotV1 } from "@copilotkit/shared";
 import { describe, it, test, expect, vi, beforeEach, afterEach } from "vitest";
+import { render } from "lit";
 
 // --- Types for accessing LitElement-private reactive properties ---
 // WebInspectorElement stores these as private Lit reactive properties.
@@ -138,7 +139,7 @@ type MockMemoryStoreState = {
   context: null;
   sessionId: number;
   available: boolean;
-  realtimeStatus: "connecting" | "connected" | "unavailable";
+  realtimeStatus: "connecting" | "connected" | "degraded" | "unavailable";
 };
 
 function createNoopMemoryStore() {
@@ -3522,7 +3523,7 @@ type MemoryStoreState = {
   context: null;
   sessionId: number;
   available: boolean;
-  realtimeStatus: "connecting" | "connected" | "unavailable";
+  realtimeStatus: "connecting" | "connected" | "degraded" | "unavailable";
 };
 
 /**
@@ -3967,11 +3968,11 @@ describe("WebInspectorElement memories — view states", () => {
     };
     const landing = learningPreview(el);
     expect(landing?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     // The Learning pane asks for Learning. It used to borrow the Threads
     // target, so this button copied a Threads prompt and announced itself as
-    // one, on a page headed "Turn every interaction into reusable context"
+    // one, on the Learning landing page
     // (OSS-1151).
     const copy = landing?.querySelector<HTMLButtonElement>(
       '[data-inspector-feature-setup-prompt="memory"]',
@@ -4002,12 +4003,11 @@ describe("WebInspectorElement memories — view states", () => {
       view?.shadowRoot?.querySelector('[data-learning-state="setup"]'),
     ).not.toBeNull();
     expect(view?.shadowRoot?.textContent).toContain(
-      "Waiting for Automatic Learning setup",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(view?.shadowRoot?.textContent).toContain("Copy the setup prompt");
-    expect(view?.shadowRoot?.textContent).toContain(
-      "Set up Automatic Learning",
-    );
+    expect(view?.shadowRoot?.textContent).toContain("Run the setup prompt");
+    expect(view?.shadowRoot?.textContent).not.toContain("will continue");
     expect(
       view?.shadowRoot?.querySelector(".step")?.classList.contains("complete"),
     ).toBe(true);
@@ -4046,7 +4046,7 @@ describe("WebInspectorElement memories — view states", () => {
     await el.updateComplete;
     expect(internals.learningSetupMarker).toBeNull();
     expect(learningPreview(el)?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
   });
 
@@ -4263,6 +4263,37 @@ describe("WebInspectorElement memories — view states", () => {
     el.remove();
   });
 
+  it("shows the plan status without Retry or polling when the Runtime answers 404", async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    const el = await mountMemories(learningCore(fetch));
+    const view = await learningSurface(el);
+
+    await vi.waitFor(() => {
+      expect(
+        view.shadowRoot?.querySelector('[data-learning-state="error"]'),
+      ).not.toBeNull();
+      expect(view.shadowRoot?.textContent).toContain(
+        "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+      );
+    });
+    expect(view.shadowRoot?.textContent).toContain(
+      "Skills you already published keep reaching your agent.",
+    );
+    expect(view.shadowRoot?.textContent).not.toContain(
+      "Learning status unavailable",
+    );
+    expect(
+      Array.from(
+        view.shadowRoot?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+      ).some((button) => button.textContent?.trim() === "Retry"),
+    ).toBe(false);
+    // A 404 is permanent for this Runtime, so the setup poll does not run.
+    expect(
+      (el as unknown as { learningPollTimer: unknown }).learningPollTimer,
+    ).toBeNull();
+    el.remove();
+  });
+
   it("renders the Learning preview when the capability is absent", async () => {
     const core = makeCoreNoIntelligence();
     const el = await mountMemories(core);
@@ -4270,7 +4301,9 @@ describe("WebInspectorElement memories — view states", () => {
     const preview = learningPreview(el);
     const text = preview.textContent ?? "";
     expect(text).toContain("Learning");
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(preview.querySelector("iframe")).not.toBeNull();
     const memoryList = el.shadowRoot?.querySelector("cpk-memory-list");
     expect(
@@ -4284,7 +4317,7 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     expect(learningPreview(el).textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(el.shadowRoot?.querySelector("cpk-memory-list")).toBeNull();
   });
@@ -4318,7 +4351,7 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     expect(learningPreview(el).textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(el.shadowRoot?.querySelector("cpk-memory-list")).toBeNull();
   });
@@ -4346,7 +4379,9 @@ describe("WebInspectorElement memories — view states", () => {
     await el.updateComplete;
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("could not delete memory");
     expect(el.shadowRoot?.querySelector("cpk-memory-list")).toBeNull();
   });
@@ -4363,7 +4398,9 @@ describe("WebInspectorElement memories — view states", () => {
     await el.updateComplete;
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("network down");
     const memoryList = el.shadowRoot?.querySelector("cpk-memory-list");
     expect(memoryList).toBeNull();
@@ -4382,6 +4419,25 @@ describe("WebInspectorElement memories — view states", () => {
     expect(text).not.toContain("reconnecting");
   });
 
+  // The user channel is live, but the project channel is reconnecting. That
+  // is neither "live" nor "offline". The indicator belongs to the legacy
+  // Memory view, so render it on its own.
+  it("shows a distinct 'degraded' indicator when only the project channel is down", async () => {
+    const core = makeCoreWithMemory([], {
+      available: true,
+      realtimeStatus: "degraded",
+    });
+    const el = await mountMemories(core);
+    const host = document.createElement("div");
+    render(el["renderMemoryRealtimeIndicator"](), host);
+
+    expect(host.textContent).not.toContain("offline");
+    expect(host.textContent).toContain("degraded");
+    const indicator = host.querySelector('[data-realtime-status="degraded"]');
+    expect(indicator).not.toBeNull();
+    expect(indicator!.getAttribute("title")).toContain("out of date");
+  });
+
   it("does not expose legacy Memory reconnect state", async () => {
     const core = makeCoreWithMemory([], {
       available: true,
@@ -4390,7 +4446,9 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("reconnecting");
   });
 
@@ -4402,7 +4460,9 @@ describe("WebInspectorElement memories — view states", () => {
     const el = await mountMemories(core);
 
     const text = learningPreview(el).textContent ?? "";
-    expect(text).toContain("Turn every interaction into reusable context.");
+    expect(text).toContain(
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
+    );
     expect(text).not.toContain("offline");
   });
 
@@ -4850,7 +4910,7 @@ describe("WebInspectorElement memories — older-core compat (no getMemoryStore)
       '[data-inspector-locked-feature="memory"]',
     );
     expect(preview?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(preview?.textContent).not.toContain("@copilotkit SDK");
   });
@@ -4865,7 +4925,7 @@ describe("WebInspectorElement memories — older-core compat (no getMemoryStore)
       '[data-inspector-locked-feature="memory"]',
     );
     expect(preview?.textContent).toContain(
-      "Turn every interaction into reusable context.",
+      "Automatic Learning is not offered on current CopilotKit Intelligence plans.",
     );
     expect(preview?.textContent).not.toContain("@copilotkit SDK");
   });

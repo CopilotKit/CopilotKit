@@ -1,6 +1,6 @@
 # CopilotKit Examples
 
-This directory contains 70 consolidated demo repositories showcasing CopilotKit integrations, canvas apps, and showcases.
+This directory contains 71 consolidated demo repositories showcasing CopilotKit integrations, canvas apps, and showcases.
 
 Each example is a self-contained project. To get started:
 
@@ -18,15 +18,15 @@ cd examples/<category>/<name>
 
 > The Intelligence dashboard also links to [Project Manager](./canvas/mastra-pm/), a maintained v2 example covered by the public-example tests.
 
-## Integrations (26)
+## Integrations (27)
 
 Framework integration starters demonstrating CopilotKit with various agent frameworks.
 
 | Example                                                                | Description                                                                          |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [langgraph-python](./integrations/langgraph-python/)                   | Starter template for building AI agents using LangGraph (Python) and CopilotKit      |
-| [langgraph-js](./integrations/langgraph-js/)                           | Starter template for building AI agents using LangGraph (JS) with Turborepo monorepo |
-| [langgraph-fastapi](./integrations/langgraph-fastapi/)                 | Starter template for building AI agents using LangGraph with FastAPI and Poetry      |
+| [langgraph-python](./integrations/langgraph-python/)                   | Starter template for building AI agents using LangChain (Python) and CopilotKit      |
+| [langgraph-js](./integrations/langgraph-js/)                           | Starter template for building AI agents using LangChain (JS) with Turborepo monorepo |
+| [langgraph-fastapi](./integrations/langgraph-fastapi/)                 | Starter template for building AI agents using LangChain with FastAPI and Poetry      |
 | [mastra](./integrations/mastra/)                                       | Starter template for building AI agents using Mastra and CopilotKit                  |
 | [crewai-flows](./integrations/crewai-flows/)                           | Starter template for building AI agents using CrewAI Flows (uv-based)                |
 | [llamaindex](./integrations/llamaindex/)                               | Starter template with a LlamaIndex investment analyst agent                          |
@@ -36,6 +36,7 @@ Framework integration starters demonstrating CopilotKit with various agent frame
 | [ms-agent-framework-dotnet](./integrations/ms-agent-framework-dotnet/) | CopilotKit with Microsoft Agent Framework (.NET/C#, AG-UI protocol)                  |
 | [strands-python](./integrations/strands-python/)                       | Starter template with a Strands investment analyst agent                             |
 | [strands-typescript](./integrations/strands-typescript/)               | Starter template using AWS Strands (TypeScript), AG-UI, and CopilotKit               |
+| [cloudflare-agents](./integrations/cloudflare-agents/)                 | Starter template using Cloudflare Agents (Workers + Durable Objects) and CopilotKit  |
 | [mcp-apps](./integrations/mcp-apps/)                                   | Integration of MCP Apps with CopilotKit using Three.js                               |
 | [adk](./integrations/adk/)                                             | Starter template using Google ADK with an investment analyst agent                   |
 | [adk-angular](./integrations/adk-angular/)                             | Angular starter with a Node runtime and Python Google ADK agent                      |

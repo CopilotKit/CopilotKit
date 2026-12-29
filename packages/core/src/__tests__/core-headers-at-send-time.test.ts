@@ -196,13 +196,124 @@ describe("headers at send time", () => {
         throw new Error("x");
       },
     });
+
+    agent.threadId = "thread-1";
+
     const onError = vi.fn();
     core.subscribe({ onError });
+
     const result = await core.runAgent({ agent: core.getAgent("mine")! });
+
     expect(result).toEqual({ result: undefined, newMessages: [] });
-    await vi.waitFor(() => expect(onError).toHaveBeenCalled());
     expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError.mock.calls[0]![0].code).toBe("header_resolution_failed");
+    expect(onError.mock.calls[0]![0]).toMatchObject({
+      code: "header_resolution_failed",
+      context: {
+        agentId: "mine",
+        threadId: "thread-1",
+        source: "headers",
+      },
+    });
+    expect(calls.some((c) => c.url === "http://other.test/agent")).toBe(false);
+  });
+
+  it("reports the originating thread when headers fail after a thread switch", async () => {
+    const agent = new HttpAgent({ url: "http://other.test/agent" });
+
+    let rejectHeaders!: (reason: Error) => void;
+    const builder = vi.fn(
+      () =>
+        new Promise<Record<string, string>>((_, reject) => {
+          rejectHeaders = reject;
+        }),
+    );
+
+    const core = new CopilotKitCore({
+      agents__unsafe_dev_only: { mine: agent },
+      headers: builder,
+    });
+
+    agent.threadId = "thread-a";
+
+    const onError = vi.fn();
+    core.subscribe({ onError });
+
+    const run = core.runAgent({ agent: core.getAgent("mine")! });
+
+    expect(builder).toHaveBeenCalledTimes(1);
+
+    agent.threadId = "thread-b";
+    rejectHeaders(new Error("headers failed"));
+
+    await run;
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]![0]).toMatchObject({
+      code: "header_resolution_failed",
+      context: {
+        agentId: "mine",
+        threadId: "thread-a",
+        source: "headers",
+      },
+    });
+    expect(calls.some((c) => c.url === "http://other.test/agent")).toBe(false);
+  });
+
+  it("preserves error context for concurrent runs sharing a failing builder", async () => {
+    const first = new HttpAgent({ url: "http://other.test/agent" });
+    const second = new HttpAgent({ url: "http://other.test/agent" });
+
+    let rejectHeaders!: (reason: Error) => void;
+    const builder = vi.fn(
+      () =>
+        new Promise<Record<string, string>>((_, reject) => {
+          rejectHeaders = reject;
+        }),
+    );
+
+    const core = new CopilotKitCore({
+      agents__unsafe_dev_only: { first, second },
+      headers: builder,
+    });
+
+    first.threadId = "thread-a";
+    second.threadId = "thread-b";
+
+    const onError = vi.fn();
+    core.subscribe({ onError });
+
+    const firstRun = core.runAgent({ agent: core.getAgent("first")! });
+    const secondRun = core.runAgent({ agent: core.getAgent("second")! });
+
+    expect(builder).toHaveBeenCalledTimes(1);
+
+    rejectHeaders(new Error("headers failed"));
+    await Promise.all([firstRun, secondRun]);
+
+    expect(onError).toHaveBeenCalledTimes(2);
+
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "header_resolution_failed",
+        context: {
+          agentId: "first",
+          threadId: "thread-a",
+          source: "headers",
+        },
+      }),
+    );
+
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "header_resolution_failed",
+        context: {
+          agentId: "second",
+          threadId: "thread-b",
+          source: "headers",
+        },
+      }),
+    );
+
     expect(calls.some((c) => c.url === "http://other.test/agent")).toBe(false);
   });
 });

@@ -12,8 +12,8 @@ function getFrameworkNames(integrations: ReturnType<typeof getIntegrations>) {
   return integrations
     .filter((i) => i.deployed)
     .map((i) => {
-      // Group LangGraph variants under "LangGraph"
-      const name = i.name.startsWith("LangGraph") ? "LangGraph" : i.name;
+      // Group LangChain variants under "LangChain"
+      const name = i.name.startsWith("LangChain") ? "LangChain" : i.name;
       if (seen.has(name)) return null;
       seen.add(name);
       return name;

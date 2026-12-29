@@ -1,4 +1,4 @@
-# QA: Pre-Built Sidebar — LangGraph (Python)
+# QA: Pre-Built Sidebar — LangChain (Python)
 
 ## Prerequisites
 

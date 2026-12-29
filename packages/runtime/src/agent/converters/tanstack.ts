@@ -22,6 +22,7 @@ import { createStateEventNormalizer } from "../state-delta";
 import {
   aggregateRunUsage,
   collectStandardRunFinishedDetails,
+  standardUsageEntries,
   getNonEmptyString,
   getTokenCount,
   isRecord,
@@ -442,6 +443,7 @@ export async function* convertTanStackStream(
     // wrapper emits a terminal RUN_ERROR. Without this a failed run (e.g. a
     // provider 4xx) would finish empty with no indication of what went wrong.
     if (type === "RUN_ERROR") {
+      collectTanStackRunErrorUsage(raw, runFinishedDetails);
       throw new Error(
         typeof raw.message === "string" ? raw.message : "TanStack AI run error",
       );
@@ -619,10 +621,7 @@ function collectTanStackRunFinishedDetails(
 ): void {
   if (!details) return;
 
-  const fallbackIdentity = {
-    provider: getNonEmptyString(event.provider),
-    model: getNonEmptyString(event.model),
-  };
+  const fallbackIdentity = tanStackIdentity(event);
   collectStandardRunFinishedDetails(event, details, fallbackIdentity);
 
   // TanStack's native finish reason becomes AG-UI terminal metadata.
@@ -633,6 +632,40 @@ function collectTanStackRunFinishedDetails(
     };
   }
 
+  collectTanStackNativeUsage(event, details, fallbackIdentity);
+}
+
+/**
+ * Keeps the usage a failing TanStack turn reports, standard or native, so the
+ * wrapper's RUN_ERROR carries every token the run spent. Metadata is left
+ * alone: it belongs to the run's finished turns.
+ */
+function collectTanStackRunErrorUsage(
+  event: Record<string, unknown>,
+  details?: AgentRunFinishedDetails,
+): void {
+  if (!details) return;
+  const fallbackIdentity = tanStackIdentity(event);
+  aggregateRunUsage(details, standardUsageEntries(event, fallbackIdentity));
+  collectTanStackNativeUsage(event, details, fallbackIdentity);
+}
+
+function tanStackIdentity(event: Record<string, unknown>): {
+  provider?: string;
+  model?: string;
+} {
+  return {
+    provider: getNonEmptyString(event.provider),
+    model: getNonEmptyString(event.model),
+  };
+}
+
+/** Maps TanStack's native `usage` object (promptTokens, ...) to AG-UI counts. */
+function collectTanStackNativeUsage(
+  event: Record<string, unknown>,
+  details: AgentRunFinishedDetails,
+  fallbackIdentity: { provider?: string; model?: string },
+): void {
   const usage = event.usage;
 
   if (Array.isArray(usage)) {
@@ -655,6 +688,7 @@ function collectTanStackRunFinishedDetails(
       totalTokens: getTokenCount(usage.totalTokens),
       reasoningTokens: getTokenCount(completionDetails.reasoningTokens),
       cachedInputTokens: getTokenCount(promptDetails.cachedTokens),
+      cacheWriteInputTokens: getTokenCount(promptDetails.cacheWriteTokens),
     },
   ]);
 }

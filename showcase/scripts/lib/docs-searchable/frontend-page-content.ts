@@ -30,18 +30,24 @@ export function getFrontendCanonicalSlug(
     : slugPath;
 }
 
-const FRONTEND_REFERENCE_SLUGS = {
+/**
+ * Each frontend's reference docs: a path on this site, or an absolute URL
+ * when the reference lives elsewhere.
+ */
+const FRONTEND_REFERENCE_HREFS = {
   // A React SPA uses the root React reference unchanged.
-  "react-spa": "reference",
-  vue: "reference/vue",
-  "react-native": "reference/react-native",
-  angular: "reference/angular",
-  slack: "reference/channels",
-  teams: "reference/channels",
+  "react-spa": "/reference",
+  vue: "/reference/vue",
+  "react-native": "/reference/react-native",
+  angular: "/reference/angular",
+  // The Dart API docs are on pub.dev, pinned to the version the guide installs.
+  flutter: "https://pub.dev/documentation/copilotkit_flutter/0.1.0/",
+  slack: "/reference/channels",
+  teams: "/reference/channels",
 } satisfies Record<FrontendPageId, string>;
 
-export function getFrontendReferenceSlug(id: FrontendPageId): string {
-  return FRONTEND_REFERENCE_SLUGS[id];
+export function getFrontendReferenceHref(id: FrontendPageId): string {
+  return FRONTEND_REFERENCE_HREFS[id];
 }
 
 function getChannelGuidePages(
@@ -96,18 +102,31 @@ const NON_PAGE_ROOTS = new Set(["frontends", "channels", "integrations"]);
 export function frontendHasPage(id: FrontendId, slugPath: string): boolean {
   const slug = slugPath.split("/").filter(Boolean).join("/");
   if (NON_PAGE_ROOTS.has(slug.split("/")[0])) return false;
-  if (id === "react" || id === "react-spa") {
-    // A root page or, through its route group, a shared one.
-    return slug !== "" && loadDoc(slug) !== null;
-  }
+  const isReact = id === "react" || id === "react-spa";
   const folders = isChannelFrontend(id)
     ? [`frontends/${id}`, "channels"]
     : [`frontends/${id}`];
-  if (folders.some((folder) => loadDoc(slug ? `${folder}/${slug}` : folder))) {
+  if (
+    !isReact &&
+    folders.some((folder) => loadDoc(slug ? `${folder}/${slug}` : folder))
+  ) {
     return true;
   }
-  return slug !== "" && loadDoc(`${SHARED_GROUP}/${slug}`) !== null;
+  if (slug === "") return false;
+  const doc = loadDoc(isReact ? slug : `${SHARED_GROUP}/${slug}`);
+  return doc !== null && (doc.fm.surfaces?.includes(SURFACES[id]) ?? true);
 }
+
+const SURFACES = {
+  react: "web",
+  "react-spa": "web",
+  vue: "web",
+  angular: "web",
+  "react-native": "mobile",
+  flutter: "mobile",
+  slack: "channel",
+  teams: "channel",
+} satisfies Record<FrontendId, "web" | "mobile" | "channel">;
 
 function filterFrontendNavNodes(id: FrontendId, nodes: NavNode[]): NavNode[] {
   const filtered: NavNode[] = [];
@@ -158,11 +177,16 @@ export function buildAppFrontendNavTree(id: FrontendPageId): NavNode[] {
       id,
       buildFrameworkNav(getDocsFolder(ROOT_FRAMEWORK)),
     ),
-    {
-      type: "page",
-      title: "Reference docs",
-      slug: getFrontendReferenceSlug(id),
-      href: `/${getFrontendReferenceSlug(id)}`,
-    },
+    referenceRow(getFrontendReferenceHref(id)),
   ];
+}
+
+/** An off-site reference has no page here, so its row has no slug. */
+function referenceRow(href: string): NavNode {
+  return {
+    type: "page",
+    title: "Reference docs",
+    slug: href.startsWith("/") ? href.slice(1) : "",
+    href,
+  };
 }

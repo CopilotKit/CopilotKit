@@ -72,7 +72,7 @@ need to read private packages; public packages work anonymously via the GHCR
 | `pin`             | Pin a service to a specific image digest.                                                                                                        |
 | `env-diff`        | Diff two envs; exits 1 on drift.                                                                                                                 |
 | `resolve-digest`  | Resolve an image tag (e.g. `:latest`) to its `sha256:` digest.                                                                                   |
-| `lint-prod`       | CI gate (advisory): warn if any prod service is not digest-pinned. `--exit-zero` for advisory mode, `--format json` for machine-readable output. |
+| `lint-prod`       | Verify production image pins and the `docs-v2` Git revision. Use `--exit-zero` for advisory mode or `--format json` for machine-readable output. |
 
 Run any subcommand with `--help` for full flag list.
 
@@ -104,9 +104,9 @@ showcase/bin/railway env-diff staging production
 #   service showcase-shell: digest sha256:abc != sha256:def
 #   ...
 
-# 2. Lint prod to confirm baseline is pinned.
+# 2. Verify production image pins and the active docs-v2 revision.
 showcase/bin/railway lint-prod
-# OK: all production services digest-pinned.
+# OK: production image pins and docs-v2 Git revision verified.
 
 # 3. Capture a "before" snapshot in case we need to roll back.
 showcase/bin/railway snapshot --env production --output before-promote.yaml
@@ -159,15 +159,13 @@ review-gated delivery, not automatic production deployment.
 `.github/workflows/showcase_lint_prod.yml` runs `bin/railway lint-prod` on
 every PR that touches `showcase/**`.
 
-**Currently advisory** — the workflow passes `--exit-zero`, so findings print
-to the job log but do not fail the PR. This lets us soak the check against
-real production state before turning it into a hard gate. Once we've built
-confidence the findings are clean, remove `--exit-zero` from the workflow to
-flip the check to enforcing (exit 1 on drift).
+The PR audit uses `--exit-zero` to report findings without blocking the PR.
+The post-promotion gate fails on findings.
 
-Long-term contract: every production service must be pinned to an immutable
-`ghcr.io/...@sha256:...` digest, and the lint job will fail any PR that
-drifts away from that.
+Production services require an immutable image digest. The `docs-v2` service
+builds directly from `CopilotKit/CopilotKit` on the `2.0.0` branch. The audit
+requires a successful active deployment from that source and reports its full
+Git commit.
 
 ### Visibility surfaces
 
@@ -181,9 +179,8 @@ Two human-facing surfaces render the audit result every run:
    `<!-- lint-prod-sticky-comment -->` so re-runs update the same comment
    instead of creating duplicates.
 
-Both surfaces show the same content: a one-line status, a table of the
-unpinned services (only — `pinned` services are not enumerated), and a
-Pacific-time run timestamp with the finding count.
+Both surfaces report findings, the active `docs-v2` Git commit when verified,
+and the run timestamp in Pacific time.
 
 ### Machine-readable output
 
@@ -198,6 +195,10 @@ Pacific-time run timestamp with the finding count.
   "timestamp": "2026-05-27T18:00:00Z"
 }
 ```
+
+For branch-backed `docs-v2`, status is `git-revision` or
+`unverified-git-revision`. The `revision` field contains the verified commit
+or `null` when verification fails.
 
 The CI workflow uses this shape to render the step summary and PR comment.
 The `findings` count is also written to `$GITHUB_OUTPUT` so downstream jobs

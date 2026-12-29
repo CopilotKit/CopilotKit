@@ -1,4 +1,4 @@
-# QA: Shared State (Reading) — LangGraph (Python)
+# QA: Shared State (Reading) — LangChain (Python)
 
 ## Prerequisites
 

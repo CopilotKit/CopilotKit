@@ -132,15 +132,17 @@ showcase-iso<N>-aimock` + DOM/probe text):
 
 6. **aimock matcher semantics** (for `/v1/responses` after `responsesInputToMessages`
    transform; identical to `/v1/chat/completions`):
-   | Match key | Semantics |
-   |------------------|------------------------------------------------------------------------|
-   | `userMessage` | substring on the last `role:"user"` message |
-   | `toolCallId` | strict equality vs last `role:"tool"` `tool_call_id` (FRAGILE — backend ID-rewrite breaks this) |
-   | `hasToolResult` | boolean: any `role:"tool"` message present |
-   | `turnIndex` | integer: count of `role:"assistant"` messages |
-   | `context` | equality vs `x-aimock-context` header |
 
-   First-match-wins. Order entries specific-before-generic.
+   | Match key       | Semantics                                                                                                          |
+   | --------------- | ------------------------------------------------------------------------------------------------------------------ |
+   | `userMessage`   | substring on the last `role:"user"` message                                                                        |
+   | `toolCallId`    | The final message must have role `tool` and the exact `tool_call_id`. Backend ID rewrites can break this match.    |
+   | `hasToolResult` | Whether a `tool` message appears after the latest user message. Checks all messages when there is no user message. |
+   | `turnIndex`     | integer: count of `role:"assistant"` messages                                                                      |
+   | `context`       | equality vs `x-aimock-context` header                                                                              |
+
+   Give each tool phase distinct match criteria. Order more specific entries
+   first when overlapping matches have the same positional criteria.
 
 7. **aimock caches fixtures at container startup.** Editing a fixture in a live
    stack requires `docker restart showcase-iso<N>-aimock` to reload. Fresh

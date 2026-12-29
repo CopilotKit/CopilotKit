@@ -1,7 +1,12 @@
 import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { z } from "zod";
-import type { AssistantMessage, Message, ToolMessage } from "@ag-ui/core";
+import type {
+  AssistantMessage,
+  Message,
+  ToolMessage,
+  UserMessage,
+} from "@ag-ui/core";
 import { CopilotChatMessageView } from "../CopilotChatMessageView";
 import { CopilotChatToolCallsView } from "../CopilotChatToolCallsView";
 import { CopilotChatConfigurationProvider } from "../../../providers/CopilotChatConfigurationProvider";
@@ -49,6 +54,24 @@ const think = (id: string, content: string): Message => ({
 const folded = (id: string) =>
   document.querySelector(`[data-message-id="${id}"]`)!.closest("[inert]") !==
   null;
+
+/** How the `"turn"` display treats a message's text: reply or narration. */
+const workText = (id: string) =>
+  document.querySelector(`[data-message-id="${id}"] [data-work-text]`)!;
+
+const lookup: AssistantMessage = {
+  ...callMessage("a"),
+  content: "Let me look that up.",
+};
+
+/** The reply answers, looks once more, then ends on a card of its own. */
+const answerThenCard: Message[] = [
+  lookup,
+  result("a"),
+  { ...callMessage("b"), content: "Mount Kilimanjaro is 5,895 m." },
+  result("b"),
+  callMessage("w", "weather"),
+];
 
 const weather = defineToolCallRenderer({
   name: "weather",
@@ -170,6 +193,57 @@ describe("getTurnWork", () => {
     const turn = getTurnWork(messages, layouts).get("u1")!;
     expect([...turn.workMessageIds]).toEqual(["m-a"]);
     expect(turn.reasoningIds).toEqual([]);
+  });
+
+  it("keeps the answer written before a rendered card as the reply", () => {
+    const messages = [question, ...answerThenCard];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    const turn = getTurnWork(messages, layouts).get("u1")!;
+    expect(turn.replyTextMessageId).toBe("m-b");
+    expect(turn.workMessageIds.has("m-a")).toBe(true);
+    // The card stays in place, so the summary counts only what it folds.
+    expect(turn.calls.map((entry) => entry.toolCall.id)).toEqual(["a", "b"]);
+  });
+
+  it("keeps thinking that follows a rendered card inside the work", () => {
+    const messages = [
+      question,
+      callMessage("a"),
+      result("a"),
+      callMessage("w", "weather"),
+      result("w"),
+      think("r9", "That answers it."),
+      say("t4", "Done."),
+    ];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    const turn = getTurnWork(messages, layouts).get("u1")!;
+    expect(turn.workMessageIds.has("r9")).toBe(true);
+    expect(turn.calls.map((entry) => entry.toolCall.id)).toEqual(["a"]);
+  });
+
+  it("leaves a rendered card with its own text out of the work", () => {
+    const ask: AssistantMessage = {
+      ...callMessage("w", "weather"),
+      content: "Which city?",
+    };
+    const messages = [question, lookup, result("a"), ask];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    const turn = getTurnWork(messages, layouts).get("u1")!;
+    // The card's text is the reply, so the text before it was narration.
+    expect([...turn.workMessageIds]).toEqual(["m-a"]);
+    expect(turn.replyTextMessageId).toBeUndefined();
+  });
+
+  it("gives a reply whose only call is a rendered card no work", () => {
+    const messages = [
+      question,
+      callMessage("w", "weather"),
+      result("w"),
+      { id: "u2", role: "user", content: "Paris." } satisfies Message,
+      say("t", "Sunny."),
+    ];
+    const layouts = getToolCallLayouts(messages, messages, names);
+    expect(getTurnWork(messages, layouts).has("u1")).toBe(false);
   });
 });
 
@@ -501,6 +575,30 @@ describe("CopilotChatMessageView toolCallDisplay", () => {
         .getAttribute("data-work-text"),
     ).toBe("reply");
   });
+
+  it("keeps the answer before a rendered card visible in turn", () => {
+    renderView([question, ...answerThenCard], { toolCallDisplay: "turn" });
+    expect(workText("m-b").getAttribute("data-work-text")).toBe("reply");
+    expect(workText("m-b").closest("[inert]")).toBeNull();
+    expect(workText("m-a").getAttribute("data-work-text")).toBe("narration");
+    expect(workText("m-a").closest("[inert]")).not.toBeNull();
+    expect(screen.getByTestId("weather-card").closest("[inert]")).toBeNull();
+    expect(screen.getByTestId("copilot-work-summary").textContent).toContain(
+      "Used 2 tools",
+    );
+  });
+
+  it("shows no work summary for a reply whose only call is a rendered card", () => {
+    renderView([question, callMessage("w", "weather"), result("w")], {
+      toolCallDisplay: "turn",
+    });
+    expect(screen.getByTestId("weather-card").closest("[inert]")).toBeNull();
+    // Nothing folded, so the summary stays collapsed instead of offering a
+    // "Used 1 tool" toggle that opens nothing.
+    expect(
+      screen.getByTestId("copilot-work-summary").closest("[inert]"),
+    ).not.toBeNull();
+  });
 });
 
 describe("CopilotChatWorkSummary timing", () => {
@@ -549,6 +647,67 @@ describe("CopilotChatWorkSummary timing", () => {
     vi.setSystemTime(190_000);
     rerender(view(finished, { toolCallDisplay: "turn", isRunning: false }));
     expect(summary()).toContain("Worked for 10s");
+  });
+
+  it("keeps a queued message out of the reply it waits on, and out of its timing", () => {
+    const followUp: UserMessage = { id: "u2", role: "user", content: "And?" };
+    const paused = [question, callMessage("a")];
+    const { rerender } = renderView([question], {
+      toolCallDisplay: "turn",
+      isRunning: true,
+    });
+
+    // The run pauses on a card and the user sends a follow-up meanwhile.
+    vi.setSystemTime(5_000);
+    rerender(
+      view(paused, {
+        toolCallDisplay: "turn",
+        isRunning: true,
+        queuedMessages: [followUp],
+      }),
+    );
+    // The paused reply stays open and working; nothing works under the
+    // queued message, which sits after the reply.
+    const summaries = screen.getAllByTestId("copilot-work-summary");
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]!.getAttribute("data-state")).toBe("working");
+    expect(summaries[0]!.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      summaries[0]!.compareDocumentPosition(screen.getByText("And?")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Three minutes on the card, then the run ends and the follow-up is sent.
+    vi.setSystemTime(185_000);
+    rerender(
+      view(finished, {
+        toolCallDisplay: "turn",
+        isRunning: false,
+        queuedMessages: [followUp],
+      }),
+    );
+    rerender(
+      view([...finished, followUp], {
+        toolCallDisplay: "turn",
+        isRunning: true,
+      }),
+    );
+    vi.setSystemTime(190_000);
+    rerender(
+      view(
+        [
+          ...finished,
+          followUp,
+          callMessage("b"),
+          result("b"),
+          say("t2", "Ok."),
+        ],
+        { toolCallDisplay: "turn", isRunning: false },
+      ),
+    );
+    // The follow-up's reply took 5s; the wait on the card is not in it.
+    const [, followUpSummary] = screen.getAllByTestId("copilot-work-summary");
+    expect(followUpSummary!.textContent).toContain("Worked for 5s");
   });
 });
 

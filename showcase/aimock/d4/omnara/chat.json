@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "description": "D4 chat round-trip fixture for Omnara"
+  },
+  "fixtures": [
+    {
+      "match": {
+        "userMessage": "please respond with a brief greeting",
+        "context": "omnara"
+      },
+      "response": {
+        "content": "Hello! How can I help you today?"
+      }
+    }
+  ]
+}

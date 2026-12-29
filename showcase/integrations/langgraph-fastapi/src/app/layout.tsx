@@ -4,7 +4,7 @@ import "./globals.css";
 import { themeScript } from "../../_shared/ts/theme";
 
 export const metadata: Metadata = {
-  title: "CopilotKit Showcase — LangGraph (FastAPI)",
+  title: "CopilotKit Showcase — LangChain (Python, FastAPI)",
 };
 
 export default function RootLayout({

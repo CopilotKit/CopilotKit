@@ -81,7 +81,7 @@ describe("resolveScopes", () => {
 
   it("rejects an unknown scope and names the valid selectors", () => {
     expect(() => resolveScopes("runtime")).toThrow(
-      /Unknown scope: runtime\. Valid scopes: .*intelligence-mastra, all/,
+      /Unknown scope: runtime\. Valid scopes: .*intelligence-mastra, svelte, all/,
     );
   });
 
