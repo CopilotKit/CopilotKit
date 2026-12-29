@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+} from "react";
 import type { AbstractAgent, AgentSubscriber } from "@ag-ui/client";
 import {
   COPILOTKIT_FORWARDED_PROPS_KEY,
@@ -380,8 +386,9 @@ export function useGenerativeUIRoot(
 
   // The core of the last commit. The agent subscriptions and the function
   // calls outlive a `ui`, so a run under way moves to the new manager.
+  // Set in an insertion effect, because the agent watcher below reads it.
   const coreRef = useRef<typeof core>(null);
-  useEffect(() => {
+  useInsertionEffect(() => {
     const previous = coreRef.current;
     if (core && previous) {
       core.manager.setActiveThread(previous.manager.getActiveThread());
@@ -478,7 +485,12 @@ export function useGenerativeUIRoot(
 
   const watcherRef = useRef<ReturnType<typeof createAgentWatcher> | null>(null);
   const enabled = core !== null;
-  useEffect(() => {
+  // A child can start a run in its own mount effect, and that run keeps the
+  // subscribers that the agent has at that moment. The insertion effects of a
+  // commit run before all its layout effects and effects, so the watcher is
+  // there first. To subscribe during rendering would leak the subscriptions of
+  // a render that React discards.
+  useInsertionEffect(() => {
     if (!enabled) return;
     const watcher = createAgentWatcher({
       // The named targets show the surfaces of the thread that runs.

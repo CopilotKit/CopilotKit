@@ -1,4 +1,4 @@
-import React, { StrictMode, useState } from "react";
+import React, { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import {
   envelopeToManifest,
   GENERATIVE_UI_ACTIVITY_TYPE,
   GENERATIVE_UI_AGENT_FUNCTION_CALLS,
+  GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
   randomUUID,
   readCopilotKitUIEnvelope,
 } from "@copilotkit/shared";
@@ -879,6 +880,71 @@ describe("useGenerativeUIRoot", () => {
         activityType: GENERATIVE_UI_ACTIVITY_TYPE,
         content: { ...buttonSurface(surfaceId) },
       });
+
+    it.each([
+      ["an effect", useEffect],
+      ["a layout effect", useLayoutEffect],
+    ])(
+      "reads a run that a child starts in %s when it mounts",
+      async (_label, useMountEffect) => {
+        CapturingAgent.inputs = [];
+        const agent = new CapturingAgent();
+        const handler = vi.fn<CouponHandler>(() => "ok");
+        let runtime: GenerativeUIRuntime | null = null;
+        let pending: Promise<unknown> | undefined;
+        function Starter() {
+          runtime = useGenerativeUIRuntime();
+          useMountEffect(() => {
+            pending = agent.runAgent();
+          }, []);
+          return null;
+        }
+        render(
+          <CopilotKitProvider
+            agents__unsafe_dev_only={{ default: agent }}
+            generativeUI={{ ui }}
+          >
+            <Coupon handler={handler} />
+            <Starter />
+          </CopilotKitProvider>,
+        );
+        await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+        agent.emit(runStartedEvent());
+        agent.emit(surfaceEvent());
+        agent.emit(
+          activitySnapshotEvent({
+            messageId: "activity-call",
+            activityType: GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
+            content: {
+              functionCallId: "call-1",
+              callFunction: { "@call": "applyCoupon", args: { code: "SAVE" } },
+            },
+          }),
+        );
+        // The surface streams before this first run ends.
+        await waitFor(() =>
+          expect(runtime?.manager.getSurfaceForTarget("chat")?.surfaceId).toBe(
+            "s1",
+          ),
+        );
+        agent.emit(runFinishedEvent());
+        await pending;
+        // The call gets its answer from this run. While agent calls are off,
+        // the answer is an error, and the handler does not run.
+        await waitFor(() =>
+          expect(
+            agent.messages.filter(({ role }) => role === "developer"),
+          ).toEqual([
+            expect.objectContaining({
+              content: expect.stringContaining('"functionCallId":"call-1"'),
+            }),
+          ]),
+        );
+        expect(handler.mock.calls).toEqual(
+          GENERATIVE_UI_AGENT_FUNCTION_CALLS ? [[{ code: "SAVE" }]] : [],
+        );
+      },
+    );
 
     it("makes the thread of the run active, so a named target shows its surface", async () => {
       const { runtime, agent } = setup();
