@@ -54,6 +54,11 @@ export interface DiscordAdapterOptions {
   /** When set, slash commands register to this guild instantly (dev); else global. */
   guildId?: string;
   interruptEventNames?: ReadonlySet<string>;
+  /**
+   * Let replies notify `@everyone`, `@here` and roles. Default false: only
+   * mentions of single users (and the reply ping) notify.
+   */
+  allowChannelMentions?: boolean;
 }
 
 /**
@@ -155,6 +160,9 @@ export class DiscordAdapter implements PlatformAdapter {
       new Client({
         intents: [...DISCORD_DEFAULT_INTENTS],
         partials: [...DISCORD_DEFAULT_PARTIALS],
+        ...(opts.allowChannelMentions
+          ? {}
+          : { allowedMentions: { parse: ["users"], repliedUser: true } }),
       });
     this.rest =
       injected?.rest ??

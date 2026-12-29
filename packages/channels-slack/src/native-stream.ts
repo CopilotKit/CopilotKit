@@ -47,6 +47,10 @@ import {
   renderContextOpener,
 } from "./auto-close-streaming.js";
 import type { OpenMarkdownContext } from "./auto-close-streaming.js";
+import {
+  neutralizeChannelMentions,
+  withoutUnfinishedMention,
+} from "./channel-mentions.js";
 
 /** A minimal `{ append(fullText), finish() }` streaming sink. */
 export interface TextStream {
@@ -115,6 +119,12 @@ export interface NativeMessageStreamConfig {
    * that is not.
    */
   truncationMarker?: string;
+  /**
+   * Send channel-wide mentions (`<!channel>`, …) as plain text. A trailing
+   * part that could still become one is held back until more text arrives or
+   * the stream finishes. Default false.
+   */
+  neutralizeMentions?: boolean;
 }
 
 /**
@@ -320,6 +330,9 @@ function renderContextCloser(
 }
 
 export class NativeMessageStream implements TextStream {
+  /** The accumulated text as given to {@link append}. */
+  private fullText = "";
+  /** The part of `fullText` that may be sent. */
   private buffer = "";
   private queue: Promise<void> = Promise.resolve();
   private lastFlushedAt = 0;
@@ -361,6 +374,7 @@ export class NativeMessageStream implements TextStream {
   private readonly messageByteLimit: number;
   private readonly maxMessages: number;
   private readonly truncationMarker: string;
+  private readonly neutralizeMentions: boolean;
 
   constructor(config: NativeMessageStreamConfig) {
     this.transport = config.transport;
@@ -373,6 +387,7 @@ export class NativeMessageStream implements TextStream {
       config.messageByteLimit ?? DEFAULT_MESSAGE_BYTE_LIMIT;
     this.maxMessages = config.maxMessages ?? DEFAULT_MAX_MESSAGES;
     this.truncationMarker = config.truncationMarker ?? TRUNCATION_MARKER;
+    this.neutralizeMentions = config.neutralizeMentions ?? false;
   }
 
   /** The first streamed message's ts (or the fallback's), available after finish(). */
@@ -385,8 +400,11 @@ export class NativeMessageStream implements TextStream {
       this.legacy.append(fullText);
       return;
     }
-    if (fullText === this.buffer) return;
-    this.buffer = fullText;
+    if (fullText === this.fullText) return;
+    this.fullText = fullText;
+    this.buffer = this.neutralizeMentions
+      ? neutralizeChannelMentions(withoutUnfinishedMention(fullText))
+      : fullText;
     this.scheduleFlush();
   }
 
@@ -417,6 +435,10 @@ export class NativeMessageStream implements TextStream {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = undefined;
+    }
+    // Nothing follows, so release what append() held back.
+    if (this.neutralizeMentions) {
+      this.buffer = neutralizeChannelMentions(this.fullText);
     }
     this.enqueueFlush();
     // Drain the queue even when a prior strict append rejected it, so we still
@@ -886,7 +908,7 @@ export class NativeMessageStream implements TextStream {
     );
     this.onStartFailure?.(err);
     const legacy = this.makeFallback();
-    legacy.append(this.buffer);
+    legacy.append(this.fullText);
     this.legacy = legacy;
   }
 }

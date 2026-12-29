@@ -91,6 +91,12 @@ DMs), so a single `onMention` handler covers most use cases.
 > **Guild-scoped commands** (with `guildId`) register instantly — use them
 > during development and switch to global for production.
 
+### Channel-wide mentions (opt-in)
+
+Replies can mention single users (`<@ID>`). By default they do not notify
+`@everyone`, `@here` or roles. Pass `allowChannelMentions: true` to `discord()`
+to let them notify.
+
 ### Privileged intents
 
 The adapter requests **two** privileged gateway intents — `MessageContent` and

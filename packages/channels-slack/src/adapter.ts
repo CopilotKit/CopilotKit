@@ -59,6 +59,7 @@ import type { AssistantHandle } from "./assistant.js";
 import { autoCloseOpenMarkdown } from "./auto-close-streaming.js";
 import { slackFallbackText } from "./native-codec.js";
 import { markdownToMrkdwn } from "./markdown-to-mrkdwn.js";
+import { neutralizePayloadMentions } from "./channel-mentions.js";
 import { DM_SCOPE, resolveSlackRespondToOptions } from "./types.js";
 import type {
   ConversationKey,
@@ -90,6 +91,12 @@ export interface SlackAdapterOptions {
    * per-message ceiling is reached. See {@link ReplyContinuationOptions}.
    */
   replyContinuation?: ReplyContinuationOptions;
+  /**
+   * Let replies notify a whole channel or user group (`<!channel>`, `<!here>`,
+   * `<!everyone>`, `<!subteam^…>`). Default false: they are sent as plain text.
+   * Mentions of single users always work.
+   */
+  allowChannelMentions?: boolean;
   /**
    * Assistant-pane behavior ("Agents & AI Apps"). ON by default — the pane
    * activates whenever the app's Slack config has the toggle (see the README),
@@ -415,7 +422,7 @@ export class SlackAdapter implements PlatformAdapter {
     const args: ChatPostMessageArguments = accent
       ? { ...base, attachments: [{ color: accent, blocks }] }
       : { ...base, blocks };
-    const res = await this.client.chat.postMessage(args);
+    const res = await this.client.chat.postMessage(this.outgoing(args));
     return {
       id: res.ts as string,
       channel: t.channel,
@@ -443,7 +450,14 @@ export class SlackAdapter implements PlatformAdapter {
           text: summary,
           blocks,
         };
-    await this.client.chat.update(args);
+    await this.client.chat.update(this.outgoing(args));
+  }
+
+  /** Apply the `allowChannelMentions` option to an outgoing message. */
+  private outgoing<T>(message: T): T {
+    return this.opts.allowChannelMentions
+      ? message
+      : neutralizePayloadMentions(message);
   }
 
   async stream(
@@ -458,13 +472,15 @@ export class SlackAdapter implements PlatformAdapter {
     const makeLegacy = (): TextStream =>
       new ChunkedMessageStream({
         postPlaceholder: async (text) => {
-          const posted = await this.client.chat.postMessage({
-            channel: t.channel,
-            thread_ts: t.threadTs,
-            text,
-            unfurl_links: false,
-            unfurl_media: false,
-          });
+          const posted = await this.client.chat.postMessage(
+            this.outgoing({
+              channel: t.channel,
+              thread_ts: t.threadTs,
+              text,
+              unfurl_links: false,
+              unfurl_media: false,
+            }),
+          );
           if (!posted.ts) throw new Error("postMessage returned no ts");
           if (!firstTs) {
             firstTs = posted.ts;
@@ -473,7 +489,9 @@ export class SlackAdapter implements PlatformAdapter {
           return posted.ts;
         },
         updateAt: async (ts, text) => {
-          await this.client.chat.update({ channel: t.channel, ts, text });
+          await this.client.chat.update(
+            this.outgoing({ channel: t.channel, ts, text }),
+          );
         },
         transform: (s) => markdownToMrkdwn(autoCloseOpenMarkdown(s)),
       });
@@ -495,6 +513,7 @@ export class SlackAdapter implements PlatformAdapter {
           }
         }),
         fallback: makeLegacy,
+        neutralizeMentions: !this.opts.allowChannelMentions,
         onStartFailure: () => {
           this.nativeStreamingOk = false;
         },
@@ -603,12 +622,12 @@ export class SlackAdapter implements PlatformAdapter {
       },
       postMessage: async (a) => {
         const res = await this.client.chat.postMessage(
-          a as ChatPostMessageArguments,
+          this.outgoing(a as ChatPostMessageArguments),
         );
         return { ts: res.ts };
       },
       updateMessage: async (a) => {
-        await this.client.chat.update(a as ChatUpdateArguments);
+        await this.client.chat.update(this.outgoing(a as ChatUpdateArguments));
       },
     };
   }
@@ -711,6 +730,7 @@ export class SlackAdapter implements PlatformAdapter {
       nativeStreaming: useNative
         ? {
             transport: this.nativeTransport(t, () => {}),
+            neutralizeMentions: !this.opts.allowChannelMentions,
             onStartFailure: () => {
               this.nativeStreamingOk = false;
             },

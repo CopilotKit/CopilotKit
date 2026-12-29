@@ -303,6 +303,13 @@ everywhere. The fallback is transparent — **opting in can never break a bot**:
 the first `startStream` failure marks the workspace legacy and redoes the stream
 the old way.
 
+### Channel-wide mentions (opt-in)
+
+Replies can mention single users (`<@U…>`). By default they do not notify a
+whole channel or user group: `<!channel>`, `<!here>`, `<!everyone>` and
+`<!subteam^…>` are sent as plain text. Pass `allowChannelMentions: true` to let
+them notify.
+
 ### Feedback buttons (opt-in)
 
 Pass `feedback` to attach Slack's native AI feedback row (👍/👎,
