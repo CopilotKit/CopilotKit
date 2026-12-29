@@ -115,6 +115,22 @@ describe("channel-wide mentions in Slack replies", () => {
     );
   });
 
+  it("neutralizes them in an ephemeral message", async () => {
+    await makeAdapter().postEphemeral(
+      thread,
+      "U1",
+      [section("Hi <!channel> <@U1>")],
+      { fallbackToDM: false },
+    );
+
+    const { method, body } = calls[0]!;
+    expect(method).toBe("chat.postEphemeral");
+    expect(JSON.parse(body.get("blocks")!)[0].text.text).toBe(
+      "Hi ‹!channel> <@U1>",
+    );
+    expect(body.get("text")).not.toMatch(/<!/);
+  });
+
   it("neutralizes them in a legacy mrkdwn message", async () => {
     await makeAdapter().stream(
       { channel: "D1" },

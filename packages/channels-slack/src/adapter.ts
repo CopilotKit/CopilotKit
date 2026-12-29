@@ -1185,13 +1185,15 @@ export class SlackAdapter implements PlatformAdapter {
     const { blocks } = renderSlackMessage(ir);
     const text = slackFallbackText(ir);
     try {
-      const res = await this.client.chat.postEphemeral({
-        channel: t.channel,
-        user: userId,
-        ...(t.threadTs ? { thread_ts: t.threadTs } : {}),
-        blocks,
-        text,
-      });
+      const res = await this.client.chat.postEphemeral(
+        this.outgoing({
+          channel: t.channel,
+          user: userId,
+          ...(t.threadTs ? { thread_ts: t.threadTs } : {}),
+          blocks,
+          text,
+        }),
+      );
       return {
         ok: true,
         usedFallback: false,
