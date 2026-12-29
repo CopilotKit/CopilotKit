@@ -14,7 +14,9 @@ pnpm nx exec --projects=runtime-go -- go -C "$PWD/packages/runtime-go" test -run
 
 Before the fix, `tools/call` sent order ID `9007199254740992` for the requested
 `9007199254740993`. With the fix, the loopback server receives the exact ID.
-The assertion covers the outgoing request to the tool.
+The first revision accepted `1e309` and dispatched the tool before the event
+publisher rejected the snapshot. The regression also checks that an out-of-range
+number inside an array and a second JSON value are rejected before dispatch.
 
 ## Agent event identity
 

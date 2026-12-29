@@ -108,13 +108,15 @@ func TestMCPToolCallPreservesIntegerArguments(t *testing.T) {
 		t.Fatal("missing tools/call")
 	}
 
-	call.args += `{}`
-	var invalid bool
-	err := (&uiAgent{}).executeCall(t.Context(), "id", call, func(e Event) error {
-		invalid = e["content"] == `{"error":"Invalid MCP tool arguments"}`
-		return nil
-	})
-	if err != nil || !invalid || len(calls) != 0 {
-		t.Fatalf("trailing JSON: invalid=%v calls=%d err=%v", invalid, len(calls), err)
+	for _, invalidArgs := range []string{`{"id":1}{}`, `{"filter":[{"order_id":1e309}]}`} {
+		call.args = invalidArgs
+		var invalid bool
+		err := (&uiAgent{}).executeCall(t.Context(), "id", call, func(e Event) error {
+			invalid = e["content"] == `{"error":"Invalid MCP tool arguments"}`
+			return nil
+		})
+		if err != nil || !invalid || len(calls) != 0 {
+			t.Fatalf("args %s: invalid=%v calls=%d err=%v", invalidArgs, invalid, len(calls), err)
+		}
 	}
 }

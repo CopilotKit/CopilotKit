@@ -272,9 +272,12 @@ func (a *uiAgent) discover(ctx context.Context, input map[string]any) (map[strin
 func (a *uiAgent) executeCall(ctx context.Context, id string, call *mcpCall, emit func(Event) error) error {
 	args := map[string]any{}
 	if call.args != "" {
-		dec := json.NewDecoder(strings.NewReader(call.args))
-		dec.UseNumber() // Keep integer IDs exact when the arguments are sent to tools/call.
-		if dec.Decode(&args) != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
+		// Validate the whole object with the same numeric limits as the event publisher
+		// before calling the tool. Decode again with UseNumber to keep integer IDs exact.
+		raw := []byte(call.args)
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if json.Unmarshal(raw, &args) != nil || dec.Decode(&args) != nil {
 			return emit(Event{"type": "TOOL_CALL_RESULT", "toolCallId": id, "messageId": uuid(), "content": `{"error":"Invalid MCP tool arguments"}`})
 		}
 	}
