@@ -162,6 +162,60 @@ export function toolCallThoughtSignatureEvent(
 }
 
 /**
+ * Collect the Anthropic metadata of an AI SDK reasoning part: the thinking
+ * block's `signature` (sent on a reasoning-delta) or a redacted block's
+ * `redactedData` (sent on reasoning-start). Claude needs the block back,
+ * unchanged, with the tool result of the same turn.
+ */
+export function collectReasoningMetadata(
+  collected: Record<string, string> | undefined,
+  providerMetadata: unknown,
+): Record<string, string> | undefined {
+  const metadata = isRecord(providerMetadata)
+    ? providerMetadata.anthropic
+    : undefined;
+  if (!isRecord(metadata)) return collected;
+  let next = collected;
+  for (const key of ["signature", "redactedData"]) {
+    const value = getNonEmptyString(metadata[key]);
+    if (value !== undefined) next = { ...next, [key]: value };
+  }
+  return next;
+}
+
+/** Carry a reasoning message's Anthropic metadata through the AG-UI history field. */
+export function reasoningMessageEncryptedValueEvent(
+  messageId: string,
+  collected: Record<string, string> | undefined,
+): ReasoningEncryptedValueEvent | undefined {
+  if (!collected) return undefined;
+  return {
+    type: EventType.REASONING_ENCRYPTED_VALUE,
+    subtype: "message",
+    entityId: messageId,
+    encryptedValue: JSON.stringify({ anthropic: collected }),
+  };
+}
+
+/**
+ * The AI SDK `providerOptions` stored by `reasoningMessageEncryptedValueEvent`,
+ * or undefined when the value is missing or was written by something else.
+ */
+export function reasoningProviderOptions(
+  encryptedValue: string | undefined,
+): { anthropic: Record<string, string> } | undefined {
+  if (!encryptedValue) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(encryptedValue);
+  } catch {
+    return undefined;
+  }
+  const metadata = collectReasoningMetadata(undefined, parsed);
+  return metadata ? { anthropic: metadata } : undefined;
+}
+
+/**
  * Converts an AI SDK `fullStream` into AG-UI `BaseEvent` objects.
  *
  * This is a pure converter — it does NOT emit lifecycle events
@@ -185,6 +239,7 @@ export async function* convertAISDKStream(
   let messageId = randomUUID();
   let reasoningMessageId = randomUUID();
   let isInReasoning = false;
+  let reasoningMetadata: Record<string, string> | undefined;
   const normalizeStateEvent = createStateEventNormalizer(initialState);
 
   const toolCallStates = new Map<
@@ -216,6 +271,12 @@ export async function* convertAISDKStream(
   function* closeReasoningIfOpen(): Generator<BaseEvent> {
     if (!isInReasoning) return;
     isInReasoning = false;
+    const encryptedValueEvent = reasoningMessageEncryptedValueEvent(
+      reasoningMessageId,
+      reasoningMetadata,
+    );
+    reasoningMetadata = undefined;
+    if (encryptedValueEvent) yield encryptedValueEvent;
     const reasoningMsgEnd: ReasoningMessageEndEvent = {
       type: EventType.REASONING_MESSAGE_END,
       messageId: reasoningMessageId,
@@ -261,10 +322,18 @@ export async function* convertAISDKStream(
           };
           yield reasoningMessageStart;
           isInReasoning = true;
+          reasoningMetadata = collectReasoningMetadata(
+            undefined,
+            p.providerMetadata,
+          );
           break;
         }
 
         case "reasoning-delta": {
+          reasoningMetadata = collectReasoningMetadata(
+            reasoningMetadata,
+            p.providerMetadata,
+          );
           const delta = (p.text as string) ?? "";
           if (!delta) break; // skip — @ag-ui/core schema requires delta to be non-empty
           const reasoningDeltaEvent: ReasoningMessageContentEvent = {

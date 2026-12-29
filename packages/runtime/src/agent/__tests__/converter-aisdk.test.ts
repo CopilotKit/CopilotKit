@@ -159,6 +159,177 @@ describe("AI SDK Converter", () => {
     },
   );
 
+  describe.each(["classic", "factory"] as const)(
+    "Anthropic thinking blocks (%s)",
+    (mode) => {
+      const signature = "EqQBCkgIARABGAIiQK+sig==";
+      const redactedData = "EmwKAhgBEgy3redacted==";
+      const tools = [
+        {
+          name: "confirm_booking",
+          description: "Ask the user to confirm",
+          parameters: { type: "object", properties: {} },
+        },
+      ];
+      const messages = [
+        { id: "user-1", role: "user" as const, content: "Book the 9am slot" },
+      ];
+
+      // What @ai-sdk/anthropic streams for [thinking, redacted_thinking, tool_use].
+      function thinkingAgent() {
+        if (mode === "factory") {
+          return createAgent("aisdk", [
+            reasoningStart("0"),
+            reasoningDelta("Check the calendar."),
+            {
+              ...reasoningDelta(""),
+              providerMetadata: { anthropic: { signature } },
+            },
+            reasoningEnd(),
+            {
+              ...reasoningStart("1"),
+              providerMetadata: { anthropic: { redactedData } },
+            },
+            reasoningEnd(),
+            toolCallStreamingStart("call-1", "confirm_booking"),
+            toolCall("call-1", "confirm_booking", {}),
+            finish(),
+          ]);
+        }
+        const model = new MockLanguageModelV3({
+          doStream: async () => ({
+            stream: simulateReadableStream({
+              chunks: [
+                { type: "reasoning-start", id: "0" },
+                {
+                  type: "reasoning-delta",
+                  id: "0",
+                  delta: "Check the calendar.",
+                },
+                {
+                  type: "reasoning-delta",
+                  id: "0",
+                  delta: "",
+                  providerMetadata: { anthropic: { signature } },
+                },
+                { type: "reasoning-end", id: "0" },
+                {
+                  type: "reasoning-start",
+                  id: "1",
+                  providerMetadata: { anthropic: { redactedData } },
+                },
+                { type: "reasoning-end", id: "1" },
+                {
+                  type: "tool-call",
+                  toolCallId: "call-1",
+                  toolName: "confirm_booking",
+                  input: "{}",
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool_use" },
+                  usage: {
+                    inputTokens: {
+                      total: 1,
+                      noCache: 1,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 1, text: 1, reasoning: 0 },
+                  },
+                },
+              ],
+            }),
+          }),
+        });
+        return new BuiltInAgent({ model });
+      }
+
+      it("sends the signed blocks back with the tool result of the same turn", async () => {
+        const agent = thinkingAgent();
+        agent.addMessage(messages[0]);
+        await agent.runAgent({ tools });
+
+        const encrypted = agent.messages
+          .filter((message) => message.role === "reasoning")
+          .map((message) => message.encryptedValue);
+        expect(encrypted).toHaveLength(2);
+        expect(encrypted.every(Boolean)).toBe(true);
+
+        const toolCallId = agent.messages.flatMap((message) =>
+          message.role === "assistant" ? (message.toolCalls ?? []) : [],
+        )[0].id;
+        const history = [
+          ...agent.messages,
+          {
+            id: "tool-1",
+            role: "tool" as const,
+            toolCallId,
+            content: "confirmed",
+          },
+        ];
+        const assistant = convertMessagesToVercelAISDKMessages(history).find(
+          (message) => message.role === "assistant",
+        );
+        expect(assistant).toEqual({
+          role: "assistant",
+          content: [
+            {
+              type: "reasoning",
+              text: "Check the calendar.",
+              providerOptions: { anthropic: { signature } },
+            },
+            {
+              type: "reasoning",
+              text: "",
+              providerOptions: { anthropic: { redactedData } },
+            },
+            expect.objectContaining({ type: "tool-call", toolCallId }),
+          ],
+        });
+      });
+
+      it("emits the encrypted value as a valid event before the reasoning message ends", async () => {
+        const events = await collectEvents(
+          thinkingAgent().run(createDefaultInput({ tools, messages })),
+        );
+        const encrypted = events.filter(
+          (e) => e.type === EventType.REASONING_ENCRYPTED_VALUE,
+        );
+        expect(encrypted).toHaveLength(2);
+        for (const event of encrypted) {
+          expect(() => EventSchemas.parse(event)).not.toThrow();
+          expect(eventField<string>(event, "subtype")).toBe("message");
+          const end = events.findIndex(
+            (e) =>
+              e.type === EventType.REASONING_MESSAGE_END &&
+              eventField<string>(e, "messageId") ===
+                eventField<string>(event, "entityId"),
+          );
+          expect(events.indexOf(event)).toBeLessThan(end);
+        }
+      });
+    },
+  );
+
+  it("still leaves out reasoning messages that carry no Anthropic metadata", () => {
+    const converted = convertMessagesToVercelAISDKMessages([
+      { id: "u", role: "user", content: "hi" },
+      { id: "r1", role: "reasoning", content: "plain" },
+      {
+        id: "r2",
+        role: "reasoning",
+        content: "other",
+        encryptedValue: "opaque-not-json",
+      },
+      { id: "a", role: "assistant", content: "hello" },
+    ]);
+    expect(converted).toEqual([
+      { role: "user", content: "hi" },
+      { role: "assistant", content: [{ type: "text", text: "hello" }] },
+    ]);
+  });
+
   describe("Basic Event Emission", () => {
     it("text delta emits TEXT_MESSAGE_CHUNK with correct role, messageId, and delta", async () => {
       const agent = createAgent("aisdk", [textDelta("Hello"), finish()]);
