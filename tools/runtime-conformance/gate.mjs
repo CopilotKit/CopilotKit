@@ -88,7 +88,6 @@ export const SKIP_DIRECTORIES = [
   "packages/intelligence-langgraph",
   "packages/intelligence-langgraph-python",
   "packages/intelligence-mastra",
-  "packages/mcp-apps-renderer",
   "packages/react-core",
   "packages/react-native",
   "packages/react-textarea",

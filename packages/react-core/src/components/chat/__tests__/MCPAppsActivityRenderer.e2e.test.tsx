@@ -807,7 +807,9 @@ describe("MCP Apps Activity Renderer E2E", () => {
       // so we verify both iframes are eventually created.
       await waitFor(
         () => {
-          const iframes = document.querySelectorAll("iframe[srcdoc]");
+          const iframes = document.querySelectorAll(
+            "iframe[src^='data:text/html']",
+          );
           expect(iframes.length).toBe(2);
         },
         { timeout: 2000 },
@@ -913,14 +915,7 @@ describe("MCP Apps Activity Renderer E2E", () => {
       });
     });
 
-    it("handles resource with no text or blob - iframe created but stuck waiting for sandbox", async () => {
-      // NOTE: In jsdom, the sandbox iframe (using srcdoc) can't fully execute, so the
-      // component will create an iframe and wait for the sandbox proxy to be ready.
-      // The actual error for missing text/blob happens inside the sandbox communication
-      // flow which can't complete in jsdom. This test verifies that:
-      // 1. The component fetches the resource successfully
-      // 2. The iframe is created (showing the component progressed past loading)
-
+    it("rejects resources with neither text nor blob before loading the sandbox", async () => {
       const agent = new MockMCPProxyAgent();
       const agentId = "mcp-test-agent";
       agent.agentId = agentId;
@@ -931,8 +926,6 @@ describe("MCP Apps Activity Renderer E2E", () => {
           {
             uri: "ui://test/empty",
             mimeType: "text/html",
-            // No text or blob field - in real environment this would cause an error
-            // after sandbox proxy is ready, but in jsdom the proxy never responds
           },
         ],
       });
@@ -962,17 +955,12 @@ describe("MCP Apps Activity Renderer E2E", () => {
         }),
       );
       agent.emit(runFinishedEvent());
-
-      // Verify the iframe is created (component progressed past loading)
-      // In jsdom, the sandbox proxy never responds, so the error for missing text/blob
-      // is never reached. This is a limitation of jsdom testing.
-      await waitFor(
-        () => {
-          const iframe = document.querySelector("iframe[srcdoc]");
-          expect(iframe).not.toBeNull();
-        },
-        { timeout: 2000 },
-      );
+      await waitFor(() => {
+        expect(document.body.textContent).toContain(
+          "No resource content in response",
+        );
+        expect(document.querySelector("iframe[src],iframe[srcdoc]")).toBeNull();
+      });
     });
   });
 
@@ -1029,7 +1017,9 @@ describe("MCP Apps Activity Renderer E2E", () => {
           // Loading should disappear
           expect(screen.queryByText("Loading...")).toBeNull();
           // Iframe should be created
-          const iframe = document.querySelector("iframe[srcdoc]");
+          const iframe = document.querySelector(
+            "iframe[src^='data:text/html']",
+          );
           expect(iframe).not.toBeNull();
         },
         { timeout: 3000 },
@@ -1210,15 +1200,18 @@ describe("MCP Apps Activity Renderer E2E", () => {
       );
     }
 
-    // The proxy is loaded via srcdoc, which inherits the host origin, so
-    // allow-same-origin would hand the widget the host's cookies and DOM.
-    it("gives the widget an opaque origin by default", async () => {
+    it("uses an isolated data URL proxy by default", async () => {
       const iframe = await mountSandbox();
-      expect(iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+      expect(iframe.getAttribute("src")).toMatch(/^data:text\/html/);
+      expect(iframe.getAttribute("sandbox")).toBe(
+        "allow-scripts allow-same-origin allow-forms",
+      );
     });
 
     it("restores allow-same-origin with mcpApps.allowSameOriginFallback", async () => {
       const iframe = await mountSandbox({ allowSameOriginFallback: true });
+      expect(iframe.getAttribute("src")).toBeNull();
+      expect(iframe.getAttribute("srcdoc")).toContain("sandbox-proxy-ready");
       expect(iframe.getAttribute("sandbox")).toBe(
         "allow-scripts allow-same-origin allow-forms",
       );

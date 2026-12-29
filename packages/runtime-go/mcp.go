@@ -175,6 +175,54 @@ func newMCPSession(ctx context.Context, server MCPServer) (*mcpSession, error) {
 	}
 	return s, nil
 }
+
+// visibleTools reads the authenticated listing before either model discovery or a widget call.
+func (s *mcpSession) visibleTools(ctx context.Context, audience string) ([]map[string]interface{}, error) {
+	var tools []map[string]interface{}
+	cursor := ""
+	seen := map[string]bool{}
+	for page := 0; page < 100; page++ {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		result, err := s.request(ctx, "tools/list", params, false)
+		if err != nil {
+			return nil, err
+		}
+		listed, ok := object(result)["tools"].([]any)
+		if !ok {
+			return nil, errors.New("invalid MCP tools list")
+		}
+		for _, raw := range listed {
+			tool := object(raw)
+			meta := object(tool["_meta"])
+			if visibility, explicit := object(meta["ui"])["visibility"]; explicit {
+				values, _ := visibility.([]any)
+				visible := false
+				for _, value := range values {
+					if str(value) == audience {
+						visible = true
+					}
+				}
+				if !visible {
+					continue
+				}
+			}
+			tools = append(tools, tool)
+		}
+		cursor = str(object(result)["nextCursor"])
+		if cursor == "" {
+			break
+		}
+		if seen[cursor] || page == 99 {
+			return nil, errors.New("MCP pagination did not terminate")
+		}
+		seen[cursor] = true
+	}
+	return tools, nil
+}
+
 func mcpRequest(ctx context.Context, server MCPServer, method string, params any) (any, error) {
 	s, err := newMCPSession(ctx, server)
 	if err != nil {
@@ -207,63 +255,30 @@ func (a *uiAgent) discover(ctx context.Context, input map[string]any) (map[strin
 			return nil, err
 		}
 		defer s.close()
-		cursor := ""
-		seen := map[string]bool{}
-		for page := 0; page < 100; page++ {
-			params := map[string]any{}
-			if cursor != "" {
-				params["cursor"] = cursor
+		listed, err := s.visibleTools(ctx, "model")
+		if err != nil {
+			return nil, err
+		}
+		for _, tool := range listed {
+			meta := object(tool["_meta"])
+			resource, nested := object(meta["ui"])["resourceUri"].(string)
+			if !nested {
+				resource = str(meta["ui/resourceUri"])
 			}
-			result, err := s.request(ctx, "tools/list", params, false)
-			if err != nil {
-				return nil, err
+			if resource == "" {
+				continue
 			}
-			listed, ok := object(result)["tools"].([]any)
-			if !ok {
-				return nil, errors.New("invalid MCP tools list")
+			name := str(tool["name"])
+			if name == "" || names[name] {
+				return nil, errors.New("duplicate or empty MCP UI tool name")
 			}
-			for _, raw := range listed {
-				tool := object(raw)
-				meta := object(tool["_meta"])
-				if visibility, explicit := object(meta["ui"])["visibility"]; explicit {
-					values, _ := visibility.([]any)
-					modelVisible := false
-					for _, value := range values {
-						if str(value) == "model" {
-							modelVisible = true
-						}
-					}
-					if !modelVisible {
-						continue
-					}
-				}
-				resource, nested := object(meta["ui"])["resourceUri"].(string)
-				if !nested {
-					resource = str(meta["ui/resourceUri"])
-				}
-				if resource == "" {
-					continue
-				}
-				name := str(tool["name"])
-				if name == "" || names[name] {
-					return nil, errors.New("duplicate or empty MCP UI tool name")
-				}
-				names[name] = true
-				parameters := tool["inputSchema"]
-				if parameters == nil {
-					parameters = map[string]any{"type": "object", "properties": map[string]any{}}
-				}
-				tools = append(tools, map[string]any{"name": name, "description": str(tool["description"]) + "\n[UI Resource: " + resource + "]", "parameters": parameters})
-				found[name] = mcpTool{server: server, name: name, resource: resource}
+			names[name] = true
+			parameters := tool["inputSchema"]
+			if parameters == nil {
+				parameters = map[string]any{"type": "object", "properties": map[string]any{}}
 			}
-			cursor = str(object(result)["nextCursor"])
-			if cursor == "" {
-				break
-			}
-			if seen[cursor] || page == 99 {
-				return nil, errors.New("MCP pagination did not terminate")
-			}
-			seen[cursor] = true
+			tools = append(tools, map[string]any{"name": name, "description": str(tool["description"]) + "\n[UI Resource: " + resource + "]", "parameters": parameters})
+			found[name] = mcpTool{server: server, name: name, resource: resource}
 		}
 	}
 	input["tools"] = tools
@@ -299,6 +314,28 @@ func (a *uiAgent) executeCall(ctx context.Context, id string, call *mcpCall, emi
 	}
 	return emit(Event{"type": "ACTIVITY_SNAPSHOT", "messageId": uuid(), "activityType": "mcp-apps", "content": activity, "replace": true})
 }
+func proxyMCPRequest(ctx context.Context, server MCPServer, method string, params map[string]interface{}) (interface{}, error) {
+	s, err := newMCPSession(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	defer s.close()
+	if method == "tools/call" {
+		tools, err := s.visibleTools(ctx, "app")
+		if err != nil {
+			return nil, err
+		}
+		name := str(params["name"])
+		for _, tool := range tools {
+			if name != "" && str(tool["name"]) == name {
+				return s.request(ctx, method, params, false)
+			}
+		}
+		return nil, errors.New("tool not visible to apps")
+	}
+	return s.request(ctx, method, params, method == "notifications/message")
+}
+
 func (a *uiAgent) proxy(ctx context.Context, input, request map[string]any, emit func(Event) error) error {
 	if err := emit(Event{"type": "RUN_STARTED", "threadId": input["threadId"], "runId": input["runId"]}); err != nil {
 		return err
@@ -326,7 +363,7 @@ func (a *uiAgent) proxy(ctx context.Context, input, request map[string]any, emit
 		if !allowed {
 			result = map[string]any{"error": "MCP method not allowed for UI proxy"}
 		} else {
-			value, err := mcpRequest(ctx, *server, method, object(request["params"]))
+			value, err := proxyMCPRequest(ctx, *server, method, object(request["params"]))
 			if err != nil {
 				result = map[string]any{"error": "MCP request failed"}
 			} else {

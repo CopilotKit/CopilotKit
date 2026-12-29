@@ -54,8 +54,8 @@ import {
   ɵresolveProviderConfig,
   ɵwithHeaderDefaults,
 } from "@copilotkit/core";
+import { ɵMcpAppSnapshotSchema } from "@copilotkit/core/mcp-apps/activity";
 import {
-  MCPAppsActivityContentSchema,
   MCPAppsActivityRenderer,
   MCPAppsActivityType,
 } from "../components/MCPAppsActivityRenderer";
@@ -428,7 +428,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
         builtIns: [
           {
             activityType: MCPAppsActivityType,
-            content: MCPAppsActivityContentSchema,
+            content: ɵMcpAppSnapshotSchema,
             // Reads the provider's `mcpApps` options from the context.
             render: MCPAppsActivityRenderer,
           },

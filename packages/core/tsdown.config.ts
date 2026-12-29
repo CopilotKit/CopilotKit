@@ -4,6 +4,7 @@ export default defineConfig([
   {
     entry: {
       index: "src/index.ts",
+      "mcp-apps/activity": "src/mcp-apps/activity.ts",
       styles: "src/styles/index.ts",
       // The chat configuration store alone, without the rest of core, so an
       // Angular app can provide a chat configuration in its initial bundle.
@@ -20,6 +21,12 @@ export default defineConfig([
     exports: {
       customExports: (exports) => ({
         ...exports,
+        "./mcp-apps": {
+          import: {
+            types: "./dist/mcp-apps.d.mts",
+            default: "./dist/mcp-apps.mjs",
+          },
+        },
         "./styles.css": "./dist/styles.css",
       }),
     },
@@ -54,6 +61,34 @@ export default defineConfig([
         "rxjs/operators": "rxjs.operators",
         zod: "Zod",
       };
+      return options;
+    },
+  },
+  // ext-apps is ESM-only. Frontends import this entry when a widget mounts.
+  {
+    entry: { "mcp-apps": "src/mcp-apps/index.ts" },
+    format: ["esm"],
+    dts: true,
+    sourcemap: true,
+    target: "es2022",
+    outDir: "dist",
+    exports: false,
+  },
+  // React's script-tag build registers activities before loading the bridge.
+  {
+    entry: { "mcp-apps/activity": "src/mcp-apps/activity.ts" },
+    format: ["umd"],
+    globalName: "CopilotKitMcpAppsRendererActivity",
+    sourcemap: true,
+    target: "es2018",
+    outDir: "dist",
+    noExternal: ["@modelcontextprotocol/core"],
+    inlineOnly: ["@modelcontextprotocol/core"],
+    external: ["zod", "zod/v4"],
+    codeSplitting: false,
+    outputOptions(options) {
+      options.entryFileNames = "[name].umd.js";
+      options.globals = { zod: "Zod", "zod/v4": "Zod" };
       return options;
     },
   },

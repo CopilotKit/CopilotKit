@@ -109,7 +109,16 @@ module CopilotKit
       end
       server = matches.first if matches.length == 1
       raise Error.new(404, 'Unknown MCP server') unless server
-      with_client(server) { |client| client.rpc(request['method'], request['params'], notification: request['method'] == 'notifications/message') }
+      with_client(server) do |client|
+        if request['method'] == 'tools/call'
+          params = request['params']
+          name = params['name'] if params.is_a?(Hash)
+          unless name.is_a?(String) && visible_tools(client, 'app').any? { |tool| tool['name'] == name }
+            raise Error.new(403, 'Tool not visible to apps')
+          end
+        end
+        client.rpc(request['method'], request['params'], notification: request['method'] == 'notifications/message')
+      end
     rescue Error, ArgumentError, KeyError, SocketError, IOError, SystemCallError, Timeout::Error, Net::HTTPBadResponse, OpenSSL::SSL::SSLError
       { 'error' => 'MCP proxy request rejected or failed' }
     end
@@ -117,28 +126,14 @@ module CopilotKit
     def prepare(input)
       @servers.each do |server|
         with_client(server) do |client|
-          cursor, pages = nil, 0
-          loop do
-            result = client.rpc('tools/list', cursor ? { 'cursor' => cursor } : {})
-            raise Error.new(502, 'Invalid MCP tool listing') unless result.is_a?(Hash) && result['tools'].is_a?(Array)
-            result['tools'].each do |tool|
-              next unless tool.is_a?(Hash)
-              ui = tool.dig('_meta', 'ui')
-              if ui.is_a?(Hash) && ui.key?('visibility')
-                next unless ui['visibility'].is_a?(Array) && ui['visibility'].include?('model')
-              end
-              resource = tool.dig('_meta', 'ui', 'resourceUri')
-              resource = tool.dig('_meta', 'ui/resourceUri') unless resource.is_a?(String)
-              next unless resource.is_a?(String) && tool['name'].is_a?(String)
-              raise Error.new(502, 'Duplicate MCP UI tool name') if @tools.key?(tool['name'])
-              @tools[tool['name']] = { server: server, resource: resource, tool: {
-                'name' => tool['name'], 'description' => tool.fetch('description', '') + "\n[UI Resource: #{resource}]",
-                'parameters' => tool.fetch('inputSchema', { 'type' => 'object', 'properties' => {} }) } }
-            end
-            cursor = result['nextCursor']
-            break unless cursor
-            pages += 1
-            raise Error.new(502, 'MCP tool pagination limit exceeded') if pages >= 32
+          visible_tools(client, 'model') do |tool|
+            resource = tool.dig('_meta', 'ui', 'resourceUri')
+            resource = tool.dig('_meta', 'ui/resourceUri') unless resource.is_a?(String)
+            next unless resource.is_a?(String) && tool['name'].is_a?(String)
+            raise Error.new(502, 'Duplicate MCP UI tool name') if @tools.key?(tool['name'])
+            @tools[tool['name']] = { server: server, resource: resource, tool: {
+              'name' => tool['name'], 'description' => tool.fetch('description', '') + "\n[UI Resource: #{resource}]",
+              'parameters' => tool.fetch('inputSchema', { 'type' => 'object', 'properties' => {} }) } }
           end
         end
       end
@@ -187,6 +182,28 @@ module CopilotKit
     end
 
     private
+
+    def visible_tools(client, audience)
+      return enum_for(__method__, client, audience) unless block_given?
+
+      cursor, pages = nil, 0
+      loop do
+        result = client.rpc('tools/list', cursor ? { 'cursor' => cursor } : {})
+        raise Error.new(502, 'Invalid MCP tool listing') unless result.is_a?(Hash) && result['tools'].is_a?(Array)
+        result['tools'].each do |tool|
+          next unless tool.is_a?(Hash)
+          ui = tool.dig('_meta', 'ui')
+          if ui.is_a?(Hash) && ui.key?('visibility')
+            next unless ui['visibility'].is_a?(Array) && ui['visibility'].include?(audience)
+          end
+          yield tool
+        end
+        cursor = result['nextCursor']
+        break unless cursor
+        pages += 1
+        raise Error.new(502, 'MCP tool pagination limit exceeded') if pages >= 32
+      end
+    end
 
     def with_client(server)
       client = MCPClient.new(server)

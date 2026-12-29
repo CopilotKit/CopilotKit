@@ -23,7 +23,7 @@ import {
   runStartedEvent,
   testId,
 } from "../../../__tests__/utils/test-helpers";
-import { ɵresetFullscreenGate } from "@copilotkit/mcp-apps-renderer";
+import { ɵresetFullscreenGate } from "@copilotkit/core/mcp-apps";
 import { MCPAppsActivityType } from "../../../components/MCPAppsActivityRenderer";
 import type { RunAgentInput, RunAgentResult, BaseEvent } from "@ag-ui/client";
 import { AbstractAgent, EventType } from "@ag-ui/client";
@@ -157,7 +157,7 @@ async function setupMCPActivity(
   let iframe: HTMLIFrameElement | null = null;
   await waitFor(
     () => {
-      iframe = document.querySelector("iframe[srcdoc]");
+      iframe = document.querySelector("iframe[src^='data:text/html']");
       expect(iframe).not.toBeNull();
     },
     { timeout: 3000 },

@@ -10,15 +10,20 @@ In CopilotKit `1.93.0` and `2.0`, list the hosts your widget connects to in
 `connectDomains`. If your widget uses `fetch` to reach your page's own origin,
 include that origin too. List hosts for nested iframes in `frameDomains`.
 
-Widgets can still load scripts from your page's origin, from `localhost`
-on any port, and from hosts listed in `resourceDomains`.
+In 1.93.0, scripts can load from your page's origin and any `localhost` port.
+In 2.0, list every asset origin in `resourceDomains`, including your own site.
+The new sandbox uses a `data:` URL. If your page's `frame-src` blocks `data:`,
+set `mcpApps.useDataUrlProxy` to `false` to keep the isolated `srcdoc` proxy.
+Bundle scripts and styles inline or serve them from an allowed origin. The 2.0 sandbox blocks `eval`, `new Function`,
+`blob:` assets, and `data:` scripts and styles. List external origins for
+`<base href>` in `baseUriDomains`.
 
 **What changes**
 
 | Before                                                     | After                                                     |
 | ---------------------------------------------------------- | --------------------------------------------------------- |
 | `fetch`, XHR, and WebSocket to any host                    | Only to hosts in `_meta.ui.csp.connectDomains`            |
-| Styles, fonts, images, and media from any host              | From your page's origin and hosts in `resourceDomains`     |
+| Styles, fonts, images, and media from any host              | In 2.0, from hosts in `resourceDomains`     |
 | Nested iframes from any host                               | Only from hosts in `frameDomains`                         |
 | Form submissions allowed                                   | Form submissions blocked (`form-action 'none'`)           |
 | A widget could navigate its frame and keep the host bridge | Navigation removes the widget and closes its bridge       |
@@ -175,8 +180,8 @@ When the host refuses a link, the console shows
 ## Gotchas
 
 - **Your own origin needs `connectDomains` too.** `fetch` to your page's origin
-  is blocked unless that origin is in `connectDomains`. Images, scripts, and
-  styles from your page's origin still load.
+  is blocked unless that origin is in `connectDomains`. In 2.0, list that origin
+  in `resourceDomains` if you serve widget assets there.
 - **`frameDomains` does not keep a navigating widget.** It allows nested
   iframes. A navigation of the widget's own frame still removes the widget.
 - **`allowSameOriginFallback` does not change the network policy.** It changes

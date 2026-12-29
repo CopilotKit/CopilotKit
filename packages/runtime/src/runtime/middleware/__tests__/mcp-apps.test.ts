@@ -1,10 +1,19 @@
-import { MCPAppsMiddleware, getServerHash } from "@ag-ui/mcp-apps-middleware";
+import { CopilotKitMCPAppsMiddleware as MCPAppsMiddleware } from "../../handlers/shared/mcp-apps-servers";
+import { getServerHash } from "@ag-ui/mcp-apps-middleware";
 import { expect, test, vi } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { AbstractAgent, EventType } from "@ag-ui/client";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
-import { Observable, firstValueFrom, toArray } from "rxjs";
+import {
+  Observable,
+  of,
+  concat,
+  tap,
+  Subject,
+  firstValueFrom,
+  toArray,
+} from "rxjs";
 import { MCPMock } from "@copilotkit/aimock";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
@@ -57,7 +66,7 @@ class TestAgent extends AbstractAgent {
 }
 
 /** Expose an authenticated real Streamable HTTP fixture and record session cleanup. */
-async function server() {
+async function server(paginate: boolean | "cycle" = false) {
   const mock = new MCPMock({ port: 0 });
   const tool = {
     name: "card",
@@ -69,12 +78,35 @@ async function server() {
     _meta: { "ui/resourceUri": "ui://card" },
   };
   mock.addTool(tool);
+  mock.addTool({ name: "plain", inputSchema: tool.inputSchema });
+  const invalidTool = {
+    ...tool,
+    name: "invalid",
+    _meta: { ui: { resourceUri: 42 } },
+  };
+  mock.addTool(invalidTool);
+
   mock.onToolCall("card", () => "rendered card");
+  const called = vi.fn();
+  for (const audience of ["app", "model"]) {
+    const name = audience + "-only";
+    const scopedTool = {
+      ...tool,
+      name,
+      _meta: { ui: { visibility: [audience], resourceUri: "ui://card" } },
+    };
+    mock.addTool(scopedTool);
+    mock.onToolCall(name, () => {
+      called(name);
+      return name;
+    });
+  }
   mock.addResource(
     { uri: "ui://card", name: "Card", mimeType: "text/html+mcp" },
     { text: "<h1>Card</h1>", mimeType: "text/html+mcp" },
   );
   const upstream = await mock.start();
+  const rpc: unknown[] = [];
   const requests: Array<{
     method: string;
     authorization?: string;
@@ -87,11 +119,25 @@ async function server() {
       session: request.headers["mcp-session-id"] as string | undefined,
     });
     if (request.headers.authorization !== "Bearer fixture-secret") {
-      response.writeHead(401).end();
+      response.writeHead(401).end("private transport details");
       return;
     }
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    if (chunks.length) {
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      rpc.push(body);
+      if (paginate && body.method === "tools/list") {
+        const page =
+          body.params?.cursor === "second" && paginate !== "cycle"
+            ? { tools: [tool] }
+            : { tools: [], nextCursor: "second" };
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: page }));
+        return;
+      }
+    }
     const headers = new Headers({
       accept: "application/json, text/event-stream",
       "content-type": "application/json",
@@ -121,6 +167,8 @@ async function server() {
   return {
     url: `http://127.0.0.1:${address.port}`,
     requests,
+    rpc,
+    called,
     async teardown(): Promise<void> {
       await new Promise<void>((resolve) => {
         proxy.closeAllConnections();
@@ -149,6 +197,49 @@ test("authenticated HTTP discovery executes UI tools and deletes successful sess
     const events = await firstValueFrom(
       middleware.run(input(), agent).pipe(toArray()),
     );
+    expect(agent.called.mock.calls[0][0].tools).toEqual([
+      {
+        name: "card",
+        description: "Card\n[UI Resource: ui://card]",
+        parameters: expect.objectContaining({ type: "object" }),
+      },
+      expect.objectContaining({ name: "model-only" }),
+    ]);
+    expect(fixture.rpc).toContainEqual(
+      expect.objectContaining({
+        method: "initialize",
+        params: expect.objectContaining({
+          capabilities: expect.objectContaining({
+            extensions: {
+              "io.modelcontextprotocol/ui": {
+                mimeTypes: ["text/html;profile=mcp-app"],
+              },
+            },
+          }),
+          clientInfo: { name: "mcp-apps-middleware", version: "1.0.0" },
+        }),
+      }),
+    );
+    expect(events.map((e) => e.type)).toEqual([
+      EventType.RUN_STARTED,
+      EventType.TOOL_CALL_START,
+      EventType.TOOL_CALL_ARGS,
+      EventType.ACTIVITY_SNAPSHOT,
+      EventType.TOOL_CALL_END,
+      EventType.TOOL_CALL_RESULT,
+      EventType.ACTIVITY_SNAPSHOT,
+      EventType.RUN_FINISHED,
+    ]);
+    expect(events[5]).toMatchObject({
+      toolCallId: "call",
+      content: "rendered card",
+      messageId: expect.any(String),
+    });
+    expect(events[6]).toMatchObject({
+      replace: true,
+      activityType: "mcp-apps",
+      content: { resourceUri: "ui://card", serverId: "cards" },
+    });
     expect(agent.called).toHaveBeenCalledOnce();
     expect(
       events.some(
@@ -181,6 +272,20 @@ test("unknown and disallowed proxy requests never reach the network or agent", a
     });
     for (const request of [
       { serverId: "unknown", method: "resources/read" },
+      {
+        serverId: "unknown",
+        serverHash: getServerHash({ type: "http", url: fixture.url }),
+        method: "resources/read",
+        params: { uri: "ui://card" },
+      },
+      null,
+      false,
+      {
+        serverId: "unknown",
+        serverHash: getServerHash({ type: "http", url: fixture.url }),
+        method: "tools/call",
+        params: { name: "card" },
+      },
       { serverId: "cards", method: "tools/list" },
     ]) {
       const events = await firstValueFrom(
@@ -385,6 +490,373 @@ test("activity hashes exclude credentials and remain valid for proxy selection",
     expect(proxied.at(-1)).toMatchObject({
       result: { contents: [expect.objectContaining({ uri: "ui://card" })] },
     });
+  } finally {
+    await fixture.teardown();
+  }
+});
+
+test("widget tool calls respect server visibility and model discovery excludes app-only tools", async () => {
+  const fixture = await server();
+  try {
+    const config = {
+      type: "http" as const,
+      url: fixture.url,
+      serverId: "cards",
+      headers: { Authorization: "Bearer fixture-secret" },
+    };
+    const middleware = new MCPAppsMiddleware({ mcpServers: [config] });
+    const agent = new TestAgent();
+    await firstValueFrom(middleware.run(input(), agent).pipe(toArray()));
+    const tools = agent.called.mock.calls[0]![0].tools;
+    expect(tools).not.toContainEqual(
+      expect.objectContaining({ name: "app-only" }),
+    );
+    expect(tools).toContainEqual(
+      expect.objectContaining({ name: "model-only" }),
+    );
+    agent.called.mockClear();
+    const call = async (name: string, selector: Record<string, string>) => {
+      const events = await firstValueFrom(
+        middleware
+          .run(
+            input({
+              __proxiedMCPRequest: {
+                ...selector,
+                method: "tools/call",
+                params: {
+                  name,
+                  arguments: {},
+                  _meta: { ui: { visibility: ["app"] } },
+                },
+              },
+            }),
+            agent,
+          )
+          .pipe(toArray()),
+      );
+      expect(events.map((event) => event.type)).toEqual([
+        EventType.RUN_STARTED,
+        EventType.RUN_FINISHED,
+      ]);
+      return events.at(-1);
+    };
+    expect(await call("model-only", { serverId: "cards" })).toMatchObject({
+      result: { error: expect.stringContaining("not visible") },
+    });
+    expect(await call("unknown", { serverId: "cards" })).toMatchObject({
+      result: { error: expect.stringContaining("not visible") },
+    });
+    expect(fixture.called).not.toHaveBeenCalled();
+    expect(
+      await call("app-only", { serverHash: getServerHash(config) }),
+    ).toMatchObject({
+      result: { content: [{ type: "text", text: "app-only" }] },
+    });
+    expect(fixture.called).toHaveBeenCalledExactlyOnceWith("app-only");
+    expect(await call("card", { serverId: "cards" })).toMatchObject({
+      result: { content: [{ type: "text", text: "rendered card" }] },
+    });
+    expect(agent.called).not.toHaveBeenCalled();
+    expect(
+      fixture.requests.every(
+        (r) => r.authorization === "Bearer fixture-secret",
+      ),
+    ).toBe(true);
+  } finally {
+    await fixture.teardown();
+  }
+});
+
+test("model and app discover second-page tools and finish one activity", async () => {
+  const fixture = await server(true);
+  try {
+    const middleware = new MCPAppsMiddleware({
+      mcpServers: [
+        {
+          type: "http",
+          url: fixture.url,
+          headers: { Authorization: "Bearer fixture-secret" },
+          serverId: "cards",
+        },
+      ],
+    });
+    const agent = new TestAgent();
+    const events = await firstValueFrom(
+      middleware.run(input(), agent).pipe(toArray()),
+    );
+    const snapshots = events.filter(
+      (e) => e.type === EventType.ACTIVITY_SNAPSHOT,
+    );
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0]).toMatchObject({
+      content: { toolState: "partial", toolInput: { title: "Hello" } },
+    });
+    expect(snapshots[1]).toMatchObject({
+      messageId: snapshots[0].messageId,
+      content: {
+        toolInput: { title: "Hello" },
+        result: { content: [{ type: "text", text: "rendered card" }] },
+      },
+    });
+    expect(events.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+    const calls = await firstValueFrom(
+      middleware
+        .run(
+          input({
+            __proxiedMCPRequest: {
+              serverId: "cards",
+              method: "tools/call",
+              params: { name: "card" },
+            },
+          }),
+          agent,
+        )
+        .pipe(toArray()),
+    );
+    expect(calls.at(-1)).toMatchObject({
+      result: { content: [{ type: "text", text: "rendered card" }] },
+    });
+  } finally {
+    await fixture.teardown();
+  }
+});
+
+test("tool transport failures return only a safe error", async () => {
+  const fixture = await server();
+  try {
+    const middleware = new MCPAppsMiddleware({
+      mcpServers: [{ type: "http", url: fixture.url, serverId: "cards" }],
+    });
+    const agent = new TestAgent();
+    const events = await firstValueFrom(
+      middleware
+        .run(
+          input({
+            __proxiedMCPRequest: {
+              serverId: "cards",
+              method: "tools/call",
+              params: { name: "card" },
+            },
+          }),
+          agent,
+        )
+        .pipe(toArray()),
+    );
+    expect(events.at(-1)?.result).toEqual({ error: "MCP request failed" });
+    expect(agent.called).not.toHaveBeenCalled();
+  } finally {
+    await fixture.teardown();
+  }
+});
+
+test("rejects stale selectors and malformed proxy envelopes before discovery", async () => {
+  const config = {
+    type: "http" as const,
+    url: "http://localhost:12345",
+    serverId: "known",
+  };
+  const middleware = new MCPAppsMiddleware({ mcpServers: [config] });
+  const agent = new TestAgent();
+  for (const request of [
+    null,
+    {},
+    false,
+    { serverHash: "missing", method: "ping" },
+    { serverId: "", serverHash: getServerHash(config), method: "ping" },
+  ]) {
+    const events = await firstValueFrom(
+      middleware
+        .run(input({ __proxiedMCPRequest: request }), agent)
+        .pipe(toArray()),
+    );
+    expect(events.at(-1)).toMatchObject({
+      type: EventType.RUN_FINISHED,
+      threadId: "thread",
+      runId: "run",
+      result: {
+        error:
+          request && typeof request === "object" && "method" in request
+            ? "Unknown or ambiguous MCP server"
+            : "Invalid MCP request",
+      },
+    });
+  }
+  expect(agent.called).not.toHaveBeenCalled();
+});
+
+test("a repeated cursor stops discovery without exposing a partial catalog", async () => {
+  const fixture = await server("cycle");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const config = {
+      type: "http" as const,
+      url: fixture.url,
+      headers: { Authorization: "Bearer fixture-secret" },
+    };
+    const middleware = new MCPAppsMiddleware({ mcpServers: [config] });
+    const agent = new TestAgent();
+    const events = await firstValueFrom(
+      middleware.run(input(), agent).pipe(toArray()),
+    );
+    expect(events.map((e) => e.type)).toEqual([
+      EventType.RUN_STARTED,
+      EventType.RUN_FINISHED,
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      "MCP tool discovery failed",
+      getServerHash(config),
+    );
+    expect(agent.called.mock.calls[0][0].tools).toEqual([]);
+    expect(
+      fixture.rpc.filter(
+        (r) =>
+          r &&
+          typeof r === "object" &&
+          "method" in r &&
+          r.method === "tools/list",
+      ),
+    ).toHaveLength(2);
+  } finally {
+    warn.mockRestore();
+    await fixture.teardown();
+  }
+});
+
+test("interrupted, invalid, agent-handled and unrelated calls are never executed twice", async () => {
+  const fixture = await server();
+  try {
+    const middleware = new MCPAppsMiddleware({
+      mcpServers: [
+        {
+          type: "http",
+          url: fixture.url,
+          headers: { Authorization: "Bearer fixture-secret" },
+        },
+      ],
+    });
+    const start = {
+      type: EventType.RUN_STARTED,
+      threadId: "thread",
+      runId: "run",
+    };
+    const finish = {
+      type: EventType.RUN_FINISHED,
+      threadId: "thread",
+      runId: "run",
+    };
+    const begin = {
+      type: EventType.TOOL_CALL_START,
+      toolCallId: "c",
+      toolCallName: "card",
+    };
+    const args = {
+      type: EventType.TOOL_CALL_ARGS,
+      toolCallId: "c",
+      delta: '{"title":"Hel',
+    };
+    const end = { type: EventType.TOOL_CALL_END, toolCallId: "c" };
+    const error = { type: EventType.RUN_ERROR, message: "stopped" };
+    const handled = {
+      type: EventType.TOOL_CALL_RESULT,
+      toolCallId: "c",
+      messageId: "result",
+      content: "already handled",
+    };
+    const run = (events: BaseEvent[]) => {
+      const agent = new TestAgent();
+      vi.spyOn(agent, "run").mockReturnValue(of(start, ...events));
+      return firstValueFrom(middleware.run(input(), agent).pipe(toArray()));
+    };
+    const unrelated = [{ ...begin, toolCallName: "other" }, args, end, finish];
+    expect(await run(unrelated)).toEqual([start, ...unrelated]);
+    const interrupted = new TestAgent();
+    const failure = new Error("disconnected");
+    const disconnect = new Subject<BaseEvent>();
+    vi.spyOn(interrupted, "run").mockReturnValue(
+      // AG-UI applies events asynchronously. Disconnect after the partial
+      // has reached the middleware, as a network stream would.
+      concat(of(start, begin, args), disconnect),
+    );
+    const received: BaseEvent[] = [];
+    await expect(
+      firstValueFrom(
+        middleware.run(input(), interrupted).pipe(
+          tap((event) => {
+            received.push(event);
+            if (event.type === EventType.ACTIVITY_SNAPSHOT)
+              disconnect.error(failure);
+          }),
+          toArray(),
+        ),
+      ),
+    ).rejects.toBe(failure);
+    expect(received.slice(-2)).toMatchObject([
+      { type: EventType.ACTIVITY_SNAPSHOT, content: { toolState: "partial" } },
+      {
+        type: EventType.ACTIVITY_SNAPSHOT,
+        messageId: received.at(-2)?.messageId,
+        content: { toolState: "cancelled" },
+      },
+    ]);
+
+    const structured = {
+      content: [],
+      structuredContent: { count: 42 },
+      _meta: { secret: true },
+    };
+    for (const content of [handled.content, JSON.stringify(structured)]) {
+      const result = { ...handled, content };
+      const events = await run([
+        begin,
+        { ...args, delta: '{"title":"Hello"}' },
+        end,
+        result,
+        finish,
+      ]);
+      const snapshots = events.filter(
+        (event) => event.type === EventType.ACTIVITY_SNAPSHOT,
+      );
+      expect(snapshots).toHaveLength(2);
+      expect(snapshots[1]).toMatchObject({
+        messageId: snapshots[0].messageId,
+        content: {
+          toolInput: { title: "Hello" },
+          result:
+            content === handled.content
+              ? { content: [{ type: "text", text: content }] }
+              : structured,
+        },
+      });
+      expect(
+        events.filter((event) => event.type === EventType.TOOL_CALL_RESULT),
+      ).toEqual([result]);
+    }
+    const endings: BaseEvent[][] = [[error], [end, finish]];
+    for (const tail of endings) {
+      const events = await run([begin, args, ...tail]);
+      const [partial, cancelled] = events.filter(
+        (e) => e.type === EventType.ACTIVITY_SNAPSHOT,
+      );
+      expect(partial).toMatchObject({
+        content: { toolState: "partial", toolInput: { title: "Hel" } },
+      });
+      expect(cancelled).toMatchObject({
+        messageId: partial.messageId,
+        content: { toolState: "cancelled" },
+      });
+      expect(events.at(-1)).toEqual(tail.at(-1));
+      const results = events.filter(
+        (e) => e.type === EventType.TOOL_CALL_RESULT,
+      );
+      if (tail.includes(finish))
+        expect(results).toMatchObject([
+          { content: '{"error":"MCP request failed"}', toolCallId: "c" },
+        ]);
+      else expect(results).toEqual([]);
+    }
+    expect(fixture.rpc).not.toContainEqual(
+      expect.objectContaining({ method: "tools/call" }),
+    );
   } finally {
     await fixture.teardown();
   }

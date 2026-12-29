@@ -541,6 +541,7 @@ export type {
   ɵLicenseBannerSpec,
   ɵLicenseBannerType,
   ɵLicenseStateInput,
+  ɵMcpAppSessionOptions,
   ɵMemoryEnvironment,
   ɵMemoryMetadataEvent,
   ɵMemoryRuntimeContext,

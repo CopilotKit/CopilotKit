@@ -14,7 +14,7 @@ import {
 import { CopilotMCPAppsWidget } from "../mcp-apps-widget";
 import { provideMCPApps } from "../provide-mcp-apps";
 import { beforeEach, expect, test, vi } from "vitest";
-import { ɵresetFullscreenGate } from "@copilotkit/mcp-apps-renderer";
+import { ɵresetFullscreenGate } from "@copilotkit/core/mcp-apps";
 import { CopilotKitCore } from "@copilotkit/core";
 
 type AgentHarness = AbstractAgent & {
@@ -136,7 +136,7 @@ async function settle(fixture: {
 
 /**
  * Polls until `predicate` is true. The budget is time, not a tick count: the
- * first widget in a run waits for the cold `import("@copilotkit/mcp-apps-renderer")`,
+ * first widget in a run waits for the cold `import("@copilotkit/core/mcp-apps")`,
  * which can take far longer than 40 zero-delay timers on a loaded CI runner.
  */
 async function waitFor(
@@ -180,7 +180,10 @@ async function bootWidget(
   );
   if (!frame?.contentWindow) throw new Error("MCP Apps iframe was not created");
   await waitFor(
-    () => frame.srcdoc.includes("sandbox-proxy-ready"),
+    () =>
+      (frame.srcdoc || decodeURIComponent(frame.src)).includes(
+        "sandbox-proxy-ready",
+      ),
     "sandbox proxy was not installed",
   );
 
@@ -227,8 +230,10 @@ test("loads the resource through the selected agent and boots the sandbox", asyn
       },
     },
   });
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
-  expect(frame.srcdoc).toContain("Content-Security-Policy");
+  expect(frame.getAttribute("sandbox")).toBe(
+    "allow-scripts allow-same-origin allow-forms",
+  );
+  expect(decodeURIComponent(frame.src)).toContain("Content-Security-Policy");
   expect(postMessage).toHaveBeenCalledWith(
     expect.objectContaining({
       jsonrpc: "2.0",
@@ -293,7 +298,7 @@ test("preserves the sandbox across equivalent activity snapshot updates", async 
   configureTestingModule();
   const agent = createAgent();
   const { fixture, frame } = await bootWidget(agent);
-  const initialSrcdoc = frame.srcdoc;
+  const initialSrc = decodeURIComponent(frame.src);
 
   fixture.componentRef.setInput("data", {
     ...snapshot,
@@ -303,7 +308,7 @@ test("preserves the sandbox across equivalent activity snapshot updates", async 
   await settle(fixture);
 
   expect(agent.runAgent).toHaveBeenCalledTimes(1);
-  expect(frame.srcdoc).toBe(initialSrcdoc);
+  expect(decodeURIComponent(frame.src)).toBe(initialSrc);
 });
 
 test("accepts JSON-RPC only from the exact iframe window", async () => {
@@ -496,7 +501,7 @@ test("matches the React SDK sandbox and resource CSP contract", async () => {
     "[data-testid='mcp-app-iframe']",
   );
   if (!frame?.contentWindow) throw new Error("MCP Apps iframe was not created");
-  await waitFor(() => Boolean(frame.srcdoc), "sandbox proxy was not installed");
+  await waitFor(() => Boolean(frame.src), "sandbox proxy was not installed");
   const postMessage = vi.spyOn(frame.contentWindow, "postMessage");
   dispatchFrameMessage(frame, {
     jsonrpc: "2.0",
@@ -511,12 +516,14 @@ test("matches the React SDK sandbox and resource CSP contract", async () => {
       "ui/notifications/sandbox-resource-ready",
   )?.[0];
 
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
-  expect(frame.getAttribute("src")).toBeNull();
-  expect(frame.srcdoc).toContain(
-    "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval' blob: data: http://localhost:* https://localhost:* https://cdn.example.com",
+  expect(frame.getAttribute("sandbox")).toBe(
+    "allow-scripts allow-same-origin allow-forms",
   );
-  expect(frame.srcdoc).toContain(
+  expect(frame.getAttribute("srcdoc")).toBeNull();
+  expect(decodeURIComponent(frame.src)).toContain(
+    "script-src 'self' 'unsafe-inline' https://cdn.example.com",
+  );
+  expect(decodeURIComponent(frame.src)).toContain(
     'inner.setAttribute("sandbox","allow-scripts allow-forms")',
   );
   expect(resourceReady).toEqual({
@@ -653,7 +660,7 @@ test("forwards changed results without reloading the sandbox", async () => {
   configureTestingModule();
   const agent = createAgent();
   const { fixture, frame, postMessage } = await bootWidget(agent);
-  const srcdoc = frame.srcdoc;
+  const source = decodeURIComponent(frame.src);
   postMessage.mockClear();
   const result = {
     content: [{ type: "text", text: "updated" }],
@@ -662,7 +669,7 @@ test("forwards changed results without reloading the sandbox", async () => {
   fixture.componentRef.setInput("data", { ...snapshot, result });
   await settle(fixture);
   expect(agent.runAgent).toHaveBeenCalledTimes(1);
-  expect(frame.srcdoc).toBe(srcdoc);
+  expect(decodeURIComponent(frame.src)).toBe(source);
   expect(postMessage).toHaveBeenCalledWith(
     expect.objectContaining({
       method: "ui/notifications/tool-result",
@@ -687,7 +694,7 @@ test("rejects a single resource with the wrong URI", async () => {
     () => Boolean(fixture.nativeElement.querySelector("[role=alert]")),
     "missing error",
   );
-  expect(fixture.nativeElement.querySelector("iframe").srcdoc).toBe("");
+  expect(fixture.nativeElement.querySelector("iframe")).toBeNull();
 });
 
 test("retains the positive finite height clamp", async () => {
@@ -788,7 +795,7 @@ test("reads store updates by message id and recovers from invalid content", asyn
   emit({ ...snapshot, result });
   await settle(fixture);
   expect(fixture.nativeElement.querySelector("[role=alert]")).toBeNull();
-  expect(frame.srcdoc).toContain("sandbox-proxy-ready");
+  expect(decodeURIComponent(frame.src)).toContain("sandbox-proxy-ready");
   expect(agent.runAgent).toHaveBeenCalledTimes(1);
   expect(postMessage).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -816,7 +823,12 @@ test("reports failed follow-ups through the Angular error UI", async () => {
   expect(
     fixture.nativeElement.querySelector("[role=alert]")?.textContent,
   ).toContain("follow-up failed");
-  expect(frame.srcdoc).toBe("");
+  expect(frame.style.display).toBe("none");
+  await waitFor(
+    () => !frame.isConnected,
+    "failed widget was not removed after teardown",
+  );
+  expect(frame.hasAttribute("src")).toBe(false);
 });
 
 test.each([0, -1, Infinity, NaN])(
@@ -831,7 +843,7 @@ test("names the missing packages when the MCP Apps bridge cannot be loaded", asy
   // fetch dynamically imported module...") tells a user nothing about what to
   // install, so the widget must translate it into the same actionable message
   // React and Vue already show.
-  vi.doMock("@copilotkit/mcp-apps-renderer", () => {
+  vi.doMock("@copilotkit/core/mcp-apps", () => {
     throw new Error("Failed to fetch dynamically imported module");
   });
   try {
@@ -849,12 +861,12 @@ test("names the missing packages when the MCP Apps bridge cannot be loaded", asy
     const alert: HTMLElement | null =
       fixture.nativeElement.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain(
-      "MCP Apps require '@copilotkit/mcp-apps-renderer'",
+      "MCP Apps require '@copilotkit/core/mcp-apps'",
     );
     expect(alert?.textContent).toContain("@modelcontextprotocol/ext-apps");
     expect(alert?.textContent).toContain("Reinstall your dependencies");
   } finally {
-    vi.doUnmock("@copilotkit/mcp-apps-renderer");
+    vi.doUnmock("@copilotkit/core/mcp-apps");
   }
 });
 
@@ -900,7 +912,7 @@ test("negotiates and returns the host context for a well-formed initialize", asy
   expect(response?.result?.hostContext).toMatchObject({ platform: "web" });
 });
 
-test("rejects an initialize that omits required fields with -32603", async () => {
+test("rejects an initialize that omits required fields with -32602", async () => {
   configureTestingModule();
   const agent = createAgent();
   const { frame, postMessage } = await bootWidget(agent);
@@ -923,7 +935,7 @@ test("rejects an initialize that omits required fields with -32603", async () =>
   const response = postMessage.mock.calls
     .map(([message]) => message as Record<string, any>)
     .find((message) => message?.id === "init-bad");
-  expect(response?.error?.code).toBe(-32603);
+  expect(response?.error?.code).toBe(-32602);
 });
 
 test("returns the host protocol version, not the widget's, when they differ", async () => {
@@ -1428,6 +1440,32 @@ async function frameRequest(
     .map(([message]) => message as Record<string, any>)
     .find((message) => message?.id === id);
 }
+
+test("passes optional SDK handlers from provideMCPApps to the shared session", async () => {
+  const download = vi.fn(() => Promise.resolve({ isError: false }));
+  configureWithRealCore(new CopilotKitCore({}), {
+    hostCapabilities: { downloadFile: {} },
+    handlers: { ondownloadfile: download },
+  });
+  const { fixture, frame, postMessage } = await bootWidget(createAgent());
+  const response = await frameRequest(
+    fixture,
+    frame,
+    postMessage,
+    "download",
+    "ui/download-file",
+    {
+      contents: [
+        {
+          type: "resource",
+          resource: { uri: "file:///report.txt", text: "report" },
+        },
+      ],
+    },
+  );
+  expect(response?.result).toMatchObject({ isError: false });
+  expect(download).toHaveBeenCalledOnce();
+});
 
 test("announces updateModelContext when the core stores model context", async () => {
   const core = new CopilotKitCore({});

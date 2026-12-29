@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MCPClientConfig } from "@ag-ui/mcp-apps-middleware";
 import type { McpAppsServerConfig } from "../core/runtime";
-import { resolveMcpAppsServers } from "../handlers/shared/mcp-apps-servers";
+import { resolveMcpAppsServers } from "../handlers/shared/agent-utils";
 
 type Assert<T extends true> = T;
 type ExternalPolicyKeys = Extract<

@@ -61,7 +61,37 @@ class MCPAppsMiddleware:
             server for server in self.config.servers if server.agent_id in (None, agent_id)
         )
 
-    async def _request(self, server: MCPServer, method: str, params: Json | None = None) -> Json:
+    async def _tools(self, session: ClientSession, audience: str) -> AsyncIterator[Json]:
+        """Filter the server listing for the caller on this authenticated session."""
+        cursor = None
+        cursors: set[str] = set()
+        for _page in range(self.config.max_tool_pages):
+            page = await session.list_tools(cursor=cursor)
+            for item in page.tools:
+                tool = item.model_dump(mode="json", by_alias=True, exclude_none=True)
+                meta = tool.get("_meta")
+                ui = meta.get("ui") if isinstance(meta, dict) else None
+                if isinstance(ui, dict) and "visibility" in ui:
+                    visibility = ui["visibility"]
+                    if not isinstance(visibility, list) or audience not in visibility:
+                        continue
+                yield tool
+            cursor = page.nextCursor
+            if not cursor:
+                return
+            if cursor in cursors:
+                raise ValueError("MCP discovery repeated its cursor")
+            cursors.add(cursor)
+        raise ValueError("MCP discovery page limit exceeded")
+
+    async def _request(
+        self,
+        server: MCPServer,
+        method: str,
+        params: Json | None = None,
+        *,
+        from_widget: bool = False,
+    ) -> Json:
         """Negotiate an MCP session and close its transport after one bounded operation."""
         async with asyncio.timeout(self.config.timeout):
             async with streamablehttp_client(
@@ -107,23 +137,14 @@ class MCPAppsMiddleware:
                         types.ClientNotification(types.InitializedNotification())
                     )
                     if method == "tools/list":
-                        tools: list[Json] = []
-                        cursor = None
-                        cursors: set[str] = set()
-                        for _page in range(self.config.max_tool_pages):
-                            page = await session.list_tools(cursor=cursor)
-                            tools.extend(
-                                tool.model_dump(mode="json", by_alias=True, exclude_none=True)
-                                for tool in page.tools
-                            )
-                            cursor = page.nextCursor
-                            if not cursor:
-                                return {"tools": tools}
-                            if cursor in cursors:
-                                raise ValueError("MCP discovery repeated its cursor")
-                            cursors.add(cursor)
-                        raise ValueError("MCP discovery page limit exceeded")
+                        return {"tools": [tool async for tool in self._tools(session, "model")]}
                     if method == "tools/call":
+                        if from_widget:
+                            async for tool in self._tools(session, "app"):
+                                if tool["name"] == (params or {}).get("name"):
+                                    break
+                            else:
+                                return {"error": "Tool not visible to apps"}
                         result = await session.send_request(
                             types.ClientRequest(
                                 types.CallToolRequest(
@@ -165,10 +186,6 @@ class MCPAppsMiddleware:
                 meta = tool.get("_meta")
                 meta = meta if isinstance(meta, dict) else {}
                 ui = meta.get("ui")
-                if isinstance(ui, dict) and "visibility" in ui:
-                    visibility = ui["visibility"]
-                    if not isinstance(visibility, list) or "model" not in visibility:
-                        continue
                 uri = ui.get("resourceUri") if isinstance(ui, dict) else None
                 if not isinstance(uri, str):
                     uri = meta.get("ui/resourceUri")
@@ -216,7 +233,9 @@ class MCPAppsMiddleware:
             result = {"error": "Invalid MCP params"}
         else:
             try:
-                result = await self._request(server, request["method"], request.get("params"))
+                result = await self._request(
+                    server, request["method"], request.get("params"), from_widget=True
+                )
             except Exception:
                 result = {"error": "MCP request failed"}
         yield {"type": "RUN_FINISHED", "result": result}

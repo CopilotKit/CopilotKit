@@ -276,12 +276,12 @@ jobs:
         if: matrix.node-version == '22.x'
         run: pnpm --dir showcase/scripts exec playwright install chromium
 
-      - name: Install Chromium for Open Generative UI regression
-        if: ${{ matrix.node-version == '22.x' && matrix.react-version == '19' && contains(steps.select.outputs.projects, '@copilotkit/react-core') }}
+      - name: Install Chromium for MCP Apps and Open Generative UI regression
+        if: ${{ matrix.node-version == '22.x' && matrix.react-version == '19' && (contains(steps.select.outputs.projects, '@copilotkit/react-core') || contains(steps.select.outputs.projects, '@copilotkit/runtime') || contains(steps.select.outputs.projects, '@copilotkit/core')) }}
         run: pnpm --dir packages/react-core exec playwright install chromium
 
-      - name: Run Open Generative UI browser tests
-        if: ${{ matrix.node-version == '22.x' && matrix.react-version == '19' && contains(steps.select.outputs.projects, '@copilotkit/react-core') }}
+      - name: Run MCP Apps and Open Generative UI browser tests
+        if: ${{ matrix.node-version == '22.x' && matrix.react-version == '19' && (contains(steps.select.outputs.projects, '@copilotkit/react-core') || contains(steps.select.outputs.projects, '@copilotkit/runtime') || contains(steps.select.outputs.projects, '@copilotkit/core')) }}
         run: pnpm nx run @copilotkit/react-core:test:browser
 
       - name: Run chat scroll browser tests

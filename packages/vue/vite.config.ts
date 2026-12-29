@@ -35,17 +35,8 @@ export default defineConfig({
         "vue",
         "@ag-ui/client",
         "@ag-ui/core",
-        // Core and its subpaths: `/styles`, so the stylesheet isn't bundled
-        // here, and the framework-free `/generative-ui` layer the Vue
-        // generative UI wraps.
+        // Keep core subpaths external so the MCP Apps bridge stays a dynamic import.
         /^@copilotkit\/core(\/.*)?$/,
-        // Keep the shared MCP Apps host + its subpaths external. The root entry
-        // carries the ext-apps AppBridge and is loaded through a dynamic
-        // import() in the renderer, so it must stay a real runtime import (not
-        // be inlined, which would pull the bridge into the eager chunk and undo
-        // the lazy-loading); `/activity` is the bridge-free surface imported
-        // statically for activity registration.
-        /^@copilotkit\/mcp-apps-renderer(\/.*)?$/,
         // Shared and its subpaths, such as `/generative-ui`.
         /^@copilotkit\/shared(\/.*)?$/,
         // The Inspector and its `/mount` subpath stay runtime imports.

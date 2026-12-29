@@ -7,6 +7,38 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ProxiedCopilotRuntimeAgent } from "../agent";
 
 describe("proxied MCP resource read isolation", () => {
+  it.each([true, false])(
+    "isolates SSE resource reads only during an active turn (busy=%s)",
+    async (busy) => {
+      const agent = new ProxiedCopilotRuntimeAgent({
+        runtimeUrl: "https://runtime.example",
+        agentId: "agent",
+        transport: "rest",
+        runtimeMode: "sse",
+      });
+      agent.isRunning = busy;
+      const clone = agent.clone();
+      const response = { result: { contents: [] }, newMessages: [] };
+      const isolated = vi.spyOn(clone, "runAgent").mockResolvedValue(response);
+      const regular = vi.spyOn(agent, "runAgent").mockResolvedValue(response);
+      vi.spyOn(agent, "clone").mockReturnValue(clone);
+      await agent.ɵrunMcpResourceRead({
+        forwardedProps: {
+          __proxiedMCPRequest: {
+            method: "resources/read",
+            params: { uri: "ui://app" },
+          },
+        },
+      });
+      expect(regular).toHaveBeenCalledTimes(busy ? 0 : 1);
+      expect(isolated).toHaveBeenCalledTimes(busy ? 1 : 0);
+      const run = busy ? isolated : regular;
+      expect(
+        run.mock.calls[0]?.[0]?.forwardedProps?.__copilotkitMcpResourceReadOnly,
+      ).toBe(busy ? true : undefined);
+      expect(agent.isRunning).toBe(busy);
+    },
+  );
   it("runs a resource read on a clone and rejects other MCP methods", async () => {
     const agent = new ProxiedCopilotRuntimeAgent({
       runtimeUrl: "https://runtime.example",

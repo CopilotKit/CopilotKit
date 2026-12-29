@@ -3,7 +3,6 @@ import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import type { CopilotKitUIEnvelope } from "@copilotkit/shared";
 import { A2UIMiddleware } from "@ag-ui/a2ui-middleware";
 import { OpenGenerativeUIMiddleware } from "../../event-transforms";
-import { MCPAppsMiddleware } from "@ag-ui/mcp-apps-middleware";
 import { MCPMiddleware } from "@ag-ui/mcp-middleware";
 import {
   A2UIPassThroughMiddleware,
@@ -13,7 +12,10 @@ import {
   isA2UIV09Format,
   resolveGenerativeUIFormat,
 } from "../../generative-ui";
-import type { CopilotKitRuntimeLike } from "../../core/runtime";
+import type {
+  McpAppsServerConfig,
+  CopilotKitRuntimeLike,
+} from "../../core/runtime";
 import { isIntelligenceRuntime, resolveAgents } from "../../core/runtime";
 import {
   INTELLIGENCE_MEMORY_GRANT_HEADER,
@@ -23,13 +25,56 @@ import {
   mergeForwardableHeaders,
   resolveForwardHeadersPolicy,
 } from "../header-utils";
-import { resolveMcpAppsServers } from "./mcp-apps-servers";
+import type { MCPClientConfig } from "@ag-ui/mcp-apps-middleware";
+import { describeEndpoint } from "./describe-endpoint";
+import { CopilotKitMCPAppsMiddleware } from "./mcp-apps-servers";
 import { resolveIntelligenceUser } from "./resolve-intelligence-user";
 import { grantAllowsMemory, resolveWebMemory } from "./memory-policy";
 import { errorResponse } from "./json-response";
 import { processEnv } from "@copilotkit/shared";
 import { getRuntimeLogger } from "../../core/logger";
 import type { CopilotKitRuntimeLogger } from "../../core/logger";
+
+const UNSUPPORTED_POLICY_KEYS = ["includeTools", "excludeTools"] as const;
+const MCP_APPS_POLICY_ISSUE =
+  "https://github.com/CopilotKit/CopilotKit/issues/5930";
+
+/**
+ * Select the servers for an agent and validate the policy boundary owned by
+ * the installed MCP Apps middleware.
+ */
+export function resolveMcpAppsServers(
+  servers: readonly McpAppsServerConfig[],
+  agentId: string,
+): MCPClientConfig[] {
+  const violations: string[] = [];
+
+  for (const [index, server] of servers.entries()) {
+    for (const key of UNSUPPORTED_POLICY_KEYS) {
+      if (
+        Object.hasOwn(server, key) &&
+        Reflect.get(server, key) !== undefined
+      ) {
+        violations.push(
+          `${key} at server[${index}] (${server.serverId ?? describeEndpoint(server.url)})`,
+        );
+      }
+    }
+  }
+
+  if (violations.length > 0) {
+    throw new Error(
+      `Unsupported MCP Apps tool policy: ${violations.join(", ")}. ` +
+        `@ag-ui/mcp-apps-middleware owns per-server tool policy, and the ` +
+        `release the runtime depends on does not support these keys; see ` +
+        `${MCP_APPS_POLICY_ISSUE}.`,
+    );
+  }
+
+  return servers
+    .filter((server) => !server.agentId || server.agentId === agentId)
+    .map(({ agentId: _agentId, ...server }) => server);
+}
 
 type MiddlewareCapableAgent = AbstractAgent & {
   use?: (middleware: unknown) => void;
@@ -187,23 +232,24 @@ export function configureAgentForRequest(params: {
     }
   }
 
-  if (isIntelligenceRuntime(runtime) && typeof agent.use === "function") {
-    // Ordinary runs need no middleware without selected servers. Proxy requests
-    // still need the upstream guard so they cannot fall through to the model.
+  if (isMcpProxyRequest && typeof agent.use !== "function") {
+    throw new Error("MCP proxy requests require agent middleware");
+  }
+  if (typeof agent.use === "function") {
+    // A proxy request must terminate here even if this agent has no servers.
     const mcpServers = resolveMcpAppsServers(
       runtime.mcpApps?.servers ?? [],
       agentId,
     );
     if (mcpServers.length > 0 || isMcpProxyRequest) {
       agent.use(
-        new MCPAppsMiddleware({ mcpServers, discoveryFailureMode: "throw" }),
+        new CopilotKitMCPAppsMiddleware({
+          mcpServers,
+          ...(isIntelligenceRuntime(runtime)
+            ? { discoveryFailureMode: "throw" as const }
+            : {}),
+        }),
       );
-    }
-  } else if (runtime.mcpApps?.servers?.length) {
-    const mcpServers = resolveMcpAppsServers(runtime.mcpApps.servers, agentId);
-
-    if (mcpServers.length > 0 && typeof agent.use === "function") {
-      agent.use(new MCPAppsMiddleware({ mcpServers }));
     }
   }
 

@@ -154,7 +154,6 @@
     "@ag-ui/core": "1.0.5",
     "@copilotkit/core": "workspace:*",
     "@copilotkit/markdown": "workspace:*",
-    "@copilotkit/mcp-apps-renderer": "workspace:*",
     "@copilotkit/shared": "workspace:*",
     "@copilotkit/web-components": "workspace:*",
     "@copilotkit/web-inspector": "workspace:*",

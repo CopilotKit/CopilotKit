@@ -1326,12 +1326,13 @@ export const uiCases = [
     }),
   ),
   ...[
-    ["omitted", undefined, true],
-    ["model", ["model"], true],
-    ["app", ["app"], false],
-    ["both", ["app", "model"], true],
-    ["empty", [], false],
-  ].map(([label, visibility, modelVisible]) => ({
+    // SEP-1865: model discovery and widget execution are independent.
+    ["omitted", undefined, true, true],
+    ["model", ["model"], true, false],
+    ["app", ["app"], false, true],
+    ["both", ["app", "model"], true, true],
+    ["empty", [], false, false],
+  ].map(([label, visibility, modelVisible, appVisible]) => ({
     id: `mcp-apps.visibility-${label}`,
     configuration: mcpConfiguration,
     async run(context) {
@@ -1346,10 +1347,11 @@ export const uiCases = [
           },
         },
       });
-      context.platform.mcp.onToolCall(
-        "visibility_card",
-        () => "Visible in app",
-      );
+      let calls = 0;
+      context.platform.mcp.onToolCall("visibility_card", () => {
+        calls++;
+        return "Visible in app";
+      });
       await runAndWait(context);
       assert.equal(
         context.platform.agentInputs[0].tools.some(
@@ -1370,11 +1372,19 @@ export const uiCases = [
           },
         }),
       );
+      const result = events.find(
+        (event) => event.type === "RUN_FINISHED",
+      ).result;
       assert.equal(
-        events.find((event) => event.type === "RUN_FINISHED").result.content[0]
-          .text,
-        "Visible in app",
+        calls,
+        appVisible ? 1 : 0,
+        "Only app-visible tools may execute from the widget",
       );
+      if (appVisible) {
+        assert.equal(result.content[0].text, "Visible in app");
+      } else {
+        assert.ok(result.error, "The widget must receive an explicit denial");
+      }
       assert.equal(
         context.platform.agentInputs.length,
         1,

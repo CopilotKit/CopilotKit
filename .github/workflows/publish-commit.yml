@@ -72,4 +72,8 @@ jobs:
       # single Node sandbox. That mixes browser, server, Angular, Vue, and React
       # Native packages, making the StackBlitz preview unusable. Package preview
       # URLs remain available without the default template.
-      - run: npx pkg-pr-new publish --pnpm --packageManager pnpm --no-template "./packages/*"
+      # Same-repository PRs already publish the head SHA on push. Publishing
+      # the PR merge build under that same immutable SHA races it (HTTP 409).
+      # Keep building the merge result above. Forks have no push run here.
+      - if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+        run: npx pkg-pr-new publish --pnpm --packageManager pnpm --no-template "./packages/*"
