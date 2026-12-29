@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useCopilotChatConfiguration } from "../../providers/useCopilotChatConfiguration";
 import { CopilotChatDefaultLabels } from "../../providers/types";
 import CopilotChatInput from "./CopilotChatInput.vue";
+import CopilotChatAttachmentQueue from "./CopilotChatAttachmentQueue.vue";
 import CopilotChatSuggestionView from "./CopilotChatSuggestionView.vue";
 import type {
   CopilotSidebarWelcomeScreenInputSlotProps,
@@ -70,6 +71,8 @@ const inputSlotProps = computed<CopilotSidebarWelcomeScreenInputSlotProps>(
     isRunning: props.isRunning,
     inputMode: props.inputMode,
     inputToolsMenu: props.inputToolsMenu,
+    attachments: props.attachments,
+    onRemoveAttachment: props.onRemoveAttachment,
     canStop: props.canStop ?? Boolean(props.onStop),
     canAddFile: props.canAddFile ?? Boolean(props.onAddFile),
     canTranscribe: props.canTranscribe ?? Boolean(props.onStartTranscribe),
@@ -154,6 +157,14 @@ const inputEventProps = computed(() => {
             </slot>
           </div>
 
+          <CopilotChatAttachmentQueue
+            v-if="attachments && attachments.length > 0"
+            :attachments="attachments"
+            class-name="cpk:mb-2"
+            @remove-attachment="
+              (id: string) => onRemoveAttachment && onRemoveAttachment(id)
+            "
+          />
           <slot name="input" v-bind="inputSlotProps">
             <CopilotChatInput
               :model-value="modelValue"

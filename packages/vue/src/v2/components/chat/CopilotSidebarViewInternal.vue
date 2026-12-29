@@ -12,6 +12,7 @@ import { CopilotChatDefaultLabels } from "../../providers/types";
 import { useCopilotChatConfiguration } from "../../providers/useCopilotChatConfiguration";
 import CopilotChatToggleButton from "./CopilotChatToggleButton.vue";
 import CopilotChatView from "./CopilotChatView.vue";
+import { attachmentViewBindings } from "./attachment-view-bindings";
 import CopilotModalHeader from "./CopilotModalHeader.vue";
 import { forwardedSlotNames } from "./forwarded-slots";
 import type {
@@ -318,7 +319,7 @@ onBeforeUnmount(() => {
           :input-mode="inputMode"
           :input-tools-menu="inputToolsMenu"
           :on-finish-transcribe-with-audio="onFinishTranscribeWithAudio"
-          v-bind="chatViewEventProps"
+          v-bind="{ ...chatViewEventProps, ...attachmentViewBindings(props) }"
         >
           <template
             v-for="slotName in forwardedSlotNames($slots, OWN_SLOTS)"

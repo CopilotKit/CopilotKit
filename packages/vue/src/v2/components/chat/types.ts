@@ -226,6 +226,9 @@ export interface CopilotChatWelcomeScreenSlotProps extends CopilotChatSuggestion
   isRunning: boolean;
   inputMode: CopilotChatInputMode;
   inputToolsMenu: (ToolsMenuItem | "-")[];
+  /** Files queued in the chat, so a custom welcome screen can show them. */
+  attachments?: Attachment[];
+  onRemoveAttachment?: (id: string) => void;
   canStop: boolean;
   canAddFile: boolean;
   canTranscribe: boolean;
@@ -442,6 +445,9 @@ export interface CopilotSidebarWelcomeScreenInputSlotProps {
   isRunning: boolean;
   inputMode: CopilotChatInputMode;
   inputToolsMenu: (ToolsMenuItem | "-")[];
+  /** Files queued in the chat, so a custom welcome screen can show them. */
+  attachments?: Attachment[];
+  onRemoveAttachment?: (id: string) => void;
   canStop: boolean;
   canAddFile: boolean;
   canTranscribe: boolean;

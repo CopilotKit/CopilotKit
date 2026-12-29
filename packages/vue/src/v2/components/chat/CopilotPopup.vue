@@ -5,6 +5,7 @@ import CopilotPopupView from "./CopilotPopupView.vue";
 import CopilotPopupWelcomeScreen from "./CopilotPopupWelcomeScreen.vue";
 import InlineFeatureWarning from "../InlineFeatureWarning.vue";
 import { forwardedSlotNames } from "./forwarded-slots";
+import { attachmentViewBindings } from "./attachment-view-bindings";
 import { useLicenseContext } from "../../providers/useLicenseContext";
 import type {
   CopilotChatFeatherSlotProps,
@@ -29,7 +30,9 @@ function popupViewEventBindings(slotProps: CopilotChatViewOverrideSlotProps) {
     onInputChange: slotProps.onInputChange,
     onSelectSuggestion: slotProps.onSelectSuggestion,
     ...(slotProps.canStop ? { onStop: slotProps.onStop } : {}),
-    ...(slotProps.canAddFile ? { onAddFile: slotProps.onAddFile } : {}),
+    ...(slotProps.canAddFile
+      ? { onAddFile: slotProps.onAddFile, ...attachmentViewBindings(slotProps) }
+      : {}),
     ...(slotProps.canTranscribe
       ? {
           onStartTranscribe: slotProps.onStartTranscribe,
