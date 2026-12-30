@@ -102,7 +102,16 @@ class McpAppsCurrentRunTest < Minitest::Test
     'started_under_another_name_before' => [[*OTHER_TOOL_CALL, *STARTED_CALL, FINISHED], [], 1],
     'success_then_cut_off' => [[FINISHED, STARTED, *ISSUED_CALL], [], 0],
     'success_then_new_arguments' => [[*ISSUED_CALL, FINISHED, STARTED, *LATER_CALL, FINISHED], [{ 'from' => 'later' }], 0],
-    'success_then_success' => [[*ISSUED_CALL, FINISHED, STARTED, FINISHED], [{ 'from' => 'stream' }], 0]
+    'success_then_success' => [[*ISSUED_CALL, FINISHED, STARTED, FINISHED], [{ 'from' => 'stream' }], 0],
+    'success_then_cancelled' => [[*ISSUED_CALL, FINISHED, STARTED, CANCELLED], [], 0],
+    'success_then_error_then_success' => [[*ISSUED_CALL, FINISHED, STARTED, ERROR, STARTED, FINISHED], [{ 'from' => 'stream' }], 0],
+    'error_then_success' => [[*ISSUED_CALL, ERROR, STARTED, FINISHED], [], 0],
+    'error_then_new_arguments' => [[*ISSUED_CALL, ERROR, STARTED, *LATER_CALL, FINISHED], [{ 'from' => 'later' }], 0],
+    'error_then_started_without_arguments' => [[*ISSUED_CALL, ERROR, STARTED, *STARTED_CALL, FINISHED], [], 1],
+    'finished_then_error_in_the_same_run' => [[*ISSUED_CALL, FINISHED, ERROR], [], 0],
+    'finished_then_error_in_the_same_run_then_success' => [[*ISSUED_CALL, FINISHED, ERROR, STARTED, FINISHED], [], 0],
+    'error_then_call_in_the_same_run_then_success' => [[ERROR, *ISSUED_CALL, FINISHED, STARTED, FINISHED], [], 0],
+    'started_after_the_run_finished' => [[FINISHED, *ISSUED_CALL], [], 0]
   }.each do |name, (events, executed, warnings)|
     define_method("test_several_runs_in_one_stream_#{name}") do
       _, logged = capture_io { run_agent(events) }

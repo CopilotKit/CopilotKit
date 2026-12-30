@@ -94,7 +94,8 @@ module CopilotKit
   class MCPApps
     METHODS = %w[tools/call resources/read notifications/message ping].freeze
     def initialize(servers)
-      @servers, @tools, @calls, @resolved, @failed, @earlier = servers, {}, {}, Set.new, false, []
+      @servers, @tools, @calls, @resolved, @earlier = servers, {}, {}, Set.new, []
+      @failed, @run_calls = false, [] # The state of the current run; one stream can carry several.
     end
 
     def server_hash(server)
@@ -157,22 +158,27 @@ module CopilotKit
         earlier, name = @calls[id], event['toolCallName']
         restarted = earlier && (earlier[:restarted] || earlier[:name] != name || arguments?(earlier[:args]))
         @calls[id] = { name: name, args: '', restarted: restarted, run: :open }
+        @run_calls << @calls[id]
       when 'TOOL_CALL_ARGS'
         if @calls[id]
           @calls[id][:args] += event.fetch('delta', '')
           raise Error.new(502, 'MCP tool arguments exceeded size limit') if @calls[id][:args].bytesize > 1_048_576
         end
       when 'TOOL_CALL_RESULT' then @resolved << id
-      when 'RUN_ERROR' then @failed = true
-      when 'RUN_FINISHED' then end_run(success?(event))
-      when 'RUN_STARTED' then end_run(false) # Calls still open belong to a run that never finished.
+      when 'RUN_ERROR'
+        @failed = true
+        @run_calls.each { |call| call[:run] = :unsuccessful } # Also after a RUN_FINISHED of the same run.
+      when 'RUN_FINISHED' then end_run(!@failed && success?(event))
+      when 'RUN_STARTED'
+        end_run(false) # Calls still open belong to a run that never finished.
+        @failed, @run_calls = false, []
       end
     end
 
-    # Executes the unresolved UI calls issued in a successful run. Calls present
-    # only in the message history are never executed, and arguments are never
-    # taken from it: a call started again without the arguments it had there, or
-    # earlier in the stream, stays open.
+    # Executes the unresolved UI calls issued in a successful run, unless the
+    # stream's last run was unsuccessful. Calls present only in the message history
+    # are never executed, and arguments are never taken from it: a call started
+    # again without the arguments it had there, or earlier in the stream, stays open.
     def finish(terminal)
       return if @failed || !success?(terminal)
       @calls.each do |id, call|
