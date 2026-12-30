@@ -290,15 +290,23 @@ public sealed class A2UIAgent(IRuntimeAgent next, A2UIOptions options, bool prov
 
 internal sealed class AgentToolCalls
 {
-    internal sealed record Call(string Id, string Name) { internal string Arguments { get; set; } = ""; }
+    internal sealed record Call(string Id, string Name)
+    {
+        internal string Arguments { get; set; } = "";
+        /// <summary>Whether the stream started this call before with arguments, or under another tool name.</summary>
+        internal bool Restarted { get; init; }
+    }
     private readonly Dictionary<string, Call> calls = new(StringComparer.Ordinal);
     private readonly HashSet<string> resolved = new(StringComparer.Ordinal);
     internal IEnumerable<Call> Pending => calls.Values.Where(call => !resolved.Contains(call.Id));
-    internal AgentToolCalls(JsonObject input)
+    /// <param name="input">The run input whose messages hold earlier calls and results.</param>
+    /// <param name="includeHistoryCalls">Whether open calls from the message history are pending too, or only calls issued in this run.</param>
+    internal AgentToolCalls(JsonObject input, bool includeHistoryCalls = true)
     {
         foreach (var message in input["messages"] as JsonArray ?? [])
         {
             if (A2UIValidation.Text(message?["role"]) == "tool" && A2UIValidation.Text(message?["toolCallId"]) is { } id) resolved.Add(id);
+            if (!includeHistoryCalls) continue;
             foreach (var tool in message?["toolCalls"] as JsonArray ?? [])
             {
                 var key = A2UIValidation.Text(tool?["id"]); var name = A2UIValidation.Text(tool?["function"]?["name"]);
@@ -311,10 +319,15 @@ internal sealed class AgentToolCalls
         var id = A2UIValidation.Text(value["toolCallId"]); if (id is null) return;
         switch (A2UIValidation.Text(value["type"]))
         {
-            case "TOOL_CALL_START": calls[id] = new Call(id, A2UIValidation.Text(value["toolCallName"]) ?? ""); break;
+            case "TOOL_CALL_START":
+                var name = A2UIValidation.Text(value["toolCallName"]) ?? "";
+                calls[id] = new Call(id, name) { Restarted = calls.TryGetValue(id, out var earlier) && (earlier.Restarted || earlier.Name != name || HasArguments(earlier.Arguments)) };
+                break;
             case "TOOL_CALL_ARGS": if (calls.TryGetValue(id, out var call)) { call.Arguments += A2UIValidation.Text(value["delta"]) ?? ""; if (call.Arguments.Length > 4 * 1024 * 1024) throw new RuntimeRequestException(502, "Tool arguments exceed size limit"); } break;
             case "TOOL_CALL_RESULT": resolved.Add(id); break;
         }
     }
+    /// <summary>Whether serialized arguments are something other than empty or <c>{}</c>.</summary>
+    internal static bool HasArguments(string? arguments) => string.Concat((arguments ?? "").Where(character => !char.IsWhiteSpace(character))) is not ("" or "{}");
     internal static JsonObject Result(string id, string content) => new() { ["type"] = "TOOL_CALL_RESULT", ["messageId"] = Guid.NewGuid().ToString(), ["toolCallId"] = id, ["content"] = content };
 }
