@@ -50,10 +50,13 @@ export function markdownToMrkdwn(input: string): string {
   body = body.replace(/\*\*([^\n*]+?)\*\*/g, `${BOLD_OPEN}$1${BOLD_CLOSE}`);
   body = body.replace(/__([^\n_]+?)__/g, `${BOLD_OPEN}$1${BOLD_CLOSE}`);
 
-  // Headings (#…) → bold (also sentinel-marked).
+  // Headings (#…) → bold (also sentinel-marked). The whole line is bold, so
+  // drop any bold inside it: `*` pairs don't nest in mrkdwn.
+  const boldSentinels = new RegExp(`[${BOLD_OPEN}${BOLD_CLOSE}]`, "g");
   body = body.replace(
     /^\s{0,3}#{1,6}\s+(.*)$/gm,
-    (_m, text: string) => `${BOLD_OPEN}${text.trim()}${BOLD_CLOSE}`,
+    (_m, text: string) =>
+      `${BOLD_OPEN}${text.replace(boldSentinels, "").trim()}${BOLD_CLOSE}`,
   );
 
   // Strikethrough ~~text~~ → ~text~
