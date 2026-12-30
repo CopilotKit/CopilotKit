@@ -320,7 +320,8 @@ app = IntelligenceRuntime(
 ```
 
 MCP Apps requires a Streamable HTTP server. The runtime uses the official Python MCP SDK and closes each session after its operation.
-It discovers UI-enabled tools, adds their schemas to the agent input, and runs unresolved calls before `RUN_FINISHED`.
+It discovers UI-enabled tools, adds their schemas to the agent input, and runs the unresolved calls that the agent issued in the current run before `RUN_FINISHED`.
+It does not run a call that is present only in the message history, or any call after an interrupted, cancelled, or failed run.
 It publishes tool results and `mcp-apps` activity snapshots.
 
 Browser reentry uses `forwardedProps.__proxiedMCPRequest` without another agent call.

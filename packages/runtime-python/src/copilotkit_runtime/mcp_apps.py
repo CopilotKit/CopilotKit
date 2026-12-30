@@ -49,6 +49,12 @@ class MCPAppsConfig:
     max_argument_bytes: int = 2 * 1024 * 1024
 
 
+def _is_success(finished: Json) -> bool:
+    """Read a RUN_FINISHED outcome; an omitted outcome means success."""
+    outcome = finished.get("outcome")
+    return outcome is None or (isinstance(outcome, dict) and outcome.get("type") == "success")
+
+
 class MCPAppsMiddleware:
     """Expose UI-enabled tools and execute iframe requests against configured servers."""
 
@@ -224,19 +230,18 @@ class MCPAppsMiddleware:
     async def transform(
         self, source: AsyncIterator[Json], input: Json, tools: dict[str, tuple[MCPServer, str]]
     ) -> AsyncIterator[Json]:
-        """Execute unresolved UI calls before the final run event and emit their activities."""
+        """Execute the UI calls issued in a successful run before its final event.
+
+        Calls present only in the message history are never executed.
+        """
         calls: dict[str, Json] = {}
-        resolved: set[str] = set()
-        for message in input.get("messages", []):
-            if message.get("role") == "assistant":
-                for call in message.get("toolCalls", []):
-                    calls[call["id"]] = {
-                        "name": call["function"]["name"],
-                        "args": call["function"].get("arguments", ""),
-                    }
-            elif message.get("role") == "tool":
-                resolved.add(message["toolCallId"])
+        resolved = {
+            message["toolCallId"]
+            for message in input.get("messages", [])
+            if message.get("role") == "tool"
+        }
         terminal = None
+        succeeded = True
         async for event in source:
             kind, call_id = event.get("type"), event.get("toolCallId", "")
             if kind == "TOOL_CALL_START":
@@ -247,12 +252,14 @@ class MCPAppsMiddleware:
                     raise ValueError("MCP arguments exceed configured limit")
             elif kind == "TOOL_CALL_RESULT":
                 resolved.add(call_id)
+            elif kind == "RUN_ERROR" or (kind == "RUN_FINISHED" and not _is_success(event)):
+                succeeded = False
             if kind == "RUN_FINISHED":
                 terminal = event
             else:
                 yield event
         if terminal:
-            for call_id, call in calls.items():
+            for call_id, call in calls.items() if succeeded else ():
                 if call_id in resolved or call["name"] not in tools:
                     continue
                 server, resource_uri = tools[call["name"]]
