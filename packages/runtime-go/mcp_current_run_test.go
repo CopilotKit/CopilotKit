@@ -3,14 +3,46 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
-// Runs one scripted agent turn against a local MCP server that counts the
-// tool executions it receives.
+// countingMCPServer records the arguments of each tool execution it receives.
+func countingMCPServer(t *testing.T) (*httptest.Server, *[]string) {
+	executed := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		var result map[string]any
+		switch request["method"] {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{map[string]any{
+				"name": "create_view", "inputSchema": map[string]any{"type": "object"},
+				"_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://diagram"}},
+			}}}
+		case "tools/call":
+			raw, _ := json.Marshal(object(request["params"])["arguments"])
+			executed = append(executed, string(raw))
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "done"}}}
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": result})
+	}))
+	t.Cleanup(server.Close)
+	return server, &executed
+}
+
+// Runs one scripted agent turn for each way a run can end.
 func TestMCPCallsRunOnlyAfterASuccessfulRun(t *testing.T) {
 	finished := func(outcome string) Event {
 		return Event{"type": "RUN_FINISHED", "outcome": map[string]any{"type": outcome}}
@@ -29,30 +61,7 @@ func TestMCPCallsRunOnlyAfterASuccessfulRun(t *testing.T) {
 		"error then finished": {[]Event{failed, {"type": "RUN_FINISHED"}}, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			executed := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var request map[string]any
-				_ = json.NewDecoder(r.Body).Decode(&request)
-				var result map[string]any
-				switch request["method"] {
-				case "initialize":
-					result = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}}
-				case "tools/list":
-					result = map[string]any{"tools": []any{map[string]any{
-						"name": "create_view", "inputSchema": map[string]any{"type": "object"},
-						"_meta": map[string]any{"ui": map[string]any{"resourceUri": "ui://diagram"}},
-					}}}
-				case "tools/call":
-					executed++
-					result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "done"}}}
-				default:
-					w.WriteHeader(http.StatusAccepted)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": result})
-			}))
-			defer server.Close()
+			server, executed := countingMCPServer(t)
 
 			script := append([]Event{
 				{"type": "TOOL_CALL_START", "toolCallId": "c1", "toolCallName": "create_view"},
@@ -86,8 +95,63 @@ func TestMCPCallsRunOnlyAfterASuccessfulRun(t *testing.T) {
 			if test.executed > 0 {
 				expected = slices.Insert(expected, len(expected)-1, executedTypes...)
 			}
-			if executed != test.executed || !slices.Equal(types, expected) {
-				t.Fatalf("executed %d, expected %d; events %v, expected %v", executed, test.executed, types, expected)
+			if len(*executed) != test.executed || !slices.Equal(types, expected) {
+				t.Fatalf("executed %d, expected %d; events %v, expected %v", len(*executed), test.executed, types, expected)
+			}
+		})
+	}
+}
+
+func TestMCPArgumentsNeverComeFromTheHistory(t *testing.T) {
+	history := func(name, arguments string) []any {
+		return []any{map[string]any{"id": "m1", "role": "assistant", "toolCalls": []any{map[string]any{
+			"id": "c1", "type": "function", "function": map[string]any{"name": name, "arguments": arguments},
+		}}}}
+	}
+	earlier := `{"from":"history"}`
+
+	for name, test := range map[string]struct {
+		delta    string
+		messages []any
+		executed []string
+		warnings int
+	}{
+		"earlier call with arguments":    {"", history("create_view", earlier), nil, 1},
+		"earlier call of another tool":   {"", history("other_tool", "{}"), nil, 1},
+		"streamed arguments":             {`{"from":"stream"}`, history("create_view", earlier), []string{`{"from":"stream"}`}, 0},
+		"new call without arguments":     {"", nil, []string{"{}"}, 0},
+		"earlier call without arguments": {"", history("create_view", "{}"), []string{"{}"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, executed := countingMCPServer(t)
+			var logged strings.Builder
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+
+			script := []Event{{"type": "TOOL_CALL_START", "toolCallId": "c1", "toolCallName": "create_view"}}
+			if test.delta != "" {
+				script = append(script, Event{"type": "TOOL_CALL_ARGS", "toolCallId": "c1", "delta": test.delta})
+			}
+			script = append(script, Event{"type": "TOOL_CALL_END", "toolCallId": "c1"}, Event{"type": "RUN_FINISHED"})
+			agent := &uiAgent{
+				mcp: []MCPServer{{Type: "http", URL: server.URL}},
+				next: agentFunc(func(_ context.Context, _ map[string]any, emit func(Event) error) error {
+					for _, event := range script {
+						if err := emit(event); err != nil {
+							return err
+						}
+					}
+					return nil
+				}),
+			}
+			err := agent.Run(context.Background(), map[string]any{"tools": []any{}, "messages": test.messages}, func(Event) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			warnings := strings.Count(logged.String(), "\n")
+			if !slices.Equal(*executed, test.executed) || warnings != test.warnings || strings.Contains(logged.String(), "history") {
+				t.Fatalf("executed %v, expected %v; warnings %d, expected %d", *executed, test.executed, warnings, test.warnings)
 			}
 		})
 	}

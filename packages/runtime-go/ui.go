@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
+	"log"
+	"strings"
 )
 
 type uiAgent struct {
@@ -90,6 +92,10 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 	for _, id := range order {
 		call := calls[id]
 		if succeeded && !call.result {
+			if call.args == "" && restartsEarlierCall(input, id, call.tool.name) {
+				log.Printf("MCP tool call %q (%s) left open: started again without its arguments", id, call.tool.name)
+				continue
+			}
 			if err := a.executeCall(ctx, id, call, forward); err != nil {
 				return err
 			}
@@ -103,4 +109,24 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 		}
 	}
 	return emit(terminal)
+}
+
+// restartsEarlierCall reports whether the history has this call with arguments,
+// or under another tool name. Its arguments are never used.
+func restartsEarlierCall(input map[string]any, id, name string) bool {
+	messages, _ := input["messages"].([]any)
+	for _, message := range messages {
+		calls, _ := object(message)["toolCalls"].([]any)
+		for _, call := range calls {
+			if str(object(call)["id"]) != id {
+				continue
+			}
+			function := object(object(call)["function"])
+			arguments := strings.Join(strings.Fields(str(function["arguments"])), "")
+			if str(function["name"]) != name || arguments != "" && arguments != "{}" {
+				return true
+			}
+		}
+	}
+	return false
 }
