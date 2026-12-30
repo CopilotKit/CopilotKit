@@ -221,8 +221,7 @@ function FeedbackCommentPopover({
   messageId,
 }: {
   feedbackComment:
-    | SlotValue<typeof CopilotChatAssistantMessage.FeedbackComment>
-    | undefined;
+    SlotValue<typeof CopilotChatAssistantMessage.FeedbackComment> | undefined;
   comment: FeedbackComment;
   savedComment: string;
   rating: MessageFeedbackRating;
@@ -373,6 +372,18 @@ export function CopilotChatAssistantMessage({
   const feedback = useMessageFeedback(message);
   const comment = useFeedbackComment(feedback);
   const rating = feedback?.feedback?.rating;
+  const config = useCopilotChatConfiguration();
+  const selectionKey = JSON.stringify([
+    config?.agentId,
+    config?.threadId,
+    message.id,
+  ]);
+  const [selection, setSelection] = useState<{
+    key: string;
+    rating: MessageFeedbackRating;
+  }>();
+  const selected =
+    selection?.key === selectionKey ? selection.rating : undefined;
   const root = useRef<HTMLDivElement>(null);
   // The chosen thumb the comment popover points at, and the rating the open
   // comment answers.
@@ -405,7 +416,10 @@ export function CopilotChatAssistantMessage({
     value: MessageFeedbackRating,
     event?: React.MouseEvent<HTMLButtonElement>,
   ): boolean => {
-    if (!feedback) return true;
+    if (!feedback) {
+      setSelection({ key: selectionKey, rating: value });
+      return true;
+    }
     if (rating === value) {
       comment.close({ save: false });
       feedback.clear();
@@ -420,7 +434,10 @@ export function CopilotChatAssistantMessage({
 
   /** Props that let the chosen thumb open and point at its comment. */
   const thumbFeedbackProps = (value: MessageFeedbackRating) => {
-    if (!feedback) return {};
+    if (!feedback) {
+      const handler = value === "up" ? onThumbsUp : onThumbsDown;
+      return handler ? { "aria-pressed": selected === value } : {};
+    }
     const thumb = { "data-copilotkit-rating": value };
     if (rating !== value) return { ...thumb, "aria-pressed": false };
     const enter = (target: HTMLElement, via: "pointer" | "focus") => {

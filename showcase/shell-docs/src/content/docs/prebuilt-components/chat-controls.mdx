@@ -131,6 +131,10 @@ Each handler receives the assistant `message`, so you can record the feedback
 against the specific response (`message.id`). The same `messageView` slot works on
 `<CopilotPopup>` and `<CopilotSidebar>` since they wrap `<CopilotChat>`.
 
+When an app supplies these handlers without Automatic Learning capture, the
+stock buttons show the selected rating for the mounted reply and expose it with
+`aria-pressed`. Your handlers still decide whether and where to save feedback.
+
 For raw AG-UI event data on the message, see [`CopilotChatAssistantMessage`](/reference/components/CopilotChatAssistantMessage).
 
 The button labels come from the chat labels (`assistantMessageToolbarThumbsUpLabel`
