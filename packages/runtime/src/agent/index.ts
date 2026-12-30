@@ -1445,6 +1445,11 @@ export class BuiltInAgent extends AbstractAgent {
     const abortController = this.abortController;
 
     return new Observable<BaseEvent>((subscriber) => {
+      subscriber.add(() => {
+        if (this.abortController === abortController)
+          this.abortController = undefined;
+      });
+
       // Emit RUN_STARTED event
       const startEvent: RunStartedEvent = {
         type: EventType.RUN_STARTED,
@@ -2446,8 +2451,6 @@ export class BuiltInAgent extends AbstractAgent {
       // Cleanup function
       return () => {
         abortController.abort();
-        if (this.abortController === abortController)
-          this.abortController = undefined;
         // Cleanup MCP clients if stream is unsubscribed
         Promise.all(mcpClients.map((client) => client.close())).catch(() => {
           // Ignore cleanup errors
