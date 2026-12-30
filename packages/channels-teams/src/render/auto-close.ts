@@ -112,7 +112,10 @@ function scanBracketStack(text: string): string[] {
 
   let i = 0;
   while (i < text.length) {
-    if (text.startsWith("**", i)) {
+    if (closesSingleFirst(text, i, stack[stack.length - 1])) {
+      stack.pop();
+      i += 1;
+    } else if (text.startsWith("**", i)) {
       tryToggle("**");
       i += 2;
     } else if (text.startsWith("__", i)) {
@@ -144,6 +147,19 @@ function scanBracketStack(text: string): string[] {
 }
 
 /**
+ * True when a run of three or more at `i` closes the open single marker `top`
+ * before the double one around it, as in `***both***` or `__bold _both___`.
+ */
+function closesSingleFirst(
+  text: string,
+  i: number,
+  top: string | undefined,
+): boolean {
+  if (top !== "*" && top !== "_") return false;
+  return text.startsWith(top.repeat(3), i) && /\S/.test(text[i - 1] ?? " ");
+}
+
+/**
  * True when the lone `*` or `_` at `i` is plain text rather than emphasis:
  * escaped, surrounded by whitespace (`2 * 3`, a `* ` bullet), or an underscore
  * inside a word (`user_id`).
@@ -163,15 +179,19 @@ function isLiteralMarker(text: string, i: number): boolean {
 /**
  * True when the lone marker at `i` can open emphasis. One at the end of a word
  * (`5* per seat`, `see note*.`) cannot, nor can the first underscore of a name
- * like `_user_id`, nor one directly between two code spans.
+ * like `_user_id`, nor one directly between two code spans. A `*` that ends the
+ * text can: a long reply may be split right after its opener.
  */
 function canOpenEmphasis(text: string, i: number): boolean {
   if (/^_[\p{L}\p{N}]+_[\p{L}\p{N}]/u.test(text.slice(i))) return false;
   if (text[i - 1] === SENTINEL_INLINE && text[i + 1] === SENTINEL_INLINE) {
     return false;
   }
-  if (wordCharBefore(text, i)) return wordCharAfter(text, i);
-  return i === text.length - 1 || !/\s/.test(text[i + 1]!);
+  const atEnd = i === text.length - 1;
+  if (wordCharBefore(text, i)) {
+    return text[i] === "*" && (atEnd || wordCharAfter(text, i));
+  }
+  return atEnd || !/\s/.test(text[i + 1]!);
 }
 
 // Two code units on each side, so a letter stored as a surrogate pair counts.

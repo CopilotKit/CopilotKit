@@ -77,6 +77,15 @@ describe("autoCloseOpenMarkdown", () => {
     expect(ac(text)).toBe(text);
   });
 
+  it.each([
+    "__user_id is _required___",
+    "__user_id is _required___ ok",
+    "**bold *both***",
+    "***both*** ok",
+  ])("adds nothing after a closing run of three: %j", (text) => {
+    expect(ac(text)).toBe(text);
+  });
+
   it("still closes emphasis that contains a literal marker", () => {
     expect(ac("_the user_id field")).toBe("_the user_id field_");
     expect(ac("* *2 * 3")).toBe("* *2 * 3*");

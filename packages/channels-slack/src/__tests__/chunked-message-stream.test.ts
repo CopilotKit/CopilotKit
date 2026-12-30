@@ -258,6 +258,39 @@ describe("ChunkedMessageStream", () => {
     expect(second?.text.startsWith("lorem")).toBe(true);
   });
 
+  it.each([
+    ["*italic text*", "*italic text*"],
+    ["**bold text**", "**bold text**"],
+    ["_id is here", "id is here"],
+  ])(
+    "hard split right after the first marker of %j",
+    async (tail, expected) => {
+      const slack = makeFakeSlack();
+      const s = new ChunkedMessageStream({
+        ...slack,
+        limit: 50,
+        minIntervalMs: 0,
+      });
+      s.append("x".repeat(49) + tail);
+      await s.finish();
+      const second = slack.updates.filter((u) => u.ts === "2.0").at(-1);
+      expect(second?.text).toBe(expected);
+    },
+  );
+
+  it("continuation chunk gets no opener after a closing run of three", async () => {
+    const slack = makeFakeSlack();
+    const s = new ChunkedMessageStream({
+      ...slack,
+      limit: 50,
+      minIntervalMs: 0,
+    });
+    s.append("***both*** then\n" + longString(60));
+    await s.finish();
+    const second = slack.updates.filter((u) => u.ts === "2.0").at(-1);
+    expect(second?.text.startsWith("lorem")).toBe(true);
+  });
+
   it("continuation chunk re-opens a fence without language when none was specified", async () => {
     const slack = makeFakeSlack();
     const s = new ChunkedMessageStream({
