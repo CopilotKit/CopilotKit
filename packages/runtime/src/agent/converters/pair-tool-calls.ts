@@ -1,4 +1,4 @@
-import type { ModelMessage, ToolCallPart } from "ai";
+import type { ModelMessage, ToolCallPart, ToolResultPart } from "ai";
 
 const UNKNOWN_OUTCOME =
   "No result was recorded for this call, so it may or may not have run. Check before you repeat it.";
@@ -11,10 +11,11 @@ interface Step {
   answered: Set<string>;
 }
 
-interface IssuedCall {
-  call: ToolCallPart;
-  step: Step;
+interface SharedId {
   turn: number;
+  calls: ToolCallPart[];
+  stored: ToolResultPart[];
+  resumed: ToolResultPart[];
 }
 
 function toolCallsIn(message: ModelMessage): ToolCallPart[] {
@@ -67,40 +68,95 @@ function missingResults(
   }));
 }
 
+function matchInOrder(
+  results: ToolResultPart[],
+  calls: ToolCallPart[],
+): [ToolResultPart, ToolCallPart][] {
+  const keys = calls.map(callKey);
+  const isRepeat = (_: ToolCallPart, i: number) => keys.indexOf(keys[i]) < i;
+  const repeats = calls.filter(isRepeat);
+  const spare = new Set(
+    repeats.slice(Math.max(results.length - calls.length + repeats.length, 0)),
+  );
+  const owners = calls.filter((call) => !spare.has(call));
+  return results.map((result, i) => [
+    result,
+    owners[Math.min(i, owners.length - 1)],
+  ]);
+}
+
+function matchResults(
+  messages: ModelMessage[],
+  interruptToolNames: ReadonlySet<string>,
+  resumeAnswers: ReadonlySet<ModelMessage>,
+): Map<ToolResultPart, ToolCallPart> {
+  const latest = new Map<string, SharedId>();
+  const groups: SharedId[] = [];
+  let turn = 0;
+
+  // collect
+  for (const message of messages) {
+    if (message.role !== "assistant") turn += 1;
+    for (const call of toolCallsIn(message)) {
+      let group = latest.get(call.toolCallId);
+      if (group?.turn !== turn) {
+        group = { turn, calls: [], stored: [], resumed: [] };
+        latest.set(call.toolCallId, group);
+        groups.push(group);
+      }
+      group.calls.push(call);
+    }
+    if (message.role !== "tool") continue;
+    const source = resumeAnswers.has(message) ? "resumed" : "stored";
+    for (const part of message.content) {
+      if (part.type === "tool-result") {
+        latest.get(part.toolCallId)?.[source].push(part);
+      }
+    }
+  }
+
+  // match
+  return new Map(
+    groups.flatMap(({ calls, stored, resumed }) => {
+      const asks = calls.filter((call) =>
+        interruptToolNames.has(call.toolName),
+      );
+      const runs = calls.filter((call) => !asks.includes(call));
+      return [
+        ...matchInOrder(stored, runs.length > 0 ? runs : asks),
+        ...matchInOrder(resumed, asks.length > 0 ? asks : runs),
+      ];
+    }),
+  );
+}
+
 export function pairToolCalls(
   messages: ModelMessage[],
   interruptToolNames: ReadonlySet<string>,
   resumeAnswers: ReadonlySet<ModelMessage>,
 ): ModelMessage[] {
   const steps: Step[] = [];
-  const openCalls = new Map<string, IssuedCall[]>();
-  let turn = 0;
+  const stepOf = new Map<ToolCallPart, Step>();
+  const owners = matchResults(messages, interruptToolNames, resumeAnswers);
 
   // group
   for (const message of messages) {
-    if (message.role !== "assistant") turn += 1;
     if (message.role === "tool") {
       for (const part of message.content) {
-        if (part.type === "tool-result") {
-          const open = openCalls.get(part.toolCallId) ?? [];
-          const owner = open.findIndex(
-            ({ call }) =>
-              interruptToolNames.has(call.toolName) ===
-              resumeAnswers.has(message),
-          );
-          const [issued] = open.splice(Math.max(owner, 0), 1);
-          if (issued) {
-            const { toolName } = issued.call;
-            issued.step.answered.add(callKey(issued.call));
-            issued.step.results.push({
-              ...message,
-              content: [{ ...part, toolName }],
-            });
-            continue;
-          }
+        const call = part.type === "tool-result" && owners.get(part);
+        const step = call && stepOf.get(call);
+        if (call && step) {
+          step.answered.add(callKey(call));
+          step.results.push({
+            ...message,
+            content: [{ ...part, toolName: call.toolName }],
+          });
+          continue;
         }
+        const orphan =
+          part.type === "tool-result" ? { ...part, toolName: "unknown" } : part;
         steps.push({
-          messages: [{ ...message, content: [part] }],
+          messages: [{ ...message, content: [orphan] }],
           results: [],
           answered: new Set(),
         });
@@ -120,15 +176,7 @@ export function pairToolCalls(
       steps.push(step);
     }
     step.messages.push(message);
-    for (const id of new Set(calls.map((call) => call.toolCallId))) {
-      const parallel = (openCalls.get(id) ?? []).filter(
-        (issued) => issued.turn === turn,
-      );
-      openCalls.set(id, parallel);
-    }
-    for (const call of calls) {
-      openCalls.get(call.toolCallId)?.push({ call, step, turn });
-    }
+    for (const call of calls) stepOf.set(call, step);
   }
 
   // arrange

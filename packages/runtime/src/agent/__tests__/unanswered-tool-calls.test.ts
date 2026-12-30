@@ -254,6 +254,22 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
     ]);
   });
 
+  it("does not name an orphan result after a later approval", async () => {
+    const { prompt, last } = await runHistory([
+      result("a", "charged"),
+      reusing(["approve"]),
+      user("next"),
+    ]);
+
+    expect(last).toBe(EventType.RUN_FINISHED);
+    expect(prompt).toEqual([
+      'tool: result a unknown "charged"',
+      "assistant: call a approve",
+      `tool: ${unapproved}`,
+      "user: next",
+    ]);
+  });
+
   it.each([user("next"), text("next")])(
     "puts a resumed result beside its call before a later $role message",
     async (later) => {
@@ -379,9 +395,9 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       ],
       [
         "assistant: call a approve",
-        'tool: result a approve "yes"',
+        `tool: ${unapproved}`,
         "assistant: call a charge",
-        'tool: result a charge "ok"',
+        'tool: result a charge "ok", result a charge "yes"',
       ],
     ],
     [
@@ -410,6 +426,41 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
         'tool: result a charge "ok"',
         "assistant: call a refund",
         'tool: result a refund "2"',
+      ],
+    ],
+    [
+      "a repeated call and another tool, two results",
+      [
+        reusing(["charge"]),
+        reusing(["charge"]),
+        reusing(["refund"]),
+        result("a", "charged"),
+        result("a", "refunded"),
+      ],
+      [
+        "assistant: call a charge",
+        "assistant: call a charge",
+        'tool: result a charge "charged"',
+        "assistant: call a refund",
+        'tool: result a refund "refunded"',
+      ],
+    ],
+    [
+      "a repeated call and another tool, a result for each",
+      [
+        reusing(["charge"]),
+        reusing(["charge"]),
+        reusing(["refund"]),
+        result("a", "1"),
+        result("a", "2"),
+        result("a", "3"),
+      ],
+      [
+        "assistant: call a charge",
+        "assistant: call a charge",
+        'tool: result a charge "1", result a charge "2"',
+        "assistant: call a refund",
+        'tool: result a refund "3"',
       ],
     ],
     [
