@@ -122,6 +122,45 @@ describe("slack-webhook target", () => {
     expect(calls).toBe(1);
   });
 
+  it("truncates the 4xx log body on Unicode code-point boundaries", async () => {
+    // Slack echoes parts of the rejected payload, so 4xx bodies commonly
+    // contain emoji. Slicing by UTF-16 code units can end in the middle of
+    // a surrogate pair and log a lone high surrogate, which JSON-structured
+    // logging emits as a \ud83d escape / replacement character.
+    const warnCalls: Array<{ msg: string; meta?: unknown }> = [];
+    const capture = {
+      debug: () => {},
+      info: () => {},
+      warn: (msg: string, meta?: unknown) => {
+        warnCalls.push({ msg, meta });
+      },
+      error: () => {},
+    };
+    const fetchImpl = (async () =>
+      new Response("a".repeat(199) + "🚀", {
+        status: 400,
+      })) as unknown as typeof fetch;
+    const t = createSlackWebhookTarget({
+      logger: capture,
+      env: { SLACK_WEBHOOK_OSS_ALERTS: "https://hooks.slack/x" },
+      fetchImpl,
+      sleep: async () => {},
+    });
+    await expect(
+      t.send(payload, { kind: "slack_webhook", webhook: "oss_alerts" }),
+    ).rejects.toThrow(/400/);
+    const body = (
+      warnCalls.find((c) => c.msg === "slack-webhook.4xx")?.meta as
+        | { body?: string }
+        | undefined
+    )?.body;
+    expect(body).toBeDefined();
+    expect(body).not.toMatch(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
+    );
+    expect(Array.from(body!).length).toBeLessThanOrEqual(200);
+  });
+
   it("throws on 404 (channel gone) without retry", async () => {
     let calls = 0;
     const fetchImpl = (async () => {
