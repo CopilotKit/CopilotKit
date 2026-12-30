@@ -27,7 +27,7 @@ class Agent(ABC):
         self.name = name
         self.description = description
 
-        if not re.match(r"^[a-zA-Z0-9_-]+$", name):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
             raise ValueError(
                 f"Invalid agent name '{name}': "
                 + "must consist of alphanumeric characters, underscores, and hyphens only"

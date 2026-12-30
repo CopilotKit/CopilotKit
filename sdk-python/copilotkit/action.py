@@ -36,7 +36,7 @@ class Action:  # pylint: disable=too-few-public-methods
         self.parameters = parameters
         self.handler = handler
 
-        if not re.match(r"^[a-zA-Z0-9_-]+$", name):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
             raise ValueError(
                 f"Invalid action name '{name}': "
                 + "must consist of alphanumeric characters, underscores, and hyphens only"
