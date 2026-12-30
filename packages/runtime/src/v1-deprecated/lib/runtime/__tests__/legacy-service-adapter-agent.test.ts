@@ -111,6 +111,27 @@ describe("LangChainAdapter through the v1 endpoint (#3217)", () => {
     expect(types(events).at(-1)).toBe(EventType.RUN_FINISHED);
   });
 
+  it.each(["Hello", ""])(
+    "completes a standalone AIMessageChunk with content %j once",
+    async (content) => {
+      const eventStream$ = new RuntimeEventSubject();
+      const text = vi.spyOn(eventStream$, "sendTextMessage");
+      const action = vi.spyOn(eventStream$, "sendActionExecution");
+      const complete = vi.spyOn(eventStream$, "complete");
+
+      await streamLangChainResponse({
+        result: new AIMessageChunk(content),
+        eventStream$,
+      });
+
+      expect(text).toHaveBeenCalledTimes(content ? 1 : 0);
+      if (content)
+        expect(text).toHaveBeenCalledWith(expect.any(String), content);
+      expect(action).not.toHaveBeenCalled();
+      expect(complete).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("advertises frontend tools to chainFn and ends the run on a frontend tool call", async () => {
     const chainFn = vi.fn<ChainFn>(
       async () =>
@@ -184,6 +205,44 @@ describe("LangChainAdapter through the v1 endpoint (#3217)", () => {
         toolCallId: string;
         content: string;
       } & BaseEvent)[];
+
+    it("forwards text and the complete tool call from concatenated AIMessageChunks", async () => {
+      const reply = new AIMessageChunk({
+        content: "Showing ",
+        tool_call_chunks: [
+          { index: 0, id: "call-1", name: "showCity", args: '{"city":"Par' },
+        ],
+      }).concat(
+        new AIMessageChunk({
+          content: "Paris",
+          tool_call_chunks: [{ index: 0, args: 'is"}' }],
+        }),
+      );
+
+      const events = await runThroughEndpoint(
+        async () => reply,
+        baseInput({ tools: [showCity] }),
+      );
+
+      expect(events).toMatchObject([
+        { type: EventType.RUN_STARTED },
+        { type: EventType.TEXT_MESSAGE_START },
+        { type: EventType.TEXT_MESSAGE_CONTENT, delta: "Showing Paris" },
+        { type: EventType.TEXT_MESSAGE_END },
+        {
+          type: EventType.TOOL_CALL_START,
+          toolCallId: "call-1",
+          toolCallName: "showCity",
+        },
+        {
+          type: EventType.TOOL_CALL_ARGS,
+          toolCallId: "call-1",
+          delta: '{"city":"Paris"}',
+        },
+        { type: EventType.TOOL_CALL_END, toolCallId: "call-1" },
+        { type: EventType.RUN_FINISHED },
+      ]);
+    });
 
     it("answers an invalid call with an error result instead of sending it to the browser", async () => {
       const { chainFn, seen } = callsThenDone([

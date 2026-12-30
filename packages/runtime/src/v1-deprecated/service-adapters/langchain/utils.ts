@@ -178,16 +178,16 @@ export async function streamLangChainResponse({
     }
   }
 
-  // 2. AIMessage
-  // Send the content and function call of the AIMessage as the content of the chunk.
-  else if (isAIMessage(result)) {
+  // 2. AIMessage or a standalone AIMessageChunk
+  // LangChain's concat() keeps the AIMessageChunk tag on the assembled reply.
+  else if (isAIMessage(result) || isAIMessageChunk(result)) {
     maybeSendActionExecutionResultIsMessage(eventStream$, actionExecution);
 
     const text = contentToText(result.content);
     if (text) {
       eventStream$.sendTextMessage(randomId(), text);
     }
-    for (const toolCall of result.tool_calls) {
+    for (const toolCall of result.tool_calls ?? []) {
       eventStream$.sendActionExecution({
         actionExecutionId: toolCall.id || randomId(),
         actionName: toolCall.name,
