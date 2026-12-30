@@ -225,6 +225,32 @@ describe("ChunkedMessageStream", () => {
     expect(second?.text.startsWith("lorem")).toBe(true);
   });
 
+  it("continuation chunk gets no opener when emphasis closed right after inline code", async () => {
+    const discord = makeFakeDiscord();
+    const s = new ChunkedMessageStream({
+      ...discord,
+      limit: 50,
+      minIntervalMs: 0,
+    });
+    s.append("*before `code`* after\n" + longString(60));
+    await s.finish();
+    const second = discord.updates.filter((u) => u.id === "2.0").at(-1);
+    expect(second?.text.startsWith("lorem")).toBe(true);
+  });
+
+  it("continuation chunk gets no opener for a marker between two code spans", async () => {
+    const discord = makeFakeDiscord();
+    const s = new ChunkedMessageStream({
+      ...discord,
+      limit: 50,
+      minIntervalMs: 0,
+    });
+    s.append("Area is `width`*`height` px.\n" + longString(60));
+    await s.finish();
+    const second = discord.updates.filter((u) => u.id === "2.0").at(-1);
+    expect(second?.text.startsWith("lorem")).toBe(true);
+  });
+
   it("continuation chunk re-opens a fence without language when none was specified", async () => {
     const discord = makeFakeDiscord();
     const s = new ChunkedMessageStream({

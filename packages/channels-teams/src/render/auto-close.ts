@@ -151,27 +151,36 @@ function scanBracketStack(text: string): string[] {
 function isLiteralMarker(text: string, i: number): boolean {
   const prev = text[i - 1] ?? " ";
   const next = text[i + 1];
-  if (prev === "\\") return true;
+  // An even run of backslashes is escaped backslashes, not an escaped marker.
+  let backslashes = 0;
+  while (text[i - 1 - backslashes] === "\\") backslashes += 1;
+  if (backslashes % 2 === 1) return true;
   if (next === undefined) return false;
   if (/\s/.test(prev) && /\s/.test(next)) return true;
-  return text[i] === "_" && isWordChar(prev) && isWordChar(next);
+  return text[i] === "_" && wordCharBefore(text, i) && wordCharAfter(text, i);
 }
 
 /**
  * True when the lone marker at `i` can open emphasis. One at the end of a word
  * (`5* per seat`, `see note*.`) cannot, nor can the first underscore of a name
- * like `_user_id`.
+ * like `_user_id`, nor one directly between two code spans.
  */
 function canOpenEmphasis(text: string, i: number): boolean {
   if (/^_[\p{L}\p{N}]+_[\p{L}\p{N}]/u.test(text.slice(i))) return false;
-  const prev = text[i - 1] ?? " ";
-  const next = text[i + 1] ?? " ";
-  if (isWordChar(prev)) return isWordChar(next);
-  return i === text.length - 1 || !/\s/.test(next);
+  if (text[i - 1] === SENTINEL_INLINE && text[i + 1] === SENTINEL_INLINE) {
+    return false;
+  }
+  if (wordCharBefore(text, i)) return wordCharAfter(text, i);
+  return i === text.length - 1 || !/\s/.test(text[i + 1]!);
 }
 
-function isWordChar(char: string): boolean {
-  return /[\p{L}\p{N}]/u.test(char);
+// Two code units on each side, so a letter stored as a surrogate pair counts.
+function wordCharBefore(text: string, i: number): boolean {
+  return /[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, i - 2), i));
+}
+
+function wordCharAfter(text: string, i: number): boolean {
+  return /^[\p{L}\p{N}]/u.test(text.slice(i + 1, i + 3));
 }
 
 function hasContentAfterMarker(tail: string, marker: string): boolean {

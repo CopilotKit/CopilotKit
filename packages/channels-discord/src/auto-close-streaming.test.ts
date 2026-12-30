@@ -196,6 +196,11 @@ describe("autoCloseOpenMarkdown", () => {
     "Rename _user_id to account",
     "Call _get_name() first",
     "_user_id_ in italics",
+    "*a\\\\* after",
+    "x𝐀_𝐁y",
+    "_a x_𝐁y_",
+    "`width`*`height` in px",
+    "*see `a`*",
   ])("leaves literal `*` and `_` alone: %j", (text) => {
     expect(autoCloseOpenMarkdown(text)).toBe(text);
   });
