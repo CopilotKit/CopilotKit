@@ -263,6 +263,7 @@ It preserves recovery activity states. The agent adapter owns generation retries
 `A2UIOptions.Agents` restricts A2UI to named agents.
 
 MCP Apps discovers UI tools and records tool results as activities.
+It executes only calls that the agent issued in the current run, after that run succeeds, and never a call that is present only in the message history.
 Servers use Streamable HTTP endpoints with JSON or SSE responses.
 Iframe requests select registered servers, not browser-supplied URLs.
 The proxy supports tool calls, resource reads, message notifications, ping, and sessions.

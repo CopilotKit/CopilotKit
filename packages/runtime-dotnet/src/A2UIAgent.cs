@@ -294,11 +294,14 @@ internal sealed class AgentToolCalls
     private readonly Dictionary<string, Call> calls = new(StringComparer.Ordinal);
     private readonly HashSet<string> resolved = new(StringComparer.Ordinal);
     internal IEnumerable<Call> Pending => calls.Values.Where(call => !resolved.Contains(call.Id));
-    internal AgentToolCalls(JsonObject input)
+    /// <param name="input">The run input whose messages hold earlier calls and results.</param>
+    /// <param name="includeHistoryCalls">Whether open calls from the message history are pending too, or only calls issued in this run.</param>
+    internal AgentToolCalls(JsonObject input, bool includeHistoryCalls = true)
     {
         foreach (var message in input["messages"] as JsonArray ?? [])
         {
             if (A2UIValidation.Text(message?["role"]) == "tool" && A2UIValidation.Text(message?["toolCallId"]) is { } id) resolved.Add(id);
+            if (!includeHistoryCalls) continue;
             foreach (var tool in message?["toolCalls"] as JsonArray ?? [])
             {
                 var key = A2UIValidation.Text(tool?["id"]); var name = A2UIValidation.Text(tool?["function"]?["name"]);
