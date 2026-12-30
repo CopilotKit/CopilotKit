@@ -1572,7 +1572,10 @@ export class BuiltInAgent extends AbstractAgent {
           messages.push(toolResultMessage);
         }
       }
-      const pairedMessages = pairToolCalls(messages);
+      const interruptToolNames = new Set(
+        (config.tools ?? []).filter((t) => t.interrupt).map((t) => t.name),
+      );
+      const pairedMessages = pairToolCalls(messages, interruptToolNames);
 
       // Merge tools from input and config
       let allTools: ToolSet = convertToolsToVercelAITools(input.tools);
@@ -1939,7 +1942,7 @@ export class BuiltInAgent extends AbstractAgent {
           // system messages as the conversation instead.
           const response = streamText({
             ...streamTextParams,
-            ...(pairedMessages.length > 0
+            ...(messages.length > 0
               ? {
                   system:
                     systemMessages.length > 0 ? systemMessages : undefined,
@@ -1951,12 +1954,6 @@ export class BuiltInAgent extends AbstractAgent {
             onError: ({ error }) => logModelCallError(error),
           });
 
-          // Names of tools flagged as interrupt tools (classic config only).
-          const interruptToolNames = new Set(
-            (isFactoryConfig(this.config) ? [] : (this.config.tools ?? []))
-              .filter((t) => t.interrupt)
-              .map((t) => t.name),
-          );
           const interruptToolMeta = new Map(
             (isFactoryConfig(this.config) ? [] : (this.config.tools ?? []))
               .filter((t) => t.interrupt)

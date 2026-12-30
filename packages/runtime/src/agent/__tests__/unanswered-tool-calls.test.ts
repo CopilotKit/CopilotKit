@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { MockLanguageModelV3, simulateReadableStream } from "ai/test";
 import { EventType } from "@ag-ui/client";
 import type { Message, ResumeEntry } from "@ag-ui/client";
-import { BuiltInAgent } from "../index";
+import { z } from "zod";
+import { BuiltInAgent, defineTool } from "../index";
 import { collectEvents, createDefaultInput } from "./agent-test-helpers";
 
 const user = (content: string): Message => ({
@@ -41,6 +42,16 @@ const resolved = (interruptId: string): ResumeEntry => ({
   payload: { approved: true },
 });
 
+const unknown = (id: string, name = "lookup") =>
+  `result ${id} ${name} "No result was recorded for this call, so it may or may not have run. Check before you repeat it."`;
+
+const approve = defineTool({
+  name: "approve",
+  description: "Ask a person to approve",
+  parameters: z.object({}),
+  interrupt: true,
+});
+
 async function runHistory(
   messages: Message[],
   resume?: ResumeEntry[],
@@ -68,7 +79,7 @@ async function runHistory(
     }),
   });
   const events = await collectEvents(
-    new BuiltInAgent({ model, prompt: systemPrompt }).run(
+    new BuiltInAgent({ model, prompt: systemPrompt, tools: [approve] }).run(
       createDefaultInput({ messages, resume }),
     ),
   );
@@ -117,41 +128,67 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       ],
     ],
     [
-      "keeps a result beside its call when text and an open call follow",
+      "answers an open call that follows an answered call and text",
       [calls(["a"]), text("and"), calls(["b"]), result("a")],
       [
         "assistant: call a lookup",
-        'tool: result a lookup "ok"',
         "assistant: and",
+        "assistant: call b lookup",
+        `tool: result a lookup "ok", ${unknown("b")}`,
       ],
     ],
     [
-      "drops the open call from the reported sequence",
+      "says the open call in the reported sequence may have run",
       [calls(["a"]), calls(["b"], "", "show_card"), result("b"), user("next")],
       [
+        "assistant: call a lookup",
         "assistant: call b show_card",
-        'tool: result b show_card "ok"',
+        `tool: result b show_card "ok", ${unknown("a")}`,
         "user: next",
       ],
     ],
     [
-      "drops one open call out of several in a message and keeps its text",
+      "answers one open call out of several in a message",
       [calls(["a", "b"], "checking"), result("b"), user("next")],
       [
-        "assistant: checking, call b lookup",
-        'tool: result b lookup "ok"',
+        "assistant: checking, call a lookup, call b lookup",
+        `tool: result b lookup "ok", ${unknown("a")}`,
         "user: next",
       ],
     ],
     [
-      "drops a trailing open call",
+      "answers a trailing open call",
       [calls(["a"], "checking")],
-      ["assistant: checking"],
+      ["assistant: checking, call a lookup", `tool: ${unknown("a")}`],
+    ],
+    [
+      "does not say an unanswered approval may have run",
+      [calls(["a"], "", "approve"), user("next")],
+      [
+        "assistant: call a approve",
+        'tool: result a approve "No answer from the person was recorded for this request. Do not assume one."',
+        "user: next",
+      ],
+    ],
+    [
+      "sends one result when a message repeats an answered call",
+      [calls(["a", "a"]), result("a"), user("next")],
+      [
+        "assistant: call a lookup, call a lookup",
+        'tool: result a lookup "ok"',
+        "user: next",
+      ],
     ],
     [
       "does not let an earlier result answer a reused id",
       [calls(["a"]), result("a"), calls(["a"]), user("next")],
-      ["assistant: call a lookup", 'tool: result a lookup "ok"', "user: next"],
+      [
+        "assistant: call a lookup",
+        'tool: result a lookup "ok"',
+        "assistant: call a lookup",
+        `tool: ${unknown("a")}`,
+        "user: next",
+      ],
     ],
     [
       "names each result after its own call when two tools share an id",
@@ -173,7 +210,13 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
     [
       "does not let a later result answer an abandoned call with the same id",
       [calls(["a"]), user("next"), calls(["a"]), result("a")],
-      ["user: next", "assistant: call a lookup", 'tool: result a lookup "ok"'],
+      [
+        "assistant: call a lookup",
+        `tool: ${unknown("a")}`,
+        "user: next",
+        "assistant: call a lookup",
+        'tool: result a lookup "ok"',
+      ],
     ],
     [
       "moves a late result back to its call",
@@ -195,7 +238,11 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
     ]);
 
     expect(last).toBe(EventType.RUN_FINISHED);
-    expect(prompt.slice(1)).toEqual(["assistant: checking", "user: next"]);
+    expect(prompt.slice(1)).toEqual([
+      "assistant: checking, call a lookup",
+      `tool: ${unknown("a")}`,
+      "user: next",
+    ]);
   });
 
   it.each([user("next"), text("next")])(
@@ -208,8 +255,8 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
 
       expect(last).toBe(EventType.RUN_FINISHED);
       expect(prompt).toEqual([
-        "assistant: call b lookup",
-        'tool: result b lookup {"approved":true}',
+        "assistant: call a lookup, call b lookup",
+        `tool: result b lookup {"approved":true}, ${unknown("a")}`,
         `${later.role}: next`,
       ]);
     },
@@ -230,9 +277,13 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
     ]);
   });
 
-  it("sends the system prompt when an open call was the whole history", async () => {
+  it("sends the system prompt before a history that is one open call", async () => {
     expect(await runHistory([calls(["a"])], undefined, "Be brief.")).toEqual({
-      prompt: ["system: Be brief."],
+      prompt: [
+        "system: Be brief.",
+        "assistant: call a lookup",
+        `tool: ${unknown("a")}`,
+      ],
       last: EventType.RUN_FINISHED,
     });
   });
