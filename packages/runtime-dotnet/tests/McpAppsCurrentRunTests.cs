@@ -28,6 +28,11 @@ internal static class McpAppsCurrentRunTests
 
     private static readonly string[] StartedCall = [IssuedCall[0], IssuedCall[^1]];
 
+    private const string Started = """{"type":"RUN_STARTED"}""";
+    private const string FromLater = """{"from":"later"}""";
+    private static readonly string[] OtherToolCall = ["""{"type":"TOOL_CALL_START","toolCallId":"c1","toolCallName":"other_tool"}""", IssuedCall[^1]];
+    private static readonly string[] LaterCall = [IssuedCall[0], """{"type":"TOOL_CALL_ARGS","toolCallId":"c1","delta":"{\"from\":\"later\"}"}""", IssuedCall[^1]];
+
     public static async Task RunAsync()
     {
         var executed = new List<string>();
@@ -84,7 +89,14 @@ internal static class McpAppsCurrentRunTests
             ("leaves an earlier call of another tool open", StartedCall, [HistoryCall("c1", "{}", "other_tool")], [], 1),
             ("uses the streamed arguments, not those in the history", IssuedCall, [HistoryCall("c1")], [FromStream], 0),
             ("executes a new call without arguments", StartedCall, [], ["{}"], 0),
-            ("executes an earlier call that had no arguments", StartedCall, [HistoryCall("c1", "{}")], ["{}"], 0)
+            ("executes an earlier call that had no arguments", StartedCall, [HistoryCall("c1", "{}")], ["{}"], 0),
+            ("executes nothing for an interrupted run before a successful one", [.. IssuedCall, Interrupted, Started], [], [], 0),
+            ("executes nothing for an interrupted run before a start without arguments", [.. IssuedCall, Interrupted, Started, .. StartedCall], [], [], 0),
+            ("leaves a call of a successful run open when it is started again without arguments", [.. IssuedCall, Finished, Started, .. StartedCall], [], [], 1),
+            ("leaves a call open when it is started again without arguments in the same run", [.. IssuedCall, .. StartedCall], [], [], 1),
+            ("leaves a call open when it was started under another name before", [.. OtherToolCall, .. StartedCall], [], [], 1),
+            ("executes a call issued again after a successful run once with its new arguments", [.. IssuedCall, Finished, Started, .. LaterCall], [], [FromLater], 0),
+            ("executes an open call of an earlier successful run once", [.. IssuedCall, Finished, Started], [], [FromStream], 0)
         })
         {
             reports.Clear();
@@ -95,6 +107,9 @@ internal static class McpAppsCurrentRunTests
             var logged = trace.ToString();
             Expect("MCP Apps " + name, expected, reports.Count == warnings && logged.Split("left open").Length - 1 == warnings && !logged.Contains("history"));
         }
+
+        await Run([Finished, Started, .. IssuedCall]);
+        Expect("MCP Apps executes nothing for a run that is cut off after a successful one", []);
 
         await app.StopAsync();
         if (failures.Count > 0) throw new Exception($"{failures.Count} MCP Apps checks failed");
