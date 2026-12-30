@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -15,6 +16,8 @@ from mcp.shared.message import SessionMessage
 
 from ._version import VERSION
 from .models import Json
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -53,6 +56,19 @@ def _is_success(finished: Json) -> bool:
     """Read a RUN_FINISHED outcome; an omitted outcome means success."""
     outcome = finished.get("outcome")
     return outcome is None or (isinstance(outcome, dict) and outcome.get("type") == "success")
+
+
+def _restarts_earlier_call(messages: list[Json], call_id: str, name: str) -> bool:
+    """Whether the history has this call with arguments, or under another tool name."""
+    for message in messages:
+        for call in message.get("toolCalls") or ():
+            if call.get("id") != call_id:
+                continue
+            function = call.get("function") or {}
+            arguments = "".join(str(function.get("arguments") or "").split())
+            if function.get("name") != name or arguments not in ("", "{}"):
+                return True
+    return False
 
 
 class MCPAppsMiddleware:
@@ -232,7 +248,9 @@ class MCPAppsMiddleware:
     ) -> AsyncIterator[Json]:
         """Execute the UI calls issued in a successful run before its final event.
 
-        Calls present only in the message history are never executed.
+        Calls present only in the message history are never executed, and arguments
+        are never taken from it: an earlier call started again without its
+        arguments stays open.
         """
         calls: dict[str, Json] = {}
         resolved = {
@@ -261,6 +279,15 @@ class MCPAppsMiddleware:
         if terminal:
             for call_id, call in calls.items() if succeeded else ():
                 if call_id in resolved or call["name"] not in tools:
+                    continue
+                if not call["args"] and _restarts_earlier_call(
+                    input.get("messages", []), call_id, call["name"]
+                ):
+                    _log.warning(
+                        "MCP tool call %r (%s) left open: started again without its arguments",
+                        call_id,
+                        call["name"],
+                    )
                     continue
                 server, resource_uri = tools[call["name"]]
                 try:

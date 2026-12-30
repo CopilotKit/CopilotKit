@@ -71,6 +71,7 @@ ISSUED_CALL = [
     {"type": "TOOL_CALL_ARGS", "toolCallId": "c1", "delta": '"stream"}'},
     {"type": "TOOL_CALL_END", "toolCallId": "c1"},
 ]
+STARTED_CALL = [ISSUED_CALL[0], ISSUED_CALL[-1]]
 FINISHED = {"type": "RUN_FINISHED"}
 ERROR = {"type": "RUN_ERROR", "message": "failed"}
 INTERRUPTED = {
@@ -80,7 +81,9 @@ INTERRUPTED = {
 CANCELLED = {**FINISHED, "outcome": {"type": "cancelled"}}
 
 
-def history_call(call_id: str, arguments: str = '{"from":"history"}') -> dict:
+def history_call(
+    call_id: str, arguments: str = '{"from":"history"}', name: str = "create_view"
+) -> dict:
     return {
         "id": f"message-{call_id}",
         "role": "assistant",
@@ -88,7 +91,7 @@ def history_call(call_id: str, arguments: str = '{"from":"history"}') -> dict:
             {
                 "id": call_id,
                 "type": "function",
-                "function": {"name": "create_view", "arguments": arguments},
+                "function": {"name": name, "arguments": arguments},
             }
         ],
     }
@@ -139,6 +142,33 @@ async def test_executes_only_the_issued_call_next_to_an_open_history_call(mcp_se
     await run(mcp_server, [*ISSUED_CALL, FINISHED], [history_call(history_id)])
 
     assert mcp_server.executed == [{"from": "stream"}]
+
+
+@pytest.mark.parametrize(
+    ("events", "messages", "executed", "warnings"),
+    [
+        (STARTED_CALL, [history_call("c1")], [], 1),
+        (STARTED_CALL, [history_call("c1", "{}", "other_tool")], [], 1),
+        (ISSUED_CALL, [history_call("c1")], [{"from": "stream"}], 0),
+        (STARTED_CALL, [], [{}], 0),
+        (STARTED_CALL, [history_call("c1", "{}")], [{}], 0),
+    ],
+    ids=[
+        "earlier-call-with-arguments",
+        "earlier-call-of-another-tool",
+        "streamed-arguments",
+        "new-call-without-arguments",
+        "earlier-call-without-arguments",
+    ],
+)
+async def test_arguments_never_come_from_the_history(
+    mcp_server, caplog, events, messages, executed, warnings
+):
+    await run(mcp_server, [*events, FINISHED], messages)
+
+    logged = [r.getMessage() for r in caplog.records if r.name == "copilotkit_runtime.mcp_apps"]
+    assert (mcp_server.executed, len(logged)) == (executed, warnings)
+    assert "history" not in "".join(logged)
 
 
 @pytest.mark.parametrize(
