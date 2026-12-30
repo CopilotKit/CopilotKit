@@ -3,7 +3,7 @@ import type { ModelMessage, ToolCallPart } from "ai";
 const UNKNOWN_OUTCOME =
   "No result was recorded for this call, so it may or may not have run. Check before you repeat it.";
 const UNANSWERED_INTERRUPT =
-  "No answer from the person was recorded for this request. Do not assume one.";
+  "No answer from the person was recorded for this request. Do not assume one. Ask again if you still need it.";
 
 interface Step {
   messages: ModelMessage[];

@@ -56,7 +56,7 @@ const unknown = (id: string, name = "lookup") =>
   `result ${id} ${name} "No result was recorded for this call, so it may or may not have run. Check before you repeat it."`;
 
 const unapproved =
-  'result a approve "No answer from the person was recorded for this request. Do not assume one."';
+  'result a approve "No answer from the person was recorded for this request. Do not assume one. Ask again if you still need it."';
 
 const approve = defineTool({
   name: "approve",
