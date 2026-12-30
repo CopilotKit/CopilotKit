@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using CopilotKit.Intelligence;
 using Microsoft.AspNetCore.Builder;
@@ -25,6 +26,8 @@ internal static class McpAppsCurrentRunTests
         """{"type":"TOOL_CALL_END","toolCallId":"c1"}"""
     ];
 
+    private static readonly string[] StartedCall = [IssuedCall[0], IssuedCall[^1]];
+
     public static async Task RunAsync()
     {
         var executed = new List<string>();
@@ -35,12 +38,12 @@ internal static class McpAppsCurrentRunTests
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         using var http = new HttpClient();
         var server = new McpAppServer { Url = new Uri(address + "/mcp") };
-        var failures = new List<string>();
+        var failures = new List<string>(); var reports = new List<string>();
 
         async Task<string[]> Run(string[] events, params JsonObject[] messages)
         {
             var input = new JsonObject { ["threadId"] = "t", ["runId"] = "r", ["messages"] = new JsonArray(messages.Select(message => message.DeepClone()).ToArray()), ["tools"] = new JsonArray() };
-            var agent = new McpAppsAgent(new SequenceAgent(events.Select(item => JsonNode.Parse(item)!.AsObject()).ToList()), [server], http);
+            var agent = new McpAppsAgent(new SequenceAgent(events.Select(item => JsonNode.Parse(item)!.AsObject()).ToList()), [server], http, reports.Add);
             var types = new List<string>();
             await foreach (var item in agent.RunAsync(input, CancellationToken.None)) types.Add(item["type"]!.GetValue<string>());
             return [.. types];
@@ -75,14 +78,32 @@ internal static class McpAppsCurrentRunTests
             Expect($"MCP Apps executes nothing after a run that was {name}", [], types.Length == IssuedCall.Length + ending.Length);
         }
 
+        foreach (var (name, events, history, expected, warnings) in new (string, string[], JsonObject[], string[], int)[]
+        {
+            ("leaves an earlier call started without its arguments open", StartedCall, [HistoryCall("c1")], [], 1),
+            ("leaves an earlier call of another tool open", StartedCall, [HistoryCall("c1", "{}", "other_tool")], [], 1),
+            ("uses the streamed arguments, not those in the history", IssuedCall, [HistoryCall("c1")], [FromStream], 0),
+            ("executes a new call without arguments", StartedCall, [], ["{}"], 0),
+            ("executes an earlier call that had no arguments", StartedCall, [HistoryCall("c1", "{}")], ["{}"], 0)
+        })
+        {
+            reports.Clear();
+            using var trace = new StringWriter(); using var listener = new TextWriterTraceListener(trace);
+            Trace.Listeners.Add(listener);
+            await Run([.. events, Finished], history);
+            Trace.Listeners.Remove(listener);
+            var logged = trace.ToString();
+            Expect("MCP Apps " + name, expected, reports.Count == warnings && logged.Split("left open").Length - 1 == warnings && !logged.Contains("history"));
+        }
+
         await app.StopAsync();
         if (failures.Count > 0) throw new Exception($"{failures.Count} MCP Apps checks failed");
     }
 
-    private static JsonObject HistoryCall(string id, string arguments = """{"from":"history"}""") => new()
+    private static JsonObject HistoryCall(string id, string arguments = """{"from":"history"}""", string name = "create_view") => new()
     {
         ["id"] = "message-" + id, ["role"] = "assistant",
-        ["toolCalls"] = new JsonArray(new JsonObject { ["id"] = id, ["type"] = "function", ["function"] = new JsonObject { ["name"] = "create_view", ["arguments"] = arguments } })
+        ["toolCalls"] = new JsonArray(new JsonObject { ["id"] = id, ["type"] = "function", ["function"] = new JsonObject { ["name"] = name, ["arguments"] = arguments } })
     };
 
     private static IResult Answer(JsonNode rpc, List<string> executed)

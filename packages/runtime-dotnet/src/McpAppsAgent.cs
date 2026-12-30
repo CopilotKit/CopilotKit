@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -127,6 +128,12 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
             {
                 foreach (var call in calls.Pending.Where(call => byName.ContainsKey(call.Name)))
                 {
+                    if (string.IsNullOrWhiteSpace(call.Arguments) && RestartsEarlierCall(input, call))
+                    {
+                        report?.Invoke("mcp.call_restarted_without_arguments");
+                        Trace.TraceWarning("MCP tool call {0} ({1}) left open: started again without its arguments", JsonSerializer.Serialize(call.Id), call.Name);
+                        continue;
+                    }
                     var tool = byName[call.Name]; JsonObject result; JsonObject? activity = null;
                     try
                     {
@@ -149,6 +156,13 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
         }
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
+
+    /// <summary>Whether the history has this call with arguments, or under another tool name. Its arguments are never used.</summary>
+    private static bool RestartsEarlierCall(JsonObject input, AgentToolCalls.Call call) =>
+        (input["messages"] as JsonArray ?? []).SelectMany(message => message?["toolCalls"] as JsonArray ?? [])
+            .Where(earlier => A2UIValidation.Text(earlier?["id"]) == call.Id)
+            .Any(earlier => A2UIValidation.Text(earlier?["function"]?["name"]) != call.Name
+                || string.Concat((A2UIValidation.Text(earlier?["function"]?["arguments"]) ?? "").Where(character => !char.IsWhiteSpace(character))) is not ("" or "{}"));
 
     /// <summary>Reads a RUN_FINISHED outcome; an omitted outcome means success.</summary>
     private static bool IsSuccess(JsonObject finished) =>
