@@ -2,6 +2,8 @@
   import { tick } from "svelte";
   import CopilotChat from "./CopilotChat.svelte";
   import CopilotChatToggleButton from "./CopilotChatToggleButton.svelte";
+  import CopilotModalHeader from "./CopilotModalHeader.svelte";
+  import { useCopilotChatConfiguration } from "../../providers/useCopilotChatConfiguration";
   import type { CopilotSidebarProps } from "./types";
 
   let {
@@ -10,19 +12,32 @@
     ...chatProps
   }: CopilotSidebarProps = $props();
 
+  const configuration = useCopilotChatConfiguration();
+
   // svelte-ignore state_referenced_locally
-  let isOpen = $state(defaultOpen);
+  let isOpen = $state(configuration ? configuration.isModalOpen : defaultOpen);
   let sidebarWidth = $derived(typeof width === "number" ? `${width}px` : width);
   let wrapperRef: HTMLElement | undefined;
   let sidebarRef: HTMLElement | undefined;
 
+  function setOpen(next: boolean) {
+    isOpen = next;
+    configuration?.setModalOpen(next);
+  }
+
+  $effect(() => {
+    if (configuration && configuration.isModalOpen !== isOpen) {
+      isOpen = configuration.isModalOpen;
+    }
+  });
+
   function toggle() {
-    isOpen = !isOpen;
+    setOpen(!isOpen);
   }
 
   function close() {
     const restoreFocus = !!sidebarRef?.contains(document.activeElement);
-    isOpen = false;
+    setOpen(false);
     if (restoreFocus) {
       void tick().then(() => {
         wrapperRef?.querySelector<HTMLButtonElement>(".copilotkit-toggle-btn")?.focus();
@@ -59,10 +74,7 @@
     hidden={!isOpen}
     bind:this={sidebarRef}
   >
-    <div class="copilotkit-sidebar-header">
-      <h3 class="copilotkit-sidebar-title">Copilot</h3>
-      <button type="button" class="copilotkit-sidebar-close" aria-label="Close chat" onclick={close}>✕</button>
-    </div>
+    <CopilotModalHeader titleId="copilot-sidebar-title" onClose={close} />
     <div class="copilotkit-sidebar-body">
       <CopilotChat {...chatProps} />
     </div>
@@ -101,34 +113,6 @@
     display: flex;
     flex-direction: column;
     max-width: 100vw;
-  }
-
-  .copilotkit-sidebar-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px;
-    border-bottom: 1px solid #e5e7eb;
-  }
-
-  .copilotkit-sidebar-title {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 600;
-  }
-
-  .copilotkit-sidebar-close {
-    border: none;
-    background: none;
-    font-size: 20px;
-    cursor: pointer;
-    color: #6b7280;
-    padding: 4px;
-    border-radius: 4px;
-  }
-
-  .copilotkit-sidebar-close:hover {
-    background: #f3f4f6;
   }
 
   .copilotkit-sidebar-body {

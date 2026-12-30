@@ -41,38 +41,51 @@
   }: CopilotChatProps = $props();
 
   let generatedThreadId = $state(randomUUID());
-  let resolvedThreadId = $derived(explicitThreadId ?? generatedThreadId);
-  let hasExplicitThreadId = $derived(!!explicitThreadId);
-  let resolvedAgentId = $derived(agentId ?? DEFAULT_AGENT_ID);
-  let attachmentsConfig = $derived(normalizeAttachmentsConfig(attachmentsProp));
-
+  // A surrounding CopilotChatConfigurationProvider owns the agent/thread and
+  // exposes imperative switching for satellites like the threads drawer. With
+  // no provider, CopilotChat owns the configuration for its own subtree.
+  const parentConfig = getChatConfig();
   // svelte-ignore state_referenced_locally
-  setChatConfig(new ChatConfig(
-    agentId ?? DEFAULT_AGENT_ID,
-    resolvedThreadId,
-    hasExplicitThreadId,
-  ));
+  const chatConfig =
+    parentConfig ??
+    new ChatConfig(
+      agentId ?? DEFAULT_AGENT_ID,
+      explicitThreadId ?? generatedThreadId,
+      explicitThreadId !== undefined,
+    );
+  if (!parentConfig) {
+    setChatConfig(chatConfig);
+  }
+  let resolvedThreadId = $derived(
+    explicitThreadId ?? chatConfig.threadId ?? generatedThreadId,
+  );
+  let hasExplicitThreadId = $derived(
+    explicitThreadId !== undefined || chatConfig.hasExplicitThreadId,
+  );
+  let resolvedAgentId = $derived(
+    agentId ?? (chatConfig.agentId || DEFAULT_AGENT_ID),
+  );
+  let attachmentsConfig = $derived(normalizeAttachmentsConfig(attachmentsProp));
 
   let agentHandle = $state<ReturnType<typeof createAgent> | null>(null);
   let suggestionsHandle = $state<ReturnType<typeof createSuggestions> | null>(null);
 
-  // Runs during init (before first render) and when agentId/threadId change.
-  // createAgent/createSuggestions inherently have subscribing side-effects
-  // (AG-UI event listeners), so $effect.pre is the correct rune — $derived
-  // requires pure expressions.
   $effect.pre(() => {
     const id = resolvedAgentId;
-    const tid = resolvedThreadId;
-    const config = getChatConfig();
-    if (config) {
-      config.agentId = id;
-      config.threadId = tid;
-    }
     // Bind to the shared agent, as React's CopilotChat does, so every
     // createAgent({ agentId }) in the app sees this chat's conversation.
     // The chat's thread is written onto that agent below.
     agentHandle = createAgent({ agentId: id, throttleMs });
     suggestionsHandle = createSuggestions({ agentId: id });
+  });
+
+  // Keep a self-owned configuration in sync with props. A parent provider owns
+  // its own agent/thread state, so the chat never clobbers it.
+  $effect.pre(() => {
+    if (parentConfig) return;
+    chatConfig.agentId = resolvedAgentId;
+    chatConfig.threadId = resolvedThreadId;
+    chatConfig.hasExplicitThreadId = hasExplicitThreadId;
   });
 
   let { copilotkit } = useCopilotKit();

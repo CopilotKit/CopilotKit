@@ -12,6 +12,8 @@ export { default as CopilotChatSuggestionView } from "./chat/CopilotChatSuggesti
 export { default as CopilotChatSuggestionPill } from "./chat/CopilotChatSuggestionPill.svelte";
 export { default as CopilotChatAttachmentQueue } from "./chat/CopilotChatAttachmentQueue.svelte";
 export { default as CopilotChatToggleButton } from "./chat/CopilotChatToggleButton.svelte";
+export { default as CopilotModalHeader } from "./chat/CopilotModalHeader.svelte";
+export { default as CopilotThreadsDrawer } from "./chat/CopilotThreadsDrawer.svelte";
 export { default as CopilotSidebar } from "./chat/CopilotSidebar.svelte";
 export { default as CopilotPopup } from "./chat/CopilotPopup.svelte";
 export { default as StreamMarkdown } from "./chat/StreamMarkdown.svelte";

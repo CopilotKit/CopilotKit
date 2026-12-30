@@ -73,3 +73,34 @@ export function registerRenderToolCall(config: {
     };
   });
 }
+
+/**
+ * Registers the fallback renderer used for tool calls that have no
+ * name-matched renderer (the Svelte equivalent of React's
+ * `useDefaultRenderTool`).
+ *
+ * The prebuilt chat already paints its built-in fallback row for unmatched
+ * calls, so call this only to replace that row. Passing `agentId` scopes the
+ * fallback to one agent; omit it to cover every agent.
+ *
+ * @example
+ * ```svelte
+ * <script lang="ts">
+ *   import { registerDefaultToolCallRenderer } from "@copilotkit/svelte";
+ *
+ *   registerDefaultToolCallRenderer({
+ *     render: ({ name, status }) => `${name}: ${status}`,
+ *   });
+ * </script>
+ * ```
+ */
+export function registerDefaultToolCallRenderer(config: {
+  render: (props: RenderToolProps) => unknown;
+  agentId?: string;
+}): void {
+  registerRenderToolCall({
+    name: "*",
+    render: config.render,
+    ...(config.agentId ? { agentId: config.agentId } : {}),
+  });
+}

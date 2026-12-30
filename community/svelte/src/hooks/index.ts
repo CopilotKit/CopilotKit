@@ -10,7 +10,10 @@ export type {
   JsonSerializable,
 } from "./connect-agent-context.svelte";
 export { registerFrontendTool } from "./register-frontend-tool.svelte";
+export { registerFrontendTools } from "./register-frontend-tools.svelte";
+export { registerComponent } from "./register-component.svelte";
 export { registerRenderToolCall } from "./register-render-tool-call.svelte";
+export { registerDefaultToolCallRenderer } from "./register-render-tool-call.svelte";
 export type {
   RenderToolProps,
   RenderToolInProgressProps,
@@ -23,6 +26,21 @@ export type {
   CreateSuggestionsOptions,
   CreateSuggestionsResult,
 } from "./create-suggestions.svelte";
+export { createMemories } from "./create-memories.svelte";
+export type { CreateMemoriesResult } from "./create-memories.svelte";
+export type {
+  Memory,
+  MemoryChanges,
+  MemoryKind,
+  MemoryScope,
+  MemoryRealtimeStatus,
+  NewMemory,
+} from "./create-memories.svelte";
+export { configureSuggestions } from "./configure-suggestions.svelte";
+export type {
+  ConfigureSuggestionsInput,
+  StaticConfigureSuggestionsInput,
+} from "./configure-suggestions.svelte";
 export { createInterrupt } from "./create-interrupt.svelte";
 export type {
   CreateInterruptConfig,
