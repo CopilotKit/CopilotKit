@@ -153,7 +153,10 @@ module CopilotKit
     def accept(event)
       id = event['toolCallId']
       case event['type']
-      when 'TOOL_CALL_START' then @calls[id] = { name: event['toolCallName'], args: '' }
+      when 'TOOL_CALL_START'
+        earlier, name = @calls[id], event['toolCallName']
+        restarted = earlier && (earlier[:restarted] || earlier[:name] != name || arguments?(earlier[:args]))
+        @calls[id] = { name: name, args: '', restarted: restarted, run: :open }
       when 'TOOL_CALL_ARGS'
         if @calls[id]
           @calls[id][:args] += event.fetch('delta', '')
@@ -161,18 +164,21 @@ module CopilotKit
         end
       when 'TOOL_CALL_RESULT' then @resolved << id
       when 'RUN_ERROR' then @failed = true
+      when 'RUN_FINISHED' then end_run(success?(event))
+      when 'RUN_STARTED' then end_run(false) # Calls still open belong to a run that never finished.
       end
     end
 
     # Executes the unresolved UI calls issued in a successful run. Calls present
     # only in the message history are never executed, and arguments are never
-    # taken from it: an earlier call started again without them stays open.
+    # taken from it: a call started again without the arguments it had there, or
+    # earlier in the stream, stays open.
     def finish(terminal)
       return if @failed || !success?(terminal)
       @calls.each do |id, call|
         info = @tools[call[:name]]
-        next unless info && !@resolved.include?(id)
-        if call[:args].empty? && restarts_earlier_call?(id, call[:name])
+        next unless info && call[:run] == :succeeded && !@resolved.include?(id)
+        if call[:args].empty? && (call[:restarted] || restarts_earlier_call?(id, call[:name]))
           warn "MCP tool call #{id.inspect} (#{call[:name]}) left open: started again without its arguments"
           next
         end
@@ -194,11 +200,20 @@ module CopilotKit
 
     private
 
+    # Settles the calls the ending run issued; those of earlier runs keep their state.
+    def end_run(succeeded)
+      @calls.each_value { |call| call[:run] = succeeded ? :succeeded : :unsuccessful if call[:run] == :open }
+    end
+
+    def arguments?(value)
+      !['', '{}'].include?(value.to_s.gsub(/\s/, ''))
+    end
+
     # Whether the history has this call with arguments, or under another tool name.
     def restarts_earlier_call?(id, name)
       @earlier.any? do |call|
         function = call['function'] || {}
-        call['id'] == id && (function['name'] != name || !['', '{}'].include?(function['arguments'].to_s.gsub(/\s/, '')))
+        call['id'] == id && (function['name'] != name || arguments?(function['arguments']))
       end
     end
 

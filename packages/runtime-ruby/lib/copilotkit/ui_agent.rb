@@ -20,10 +20,11 @@ module CopilotKit
       prepared = mcp.prepare(prepared)
       terminal = nil
       @agent.each_event(prepared) do |event|
+        mcp.accept(event)
         if event['type'] == 'RUN_FINISHED'
           terminal = event
         else
-          mcp.accept(event)
+          terminal = nil if event['type'] == 'RUN_STARTED' # The stream's next run has to finish on its own.
           generated = middleware ? middleware.accept(event) : []
           generated.each(&block) unless event['type'] == 'TOOL_CALL_RESULT'
           block.call(event)
