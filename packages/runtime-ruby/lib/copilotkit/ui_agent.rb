@@ -31,7 +31,7 @@ module CopilotKit
         end
       end
       middleware&.finish&.each(&block) if terminal
-      mcp.finish(&block) if terminal
+      mcp.finish(terminal, &block) if terminal
       block.call(terminal) if terminal
     end
   end

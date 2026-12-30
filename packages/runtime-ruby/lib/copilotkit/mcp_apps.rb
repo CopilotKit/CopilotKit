@@ -94,7 +94,7 @@ module CopilotKit
   class MCPApps
     METHODS = %w[tools/call resources/read notifications/message ping].freeze
     def initialize(servers)
-      @servers, @tools, @calls, @resolved = servers, {}, {}, Set.new
+      @servers, @tools, @calls, @resolved, @failed = servers, {}, {}, Set.new, false
     end
 
     def server_hash(server)
@@ -144,10 +144,6 @@ module CopilotKit
       end
       input.fetch('messages', []).each do |message|
         @resolved << message['toolCallId'] if message['role'] == 'tool'
-        message.fetch('toolCalls', []).each do |call|
-          function = call['function'] || {}
-          @calls[call['id']] = { name: function['name'], args: function.fetch('arguments', '') }
-        end
       end
       names = @tools.keys
       input.merge('tools' => input.fetch('tools', []).reject { |tool| names.include?(tool['name']) } + @tools.values.map { |entry| entry[:tool] })
@@ -163,10 +159,14 @@ module CopilotKit
           raise Error.new(502, 'MCP tool arguments exceeded size limit') if @calls[id][:args].bytesize > 1_048_576
         end
       when 'TOOL_CALL_RESULT' then @resolved << id
+      when 'RUN_ERROR' then @failed = true
       end
     end
 
-    def finish
+    # Executes the unresolved UI calls issued in a successful run. Calls present
+    # only in the message history are never executed.
+    def finish(terminal)
+      return if @failed || !success?(terminal)
       @calls.each do |id, call|
         info = @tools[call[:name]]
         next unless info && !@resolved.include?(id)
@@ -187,6 +187,12 @@ module CopilotKit
     end
 
     private
+
+    # An omitted RUN_FINISHED outcome means success.
+    def success?(terminal)
+      outcome = terminal['outcome']
+      outcome.nil? || (outcome.is_a?(Hash) && outcome['type'] == 'success')
+    end
 
     def with_client(server)
       client = MCPClient.new(server)
