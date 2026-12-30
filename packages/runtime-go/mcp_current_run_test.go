@@ -156,3 +156,57 @@ func TestMCPArgumentsNeverComeFromTheHistory(t *testing.T) {
 		})
 	}
 }
+
+// Runs one scripted agent turn that starts the same call id more than once.
+func TestMCPCallStartedAgain(t *testing.T) {
+	call := func(name, arguments string) []Event {
+		events := []Event{{"type": "TOOL_CALL_START", "toolCallId": "c1", "toolCallName": name}}
+		if arguments != "" {
+			events = append(events, Event{"type": "TOOL_CALL_ARGS", "toolCallId": "c1", "delta": arguments})
+		}
+		return append(events, Event{"type": "TOOL_CALL_END", "toolCallId": "c1"})
+	}
+	first, later := `{"from":"first"}`, `{"from":"later"}`
+	result := []Event{{"type": "TOOL_CALL_RESULT", "toolCallId": "c1", "messageId": "m1", "content": "done by the agent"}}
+
+	for name, test := range map[string]struct {
+		script   [][]Event
+		executed []string
+		warnings int
+	}{
+		"without arguments":                  {[][]Event{call("create_view", first), call("create_view", "")}, nil, 1},
+		"twice without arguments":            {[][]Event{call("create_view", first), call("create_view", ""), call("create_view", "")}, nil, 1},
+		"with new arguments":                 {[][]Event{call("create_view", first), call("create_view", later)}, []string{later}, 0},
+		"after a call of another tool":       {[][]Event{call("other_tool", ""), call("create_view", "")}, nil, 1},
+		"as a call of another tool":          {[][]Event{call("create_view", first), call("other_tool", "")}, nil, 0},
+		"after the agent answered it itself": {[][]Event{call("create_view", first), result, call("create_view", later)}, nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, executed := countingMCPServer(t)
+			var logged strings.Builder
+			log.SetOutput(&logged)
+			defer log.SetOutput(os.Stderr)
+
+			agent := &uiAgent{
+				mcp: []MCPServer{{Type: "http", URL: server.URL}},
+				next: agentFunc(func(_ context.Context, _ map[string]any, emit func(Event) error) error {
+					for _, event := range append(slices.Concat(test.script...), Event{"type": "RUN_FINISHED"}) {
+						if err := emit(event); err != nil {
+							return err
+						}
+					}
+					return nil
+				}),
+			}
+			err := agent.Run(context.Background(), map[string]any{"tools": []any{}, "messages": []any{}}, func(Event) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			warnings := strings.Count(logged.String(), "\n")
+			if !slices.Equal(*executed, test.executed) || warnings != test.warnings {
+				t.Fatalf("executed %v, expected %v; warnings %d, expected %d", *executed, test.executed, warnings, test.warnings)
+			}
+		})
+	}
+}

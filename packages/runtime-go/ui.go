@@ -27,6 +27,9 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 	}
 	calls := map[string]*mcpCall{}
 	order := []string{}
+	// By call id: the tool name of the last start, whether an earlier start had
+	// arguments or another name, and whether the agent sent a result.
+	names, restarted, answered := map[string]string{}, map[string]bool{}, map[string]bool{}
 	var terminal Event
 	failed := false
 	forward := func(event Event) error {
@@ -64,9 +67,16 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 		case "RUN_ERROR":
 			failed = true
 		case "TOOL_CALL_START":
-			if tool, ok := tools[str(event["toolCallName"])]; ok {
-				calls[id] = &mcpCall{tool: tool}
+			name := str(event["toolCallName"])
+			if previous, ok := names[id]; !ok {
 				order = append(order, id)
+			} else if call := calls[id]; previous != name || call != nil && hasArguments(call.args) {
+				restarted[id] = true
+			}
+			names[id] = name
+			delete(calls, id)
+			if tool, ok := tools[name]; ok {
+				calls[id] = &mcpCall{tool: tool, result: answered[id]}
 			}
 		case "TOOL_CALL_ARGS":
 			if call := calls[id]; call != nil {
@@ -76,6 +86,7 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 				}
 			}
 		case "TOOL_CALL_RESULT":
+			answered[id] = true
 			if call := calls[id]; call != nil {
 				call.result = true
 			}
@@ -91,8 +102,8 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 	succeeded := !failed && (terminal["outcome"] == nil || object(terminal["outcome"])["type"] == "success")
 	for _, id := range order {
 		call := calls[id]
-		if succeeded && !call.result {
-			if call.args == "" && restartsEarlierCall(input, id, call.tool.name) {
+		if succeeded && call != nil && !call.result {
+			if call.args == "" && (restarted[id] || restartsEarlierCall(input, id, call.tool.name)) {
 				log.Printf("MCP tool call %q (%s) left open: started again without its arguments", id, call.tool.name)
 				continue
 			}
@@ -111,6 +122,13 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 	return emit(terminal)
 }
 
+// hasArguments reports whether serialized arguments are something other than
+// empty or {}.
+func hasArguments(arguments string) bool {
+	compact := strings.Join(strings.Fields(arguments), "")
+	return compact != "" && compact != "{}"
+}
+
 // restartsEarlierCall reports whether the history has this call with arguments,
 // or under another tool name. Its arguments are never used.
 func restartsEarlierCall(input map[string]any, id, name string) bool {
@@ -122,8 +140,7 @@ func restartsEarlierCall(input map[string]any, id, name string) bool {
 				continue
 			}
 			function := object(object(call)["function"])
-			arguments := strings.Join(strings.Fields(str(function["arguments"])), "")
-			if str(function["name"]) != name || arguments != "" && arguments != "{}" {
+			if str(function["name"]) != name || hasArguments(str(function["arguments"])) {
 				return true
 			}
 		}
