@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -34,6 +35,43 @@ export interface MessageFeedbackScope {
  */
 export const MessageFeedbackScopeContext =
   createContext<MessageFeedbackScope | null>(null);
+
+/**
+ * Thumb selections of a chat without Automatic Learning, keyed by message id.
+ * The message view owns them: a row virtualized out of view unmounts, and a
+ * selection kept in the row would be lost when it mounts again.
+ */
+export interface FallbackRatings {
+  readonly ratings: ReadonlyMap<string, MessageFeedbackRating>;
+  /** Sets the rating of a message, or removes it when `rating` is undefined. */
+  readonly setRating: (
+    messageId: string,
+    rating: MessageFeedbackRating | undefined,
+  ) => void;
+}
+
+/** Set by the message view. Rows without it keep their selection locally. */
+export const FallbackRatingsContext = createContext<FallbackRatings | null>(
+  null,
+);
+
+/** The fallback thumb selections of one message view. */
+export function useFallbackRatingsState(): FallbackRatings {
+  const [ratings, setRatings] = useState<
+    ReadonlyMap<string, MessageFeedbackRating>
+  >(() => new Map());
+  const setRating = useCallback(
+    (messageId: string, rating: MessageFeedbackRating | undefined) =>
+      setRatings((current) => {
+        const next = new Map(current);
+        if (rating) next.set(messageId, rating);
+        else next.delete(messageId);
+        return next;
+      }),
+    [],
+  );
+  return useMemo(() => ({ ratings, setRating }), [ratings, setRating]);
+}
 
 // Cores that captured since Learning was configured, for chats that mount
 // while capture reconnects or is stopped. A Core leaves when its config goes.

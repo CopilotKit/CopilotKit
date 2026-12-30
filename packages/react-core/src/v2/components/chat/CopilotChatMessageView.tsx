@@ -24,7 +24,9 @@ import type { CopilotChatFeedbackMessage } from "./CopilotChatAssistantMessage";
 import CopilotChatUserMessage from "./CopilotChatUserMessage";
 import CopilotChatReasoningMessage from "./CopilotChatReasoningMessage";
 import {
+  FallbackRatingsContext,
   MessageFeedbackScopeContext,
+  useFallbackRatingsState,
   useLearningFeedbackEnabled,
 } from "./message-feedback";
 import type { MessageFeedbackScope } from "./message-feedback";
@@ -1042,6 +1044,9 @@ export function CopilotChatMessageView({
         : null,
     [messageFeedback, learningFeedbackEnabled, copilotkit, agentId, threadId],
   );
+  // Thumb selections without Automatic Learning. Kept here, not in the rows,
+  // so they survive a row unmounting when virtualization scrolls it away.
+  const fallbackRatings = useFallbackRatingsState();
   const assistantSlotPropsWithFeedback = useMemo(() => {
     const onThumbsUp = assistantSlotProps?.onThumbsUp as
       | ((message: CopilotChatFeedbackMessage) => void)
@@ -2111,17 +2116,19 @@ export function CopilotChatMessageView({
   if (children) {
     return (
       <MessageFeedbackScopeContext.Provider value={feedbackScope}>
-        <ToolCallDisplayContext.Provider value={toolCallDisplayContext}>
-          <div data-copilotkit style={{ display: "contents" }}>
-            {children({
-              messageElements,
-              messages,
-              isRunning,
-              interruptElement,
-              queuedMessageElements,
-            })}
-          </div>
-        </ToolCallDisplayContext.Provider>
+        <FallbackRatingsContext.Provider value={fallbackRatings}>
+          <ToolCallDisplayContext.Provider value={toolCallDisplayContext}>
+            <div data-copilotkit style={{ display: "contents" }}>
+              {children({
+                messageElements,
+                messages,
+                isRunning,
+                interruptElement,
+                queuedMessageElements,
+              })}
+            </div>
+          </ToolCallDisplayContext.Provider>
+        </FallbackRatingsContext.Provider>
       </MessageFeedbackScopeContext.Provider>
     );
   }
@@ -2145,74 +2152,76 @@ export function CopilotChatMessageView({
   // ---------------------------------------------------------------------------
   return (
     <MessageFeedbackScopeContext.Provider value={feedbackScope}>
-      <ToolCallDisplayContext.Provider value={toolCallDisplayContext}>
-        <div
-          data-copilotkit
-          data-testid="copilot-message-list"
-          className={twMerge(
-            "copilotKitMessages cpk:flex cpk:flex-col",
-            className,
-          )}
-          {...props}
-        >
-          {shouldVirtualize ? (
-            // Virtual path: only visible items are in the DOM; outer div maintains
-            // total scroll height so the scrollbar reflects the full list size.
-            <div
-              ref={spacerRef}
-              style={{
-                height: renderedTotalRef.current - heldOffsetRef.current,
-                position: "relative",
-                overflowAnchor: "none",
-              }}
-            >
+      <FallbackRatingsContext.Provider value={fallbackRatings}>
+        <ToolCallDisplayContext.Provider value={toolCallDisplayContext}>
+          <div
+            data-copilotkit
+            data-testid="copilot-message-list"
+            className={twMerge(
+              "copilotKitMessages cpk:flex cpk:flex-col",
+              className,
+            )}
+            {...props}
+          >
+            {shouldVirtualize ? (
+              // Virtual path: only visible items are in the DOM; outer div maintains
+              // total scroll height so the scrollbar reflects the full list size.
               <div
-                ref={shiftedRowsRef}
+                ref={spacerRef}
                 style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  transform: heldOffsetRef.current
-                    ? `translateY(${-heldOffsetRef.current}px)`
-                    : undefined,
+                  height: renderedTotalRef.current - heldOffsetRef.current,
+                  position: "relative",
+                  overflowAnchor: "none",
                 }}
               >
-                {virtualizer.getVirtualItems().map((virtualItem) => {
-                  const row = rows[virtualItem.index]!;
-                  return (
-                    <div
-                      key={rowKey(row)}
-                      data-index={virtualItem.index}
-                      data-scroll-anchor={rowKey(row)}
-                      ref={virtualizer.measureElement}
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        width: "100%",
-                        transform: `translateY(${virtualItem.start}px)`,
-                      }}
-                    >
-                      {renderRow(row)}
-                    </div>
-                  );
-                })}
+                <div
+                  ref={shiftedRowsRef}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: heldOffsetRef.current
+                      ? `translateY(${-heldOffsetRef.current}px)`
+                      : undefined,
+                  }}
+                >
+                  {virtualizer.getVirtualItems().map((virtualItem) => {
+                    const row = rows[virtualItem.index]!;
+                    return (
+                      <div
+                        key={rowKey(row)}
+                        data-index={virtualItem.index}
+                        data-scroll-anchor={rowKey(row)}
+                        ref={virtualizer.measureElement}
+                        style={{
+                          position: "absolute",
+                          top: 0,
+                          left: 0,
+                          width: "100%",
+                          transform: `translateY(${virtualItem.start}px)`,
+                        }}
+                      >
+                        {renderRow(row)}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ) : (
-            messageElements
-          )}
-          {interruptElement}
-          {pendingWorkSummary && renderWorkSummary(latestTurnKey, [])}
-          {showCursor && (
-            <div className="cpk:mt-2">
-              {renderSlot(cursor, CopilotChatMessageView.Cursor, {})}
-            </div>
-          )}
-          {queuedMessageElements}
-        </div>
-      </ToolCallDisplayContext.Provider>
+            ) : (
+              messageElements
+            )}
+            {interruptElement}
+            {pendingWorkSummary && renderWorkSummary(latestTurnKey, [])}
+            {showCursor && (
+              <div className="cpk:mt-2">
+                {renderSlot(cursor, CopilotChatMessageView.Cursor, {})}
+              </div>
+            )}
+            {queuedMessageElements}
+          </div>
+        </ToolCallDisplayContext.Provider>
+      </FallbackRatingsContext.Provider>
     </MessageFeedbackScopeContext.Provider>
   );
 }
