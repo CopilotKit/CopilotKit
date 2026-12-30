@@ -1,3 +1,5 @@
+import { SLACK_LIMITS } from "./render/budget.js";
+
 /**
  * Slack control tokens that notify more than one person: `<!channel>`,
  * `<!here>`, `<!everyone>`, `<!group>` and `<!subteam^ID>`. User mentions
@@ -20,23 +22,72 @@ export function neutralizeChannelMentions(text: string): string {
   return text.replace(CHANNEL_MENTION, "‹");
 }
 
-/**
- * Code (matched first, so it is skipped), or the `@` of a plain `@channel`,
- * `@here` or `@everyone`. The `@` doesn't count inside an e-mail address, a
- * longer word (`@channels-team`) or a URL path.
- */
-const CODE_OR_PLAIN_MENTION =
-  /```[\s\S]*?```|(?<![\w`])`[^`\n]+`(?![\w`])|@(?=(?:channel|here|everyone)(?![\p{L}\p{N}]|[-_][\p{L}\p{N}]))(?<!(?:[\p{L}\p{N}]|https?:\/\/[^\s<>|]*[/=])@)/giu;
+/** A code fence or inline code. The group keeps the code in `split()`. */
+const CODE = /(```[\s\S]*?```|(?<![\w`])`[^`\n]+`(?![\w`]))/;
 
 /**
- * Replace the `@` of plain channel-wide mentions with the full-width `＠`.
- * Slack turns these words into mentions in `mrkdwn` text objects. `verbatim`
- * would stop that too, but then bare URLs are no longer links.
+ * The `@` of a plain `@channel`, `@here` or `@everyone`, but not inside an
+ * e-mail address or a longer word (`@channels-team`).
  */
-function neutralizePlainMentions(text: string): string {
-  return text.replace(CODE_OR_PLAIN_MENTION, (match) =>
-    match === "@" ? "＠" : match,
-  );
+const PLAIN_MENTION =
+  /(?<![\p{L}\p{N}])@(?=(?:channel|here|everyone)(?![\p{L}\p{N}]|[-_][\p{L}\p{N}]))/iu;
+
+/** {@link PLAIN_MENTION}, but not inside a URL path. */
+const PLAIN_MENTION_OUTSIDE_URL = new RegExp(
+  `${PLAIN_MENTION.source}(?<!https?:\\/\\/[^\\s<>|]*[/=]@)`,
+  "giu",
+);
+
+/** A `<…>` token (matched first, so it is skipped), or a bare URL. */
+const TOKEN_OR_URL = /<[^<>]*>?|https?:\/\/[\p{L}\p{N}][^\s<>|`‹＠]*/giu;
+
+/** Block properties whose text objects have a limit below `sectionText`. */
+const TEXT_LIMITS = new Map<string, number>([
+  ["title", SLACK_LIMITS.cardTitle],
+  ["subtitle", SLACK_LIMITS.cardTitle],
+  ["body", SLACK_LIMITS.cardBody],
+  ["fields", SLACK_LIMITS.fieldText],
+]);
+
+/**
+ * Keep Slack from turning plain channel-wide mentions in a `mrkdwn` text
+ * object into real ones. Outside code their `@` becomes a full-width `＠`.
+ *
+ * Slack does the same inside code, where the text must stay copyable, so such
+ * a text object is sent `verbatim`. Slack then no longer links bare URLs, so
+ * they are written as explicit links, if the text stays within Slack's `limit`.
+ */
+function neutralizePlainMentions(
+  text: string,
+  limit: number,
+): { text: string; verbatim?: true } {
+  // Odd parts are code.
+  const parts = text
+    .split(CODE)
+    .map((part, i) =>
+      i % 2 ? part : part.replace(PLAIN_MENTION_OUTSIDE_URL, "＠"),
+    );
+  const plain = parts.join("");
+  if (!parts.some((part, i) => i % 2 && PLAIN_MENTION.test(part))) {
+    return { text: plain };
+  }
+  const linked = parts
+    .map((part, i) => (i % 2 ? part : part.replace(TOKEN_OR_URL, linkUrl)))
+    .join("");
+  return { text: linked.length <= limit ? linked : plain, verbatim: true };
+}
+
+/** `url` as an explicit Slack link, without punctuation that follows it. */
+function linkUrl(match: string): string {
+  if (match.startsWith("<")) return match;
+  let url = match;
+  while (
+    /[.,;:!?'"*_~]$/.test(url) ||
+    (url.endsWith(")") && url.split(")").length > url.split("(").length)
+  ) {
+    url = url.slice(0, -1);
+  }
+  return `<${url}>${match.slice(url.length)}`;
 }
 
 /** `text` without a trailing part that may be the start of a mention. */
@@ -56,19 +107,25 @@ export function neutralizePayloadMentions<T>(payload: T): T {
   return visit(payload) as T;
 }
 
-function visit(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(visit);
+function visit(
+  value: unknown,
+  limit: number = SLACK_LIMITS.sectionText,
+): unknown {
+  if (Array.isArray(value)) return value.map((item) => visit(item, limit));
   if (typeof value !== "object" || value === null) return value;
   const { type, verbatim } = value as { type?: unknown; verbatim?: unknown };
   const parsed = type === undefined || type === "mrkdwn" || type === "markdown";
-  const plainWords = type === "mrkdwn" && verbatim !== true;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => {
-      if (!parsed || key !== "text" || typeof entry !== "string") {
-        return [key, visit(entry)];
-      }
-      const text = neutralizeChannelMentions(entry);
-      return [key, plainWords ? neutralizePlainMentions(text) : text];
-    }),
+  const result: Record<string, unknown> = Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      parsed && key === "text" && typeof entry === "string"
+        ? neutralizeChannelMentions(entry)
+        : visit(entry, TEXT_LIMITS.get(key)),
+    ]),
   );
+  return type === "mrkdwn" &&
+    verbatim !== true &&
+    typeof result.text === "string"
+    ? { ...result, ...neutralizePlainMentions(result.text, limit) }
+    : result;
 }

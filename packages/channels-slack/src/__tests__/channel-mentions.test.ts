@@ -148,6 +148,44 @@ describe("channel-wide mentions in Slack replies", () => {
     expect(JSON.parse(calls[0]!.body.get("blocks")!)[0].text.text).toBe(text);
   });
 
+  it.each([
+    "Run `echo @channel` now",
+    "```\nping @everyone\n```",
+    "`npm i @here/maps-api`",
+  ])("sends code with a channel word verbatim: %s", async (text) => {
+    await makeAdapter().post(thread, [section(text), section("`npm i x`")]);
+
+    const blocks = JSON.parse(calls[0]!.body.get("blocks")!);
+    expect(blocks[0].text).toEqual({ type: "mrkdwn", text, verbatim: true });
+    expect(blocks[1].text).toEqual({ type: "mrkdwn", text: "`npm i x`" });
+  });
+
+  it("keeps bare URLs clickable next to verbatim code", async () => {
+    const url = "https://example.com/a_(b)?x=1";
+    await makeAdapter().post(thread, [
+      section(
+        `@here: \`@here https://in.code\` (see ${url}), **${url}** <${url}|x> [y](https://b.c).`,
+      ),
+    ]);
+
+    expect(JSON.parse(calls[0]!.body.get("blocks")!)[0].text).toEqual({
+      type: "mrkdwn",
+      text: `＠here: \`@here https://in.code\` (see <${url}>), *<${url}>* <${url}|x> <https://b.c|y>.`,
+      verbatim: true,
+    });
+  });
+
+  it("leaves bare URLs alone when links would exceed Slack's text limit", async () => {
+    const text = "`@here` https://example.com/".padEnd(3000, "a");
+    await makeAdapter().post(thread, [section(text)]);
+
+    expect(JSON.parse(calls[0]!.body.get("blocks")!)[0].text).toEqual({
+      type: "mrkdwn",
+      text,
+      verbatim: true,
+    });
+  });
+
   it("keeps plain @channel with allowChannelMentions", async () => {
     await makeAdapter({ allowChannelMentions: true }).post(thread, [
       section("Hi @channel"),
