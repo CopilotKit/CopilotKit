@@ -8,12 +8,13 @@ const UNANSWERED_INTERRUPT =
 interface Step {
   messages: ModelMessage[];
   results: ModelMessage[];
-  answeredIds: Set<string>;
+  answered: Set<string>;
 }
 
 interface IssuedCall {
   call: ToolCallPart;
   step: Step;
+  turn: number;
 }
 
 function toolCallsIn(message: ModelMessage): ToolCallPart[] {
@@ -23,17 +24,32 @@ function toolCallsIn(message: ModelMessage): ToolCallPart[] {
   return message.content.filter((part) => part.type === "tool-call");
 }
 
+function callKey({ toolCallId, toolName, input }: ToolCallPart): string {
+  return JSON.stringify([toolCallId, toolName, input]);
+}
+
+function reusesIdForAnotherCall(step: Step, calls: ToolCallPart[]): boolean {
+  const issued = step.messages.flatMap(toolCallsIn);
+  return calls.some((call) =>
+    issued.some(
+      (other) =>
+        other.toolCallId === call.toolCallId &&
+        callKey(other) !== callKey(call),
+    ),
+  );
+}
+
 function missingResults(
-  { messages, answeredIds }: Step,
+  { messages, answered }: Step,
   interruptToolNames: ReadonlySet<string>,
 ): ModelMessage[] {
   const missing = new Map(
     messages
       .flatMap(toolCallsIn)
-      .filter(({ toolCallId }) => !answeredIds.has(toolCallId))
-      .map(({ toolCallId, toolName }) => [toolCallId, toolName]),
+      .map((call): [string, ToolCallPart] => [callKey(call), call])
+      .filter(([key]) => !answered.has(key)),
   );
-  return Array.from(missing, ([toolCallId, toolName]) => ({
+  return Array.from(missing.values(), ({ toolCallId, toolName }) => ({
     role: "tool",
     content: [
       {
@@ -57,16 +73,22 @@ export function pairToolCalls(
 ): ModelMessage[] {
   const steps: Step[] = [];
   const openCalls = new Map<string, IssuedCall[]>();
+  const isInterrupt = ({ call }: IssuedCall) =>
+    interruptToolNames.has(call.toolName);
+  let turn = 0;
 
   // group
   for (const message of messages) {
+    if (message.role !== "assistant") turn += 1;
     if (message.role === "tool") {
       for (const part of message.content) {
         if (part.type === "tool-result") {
-          const issued = openCalls.get(part.toolCallId)?.pop();
+          const open = openCalls.get(part.toolCallId) ?? [];
+          const approval = open.findLastIndex(isInterrupt);
+          const [issued] = open.splice(Math.max(approval, 0), 1);
           if (issued) {
             const { toolName } = issued.call;
-            issued.step.answeredIds.add(part.toolCallId);
+            issued.step.answered.add(callKey(issued.call));
             issued.step.results.push({
               ...message,
               content: [{ ...part, toolName }],
@@ -77,26 +99,32 @@ export function pairToolCalls(
         steps.push({
           messages: [{ ...message, content: [part] }],
           results: [],
-          answeredIds: new Set(),
+          answered: new Set(),
         });
       }
       continue;
     }
 
+    const calls = toolCallsIn(message);
     let step = steps.at(-1);
     if (
       message.role !== "assistant" ||
       step?.messages[0].role !== "assistant" ||
-      step.results.length > 0
+      step.results.length > 0 ||
+      reusesIdForAnotherCall(step, calls)
     ) {
-      step = { messages: [], results: [], answeredIds: new Set() };
+      step = { messages: [], results: [], answered: new Set() };
       steps.push(step);
     }
     step.messages.push(message);
-    const calls = toolCallsIn(message);
-    for (const { toolCallId } of calls) openCalls.set(toolCallId, []);
+    for (const id of new Set(calls.map((call) => call.toolCallId))) {
+      const approvals = (openCalls.get(id) ?? []).filter(
+        (issued) => issued.turn === turn && isInterrupt(issued),
+      );
+      openCalls.set(id, approvals);
+    }
     for (const call of calls) {
-      openCalls.get(call.toolCallId)?.push({ call, step });
+      openCalls.get(call.toolCallId)?.push({ call, step, turn });
     }
   }
 

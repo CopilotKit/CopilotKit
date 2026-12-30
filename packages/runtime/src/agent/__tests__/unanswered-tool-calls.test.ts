@@ -23,6 +23,16 @@ const calls = (ids: string[], content = "", name = "lookup"): Message => ({
   })),
 });
 
+const reusing = (...reused: [name: string, args?: string][]): Message => ({
+  id: `assistant-${JSON.stringify(reused)}`,
+  role: "assistant",
+  toolCalls: reused.map(([name, args = "{}"]) => ({
+    id: "a",
+    type: "function",
+    function: { name, arguments: args },
+  })),
+});
+
 const text = (content: string): Message => ({
   id: `assistant-${content}`,
   role: "assistant",
@@ -44,6 +54,9 @@ const resolved = (interruptId: string): ResumeEntry => ({
 
 const unknown = (id: string, name = "lookup") =>
   `result ${id} ${name} "No result was recorded for this call, so it may or may not have run. Check before you repeat it."`;
+
+const unapproved =
+  'result a approve "No answer from the person was recorded for this request. Do not assume one."';
 
 const approve = defineTool({
   name: "approve",
@@ -164,11 +177,7 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
     [
       "does not say an unanswered approval may have run",
       [calls(["a"], "", "approve"), user("next")],
-      [
-        "assistant: call a approve",
-        'tool: result a approve "No answer from the person was recorded for this request. Do not assume one."',
-        "user: next",
-      ],
+      ["assistant: call a approve", `tool: ${unapproved}`, "user: next"],
     ],
     [
       "sends one result when a message repeats an answered call",
@@ -276,6 +285,178 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       'tool: result a confirm {"approved":true}',
     ]);
   });
+
+  it.each<[string, Message[], string[]]>([
+    [
+      "two tools, neither answered",
+      [reusing(["charge"]), reusing(["refund"])],
+      [
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+        "assistant: call a refund",
+        `tool: ${unknown("a", "refund")}`,
+      ],
+    ],
+    [
+      "two tools, one result",
+      [reusing(["charge"]), reusing(["refund"]), result("a")],
+      [
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+        "assistant: call a refund",
+        'tool: result a refund "ok"',
+      ],
+    ],
+    [
+      "one tool with different arguments",
+      [reusing(["charge", '{"n":1}']), reusing(["charge", '{"n":2}'])],
+      [
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+      ],
+    ],
+    [
+      "two tools in one message, neither answered",
+      [reusing(["charge"], ["refund"])],
+      [
+        "assistant: call a charge, call a refund",
+        `tool: ${unknown("a", "charge")}, ${unknown("a", "refund")}`,
+      ],
+    ],
+    [
+      "two tools in one message, one result",
+      [reusing(["charge"], ["refund"]), result("a")],
+      [
+        "assistant: call a charge, call a refund",
+        `tool: result a charge "ok", ${unknown("a", "refund")}`,
+      ],
+    ],
+    [
+      "two tools in one message, two results",
+      [reusing(["charge"], ["refund"]), result("a", "1"), result("a", "2")],
+      [
+        "assistant: call a charge, call a refund",
+        'tool: result a charge "1", result a refund "2"',
+      ],
+    ],
+    [
+      "an approval and a tool, one stored result",
+      [reusing(["approve"]), reusing(["charge"]), result("a")],
+      [
+        "assistant: call a approve",
+        'tool: result a approve "ok"',
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+      ],
+    ],
+    [
+      "a repeated identical call, not answered",
+      [reusing(["charge"]), reusing(["charge"])],
+      [
+        "assistant: call a charge",
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+      ],
+    ],
+    [
+      "a repeated identical call, one result",
+      [reusing(["charge"]), reusing(["charge"]), result("a")],
+      [
+        "assistant: call a charge",
+        "assistant: call a charge",
+        'tool: result a charge "ok"',
+      ],
+    ],
+    [
+      "more results than the latest call needs",
+      [reusing(["charge"]), reusing(["refund"]), result("a"), result("a", "2")],
+      [
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+        "assistant: call a refund",
+        'tool: result a refund "ok", result a refund "2"',
+      ],
+    ],
+    [
+      "a parallel call answered after the reused id",
+      [
+        calls(["b"]),
+        reusing(["charge"]),
+        reusing(["refund"]),
+        result("a"),
+        result("b"),
+      ],
+      [
+        "assistant: call b lookup",
+        "assistant: call a charge",
+        `tool: result b lookup "ok", ${unknown("a", "charge")}`,
+        "assistant: call a refund",
+        'tool: result a refund "ok"',
+      ],
+    ],
+    [
+      "an approval and a tool, neither answered",
+      [reusing(["approve"]), reusing(["charge"])],
+      [
+        "assistant: call a approve",
+        `tool: ${unapproved}`,
+        "assistant: call a charge",
+        `tool: ${unknown("a", "charge")}`,
+      ],
+    ],
+  ])(
+    "keeps the outcome of each call that reuses an id: %s",
+    async (_name, messages, expected) => {
+      expect(await runHistory([...messages, user("next")])).toEqual({
+        prompt: [...expected, "user: next"],
+        last: EventType.RUN_FINISHED,
+      });
+    },
+  );
+
+  const approved = 'result a approve {"approved":true}';
+  const charged = unknown("a", "charge");
+
+  it.each<[string, Message[], string[]]>([
+    [
+      "before",
+      [reusing(["approve"]), reusing(["charge"])],
+      [
+        "assistant: call a approve",
+        `tool: ${approved}`,
+        "assistant: call a charge",
+        `tool: ${charged}`,
+      ],
+    ],
+    [
+      "after",
+      [reusing(["charge"]), reusing(["approve"])],
+      [
+        "assistant: call a charge",
+        `tool: ${charged}`,
+        "assistant: call a approve",
+        `tool: ${approved}`,
+      ],
+    ],
+    [
+      "in the same message before",
+      [reusing(["approve"], ["charge"])],
+      [
+        "assistant: call a approve, call a charge",
+        `tool: ${approved}, ${charged}`,
+      ],
+    ],
+  ])(
+    "gives a resumed answer to the approval %s a tool with its id",
+    async (_name, messages, expected) => {
+      expect(await runHistory(messages, [resolved("a")])).toEqual({
+        prompt: expected,
+        last: EventType.RUN_FINISHED,
+      });
+    },
+  );
 
   it("sends the system prompt before a history that is one open call", async () => {
     expect(await runHistory([calls(["a"])], undefined, "Be brief.")).toEqual({
