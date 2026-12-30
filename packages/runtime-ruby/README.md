@@ -362,7 +362,7 @@ mcp_apps: { 'servers' => [{
 ```
 
 The runtime discovers UI tools, executes calls, and publishes MCP Apps activities.
-It executes only calls that the agent issued in the current run, after that run succeeds, and never a call that is present only in the message history.
+It executes only calls that the agent issued in the current run, after that run succeeds, and never a call that is present only in the message history. An earlier call that the agent starts again without its arguments stays open with a warning; arguments never come from the message history.
 Iframe requests use configured server IDs or hashes. They cannot override the
 server URL or credentials. The proxy accepts `tools/call`, `resources/read`,
 `notifications/message`, and `ping`.

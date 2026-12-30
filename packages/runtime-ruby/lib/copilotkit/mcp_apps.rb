@@ -94,7 +94,7 @@ module CopilotKit
   class MCPApps
     METHODS = %w[tools/call resources/read notifications/message ping].freeze
     def initialize(servers)
-      @servers, @tools, @calls, @resolved, @failed = servers, {}, {}, Set.new, false
+      @servers, @tools, @calls, @resolved, @failed, @earlier = servers, {}, {}, Set.new, false, []
     end
 
     def server_hash(server)
@@ -144,6 +144,7 @@ module CopilotKit
       end
       input.fetch('messages', []).each do |message|
         @resolved << message['toolCallId'] if message['role'] == 'tool'
+        @earlier.concat(message['toolCalls'] || [])
       end
       names = @tools.keys
       input.merge('tools' => input.fetch('tools', []).reject { |tool| names.include?(tool['name']) } + @tools.values.map { |entry| entry[:tool] })
@@ -164,12 +165,17 @@ module CopilotKit
     end
 
     # Executes the unresolved UI calls issued in a successful run. Calls present
-    # only in the message history are never executed.
+    # only in the message history are never executed, and arguments are never
+    # taken from it: an earlier call started again without them stays open.
     def finish(terminal)
       return if @failed || !success?(terminal)
       @calls.each do |id, call|
         info = @tools[call[:name]]
         next unless info && !@resolved.include?(id)
+        if call[:args].empty? && restarts_earlier_call?(id, call[:name])
+          warn "MCP tool call #{id.inspect} (#{call[:name]}) left open: started again without its arguments"
+          next
+        end
         begin
           arguments = JSON.parse(call[:args].empty? ? '{}' : call[:args])
           raise Error.new(400, 'MCP tool arguments must be an object') unless arguments.is_a?(Hash)
@@ -187,6 +193,14 @@ module CopilotKit
     end
 
     private
+
+    # Whether the history has this call with arguments, or under another tool name.
+    def restarts_earlier_call?(id, name)
+      @earlier.any? do |call|
+        function = call['function'] || {}
+        call['id'] == id && (function['name'] != name || !['', '{}'].include?(function['arguments'].to_s.gsub(/\s/, '')))
+      end
+    end
 
     # An omitted RUN_FINISHED outcome means success.
     def success?(terminal)

@@ -22,6 +22,7 @@ class McpAppsCurrentRunTest < Minitest::Test
     { 'type' => 'TOOL_CALL_ARGS', 'toolCallId' => 'c1', 'delta' => '"stream"}' },
     { 'type' => 'TOOL_CALL_END', 'toolCallId' => 'c1' }
   ].freeze
+  STARTED_CALL = [ISSUED_CALL.first, ISSUED_CALL.last].freeze
   FINISHED = { 'type' => 'RUN_FINISHED' }.freeze
   CANCELLED = FINISHED.merge('outcome' => { 'type' => 'cancelled' }).freeze
   INTERRUPTED = FINISHED.merge('outcome' => { 'type' => 'interrupt', 'interrupts' => [{ 'id' => 'i1', 'reason' => 'approval' }] }).freeze
@@ -74,6 +75,20 @@ class McpAppsCurrentRunTest < Minitest::Test
     end
   end
 
+  {
+    'earlier_call_with_arguments' => [STARTED_CALL, ['c1'], [], 1],
+    'earlier_call_of_another_tool' => [STARTED_CALL, ['c1', '{}', 'other_tool'], [], 1],
+    'streamed_arguments' => [ISSUED_CALL, ['c1'], [{ 'from' => 'stream' }], 0],
+    'new_call_without_arguments' => [STARTED_CALL, nil, [{}], 0],
+    'earlier_call_without_arguments' => [STARTED_CALL, ['c1', '{}'], [{}], 0]
+  }.each do |name, (events, history, executed, warnings)|
+    define_method("test_arguments_never_come_from_the_history_#{name}") do
+      _, logged = capture_io { run_agent([*events, FINISHED], history ? [history_call(*history)] : []) }
+      assert_equal [executed, warnings], [@executed, logged.lines.length]
+      refute_includes logged, 'history'
+    end
+  end
+
   private
 
   def run_agent(events, messages = [])
@@ -84,9 +99,9 @@ class McpAppsCurrentRunTest < Minitest::Test
     output
   end
 
-  def history_call(id, arguments = '{"from":"history"}')
+  def history_call(id, arguments = '{"from":"history"}', name = 'create_view')
     { 'id' => "message-#{id}", 'role' => 'assistant',
-      'toolCalls' => [{ 'id' => id, 'type' => 'function', 'function' => { 'name' => 'create_view', 'arguments' => arguments } }] }
+      'toolCalls' => [{ 'id' => id, 'type' => 'function', 'function' => { 'name' => name, 'arguments' => arguments } }] }
   end
 
   def answer(rpc, response)
