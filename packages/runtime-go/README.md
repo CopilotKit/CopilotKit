@@ -382,6 +382,7 @@ headers, and optional agent scope. Credentials do not enter browser activity
 events. The runtime discovers UI tools, handles calls, and closes each session.
 Iframe requests can call tools, read resources, send message notifications, or
 ping configured servers. They bypass the agent.
+For agent runs, the runtime executes only calls issued in the current run, after that run succeeds.
 
 Gateway replay preserves runtime events. It does not undo or deduplicate
 external MCP side effects. Design side-effecting tools for safe retries.

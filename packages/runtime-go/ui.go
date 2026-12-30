@@ -26,6 +26,7 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 	calls := map[string]*mcpCall{}
 	order := []string{}
 	var terminal Event
+	failed := false
 	forward := func(event Event) error {
 		result := event["type"] == "TOOL_CALL_RESULT"
 		if result {
@@ -58,6 +59,8 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 			event["input"] = input
 		}
 		switch kind {
+		case "RUN_ERROR":
+			failed = true
 		case "TOOL_CALL_START":
 			if tool, ok := tools[str(event["toolCallName"])]; ok {
 				calls[id] = &mcpCall{tool: tool}
@@ -83,9 +86,10 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 	if terminal == nil {
 		return nil
 	}
+	succeeded := !failed && (terminal["outcome"] == nil || object(terminal["outcome"])["type"] == "success")
 	for _, id := range order {
 		call := calls[id]
-		if !call.result {
+		if succeeded && !call.result {
 			if err := a.executeCall(ctx, id, call, forward); err != nil {
 				return err
 			}
