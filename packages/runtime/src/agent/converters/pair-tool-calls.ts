@@ -70,11 +70,10 @@ function missingResults(
 export function pairToolCalls(
   messages: ModelMessage[],
   interruptToolNames: ReadonlySet<string>,
+  resumeAnswers: ReadonlySet<ModelMessage>,
 ): ModelMessage[] {
   const steps: Step[] = [];
   const openCalls = new Map<string, IssuedCall[]>();
-  const isInterrupt = ({ call }: IssuedCall) =>
-    interruptToolNames.has(call.toolName);
   let turn = 0;
 
   // group
@@ -84,8 +83,12 @@ export function pairToolCalls(
       for (const part of message.content) {
         if (part.type === "tool-result") {
           const open = openCalls.get(part.toolCallId) ?? [];
-          const approval = open.findLastIndex(isInterrupt);
-          const [issued] = open.splice(Math.max(approval, 0), 1);
+          const owner = open.findIndex(
+            ({ call }) =>
+              interruptToolNames.has(call.toolName) ===
+              resumeAnswers.has(message),
+          );
+          const [issued] = open.splice(Math.max(owner, 0), 1);
           if (issued) {
             const { toolName } = issued.call;
             issued.step.answered.add(callKey(issued.call));
@@ -118,10 +121,10 @@ export function pairToolCalls(
     }
     step.messages.push(message);
     for (const id of new Set(calls.map((call) => call.toolCallId))) {
-      const approvals = (openCalls.get(id) ?? []).filter(
-        (issued) => issued.turn === turn && isInterrupt(issued),
+      const parallel = (openCalls.get(id) ?? []).filter(
+        (issued) => issued.turn === turn,
       );
-      openCalls.set(id, approvals);
+      openCalls.set(id, parallel);
     }
     for (const call of calls) {
       openCalls.get(call.toolCallId)?.push({ call, step, turn });

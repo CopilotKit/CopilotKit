@@ -1524,6 +1524,7 @@ export class BuiltInAgent extends AbstractAgent {
       // addresses (interruptId === toolCallId) and is appended as that call's
       // tool-role result so the model can continue the agentic loop.
       const resumeEntries: ResumeEntry[] = input.resume ?? [];
+      const resumeAnswers = new Set<ModelMessage>();
       if (resumeEntries.length > 0) {
         // Recover the originating tool name for each interrupt tool call so the
         // injected tool-result carries the real name. Providers like Anthropic
@@ -1570,12 +1571,17 @@ export class BuiltInAgent extends AbstractAgent {
             ],
           };
           messages.push(toolResultMessage);
+          resumeAnswers.add(toolResultMessage);
         }
       }
       const interruptToolNames = new Set(
         (config.tools ?? []).filter((t) => t.interrupt).map((t) => t.name),
       );
-      const pairedMessages = pairToolCalls(messages, interruptToolNames);
+      const pairedMessages = pairToolCalls(
+        messages,
+        interruptToolNames,
+        resumeAnswers,
+      );
 
       // Merge tools from input and config
       let allTools: ToolSet = convertToolsToVercelAITools(input.tools);

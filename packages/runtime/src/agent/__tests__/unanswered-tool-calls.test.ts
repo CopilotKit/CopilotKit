@@ -302,9 +302,9 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       [reusing(["charge"]), reusing(["refund"]), result("a")],
       [
         "assistant: call a charge",
-        `tool: ${unknown("a", "charge")}`,
+        'tool: result a charge "ok"',
         "assistant: call a refund",
-        'tool: result a refund "ok"',
+        `tool: ${unknown("a", "refund")}`,
       ],
     ],
     [
@@ -346,9 +346,42 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       [reusing(["approve"]), reusing(["charge"]), result("a")],
       [
         "assistant: call a approve",
-        'tool: result a approve "ok"',
+        `tool: ${unapproved}`,
         "assistant: call a charge",
-        `tool: ${unknown("a", "charge")}`,
+        'tool: result a charge "ok"',
+      ],
+    ],
+    [
+      "a tool and an approval, one stored result",
+      [reusing(["charge"]), reusing(["approve"]), result("a")],
+      [
+        "assistant: call a charge",
+        'tool: result a charge "ok"',
+        "assistant: call a approve",
+        `tool: ${unapproved}`,
+      ],
+    ],
+    [
+      "an approval and a tool in one message, one stored result",
+      [reusing(["approve"], ["charge"]), result("a")],
+      [
+        "assistant: call a approve, call a charge",
+        `tool: result a charge "ok", ${unapproved}`,
+      ],
+    ],
+    [
+      "an approval and a tool, two stored results",
+      [
+        reusing(["approve"]),
+        reusing(["charge"]),
+        result("a"),
+        result("a", "yes"),
+      ],
+      [
+        "assistant: call a approve",
+        'tool: result a approve "yes"',
+        "assistant: call a charge",
+        'tool: result a charge "ok"',
       ],
     ],
     [
@@ -370,13 +403,13 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       ],
     ],
     [
-      "more results than the latest call needs",
+      "two tools, two results",
       [reusing(["charge"]), reusing(["refund"]), result("a"), result("a", "2")],
       [
         "assistant: call a charge",
-        `tool: ${unknown("a", "charge")}`,
+        'tool: result a charge "ok"',
         "assistant: call a refund",
-        'tool: result a refund "ok", result a refund "2"',
+        'tool: result a refund "2"',
       ],
     ],
     [
@@ -391,9 +424,9 @@ describe("BuiltInAgent history with unanswered tool calls (#7100)", () => {
       [
         "assistant: call b lookup",
         "assistant: call a charge",
-        `tool: result b lookup "ok", ${unknown("a", "charge")}`,
+        'tool: result a charge "ok", result b lookup "ok"',
         "assistant: call a refund",
-        'tool: result a refund "ok"',
+        `tool: ${unknown("a", "refund")}`,
       ],
     ],
     [
