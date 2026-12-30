@@ -48,6 +48,7 @@ export const DEFAULT_MCP_APPS_CONFIG: Readonly<Required<MCPAppsConfig>> = {
     openLinks: {},
     serverTools: {},
     logging: {},
+    downloadFile: {},
   },
   hostContext: {
     platform: "web",

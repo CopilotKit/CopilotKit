@@ -5,7 +5,7 @@ Framework-agnostic MCP Apps host for CopilotKit: the app↔host protocol on top 
 (AppBridge + PostMessage transport, sandbox proxy, per-thread request queue,
 `ui/message` / `ui/open-link` / `tools/call` proxy, tool input/result forwarding,
 `ui/update-model-context`,
-`ui/request-display-mode`). The React / Vue / Angular renderers consume it as thin
+`ui/request-display-mode`, `ui/download-file`). The React / Vue / Angular renderers consume it as thin
 adapters: they create the sandbox iframe and wire reactive state, while all
 protocol logic lives in `bindMcpApp`.
 
@@ -148,6 +148,27 @@ await app.updateModelContext({
   that in mind when you decide which MCP servers to trust; agents other than
   the built-in one receive it in `RunAgentInput.context` and must read it
   there to use it.
+
+## File downloads (`ui/download-file`)
+
+Apps can call `app.downloadFile({ contents })` to export files through the host.
+The host lists the filenames in a confirmation dialog before saving anything.
+Cancel, Escape, request cancellation, and session teardown dismiss the request.
+
+- Embedded text is saved as UTF-8; base64 blobs retain their binary bytes.
+- Resource links are read from the widget's MCP server with `resources/read`
+  after confirmation. The returned URI must match. Direct HTTP downloads are
+  not supported; the server must provide the linked resource's contents.
+- A request supports at most 10 files and 50 MiB of combined decoded data.
+  All files are prepared before any download starts. One request per page can
+  be pending, with a 60-second deadline covering confirmation and resource reads.
+- Filenames are sanitized, temporary anchors are removed, and Blob URLs are
+  revoked after the browser has had time to start the download. File contents
+  are never opened as pages. The browser may ask permission for multiple files.
+- `downloadFile: {}` is advertised when native modal dialogs and Blob URLs are
+  supported. Hosts supplying custom `hostCapabilities` must include that entry
+  to enable downloads. Refusal or preparation failure returns `isError: true`;
+  success means the host initiated the download, not that the file reached disk.
 
 ## Script-tag / UMD usage
 
