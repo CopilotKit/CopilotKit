@@ -58,6 +58,11 @@ def _is_success(finished: Json) -> bool:
     return outcome is None or (isinstance(outcome, dict) and outcome.get("type") == "success")
 
 
+def _has_arguments(arguments: object) -> bool:
+    """Whether serialized tool arguments are something other than empty or ``{}``."""
+    return "".join(str(arguments or "").split()) not in ("", "{}")
+
+
 def _restarts_earlier_call(messages: list[Json], call_id: str, name: str) -> bool:
     """Whether the history has this call with arguments, or under another tool name."""
     for message in messages:
@@ -65,8 +70,7 @@ def _restarts_earlier_call(messages: list[Json], call_id: str, name: str) -> boo
             if call.get("id") != call_id:
                 continue
             function = call.get("function") or {}
-            arguments = "".join(str(function.get("arguments") or "").split())
-            if function.get("name") != name or arguments not in ("", "{}"):
+            if function.get("name") != name or _has_arguments(function.get("arguments")):
                 return True
     return False
 
@@ -249,10 +253,11 @@ class MCPAppsMiddleware:
         """Execute the UI calls issued in a successful run before its final event.
 
         Calls present only in the message history are never executed, and arguments
-        are never taken from it: an earlier call started again without its
-        arguments stays open.
+        are never taken from it: a call started again without the arguments it had
+        there, or earlier in the stream, stays open.
         """
         calls: dict[str, Json] = {}
+        restarted: set[str] = set()
         resolved = {
             message["toolCallId"]
             for message in input.get("messages", [])
@@ -263,7 +268,10 @@ class MCPAppsMiddleware:
         async for event in source:
             kind, call_id = event.get("type"), event.get("toolCallId", "")
             if kind == "TOOL_CALL_START":
-                calls[call_id] = {"name": event["toolCallName"], "args": ""}
+                earlier, name = calls.get(call_id), event["toolCallName"]
+                if earlier and (earlier["name"] != name or _has_arguments(earlier["args"])):
+                    restarted.add(call_id)
+                calls[call_id] = {"name": name, "args": ""}
             elif kind == "TOOL_CALL_ARGS" and call_id in calls:
                 calls[call_id]["args"] += event.get("delta", "")
                 if len(calls[call_id]["args"].encode()) > self.config.max_argument_bytes:
@@ -272,6 +280,9 @@ class MCPAppsMiddleware:
                 resolved.add(call_id)
             elif kind == "RUN_ERROR" or (kind == "RUN_FINISHED" and not _is_success(event)):
                 succeeded = False
+            elif kind == "RUN_STARTED":
+                # The stream's next run has to finish on its own.
+                terminal = None
             if kind == "RUN_FINISHED":
                 terminal = event
             else:
@@ -280,8 +291,9 @@ class MCPAppsMiddleware:
             for call_id, call in calls.items() if succeeded else ():
                 if call_id in resolved or call["name"] not in tools:
                     continue
-                if not call["args"] and _restarts_earlier_call(
-                    input.get("messages", []), call_id, call["name"]
+                if not call["args"] and (
+                    call_id in restarted
+                    or _restarts_earlier_call(input.get("messages", []), call_id, call["name"])
                 ):
                     _log.warning(
                         "MCP tool call %r (%s) left open: started again without its arguments",

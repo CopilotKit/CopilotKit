@@ -171,6 +171,45 @@ async def test_arguments_never_come_from_the_history(
     assert "history" not in "".join(logged)
 
 
+STARTED = {"type": "RUN_STARTED"}
+OTHER_TOOL_CALL = [{**ISSUED_CALL[0], "toolCallName": "other_tool"}, ISSUED_CALL[-1]]
+LATER_CALL = [
+    ISSUED_CALL[0],
+    {"type": "TOOL_CALL_ARGS", "toolCallId": "c1", "delta": '{"from":"later"}'},
+    ISSUED_CALL[-1],
+]
+
+
+@pytest.mark.parametrize(
+    ("events", "executed", "warnings"),
+    [
+        ([*ISSUED_CALL, INTERRUPTED, STARTED, FINISHED], [], 0),
+        ([*ISSUED_CALL, INTERRUPTED, STARTED, *STARTED_CALL, FINISHED], [], 0),
+        ([*ISSUED_CALL, FINISHED, STARTED, *STARTED_CALL, FINISHED], [], 1),
+        ([*ISSUED_CALL, *STARTED_CALL, FINISHED], [], 1),
+        ([*OTHER_TOOL_CALL, *STARTED_CALL, FINISHED], [], 1),
+        ([FINISHED, STARTED, *ISSUED_CALL], [], 0),
+        ([*ISSUED_CALL, FINISHED, STARTED, *LATER_CALL, FINISHED], [{"from": "later"}], 0),
+        ([*ISSUED_CALL, FINISHED, STARTED, FINISHED], [{"from": "stream"}], 0),
+    ],
+    ids=[
+        "interrupted-then-success",
+        "interrupted-then-started-without-arguments",
+        "success-then-started-without-arguments",
+        "started-again-in-the-same-run",
+        "started-under-another-name-before",
+        "success-then-cut-off",
+        "success-then-new-arguments",
+        "success-then-success",
+    ],
+)
+async def test_several_runs_in_one_stream(mcp_server, caplog, events, executed, warnings):
+    await run(mcp_server, events, [])
+
+    logged = [r for r in caplog.records if r.name == "copilotkit_runtime.mcp_apps"]
+    assert (mcp_server.executed, len(logged)) == (executed, warnings)
+
+
 @pytest.mark.parametrize(
     "ending",
     [[INTERRUPTED], [CANCELLED], [ERROR], [ERROR, FINISHED]],
