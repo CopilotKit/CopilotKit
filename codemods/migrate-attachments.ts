@@ -87,6 +87,10 @@ export default function transform(file: FileInfo, api: API) {
             }).length > 0;
 
           root.find(j.Identifier, { name: localName }).forEach((idPath) => {
+            // JSXIdentifier is a subtype of Identifier; JSX identifiers are
+            // handled in the guarded pass below.
+            if (idPath.node.type !== "Identifier") return;
+
             // Skip the import specifier itself — already renamed above
             if (idPath.parent.node === spec) return;
 
@@ -156,6 +160,21 @@ export default function transform(file: FileInfo, api: API) {
             root
               .find(j.JSXIdentifier, { name: localName })
               .forEach((idPath) => {
+                const parent = idPath.parent.node;
+
+                // Skip JSX attribute names and member expression properties —
+                // these are not references to the imported binding.
+                if (
+                  parent.type === "JSXAttribute" &&
+                  parent.name === idPath.node
+                )
+                  return;
+                if (
+                  parent.type === "JSXMemberExpression" &&
+                  parent.property === idPath.node
+                )
+                  return;
+
                 idPath.node.name = newName;
               });
           }
