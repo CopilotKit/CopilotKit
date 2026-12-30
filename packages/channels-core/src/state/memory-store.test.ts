@@ -45,6 +45,32 @@ describe("MemoryStore dedup expiry", () => {
   });
 });
 
+describe("MemoryStore ttlMs: 0 means already expired", () => {
+  it("kv.set with ttlMs 0 expires immediately", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = new MemoryStore();
+      await s.kv.set("k", 1, 0);
+      vi.advanceTimersByTime(1);
+      expect(await s.kv.get("k")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("list.append with ttlMs 0 expires immediately", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = new MemoryStore();
+      await s.list.append("L", "a", { ttlMs: 0 });
+      vi.advanceTimersByTime(1);
+      expect(await s.list.range("L")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("MemoryStore lock default TTL", () => {
   it("auto-expires a no-ttl lock after the 30s default (not immortal)", async () => {
     vi.useFakeTimers();
