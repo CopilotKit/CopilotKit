@@ -26,7 +26,6 @@ const deferred = {
   "test_claude-managed-starter.yml": ["starter"],
   "test_integration-docs.yml": ["doc-tests"],
   "test_omnara-starter.yml": ["starter"],
-  "test_unit.yml": ["unit"],
   "test_e2e-public-examples.yml": ["catalog", "examples"],
   "test_community.yml": ["detect", "gates"],
   "test_starter-clean-install.yml": ["detect", "clean-install"],
@@ -58,7 +57,7 @@ const deferred = {
   "intelligence-smoke.yml": ["smoke"],
   "static_bundle_size.yml": ["bundle-size", "copilotchat-import-size"],
   "static_compat.yml": ["compat-check"],
-  "static_quality.yml": ["package-quality", "check-types"],
+  "static_quality.yml": ["package-quality"],
 };
 const actions = [
   "opened",
@@ -280,7 +279,7 @@ test("security, policy, and mixed validation jobs retain draft coverage", () => 
       assert.doesNotMatch(job.if ?? "", /draft/);
   }
   const quality = read("static_quality.yml");
-  for (const job of ["format", "oxlint", "commitlint"])
+  for (const job of ["format", "oxlint", "commitlint", "check-types"])
     assert.doesNotMatch(quality.jobs[job].if ?? "", /draft/);
   assert.equal(
     read("test_integration-docs.yml").jobs["validate-model-names"].if,
@@ -322,7 +321,15 @@ test("ready selection retains global, SDK, docs, and example inputs", () => {
   ])
     assert.equal(requiresConformance([path]), true, path);
   assert.equal(requiresConformance(["README.md"]), false);
-  const unit = read("test_unit.yml").jobs.unit;
+  const unitWorkflow = read("test_unit.yml");
+  assert.deepEqual(unitWorkflow.on.pull_request.types, actions);
+  const unit = unitWorkflow.jobs.unit;
+  assert.equal(unit.if, undefined, "retain potentially required unit coverage");
+  assert.equal(
+    read("static_quality.yml").jobs["check-types"].if,
+    undefined,
+    "retain potentially required type coverage",
+  );
   assert.deepEqual(unit.strategy.matrix["react-version"], ["18", "19"]);
   assert.deepEqual(unit.strategy.matrix["node-version"], [
     "20.x",

@@ -1,14 +1,15 @@
 # Draft CI
 
-Open work in progress with `gh pr create --draft` or `draft=true`. Batch changes
-and test locally while developing to avoid repeating ordinary CI before review.
-Mark ready once authorized for review. Ready PRs run the checks applicable to
+Open work in progress with `gh pr create --draft` or `draft=true`. Run applicable tests locally as you work.
+Avoid using GitHub Actions as an iterative development environment. Batch changes
+and keep your PR in draft until ready for review. Mark ready when ready for review
+so applicable CI can validate the changes. Ready PRs run the checks applicable to
 their changes, including on subsequent pushes; this does not require opening
 all PRs as drafts or change PR state automatically.
 
-Ordinary unit, integration, Dojo, public example, visual, starter regression,
+Eligible SDK/showcase unit, integration, Dojo, public example, visual, starter regression,
 clean-install, community, Intelligence smoke/adapter, bundle, compatibility,
-package-quality, type-check, and showcase image build checks defer at the job
+package-quality, and showcase image build checks defer at the job
 level on draft open, push, and reopen. No runner is allocated to those jobs.
 Existing path filters, change selectors, matrices, dependencies, commands,
 runner providers, and permissions remain in place.
@@ -22,6 +23,9 @@ replace older ready runs. Already-running ready work may finish after a return
 to draft; this avoids letting a skipped draft run cancel its coverage.
 
 ## Coverage that stays active on drafts
+
+- The Node/React unit matrix and type checks retain potentially required coverage.
+  Formatting and lint remain active too; no required check names are changed.
 
 - Required `Intelligence runtime conformance`, including its scope job and full
   matrix when selected. The gate still uses `always()` and explicit results

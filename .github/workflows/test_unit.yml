@@ -44,12 +44,11 @@ permissions:
   id-token: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   unit:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: "Node ${{ matrix.node-version }}, React ${{ matrix.react-version }}"
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 25
