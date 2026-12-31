@@ -661,6 +661,50 @@ export const uiCases = [
     },
   },
   {
+    id: "mcp-apps.skip-answered-call",
+    configuration: mcpConfiguration,
+    async run(context) {
+      const { platform } = context;
+      const args = '{"title":"First"}';
+      const replay = toolStream("show_card", [args], "answered");
+      const fresh = toolStream("show_card", ['{"title":"Next"}'], "fresh");
+      platform.faults.agentEvents = (request) => [
+        ...replay(request).slice(0, -1),
+        ...fresh(request).slice(1),
+      ];
+      const body = input();
+      body.messages.unshift(
+        {
+          id: randomUUID(),
+          role: "assistant",
+          toolCalls: [
+            {
+              id: "answered",
+              type: "function",
+              function: { name: "show_card", arguments: args },
+            },
+          ],
+        },
+        {
+          id: randomUUID(),
+          role: "tool",
+          toolCallId: "answered",
+          content: "Card: First",
+        },
+      );
+
+      const events = await runAndWait(context, body);
+      assert.deepEqual(platform.mcpCalls, [{ title: "Next" }]);
+      assert.deepEqual(
+        events
+          .filter((event) => event.type === "TOOL_CALL_RESULT")
+          .map((event) => event.toolCallId),
+        ["fresh"],
+      );
+      assert.equal(events.at(-1).type, "RUN_FINISHED");
+    },
+  },
+  {
     id: "mcp-apps.discover-execute-and-persist",
     configuration: mcpConfiguration,
     async run(context) {

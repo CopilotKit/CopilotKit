@@ -413,3 +413,9 @@ pnpm nx exec --projects=runtime-go -- go -C "$PWD/packages/runtime-go" test -cou
 
 This checks the Go implementation with a loopback MCP server. It does not
 establish exactly-once delivery across gateway retries.
+
+The shared case `mcp-apps.skip-answered-call` repeats the answered call and
+issues a fresh one in the same run. At the same baseline the server received
+both First and Next. With the fix it receives only Next and the runtime emits
+only the fresh tool result. Run the case against the built Go driver with
+`node tools/runtime-conformance/run.mjs --filter mcp-apps.skip-answered-call -- "$RUNNER_TEMP/runtime-go-conformance"`.
