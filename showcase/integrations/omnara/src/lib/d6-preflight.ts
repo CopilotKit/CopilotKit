@@ -1,5 +1,5 @@
-import { ApiError, bearerToken, createOmnaraClient, sdk } from "@omnara/sdk";
-import { omnaraConfig } from "./omnara-config";
+import { ApiError } from "@omnara/sdk";
+import { findAgentProfile, omnaraApi } from "./omnara-api";
 
 type OmnaraEnv = Readonly<Record<string, string | undefined>>;
 type ProfileFailure = { message: string; retryable?: boolean };
@@ -66,27 +66,7 @@ async function checkFixtureProfile(
   }
 
   try {
-    const { apiKey, baseUrl, orgId, projectId } = omnaraConfig(env);
-    const client = createOmnaraClient({ baseUrl, auth: bearerToken(apiKey) });
-    const path = { orgID: orgId, projectID: projectId };
-    const signal = AbortSignal.timeout(5_000);
-    // Match the adapter's profile resolution by ID or by exact name.
-    const selected = profile.startsWith("aprf_")
-      ? (
-          await sdk.getAgentProfile({
-            client,
-            path: { ...path, agentProfileID: profile },
-            signal,
-          })
-        ).data
-      : (
-          await sdk.listAgentProfiles({
-            client,
-            path,
-            query: { name: profile.replace(/[\\*?]/g, "\\$&"), limit: 100 },
-            signal,
-          })
-        ).data?.data.find((entry) => entry.name === profile);
+    const selected = await findAgentProfile(omnaraApi(env), profile);
     if (
       !selected ||
       selected.current_config.id !== selected.current_config_id

@@ -94,7 +94,8 @@ module CopilotKit
   class MCPApps
     METHODS = %w[tools/call resources/read notifications/message ping].freeze
     def initialize(servers)
-      @servers, @tools, @calls, @resolved = servers, {}, {}, Set.new
+      @servers, @tools, @calls, @resolved, @earlier = servers, {}, {}, Set.new, []
+      @failed, @run_calls = false, [] # The state of the current run; one stream can carry several.
     end
 
     def server_hash(server)
@@ -144,10 +145,7 @@ module CopilotKit
       end
       input.fetch('messages', []).each do |message|
         @resolved << message['toolCallId'] if message['role'] == 'tool'
-        message.fetch('toolCalls', []).each do |call|
-          function = call['function'] || {}
-          @calls[call['id']] = { name: function['name'], args: function.fetch('arguments', '') }
-        end
+        @earlier.concat(message['toolCalls'] || [])
       end
       names = @tools.keys
       input.merge('tools' => input.fetch('tools', []).reject { |tool| names.include?(tool['name']) } + @tools.values.map { |entry| entry[:tool] })
@@ -156,20 +154,40 @@ module CopilotKit
     def accept(event)
       id = event['toolCallId']
       case event['type']
-      when 'TOOL_CALL_START' then @calls[id] = { name: event['toolCallName'], args: '' }
+      when 'TOOL_CALL_START'
+        earlier, name = @calls[id], event['toolCallName']
+        restarted = earlier && (earlier[:restarted] || earlier[:name] != name || arguments?(earlier[:args]))
+        @calls[id] = { name: name, args: '', restarted: restarted, run: :open }
+        @run_calls << @calls[id]
       when 'TOOL_CALL_ARGS'
         if @calls[id]
           @calls[id][:args] += event.fetch('delta', '')
           raise Error.new(502, 'MCP tool arguments exceeded size limit') if @calls[id][:args].bytesize > 1_048_576
         end
       when 'TOOL_CALL_RESULT' then @resolved << id
+      when 'RUN_ERROR'
+        @failed = true
+        @run_calls.each { |call| call[:run] = :unsuccessful } # Also after a RUN_FINISHED of the same run.
+      when 'RUN_FINISHED' then end_run(!@failed && success?(event))
+      when 'RUN_STARTED'
+        end_run(false) # Calls still open belong to a run that never finished.
+        @failed, @run_calls = false, []
       end
     end
 
-    def finish
+    # Executes the unresolved UI calls issued in a successful run, unless the
+    # stream's last run was unsuccessful. Calls present only in the message history
+    # are never executed, and arguments are never taken from it: a call started
+    # again without the arguments it had there, or earlier in the stream, stays open.
+    def finish(terminal)
+      return if @failed || !success?(terminal)
       @calls.each do |id, call|
         info = @tools[call[:name]]
-        next unless info && !@resolved.include?(id)
+        next unless info && call[:run] == :succeeded && !@resolved.include?(id)
+        if call[:args].empty? && (call[:restarted] || restarts_earlier_call?(id, call[:name]))
+          warn "MCP tool call #{id.inspect} (#{call[:name]}) left open: started again without its arguments"
+          next
+        end
         begin
           arguments = JSON.parse(call[:args].empty? ? '{}' : call[:args])
           raise Error.new(400, 'MCP tool arguments must be an object') unless arguments.is_a?(Hash)
@@ -187,6 +205,29 @@ module CopilotKit
     end
 
     private
+
+    # Settles the calls the ending run issued; those of earlier runs keep their state.
+    def end_run(succeeded)
+      @calls.each_value { |call| call[:run] = succeeded ? :succeeded : :unsuccessful if call[:run] == :open }
+    end
+
+    def arguments?(value)
+      !['', '{}'].include?(value.to_s.gsub(/\s/, ''))
+    end
+
+    # Whether the history has this call with arguments, or under another tool name.
+    def restarts_earlier_call?(id, name)
+      @earlier.any? do |call|
+        function = call['function'] || {}
+        call['id'] == id && (function['name'] != name || arguments?(function['arguments']))
+      end
+    end
+
+    # An omitted RUN_FINISHED outcome means success.
+    def success?(terminal)
+      outcome = terminal['outcome']
+      outcome.nil? || (outcome.is_a?(Hash) && outcome['type'] == 'success')
+    end
 
     def with_client(server)
       client = MCPClient.new(server)

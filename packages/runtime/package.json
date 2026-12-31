@@ -1,6 +1,6 @@
 {
   "name": "@copilotkit/runtime",
-  "version": "1.93.1",
+  "version": "1.93.2",
   "private": false,
   "keywords": [
     "ai",
@@ -83,7 +83,7 @@
   "dependencies": {
     "@ag-ui/a2ui-middleware": "0.0.16",
     "@ag-ui/client": "1.0.5",
-    "@ag-ui/core": "1.0.5",
+    "@ag-ui/core": "1.0.9",
     "@ag-ui/encoder": "1.0.5",
     "@ag-ui/langgraph": "0.0.46",
     "@ag-ui/mcp-apps-middleware": "0.1.1",

@@ -64,6 +64,8 @@ function storedBytes(events: StoredEvent[]): number {
 async function setup({
   input = {},
   limits = true,
+  storageLimit = STORAGE_LIMIT_BYTES,
+  cannotStore = () => false,
   lostMessages = [],
   lostAnswer,
   refusal = { reason: "invalid_event_batch", retryable: false },
@@ -73,6 +75,10 @@ async function setup({
   input?: Partial<RunAgentInput>;
   /** An older server takes and stores events of any size. */
   limits?: boolean;
+  /** Most bytes of events it stores at once. */
+  storageLimit?: number;
+  /** Events the server refuses for what they hold, whatever their size. */
+  cannotStore?: (event: StoredEvent) => boolean;
   /** The connection breaks on these messages, counted from 1. They are lost. */
   lostMessages?: number[];
   /** The connection breaks once this message is stored, before its answer. */
@@ -127,7 +133,10 @@ async function setup({
           socket.terminate();
           return;
         }
-        if (limits && storedBytes(events) > STORAGE_LIMIT_BYTES) {
+        if (
+          (limits && storedBytes(events) > storageLimit) ||
+          events.some(cannotStore)
+        ) {
           refusals.push("answered");
           beforeRefusal(runner);
           reply("error", refusal);
@@ -464,6 +473,75 @@ test.each([
   },
   20_000,
 );
+
+test("a batch refused for one of its events is split, and only that event ends the run", async () => {
+  const gateway = await setup({
+    cannotStore: ({ value }) => value === "cannot be stored",
+  });
+  try {
+    await waitFor(() => expect(gateway.stored).toHaveLength(1));
+    const values = ["a", "b", "c", "d", "cannot be stored", "e", "f", "g"];
+    for (const value of values)
+      gateway.agent.output.next({
+        type: EventType.CUSTOM,
+        name: "step",
+        value,
+      });
+
+    await waitFor(() => expect(gateway.outcome.errors).toHaveLength(1));
+
+    expect(
+      gateway.stored.map(({ type, value, code }) => value ?? code ?? type),
+    ).toEqual([
+      EventType.RUN_STARTED,
+      "a",
+      "b",
+      "c",
+      "d",
+      "RUNNER_EVENT_REFUSED",
+    ]);
+    expectNoGap(gateway.stored);
+    expect(gateway.agent.abortRun).toHaveBeenCalled();
+  } finally {
+    await gateway.teardown();
+  }
+}, 20_000);
+
+test("a batch that is too big once it is stored is split, and the run goes on", async () => {
+  let refused = 0;
+  const gateway = await setup({
+    // Numbers such as 1e300 are stored with all their digits, so a batch
+    // that fits a message can still pass the limit. A lower limit does
+    // the same with less data.
+    storageLimit: 4_500_000,
+    beforeRefusal: () => (refused += 1),
+  });
+  try {
+    await waitFor(() => expect(gateway.stored).toHaveLength(1));
+    // 3.8 MB together on the wire and 5.8 MB as this server counts them.
+    const values = Array.from({ length: 4 }, (_, index) => ({
+      index,
+      cells: Array.from({ length: 480_000 }, () => 1),
+    }));
+    for (const value of values)
+      gateway.agent.output.next({ type: EventType.CUSTOM, name: "t", value });
+    gateway.agent.output.next(finished);
+    gateway.agent.output.complete();
+
+    await waitFor(() => expect(gateway.outcome.completions).toBe(1));
+
+    expect(gateway.outcome.errors).toEqual([]);
+    expect(gateway.timeline).toEqual([
+      EventType.RUN_STARTED,
+      ...values.map(() => EventType.CUSTOM),
+      EventType.RUN_FINISHED,
+    ]);
+    expectNoGap(gateway.stored);
+    expect(refused).toBeGreaterThan(0);
+  } finally {
+    await gateway.teardown();
+  }
+}, 20_000);
 
 test.each([
   {

@@ -429,9 +429,9 @@ async function withRecords(
 }
 
 describe("image gate runner lifecycle orchestration", () => {
-  it("accepts the registered empty staging runner without requiring a prod instance", async () => {
+  it("accepts a registered empty staging-only service without requiring a prod instance", async () => {
     const data = permanentInventory();
-    const name = "showcase-intelligence-test-runner";
+    const name = "showcase-intelligence-api";
     addService(
       data,
       name,
@@ -445,13 +445,13 @@ describe("image gate runner lifecycle orchestration", () => {
     expect(result.missingByEnv).toEqual({ prod: [], staging: [] });
   });
 
-  it("does not grant the runner's inventory exemption to another service ID", async () => {
+  it("does not grant a staging-only exemption to another service ID", async () => {
     const data = permanentInventory();
-    const name = "showcase-intelligence-test-runner";
+    const name = "showcase-intelligence-api";
     addService(
       data,
       name,
-      "unregistered-runner-id",
+      "unregistered-service-id",
       [ENV_ID_BY_NAME.staging],
       null,
     );
@@ -515,29 +515,26 @@ describe("image gate runner lifecycle orchestration", () => {
   });
 
   it.each([
-    ["4922b45b-6981-4559-be2f-fbbca9123323", false],
-    ["fixture-unregistered-runner", true],
-  ])(
-    "checks the staging Intelligence runner identity %s",
-    async (id, shouldFail) => {
-      const data = permanentInventory();
-      const name = "showcase-intelligence-test-runner";
-      addService(
-        data,
-        name,
-        id,
-        [ENV_ID_BY_NAME.staging],
-        `ghcr.io/copilotkit/rich-thread-runner@sha256:${"a".repeat(64)}`,
-      );
+    ["2cf17267-31c4-4e92-8270-5ad92bd7ad19", false],
+    ["fixture-unregistered-service", true],
+  ])("checks the staging-only service identity %s", async (id, shouldFail) => {
+    const data = permanentInventory();
+    const name = "showcase-intelligence-api";
+    addService(
+      data,
+      name,
+      id,
+      [ENV_ID_BY_NAME.staging],
+      `ghcr.io/copilotkit/intelligence-api@sha256:${"a".repeat(64)}`,
+    );
 
-      const result = await runRailwayImageGate({ data, now: NOW });
+    const result = await runRailwayImageGate({ data, now: NOW });
 
-      expect(result.summary.shouldFail).toBe(shouldFail);
-      expect(result.untracked).toEqual(shouldFail ? [name] : []);
-      expect(result.missingByEnv).toEqual({ prod: [], staging: [] });
-      expect(result.violations).toEqual([]);
-    },
-  );
+    expect(result.summary.shouldFail).toBe(shouldFail);
+    expect(result.untracked).toEqual(shouldFail ? [name] : []);
+    expect(result.missingByEnv).toEqual({ prod: [], staging: [] });
+    expect(result.violations).toEqual([]);
+  });
 
   it("still fails a required permanent service missing in one environment", async () => {
     const data = permanentInventory();

@@ -16,6 +16,14 @@ releases have no changelog: the per-package files from the changesets era stoppe
 at `1.55.2` while the lane shipped `1.69.3`, and they are recoverable from git
 history (for example `git show v1.69.3:packages/core/CHANGELOG.md`).
 
+## 1.93.2 - 2026-12-26
+
+### Fixes
+
+- runtime: checking a frontend tool's arguments now has a fixed upper limit on work. The server no longer checks some JSON Schema keywords (for example pattern, format, uniqueItems, if); check them in your handler if you rely on them. (#8935)
+- runtime: runner messages are now kept below Platform's size limit, so runs with large events no longer lose events. An event too big to store ends the run with a `RUN_ERROR` (`RUNNER_EVENT_TOO_LARGE`), and `@copilotkit/runtime/v2` exports `RunnerEventTooLargeError`. (#8906)
+- shared: tool schemas with many nested references no longer lose fields after them. (#8935)
+
 ## 1.93.1 - 2026-12-19
 
 This release fixes a realtime reconnection bug that caused CopilotKit clients to repeatedly fail reconnecting to the realtime gateway, keeping memory, thread, and agent realtime channels alive through gateway and runtime deploys.

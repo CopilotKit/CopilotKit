@@ -34,24 +34,6 @@ import type {
 } from "./railway-envs";
 
 describe("railway-envs SSOT", () => {
-  it("keeps the permanent Intelligence test runner confined to staging", () => {
-    const name = "showcase-intelligence-test-runner";
-    const entry = SERVICES[name];
-    expect(entry).toBeDefined();
-    expect(Object.keys(entry.environments)).toEqual(["staging"]);
-    expect(entry.autoUpdates).toEqual({ staging: "unmanaged" });
-    expect(entry.ciBuilt).toBe(false);
-    expect(effectiveStaticGatePolicy(entry)).toEqual({
-      presence: "optional",
-      image: "ignored",
-    });
-    expect(probeEnabled(name, "staging")).toBe(false);
-    expect(CI_BUILT_SERVICES).not.toContain(name);
-    expect(DISPOSABLE_LIFECYCLE_POLICY.permanentServices).toContainEqual({
-      name,
-      serviceId: entry.serviceId,
-    });
-  });
   it("exposes the canonical project id", () => {
     expect(PROJECT_ID).toBe("6f8c6bff-a80d-4f8f-b78d-50b32bcf4479");
   });
@@ -127,9 +109,9 @@ describe("railway-envs SSOT", () => {
     expect(ENV_IDS.staging).toBe(STAGING_ENV_ID);
   });
 
-  it("contains 45 dual-environment services and nine staging-only services", () => {
+  it("contains 45 dual-environment services and eight staging-only services", () => {
     const names = listServiceNames();
-    expect(names.length).toBe(54);
+    expect(names.length).toBe(53);
   });
 
   it("models CrewAI conversational flows as a dual-environment showcase deployment", () => {
@@ -1496,7 +1478,7 @@ describe("static gate and disposable approval policy", () => {
   });
 
   it("approves only the reviewed bounded milestone images and preserves permanent identities", () => {
-    expect(Object.keys(SERVICES)).toHaveLength(54);
+    expect(Object.keys(SERVICES)).toHaveLength(53);
     expect(DISPOSABLE_LIFECYCLE_POLICY).toEqual({
       projectId: PROJECT_ID,
       forbiddenEnvironmentIds: [PRODUCTION_ENV_ID],
@@ -1517,7 +1499,7 @@ describe("static gate and disposable approval policy", () => {
     const independent = Object.entries(SERVICES).filter(([name]) =>
       name.startsWith("showcase-intelligence-"),
     );
-    expect(independent).toHaveLength(7);
+    expect(independent).toHaveLength(6);
     for (const [, entry] of independent) {
       expect(effectiveStaticGatePolicy(entry)).toEqual({
         presence: "optional",

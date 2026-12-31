@@ -1,27 +1,27 @@
 import { AbstractAgent, EventType } from "@ag-ui/client";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { Observable, Subject } from "rxjs";
+import { logger } from "@copilotkit/shared";
 import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  ENDING_DELIVERY_DEADLINE_MS,
-  IntelligenceAgentRunner,
-} from "../intelligence";
+import { IntelligenceAgentRunner } from "../intelligence";
+import type { IntelligenceAgentRunnerOptions } from "../intelligence";
 
 /**
- * A run whose events Intelligence stops acknowledging still gets its ending
- * recorded, exactly once, when Intelligence comes back within the bound, and
- * gives up cleanly when it does not.
+ * Events that Intelligence does not accept are kept and sent again until it
+ * does. A run that holds too many is ended, and what it holds is delivered all
+ * the same. The sending ends when the run lost its thread lock, or when nothing
+ * was accepted for `deliveryTimeoutMs`.
  *
  * The runner talks to a fake gateway over a real WebSocket with the real
  * Phoenix client, so push timeouts, socket reconnects and channel rejoins are
- * Phoenix's own. The fake keeps the realtime gateway's runner-channel rules
- * (apps/realtime-gateway, sources/runner_channel.ex and runner_event_store.ex):
- * a run's channel joins only while the run holds its thread lock, or in
+ * Phoenix's own. The fake keeps the gateway's rules for a runner's channel: a
+ * run's channel joins only while the run holds its thread lock, or in
  * terminal-replay mode once its ending is stored; an event id is stored once
  * and a resend of it is acknowledged as a duplicate; storing the ending
  * releases the lock and leaves a terminal marker in the same step; and a
- * replay-mode channel accepts only that exact ending, alone.
+ * replay-mode channel accepts only that exact ending, alone. A lock expires
+ * when the gateway is gone for {@link LOCK_TTL_MS}, because no renewal reaches it.
  */
 
 type Frame = [string | null, string | null, string, string, any];
@@ -52,6 +52,8 @@ class ControlledAgent extends AbstractAgent {
 type GatewayMode =
   /** Stores and acknowledges events. */
   | "up"
+  /** Refuses every batch for now. */
+  | "refusing"
   /** Alive, but stores and answers nothing (a stalled store). */
   | "stalled"
   /** Stores the next ending, then dies before acknowledging it. */
@@ -63,10 +65,12 @@ type GatewayMode =
   /** Process gone: every connection is dropped. */
   | "down";
 
+const LOCK_TTL_MS = 120_000;
+
 const realSetTimeout = globalThis.setTimeout.bind(globalThis);
 const ioTurn = () => new Promise<void>((resolve) => realSetTimeout(resolve, 2));
 
-async function setup() {
+async function setup(options: Partial<IntelligenceAgentRunnerOptions> = {}) {
   const needsWebSocket = typeof globalThis.WebSocket === "undefined";
   if (needsWebSocket) vi.stubGlobal("WebSocket", WebSocket);
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
@@ -76,12 +80,17 @@ async function setup() {
     throw new Error("Missing test server address");
 
   let mode: GatewayMode = "up";
+  let goneSince = 0;
+  /** Why the gateway refuses to let a run's channel rejoin, if it does. */
+  let rejoinRefusal: string | undefined;
   const locks = new Map<string, string>();
   const terminalMarkers = new Map<string, { type: string; id: string }>();
   const stored: BaseEvent[] = [];
   const storedIds = new Set<string>();
   /** Every event the runner pushed, resends included. */
   const received: BaseEvent[] = [];
+  /** Every attempt to join a run's channel. */
+  const joins: string[] = [];
   const heldAnswers: Array<() => void> = [];
   const replayChannels = new Map<
     WebSocket,
@@ -115,8 +124,13 @@ async function setup() {
       const [, , topic, event, payload] = frame;
       if (mode === "down") return;
       if (event === "phx_join" && topic.startsWith("ingestion:")) {
+        joins.push(topic);
         const runId = payload.run_id as string;
         const threadId = payload.thread_id as string;
+        if (rejoinRefusal) {
+          send(socket, frame, "error", { reason: rejoinRefusal });
+          return;
+        }
         const marker = terminalMarkers.get(runId);
         if (locks.get(threadId) === runId) {
           replayChannels.get(socket)?.delete(topic);
@@ -139,6 +153,13 @@ async function setup() {
       ) as BaseEvent[];
       received.push(...events);
       if (mode === "stalled") return;
+      if (mode === "refusing") {
+        send(socket, frame, "error", {
+          reason: "runner_event_not_durable",
+          retryable: true,
+        });
+        return;
+      }
 
       const terminals = events.filter(isTerminal);
       if (
@@ -208,20 +229,21 @@ async function setup() {
     // Liveness is the gateway's job in these tests; keep heartbeats out of
     // the fast-forwarded clock.
     heartbeatIntervalMs: 60 * 60_000,
+    ...options,
   });
 
-  /** Starts run-1 on thread-1 holding the thread lock, as the run handler does. */
-  function start() {
+  /** Starts a run holding its thread's lock, as the run handler does. */
+  function start(threadId = "thread-1", runId = "run-1") {
     const agent = new ControlledAgent();
     const outcome = {
       handlerEvents: [] as BaseEvent[],
       errors: [] as Error[],
       completions: 0,
     };
-    locks.set("thread-1", "run-1");
+    locks.set(threadId, runId);
     const input: RunAgentInput = {
-      threadId: "thread-1",
-      runId: "run-1",
+      threadId,
+      runId,
       messages: [],
       tools: [],
       context: [],
@@ -277,7 +299,14 @@ async function setup() {
     locks,
     stored,
     received,
+    joins,
+    refuseRejoin(reason: string) {
+      rejoinRefusal = reason;
+      server.clients.forEach((socket) => socket.terminate());
+    },
     setMode(next: GatewayMode) {
+      if (mode !== "down") goneSince = Date.now();
+      else if (Date.now() - goneSince > LOCK_TTL_MS) locks.clear();
       mode = next;
       if (next === "down")
         server.clients.forEach((socket) => socket.terminate());
@@ -288,9 +317,10 @@ async function setup() {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
-test("a run whose gateway stalls past the deadline and recovers gets its ending stored exactly once", async () => {
+const useFakeClock = () =>
   vi.useFakeTimers({
     toFake: [
       "setTimeout",
@@ -300,154 +330,364 @@ test("a run whose gateway stalls past the deadline and recovers gets its ending 
       "Date",
     ],
   });
+
+const progress = (value: number): BaseEvent => ({
+  type: EventType.CUSTOM,
+  name: "progress",
+  value,
+});
+const values = (events: BaseEvent[]) =>
+  events
+    .filter((event) => event.type === EventType.CUSTOM)
+    .map((event) => (event as BaseEvent & { value: number }).value);
+const upTo = (count: number) => Array.from({ length: count }, (_, i) => i);
+/** Every event is stored once, and the numbers have no gap. */
+const expectCompleteOnce = (events: BaseEvent[]) =>
+  expect(events.map((event) => event.metadata?.cpki_event_seq)).toEqual(
+    events.map((_, index) => index + 1),
+  );
+
+test.each([
+  { name: "refuses them", mode: "refusing", minutes: 25 },
+  { name: "does not answer", mode: "stalled", minutes: 3 },
+  { name: "stores them but does not answer", mode: "unheard", minutes: 3 },
+  { name: "is gone", mode: "down", minutes: 1 },
+] as const)(
+  "a run keeps its events while Intelligence $name for $minutes minutes, and all are stored once and in order",
+  async ({ mode, minutes }) => {
+    useFakeClock();
+    const gateway = await setup();
+    try {
+      const { agent, outcome } = gateway.start();
+      await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+      gateway.setMode(mode);
+      for (let minute = 0; minute < minutes; minute += 1) {
+        agent.output.next(progress(minute));
+        await gateway.advance(60_000, 1_000);
+      }
+      expect(agent.abortRun).not.toHaveBeenCalled();
+      expect(outcome).toMatchObject({ errors: [], completions: 0 });
+
+      gateway.setMode("up");
+      agent.output.next({
+        type: EventType.RUN_FINISHED,
+        threadId: "thread-1",
+        runId: "run-1",
+      });
+      agent.output.complete();
+      await gateway.advanceUntil(() => outcome.completions > 0, 2 * 60_000);
+
+      expect(outcome.errors).toEqual([]);
+      expect(values(gateway.stored)).toEqual(upTo(minutes));
+      expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+      expectCompleteOnce(gateway.stored);
+      expect(gateway.locks.has("thread-1")).toBe(false);
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  60_000,
+);
+
+test("an ending that is stored but not acknowledged is sent again and stored once", async () => {
+  useFakeClock();
   const gateway = await setup();
   try {
     const { agent, outcome } = gateway.start();
     await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
-
-    agent.output.next({
-      type: EventType.TEXT_MESSAGE_START,
-      messageId: "m1",
-      role: "assistant",
-    });
-    agent.output.next({
-      type: EventType.TEXT_MESSAGE_CONTENT,
-      messageId: "m1",
-      delta: "Hel",
-    });
-    await gateway.advanceUntil(() => gateway.stored.length === 3, 5_000);
-
-    // The gateway stops acknowledging while the agent keeps writing.
-    gateway.setMode("stalled");
-    agent.output.next({
-      type: EventType.TEXT_MESSAGE_CONTENT,
-      messageId: "m1",
-      delta: "lo",
-    });
-    agent.output.next({
-      type: EventType.TEXT_MESSAGE_CONTENT,
-      messageId: "m1",
-      delta: "!",
-    });
-    await gateway.advance(61_000);
-
-    // Past the 60 s deadline: the agent is stopped and the handler hears of
-    // the failure, but the stream stays open so the thread lock stays held,
-    // and the thread is free for a new run.
-    expect(agent.abortRun).toHaveBeenCalled();
-    expect(outcome.handlerEvents.map((event) => event.type)).toEqual([
-      EventType.RUN_STARTED,
-      EventType.RUN_ERROR,
-    ]);
-    expect(outcome.errors).toEqual([]);
-    expect(outcome.completions).toBe(0);
-    expect(await gateway.runner.isRunning({ threadId: "thread-1" })).toBe(
-      false,
-    );
-    expect(() =>
-      gateway.runner.run({
-        threadId: "thread-1",
-        agent: new ControlledAgent(),
-        input: {
-          threadId: "thread-1",
-          runId: "run-2",
-          messages: [],
-          tools: [],
-          context: [],
-          state: {},
-          forwardedProps: {},
-        },
-      }),
-    ).not.toThrow();
-    expect(gateway.locks.get("thread-1")).toBe("run-1");
-    expect(gateway.stored.filter(isTerminal)).toEqual([]);
-
-    // Still stalled a minute later; then the gateway stores the ending and is
-    // killed before it can acknowledge it, and comes straight back.
-    await gateway.advance(60_000);
     gateway.setMode("dies-after-storing-ending");
-    await gateway.advanceUntil(
-      () => outcome.errors.length + outcome.completions > 0,
-      2 * 60_000,
-    );
-
-    const endings = gateway.stored.filter(isTerminal);
-    expect(endings).toHaveLength(1);
-    expect(endings[0]).toMatchObject({
-      type: EventType.RUN_ERROR,
-      code: "RUNNER_EVENT_DELIVERY_TIMEOUT",
+    agent.output.next({
+      type: EventType.RUN_FINISHED,
       threadId: "thread-1",
       runId: "run-1",
     });
-    // The runner sent that ending more than once; the gateway stored it once.
-    const sentEndings = gateway.received.filter(isTerminal);
-    expect(sentEndings.length).toBeGreaterThan(1);
-    expect(new Set(sentEndings.map(eventId))).toEqual(
-      new Set([eventId(endings[0])]),
-    );
-    expect(new Set(gateway.stored.map(eventId)).size).toBe(
-      gateway.stored.length,
-    );
-    // Nothing follows the ending, and the text written while stalled was shed.
-    expect(gateway.stored.at(-1)).toBe(endings[0]);
-    expect(gateway.stored.map((event) => event.type)).toEqual([
-      EventType.RUN_STARTED,
-      EventType.TEXT_MESSAGE_START,
-      EventType.TEXT_MESSAGE_CONTENT,
-      EventType.RUN_ERROR,
-    ]);
+    agent.output.complete();
+    await gateway.advanceUntil(() => outcome.completions > 0, 60_000);
 
-    // The run failed, and says why, once its ending was safe; the lock is free.
-    expect(outcome.completions).toBe(0);
-    expect(outcome.errors).toHaveLength(1);
-    expect(outcome.errors[0].message).toMatch(/durably deliver/i);
-    expect(gateway.locks.has("thread-1")).toBe(false);
+    expect(outcome.errors).toEqual([]);
+    expect(gateway.stored.filter(isTerminal)).toHaveLength(1);
+    expect(gateway.received.filter(isTerminal).length).toBeGreaterThan(1);
   } finally {
     await gateway.teardown();
   }
 });
 
-test("a run whose gateway never recovers gives up cleanly after the ending's bound", async () => {
-  vi.useFakeTimers({
-    toFake: [
-      "setTimeout",
-      "clearTimeout",
-      "setInterval",
-      "clearInterval",
-      "Date",
-    ],
-  });
+// One of these events has about 240 bytes on the wire.
+test.each([
+  { name: "maxPendingEvents", limit: { maxPendingEvents: 20 } },
+  { name: "maxPendingBytes", limit: { maxPendingBytes: 6_000 } },
+  { name: "maxTotalPendingBytes", limit: { maxTotalPendingBytes: 6_000 } },
+])(
+  "a run that reaches $name is stopped, says why, and still delivers what it holds",
+  async ({ limit }) => {
+    useFakeClock();
+    const gateway = await setup(limit);
+    try {
+      const { agent, outcome } = gateway.start();
+      await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+
+      gateway.setMode("refusing");
+      agent.output.next({
+        type: EventType.TEXT_MESSAGE_START,
+        messageId: "m1",
+        role: "assistant",
+      });
+      for (const value of upTo(40)) agent.output.next(progress(value));
+      await gateway.advance(500);
+      expect(agent.abortRun).toHaveBeenCalled();
+      // The person hears of it at once, not when the events are accepted.
+      expect(outcome.handlerEvents.at(-1)).toMatchObject({
+        type: EventType.RUN_ERROR,
+        code: "RUNNER_EVENT_QUEUE_FULL",
+        message: expect.stringContaining("is kept"),
+      });
+      await gateway.advance(20 * 60_000, 2_000);
+      expect(outcome).toMatchObject({ errors: [], completions: 0 });
+      expect(gateway.locks.get("thread-1")).toBe("run-1");
+
+      gateway.setMode("up");
+      await gateway.advanceUntil(() => outcome.errors.length > 0, 60_000);
+
+      // What fitted is stored without a gap, and nothing after it.
+      const kept = values(gateway.stored);
+      expect(kept.length).toBeGreaterThan(5);
+      expect(kept.length).toBeLessThan(30);
+      expect(kept).toEqual(upTo(kept.length));
+      expect(gateway.stored.slice(-2).map(({ type }) => type)).toEqual([
+        EventType.TEXT_MESSAGE_END,
+        EventType.RUN_ERROR,
+      ]);
+      expectCompleteOnce(gateway.stored);
+      expect(outcome.errors.map(({ name }) => name)).toEqual([
+        "RunnerEventQueueFullError",
+      ]);
+    } finally {
+      await gateway.teardown();
+    }
+  },
+  60_000,
+);
+
+test("maxTotalPendingBytes counts all runs together, and what a run held is free again once it ends", async () => {
+  useFakeClock();
+  const gateway = await setup({ maxTotalPendingBytes: 4_000 });
+  try {
+    const first = gateway.start("thread-1", "run-1");
+    const second = gateway.start("thread-2", "run-2");
+    await gateway.advanceUntil(() => gateway.stored.length === 2, 5_000);
+    gateway.setMode("refusing");
+    for (const value of upTo(12)) first.agent.output.next(progress(value));
+    await gateway.advance(500);
+    expect(first.agent.abortRun).not.toHaveBeenCalled();
+    for (const value of upTo(12)) second.agent.output.next(progress(value));
+    await gateway.advance(500);
+    expect(second.agent.abortRun).toHaveBeenCalled();
+    expect(first.agent.abortRun).not.toHaveBeenCalled();
+
+    gateway.setMode("up");
+    await gateway.advanceUntil(() => second.outcome.errors.length > 0, 60_000);
+    await gateway.advance(5_000);
+    const third = gateway.start("thread-3", "run-3");
+    await gateway.advance(1_000);
+    gateway.setMode("refusing");
+    for (const value of upTo(12)) third.agent.output.next(progress(value));
+    await gateway.advance(500);
+    expect(third.agent.abortRun).not.toHaveBeenCalled();
+  } finally {
+    await gateway.teardown();
+  }
+});
+
+test("a stop that is not accepted within a minute rejects, and everything is still delivered", async () => {
+  useFakeClock();
   const gateway = await setup();
   try {
     const { agent, outcome } = gateway.start();
     await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
-
-    gateway.setMode("stalled");
-    agent.output.next({ type: EventType.CUSTOM, name: "progress", value: 1 });
-    await gateway.advance(61_000);
-    expect(outcome.errors).toEqual([]);
-
-    // The gateway's process dies for good: connections drop and reconnects fail.
-    gateway.setMode("down");
-    await gateway.advance(ENDING_DELIVERY_DEADLINE_MS - 2_000, 1_000);
-    expect(outcome.errors).toEqual([]);
-    expect(outcome.completions).toBe(0);
-
-    await gateway.advance(3_000);
-    expect(outcome.errors).toHaveLength(1);
-    expect(outcome.errors[0].message).toMatch(/durably deliver/i);
-    expect(outcome.completions).toBe(0);
-    expect(agent.abortRun).toHaveBeenCalled();
-    expect(await gateway.runner.isRunning({ threadId: "thread-1" })).toBe(
-      false,
+    gateway.setMode("refusing");
+    for (const value of upTo(5)) agent.output.next(progress(value));
+    await gateway.advance(500);
+    let stopped: unknown = "waiting";
+    gateway.runner.stop({ threadId: "thread-1" }).then(
+      (result) => (stopped = result),
+      (error) => (stopped = error),
     );
+    await gateway.advance(59_000);
+    expect(stopped).toBe("waiting");
+    await gateway.advance(2_000);
+    expect(stopped).toBeInstanceOf(Error);
+    await gateway.advance(5 * 60_000, 1_000);
 
-    // It stopped trying: nothing more is sent once it gave up.
+    // The run is still open, so a new stop waits for it again.
+    const again = gateway.runner.stop({ threadId: "thread-1" });
     gateway.setMode("up");
-    const sentAtGiveUp = gateway.received.length;
-    await gateway.advance(60_000, 1_000);
-    expect(gateway.received.length).toBe(sentAtGiveUp);
-    expect(gateway.stored.filter(isTerminal)).toEqual([]);
+    await gateway.advanceUntil(() => outcome.completions > 0, 60_000);
+    await expect(again).resolves.toBe(true);
+    expect(outcome.errors).toEqual([]);
+    expect(values(gateway.stored)).toEqual(upTo(5));
+    expect(gateway.stored.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+    expectCompleteOnce(gateway.stored);
+  } finally {
+    await gateway.teardown();
+  }
+});
+
+test("a run is given up when nothing is accepted for deliveryTimeoutMs, and it holds nothing after that", async () => {
+  useFakeClock();
+  const logged = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+  const gateway = await setup({
+    deliveryTimeoutMs: 5 * 60_000,
+    maxTotalPendingBytes: 4_000,
+  });
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+    gateway.setMode("refusing");
+    agent.output.next(progress(0));
+    await gateway.advance(4 * 60_000, 1_000);
+    // An accepted batch starts the time anew.
+    gateway.setMode("up");
+    await gateway.advanceUntil(() => gateway.stored.length === 2, 5_000);
+    gateway.setMode("refusing");
+    for (const value of upTo(12)) agent.output.next(progress(value));
+    await gateway.advance(4 * 60_000, 1_000);
+    expect(outcome.errors).toEqual([]);
+    await gateway.advance(61_000, 1_000);
+
+    expect(outcome.errors.map(({ message }) => message)).toEqual([
+      expect.stringContaining("accepted no events of run run-1"),
+    ]);
+    expect(agent.abortRun).toHaveBeenCalled();
+    expect(logged).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: "run-1", droppedEvents: 12 }),
+      "Gave up delivering runner events to Intelligence",
+    );
+    // No timer is left that would keep the process from exiting.
+    await gateway.advance(1_000);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Another run gets the room that this one held.
+    gateway.setMode("up");
+    const next = gateway.start("thread-2", "run-2");
+    await gateway.advanceUntil(() => gateway.stored.length === 3, 5_000);
+    gateway.setMode("refusing");
+    for (const value of upTo(12)) next.agent.output.next(progress(value));
+    await gateway.advance(500);
+    expect(next.agent.abortRun).not.toHaveBeenCalled();
+  } finally {
+    await gateway.teardown();
+  }
+});
+
+test.each(["thread_not_found", "api_key_authority_denied"])(
+  "a run whose rejoin is refused with %s ends at once",
+  async (reason) => {
+    useFakeClock();
+    const gateway = await setup();
+    try {
+      const { agent, outcome } = gateway.start();
+      await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+      gateway.setMode("stalled");
+      agent.output.next(progress(0));
+      await gateway.advance(500);
+      gateway.refuseRejoin(reason);
+      await gateway.advanceUntil(() => outcome.errors.length > 0, 30_000);
+      expect(outcome.errors[0].message).toContain(reason);
+      expect(agent.abortRun).toHaveBeenCalled();
+    } finally {
+      await gateway.teardown();
+    }
+  },
+);
+
+test("a run whose lock expired while Intelligence was gone fails, and the log counts what it dropped", async () => {
+  useFakeClock();
+  const logged = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+  const gateway = await setup();
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+    gateway.setMode("down");
+    for (const value of upTo(3)) agent.output.next(progress(value));
+    await gateway.advance(3 * 60_000, 1_000);
+    gateway.setMode("up");
+    await gateway.advanceUntil(() => outcome.errors.length > 0, 60_000);
+
+    expect(outcome.errors[0].message).toContain("active_lock_mismatch");
+    expect(gateway.stored).toHaveLength(1);
+    expect(logged).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: "run-1", droppedEvents: 3 }),
+      "Gave up delivering runner events to Intelligence",
+    );
+  } finally {
+    await gateway.teardown();
+  }
+});
+
+test("a caller that no longer listens to a run drops its events, and the log counts them", async () => {
+  useFakeClock();
+  const logged = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+  const gateway = await setup();
+  const { agent } = gateway.start();
+  await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+  gateway.setMode("refusing");
+  for (const value of upTo(3)) agent.output.next(progress(value));
+  await gateway.advance(500);
+  // Unsubscribes from the run.
+  await gateway.teardown();
+  expect(logged).toHaveBeenCalledWith(
+    expect.objectContaining({ runId: "run-1", droppedEvents: 3 }),
+    "Gave up delivering runner events to Intelligence",
+  );
+});
+
+test("a run that lost its thread to another run stops sending and says so", async () => {
+  useFakeClock();
+  const gateway = await setup();
+  try {
+    const { agent, outcome } = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+    gateway.setMode("down");
+    agent.output.next(progress(0));
+    await gateway.advance(4 * 60_000, 1_000);
+    gateway.locks.set("thread-1", "run-2");
+    gateway.setMode("up");
+    await gateway.advanceUntil(() => outcome.errors.length > 0, 60_000);
+
+    expect(outcome.errors[0].message).toContain("active_lock_mismatch");
+    expect(agent.abortRun).toHaveBeenCalled();
+    const joins = gateway.joins.length;
+    await gateway.advance(5 * 60_000, 1_000);
+    expect(gateway.joins).toHaveLength(joins);
+    expect(values(gateway.stored)).toEqual([]);
+  } finally {
+    await gateway.teardown();
+  }
+});
+
+test("a new run starts on a thread whose previous run is only being delivered", async () => {
+  useFakeClock();
+  const gateway = await setup();
+  try {
+    const first = gateway.start();
+    await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
+    gateway.setMode("unheard");
+    first.agent.output.next({
+      type: EventType.RUN_FINISHED,
+      threadId: "thread-1",
+      runId: "run-1",
+    });
+    first.agent.output.complete();
+    await gateway.advanceUntil(() => gateway.stored.length === 2, 5_000);
+
+    // The ending is stored, so the lock is free, but the runner does not know.
+    const second = gateway.start("thread-1", "run-2");
+    expect(second.outcome.errors).toEqual([]);
+    gateway.setMode("up");
+    await gateway.advanceUntil(() => gateway.stored.length === 3, 60_000);
+    expect(gateway.stored.at(-1)).toMatchObject({ runId: "run-2" });
+    expect(await gateway.runner.isRunning({ threadId: "thread-1" })).toBe(true);
   } finally {
     await gateway.teardown();
   }
@@ -455,82 +695,7 @@ test("a run whose gateway never recovers gives up cleanly after the ending's bou
 
 const overTheEventLimit = "x".repeat(8 * 1024 * 1024);
 
-test.each([
-  {
-    name: "ending is too big",
-    tooBig: EventType.RUN_FINISHED,
-    last: [
-      {
-        type: EventType.RUN_FINISHED,
-        threadId: "thread-1",
-        runId: "run-1",
-        result: overTheEventLimit,
-      },
-    ],
-  },
-  {
-    name: "event before the ending is too big",
-    tooBig: EventType.CUSTOM,
-    last: [
-      { type: EventType.CUSTOM, name: "export", value: overTheEventLimit },
-      { type: EventType.RUN_FINISHED, threadId: "thread-1", runId: "run-1" },
-    ],
-  },
-])(
-  "a stalled run whose $name ends with an error that says so and no gap",
-  async ({ tooBig, last }) => {
-    vi.useFakeTimers({
-      toFake: [
-        "setTimeout",
-        "clearTimeout",
-        "setInterval",
-        "clearInterval",
-        "Date",
-      ],
-    });
-    const gateway = await setup();
-    try {
-      const { agent, outcome } = gateway.start();
-      await gateway.advanceUntil(() => gateway.stored.length === 1, 5_000);
-
-      // The next event is stored, but the runner never hears of it. So the
-      // last ones are still waiting when it gives up on live delivery.
-      gateway.setMode("unheard");
-      agent.output.next({ type: EventType.CUSTOM, name: "progress", value: 1 });
-      last.forEach((event) => agent.output.next(event));
-      await gateway.advance(61_000);
-
-      gateway.setMode("up");
-      await gateway.advanceUntil(
-        () => outcome.errors.length + outcome.completions > 0,
-        2 * 60_000,
-      );
-
-      // A browser gets a run from Intelligence only if its numbers have no gap.
-      expect(
-        gateway.stored.map((event) => [
-          event.type,
-          event.metadata?.cpki_event_seq,
-        ]),
-      ).toEqual([
-        [EventType.RUN_STARTED, 1],
-        [EventType.CUSTOM, 2],
-        [EventType.RUN_ERROR, 3],
-      ]);
-      expect(gateway.stored.at(-1)).toMatchObject({
-        code: "RUNNER_EVENT_TOO_LARGE",
-        message: expect.stringContaining(`a ${tooBig} event of 8388`),
-      });
-      expect(outcome.errors.map((error) => error.name)).toEqual([
-        "RunnerEventTooLargeError",
-      ]);
-    } finally {
-      await gateway.teardown();
-    }
-  },
-);
-
-test("an event over the limit has until the deadline to be stored", async () => {
+test("an event over the limit has a minute to be stored", async () => {
   vi.useFakeTimers({
     toFake: [
       "setTimeout",
