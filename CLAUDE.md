@@ -21,6 +21,8 @@ AI agent framework with three layers: **Frontend** (React/Angular/Vanilla) → *
 
 ## Essentials
 
+- **Draft CI** — open work in progress with `gh pr create --draft` or `draft=true`. Batch changes and test locally while developing to save CI cost. Ordinary test/build jobs defer on drafts; security, policy, and required runtime conformance checks still run. Mark ready once authorized for review: applicable checks run with their existing path selection, even at the same commit, and on subsequent ready pushes. A skipped draft check is not validation. See [.github/draft-ci.md](.github/draft-ci.md) for retained coverage and limits.
+
 - **Nx monorepo** — always run tasks through `nx` (`nx run`, `nx run-many`, `nx affected`), never the underlying tooling directly.
 - **Flat package structure** — all packages live directly under `packages/` (no `v1/` or `v2/` subdirectories). Every package uses the `@copilotkit/` scope.
 - **Simplicity** — prefer the simplest correct solution. For non-trivial changes, consider if there's a cleaner approach before committing.

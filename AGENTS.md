@@ -21,6 +21,8 @@ AI agent framework with three layers: **Frontend** (React/Angular/Vanilla) → *
 
 ## Essentials
 
+- **Draft CI** — open work in progress with `gh pr create --draft` or `draft=true`. Batch changes and test locally while developing to save CI cost. Ordinary test/build jobs defer on drafts; security, policy, and required runtime conformance checks still run. Mark ready once authorized for review: applicable checks run with their existing path selection, even at the same commit, and on subsequent ready pushes. A skipped draft check is not validation. See [.github/draft-ci.md](.github/draft-ci.md) for retained coverage and limits.
+
 - **Nx monorepo** — run workspace tasks through `nx` (`nx run`, `nx run-many`, `nx affected`). **Dashboard exception:** `showcase/shell-dashboard` is deliberately outside the workspace and has no Nx targets. Use its [standalone verification instructions](showcase/shell-dashboard/README.md#verification) instead of the general Nx rule. Do not add it to the workspace or change its lockfile to make an Nx command work.
 - **Flat package structure** — All packages live under `packages/` with the `@copilotkit/` scope. Dual-version packages keep deprecated implementation code under `src/v1-deprecated/`, route the package root through `src/v1-deprecated-compatibility.ts`, and keep current code under `src/v2/`. These remain one published package; the deprecated source directory is not a public subpath.
 - **Simplicity** — prefer the simplest correct solution. For non-trivial changes, consider if there's a cleaner approach before committing.

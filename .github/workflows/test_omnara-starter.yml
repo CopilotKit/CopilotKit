@@ -2,6 +2,15 @@ name: test / Omnara starter
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - examples/integrations/omnara/**
       - .github/workflows/test_omnara-starter.yml
@@ -11,11 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: omnara-starter-${{ github.ref }}
+  group: omnara-starter-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 jobs:
   starter:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

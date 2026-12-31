@@ -22,6 +22,8 @@ Happy contributing!
 
 -->
 
+> Open work in progress with `gh pr create --draft` or `draft=true`. Batch changes and test locally to save CI cost. Security, policy, and required runtime checks still run on drafts. Mark ready once authorized for review; applicable checks then run, including on subsequent pushes. See [draft CI coverage](https://github.com/CopilotKit/CopilotKit/blob/main/.github/draft-ci.md).
+
 ## What does this PR do?
 
 (Describe the changes introduced in this PR)

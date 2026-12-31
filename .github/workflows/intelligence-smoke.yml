@@ -2,17 +2,27 @@ name: Intelligence smoke tests
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: intelligence-smoke-${{ github.ref }}
+  group: intelligence-smoke-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 jobs:
   smoke:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:

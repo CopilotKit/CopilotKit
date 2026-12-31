@@ -1,0 +1,55 @@
+# Draft CI
+
+Open work in progress with `gh pr create --draft` or `draft=true`. Batch changes
+and test locally while developing to avoid repeating ordinary CI before review.
+Mark ready once authorized for review. Ready PRs run the checks applicable to
+their changes, including on subsequent pushes; this does not require opening
+all PRs as drafts or change PR state automatically.
+
+Ordinary unit, integration, Dojo, public example, visual, starter regression,
+clean-install, community, Intelligence smoke/adapter, bundle, compatibility,
+package-quality, type-check, and showcase image build checks defer at the job
+level on draft open, push, and reopen. No runner is allocated to those jobs.
+Existing path filters, change selectors, matrices, dependencies, commands,
+runner providers, and permissions remain in place.
+
+`ready_for_review` triggers validation even without a new commit. `edited`
+also triggers it, so retargeting is evaluated against the new base; other ready
+metadata edits can therefore repeat applicable checks. Returning to draft
+suppresses new ordinary work. Draft and ready runs use separate concurrency
+groups so a late draft event cannot cancel ready validation. New ready pushes
+replace older ready runs. Already-running ready work may finish after a return
+to draft; this avoids letting a skipped draft run cancel its coverage.
+
+## Coverage that stays active on drafts
+
+- Required `Intelligence runtime conformance`, including its scope job and full
+  matrix when selected. The gate still uses `always()` and explicit results
+  from its own dependencies; failed, cancelled, or missing coverage fails closed.
+  Ready, retarget, and return-to-draft events revalidate this workflow too.
+- Security scanners, binary/configuration checks, licenses, dependency/model
+  policy, formatting, lint, commit checks, wiring and parity checks, and mixed
+  showcase validation. Docs model/import/pin policy still runs before doc tests.
+- Release smoke tests and publishing workflows retain their existing triggers.
+  Post-merge, merge queue, scheduled, manual, release, and reusable workflow
+  behavior is retained. A manual dispatch still runs normal validation.
+
+## Required checks
+
+The runtime gate is deliberately not draft-skipped. It validates the checked-out
+PR merge tree against its base and head, or the merge-queue tree, with its
+existing fail-closed scope rules. Independent test checks are not promoted to
+required checks by this change. Their skipped draft results are **not evidence
+of passing tests**, and must not be used to judge readiness.
+
+Before making a deferred job required, introduce an always-running gate that
+requires current validation of the applicable head/base tree. A skipped required
+job can otherwise satisfy GitHub branch protection. This change does not alter
+repository rules or add a cross-workflow status aggregator. Existing PRs need a
+new qualifying event after adopting this workflow change; old results are not
+retroactively invalidated.
+
+Run the local regression suite with `pnpm nx run repo-scripts:test-draft-ci`.
+It checks lifecycle conditions, concurrency, selection, dependencies, and the
+required runtime gate. Ready lifecycle behavior must also be verified on an
+authorized ready PR before relying on live rollout evidence.

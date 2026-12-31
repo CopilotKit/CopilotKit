@@ -8,6 +8,15 @@ name: test / visual / angular
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "examples/v2/angular/demo/**"
@@ -44,7 +53,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -53,6 +62,7 @@ env:
 
 jobs:
   visual:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Angular demo visual regression
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20

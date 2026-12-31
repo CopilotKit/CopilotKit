@@ -2,6 +2,15 @@ name: test / Claude Managed Agents Flutter template
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - templates/claude-managed-agents-flutter/**
       - .github/workflows/test_claude-managed-flutter-starter.yml
@@ -11,11 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: claude-managed-flutter-starter-${{ github.ref }}
+  group: claude-managed-flutter-starter-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 jobs:
   template:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:

@@ -19,6 +19,15 @@ name: test / community
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "community/**"
       - ".github/workflows/test_community.yml"
@@ -32,11 +41,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 jobs:
   detect:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: "detect changed community packages"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -88,7 +98,9 @@ jobs:
   gates:
     name: "gates (${{ matrix.package }})"
     needs: detect
-    if: needs.detect.outputs.packages != '[]'
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (needs.detect.outputs.packages != '[]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

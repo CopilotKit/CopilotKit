@@ -39,6 +39,15 @@ name: test / reskinnable-demo
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "examples/showcases/reskinnable-demo/**"
       - ".github/workflows/test_reskinnable-demo.yml"
@@ -52,7 +61,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 env:
@@ -60,6 +69,7 @@ env:
 
 jobs:
   gates:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: "four gates (lint, typecheck, unit, build)"
     runs-on: ubuntu-latest
     # ~2 minutes of gates locally (lint 18s, typecheck 12s, 2460 unit tests 43s,
@@ -158,6 +168,7 @@ jobs:
         run: pnpm build
 
   agent-resolve:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: "agent deps resolve + subagent surface"
     runs-on: ubuntu-latest
     timeout-minutes: 10

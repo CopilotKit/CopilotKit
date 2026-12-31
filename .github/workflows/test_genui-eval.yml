@@ -2,6 +2,15 @@ name: test / genui-eval
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "tools/genui-eval/**"
@@ -26,11 +35,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: genui-eval-${{ github.workflow }}-${{ github.ref }}
+  group: genui-eval-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 jobs:
   offline:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

@@ -3,6 +3,15 @@ name: test / learned-skill adapters
 on:
   # Stacked PRs target their preceding branch, so this lane has no base-branch filter.
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "packages/intelligence-*/**"
       - "packages/runtime/**"
@@ -39,7 +48,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 env:
@@ -51,6 +60,7 @@ env:
 
 jobs:
   python-core:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Python registry and canonical client
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -77,6 +87,7 @@ jobs:
         run: pnpm nx run learned-skill-conformance:verify-python-distributions
 
   python-framework:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: ${{ matrix.project }} / ${{ matrix.compatibility }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -107,6 +118,7 @@ jobs:
         run: pnpm nx run-many -t lint,typecheck,build,verify-distribution -p "${{ matrix.project }}" --parallel=1
 
   dotnet-framework:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Agent Framework / ${{ matrix.compatibility }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -137,6 +149,7 @@ jobs:
         run: pnpm nx run intelligence-agent-framework-dotnet:verify-distribution
 
   typescript-framework:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: TypeScript ${{ matrix.project }} / ${{ matrix.compatibility }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -172,6 +185,7 @@ jobs:
         run: pnpm nx run learned-skill-conformance:test-native-delivery-drivers
 
   builtin-agent:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Built-in agent installed consumer
     runs-on: ubuntu-26.04
     timeout-minutes: 30

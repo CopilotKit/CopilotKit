@@ -1,6 +1,15 @@
 name: test / integration / docs
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "showcase/shell-docs/src/content/**"
@@ -49,6 +58,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate-model-names:
     runs-on: depot-ubuntu-24.04-4
@@ -79,6 +92,7 @@ jobs:
       - run: pnpm nx run repo-scripts:validate-docs-ag-ui-pins
 
   doc-tests:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     needs: validate-model-names

@@ -11,6 +11,15 @@ name: "Showcase: Build Check (PR)"
 on:
   workflow_dispatch: {}
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "showcase/**"
       - "examples/integrations/**"
@@ -25,7 +34,7 @@ on:
       - ".github/workflows/showcase_build_check.yml"
 
 concurrency:
-  group: showcase-build-check-${{ github.event.pull_request.number || github.ref }}
+  group: showcase-build-check-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 permissions:
@@ -33,6 +42,7 @@ permissions:
 
 jobs:
   detect-changes:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -300,7 +310,9 @@ jobs:
     needs: [detect-changes]
     # Compile for Angular/package changes or integration images. For other
     # images, run a successful no-op so build-check's needs does not skip them.
-    if: needs.detect-changes.outputs.has_changes == 'true' || needs.detect-changes.outputs.needs_angular == 'true'
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (needs.detect-changes.outputs.has_changes == 'true' || needs.detect-changes.outputs.needs_angular == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -344,7 +356,9 @@ jobs:
     needs: [detect-changes]
     # Compile for Vue/package changes or integration images. For other
     # images, run a successful no-op so build-check's needs does not skip them.
-    if: needs.detect-changes.outputs.has_changes == 'true' || needs.detect-changes.outputs.needs_vue == 'true'
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (needs.detect-changes.outputs.has_changes == 'true' || needs.detect-changes.outputs.needs_vue == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -385,7 +399,9 @@ jobs:
 
   build-check:
     needs: [detect-changes, build-angular, build-vue]
-    if: needs.detect-changes.outputs.has_changes == 'true'
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (needs.detect-changes.outputs.has_changes == 'true')
     # Depot builds the image remotely; this GitHub-hosted runner loads it
     # locally and verifies the resulting Node runtime without starting the app.
     runs-on: ubuntu-26.04

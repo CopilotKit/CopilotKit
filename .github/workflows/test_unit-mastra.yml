@@ -2,6 +2,15 @@ name: test / unit / mastra
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "showcase/integrations/mastra/**"
       - ".github/workflows/test_unit-mastra.yml"
@@ -15,11 +24,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 jobs:
   delegation-memory:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: Mastra delegation memory
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -30,6 +30,15 @@ on:
       - "packages/web-components/**"
       - "packages/web-inspector/**"
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "examples/**"
@@ -75,11 +84,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
   cancel-in-progress: true
 
 jobs:
   catalog:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: catalog
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -107,6 +117,7 @@ jobs:
         run: pnpm nx run repo-scripts:validate-examples-catalog
 
   examples:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     name: ${{ matrix.example }}
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
