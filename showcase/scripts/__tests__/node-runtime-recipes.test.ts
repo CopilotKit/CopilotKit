@@ -157,7 +157,7 @@ function matrixRecipePaths(matrix: MatrixService[]) {
 test("manual builds bypass PR filtering and use event-safe metadata", () => {
   expect(buildCheck.on).toHaveProperty("workflow_dispatch", {});
   expect(buildCheck.concurrency.group).toBe(
-    "showcase-build-check-${{ github.event.pull_request.number || github.ref }}",
+    "showcase-build-check-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}",
   );
   expect(detectSteps.find((step) => step.id === "filter")?.if).toBe(
     "github.event_name == 'pull_request'",

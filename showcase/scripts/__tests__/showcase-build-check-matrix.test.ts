@@ -233,7 +233,7 @@ describe("showcase PR build matrix", () => {
       const required = `needs.detect-changes.outputs.needs_${frontend} == 'true'`;
       expect(job.needs).toEqual(["detect-changes"]);
       expect(job.if).toBe(
-        `needs.detect-changes.outputs.has_changes == 'true' || ${required}`,
+        `(github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (needs.detect-changes.outputs.has_changes == 'true' || ${required})`,
       );
       expect(job.steps.length).toBeGreaterThan(0);
       for (const step of job.steps) expect(step.if).toBe(required);
@@ -261,7 +261,7 @@ describe("showcase PR build matrix", () => {
       "build-vue",
     ]);
     expect(workflow.jobs["build-check"].if).toBe(
-      "needs.detect-changes.outputs.has_changes == 'true'",
+      "(github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (needs.detect-changes.outputs.has_changes == 'true')",
     );
   });
 
