@@ -398,7 +398,7 @@ test("Stop does not report success if terminal delivery is permanently rejected"
   }
 });
 
-test("Stop rejects after the durability deadline instead of acknowledging an unreleased lock, and the ending still lands", async () => {
+test("Stop rejects after a minute instead of acknowledging an unreleased lock, and the ending still lands", async () => {
   const fixture = await setup();
   try {
     fixture.start();
@@ -413,9 +413,6 @@ test("Stop rejects after the durability deadline instead of acknowledging an unr
 
     expect(await stopping).toBeInstanceOf(Error);
     expect(fixture.locks.get("thread-1")).toBe("run-1");
-    expect(await fixture.runner.isRunning({ threadId: "thread-1" })).toBe(
-      false,
-    );
     // The run keeps its stream open, and so its lock, to deliver its ending.
     expect(fixture.errors).toHaveLength(0);
 

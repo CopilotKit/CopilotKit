@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  readDeploymentMetadata,
   selectDeployedImages,
   waitForDeployedImages,
 } from "../../../scripts/compatibility-audit/deployed";
@@ -46,7 +47,10 @@ function metadata(
   };
 }
 const active = { status: "SUCCESS", meta: { imageDigest: digest } };
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 describe("deployment readiness", () => {
   it("waits through a deployment transition before selecting the new image", async () => {
     vi.useFakeTimers();
@@ -100,6 +104,31 @@ describe("deployment readiness", () => {
       waitForDeployedImages(read, "prod-id", ["example"]),
     ).rejects.toThrow("Missing or ambiguous active image digest");
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+describe("deployment metadata request", () => {
+  it("finds the target environment behind more than 50 preview environments", async () => {
+    const project = metadata([active]).data.project;
+    const { serviceInstances } = project.services.edges[0].node;
+    const [target] = serviceInstances.edges;
+    const previews = Array.from({ length: 55 }, (_, i) => ({
+      node: { ...target.node, environmentId: `preview-${i}` },
+    }));
+    // Railway cuts a connection at 50 entries unless the query asks for more.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { body: string }) => {
+        const { query } = JSON.parse(init.body);
+        const first = /serviceInstances\(first: (\d+)\)/.exec(query)?.[1] ?? 50;
+        serviceInstances.edges = [...previews, target].slice(0, Number(first));
+        return Response.json({ data: { project } });
+      }),
+    );
+    expect(
+      selectDeployedImages(await readDeploymentMetadata("token"), "prod-id", [
+        "example",
+      ]),
+    ).toEqual({ example: "ghcr.io/copilotkit/showcase-example@" + digest });
   });
 });
 describe("deployed source selection", () => {
