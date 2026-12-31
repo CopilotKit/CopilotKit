@@ -1,5 +1,4 @@
 import type { Server } from "node:http";
-import { authorizeJWT } from "@microsoft/agents-hosting";
 import type {
   AuthConfiguration,
   CloudAdapter,
@@ -7,15 +6,12 @@ import type {
   Request as AgentsRequest,
 } from "@microsoft/agents-hosting";
 import {
-  isAllowedServiceUrl,
-  resolveAllowedServiceUrls,
-  sameOrigin,
-} from "./service-url.js";
-import {
   assertNotLegacyOnlyCredentials,
   resolveTeamsAuth,
 } from "./auth-config.js";
-import { createEndorsementCheck } from "./endorsements.js";
+import { createInboundGate } from "./inbound-auth.js";
+import type { GateResult } from "./inbound-auth.js";
+import { describeError } from "./describe-error.js";
 
 export interface TeamsServerConfig {
   adapter: CloudAdapter;
@@ -181,49 +177,26 @@ function isLoopbackHost(host: string): boolean {
   );
 }
 
-/** The botframework.com tenant, as it appears in Microsoft-issued tokens. */
-const BOT_FRAMEWORK_TENANT_IDS = [
-  "d6d49420-f39b-4df7-a1dc-d59a935871db",
-  "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
-];
-
-/**
- * Token issuers accepted for the bot's own app id (lowercased; issuer hosts
- * and tenant ids are case-insensitive): the `issuers` the SDK resolved for
- * that connection (Bot Framework, plus the configured
- * tenant's Azure AD v1 and v2 issuers; overridable through the SDK's
- * `Connections__<id>__Settings__Issuers`). `authorizeJWT` checks the
- * signature, audience and expiry but not the issuer, and Azure AD signing keys
- * are shared by every tenant, so without this any tenant could mint an
- * accepted token for a multi-tenant app.
- *
- * Without a `tenantId` the SDK names the tenant `botframework.com`, but real
- * tokens carry that tenant's id, so both ids are accepted in its place.
- */
-function acceptedIssuers(authConfig: AuthConfiguration): Set<string> {
-  const connection = [...(authConfig.connections?.values() ?? [])].find(
-    (c) => c.clientId === authConfig.clientId,
-  );
-  const accepted = new Set<string>();
-  for (const configured of connection?.issuers ?? authConfig.issuers ?? []) {
-    const iss = configured.toLowerCase();
-    accepted.add(iss);
-    if (iss.includes("/botframework.com/")) {
-      for (const id of BOT_FRAMEWORK_TENANT_IDS) {
-        accepted.add(iss.replace("/botframework.com/", `/${id}/`));
-      }
-    }
-  }
-  return accepted;
+/** Answer a refused request with the gate's status and body. */
+function refuse(
+  res: {
+    headersSent: boolean;
+    status(code: number): { end(): unknown; send(body: unknown): unknown };
+  },
+  result: Extract<GateResult, { ok: false }>,
+): void {
+  if (res.headersSent) return;
+  if (result.body === undefined) res.status(result.status).end();
+  else res.status(result.status).send(result.body);
 }
 
-/**
- * A Bot Connector token (issued by Bot Framework rather than Azure AD). The
- * Bot Connector auth spec requires these to carry a `serviceurl` claim that
- * matches the activity's `serviceUrl`.
- */
-function isBotConnectorIssuer(iss: string): boolean {
-  return iss.toLowerCase().startsWith("https://api.botframework.");
+/** A gate that rejected: log safely and answer 500 so the request never hangs. */
+function failGate(
+  res: { headersSent: boolean; status(code: number): { end(): unknown } },
+  err: unknown,
+): void {
+  console.error("[bot-teams] inbound gate failed:", describeError(err));
+  if (!res.headersSent) res.status(500).end();
 }
 
 export function createTeamsServer(config: TeamsServerConfig): TeamsServer {
@@ -238,101 +211,29 @@ export function createTeamsServer(config: TeamsServerConfig): TeamsServer {
       // below run before the `adapter.process` handler at the end.
       const authConfig = inboundAuthConfig(config);
       if (authConfig) {
-        const verifyJwt = authorizeJWT(authConfig);
-        const appId = authConfig.clientId;
-        const issuers = acceptedIssuers(authConfig);
-        const allowed = resolveAllowedServiceUrls(config.allowedServiceUrls);
-        // 1. Authenticate. `authorizeJWT` answers 401 itself on a missing or
-        //    invalid token and only calls `next` once `req.user` is set.
-        app.post("/api/messages", (req, res, next) => {
-          verifyJwt(
-            // Same cross-`express`-types cast as `adapter.process` below.
-            req as unknown as AgentsRequest,
-            res as unknown as Parameters<typeof verifyJwt>[1],
-            next,
-          ).catch((err: unknown) => {
-            console.error("[bot-teams] token validation failed:", err);
-            if (!res.headersSent) res.status(401).end();
-          });
+        const gate = createInboundGate({
+          authConfig,
+          allowedServiceUrls: config.allowedServiceUrls ?? [],
         });
-        // 2. Accept only tokens for the bot's own app id (`authorizeJWT` also
-        //    accepts any other configured connection's app id), from the
-        //    issuers configured for it, and require the `serviceurl` claim on
-        //    Bot Connector tokens.
+        // 1-2. Authenticate: a valid token for the bot's own app id, from an
+        //      issuer configured for it (see `createInboundGate`). Express's
+        //      req satisfies the SDK's structural Request at runtime, the same
+        //      cross-`express`-types cast as `adapter.process` below.
         app.post("/api/messages", (req, res, next) => {
-          const user = (req as unknown as AgentsRequest).user;
-          if (user?.aud !== appId) {
-            console.warn(
-              "[bot-teams] rejected token: audience is not this bot",
-            );
-            res.status(401).send({ error: "token audience not accepted" });
-            return;
-          }
-          const iss: unknown = user?.iss;
-          if (typeof iss !== "string" || !issuers.has(iss.toLowerCase())) {
-            console.warn("[bot-teams] rejected token: issuer not accepted");
-            res.status(401).send({ error: "token issuer not accepted" });
-            return;
-          }
-          if (
-            isBotConnectorIssuer(iss) &&
-            typeof user?.serviceurl !== "string"
-          ) {
-            console.warn("[bot-teams] rejected token: no serviceurl claim");
-            res.status(401).send({ error: "token has no serviceurl claim" });
-            return;
-          }
-          next();
+          void gate
+            .authenticate(req as unknown as AgentsRequest)
+            .then((result) => (result.ok ? next() : refuse(res, result)))
+            .catch((err: unknown) => failGate(res, err));
         });
-        // 3. Parse the body only for authenticated callers, and check that a
-        //    Bot Connector signing key is endorsed for the claimed channel.
-        const checkEndorsement = createEndorsementCheck();
+        // 3-4. Parse the body only for authenticated callers, then admit the
+        //      activity: channel endorsement and an allowed `serviceUrl` that
+        //      matches the token. This runs before any app token is minted or
+        //      sent.
         app.post("/api/messages", express.json(), (req, res, next) => {
-          const iss = String((req as unknown as AgentsRequest).user?.iss);
-          const channelId: unknown = (
-            req.body as { channelId?: unknown } | undefined
-          )?.channelId;
-          checkEndorsement(iss, req.headers.authorization, channelId).then(
-            (result) => {
-              if (result.ok) {
-                next();
-                return;
-              }
-              console.warn(`[bot-teams] rejected activity: ${result.reason}`);
-              res.status(result.status).send({ error: result.reason });
-            },
-            (err: unknown) => {
-              console.error("[bot-teams] could not check endorsements:", err);
-              if (!res.headersSent) res.status(503).end();
-            },
-          );
-        });
-        // 4. Only reply to a connector we trust, and to the one the token was
-        //    issued for. This runs before any app token is minted or sent.
-        app.post("/api/messages", (req, res, next) => {
-          const serviceUrl: unknown = (
-            req.body as { serviceUrl?: unknown } | undefined
-          )?.serviceUrl;
-          const claim: unknown = (req as unknown as AgentsRequest).user
-            ?.serviceurl;
-          if (!isAllowedServiceUrl(serviceUrl, allowed)) {
-            console.warn(
-              "[bot-teams] rejected activity: serviceUrl is not an allowed connector host",
-            );
-            res.status(403).send({ error: "serviceUrl not allowed" });
-            return;
-          }
-          if (
-            typeof claim === "string" &&
-            !sameOrigin(claim, serviceUrl as string)
-          ) {
-            console.warn(
-              "[bot-teams] rejected activity: serviceUrl does not match the token's serviceurl claim",
-            );
-            res.status(403).send({ error: "serviceUrl does not match token" });
-            return;
-          }
-          next();
+          void gate
+            .admitActivity(req as unknown as AgentsRequest, req.body)
+            .then((result) => (result.ok ? next() : refuse(res, result)))
+            .catch((err: unknown) => failGate(res, err));
         });
       } else {
         if (config.host && !isLoopbackHost(config.host)) {
@@ -374,7 +275,10 @@ export function createTeamsServer(config: TeamsServerConfig): TeamsServer {
           // log, and make sure the inbound request still gets a response so the
           // channel doesn't hang.
           .catch((err: unknown) => {
-            console.error("[bot-teams] POST /api/messages failed:", err);
+            console.error(
+              "[bot-teams] POST /api/messages failed:",
+              describeError(err),
+            );
             if (!res.headersSent) res.status(500).end();
           });
       });

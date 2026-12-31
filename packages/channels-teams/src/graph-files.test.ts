@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { incoming, mockHttps, publicDns } from "./attachment-test-helpers.js";
+import { TeamsAdapter } from "./adapter.js";
 import { buildChannelFileContentParts } from "./graph-files.js";
 import type { GraphCredentials, ChannelMessageRef } from "./graph-files.js";
 
@@ -14,6 +15,14 @@ const ref: ChannelMessageRef = {
   messageId: "100",
   rootId: "100",
 };
+
+/** Answer the channel-drive checks so every referenced file is in the channel's drive. */
+function channelDriveResponse(url: string): Response | undefined {
+  if (url.includes("/filesFolder") || url.includes("/driveItem?")) {
+    return Response.json({ parentReference: { driveId: "b!channel-drive" } });
+  }
+  return undefined;
+}
 
 /**
  * Route fetch by URL: the token endpoint, the Graph message read, and the
@@ -33,6 +42,8 @@ function routeFetch(handlers: {
       if (url.includes("/oauth2/v2.0/token")) {
         return Response.json({ access_token: "tok", expires_in: 3600 });
       }
+      const drive = channelDriveResponse(url);
+      if (drive) return drive;
       return Response.json(handlers.message);
     }),
   );
@@ -88,6 +99,8 @@ describe("buildChannelFileContentParts (Graph)", () => {
         if (url.includes("/oauth2/v2.0/token")) {
           return Response.json({ access_token: "tok", expires_in: 3600 });
         }
+        const drive = channelDriveResponse(url);
+        if (drive) return drive;
         return Response.json({
           attachments: [
             {
@@ -231,5 +244,215 @@ describe("buildChannelFileContentParts (Graph)", () => {
     const { parts, notes } = await buildChannelFileContentParts(ref, creds);
     expect(parts).toEqual([]);
     expect(notes[0]).toContain("ChannelMessage.Read.Group");
+  });
+});
+
+describe("Graph token cache per tenant", () => {
+  it("a token is requested and cached per tenant", async () => {
+    vi.resetModules();
+    const { buildChannelFileContentParts: freshBuilder } =
+      await import("./graph-files.js");
+    const tokenUrls: string[] = [];
+    const messageAuth: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes("/oauth2/v2.0/token")) {
+          tokenUrls.push(url);
+          const tenant = url.includes("/tenant-a/") ? "a" : "b";
+          return Response.json({
+            access_token: `token-${tenant}`,
+            expires_in: 3600,
+          });
+        }
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        messageAuth.push(headers.Authorization ?? "");
+        return Response.json({ attachments: [] });
+      }),
+    );
+    for (const tenantId of ["tenant-a", "tenant-b", "tenant-a"]) {
+      await freshBuilder(ref, { ...creds, tenantId });
+    }
+    expect(tokenUrls).toHaveLength(2);
+    expect(tokenUrls[0]).toContain("/tenant-a/oauth2/v2.0/token");
+    expect(tokenUrls[1]).toContain("/tenant-b/oauth2/v2.0/token");
+    expect(messageAuth[2]).toBe(messageAuth[0]);
+    expect(messageAuth[1]).not.toBe(messageAuth[0]);
+  });
+});
+
+function channelActivity(tenantId: string) {
+  return {
+    id: "100",
+    type: "message",
+    attachments: [],
+    conversation: {
+      id: "19:abc@thread.tacv2;messageid=100",
+      conversationType: "channel",
+      tenantId,
+    },
+    channelData: {
+      team: { aadGroupId: "team-1" },
+      teamsChannelId: "19:abc@thread.tacv2",
+      tenant: { id: tenantId },
+    },
+  };
+}
+
+describe("Graph credentials per activity tenant", () => {
+  function collect(tenantId: string) {
+    const adapter = new TeamsAdapter({
+      clientId: "app-1",
+      clientSecret: "secret",
+      tenantId: "home",
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (adapter as any).collectInboundFileParts(
+      channelActivity(tenantId),
+    ) as Promise<{ parts: unknown[]; notes: string[] }>;
+  }
+
+  it("a channel file in tenant B requests a Graph token from tenant B", async () => {
+    const tokenUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/oauth2/v2.0/token")) {
+          tokenUrls.push(url);
+          return Response.json({ access_token: "tok", expires_in: 3600 });
+        }
+        return Response.json({ attachments: [] });
+      }),
+    );
+    await collect("tenant-b-unique");
+    expect(tokenUrls).toHaveLength(1);
+    expect(tokenUrls[0]).toContain("/tenant-b-unique/oauth2/v2.0/token");
+  });
+
+  it("a tenant without consent yields the existing couldn't-read note, not an error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 401 })),
+    );
+    const { parts, notes } = await collect("tenant-noconsent");
+    expect(parts).toEqual([]);
+    expect(notes.join(" ")).toContain("couldn't get a Graph token");
+  });
+
+  it("single-tenant config behaves as today", async () => {
+    const tokenUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/oauth2/v2.0/token")) {
+          tokenUrls.push(url);
+          return Response.json({ access_token: "tok", expires_in: 3600 });
+        }
+        return Response.json({ attachments: [] });
+      }),
+    );
+    await collect("home");
+    expect(tokenUrls[0]).toContain("/home/oauth2/v2.0/token");
+  });
+});
+
+describe("channel files are limited to the channel's own drive", () => {
+  const TEAM_DRIVE = "b!team-drive";
+  function stubGraph(itemDriveId: string | undefined) {
+    publicDns();
+    const request = mockHttps(() => incoming("a,b\n1,2"));
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        if (url.includes("/oauth2/v2.0/token")) {
+          return Response.json({ access_token: "tok", expires_in: 3600 });
+        }
+        if (url.includes("/filesFolder")) {
+          return Response.json({ parentReference: { driveId: TEAM_DRIVE } });
+        }
+        if (url.includes("/driveItem")) {
+          return Response.json({
+            id: "item-1",
+            parentReference:
+              itemDriveId === undefined ? {} : { driveId: itemDriveId },
+          });
+        }
+        return Response.json({
+          attachments: [
+            {
+              contentType: "reference",
+              name: "salaries.csv",
+              contentUrl:
+                "https://contoso.sharepoint.com/sites/hr/salaries.csv",
+            },
+          ],
+        });
+      }),
+    );
+    return { request, urls };
+  }
+
+  it("skips a reference attachment stored outside the channel's drive without downloading it", async () => {
+    const { request, urls } = stubGraph("b!other-drive");
+    const { parts, notes } = await buildChannelFileContentParts(ref, creds);
+    expect(parts).toEqual([]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('skipped "salaries.csv"');
+    expect(notes[0]).toContain("channel");
+    expect(request).not.toHaveBeenCalled();
+    expect(
+      urls.some((u) =>
+        u.includes(
+          `/teams/team-1/channels/${encodeURIComponent(ref.channelId)}/filesFolder`,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("skips a reference attachment whose drive cannot be determined", async () => {
+    const { request } = stubGraph(undefined);
+    const { parts, notes } = await buildChannelFileContentParts(ref, creds);
+    expect(parts).toEqual([]);
+    expect(notes[0]).toContain('skipped "salaries.csv"');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("downloads a reference attachment stored in the channel's drive", async () => {
+    const { request } = stubGraph(TEAM_DRIVE);
+    const { parts, notes } = await buildChannelFileContentParts(ref, creds);
+    expect(notes).toEqual([]);
+    expect(parts).toHaveLength(1);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips every file when the channel's drive cannot be read", async () => {
+    publicDns();
+    const request = mockHttps(() => incoming("a,b\n1,2"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/oauth2/v2.0/token")) {
+          return Response.json({ access_token: "tok", expires_in: 3600 });
+        }
+        if (url.includes("/filesFolder")) {
+          return new Response("forbidden", { status: 403 });
+        }
+        return Response.json({
+          attachments: [
+            {
+              contentType: "reference",
+              name: "x.csv",
+              contentUrl: "https://contoso.sharepoint.com/sites/team/x.csv",
+            },
+          ],
+        });
+      }),
+    );
+    const { parts, notes } = await buildChannelFileContentParts(ref, creds);
+    expect(parts).toEqual([]);
+    expect(notes[0]).toContain("channel's files");
+    expect(request).not.toHaveBeenCalled();
   });
 });

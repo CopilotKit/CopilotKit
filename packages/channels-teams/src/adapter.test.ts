@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ActivityTypes } from "@microsoft/agents-activity";
+import { Activity, ActivityTypes } from "@microsoft/agents-activity";
 import type { TurnContext } from "@microsoft/agents-hosting";
 import { TeamsAdapter } from "./adapter.js";
 import type { FileDeliveryConfig } from "./download-files.js";
@@ -392,9 +392,7 @@ describe("TeamsAdapter typing heartbeat", () => {
 describe("TeamsAdapter.postEphemeral", () => {
   it.each([
     ["a known participant", "u", { id: "u" }],
-    ["an unknown participant", "u", undefined],
-    ["a participant without an id", "u", {}],
-    ["an unknown participant's actor", { id: "u", kind: "human" }, undefined],
+    ["a known participant's actor", { id: "u", kind: "human" }, { id: "u" }],
   ])(
     "replies privately to %s in a personal chat",
     async (_label, user, who) => {
@@ -419,6 +417,9 @@ describe("TeamsAdapter.postEphemeral", () => {
     ["someone else's actor", { id: "other", kind: "human" }, { id: "u" }],
     ["a missing participant and actor id", { kind: "human" }, undefined],
     ["an empty participant and recipient id", "", { id: "" }],
+    ["an unknown participant", "u", undefined],
+    ["a participant without an id", "u", {}],
+    ["an unknown participant's actor", { id: "u", kind: "human" }, undefined],
   ])("declines to reach %s in a personal chat", async (_label, user, who) => {
     const adapter = new TeamsAdapter({});
     const post = vi
@@ -448,5 +449,155 @@ describe("TeamsAdapter.postEphemeral", () => {
       adapter.postEphemeral(target as never, "u", []),
     ).resolves.toBeNull();
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("TeamsAdapter.postEphemeral participant proof", () => {
+  it("declines on an addressed personal chat, whose participant is unknown", async () => {
+    const adapter = new TeamsAdapter({});
+    const post = vi.spyOn(adapter, "post");
+    const { target } = await adapter.targetFor({
+      platform: "teams",
+      tenantId: "tenant-1",
+      serviceUrl: "https://smba.trafficmanager.net/amer/",
+      conversationId: "a:alice-personal-chat",
+      conversationType: "personal",
+    });
+    await expect(
+      adapter.postEphemeral(target, "29:bob", []),
+    ).resolves.toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no participant", undefined],
+    ["a participant without an id", {}],
+  ])("declines in a personal chat with %s", async (_label, who) => {
+    const adapter = new TeamsAdapter({});
+    const post = vi.spyOn(adapter, "post");
+    const target = {
+      conversationKey: "k",
+      reference: {
+        conversation: { conversationType: "personal" },
+        user: who,
+      },
+    };
+    await expect(
+      adapter.postEphemeral(target as never, "29:bob", []),
+    ).resolves.toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe("TeamsAdapter waitUntil", () => {
+  let prevClientId: string | undefined;
+  beforeEach(() => {
+    prevClientId = process.env.clientId;
+    delete process.env.clientId;
+  });
+  afterEach(() => {
+    if (prevClientId !== undefined) process.env.clientId = prevClientId;
+  });
+
+  it("receives the detached run, settling only after it finished", async () => {
+    const waitUntil = vi.fn<(work: Promise<unknown>) => void>();
+    const adapter = new TeamsAdapter({
+      clientId: "app-123",
+      ingress: "handler",
+      waitUntil,
+    });
+    const continueConversation = vi.fn(
+      async (
+        _appId: string,
+        _ref: unknown,
+        cb: (c: TurnContext) => unknown,
+      ) => {
+        await cb({ id: "proactive" } as unknown as TurnContext);
+      },
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (adapter as any).cloud = { continueConversation };
+    let release!: () => void;
+    const deferred = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sink = mockSink();
+    sink.onInteraction.mockImplementation(() => deferred);
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (adapter as any).handleActivity(cardClickContext(), sink);
+
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    let settled = false;
+    void waitUntil.mock.calls[0]![0].then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(sink.onInteraction).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+    release();
+    await vi.waitFor(() => expect(settled).toBe(true));
+  });
+
+  it("receives a raw platform event's handler", async () => {
+    const waitUntil = vi.fn<(work: Promise<unknown>) => void>();
+    const adapter = new TeamsAdapter({ ingress: "handler", waitUntil });
+    let release!: () => void;
+    const deferred = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sink = { ...mockSink(), onPlatformEvent: vi.fn(() => deferred) };
+    const context = {
+      activity: {
+        type: ActivityTypes.ConversationUpdate,
+        id: "a1",
+        conversation: { id: "conv-1", tenantId: "t1" },
+      },
+    } as unknown as TurnContext;
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (adapter as any).handleActivity(context, sink);
+
+    expect(sink.onPlatformEvent).toHaveBeenCalledTimes(1);
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    let settled = false;
+    void waitUntil.mock.calls[0]![0].then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(settled).toBe(false);
+    release();
+    await vi.waitFor(() => expect(settled).toBe(true));
+  });
+
+  it("waitUntil outside handler mode throws", () => {
+    expect(() => new TeamsAdapter({ waitUntil: () => {} })).toThrow(
+      'waitUntil requires ingress: "handler"',
+    );
+  });
+});
+
+describe("TeamsAdapter platform-event payload", () => {
+  it("serializes a real SDK Activity with a public channelId (not _channelId)", async () => {
+    const adapter = new TeamsAdapter({});
+    const activity = Activity.fromObject({
+      type: "installationUpdate",
+      id: "evt-1",
+      action: "add",
+      channelId: "msteams",
+      conversation: { id: "conv-1", tenantId: "tenant-1" },
+      from: { id: "user-1" },
+    });
+    const onPlatformEvent = vi.fn().mockResolvedValue(undefined);
+    const sink = { ...mockSink(), onPlatformEvent };
+
+    await (adapter as any).handleActivity({ activity } as TurnContext, sink);
+
+    expect(onPlatformEvent).toHaveBeenCalledTimes(1);
+    const evt = onPlatformEvent.mock.calls[0]![0];
+    expect(evt.workspace.id).toBe("tenant-1");
+    expect(evt.payload.channelId).toBe("msteams");
+    expect(evt.payload).not.toHaveProperty("_channelId");
+    expect(evt.payload.action).toBe("add");
   });
 });

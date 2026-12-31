@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, test, expect } from "vitest";
 import { FakeAdapter } from "./testing/fake-adapter.js";
+import { NotInstalledError, NotReachableError } from "./platform-adapter.js";
+import type { ConversationAddress } from "./platform-adapter.js";
 
 describe("FakeAdapter", () => {
   it("records posts and drives ingress", async () => {
@@ -40,5 +42,41 @@ describe("FakeAdapter", () => {
     });
     a.emitInteraction({ id: "ck:abc" });
     expect(id).toBe("ck:abc");
+  });
+});
+
+describe("conversation address and errors", () => {
+  test("ConversationAddress round-trips through JSON", () => {
+    const addresses: ConversationAddress[] = [
+      {
+        platform: "slack",
+        teamId: "T1",
+        enterpriseId: "E1",
+        channel: "C1",
+        threadTs: "1.2",
+      },
+      {
+        platform: "teams",
+        tenantId: "tenant",
+        serviceUrl: "https://smba.example/",
+        conversationId: "19:abc",
+        conversationType: "channel",
+        replyToId: "r1",
+      },
+    ];
+    for (const a of addresses) {
+      expect(JSON.parse(JSON.stringify(a))).toEqual(a);
+    }
+  });
+
+  test("error classes carry platform", () => {
+    const ni = new NotInstalledError("slack");
+    expect(ni.platform).toBe("slack");
+    expect(ni).toBeInstanceOf(Error);
+    expect(ni).toBeInstanceOf(NotInstalledError);
+    const nr = new NotReachableError("teams");
+    expect(nr.platform).toBe("teams");
+    expect(nr).toBeInstanceOf(Error);
+    expect(nr).toBeInstanceOf(NotReachableError);
   });
 });

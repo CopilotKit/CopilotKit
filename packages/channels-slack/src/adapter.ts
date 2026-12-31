@@ -1,6 +1,7 @@
 import { App, LogLevel } from "@slack/bolt";
+import type { AuthorizeResult, AuthorizeSourceData } from "@slack/bolt";
+import { WebClient } from "@slack/web-api";
 import type {
-  WebClient,
   ChatStartStreamArguments,
   ChatAppendStreamArguments,
   ChatStopStreamArguments,
@@ -24,7 +25,13 @@ import type {
   NativePayload,
   ReplyContinuationOptions,
   IngressIdentityContext,
+  PlatformEventAuthorization,
+  ConversationAddress,
+  AddressedTarget,
+  OpenDirectInput,
+  AdapterStartContext,
 } from "@copilotkit/channels-core";
+import { NotReachableError } from "@copilotkit/channels-core";
 import type { AbstractAgent } from "@ag-ui/client";
 import type {
   ChannelNode,
@@ -33,6 +40,20 @@ import type {
 } from "@copilotkit/channels-ui";
 import { toPlatformEmoji } from "@copilotkit/channels-ui";
 import { SlackConversationStore } from "./conversation-store.js";
+import { FetchReceiver } from "./fetch-receiver.js";
+import {
+  Workspaces,
+  describeSlackError,
+  resolveWorkspace,
+  postingInstallation,
+  InstallationDirectory,
+  stampBlocksWorkspace,
+} from "./workspaces.js";
+import type {
+  SlackAuthorize,
+  SlackInstallation,
+  SlackWorkspaceContext,
+} from "./workspaces.js";
 import { attachSlackListener } from "./slack-listener.js";
 import { createRunRenderer } from "./event-renderer.js";
 import {
@@ -41,6 +62,7 @@ import {
   decodeViewSubmission,
   decodeViewClosed,
   conversationKeyOf,
+  parseConversationKey,
   postedMessageConversationKey,
 } from "./interaction.js";
 import {
@@ -59,25 +81,68 @@ import type { AssistantHandle } from "./assistant.js";
 import { autoCloseOpenMarkdown } from "./auto-close-streaming.js";
 import { slackFallbackText } from "./native-codec.js";
 import { markdownToMrkdwn } from "./markdown-to-mrkdwn.js";
-import { DM_SCOPE, resolveSlackRespondToOptions } from "./types.js";
+import {
+  CHANNEL_SCOPE,
+  DM_SCOPE,
+  resolveSlackRespondToOptions,
+} from "./types.js";
 import type {
-  ConversationKey,
   ReplyTarget,
+  SlackWorkspaceRef,
   SlackAssistantOptions,
   SlackFeedbackOptions,
   SlackRespondToOptions,
 } from "./types.js";
 
 export interface SlackAdapterOptions {
-  /** Slack bot token (xoxb-…). */
-  botToken: string;
-  /** Slack app-level token (xapp-…) used for Socket Mode. */
-  appToken: string;
-  /** Signing secret; required when not using Socket Mode. */
+  /**
+   * Slack bot token (xoxb-…) for a single workspace. Pass exactly one of
+   * `botToken` or `authorize`.
+   */
+  botToken?: string;
+  /**
+   * Serve many workspaces from one app: resolves the installation of the
+   * workspace an event comes from or a message goes to. Bolt calls it once
+   * for every incoming event, with no cache (except `app_uninstalled` and
+   * `tokens_revoked`, which skip it). Sends use a separate lookup that is
+   * cached per workspace for 5 minutes, so a workspace you removed can keep
+   * receiving sends for up to 5 minutes. The cache entry is dropped earlier
+   * on an `app_uninstalled` event, a `tokens_revoked` event that revokes the
+   * bot token (one for user tokens only keeps it), or when a send fails
+   * with a revoked-token error. A lookup that throws is not cached.
+   *
+   * Return `null` when the app is not installed there: an incoming event is
+   * acknowledged and dropped, and a send fails. A throw while handling an
+   * incoming event depends on the ingress. `"handler"` answers 500, so Slack
+   * delivers the event again. `"server"` answers 401. Socket Mode
+   * acknowledges the event and drops it. Pass exactly one of `botToken` or
+   * `authorize`.
+   */
+  authorize?: SlackAuthorize;
+  /** Slack app-level token (xapp-…). Required for Socket Mode. In any mode, it also enables `authorizations()` on raw platform events (apps.event.authorizations.list). */
+  appToken?: string;
+  /** Signing secret; required for `ingress: "handler"` and `ingress: "server"`. */
   signingSecret?: string;
-  /** Use Socket Mode (default true). HTTP mode requires `signingSecret`. */
+  /**
+   * Use Socket Mode (default true). `false` selects `ingress: "server"`, which
+   * requires `signingSecret`. Must agree with `ingress` when both are set.
+   */
   socketMode?: boolean;
-  /** HTTP port for non-socket mode (ignored under Socket Mode). */
+  /**
+   * How events reach the adapter. "socket" (Socket Mode), "server" (own-port
+   * HTTP server) or "handler" (a mountable web-standard `handler`, no server).
+   * Defaults to "server" when `socketMode === false`, otherwise "socket".
+   */
+  ingress?: "socket" | "server" | "handler";
+  /**
+   * Handler mode only. Receives work that continues after the handler's
+   * Response (the event's processing, feedback callbacks), so a serverless or
+   * edge host can keep it alive: pass Vercel's `waitUntil` or a Workers
+   * `ctx.waitUntil`. Without it the work runs unattended, which suits
+   * long-lived servers.
+   */
+  waitUntil?: (work: Promise<unknown>) => void;
+  /** HTTP port for `ingress: "server"` (ignored by the other ingresses). */
   port?: number;
   /** Bolt log level. */
   logLevel?: LogLevel;
@@ -118,6 +183,199 @@ export interface SlackAdapterOptions {
   feedback?: SlackFeedbackOptions;
 }
 
+/** Thrown from Bolt's authorize when a workspace has no installation. */
+class NotInstalledSignal extends Error {
+  constructor(message = "[slack-adapter] workspace not installed") {
+    super(message);
+    this.name = "NotInstalledSignal";
+  }
+}
+
+/**
+ * Adapts the public `authorize` to Bolt's authorize contract. For a click,
+ * Bolt's source team is the clicking user's (`body.team.id`); in a Slack
+ * Connect channel that is not the workspace whose bot posted the clicked
+ * message, so the click is authorized (and keyed, via the returned `teamId`)
+ * for the message's own workspace instead, as Bolt already does for modal
+ * submissions with `view.app_installed_team_id`. An ephemeral message's
+ * click carries no message: its workspace is the one stamped onto the
+ * clicked action's id at post time (see `interactionSurfaceWorkspace`).
+ * The enterprise and org-wide flag come from the same posting side, not from
+ * the clicker (the stamp, else the installation the adapter already used for
+ * that team, see `InstallationDirectory`); when Bolt fills the returned
+ * (absent) enterprise from the clicker's payload, `resolveWorkspace`
+ * overrides it the same way. The learned installation is read through to
+ * the Channel's state store first. An event's own installation (Slack's
+ * `authorizations[0]`) is recorded in `directory` once `authorize` accepts it.
+ */
+function boltAuthorize(
+  authorize: SlackAuthorize,
+  directory: InstallationDirectory,
+): (
+  source: AuthorizeSourceData<boolean>,
+  body?: unknown,
+) => Promise<AuthorizeResult> {
+  return async (source, body) => {
+    // The posting side's whole triple, never its team with the clicker's
+    // enterprise: that pair names no installation (see postingInstallation).
+    const surface = postingInstallation(body);
+    const unstamped =
+      surface !== undefined &&
+      surface.enterpriseId === undefined &&
+      !surface.isEnterpriseInstall;
+    // Read the surface team's installation through to the state store, so
+    // `postingInstallation` (here and in `resolveWorkspace`) finds it.
+    const learned = unstamped
+      ? await directory.load(surface.teamId)
+      : undefined;
+    const posting = postingInstallation(body, directory.lookup);
+    // An org-wide install's event: Bolt's team is the envelope's, which in
+    // Slack Connect is the other org's. Use the receiving workspace instead.
+    const orgWideTeam = posting ? undefined : orgWideEventTeam(body);
+    if (orgWideTeam === null) {
+      throw new NotInstalledSignal(
+        "[slack-adapter] org-wide event from another org names no receiving workspace (no context_team_id); dropped",
+      );
+    }
+    const first = posting
+      ? {
+          teamId: posting.teamId,
+          enterpriseId: posting.enterpriseId,
+          isEnterpriseInstall: posting.isEnterpriseInstall === true,
+        }
+      : {
+          teamId: orgWideTeam ?? source.teamId,
+          enterpriseId: source.enterpriseId,
+          isEnterpriseInstall: source.isEnterpriseInstall,
+        };
+    // An unstamped surface with a learned installation resolves to it, and
+    // that may be stale (the app reinstalled org-wide or per workspace
+    // since): then try the same team and enterprise with the other flag.
+    // Both name the surface team's own enterprise, never the clicker's.
+    const candidates =
+      learned?.enterpriseId !== undefined
+        ? [first, { ...first, isEnterpriseInstall: !first.isEnterpriseInstall }]
+        : [first];
+    let installation: SlackInstallation | null = null;
+    let chosen = first;
+    for (const candidate of candidates) {
+      chosen = candidate;
+      installation = await authorize({ ...candidate, userId: source.userId });
+      if (installation) break;
+    }
+    if (!installation) throw new NotInstalledSignal();
+    const { teamId, enterpriseId } = chosen;
+    if (learned && chosen !== first) {
+      // Keep resolveWorkspace on the installation that was accepted.
+      directory.record({ ...chosen, teamId: learned.teamId });
+    }
+    const installedTeam = eventInstallationTeam(body);
+    if (!posting && installedTeam !== undefined && installedTeam === teamId) {
+      directory.record({
+        teamId: installedTeam,
+        enterpriseId,
+        isEnterpriseInstall: source.isEnterpriseInstall,
+      });
+    }
+    return {
+      botToken: installation.botToken,
+      botUserId: installation.botUserId,
+      botId: installation.botId,
+      userToken: installation.userToken,
+      teamId,
+      enterpriseId,
+    };
+  };
+}
+
+/**
+ * Whether a `tokens_revoked` event revokes bot tokens: Slack lists them in
+ * `tokens.bot`, and user tokens in `tokens.oauth`. An event naming user
+ * tokens only leaves the bot installation valid.
+ */
+function revokesBotTokens(event: unknown): boolean {
+  const bot = (event as { tokens?: { bot?: unknown } } | undefined)?.tokens
+    ?.bot;
+  return Array.isArray(bot) && bot.length > 0;
+}
+
+/**
+ * The installation's own team as Slack names it in an Events API payload's
+ * `authorizations[0]`; undefined for any other payload, and for an org-wide
+ * install (whose entry has no team). Bolt pairs it with that entry's own
+ * enterprise, so the pair is the installation, never another org's.
+ */
+function eventInstallationTeam(body: unknown): string | undefined {
+  const b = body as {
+    type?: unknown;
+    authorizations?: Array<{ team_id?: unknown } | null> | null;
+  } | null;
+  if (b?.type !== "event_callback") return undefined;
+  return nonEmptyString(b.authorizations?.[0]?.team_id);
+}
+
+/**
+ * The receiving workspace of an Events API payload delivered to an org-wide
+ * install, whose `authorizations[0]` names the enterprise but no team. Bolt
+ * then takes the envelope's `team_id`, which Slack sets to the workspace the
+ * event came from: in a Slack Connect channel another org's team. Paired with
+ * this installation's enterprise and org-wide flag that names no
+ * installation, and it would key the turn apart from the conversation's
+ * other ingress (the mention, the clicks on the bot's messages), all under
+ * the receiving workspace. In order:
+ * 1. `context_team_id`, the workspace the app receives the event through,
+ *    when `context_enterprise_id` is absent or this installation's;
+ * 2. the envelope's `team_id`, unless the envelope's `enterprise_id` is
+ *    another org's (Bolt's own choice, kept for payloads without context);
+ * 3. `null`: nothing in the payload names a workspace of this installation.
+ * Undefined for any other payload (Bolt's source stands).
+ */
+function orgWideEventTeam(body: unknown): string | null | undefined {
+  const b = body as {
+    type?: unknown;
+    team_id?: unknown;
+    enterprise_id?: unknown;
+    context_team_id?: unknown;
+    context_enterprise_id?: unknown;
+    authorizations?: Array<{
+      team_id?: unknown;
+      enterprise_id?: unknown;
+      is_enterprise_install?: unknown;
+    } | null> | null;
+  } | null;
+  if (b?.type !== "event_callback") return undefined;
+  const auth = b.authorizations?.[0];
+  const enterprise = nonEmptyString(auth?.enterprise_id);
+  if (
+    auth?.is_enterprise_install !== true ||
+    enterprise === undefined ||
+    nonEmptyString(auth.team_id) !== undefined
+  ) {
+    return undefined;
+  }
+  const contextTeam = nonEmptyString(b.context_team_id);
+  const contextEnterprise = nonEmptyString(b.context_enterprise_id);
+  if (
+    contextTeam !== undefined &&
+    (contextEnterprise === undefined || contextEnterprise === enterprise)
+  ) {
+    return contextTeam;
+  }
+  const envelopeTeam = nonEmptyString(b.team_id);
+  const envelopeEnterprise = nonEmptyString(b.enterprise_id);
+  if (
+    envelopeTeam !== undefined &&
+    (envelopeEnterprise === undefined || envelopeEnterprise === enterprise)
+  ) {
+    return envelopeTeam;
+  }
+  return null;
+}
+
+function nonEmptyString(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
 /** Slack `PlatformAdapter`: ingress via Bolt, egress via Block Kit + streaming. */
 export class SlackAdapter implements PlatformAdapter {
   readonly platform = "slack";
@@ -125,6 +383,11 @@ export class SlackAdapter implements PlatformAdapter {
   readonly ackDeadlineMs = 3000;
 
   readonly app: App;
+  /** Web-standard request handler; present only with `ingress: "handler"`. */
+  readonly handler?: (request: Request) => Promise<Response>;
+  private readonly ingress: "socket" | "server" | "handler";
+  /** Handler mode: true between the end of start() and stop(). */
+  private accepting = false;
   client: WebClient;
   botUserId = "";
   private botId: string | undefined;
@@ -137,19 +400,10 @@ export class SlackAdapter implements PlatformAdapter {
   private assistantHandle: AssistantHandle | undefined;
   /** Our team id (from auth.test); native channel streams need it. */
   private teamId: string | undefined;
-  /**
-   * In-memory native-streaming health for this workspace. Flipped to false the
-   * first time `chat.startStream` fails, so subsequent streams skip the native
-   * path and go straight to the legacy transport.
-   */
-  private nativeStreamingOk = true;
-  /**
-   * In-memory health of native structured `task_update` chunks for this
-   * workspace. Flipped to false the first time a chunk append fails (old
-   * workspace / missing `assistant:write`), so later turns surface tool
-   * progress as `:wrench:` rows instead of retrying chunks.
-   */
-  private nativeTaskChunksOk = true;
+  /** Per-workspace bot identity: one fixed workspace, or many via `authorize`. */
+  private readonly workspaces: Workspaces;
+  /** Installations used per team; a click's or modal's surface enterprise. */
+  private readonly directory = new InstallationDirectory();
 
   constructor(private readonly opts: SlackAdapterOptions) {
     const assistantEnabled = opts.assistant !== false;
@@ -164,49 +418,249 @@ export class SlackAdapter implements PlatformAdapter {
       supportsSuggestedPrompts: assistantEnabled,
       supportsThreadTitle: assistantEnabled,
     };
-    this.app = new App({
-      token: opts.botToken,
-      appToken: opts.appToken,
-      signingSecret: opts.signingSecret,
-      socketMode: opts.socketMode ?? true,
-      logLevel: opts.logLevel ?? LogLevel.INFO,
-      // Without this, Bolt's constructor fires a background auth.test that
-      // can't be awaited or error-handled (and phones home from unit tests).
-      // start() owns initialization: app.init() below, then our own awaited
-      // auth.test — construction stays side-effect-free.
-      deferInitialization: true,
-    });
+    if (opts.botToken !== undefined && opts.authorize !== undefined) {
+      throw new Error("[slack-adapter] pass botToken or authorize, not both");
+    }
+    if (opts.botToken === undefined && opts.authorize === undefined) {
+      throw new Error("[slack-adapter] botToken or authorize is required");
+    }
+    const authorize = opts.authorize;
+    // Authorize mode hands Bolt a per-event authorize instead of a token.
+    const credentials = authorize
+      ? { authorize: boltAuthorize(authorize, this.directory) }
+      : { token: opts.botToken };
+    if (
+      opts.ingress !== undefined &&
+      opts.socketMode !== undefined &&
+      opts.socketMode !== (opts.ingress === "socket")
+    ) {
+      throw new Error(
+        `[slack-adapter] socketMode: ${opts.socketMode} contradicts ingress: "${opts.ingress}"; pass only ingress`,
+      );
+    }
+    this.ingress =
+      opts.ingress ?? (opts.socketMode === false ? "server" : "socket");
+    if (this.ingress === "socket" && !opts.appToken) {
+      throw new Error("[slack-adapter] appToken is required for Socket Mode");
+    }
+    if (this.ingress === "server" && !opts.signingSecret) {
+      throw new Error(
+        '[slack-adapter] signingSecret is required for ingress: "server"',
+      );
+    }
+    if (opts.waitUntil && this.ingress !== "handler") {
+      throw new Error('[slack-adapter] waitUntil requires ingress: "handler"');
+    }
+    if (this.ingress === "handler") {
+      if (!opts.signingSecret) {
+        throw new Error(
+          '[slack-adapter] signingSecret is required for ingress: "handler"',
+        );
+      }
+      const receiver = new FetchReceiver({
+        signingSecret: opts.signingSecret,
+        waitUntil: opts.waitUntil,
+      });
+      this.app = new App({
+        ...credentials,
+        receiver,
+        logLevel: opts.logLevel ?? LogLevel.INFO,
+        deferInitialization: true,
+      });
+      // Until start() has attached the listeners, Bolt would ack an event
+      // with 200 and drop it. Answer 503 so Slack delivers it again.
+      this.handler = (request) =>
+        this.accepting
+          ? receiver.handle(request)
+          : Promise.resolve(new Response(null, { status: 503 }));
+    } else {
+      this.app = new App({
+        ...credentials,
+        appToken: opts.appToken,
+        signingSecret: opts.signingSecret,
+        socketMode: this.ingress === "socket",
+        logLevel: opts.logLevel ?? LogLevel.INFO,
+        // Without this, Bolt's constructor fires a background auth.test that
+        // can't be awaited or error-handled (and phones home from unit tests).
+        // start() owns initialization: app.init() below, then our own awaited
+        // auth.test — construction stays side-effect-free.
+        deferInitialization: true,
+      });
+    }
+    if (authorize) {
+      // Not installed: swallowing the error lets Bolt ack (200) and drop the
+      // event. Anything else rejects before the ack and the event never
+      // reaches the sink. What the receiver does then depends on the ingress:
+      // our fetch receiver ("handler") answers 500; Bolt's HTTPReceiver
+      // ("server") answers 401 (the error carries Bolt's authorization code);
+      // Bolt's SocketModeReceiver acks the event and drops it.
+      this.app.error(async (error) => {
+        if (error instanceof NotInstalledSignal) return;
+        throw error;
+      });
+    }
     this.client = this.app.client;
+    const logLevel = opts.logLevel ?? LogLevel.INFO;
+    this.workspaces = new Workspaces(
+      authorize
+        ? {
+            authorize,
+            directory: this.directory,
+            makeClient: (token, teamId) =>
+              new WebClient(token, { logLevel, teamId }),
+          }
+        : {
+            single: () => ({
+              botToken: opts.botToken!,
+              botUserId: this.botUserId,
+              botId: this.botId,
+            }),
+            // Read at call time so a replaced `client` is the one used.
+            singleClient: () => this.client,
+          },
+    );
     this.store = new SlackConversationStore({
       client: this.client,
       botUserId: "",
-      botToken: opts.botToken,
+      botToken: opts.botToken ?? "",
+      ...(authorize
+        ? {
+            credentialsFor: (key) =>
+              this.workspaceCredentials(
+                key.teamId,
+                key.enterpriseId,
+                key.isEnterpriseInstall,
+              ),
+          }
+        : {}),
     });
   }
 
-  async start(sink: IngressSink): Promise<void> {
+  /** WebClient on the app-level token, created on first use. */
+  private appTokenClient?: WebClient;
+
+  /** Every authorization of an event, across all pages. */
+  private async listAuthorizations(
+    eventContext: string,
+  ): Promise<PlatformEventAuthorization[]> {
+    this.appTokenClient ??= new WebClient(this.opts.appToken, {
+      logLevel: this.opts.logLevel ?? LogLevel.INFO,
+    });
+    const out: PlatformEventAuthorization[] = [];
+    let cursor: string | undefined;
+    do {
+      const res = await this.appTokenClient.apps.event.authorizations.list({
+        event_context: eventContext,
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const a of res.authorizations ?? []) {
+        out.push({
+          teamId: a.team_id,
+          userId: a.user_id,
+          isBot: a.is_bot === true,
+        });
+      }
+      cursor = res.response_metadata?.next_cursor || undefined;
+    } while (cursor);
+    return out;
+  }
+
+  async start(sink: IngressSink, ctx?: AdapterStartContext): Promise<void> {
     this.sink = sink;
+    // A shared store lets replicas (and restarts) resolve a click's surface
+    // installation the same way; without one the directory is per process.
+    this.directory.attach(ctx?.stateStore);
 
     // Deferred from the constructor (see above); Bolt requires init() before
     // app.start(), and doing it here surfaces auth/config errors to the caller.
     await this.app.init();
 
     // Resolve our own bot user id before attaching the listener so the loop
-    // guard (skip our own posts) is in place from the first event.
-    const auth = await this.client.auth.test();
-    this.botUserId = auth.user_id as string;
-    this.botId =
-      typeof auth.bot_id === "string" && auth.bot_id.length > 0
-        ? auth.bot_id
-        : undefined;
-    this.appId =
-      typeof auth.app_id === "string" && auth.app_id.length > 0
-        ? auth.app_id
-        : undefined;
-    this.teamId = auth.team_id as string | undefined;
-    (this.store as unknown as { botUserId: string }).botUserId = this.botUserId;
+    // guard (skip our own posts) is in place from the first event. Authorize
+    // mode has no bot token at start; identity is resolved per event.
+    if (!this.workspaces.multi) {
+      const auth = await this.withClient(undefined, (c) => c.auth.test());
+      this.botUserId = auth.user_id as string;
+      this.botId =
+        typeof auth.bot_id === "string" && auth.bot_id.length > 0
+          ? auth.bot_id
+          : undefined;
+      this.appId =
+        typeof auth.app_id === "string" && auth.app_id.length > 0
+          ? auth.app_id
+          : undefined;
+      this.teamId = auth.team_id as string | undefined;
+      (this.store as unknown as { botUserId: string }).botUserId =
+        this.botUserId;
+    }
 
-    // Attach the assistant-pane middleware FIRST (when enabled) so its
+    // Raw platform events: every verified Events API event is handed to the
+    // sink beside (never instead of) normal routing, so it cannot change what
+    // becomes a turn. This is global middleware registered BEFORE the
+    // Assistant: Bolt's `Assistant` middleware claims threaded DMs and
+    // `assistant_thread_*` events without calling next(), so a listener would
+    // never see them. Delivery runs concurrently with the rest of the chain
+    // and is awaited after it, so routing is not delayed and every event is
+    // delivered exactly once.
+    if (sink.onPlatformEvent) {
+      const onPlatformEvent = sink.onPlatformEvent.bind(sink);
+      const deliver = async (
+        event: { type: string },
+        body: unknown,
+        context: unknown,
+      ): Promise<void> => {
+        try {
+          const b = body as Record<string, unknown>;
+          const eventContext = nonEmptyString(b.event_context);
+          // Same rule as turns: Bolt's installation first, payload as fallback.
+          const ws = resolveWorkspace(body, context as SlackWorkspaceContext);
+          const teamId = nonEmptyString(ws.teamId);
+          const enterpriseId = nonEmptyString(ws.enterpriseId);
+          await onPlatformEvent({
+            platform: "slack",
+            workspace: {
+              ...(teamId ? { id: teamId } : {}),
+              ...(enterpriseId ? { enterpriseId } : {}),
+              ...(ws.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+            },
+            eventId: nonEmptyString(b.event_id),
+            type: event.type,
+            payload: body,
+            ...(this.opts.appToken
+              ? {
+                  authorizations: async () =>
+                    eventContext ? this.listAuthorizations(eventContext) : [],
+                }
+              : {}),
+          });
+        } catch (err) {
+          console.warn(
+            "[slack-adapter] platform event handler failed:",
+            describeSlackError(err),
+          );
+        }
+      };
+      this.app.use(async (args) => {
+        const { body, context, next } = args;
+        const event = (args as { event?: { type?: unknown } }).event;
+        if (
+          (body as { type?: unknown }).type !== "event_callback" ||
+          typeof event?.type !== "string"
+        ) {
+          await next();
+          return;
+        }
+        const delivered = deliver(event as { type: string }, body, context);
+        try {
+          await next();
+        } finally {
+          await delivered;
+        }
+      });
+    }
+
+    // Attach the assistant-pane middleware (after the platform-event tap,
+    // before the message listener, when enabled) so its
     // `isAssistantThread` predicate is available to the message listener's
     // no-double-delivery guard below.
     if (this.opts.assistant !== false) {
@@ -215,6 +669,10 @@ export class SlackAdapter implements PlatformAdapter {
         sink,
         opts: this.opts.assistant ?? {},
         identityContext: (input) => this.identityContext(input),
+        multiWorkspace: this.workspaces.multi,
+        ...(this.opts.appToken
+          ? { listAuthorizations: (ec) => this.listAuthorizations(ec) }
+          : {}),
       });
     }
 
@@ -226,8 +684,15 @@ export class SlackAdapter implements PlatformAdapter {
       appId: this.appId,
       respondTo: resolveSlackRespondToOptions(this.opts.respondTo),
       isAssistantThread: this.assistantHandle?.isAssistantThread,
+      multiWorkspace: this.workspaces.multi,
+      ...(this.opts.appToken
+        ? { listAuthorizations: (ec) => this.listAuthorizations(ec) }
+        : {}),
       onTurn: async (turn) => {
-        const conversationKey = conversationKeyOf(turn.conversation);
+        const teamId = this.workspaces.multi
+          ? turn.workspace?.teamId
+          : undefined;
+        const conversationKey = conversationKeyOf(turn.conversation, teamId);
         const actor = turn.senderUserId
           ? { id: turn.senderUserId, kind: "human" as const }
           : { id: "", kind: "unknown" as const };
@@ -238,6 +703,7 @@ export class SlackAdapter implements PlatformAdapter {
           replyTarget: {
             ...turn.replyTarget,
             recipientUserId: turn.senderUserId,
+            ...this.workspaceTarget(turn.workspace),
           },
           userText: turn.userText,
           operation: turn.operation,
@@ -250,6 +716,7 @@ export class SlackAdapter implements PlatformAdapter {
             eventId: turn.eventId,
             actor,
             raw: { operation: turn.operation },
+            workspace: turn.workspace,
           }),
           // Stable per-delivery id for inbound dedup (Events API event_id, or a
           // fallback derived by the listener); undefined when unavailable.
@@ -258,7 +725,10 @@ export class SlackAdapter implements PlatformAdapter {
         });
       },
       onCommand: async (cmd) => {
-        const conversationKey = conversationKeyOf(cmd.conversation);
+        const teamId = this.workspaces.multi
+          ? cmd.workspace?.teamId
+          : undefined;
+        const conversationKey = conversationKeyOf(cmd.conversation, teamId);
         const actor = cmd.senderUserId
           ? { id: cmd.senderUserId, kind: "human" as const }
           : { id: "", kind: "unknown" as const };
@@ -268,7 +738,10 @@ export class SlackAdapter implements PlatformAdapter {
           // Slack delivers args as free text only; structured `rawOptions`
           // are a Discord-style capability, so they're left unset here.
           conversationKey,
-          replyTarget: cmd.replyTarget,
+          replyTarget: {
+            ...cmd.replyTarget,
+            ...this.workspaceTarget(cmd.workspace),
+          },
           actor,
           identityContext: this.identityContext({
             conversationKey,
@@ -278,6 +751,7 @@ export class SlackAdapter implements PlatformAdapter {
             eventId: cmd.eventId,
             actor,
             raw: { command: cmd.command },
+            workspace: cmd.workspace,
           }),
           // Stable per-invocation id for inbound dedup (command:user:trigger_id).
           eventId: cmd.eventId,
@@ -287,25 +761,43 @@ export class SlackAdapter implements PlatformAdapter {
       },
     });
 
+    // An uninstall, or a revocation of the bot token, ends the workspace's
+    // installation: drop it from the cache and the learned directory so the
+    // next send asks `authorize` again. A `tokens_revoked` that names only
+    // user tokens (`tokens.oauth`) leaves the bot installation valid, so it
+    // drops nothing: sends use the bot token, and no user-token client is
+    // cached. Bolt skips authorize for these two events, so they arrive even
+    // when it returns null.
+    if (this.workspaces.multi) {
+      this.app.event("app_uninstalled", async ({ body, context }) => {
+        this.evictInstallation(body, context);
+      });
+      this.app.event("tokens_revoked", async ({ body, context, event }) => {
+        if (revokesBotTokens(event)) this.evictInstallation(body, context);
+      });
+    }
+
     // Every block_actions click → decode to an opaque-id InteractionEvent and
     // hand to the sink. The matching `ck:` action either resolves an awaiting
     // HITL picker or dispatches via the ActionRegistry; unrelated clicks decode
     // to events the bot harmlessly ignores.
-    this.app.action(/.*/, async ({ ack, body }) => {
+    this.app.action(/.*/, async ({ ack, body, context }) => {
       await ack();
       // Native feedback-row clicks are handled adapter-locally and never reach
       // the engine's interaction dispatch (which would swallow the unknown id).
-      if (this.handleFeedbackClick(body)) return;
-      const evt = this.decodeInteraction(body);
+      if (this.handleFeedbackClick(body, context)) return;
+      const evt = this.decodeInteractionIn(body, context);
       if (evt) await sink.onInteraction(evt);
     });
 
-    this.app.event("reaction_added", async ({ event }) => {
+    this.app.event("reaction_added", async ({ event, body, context }) => {
       // Loop guard: Slack delivers reaction events for the bot's OWN reactions
       // (e.g. our addReaction egress), which would echo back as phantom user
       // reactions. Skip them, like every other ingress path guards botUserId.
-      if (event.user === this.botUserId) return;
-      const evt = decodeReaction(event, true);
+      // In multi mode the bot user id is the event's workspace's own.
+      if (event.user === this.reactionBotUserId(context)) return;
+      const workspace = this.reactionWorkspace(body, context);
+      const evt = decodeReaction(event, true, workspace);
       if (!evt) return;
       await this.recordReactedThread(evt.messageRef);
       // Enrich the reactor to parity with onTurn/onCommand so per-user
@@ -318,12 +810,14 @@ export class SlackAdapter implements PlatformAdapter {
         trigger: "reaction",
         actor: evt.actor ?? { id: "", kind: "unknown" },
         raw: { rawEmoji: evt.rawEmoji, added: evt.added },
+        workspace,
       });
       await sink.onReaction(evt);
     });
-    this.app.event("reaction_removed", async ({ event }) => {
-      if (event.user === this.botUserId) return;
-      const evt = decodeReaction(event, false);
+    this.app.event("reaction_removed", async ({ event, body, context }) => {
+      if (event.user === this.reactionBotUserId(context)) return;
+      const workspace = this.reactionWorkspace(body, context);
+      const evt = decodeReaction(event, false, workspace);
       if (!evt) return;
       await this.recordReactedThread(evt.messageRef);
       if (event.user) evt.actor = { id: event.user, kind: "human" };
@@ -333,6 +827,7 @@ export class SlackAdapter implements PlatformAdapter {
         trigger: "reaction",
         actor: evt.actor ?? { id: "", kind: "unknown" },
         raw: { rawEmoji: evt.rawEmoji, added: evt.added },
+        workspace,
       });
       await sink.onReaction(evt);
     });
@@ -341,7 +836,7 @@ export class SlackAdapter implements PlatformAdapter {
     // per-field errors, ack with `response_action: "errors"` (keeps the modal
     // open with inline messages); otherwise a plain ack closes the modal.
     // A catch-all `/.*/` callback_id constraint defaults to `view_submission`.
-    this.app.view(/.*/, async ({ ack, body, view }) => {
+    this.app.view(/.*/, async ({ ack, body, view, context }) => {
       const actor = body.user?.id
         ? { id: body.user.id, kind: "human" as const, name: body.user.name }
         : undefined;
@@ -352,6 +847,11 @@ export class SlackAdapter implements PlatformAdapter {
         trigger: "modal-submit",
         actor: actor ?? { id: "", kind: "unknown" },
         raw: { callbackId: event.callbackId },
+        workspace: this.viewWorkspace(
+          body,
+          context,
+          event.replyTarget as ReplyTarget | undefined,
+        ),
       });
       const result = await sink.onModalSubmit(event);
       if (result?.errors) {
@@ -363,7 +863,7 @@ export class SlackAdapter implements PlatformAdapter {
     // Modal dismissed (only delivered when the view set `notify_on_close`).
     this.app.view(
       { type: "view_closed", callback_id: /.*/ },
-      async ({ ack, body, view }) => {
+      async ({ ack, body, view, context }) => {
         const actor = body.user?.id
           ? { id: body.user.id, kind: "human" as const, name: body.user.name }
           : undefined;
@@ -374,17 +874,28 @@ export class SlackAdapter implements PlatformAdapter {
           trigger: "modal-close",
           actor: actor ?? { id: "", kind: "unknown" },
           raw: { callbackId: event.callbackId },
+          workspace: this.viewWorkspace(
+            body,
+            context,
+            event.replyTarget as ReplyTarget | undefined,
+          ),
         });
         await sink.onModalClose(event);
         await ack();
       },
     );
 
-    // Socket Mode ignores the port; HTTP mode binds it.
-    await this.app.start(this.opts.port ?? 0);
+    this.accepting = true;
+
+    // Handler mode has no server to start; Socket Mode ignores the port and
+    // server mode binds it.
+    if (this.ingress !== "handler") {
+      await this.app.start(this.opts.port ?? 0);
+    }
   }
 
   async stop(): Promise<void> {
+    this.accepting = false;
     await this.app.stop();
   }
 
@@ -392,9 +903,35 @@ export class SlackAdapter implements PlatformAdapter {
     return renderBlockKit(ir);
   }
 
+  /**
+   * Render a message for the workspace `ws`. In multi-workspace mode every
+   * minted action id carries that posting workspace, so a click on it is
+   * authorized and keyed for the workspace that posted it even where Slack's
+   * payload names only the clicker's (an ephemeral message in a Slack Connect
+   * channel); see `interactionSurfaceWorkspace`. Single-token mode renders
+   * as before.
+   */
+  private renderMessage(
+    ir: ChannelNode[],
+    ws: {
+      teamId?: string;
+      enterpriseId?: string;
+      isEnterpriseInstall?: boolean;
+    },
+  ): ReturnType<typeof renderSlackMessage> {
+    const rendered = renderSlackMessage(ir);
+    if (!this.workspaces.multi || !ws.teamId) return rendered;
+    stampBlocksWorkspace(rendered.blocks, {
+      teamId: ws.teamId,
+      ...(ws.enterpriseId ? { enterpriseId: ws.enterpriseId } : {}),
+      ...(ws.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+    });
+    return rendered;
+  }
+
   async post(target: BotReplyTarget, ir: ChannelNode[]): Promise<MessageRef> {
     const t = target as ReplyTarget;
-    const { blocks, accent } = renderSlackMessage(ir);
+    const { blocks, accent } = this.renderMessage(ir, t);
     const summary = slackFallbackText(ir);
     // Suppress Slack link/media unfurling: a card with many links (e.g. an
     // issue_list of Linear URLs) would otherwise spawn a wall of preview
@@ -415,18 +952,19 @@ export class SlackAdapter implements PlatformAdapter {
     const args: ChatPostMessageArguments = accent
       ? { ...base, attachments: [{ color: accent, blocks }] }
       : { ...base, blocks };
-    const res = await this.client.chat.postMessage(args);
+    const res = await this.withClient(t, (c) => c.chat.postMessage(args));
     return {
       id: res.ts as string,
       channel: t.channel,
       ts: res.ts,
       threadTs: postedThreadTs(res, t),
+      ...this.refWorkspace(t),
     };
   }
 
   async update(ref: MessageRef, ir: ChannelNode[]): Promise<void> {
     const channel = channelOf(ref);
-    const { blocks, accent } = renderSlackMessage(ir);
+    const { blocks, accent } = this.renderMessage(ir, ref as SlackMessageRef);
     const summary = slackFallbackText(ir);
     // Mirror `post`'s accent/non-accent split. `chat.update` does not accept
     // the `unfurl_*` flags, so they are only set on `postMessage`.
@@ -443,7 +981,7 @@ export class SlackAdapter implements PlatformAdapter {
           text: summary,
           blocks,
         };
-    await this.client.chat.update(args);
+    await this.withClient(ref as SlackMessageRef, (c) => c.chat.update(args));
   }
 
   async stream(
@@ -458,13 +996,15 @@ export class SlackAdapter implements PlatformAdapter {
     const makeLegacy = (): TextStream =>
       new ChunkedMessageStream({
         postPlaceholder: async (text) => {
-          const posted = await this.client.chat.postMessage({
-            channel: t.channel,
-            thread_ts: t.threadTs,
-            text,
-            unfurl_links: false,
-            unfurl_media: false,
-          });
+          const posted = await this.withClient(t, (c) =>
+            c.chat.postMessage({
+              channel: t.channel,
+              thread_ts: t.threadTs,
+              text,
+              unfurl_links: false,
+              unfurl_media: false,
+            }),
+          );
           if (!posted.ts) throw new Error("postMessage returned no ts");
           if (!firstTs) {
             firstTs = posted.ts;
@@ -473,17 +1013,14 @@ export class SlackAdapter implements PlatformAdapter {
           return posted.ts;
         },
         updateAt: async (ts, text) => {
-          await this.client.chat.update({ channel: t.channel, ts, text });
+          await this.withClient(t, (c) =>
+            c.chat.update({ channel: t.channel, ts, text }),
+          );
         },
         transform: (s) => markdownToMrkdwn(autoCloseOpenMarkdown(s)),
       });
 
-    // Native streaming only where a thread exists (Slack requires streams to be
-    // thread replies); flat DMs always use the legacy streamer.
-    const useNative =
-      this.opts.streaming !== "legacy" &&
-      !!t.threadTs &&
-      this.nativeStreamingOk;
+    const useNative = this.useNativeStreaming(t);
 
     let sink: TextStream;
     if (useNative) {
@@ -496,7 +1033,7 @@ export class SlackAdapter implements PlatformAdapter {
         }),
         fallback: makeLegacy,
         onStartFailure: () => {
-          this.nativeStreamingOk = false;
+          this.workspaces.streaming(t.teamId).nativeOk = false;
         },
         ...(this.opts.replyContinuation?.messageByteLimit !== undefined
           ? { messageByteLimit: this.opts.replyContinuation.messageByteLimit }
@@ -519,14 +1056,35 @@ export class SlackAdapter implements PlatformAdapter {
     }
     await sink.finish();
 
-    return { id: firstTs ?? "", channel, ts: firstTs };
+    return {
+      id: firstTs ?? "",
+      channel,
+      ts: firstTs,
+      ...this.refWorkspace(t),
+    };
+  }
+
+  /**
+   * Whether a reply to `t` streams natively (chat.startStream) rather than
+   * through the legacy postMessage/update streamer. Slack streams only as
+   * thread replies, so flat DMs stay legacy. A channel (non-DM) stream also
+   * needs `recipient_user_id`, so a channel target without a recipient (an
+   * address from `channel.thread`, a click with no user) stays legacy too:
+   * its start would be rejected, and a rejected start marks the whole
+   * workspace's native streaming as failed (`nativeOk`).
+   */
+  private useNativeStreaming(t: ReplyTarget): boolean {
+    if (this.opts.streaming === "legacy" || !t.threadTs) return false;
+    if (!t.channel.startsWith("D") && !t.recipientUserId) return false;
+    return this.workspaces.streaming(t.teamId).nativeOk;
   }
 
   /**
    * Build the {@link NativeStreamTransport} (chat.startStream/appendStream/
    * stopStream) for a thread target. `onFirstTs` records the first streamed
    * message's ts/channel for the returned MessageRef. Native channel streams
-   * pass `recipient_user_id` (the turn sender) + `recipient_team_id`.
+   * pass `recipient_user_id` (the turn sender) + `recipient_team_id`; callers
+   * build one only for targets {@link useNativeStreaming} accepts.
    */
   private nativeTransport(
     t: ReplyTarget,
@@ -551,9 +1109,11 @@ export class SlackAdapter implements PlatformAdapter {
         ...(isChannel && t.recipientUserId
           ? { recipient_user_id: t.recipientUserId }
           : {}),
-        ...(isChannel && this.teamId ? { recipient_team_id: this.teamId } : {}),
+        ...(isChannel && (t.teamId ?? this.teamId)
+          ? { recipient_team_id: t.teamId ?? this.teamId }
+          : {}),
       };
-      const res = await this.client.chat.startStream(args);
+      const res = await this.withClient(t, (c) => c.chat.startStream(args));
       if (!res.ts) throw new Error("startStream returned no ts");
       onFirstTs(res.ts, res.channel);
       return res.ts;
@@ -567,7 +1127,7 @@ export class SlackAdapter implements PlatformAdapter {
           ts,
           markdown_text: markdownText,
         };
-        await this.client.chat.appendStream(args);
+        await this.withClient(t, (c) => c.chat.appendStream(args));
       },
       appendChunks: async (ts, chunks: AnyChunk[]) => {
         const args: ChatAppendStreamArguments = {
@@ -575,7 +1135,7 @@ export class SlackAdapter implements PlatformAdapter {
           ts,
           chunks,
         };
-        await this.client.chat.appendStream(args);
+        await this.withClient(t, (c) => c.chat.appendStream(args));
       },
       stopStream: async (ts, finalBlocks?: KnownBlock[]) => {
         const args: ChatStopStreamArguments = {
@@ -585,7 +1145,7 @@ export class SlackAdapter implements PlatformAdapter {
             ? { blocks: finalBlocks }
             : {}),
         };
-        await this.client.chat.stopStream(args);
+        await this.withClient(t, (c) => c.chat.stopStream(args));
       },
     };
   }
@@ -596,19 +1156,21 @@ export class SlackAdapter implements PlatformAdapter {
    * Extracted so `createRunRenderer` stays Bolt-free and the managed Connector
    * Outbox can drive the identical renderer with its own sender.
    */
-  private renderTransport(): SlackRenderTransport {
+  private renderTransport(t: ReplyTarget): SlackRenderTransport {
     return {
       setStatus: async (a) => {
-        await this.client.assistant.threads.setStatus(a);
+        await this.withClient(t, (c) => c.assistant.threads.setStatus(a));
       },
       postMessage: async (a) => {
-        const res = await this.client.chat.postMessage(
-          a as ChatPostMessageArguments,
+        const res = await this.withClient(t, (c) =>
+          c.chat.postMessage(a as ChatPostMessageArguments),
         );
         return { ts: res.ts };
       },
       updateMessage: async (a) => {
-        await this.client.chat.update(a as ChatUpdateArguments);
+        await this.withClient(t, (c) =>
+          c.chat.update(a as ChatUpdateArguments),
+        );
       },
     };
   }
@@ -619,7 +1181,10 @@ export class SlackAdapter implements PlatformAdapter {
    * engine's interaction dispatch). Best-effort: payload-shape or handler
    * errors are logged, never thrown.
    */
-  private handleFeedbackClick(raw: unknown): boolean {
+  private handleFeedbackClick(
+    raw: unknown,
+    context?: SlackWorkspaceContext,
+  ): boolean {
     const feedback = this.opts.feedback;
     if (!feedback) return false;
     const body = raw as {
@@ -642,11 +1207,21 @@ export class SlackAdapter implements PlatformAdapter {
       );
       return true;
     }
-    void Promise.resolve(
+    // Channel ids are workspace-scoped in multi-workspace mode; tell the
+    // handler which tenant the click came from (same rule as every ingress).
+    const workspace = this.interactionWorkspace(raw, context);
+    const work = Promise.resolve(
       feedback.onFeedback({
         sentiment,
         channel,
         messageTs,
+        ...(workspace?.teamId ? { teamId: workspace.teamId } : {}),
+        ...(workspace?.enterpriseId
+          ? { enterpriseId: workspace.enterpriseId }
+          : {}),
+        ...(workspace?.isEnterpriseInstall
+          ? { isEnterpriseInstall: true }
+          : {}),
         threadTs: body.message?.thread_ts,
         user: body.user?.id
           ? {
@@ -659,11 +1234,14 @@ export class SlackAdapter implements PlatformAdapter {
     ).catch((err) =>
       console.error("[slack-adapter] onFeedback handler failed:", err),
     );
+    this.opts.waitUntil?.(work);
     return true;
   }
 
   async delete(ref: MessageRef): Promise<void> {
-    await this.client.chat.delete({ channel: channelOf(ref), ts: ref.id });
+    await this.withClient(ref as SlackMessageRef, (c) =>
+      c.chat.delete({ channel: channelOf(ref), ts: ref.id }),
+    );
   }
 
   /**
@@ -697,13 +1275,9 @@ export class SlackAdapter implements PlatformAdapter {
             config: assistantOpts.status ?? {},
           }
         : undefined;
-    // Native streaming wherever a thread exists (and the workspace supports it).
-    const useNative =
-      this.opts.streaming !== "legacy" &&
-      !!t.threadTs &&
-      this.nativeStreamingOk;
+    const useNative = this.useNativeStreaming(t);
     return createRunRenderer({
-      transport: this.renderTransport(),
+      transport: this.renderTransport(t),
       target: t,
       interruptEventNames: this.opts.interruptEventNames,
       showToolStatus: this.opts.showToolStatus,
@@ -712,13 +1286,14 @@ export class SlackAdapter implements PlatformAdapter {
         ? {
             transport: this.nativeTransport(t, () => {}),
             onStartFailure: () => {
-              this.nativeStreamingOk = false;
+              this.workspaces.streaming(t.teamId).nativeOk = false;
             },
             // Pane threads keep composer status for tool progress; elsewhere
             // surface it as in-message task_update chunks (when supported).
-            taskChunks: !isPane && this.nativeTaskChunksOk,
+            taskChunks:
+              !isPane && this.workspaces.streaming(t.teamId).taskChunksOk,
             onChunkFailure: () => {
-              this.nativeTaskChunksOk = false;
+              this.workspaces.streaming(t.teamId).taskChunksOk = false;
             },
             ...(this.opts.replyContinuation !== undefined
               ? { replyContinuation: this.opts.replyContinuation }
@@ -751,18 +1326,20 @@ export class SlackAdapter implements PlatformAdapter {
       };
     }
     try {
-      await this.client.assistant.threads.setSuggestedPrompts({
-        channel_id: t.channel,
-        thread_ts: t.threadTs,
-        prompts: prompts.map((p) => ({
-          title: p.title,
-          message: p.message,
-        })) as [
-          { title: string; message: string },
-          ...{ title: string; message: string }[],
-        ],
-        ...(opts?.title ? { title: opts.title } : {}),
-      });
+      await this.withClient(t, (c) =>
+        c.assistant.threads.setSuggestedPrompts({
+          channel_id: t.channel,
+          thread_ts: t.threadTs,
+          prompts: prompts.map((p) => ({
+            title: p.title,
+            message: p.message,
+          })) as [
+            { title: string; message: string },
+            ...{ title: string; message: string }[],
+          ],
+          ...(opts?.title ? { title: opts.title } : {}),
+        }),
+      );
       return { ok: true };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
@@ -782,15 +1359,130 @@ export class SlackAdapter implements PlatformAdapter {
       };
     }
     try {
-      await this.client.assistant.threads.setTitle({
-        channel_id: t.channel,
-        thread_ts: t.threadTs,
-        title,
-      });
+      await this.withClient(t, (c) =>
+        c.assistant.threads.setTitle({
+          channel_id: t.channel,
+          thread_ts: t.threadTs,
+          title,
+        }),
+      );
       return { ok: true };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
+  }
+
+  /**
+   * Durable address of a reply target, so a conversation can be posted to
+   * outside a turn. Undefined when no workspace is known.
+   */
+  addressOf(target: BotReplyTarget): ConversationAddress | undefined {
+    const t = target as ReplyTarget;
+    const teamId = t.teamId ?? this.teamId;
+    if (!teamId) return undefined;
+    return {
+      platform: "slack",
+      teamId,
+      ...(t.enterpriseId ? { enterpriseId: t.enterpriseId } : {}),
+      ...(t.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+      channel: t.channel,
+      ...(t.threadTs ? { threadTs: t.threadTs } : {}),
+    };
+  }
+
+  /**
+   * Rebuild the reply target and conversation key for an address. In multi
+   * mode the workspace's installation is resolved first, so an uninstalled
+   * workspace throws NotInstalledError and never borrows another token. In
+   * single mode an address for another workspace throws NotReachableError.
+   */
+  async targetFor(address: ConversationAddress): Promise<AddressedTarget> {
+    if (address.platform !== "slack") {
+      throw new NotReachableError(address.platform);
+    }
+    const multi = this.workspaces.multi;
+    if (!multi) this.assertOwnWorkspace(address.teamId);
+    // Multi mode: the installation the address names, an enterprise the
+    // directory learned for its team included (see Workspaces.addressed).
+    const ws = multi
+      ? await this.workspaces.addressed(
+          address.teamId,
+          address.enterpriseId,
+          address.isEnterpriseInstall,
+        )
+      : undefined;
+    const { channel, threadTs } = address;
+    const target: ReplyTarget = {
+      channel,
+      threadTs,
+      ...(ws
+        ? {
+            teamId: ws.teamId,
+            ...(ws.enterpriseId ? { enterpriseId: ws.enterpriseId } : {}),
+            ...(ws.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+          }
+        : {}),
+    };
+    const conversationKey = conversationKeyOf(
+      {
+        channelId: channel,
+        scope: threadTs ?? (channel.startsWith("D") ? DM_SCOPE : CHANNEL_SCOPE),
+      },
+      multi ? address.teamId : undefined,
+    );
+    return { target, conversationKey };
+  }
+
+  /**
+   * Single mode serves one workspace: an address for another one is not
+   * reachable with this token, so the channel can try its next adapter.
+   */
+  private assertOwnWorkspace(teamId: string | undefined): void {
+    if (teamId && this.teamId && teamId !== this.teamId) {
+      throw new NotReachableError(
+        "slack",
+        "slack workspace is not served by this adapter",
+      );
+    }
+  }
+
+  /**
+   * Open (or find) the direct message with a user and return its address.
+   * Single mode uses the one client (and only for its own workspace); multi
+   * mode uses the workspace's token.
+   */
+  async openDirect(input: OpenDirectInput): Promise<ConversationAddress> {
+    if (input.platform !== "slack") {
+      throw new NotReachableError(input.platform);
+    }
+    const { enterpriseId, isEnterpriseInstall, userId } = input;
+    const multi = this.workspaces.multi;
+    if (!multi) this.assertOwnWorkspace(input.teamId);
+    const teamId = multi ? input.teamId : (this.teamId ?? input.teamId);
+    // Multi mode: as `targetFor`, the team's learned enterprise when the
+    // input names none. The returned address stays what the caller passed.
+    const ws = multi
+      ? await this.workspaces.addressed(
+          teamId,
+          enterpriseId,
+          isEnterpriseInstall,
+        )
+      : undefined;
+    const res = await this.workspaces.run(
+      ws?.teamId,
+      ws?.enterpriseId,
+      (c) => c.conversations.open({ users: userId }),
+      ws?.isEnterpriseInstall,
+    );
+    const channel = res.channel?.id;
+    if (!channel) throw new NotReachableError("slack");
+    return {
+      platform: "slack",
+      teamId,
+      ...(enterpriseId ? { enterpriseId } : {}),
+      ...(isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+      channel,
+    };
   }
 
   /**
@@ -820,11 +1512,12 @@ export class SlackAdapter implements PlatformAdapter {
     if (!t.channel || !messageTs) return undefined;
     const postedChannel = channelOf(posted) || t.channel;
     const threadTs = (posted as SlackMessageRef).threadTs;
+    const team = t.teamId ? { teamId: t.teamId } : {};
     const scopedTarget: ReplyTarget =
       typeof threadTs === "string" && threadTs
-        ? { channel: postedChannel, threadTs }
+        ? { channel: postedChannel, threadTs, ...team }
         : threadTs === null || postedChannel !== t.channel
-          ? { channel: postedChannel }
+          ? { channel: postedChannel, ...team }
           : t;
     return postedMessageConversationKey(scopedTarget, messageTs, kind);
   }
@@ -846,11 +1539,9 @@ export class SlackAdapter implements PlatformAdapter {
     const ts = slackRef?.id;
     if (!slackRef || !channel || !ts) return;
     try {
-      const r = (await this.client.conversations.replies({
-        channel,
-        ts,
-        limit: 1,
-      })) as { messages?: Array<{ ts?: string; thread_ts?: string }> };
+      const r = (await this.withClient(slackRef, (c) =>
+        c.conversations.replies({ channel, ts, limit: 1 }),
+      )) as { messages?: Array<{ ts?: string; thread_ts?: string }> };
       const messages = r.messages ?? [];
       const message = messages.find((m) => m.ts === ts) ?? messages[0];
       if (typeof message?.thread_ts === "string" && message.thread_ts) {
@@ -861,13 +1552,26 @@ export class SlackAdapter implements PlatformAdapter {
     } catch (err) {
       console.warn(
         "[slack-adapter] reacted message thread lookup failed:",
-        err,
+        describeSlackError(err),
       );
     }
   }
 
+  /**
+   * Decode a `block_actions` payload. `context` is the listener's workspace
+   * context (team, enterprise, bot ids); in multi-workspace mode the click is
+   * scoped to its workspace: Bolt's `context` first, the payload as fallback.
+   */
   decodeInteraction(raw: unknown): InteractionEvent | undefined {
-    const event = decodeInteraction(raw);
+    return this.decodeInteractionIn(raw, undefined);
+  }
+
+  private decodeInteractionIn(
+    raw: unknown,
+    context: SlackWorkspaceContext | undefined,
+  ): InteractionEvent | undefined {
+    const workspace = this.interactionWorkspace(raw, context);
+    const event = decodeInteraction(raw, workspace);
     if (!event) return undefined;
     const actor = event.actor ?? { id: "", kind: "unknown" };
     event.identityContext = this.identityContext({
@@ -877,8 +1581,158 @@ export class SlackAdapter implements PlatformAdapter {
       eventId: event.eventId,
       actor,
       raw: { actionId: event.id },
+      workspace,
     });
     return event;
+  }
+
+  /** Workspace of a `block_actions` payload; undefined outside multi mode. */
+  private interactionWorkspace(
+    raw: unknown,
+    context: SlackWorkspaceContext | undefined,
+  ): SlackWorkspaceRef | undefined {
+    return this.workspaces.multi
+      ? resolveWorkspace(raw, context, this.directory.lookup)
+      : undefined;
+  }
+
+  /** The bot user id a reaction's loop guard compares against. */
+  private reactionBotUserId(
+    context: SlackWorkspaceContext | undefined,
+  ): string | undefined {
+    return this.workspaces.multi ? context?.botUserId : this.botUserId;
+  }
+
+  /** Workspace of a reaction event; undefined outside multi mode. */
+  private reactionWorkspace(
+    body: unknown,
+    context: SlackWorkspaceContext | undefined,
+  ): SlackWorkspaceRef | undefined {
+    return this.workspaces.multi ? resolveWorkspace(body, context) : undefined;
+  }
+
+  /**
+   * Workspace of a modal submit/close; undefined outside multi mode. The team
+   * stamped into the modal's envelope at open time wins; otherwise the shared
+   * rule applies (Bolt's resolved installation, then the payload).
+   */
+  private viewWorkspace(
+    body: unknown,
+    context: SlackWorkspaceContext | undefined,
+    target: ReplyTarget | undefined,
+  ): SlackWorkspaceRef | undefined {
+    if (!this.workspaces.multi) return undefined;
+    const ws = resolveWorkspace(body, context, this.directory.lookup);
+    // The envelope's workspace wins as a whole: never its team with the
+    // payload's (clicker's) enterprise or org-wide flag.
+    if (target?.teamId) {
+      ws.teamId = target.teamId;
+      if (target.enterpriseId) ws.enterpriseId = target.enterpriseId;
+      else delete ws.enterpriseId;
+      if (target.isEnterpriseInstall) ws.isEnterpriseInstall = true;
+      else delete ws.isEnterpriseInstall;
+    }
+    return ws;
+  }
+
+  /**
+   * Run `fn` with the Web API client of the workspace `ws` names. Single mode
+   * always uses `this.client` (read at call time); multi mode needs a team id
+   * and throws {@link NotReachableError} without one.
+   */
+  private withClient<T>(
+    ws:
+      | {
+          teamId?: string;
+          enterpriseId?: string;
+          isEnterpriseInstall?: boolean;
+        }
+      | undefined,
+    fn: (client: WebClient) => Promise<T>,
+  ): Promise<T> {
+    if (!this.workspaces.multi) {
+      return this.workspaces.run(undefined, undefined, fn);
+    }
+    if (!ws?.teamId) {
+      return Promise.reject(new NotReachableError("slack"));
+    }
+    return this.workspaces.run(
+      ws.teamId,
+      ws.enterpriseId,
+      fn,
+      ws.isEnterpriseInstall,
+    );
+  }
+
+  /**
+   * Evicts the installation an `app_uninstalled` event, or a `tokens_revoked`
+   * event that revokes bot tokens, is about: its team, and for an org-wide
+   * install its whole enterprise.
+   */
+  private evictInstallation(
+    body: unknown,
+    context: SlackWorkspaceContext | undefined,
+  ): void {
+    // Same rule as turns: Bolt's installation first, payload as fallback.
+    const ws = resolveWorkspace(body, context);
+    const teamId = nonEmptyString(ws.teamId);
+    const enterpriseId = nonEmptyString(ws.enterpriseId);
+    this.workspaces.evict(
+      teamId,
+      ws.isEnterpriseInstall ? enterpriseId : undefined,
+    );
+  }
+
+  /** Client, bot token and bot user id of a conversation's workspace. */
+  private async workspaceCredentials(
+    teamId: string | undefined,
+    enterpriseId: string | undefined,
+    isEnterpriseInstall: boolean | undefined,
+  ): Promise<{
+    client: WebClient;
+    botToken: string;
+    botUserId: string;
+  }> {
+    if (!teamId) throw new NotReachableError("slack");
+    const [client, identity] = await Promise.all([
+      this.workspaces.clientFor(teamId, enterpriseId, isEnterpriseInstall),
+      this.workspaces.identity(teamId, enterpriseId, isEnterpriseInstall),
+    ]);
+    return {
+      client,
+      botToken: identity.installation.botToken,
+      botUserId: identity.botUserId,
+    };
+  }
+
+  /** Workspace keys a posted message's ref carries; empty outside multi mode. */
+  private refWorkspace(t: ReplyTarget): {
+    teamId?: string;
+    enterpriseId?: string;
+    isEnterpriseInstall?: boolean;
+  } {
+    if (!this.workspaces.multi || !t.teamId) return {};
+    return {
+      teamId: t.teamId,
+      ...(t.enterpriseId ? { enterpriseId: t.enterpriseId } : {}),
+      ...(t.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+    };
+  }
+
+  /** Team and enterprise a reply target carries; empty outside multi mode. */
+  private workspaceTarget(workspace: SlackWorkspaceRef | undefined): {
+    teamId?: string;
+    enterpriseId?: string;
+    isEnterpriseInstall?: boolean;
+  } {
+    if (!this.workspaces.multi || !workspace) return {};
+    return {
+      ...(workspace.teamId ? { teamId: workspace.teamId } : {}),
+      ...(workspace.enterpriseId
+        ? { enterpriseId: workspace.enterpriseId }
+        : {}),
+      ...(workspace.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
+    };
   }
 
   /** Build bounded identity facts without fetching a Slack profile eagerly. */
@@ -889,11 +1743,21 @@ export class SlackAdapter implements PlatformAdapter {
     eventId?: string;
     actor: ProviderActor;
     raw: unknown;
+    workspace?: SlackWorkspaceRef;
   }): IngressIdentityContext {
+    const ws = this.workspaces.multi ? input.workspace : undefined;
+    const teamId = ws?.teamId ?? this.teamId;
     return {
-      tenant: { id: this.teamId ?? "unknown" },
+      tenant: { id: teamId ?? "unknown" },
       installation: {
-        id: this.appId ?? this.botId ?? this.botUserId ?? "unknown",
+        id:
+          ws?.appId ??
+          this.appId ??
+          ws?.botId ??
+          this.botId ??
+          ws?.botUserId ??
+          this.botUserId ??
+          "unknown",
       },
       conversation: {
         id: input.conversationKey,
@@ -903,7 +1767,15 @@ export class SlackAdapter implements PlatformAdapter {
       event: input.eventId ? { id: input.eventId } : {},
       raw: input.raw,
       ...(input.actor.id && input.actor.kind === "human"
-        ? { lookupProfile: () => this.resolveUser(input.actor.id) }
+        ? {
+            lookupProfile: () =>
+              this.resolveUser(
+                input.actor.id,
+                ws?.teamId,
+                ws?.enterpriseId,
+                ws?.isEnterpriseInstall,
+              ),
+          }
         : {}),
     };
   }
@@ -911,10 +1783,17 @@ export class SlackAdapter implements PlatformAdapter {
   async lookupUser(q: UserQuery): Promise<ProviderActor | undefined> {
     const query = q.query.trim().toLowerCase();
     if (!query) return undefined;
+    // Multi mode: the workspace to search is the thread's; without one there
+    // is no directory to read.
+    const target = q.target as ReplyTarget | undefined;
+    if (this.workspaces.multi && !target) return undefined;
     try {
       let cursor: string | undefined;
       do {
-        const r = (await this.client.users.list({ cursor, limit: 200 })) as {
+        const page = cursor;
+        const r = (await this.withClient(target, (c) =>
+          c.users.list({ cursor: page, limit: 200 }),
+        )) as {
           members?: Array<{
             id?: string;
             name?: string;
@@ -958,12 +1837,24 @@ export class SlackAdapter implements PlatformAdapter {
    * turn, cached by id so repeat turns in the same conversation are cheap.
    * Tolerates lookup failure by falling back to a bare `{ id }`.
    */
-  async resolveUser(userId: string): Promise<ProviderActor> {
-    const cached = this.userCache.get(userId);
+  async resolveUser(
+    userId: string,
+    teamId?: string,
+    enterpriseId?: string,
+    isEnterpriseInstall?: boolean,
+  ): Promise<ProviderActor> {
+    const scoped =
+      this.workspaces.multi &&
+      (teamId !== undefined || enterpriseId !== undefined);
+    const cacheKey = scoped ? `${teamId ?? enterpriseId}:${userId}` : userId;
+    const cached = this.userCache.get(cacheKey);
     if (cached) return cached;
     let user: ProviderActor = { id: userId, kind: "human" };
     try {
-      const r = (await this.client.users.info({ user: userId })) as {
+      const r = (await this.withClient(
+        { teamId, enterpriseId, isEnterpriseInstall },
+        (c) => c.users.info({ user: userId }),
+      )) as {
         user?: {
           id?: string;
           name?: string;
@@ -991,7 +1882,7 @@ export class SlackAdapter implements PlatformAdapter {
     } catch {
       // Fall back to the bare id on any lookup failure.
     }
-    this.userCache.set(userId, user);
+    this.userCache.set(cacheKey, user);
     return user;
   }
 
@@ -1004,11 +1895,14 @@ export class SlackAdapter implements PlatformAdapter {
         replyTarget: BotReplyTarget,
         makeAgent: (threadId: string) => AbstractAgent,
       ): Promise<AgentSession> {
-        const idx = conversationKey.indexOf("::");
-        const channelId =
-          idx >= 0 ? conversationKey.slice(0, idx) : conversationKey;
-        const scope = idx >= 0 ? conversationKey.slice(idx + 2) : DM_SCOPE;
-        const key: ConversationKey = { channelId, scope };
+        const key = parseConversationKey(conversationKey);
+        // The key string is team-scoped only; the installation lookup also
+        // needs the workspace's Enterprise Grid org, carried on the target.
+        const target = replyTarget as ReplyTarget;
+        if (target.enterpriseId !== undefined) {
+          key.enterpriseId = target.enterpriseId;
+        }
+        if (target.isEnterpriseInstall) key.isEnterpriseInstall = true;
         const session = await store.getOrCreate(
           key,
           replyTarget as ReplyTarget,
@@ -1039,11 +1933,13 @@ export class SlackAdapter implements PlatformAdapter {
       subtype?: string;
     }> = [];
     try {
-      const r = (await this.client.conversations.replies({
-        channel: t.channel,
-        ts: threadTs,
-        limit: 100,
-      })) as {
+      const r = (await this.withClient(t, (c) =>
+        c.conversations.replies({
+          channel: t.channel,
+          ts: threadTs,
+          limit: 100,
+        }),
+      )) as {
         messages?: Array<{
           text?: string;
           ts?: string;
@@ -1065,7 +1961,14 @@ export class SlackAdapter implements PlatformAdapter {
         text: m.text ?? "",
         ts: m.ts,
         isBot: Boolean(m.bot_id),
-        user: m.user ? await this.resolveUser(m.user) : undefined,
+        user: m.user
+          ? await this.resolveUser(
+              m.user,
+              t.teamId,
+              t.enterpriseId,
+              t.isEnterpriseInstall,
+            )
+          : undefined,
       });
     }
     return out;
@@ -1098,8 +2001,10 @@ export class SlackAdapter implements PlatformAdapter {
         alt_text: altText,
       };
       if (t.threadTs) args.thread_ts = t.threadTs;
-      await this.client.files.uploadV2(
-        args as unknown as Parameters<WebClient["files"]["uploadV2"]>[0],
+      await this.withClient(t, (c) =>
+        c.files.uploadV2(
+          args as unknown as Parameters<WebClient["files"]["uploadV2"]>[0],
+        ),
       );
       return { ok: true };
     } catch (e) {
@@ -1117,11 +2022,9 @@ export class SlackAdapter implements PlatformAdapter {
       (messageRef as { channel?: string }).channel ??
       (target as ReplyTarget).channel;
     try {
-      await this.client.reactions.add({
-        channel,
-        timestamp: messageRef.id,
-        name,
-      });
+      await this.withClient(target as ReplyTarget, (c) =>
+        c.reactions.add({ channel, timestamp: messageRef.id, name }),
+      );
       return { ok: true };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
@@ -1138,11 +2041,9 @@ export class SlackAdapter implements PlatformAdapter {
       (messageRef as { channel?: string }).channel ??
       (target as ReplyTarget).channel;
     try {
-      await this.client.reactions.remove({
-        channel,
-        timestamp: messageRef.id,
-        name,
-      });
+      await this.withClient(target as ReplyTarget, (c) =>
+        c.reactions.remove({ channel, timestamp: messageRef.id, name }),
+      );
       return { ok: true };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
@@ -1162,22 +2063,25 @@ export class SlackAdapter implements PlatformAdapter {
   ): Promise<EphemeralResult | null> {
     const t = target as ReplyTarget;
     const userId = typeof user === "string" ? user : user.id;
-    const { blocks } = renderSlackMessage(ir);
+    const { blocks } = this.renderMessage(ir, t);
     const text = slackFallbackText(ir);
     try {
-      const res = await this.client.chat.postEphemeral({
-        channel: t.channel,
-        user: userId,
-        ...(t.threadTs ? { thread_ts: t.threadTs } : {}),
-        blocks,
-        text,
-      });
+      const res = await this.withClient(t, (c) =>
+        c.chat.postEphemeral({
+          channel: t.channel,
+          user: userId,
+          ...(t.threadTs ? { thread_ts: t.threadTs } : {}),
+          blocks,
+          text,
+        }),
+      );
       return {
         ok: true,
         usedFallback: false,
         ref: {
           id: (res as { message_ts?: string }).message_ts ?? "",
           channel: t.channel,
+          ...this.refWorkspace(t),
         },
       };
     } catch (err) {
@@ -1211,15 +2115,17 @@ export class SlackAdapter implements PlatformAdapter {
         __cpk: {
           channel: t.channel,
           ...(t.threadTs ? { threadTs: t.threadTs } : {}),
+          ...(t.teamId ? { teamId: t.teamId } : {}),
+          ...(t.enterpriseId ? { enterpriseId: t.enterpriseId } : {}),
+          ...(t.isEnterpriseInstall ? { isEnterpriseInstall: true } : {}),
         },
         ...(view.private_metadata !== undefined
           ? { pm: view.private_metadata }
           : {}),
       });
-      await this.client.views.open({
-        trigger_id: triggerId,
-        view,
-      });
+      await this.withClient(t, (c) =>
+        c.views.open({ trigger_id: triggerId, view }),
+      );
       return { ok: true };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
@@ -1242,6 +2148,10 @@ export interface SlackMessageRef extends MessageRef {
   channel?: string;
   ts?: string;
   threadTs?: string | null;
+  /** Workspace the message lives in; set in multi-workspace mode. */
+  teamId?: string;
+  enterpriseId?: string;
+  isEnterpriseInstall?: boolean;
 }
 
 /**

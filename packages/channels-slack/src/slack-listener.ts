@@ -1,8 +1,13 @@
 import type { App } from "@slack/bolt";
 import type { WebClient } from "@slack/web-api";
 import type { SlackConversationStore } from "./conversation-store.js";
-import type { IncomingTurn, ResolvedSlackRespondToOptions } from "./types.js";
+import type {
+  IncomingTurn,
+  ResolvedSlackRespondToOptions,
+  SlackWorkspaceRef,
+} from "./types.js";
 import { DEFAULT_SLACK_RESPOND_TO_OPTIONS, DM_SCOPE } from "./types.js";
+import { describeSlackError, resolveWorkspace } from "./workspaces.js";
 import {
   deriveEventId,
   normalizeSlackEvent,
@@ -36,6 +41,8 @@ export interface SlackCommand {
    * Slack provides.
    */
   eventId?: string;
+  /** Workspace and bot identity of the invocation. */
+  workspace?: SlackWorkspaceRef;
 }
 
 export type CommandHandler = (
@@ -66,6 +73,97 @@ export interface ListenerConfig {
    * turn. Absent (or returning false) → messages flow as shipped.
    */
   isAssistantThread?: (channel: string, threadTs: string) => boolean;
+  /**
+   * True when one app serves several workspaces. Loop-guard and mention
+   * identity (bot user id, bot id, app id) is then read per event from Bolt's
+   * context instead of the configured values.
+   */
+  multiWorkspace?: boolean;
+  /**
+   * Every authorization of an event (`apps.event.authorizations.list`),
+   * available when an app-level token is configured. Multi-workspace mode
+   * uses it to check whether this bot is party to an event whose single
+   * inline authorization is a person's user token.
+   */
+  listAuthorizations?: ListAuthorizations;
+}
+
+/** Every authorization of an event (`apps.event.authorizations.list`). */
+export type ListAuthorizations = (
+  eventContext: string,
+) => Promise<ReadonlyArray<{ userId?: string; isBot: boolean }>>;
+
+/** Where the multi-workspace turn rule reads an event's authorizations. */
+export interface AuthorizationSources {
+  body?: {
+    authorizations?: Array<{ is_bot?: boolean; user_id?: string }>;
+    event_context?: string;
+    team_id?: string;
+  };
+  context?: { botUserId?: string };
+  channelType?: string;
+}
+
+/**
+ * Multi-workspace turn rule, first pass (no network). Slack inlines at most
+ * one authorization per event and may pick a person's user token even when
+ * the bot is party to the event too:
+ *   - "allow": the inline authorization is this bot's (a DM must belong to
+ *     this bot);
+ *   - "deny": a DM whose inline authorization is not this bot's, or a user
+ *     authorization while the installation has no bot user;
+ *   - "lookup": the inline authorization is a person's — decide with the full
+ *     authorization list (see `isBotPartyToEvent`).
+ * Shared by the message listener and the assistant-pane middleware, which
+ * claims threaded DMs before the listener sees them.
+ */
+export function authorizationVerdict({
+  body,
+  context,
+  channelType,
+}: AuthorizationSources): "allow" | "deny" | "lookup" {
+  const botUserId = context?.botUserId;
+  const auth = body?.authorizations?.[0];
+  if (auth?.is_bot !== true) return botUserId ? "lookup" : "deny";
+  if (channelType === "im")
+    return botUserId !== undefined && auth.user_id === botUserId
+      ? "allow"
+      : "deny";
+  return "allow";
+}
+
+/**
+ * Second pass for a "lookup" verdict: the event becomes a turn only if this
+ * bot's own authorization is among the event's authorizations, i.e. Slack
+ * would have delivered it to the bot. Without an app-level token the list is
+ * unavailable and the event is dropped, so an event that reached the app only
+ * through a person's user token (e.g. a DM between two people) never becomes
+ * a turn.
+ */
+export async function isBotPartyToEvent(
+  listAuthorizations: ListAuthorizations | undefined,
+  { body, context }: AuthorizationSources,
+  eventType: string,
+): Promise<boolean> {
+  const botUserId = context?.botUserId;
+  const eventContext = body?.event_context;
+  const drop = (reason: string): false => {
+    console.debug(
+      `[slack-listener] dropped ${eventType} in team ${body?.team_id ?? "?"}: ${reason}`,
+    );
+    return false;
+  };
+  if (!listAuthorizations)
+    return drop("delivered via a user authorization; no app token to verify");
+  if (!eventContext) return drop("delivered via a user authorization");
+  try {
+    const all = await listAuthorizations(eventContext);
+    return all.some((a) => a.isBot && a.userId === botUserId)
+      ? true
+      : drop("bot is not party to the event");
+  } catch (err) {
+    return drop(`authorization lookup failed (${describeSlackError(err)})`);
+  }
 }
 
 /**
@@ -98,7 +196,7 @@ export function attachSlackListener(config: ListenerConfig): void {
   // The command's args aren't posted to the channel, so we synthesise a
   // stable per-(user) scope, letting a user re-run a command and continue
   // the same conversation.
-  app.command(/.*/, async ({ command, ack, client }) => {
+  app.command(/.*/, async ({ command, ack, client, context, body }) => {
     await ack();
     await onCommand(
       {
@@ -116,13 +214,24 @@ export function attachSlackListener(config: ListenerConfig): void {
         eventId: command.trigger_id
           ? `${command.command}:${command.user_id}:${command.trigger_id}`
           : undefined,
+        workspace: resolveWorkspace(body ?? command, context),
       },
       client,
     );
   });
 
-  app.event("app_mention", async ({ event, body, client }) => {
+  app.event("app_mention", async ({ event, body, client, context }) => {
     if (respondTo.appMentions === false) return;
+    // `app_mention` is a bot-scope event: Slack sends it only when this app's
+    // bot user is mentioned, so it is never a user-token-only event. The
+    // inline authorization may still name a person, so only require that
+    // Bolt resolved a bot installation for the workspace.
+    if (config.multiWorkspace && !context.botUserId) {
+      console.debug(
+        `[slack-listener] dropped app_mention in team ${context.teamId ?? "?"}: no bot installation`,
+      );
+      return;
+    }
 
     const threadTs = event.thread_ts ?? event.ts;
     const userText = stripMentions(event.text ?? "");
@@ -152,12 +261,23 @@ export function attachSlackListener(config: ListenerConfig): void {
           event as { client_msg_id?: string; ts?: string },
           event.channel,
         ),
+        workspace: resolveWorkspace(body, context),
       },
       client,
     );
   });
 
-  app.message(async ({ message, body, client }) => {
+  app.message(async ({ message, body, client, context }) => {
+    const authSources: AuthorizationSources = {
+      body: body as AuthorizationSources["body"],
+      context,
+      channelType: (message as { channel_type?: string }).channel_type,
+    };
+    const verdict = config.multiWorkspace
+      ? authorizationVerdict(authSources)
+      : "allow";
+    if (verdict === "deny") return;
+    const workspace = resolveWorkspace(body, context);
     const normalized = normalizeSlackEvent(
       {
         event_id: (body as { event_id?: string } | undefined)?.event_id,
@@ -166,23 +286,44 @@ export function attachSlackListener(config: ListenerConfig): void {
           ...(message as unknown as Record<string, unknown>),
         },
       },
-      {
-        botUserId: config.botUserId,
-        botId: config.botId,
-        appId: config.appId,
-      },
+      config.multiWorkspace
+        ? {
+            botUserId: workspace.botUserId,
+            botId: workspace.botId,
+            appId: workspace.appId,
+          }
+        : {
+            botUserId: config.botUserId,
+            botId: config.botId,
+            appId: config.appId,
+          },
     );
     if (!normalized || normalized.kind !== "turn") return;
     const isDM = normalized.source === "direct_message";
 
-    // Pane messages are threaded DMs owned by the Assistant middleware — skip
-    // them here so each pane message becomes EXACTLY ONE turn. Gated per-THREAD
-    // (assistant threads tracked at runtime), never per-config: ordinary
-    // threaded DMs in apps without the Agents toggle keep flowing.
+    // Defensive: under Bolt the Assistant middleware (registered as global
+    // middleware) claims every threaded DM without a subtype and never calls
+    // next(), so pane messages normally never reach this listener — the
+    // multi-workspace turn rule is applied there too (see assistant.ts). This
+    // per-thread skip only guards against double delivery if one ever does.
+    // Gated per-THREAD, never per-config: with the Assistant disabled, ordinary
+    // threaded DMs keep flowing here.
     if (
       isDM &&
       normalized.threadTs &&
       config.isAssistantThread?.(normalized.channel, normalized.threadTs)
+    )
+      return;
+
+    // Deferred until the message is known to be a turn, so ordinary chatter
+    // never costs an authorization lookup.
+    if (
+      verdict === "lookup" &&
+      !(await isBotPartyToEvent(
+        config.listAuthorizations,
+        authSources,
+        "message",
+      ))
     )
       return;
 
@@ -203,6 +344,7 @@ export function attachSlackListener(config: ListenerConfig): void {
           operation: normalized.operation,
           senderUserId: normalized.senderUserId,
           eventId: normalized.eventId,
+          workspace,
         },
         client,
       );
@@ -224,6 +366,7 @@ export function attachSlackListener(config: ListenerConfig): void {
         operation: normalized.operation,
         senderUserId: normalized.senderUserId,
         eventId: normalized.eventId,
+        workspace,
       },
       client,
     );

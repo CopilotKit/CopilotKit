@@ -67,6 +67,7 @@ Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@microsoft/agents-hosting'
 ## Quickstart
 
 ```ts
+import { HttpAgent } from "@ag-ui/client";
 import { createChannel } from "@copilotkit/channels";
 import { teams } from "@copilotkit/channels-teams";
 import { CopilotRuntime, CopilotKitIntelligence } from "@copilotkit/runtime/v2";
@@ -78,10 +79,18 @@ const bot = createChannel({
   adapters: [teams({ port: 3978 })],
 });
 
-bot.onMessage(({ thread, message }) => thread.post(`Echo: ${message.text}`));
+bot.onMessage(async ({ thread, message }) => {
+  await thread.post(`Echo: ${message.text}`);
+});
+
+// Optional: an AG-UI agent for your CopilotKit frontends. This echo bot does
+// not run an agent. To answer with one, pass `agent` to `createChannel` and
+// call `thread.runAgent()`, as in "Hosting the adapter in your app" below.
+const agent = new HttpAgent({ url: process.env.AGENT_URL! });
 
 // The runtime owns the channel's lifecycle — there is no `bot.start()`.
 const runtime = new CopilotRuntime({
+  agents: { default: agent },
   intelligence: new CopilotKitIntelligence({
     // apiUrl and wsUrl default to cloud-hosted CopilotKit Intelligence — override
     // both together only for a self-hosted deployment.
@@ -107,7 +116,7 @@ npx @microsoft/m365agentsplayground   # opens http://localhost:56150
 The Playground connects to `http://127.0.0.1:3978/api/messages` and gives you a
 Teams-like chat UI to test against. See [`examples/teams`](../../examples/teams)
 for a complete, runnable echo bot, and the
-[Microsoft Teams guide](../../showcase/shell-docs/src/content/docs/frontends/teams.mdx)
+[Microsoft Teams guide](../../showcase/shell-docs/src/content/docs/frontends/teams/connect.mdx)
 for sideloading into real Teams via Azure Bot Service.
 
 ## How it maps onto the `PlatformAdapter` contract
@@ -140,9 +149,10 @@ for sideloading into real Teams via Azure Bot Service.
 - **Agent runs:** `createRunRenderer` bridges AG-UI events to Teams. Each text
   message is streamed by edit, and tool calls plus interrupts are captured for
   the run loop.
-- **History:** Teams does not hand the bot a queryable transcript, so an
-  in-memory `TeamsConversationStore` keeps one per conversation and seeds each
-  agent run with it. Swap in a durable `ConversationStore` for production.
+- **History:** Teams does not hand the bot a queryable transcript, so the
+  adapter keeps one per conversation in the Channel's `StateStore` and seeds each
+  agent run with it. The history is durable and shared across replicas only if
+  that store's `list` is (see [Conversation history](#conversation-history)).
 
 ## Native Teams JSX
 
@@ -319,6 +329,222 @@ with an error naming the option. Each message gets a fresh budget.
 The inline and Graph fallback paths share one budget. Failed downloads produce
 short skip notes without including preauthenticated URLs or transport error
 details. The Graph channel fallback uses the commercial Graph endpoint.
+
+## Hosting the adapter in your app
+
+By default the adapter starts its own HTTP listener on `port`. To serve
+`POST /api/messages` from your own server instead, set `ingress: "handler"`. The
+adapter then starts no listener. It exposes `adapter.handler`, a fetch-style
+function that takes a `Request` and returns a `Response`.
+
+```ts
+import { Hono } from "hono";
+import { HttpAgent } from "@ag-ui/client";
+import { createChannel } from "@copilotkit/channels";
+import { teams } from "@copilotkit/channels-teams";
+import { CopilotRuntime, CopilotKitIntelligence } from "@copilotkit/runtime/v2";
+import { createCopilotHonoHandler } from "@copilotkit/runtime/v2/hono";
+
+const allowedTenants = new Set(["<customer-tenant-id>"]);
+
+// Your AG-UI agent. `thread.runAgent()` runs this one.
+const agent = new HttpAgent({ url: process.env.AGENT_URL! });
+
+const teamsAdapter = teams({
+  ingress: "handler",
+  clientId: process.env.TEAMS_CLIENT_ID,
+  clientSecret: process.env.TEAMS_CLIENT_SECRET,
+  tenantId: process.env.TEAMS_TENANT_ID,
+  tenantAllowed: async (tenantId) => allowedTenants.has(tenantId),
+  history: { maxMessages: 100, ttlMs: 7 * 24 * 60 * 60 * 1000 },
+});
+
+const bot = createChannel({
+  name: "support-bot",
+  identifyUser: "platform",
+  adapters: [teamsAdapter],
+  managed: false, // keep this Channel direct-only
+  agent, // without it, `runAgent()` throws and messages get no reply
+});
+
+bot.onMessage(async ({ thread }) => {
+  await thread.runAgent();
+});
+
+const runtime = new CopilotRuntime({
+  // Optional: the agents your CopilotKit frontends call. The Channel does not
+  // use them; it runs the `agent` passed to `createChannel`.
+  agents: { default: agent },
+  intelligence: new CopilotKitIntelligence({
+    apiKey: process.env.CPK_INTELLIGENCE_API_KEY!,
+  }),
+  channels: [bot],
+});
+
+const copilot = createCopilotHonoHandler({
+  runtime,
+  basePath: "/api/copilotkit",
+});
+
+const app = new Hono();
+app.post("/api/messages", (c) => teamsAdapter.handler!(c.req.raw));
+app.route("/", copilot);
+
+// The runtime starts the Channel's direct adapters (because `managed: false`).
+// The Hono handler starts them on the first `ready()`. Until then the Teams
+// handler answers 503.
+await copilot.channels?.ready();
+```
+
+`handler` exists only when `ingress` is `"handler"`, so it is optional in the
+type. It answers `503` until the Channel has started the adapter, and `405` for
+any method other than `POST`. It also answers 503 after the adapter stops. It runs the same checks as the built-in listener:
+the JWT check, the `serviceUrl` check and the channel endorsement check (see
+[Request authentication](#request-authentication)). It works on Node and Bun and
+needs no `express`.
+
+With credentials, the handler answers Teams at once and the run goes on after
+the response. On a serverless or edge host that stops a request once it has
+answered, pass `waitUntil` (for example Vercel's `waitUntil` or a Workers
+`ctx.waitUntil`) so the adapter can hand it that work to keep alive.
+
+Use `createChannel({ managed: false })` when the Channel runs in a
+`CopilotRuntime` with Intelligence. It tells the runtime to start this Channel's
+direct adapters and never to attach a managed adapter. The runtime still owns
+the Channel's lifecycle, so you do not call `bot.start()`.
+
+### Allowing tenants
+
+`tenantAllowed` is a gate for handler mode. Passing it without
+`ingress: "handler"` throws when you create the adapter. It receives the tenant
+id of each inbound activity and returns a promise of a boolean. It runs after
+the request checks (JWT, `serviceUrl`, endorsement) and before the adapter
+processes the activity.
+
+- It returns `true`: the activity is processed.
+- It returns `false`: the adapter answers `200` and drops the activity. Your
+  handlers never see it.
+- The activity has no tenant id: the adapter answers `200` and drops it. The
+  callback is not called.
+- The callback throws: the adapter answers `500`, so Teams retries the
+  delivery.
+
+The adapter reads the tenant id from `conversation.tenantId`, or from
+`channelData.tenant.id` when that is absent.
+
+### Home tenant and customer tenant
+
+Two different tenants are involved.
+
+- `tenantId` is the bot's **home tenant**, the tenant where the app is
+  registered. The adapter uses it to authenticate to the Bot Connector.
+- The **customer tenant** is the tenant that sent the activity. It comes from
+  each activity. `tenantAllowed`, the tenant in the identity facts the adapter
+  gives the engine, and the Microsoft Graph file download all use it. Only an
+  activity with no tenant falls back to the home tenant.
+
+The Graph file download needs one extra step. A bot receives files from channel
+messages only through Microsoft Graph, and the adapter asks Graph for an
+app-only token in the customer tenant. The tenant admin must grant admin consent
+for the `Files.Read.All` application permission in that tenant. Without it, the
+download fails and the adapter adds a short note to the message, such as
+`skipped "<name>" (is Files.Read.All granted?)`, instead of the file content.
+Reading the channel message itself uses the resource-specific consent (RSC)
+permission `ChannelMessage.Read.Group`. You declare it in the app manifest, and
+it is granted when the app is installed in a team, with no admin consent.
+Without it, the adapter adds the note `couldn't read channel-message files via
+Graph (is ChannelMessage.Read.Group granted?)`. Personal (1:1) chat uploads do
+not use Graph.
+
+### Messaging outside a turn
+
+Inside a handler, `thread.address` gives the durable address of the current
+conversation. Store it, then pass it to `channel.thread(address)` later.
+
+With a durable conversation address, the Channel can send messages outside a
+turn. The address of a Teams conversation has the platform `"teams"`, the
+tenant id, the `serviceUrl`, the conversation id and the conversation type.
+
+```ts
+// `address`, `tenantId`, `userId` and `serviceUrl` come from your own storage.
+
+// Reopen a stored conversation and post to it.
+const thread = await bot.thread(address);
+await thread.post("Your deploy finished.");
+
+// Open a 1:1 chat with a user, then post to it.
+const dm = await bot.openDirect({
+  platform: "teams",
+  tenantId,
+  userId,
+  serviceUrl,
+});
+await (await bot.thread(dm)).post("Hello.");
+```
+
+`channel.thread(address)` throws `NotReachableError` when no adapter serves
+`"teams"`, or when a `clientId` is set and the `serviceUrl` is not an allowed
+connector.
+
+`channel.openDirect(input)` throws it when no adapter serves `"teams"`, the
+adapter has not started or has no `clientId`, the `serviceUrl` is not allowed,
+or Teams refuses the new chat (for example, the app is not installed for that
+user).
+
+Sends outside a turn, `channel.thread(address)` and `openDirect` alike, use
+the commercial Bot Framework token scope (`https://api.botframework.com`). The
+Microsoft 365 Agents SDK hard-codes that scope for proactive sends, so bots
+registered in a sovereign cloud (US Government, China) cannot post outside a
+turn. Replies inside a turn are not affected.
+
+When `tenantAllowed` is set, both calls also check the tenant of the address
+(or of the `openDirect` input) first, before any token request. They throw
+`NotInstalledError` when `tenantAllowed` returns `false`. If `tenantAllowed`
+throws, the error propagates.
+
+Teams events that are not messages, such as `conversationUpdate` and
+`installationUpdate`, reach `channel.onPlatformEvent("teams", handler)`. The
+event has the activity `type`, the activity `payload`, and the tenant id in
+`workspace.id`. The adapter reads the tenant the same way as for
+`tenantAllowed`. When the activity has no tenant id, `workspace.id` is absent.
+
+```ts
+bot.onPlatformEvent("teams", async (evt) => {
+  if (evt.type === "installationUpdate") {
+    console.log("installed in tenant", evt.workspace.id);
+  }
+});
+```
+
+### Conversation history
+
+Teams gives the bot no way to read a conversation back, so the adapter keeps
+the history itself. When the Channel starts the adapter, the adapter stores that
+history in the Channel's `StateStore`, using the store's `list` facet. Whether
+the history survives a restart and is shared by replicas depends on that store:
+
+- **`MemoryStore`** (the default when no store is configured): history lives in
+  one process. It is lost on restart and not shared between replicas.
+- **A managed Channel backend** (`IntelligenceStateStore`): only its `kv` facet
+  is durable. Its `list` facet is an in-memory store inside each process, so
+  history is lost on restart and each replica sees only its own messages.
+- **A custom `StateStore` whose `list` is backed by a shared datastore** (for
+  example Redis): history survives restarts and replicas that use the same
+  datastore see the same history.
+
+Use `history` to set the limits:
+
+```ts
+teams({
+  ingress: "handler",
+  history: { maxMessages: 100, ttlMs: 7 * 24 * 60 * 60 * 1000 },
+});
+```
+
+- `maxMessages`: the most messages kept for one conversation. It must be a
+  positive integer. The default is `200`.
+- `ttlMs`: how long an idle conversation is kept, in milliseconds. It must be a
+  positive integer. The default is 30 days.
 
 ## Status & roadmap
 

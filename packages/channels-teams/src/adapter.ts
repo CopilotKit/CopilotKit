@@ -2,6 +2,8 @@ import {
   CloudAdapter,
   CardFactory,
   MessageFactory,
+  AzureBotScope,
+  CreateConversationOptionsBuilder,
 } from "@microsoft/agents-hosting";
 import type { AuthConfiguration, TurnContext } from "@microsoft/agents-hosting";
 import { ActivityTypes, Activity } from "@microsoft/agents-activity";
@@ -9,6 +11,7 @@ import type {
   PlatformAdapter,
   SurfaceCapabilities,
   IngressSink,
+  AdapterStartContext,
   InteractionEvent,
   RunRenderer,
   ReplyTarget,
@@ -18,6 +21,14 @@ import type {
   EphemeralResult,
   UserQuery,
   IngressIdentityContext,
+  ConversationAddress,
+  AddressedTarget,
+  OpenDirectInput,
+} from "@copilotkit/channels-core";
+import {
+  NotInstalledError,
+  NotReachableError,
+  MemoryStore,
 } from "@copilotkit/channels-core";
 import type {
   ChannelNode,
@@ -25,7 +36,10 @@ import type {
   AgentContentPart,
 } from "@copilotkit/channels-ui";
 import type { ConversationReference } from "@microsoft/agents-activity";
-import { TeamsConversationStore } from "./conversation-store.js";
+import {
+  TeamsConversationStore,
+  resolveHistoryLimits,
+} from "./conversation-store.js";
 import { buildFileContentParts } from "./download-files.js";
 import {
   DownloadBudget,
@@ -35,6 +49,7 @@ import type { TeamsAttachmentRef } from "./download-files.js";
 import { buildChannelFileContentParts } from "./graph-files.js";
 import type { GraphCredentials, ChannelMessageRef } from "./graph-files.js";
 import { createTeamsServer } from "./listener.js";
+import { activityTenant, createTeamsFetchHandler } from "./fetch-handler.js";
 import { resolveTeamsAuth } from "./auth-config.js";
 import {
   isAllowedServiceUrl,
@@ -49,6 +64,40 @@ import type { AdaptiveCard } from "./render/adaptive-card.js";
 import { containsTeamsNative, renderTeamsNativeCard } from "./native-codec.js";
 import { TeamsMessageStream } from "./message-stream.js";
 import type { TeamsAdapterOptions, TeamsReplyTarget } from "./types.js";
+
+/** A connector refusal that means this user cannot be messaged (403/404). */
+/**
+ * `context` when its turn is still live, otherwise undefined. The SDK wraps
+ * every TurnContext in `Proxy.revocable` and revokes it when the turn (or the
+ * `continueConversation` callback) ends, after which any property access
+ * throws a TypeError. A target or message ref can outlive its turn (a picker
+ * card edited after its run has detached), so callers fall back to the
+ * conversation reference when this returns undefined.
+ */
+function liveContext(
+  context: TurnContext | undefined,
+): TurnContext | undefined {
+  if (!context) return undefined;
+  try {
+    void context.activity;
+    return context;
+  } catch {
+    return undefined;
+  }
+}
+
+function isUnreachableConnectorError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const e = error as {
+    status?: unknown;
+    code?: unknown;
+    response?: { status?: unknown; data?: { error?: { code?: unknown } } };
+  };
+  const status = e.status ?? e.response?.status;
+  if (status === 403 || status === 404) return true;
+  const code = e.code ?? e.response?.data?.error?.code;
+  return code === "Forbidden" || code === "NotFound";
+}
 
 /** Native render output: a plain text activity or an Adaptive Card attachment. */
 type TeamsActivityPayload = { text: string } | { card: AdaptiveCard };
@@ -88,17 +137,37 @@ export class TeamsAdapter implements PlatformAdapter {
   // practical channel window. Declarative today (the engine doesn't enforce it).
   readonly ackDeadlineMs = 15000;
 
-  private readonly store = new TeamsConversationStore();
+  // Map-mode until `start()` swaps in the Channel's StateStore-backed store.
+  private store = new TeamsConversationStore();
   private cloud: CloudAdapter | undefined;
   private server: TeamsServer | undefined;
   private sink: IngressSink | undefined;
   /** Auth settings as the SDK resolved them at `start` (see `appId`). */
   private resolvedAuth: AuthConfiguration | undefined;
   private readonly allowedServiceUrls: readonly string[];
+  private fetchHandler: ((request: Request) => Promise<Response>) | undefined;
+  /**
+   * Fetch-style ingress, present only with `ingress: "handler"`. Answers 503
+   * until `start()` has run.
+   */
+  readonly handler?: (request: Request) => Promise<Response>;
 
   constructor(private readonly opts: TeamsAdapterOptions = {}) {
+    if (opts.tenantAllowed && opts.ingress !== "handler") {
+      throw new Error('[bot-teams] tenantAllowed requires ingress: "handler"');
+    }
+    if (opts.waitUntil && opts.ingress !== "handler") {
+      throw new Error('[bot-teams] waitUntil requires ingress: "handler"');
+    }
+    if (opts.ingress === "handler") {
+      this.handler = (request) =>
+        this.fetchHandler
+          ? this.fetchHandler(request)
+          : Promise.resolve(new Response(null, { status: 503 }));
+    }
     // Fail on invalid limits before accepting turns; budgets remain per-message.
     resolveDownloadLimits(opts.files);
+    resolveHistoryLimits(opts.history);
     this.allowedServiceUrls = resolveAllowedServiceUrls(
       opts.allowedServiceUrls,
     );
@@ -114,8 +183,13 @@ export class TeamsAdapter implements PlatformAdapter {
     };
   }
 
-  async start(sink: IngressSink): Promise<void> {
+  async start(sink: IngressSink, ctx?: AdapterStartContext): Promise<void> {
     this.sink = sink;
+    this.store = new TeamsConversationStore({
+      state: ctx?.stateStore ?? new MemoryStore(),
+      maxMessages: this.opts.history?.maxMessages,
+      ttlMs: this.opts.history?.ttlMs,
+    });
 
     const configured: AuthConfiguration = {};
     const clientId = this.opts.clientId ?? process.env.clientId;
@@ -141,6 +215,17 @@ export class TeamsAdapter implements PlatformAdapter {
       console.error("[bot-teams] turn error:", error);
     };
 
+    if (this.opts.ingress === "handler") {
+      this.fetchHandler = createTeamsFetchHandler({
+        adapter: this.cloud,
+        authConfig: authConfig.clientId ? authConfig : undefined,
+        allowedServiceUrls: this.allowedServiceUrls,
+        tenantAllowed: this.opts.tenantAllowed,
+        onTurnContext: (context) => this.handleActivity(context, sink),
+      });
+      return;
+    }
+
     this.server = createTeamsServer({
       adapter: this.cloud,
       port: this.opts.port ?? 3978,
@@ -155,6 +240,8 @@ export class TeamsAdapter implements PlatformAdapter {
   }
 
   async stop(): Promise<void> {
+    // Handler mode: stop accepting activities (the wrapper answers 503 again).
+    this.fetchHandler = undefined;
     await this.server?.stop();
   }
 
@@ -168,7 +255,40 @@ export class TeamsAdapter implements PlatformAdapter {
     sink: IngressSink,
   ): Promise<void> {
     const activity = context.activity;
-    if (activity.type !== ActivityTypes.Message) return;
+    if (activity.type !== ActivityTypes.Message) {
+      // Not a turn: surface it as a raw platform event (conversationUpdate,
+      // installationUpdate, ignored invokes, ...). The JWT/serviceUrl/tenant
+      // gates already ran upstream. Handler errors never reach the turn.
+      if (sink.onPlatformEvent) {
+        // Per the PlatformEvent contract, `workspace.id` is absent (not "")
+        // when the activity names no tenant.
+        const tenantId = activityTenant(activity);
+        // Fire and forget: a slow handler must not delay Teams' HTTP 200.
+        try {
+          const work = Promise.resolve(
+            sink.onPlatformEvent({
+              platform: "teams",
+              workspace: tenantId ? { id: tenantId } : {},
+              eventId: activity.id,
+              type: String(activity.type),
+              // `toJsonString()` maps the SDK's private `_channelId` back to the
+              // public `channelId`; a bare JSON round-trip would leak `_channelId`.
+              payload: JSON.parse(
+                typeof activity.toJsonString === "function"
+                  ? activity.toJsonString()
+                  : JSON.stringify(activity),
+              ),
+            }),
+          ).catch((err) => {
+            console.error("[bot-teams] platform event handler failed:", err);
+          });
+          this.opts.waitUntil?.(work);
+        } catch (err) {
+          console.error("[bot-teams] platform event handler failed:", err);
+        }
+      }
+      return;
+    }
 
     const conversationKey = conversationKeyOf(activity);
     const reference = activity.getConversationReference();
@@ -275,9 +395,16 @@ export class TeamsAdapter implements PlatformAdapter {
         // Record the incoming message into the transcript so it (a) reaches the
         // model this turn via the seeded history and (b) persists for later
         // turns. Store the multimodal content when present (so an uploaded CSV
-        // is remembered), else the plain text.
-        this.store.recordUser(conversationKey, contentParts ?? text);
+        // is remembered), else the plain text. The channel calls `onAccepted`
+        // only for a turn it accepts, so a redelivered activity or a turn
+        // dropped under `concurrency: "drop"` never reaches the shared
+        // history. An older sink without that hook gets the record up front.
+        const recordUser = (): Promise<void> =>
+          this.store.recordUser(conversationKey, contentParts ?? text);
+        const deferRecord = sink.callsOnAccepted === true;
+        if (!deferRecord) await recordUser();
         await sink.onTurn({
+          ...(deferRecord ? { onAccepted: recordUser } : {}),
           conversationKey,
           replyTarget: target,
           userText: text,
@@ -347,7 +474,7 @@ export class TeamsAdapter implements PlatformAdapter {
 
     // Channel path: the file lives in SharePoint, reachable only via Graph.
     if (convType === "channel") {
-      const creds = this.graphCredentials();
+      const creds = this.graphCredentialsFor(activityTenant(activity));
       const ref = this.channelMessageRef(activity);
       if (creds && ref) {
         const result = await buildChannelFileContentParts(
@@ -363,13 +490,19 @@ export class TeamsAdapter implements PlatformAdapter {
     return { parts: [], notes };
   }
 
-  /** App-only Graph credentials, when all three are configured. */
-  private graphCredentials(): GraphCredentials | undefined {
+  /**
+   * App-only Graph credentials for the activity's tenant, when clientId,
+   * clientSecret and a tenant are all available. The bot's home tenant is only
+   * a fallback for activities that carry no tenant.
+   */
+  private graphCredentialsFor(
+    tenantId: string | undefined,
+  ): GraphCredentials | undefined {
     const clientId = this.opts.clientId ?? process.env.clientId;
     const clientSecret = this.opts.clientSecret ?? process.env.clientSecret;
-    const tenantId = this.opts.tenantId ?? process.env.tenantId;
-    if (clientId && clientSecret && tenantId) {
-      return { clientId, clientSecret, tenantId };
+    const tenant = tenantId ?? this.opts.tenantId ?? process.env.tenantId;
+    if (clientId && clientSecret && tenant) {
+      return { clientId, clientSecret, tenantId: tenant };
     }
     return undefined;
   }
@@ -425,15 +558,17 @@ export class TeamsAdapter implements PlatformAdapter {
    * Run `fn` against a proactive `TurnContext` opened by `continueConversation`,
    * detached from any inbound HTTP turn. Fire-and-forget: the caller acks the
    * inbound turn immediately and this runs (and may suspend at `awaitChoice`)
-   * in the background. Errors are logged, never surfaced to the inbound turn.
+   * in the background, handed to `waitUntil` when set. Errors are logged,
+   * never surfaced to the inbound turn.
    */
   private runDetached(
     reference: Partial<ConversationReference>,
     fn: (context: TurnContext) => Promise<void>,
   ): void {
-    void this.withProactive(reference, fn).catch((err) => {
+    const work = this.withProactive(reference, fn).catch((err) => {
       console.error("[bot-teams] detached turn failed:", err);
     });
+    this.opts.waitUntil?.(work);
   }
 
   /** Open a proactive `TurnContext` for the conversation and await `fn`. */
@@ -446,12 +581,159 @@ export class TeamsAdapter implements PlatformAdapter {
   }
 
   /**
+   * Durable address of a Teams reply target: enough to re-enter the
+   * conversation by reference after a restart. Undefined when the captured
+   * reference lacks a tenant, service URL, conversation id or a known type.
+   */
+  addressOf(target: ReplyTarget): ConversationAddress | undefined {
+    const reference = (target as TeamsReplyTarget | undefined)?.reference;
+    const conversation = reference?.conversation;
+    const conversationType = conversation?.conversationType;
+    if (
+      !reference?.serviceUrl ||
+      !conversation?.id ||
+      !conversation.tenantId ||
+      (conversationType !== "personal" &&
+        conversationType !== "groupChat" &&
+        conversationType !== "channel")
+    ) {
+      return undefined;
+    }
+    return {
+      platform: "teams",
+      tenantId: conversation.tenantId,
+      serviceUrl: reference.serviceUrl,
+      conversationId: conversation.id,
+      conversationType,
+      ...(reference.activityId ? { replyToId: reference.activityId } : {}),
+    };
+  }
+
+  /**
+   * Posts outside a turn skip the inbound tenant gate, so apply it here:
+   * a tenant `tenantAllowed` refuses is {@link NotInstalledError}; a throwing
+   * callback propagates. Runs before any token request.
+   */
+  private async assertTenantAllowed(tenantId: string): Promise<void> {
+    if (this.opts.tenantAllowed && !(await this.opts.tenantAllowed(tenantId))) {
+      throw new NotInstalledError("teams");
+    }
+  }
+
+  /**
+   * Rebuild a reply target from an address. The target carries no live turn
+   * context, so every send re-enters the conversation through
+   * `continueConversation`, which enforces the service URL allowlist. The
+   * check also runs here so a refused address fails before any token request.
+   */
+  async targetFor(address: ConversationAddress): Promise<AddressedTarget> {
+    if (address.platform !== "teams") throw new NotReachableError("teams");
+    await this.assertTenantAllowed(address.tenantId);
+    const appId = this.appId();
+    if (
+      appId &&
+      !isAllowedServiceUrl(address.serviceUrl, this.allowedServiceUrls)
+    ) {
+      throw new NotReachableError("teams");
+    }
+    const reference: Partial<ConversationReference> = {
+      channelId: "msteams",
+      serviceUrl: address.serviceUrl,
+      conversation: {
+        id: address.conversationId,
+        tenantId: address.tenantId,
+        conversationType: address.conversationType,
+        isGroup: address.conversationType !== "personal",
+      },
+      ...(appId ? { agent: { id: appId } } : {}),
+      ...(address.replyToId ? { activityId: address.replyToId } : {}),
+    };
+    const conversationKey = conversationKeyOf({
+      conversation: { id: address.conversationId },
+    });
+    return {
+      target: { conversationKey, reference } satisfies TeamsReplyTarget,
+      conversationKey,
+    };
+  }
+
+  /**
+   * Open a one-to-one conversation with a user. The service URL allowlist is
+   * checked before the SDK requests a token. A user who cannot be reached
+   * (app not installed, tenant policy) surfaces as {@link NotReachableError}
+   * with the connector error as `cause`. Sovereign clouds (US Gov, China)
+   * are not supported for sends outside a turn.
+   */
+  async openDirect(input: OpenDirectInput): Promise<ConversationAddress> {
+    if (input.platform !== "teams") throw new NotReachableError("teams");
+    await this.assertTenantAllowed(input.tenantId);
+    const appId = this.appId();
+    if (
+      !this.cloud ||
+      !appId ||
+      !isAllowedServiceUrl(input.serviceUrl, this.allowedServiceUrls)
+    ) {
+      throw new NotReachableError("teams");
+    }
+    // The SDK's own builder, so the request carries the agent member
+    // (`agent: { id: appId, role: "bot" }`) the connector expects next to
+    // the user, exactly as the SDK's proactive API sends it. The builder
+    // returns `Partial<ConversationParameters>` (no `isGroup` for a 1:1);
+    // the SDK's `Proactive.createConversation` passes that same object to
+    // `createConversationAsync`, hence the cast below.
+    const { parameters } = CreateConversationOptionsBuilder.create(
+      appId,
+      "msteams",
+      input.serviceUrl,
+    )
+      .withUser(input.userId)
+      .withTenantId(input.tenantId)
+      .build();
+    let conversationId: string | undefined;
+    try {
+      await this.cloud.createConversationAsync(
+        appId,
+        "msteams",
+        input.serviceUrl,
+        // Commercial cloud only. The SDK's continueConversation hard-codes the
+        // same scope, so every send outside a turn shares this limit.
+        AzureBotScope,
+        parameters as Parameters<CloudAdapter["createConversationAsync"]>[4],
+        async (ctx) => {
+          conversationId = ctx.activity.conversation?.id;
+        },
+      );
+    } catch (error) {
+      if (isUnreachableConnectorError(error)) {
+        const unreachable = new NotReachableError("teams");
+        unreachable.cause = error;
+        throw unreachable;
+      }
+      throw error;
+    }
+    if (!conversationId) throw new NotReachableError("teams");
+    return {
+      platform: "teams",
+      tenantId: input.tenantId,
+      serviceUrl: input.serviceUrl,
+      conversationId,
+      conversationType: "personal",
+    };
+  }
+
+  /**
    * `CloudAdapter.continueConversation`, but only toward an allowed connector.
    * The SDK sends the bot's app token to `reference.serviceUrl` without
    * checking it, and a reference can come from an inbound activity, so with
    * credentials configured an unknown host is refused before any token is
    * requested or sent. (Anonymous mode has no app token, and the SDK refuses
    * `continueConversation` without an app id anyway.)
+   *
+   * A reference without `activityId` (an `openDirect` result, a personal chat
+   * with no `replyToId`) gets a random continuation activity id from the SDK,
+   * which `sendActivity` would then reply to. Clearing it makes those sends
+   * post to the conversation instead; a reference with `activityId` still
+   * replies in its thread.
    */
   private async continueConversation(
     cloud: CloudAdapter,
@@ -470,7 +752,12 @@ export class TeamsAdapter implements PlatformAdapter {
     await cloud.continueConversation(
       appId,
       reference as Parameters<CloudAdapter["continueConversation"]>[1],
-      (context) => fn(context),
+      (context) => {
+        if (!reference.activityId && context.activity) {
+          context.activity.id = undefined;
+        }
+        return fn(context);
+      },
     );
   }
 
@@ -495,14 +782,17 @@ export class TeamsAdapter implements PlatformAdapter {
       "text" in payload
         ? await this.sendText(t, payload.text)
         : await this.sendCard(t, payload.card);
-    return { id, conversationKey: t.conversationKey, context: t.context };
+    return this.messageRef(t, id);
   }
 
   /**
    * A personal chat has one person in it, so an ordinary reply is private.
    * `Action.Submit` clicks arrive as Message activities with no invoke to
    * answer, so a group chat or channel has no reply limited to the clicker,
-   * and a personal chat reaches only its own participant.
+   * and a personal chat reaches only its own participant. The reply is sent
+   * only when the target's reference names that participant and it is
+   * `user`; a target rebuilt from an address (`targetFor`) does not name one,
+   * so it declines rather than risk reaching someone else.
    */
   async postEphemeral(
     target: ReplyTarget,
@@ -513,7 +803,7 @@ export class TeamsAdapter implements PlatformAdapter {
     if (t.reference.conversation?.conversationType !== "personal") return null;
     const userId = typeof user === "string" ? user : user.id;
     const participantId = t.reference.user?.id;
-    if (!userId || (participantId && participantId !== userId)) return null;
+    if (!userId || !participantId || participantId !== userId) return null;
     return { ok: true, usedFallback: false, ref: await this.post(t, ir) };
   }
 
@@ -532,12 +822,18 @@ export class TeamsAdapter implements PlatformAdapter {
       activity.id = r.id;
       await context.updateActivity(activity);
     };
-    // Prefer a live context; otherwise re-enter the conversation out-of-turn so
-    // a picker card can be edited in place after its run has detached.
-    if (r.context) {
-      await edit(r.context);
+    // Prefer a live context; otherwise (none, or its turn has ended and the SDK
+    // revoked it) re-enter the conversation out-of-turn so a picker card can
+    // be edited in place after its run has detached.
+    const live = liveContext(r.context);
+    if (live) {
+      await edit(live);
     } else if (r.reference) {
       await this.withProactive(r.reference, edit);
+    } else {
+      console.warn(
+        "[bot-teams] cannot edit a message: its ref has no turn context or conversation reference",
+      );
     }
   }
 
@@ -562,13 +858,39 @@ export class TeamsAdapter implements PlatformAdapter {
       stream.append(acc);
     }
     const id = (await stream.finish()) ?? "";
-    return { id, conversationKey: t.conversationKey, context: t.context };
+    return this.messageRef(t, id);
+  }
+
+  /**
+   * A ref for a message posted to `t`. It carries the reference as well as any
+   * live context, so a target with no turn (an addressed thread) can still be
+   * edited and deleted out-of-turn.
+   */
+  private messageRef(t: TeamsReplyTarget, id: string): TeamsMessageRef {
+    return {
+      id,
+      conversationKey: t.conversationKey,
+      context: t.context,
+      reference: t.reference,
+    };
   }
 
   async delete(ref: MessageRef): Promise<void> {
     const r = ref as TeamsMessageRef;
-    if (!r.context || !r.id) return;
-    await r.context.deleteActivity(r.id);
+    const id = r.id;
+    if (!id) return;
+    const live = liveContext(r.context);
+    if (live) {
+      await live.deleteActivity(id);
+    } else if (r.reference) {
+      await this.withProactive(r.reference, (context) =>
+        context.deleteActivity(id),
+      );
+    } else {
+      console.warn(
+        "[bot-teams] cannot delete a message: its ref has no turn context or conversation reference",
+      );
+    }
   }
 
   /**
@@ -601,8 +923,9 @@ export class TeamsAdapter implements PlatformAdapter {
       name: altText ?? filename,
     });
     try {
-      if (t.context) {
-        const res = await t.context.sendActivity(activity);
+      const live = liveContext(t.context);
+      if (live) {
+        const res = await live.sendActivity(activity);
         return { ok: true, fileId: res?.id };
       }
       if (this.cloud && t.reference) {
@@ -630,8 +953,16 @@ export class TeamsAdapter implements PlatformAdapter {
       post: (text) => this.sendText(t, text),
       update: (id, text) => this.updateText(t, id, text),
       typing: () => this.sendTyping(t),
-      recordAssistant: (text) =>
-        this.store.recordAssistant(t.conversationKey, text),
+      recordAssistant: (text) => {
+        void this.store
+          .recordAssistant(t.conversationKey, text)
+          .catch((err) =>
+            console.error(
+              `[bot-teams] failed to record assistant message (conversation ${t.conversationKey}):`,
+              err,
+            ),
+          );
+      },
     });
   }
 
@@ -707,11 +1038,7 @@ export class TeamsAdapter implements PlatformAdapter {
       : undefined;
     return {
       tenant: {
-        id:
-          value.conversation?.tenantId ??
-          value.channelData?.tenant?.id ??
-          this.opts.tenantId ??
-          "unknown",
+        id: activityTenant(value) ?? this.opts.tenantId ?? "unknown",
       },
       installation: {
         id: this.appId() ?? "anonymous",
@@ -739,15 +1066,16 @@ export class TeamsAdapter implements PlatformAdapter {
   /** Return the conversation transcript the adapter has accumulated. */
   async getMessages(target: ReplyTarget): Promise<ThreadMessage[]> {
     const t = target as TeamsReplyTarget;
-    return this.store.getTranscript(t.conversationKey);
+    return this.store.transcript(t.conversationKey);
   }
 
   /** Send plain Markdown text, preferring the live turn context. */
   private async sendText(t: TeamsReplyTarget, text: string): Promise<string> {
     const trimmed = text.trim();
     if (!trimmed) return "";
-    if (t.context) {
-      const res = await t.context.sendActivity(trimmed);
+    const live = liveContext(t.context);
+    if (live) {
+      const res = await live.sendActivity(trimmed);
       return res?.id ?? "";
     }
     // Out-of-turn (proactive) send: re-enter the conversation by reference.
@@ -772,8 +1100,9 @@ export class TeamsAdapter implements PlatformAdapter {
     card: AdaptiveCard,
   ): Promise<string> {
     const activity = MessageFactory.attachment(CardFactory.adaptiveCard(card));
-    if (t.context) {
-      const res = await t.context.sendActivity(activity);
+    const live = liveContext(t.context);
+    if (live) {
+      const res = await live.sendActivity(activity);
       return res?.id ?? "";
     }
     if (this.cloud && t.reference) {
@@ -791,16 +1120,27 @@ export class TeamsAdapter implements PlatformAdapter {
     return "";
   }
 
-  /** Edit a previously-posted text activity in place (streamed-by-edit). */
+  /**
+   * Edit a previously-posted text activity in place (streamed-by-edit), on the
+   * live turn context or, for a target with none, out-of-turn by reference.
+   */
   private async updateText(
     t: TeamsReplyTarget,
     id: string,
     text: string,
   ): Promise<void> {
-    if (!t.context || !id) return;
-    const activity = MessageFactory.text(text);
-    activity.id = id;
-    await t.context.updateActivity(activity);
+    if (!id) return;
+    const edit = async (context: TurnContext): Promise<void> => {
+      const activity = MessageFactory.text(text);
+      activity.id = id;
+      await context.updateActivity(activity);
+    };
+    const live = liveContext(t.context);
+    if (live) {
+      await edit(live);
+    } else if (t.reference) {
+      await this.withProactive(t.reference, edit);
+    }
   }
 
   /** Fire a typing indicator (shown while the agent works). */
