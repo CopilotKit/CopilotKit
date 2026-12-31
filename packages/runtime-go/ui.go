@@ -28,8 +28,17 @@ func (a *uiAgent) Run(ctx context.Context, input map[string]any, emit func(Event
 	calls := map[string]*mcpCall{}
 	order := []string{}
 	// By call id: the tool name of the last start, whether an earlier start had
-	// arguments or another name, and whether the agent sent a result.
+	// arguments or another name, and whether a result is already known.
 	names, restarted, answered := map[string]string{}, map[string]bool{}, map[string]bool{}
+	if len(tools) > 0 {
+		messages, _ := input["messages"].([]any)
+		for _, message := range messages {
+			m := object(message)
+			if id := str(m["toolCallId"]); m["role"] == "tool" && id != "" {
+				answered[id] = true
+			}
+		}
+	}
 	var terminal Event
 	failed := false
 	forward := func(event Event) error {

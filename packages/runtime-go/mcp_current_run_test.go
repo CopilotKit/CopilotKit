@@ -109,6 +109,11 @@ func TestMCPArgumentsNeverComeFromTheHistory(t *testing.T) {
 		}}}}
 	}
 	earlier := `{"from":"history"}`
+	answered := func(id string) []any {
+		return append(history("create_view", earlier), map[string]any{
+			"id": "m2", "role": "tool", "toolCallId": id, "content": "done",
+		})
+	}
 
 	for name, test := range map[string]struct {
 		delta    string
@@ -116,6 +121,8 @@ func TestMCPArgumentsNeverComeFromTheHistory(t *testing.T) {
 		executed []string
 		warnings int
 	}{
+		"already answered in history":    {earlier, answered("c1"), nil, 0},
+		"another call was answered":      {earlier, answered("other"), []string{earlier}, 0},
 		"earlier call with arguments":    {"", history("create_view", earlier), nil, 1},
 		"earlier call of another tool":   {"", history("other_tool", "{}"), nil, 1},
 		"streamed arguments":             {`{"from":"stream"}`, history("create_view", earlier), []string{`{"from":"stream"}`}, 0},
