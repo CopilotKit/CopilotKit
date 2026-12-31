@@ -117,7 +117,7 @@ permissions:
 
 jobs:
   detect-changes:
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 5
     permissions:
       contents: read
@@ -440,7 +440,7 @@ jobs:
           fi
 
   check-lockfile:
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 5
     permissions:
       contents: read
@@ -467,7 +467,7 @@ jobs:
     if: >-
       needs.detect-changes.outputs.has_changes == 'true'
       || needs.detect-starter-changes.outputs.has_changes == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 3
     permissions:
       contents: read
@@ -816,7 +816,7 @@ jobs:
   # column remap lives in the harness (§a), so this layer uses raw starter
   # slugs.
   detect-starter-changes:
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1022,7 +1022,7 @@ jobs:
     # An upstream gate can skip the entire matrix, leaving no artifacts to
     # collect. Still aggregate failed/cancelled matrices for partial successes.
     if: ${{ !cancelled() && needs.detect-changes.outputs.has_changes == 'true' && needs.build.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 3
     permissions:
       contents: read
@@ -1355,7 +1355,7 @@ jobs:
           && needs.detect-starter-changes.outputs.has_changes == 'true'
           && needs.verify-image-refs.result == 'success'
           && vars.SHOWCASE_AUTO_REDEPLOY != 'false' }}
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     # Bound the full-fleet image/SUCCESS checks like the sibling
     # `redeploy-staging` job: the "Advance starter :latest" guard adds up to
     # three serial registry/API round-trips per successfully-built starter,

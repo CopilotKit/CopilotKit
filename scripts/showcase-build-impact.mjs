@@ -4,6 +4,14 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const selectionJobs = new Set(["detect-changes", "detect-starter-changes"]);
+const stagingSchedulingJobs = new Set([
+  ...selectionJobs,
+  "check-lockfile",
+  "verify-image-refs",
+  "aggregate-build-results",
+  "redeploy-staging",
+  "redeploy-staging-starters",
+]);
 const classifierStepLines = [
   "      - name: Classify build and deploy workflow changes",
   "        id: workflow-impact",
@@ -85,7 +93,7 @@ export function runtimeWorkflow(source) {
     result.push(...normalizeSelection(selection));
     selection = [];
   };
-  for (const line of lines) {
+  for (let line of lines) {
     if (line === "jobs:") inJobs = true;
     if (inJobs) {
       const job = /^  ([\w-]+):\s*$/.exec(line);
@@ -102,14 +110,13 @@ export function runtimeWorkflow(source) {
         throw new Error("Expected jobs to be the final top-level mapping");
       }
     }
-    // A runner label on the post-build redeploy job only affects scheduling.
-    // Keep runner labels on image build jobs in the runtime fingerprint.
+    // Runner labels on staging orchestration jobs do not change image builds.
+    // Keep runner labels for jobs that produce build artifacts.
     if (
-      currentJob === "redeploy-staging" &&
+      stagingSchedulingJobs.has(currentJob) &&
       /^    runs-on: [\w.-]+$/.test(line)
     ) {
-      result.push("    runs-on: <runner>");
-      continue;
+      line = "    runs-on: <runner>";
     }
     if (selectionJobs.has(currentJob)) selection.push(line);
     else result.push(line);
