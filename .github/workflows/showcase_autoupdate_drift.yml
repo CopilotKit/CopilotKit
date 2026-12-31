@@ -29,6 +29,14 @@ on:
     - cron: "23 8 * * *"
   workflow_dispatch:
 
+# Supersede ordinary PR revisions as one unit, including all matrix legs.
+# Reruns must not evict current automatic validation. Non-PR runs retain
+# independent scheduling, including release smoke, schedules and dispatches.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-attempt-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 jobs:
   verify-autoupdates:
     runs-on: ubuntu-latest

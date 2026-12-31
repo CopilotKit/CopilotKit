@@ -38,6 +38,26 @@ to draft; this avoids letting a skipped draft run cancel its coverage.
   Post-merge, merge queue, scheduled, manual, release, and reusable workflow
   behavior is retained. A manual dispatch still runs normal validation.
 
+## Cancellation for retained validation
+
+Release-workflow lint, package licenses, binary/config checks, the auto-update
+drift check, and starter smoke now share one cancellation group per workflow and
+PR for ordinary runs. A new qualifying PR push replaces queued or running work
+in that group, both during draft development and after review readiness. All
+matrix legs belong to the same workflow run; they do not cancel one another.
+Their checks still run on drafts, with their existing triggers and selection.
+
+Reruns use separate groups so an old rerun cannot cancel current automatic
+validation. Such reruns can continue after a newer push. Scheduled, manual,
+post-release, and other non-PR runs remain independent. Publishing workflows and
+required runtime/unit/type validation keep their existing cancellation behavior.
+
+Native cancellation uses arrival order, so a delayed original event can still
+replace a newer run. A push excluded by a workflow's existing path or branch
+filters cannot cancel that workflow's previous run. These are remaining limits,
+not guarantees of validation. Cancelled or missing coverage must not be treated
+as passing; no required gate is changed to hide a cancelled dependency.
+
 ## Required checks
 
 The runtime gate is deliberately not draft-skipped. It validates the checked-out
