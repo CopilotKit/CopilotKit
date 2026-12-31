@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the allowlisted offline Chromium suite through a local Linux Docker daemon."""
+
 import json
 import os
 from pathlib import Path
@@ -30,8 +31,10 @@ SOURCES = (
 
 
 def prepare_context(context):
-    files = [(HERE / name, Path(name)) for name in
-             ("Dockerfile", "package.json", "package-lock.json", "guest.mjs")]
+    files = [
+        (HERE / name, Path(name))
+        for name in ("Dockerfile", "package.json", "package-lock.json", "guest.mjs")
+    ]
     for name in SOURCES:
         path = Path("showcase/harness") / name
         files.append((ROOT / path, path))
@@ -52,7 +55,9 @@ def docker_environment(private, client):
     config = private / "config"
     config.mkdir()
     # A nonempty anonymous auth map suppresses Docker's default helper discovery.
-    (config / "config.json").write_text(json.dumps({"auths": {"mcr.microsoft.com": {}}}))
+    (config / "config.json").write_text(
+        json.dumps({"auths": {"mcr.microsoft.com": {}}})
+    )
     return {
         "PATH": str(bin_dir),
         "HOME": str(home),
@@ -87,26 +92,49 @@ def run():
             def docker(*arguments, seconds=30, capture=False, check=True):
                 return subprocess.run(
                     [str(private / "bin/docker"), *arguments],
-                    env=env, cwd=private, stdin=subprocess.DEVNULL,
+                    env=env,
+                    cwd=private,
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE if capture else None,
-                    text=True, check=check, timeout=seconds,
+                    text=True,
+                    check=check,
+                    timeout=seconds,
                 ).stdout
 
-            platform = docker("info", "--format", "{{.OSType}}/{{.Architecture}}", capture=True).strip()
-            architecture = {"linux/aarch64": "arm64", "linux/arm64": "arm64",
-                            "linux/x86_64": "amd64", "linux/amd64": "amd64"}.get(platform)
+            platform = docker(
+                "info", "--format", "{{.OSType}}/{{.Architecture}}", capture=True
+            ).strip()
+            architecture = {
+                "linux/aarch64": "arm64",
+                "linux/arm64": "arm64",
+                "linux/x86_64": "amd64",
+                "linux/amd64": "amd64",
+            }.get(platform)
             if architecture is None:
                 raise RuntimeError(f"Unsupported Docker daemon platform: {platform}")
-            browser = f"mcr.microsoft.com/playwright:v1.59.1-noble@{IMAGES[architecture]}"
+            browser = (
+                f"mcr.microsoft.com/playwright:v1.59.1-noble@{IMAGES[architecture]}"
+            )
             docker("pull", browser, seconds=480)
             build_interrupted = False
             create_interrupted = False
             try:
                 try:
-                    docker("build", "--pull=false", "--force-rm", "--memory=4g", "--memory-swap=4g",
-                           "--cpu-period=100000", "--cpu-quota=200000",
-                           "--build-arg", f"BROWSER_IMAGE={browser}",
-                           "--tag", image, str(context), seconds=300)
+                    docker(
+                        "build",
+                        "--pull=false",
+                        "--force-rm",
+                        "--memory=4g",
+                        "--memory-swap=4g",
+                        "--cpu-period=100000",
+                        "--cpu-quota=200000",
+                        "--build-arg",
+                        f"BROWSER_IMAGE={browser}",
+                        "--tag",
+                        image,
+                        str(context),
+                        seconds=300,
+                    )
                 except (subprocess.TimeoutExpired, KeyboardInterrupt, SystemExit):
                     build_interrupted = True
                     release_lock = False
@@ -114,28 +142,53 @@ def run():
                 release_lock = False
                 try:
                     container = docker(
-                        "create", "--pull=never", "--label", f"copilotkit.browser.owner={owner}",
-                        "--cidfile", str(private / "guest.cid"), "--init", "--network=none",
-                        "--user=1000:1000", "--cpus=2", "--memory=4g", "--memory-swap=4g",
-                        "--pids-limit=512", "--shm-size=256m", "--read-only",
+                        "create",
+                        "--pull=never",
+                        "--label",
+                        f"copilotkit.browser.owner={owner}",
+                        "--cidfile",
+                        str(private / "guest.cid"),
+                        "--init",
+                        "--network=none",
+                        "--user=1000:1000",
+                        "--cpus=2",
+                        "--memory=4g",
+                        "--memory-swap=4g",
+                        "--pids-limit=512",
+                        "--shm-size=256m",
+                        "--read-only",
                         "--tmpfs=/tmp:rw,nosuid,nodev,size=512m,mode=1777",
-                        "--cap-drop=ALL", "--security-opt=no-new-privileges",
-                        image, "showcase-sse", capture=True,
+                        "--cap-drop=ALL",
+                        "--security-opt=no-new-privileges",
+                        image,
+                        "showcase-sse",
+                        capture=True,
                     ).strip()
                 except (subprocess.TimeoutExpired, KeyboardInterrupt, SystemExit):
                     create_interrupted = True
                     raise
                 docker("start", "--attach", container, seconds=175)
-                status = docker("inspect", "--format", "{{.State.ExitCode}}",
-                                container, capture=True).strip()
+                status = docker(
+                    "inspect",
+                    "--format",
+                    "{{.State.ExitCode}}",
+                    container,
+                    capture=True,
+                ).strip()
                 if status != "0":
                     raise RuntimeError(f"Browser guest exited with status {status}")
             finally:
                 if not release_lock and not build_interrupted:
                     # Also handles interruption after create reached the daemon
                     # but before the client wrote its cidfile or stdout.
-                    containers = docker("ps", "-aq", "--no-trunc", "--filter",
-                                        f"label=copilotkit.browser.owner={owner}", capture=True).split()
+                    containers = docker(
+                        "ps",
+                        "-aq",
+                        "--no-trunc",
+                        "--filter",
+                        f"label=copilotkit.browser.owner={owner}",
+                        capture=True,
+                    ).split()
                     if containers:
                         docker("rm", "--force", *containers)
                     release_lock = bool(containers) or not create_interrupted
@@ -146,7 +199,10 @@ def run():
             marker.unlink()
             LOCK.rmdir()
         elif not release_lock:
-            print(f"Docker cleanup unverified. Retained slot {LOCK} owned by {owner}.", file=sys.stderr)
+            print(
+                f"Docker cleanup unverified. Retained slot {LOCK} owned by {owner}.",
+                file=sys.stderr,
+            )
 
 
 def interrupted(signum, _frame):

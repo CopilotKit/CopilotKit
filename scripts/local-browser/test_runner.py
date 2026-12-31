@@ -1,4 +1,5 @@
 """Inert Docker-client tests. No daemon or browser is contacted."""
+
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -7,7 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location("browser_runner", Path(__file__).with_name("run.py"))
+SPEC = importlib.util.spec_from_file_location(
+    "browser_runner", Path(__file__).with_name("run.py")
+)
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
@@ -41,11 +44,19 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(env["PATH"], str(private / "bin"))
         self.assertEqual(env["HOME"], str(private / "home"))
         self.assertEqual(env["DOCKER_CONFIG"], str(private / "config"))
-        self.assertEqual(set(env), {"PATH", "HOME", "DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_BUILDKIT"})
+        self.assertEqual(
+            set(env),
+            {"PATH", "HOME", "DOCKER_CONFIG", "DOCKER_HOST", "DOCKER_BUILDKIT"},
+        )
         self.assertEqual(Path(executable).resolve(), self.client)
         self.assertNotIn("credsStore", (private / "config/config.json").read_text())
         self.calls.append((command, args))
-        output = {"info": "linux/aarch64", "create": "guest-id", "ps": "guest-id", "inspect": "0"}.get(command)
+        output = {
+            "info": "linux/aarch64",
+            "create": "guest-id",
+            "ps": "guest-id",
+            "inspect": "0",
+        }.get(command)
         return subprocess.CompletedProcess(argv, 0, output)
 
     def test_occupied_slot_blocks_all_docker_calls(self):
@@ -60,9 +71,20 @@ class RunnerTest(unittest.TestCase):
         self.invoke(self.reply)
         self.assertFalse(self.lock.exists())
         commands = dict(self.calls)
-        for option in ("--network=none", "--user=1000:1000", "--cpus=2", "--memory=4g", "--read-only"):
+        for option in (
+            "--network=none",
+            "--user=1000:1000",
+            "--cpus=2",
+            "--memory=4g",
+            "--read-only",
+        ):
             self.assertIn(option, commands["create"])
-        self.assertFalse(any(arg.startswith(("--volume", "--mount", "--env")) for arg in commands["create"]))
+        self.assertFalse(
+            any(
+                arg.startswith(("--volume", "--mount", "--env"))
+                for arg in commands["create"]
+            )
+        )
         self.assertEqual(commands["rm"], ["--force", "guest-id"])
 
     def test_guest_failure_still_cleans_its_container(self):
