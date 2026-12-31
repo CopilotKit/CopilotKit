@@ -2,6 +2,7 @@ import path from "node:path";
 import url from "node:url";
 import { serve } from "@hono/node-server";
 import { buildServer } from "./http/server.js";
+import { isVisibleAsciiToken } from "./http/auth.js";
 import { createPbClient } from "./storage/pb-client.js";
 import type { DiagSinkClient } from "./storage/diag-sink.js";
 import { CvdiagPbWriter } from "./cvdiag/pb-writer.js";
@@ -220,7 +221,7 @@ export function loadWebhookSecrets(logger_: typeof logger = logger): string[] {
   }
 
   logger_.error("orchestrator.FATAL-CONFIG", {
-    msg: "SHARED_SECRET required — refusing to boot",
+    reason: "SHARED_SECRET required — refusing to boot",
     nodeEnv: process.env.NODE_ENV ?? "(unset)",
   });
   throw new Error(
@@ -273,7 +274,7 @@ export function loadPocketbaseUrl(logger_: typeof logger = logger): string {
   }
 
   logger_.error("orchestrator.FATAL-CONFIG", {
-    msg: "POCKETBASE_URL required — refusing to boot",
+    reason: "POCKETBASE_URL required — refusing to boot",
     nodeEnv: process.env.NODE_ENV ?? "(unset)",
   });
   throw new Error(
@@ -302,6 +303,11 @@ export function loadPocketbaseUrl(logger_: typeof logger = logger): string {
  * Hoisting via this helper puts the check next to the other fail-loud
  * predicates at the top of each boot path.
  *
+ * A token with a character outside visible ASCII (0x21-0x7E) also refuses
+ * to boot: the same rule as OPS_READ_TOKEN (see `isVisibleAsciiToken`).
+ * A 0x80-0xFF character would boot but curl, which sends UTF-8, would get
+ * 401 on every trigger.
+ *
  * Returns the trimmed token string, or `undefined` when the env var is
  * unset (intentional disable — callers log "router-disabled" and omit
  * the /api/probes router).
@@ -313,7 +319,7 @@ export function loadOpsTriggerToken(
   if (rawTriggerToken === undefined) return undefined;
   if (rawTriggerToken.trim() === "") {
     logger_.error("orchestrator.FATAL-CONFIG", {
-      msg: "OPS_TRIGGER_TOKEN set but empty — refusing to boot",
+      reason: "OPS_TRIGGER_TOKEN set but empty — refusing to boot",
     });
     throw new Error(
       "OPS_TRIGGER_TOKEN is set but empty — refusing to mount probes router with insecure auth",
@@ -321,7 +327,103 @@ export function loadOpsTriggerToken(
   }
   // R3-A.5: trim defense-in-depth so the value passed downstream matches
   // exactly what the bearer-auth middleware compares against (see auth.ts).
-  return rawTriggerToken.trim();
+  const triggerToken = rawTriggerToken.trim();
+  assertVisibleAsciiToken("OPS_TRIGGER_TOKEN", triggerToken, logger_);
+  return triggerToken;
+}
+
+/**
+ * Refuse to boot when a bearer token from env (OPS_READ_TOKEN or
+ * OPS_TRIGGER_TOKEN) has a character outside visible ASCII (see
+ * `isVisibleAsciiToken` in http/auth.ts). The log and the error name the
+ * variable only; the value is never printed.
+ */
+function assertVisibleAsciiToken(
+  name: string,
+  token: string,
+  logger_: typeof logger,
+): void {
+  if (isVisibleAsciiToken(token)) return;
+  logger_.error("orchestrator.FATAL-CONFIG", {
+    reason: `${name} contains characters outside visible ASCII (0x21-0x7E) — refusing to boot`,
+  });
+  throw new Error(
+    `${name} contains characters outside visible ASCII (0x21-0x7E): ` +
+      "no spaces, TABs, control characters or non-ASCII characters. " +
+      "curl and Prometheus send the token as UTF-8, so such a token would " +
+      "get 401 on every request — refusing to boot",
+  );
+}
+
+/**
+ * Resolve `OPS_READ_TOKEN`, the bearer token for the read surface (GET/HEAD
+ * on `/api/*` and `/metrics`). Same discipline as `loadOpsTriggerToken`: a
+ * set-but-empty value is a misconfiguration and throws. Unset does NOT
+ * throw: the read surface fails closed (every read gets 401) and the
+ * service keeps running with `/health` public, so this is logged as an
+ * error rather than crash-looping the deploy.
+ *
+ * It also refuses to boot when the token has a character outside visible
+ * ASCII (curl and Prometheus would get 401 on every read), and when it
+ * equals another credential the routes use: the trigger token, or either
+ * HMAC webhook secret (SHARED_SECRET / SHARED_SECRET_PREV). The read token
+ * goes to the dashboard proxy and other read-only consumers; if it were
+ * also the trigger token, every holder of the read credential could trigger
+ * runs, and if it were an HMAC secret, every holder could sign webhooks.
+ *
+ * `others` carries the values the routes actually use, as returned by
+ * `loadOpsTriggerToken` and `loadWebhookSecrets` in the same boot path, so
+ * the comparison cannot drift from what the routes enforce. The HMAC
+ * secrets are compared after trimming: a secret that differs from the read
+ * token only by surrounding whitespace is still the same credential.
+ *
+ * The log metadata uses `reason`, not `msg`: the logger lets a `msg` key in
+ * the metadata replace the event name, which would hide
+ * `orchestrator.read-auth-unconfigured` / `orchestrator.FATAL-CONFIG`.
+ */
+export function loadOpsReadToken(
+  others: {
+    triggerToken: string | undefined;
+    webhookSecrets: readonly string[];
+  },
+  logger_: typeof logger = logger,
+): string | undefined {
+  const rawReadToken = process.env.OPS_READ_TOKEN;
+  if (rawReadToken === undefined) {
+    logger_.error("orchestrator.read-auth-unconfigured", {
+      reason:
+        "OPS_READ_TOKEN unset — every /api/* and /metrics read returns 401",
+    });
+    return undefined;
+  }
+  if (rawReadToken.trim() === "") {
+    logger_.error("orchestrator.FATAL-CONFIG", {
+      reason: "OPS_READ_TOKEN set but empty — refusing to boot",
+    });
+    throw new Error("OPS_READ_TOKEN is set but empty — refusing to boot");
+  }
+  const readToken = rawReadToken.trim();
+  assertVisibleAsciiToken("OPS_READ_TOKEN", readToken, logger_);
+  if (readToken === others.triggerToken) {
+    logger_.error("orchestrator.FATAL-CONFIG", {
+      reason: "OPS_READ_TOKEN equals OPS_TRIGGER_TOKEN — refusing to boot",
+    });
+    throw new Error(
+      "OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN — refusing to boot " +
+        "(a read credential must not be able to trigger runs)",
+    );
+  }
+  if (others.webhookSecrets.some((secret) => secret.trim() === readToken)) {
+    logger_.error("orchestrator.FATAL-CONFIG", {
+      reason:
+        "OPS_READ_TOKEN equals SHARED_SECRET or SHARED_SECRET_PREV — refusing to boot",
+    });
+    throw new Error(
+      "OPS_READ_TOKEN must differ from SHARED_SECRET and SHARED_SECRET_PREV — " +
+        "refusing to boot (a read credential must not be able to sign webhooks)",
+    );
+  }
+  return readToken;
 }
 
 /**
@@ -420,11 +522,14 @@ export async function boot(opts: BootOptions = {}): Promise<{
   // R3-F1: hoist `OPS_TRIGGER_TOKEN` set-but-empty fail-loud here too.
   // Pre-fix this check lived AFTER pb / bus / scheduler / writer / S3
   // uploader allocations, so a typo'd `OPS_TRIGGER_TOKEN=` allocated
-  // expensive resources before throwing. Now all three fail-loud config
-  // predicates fire at the top, before anything that would need teardown.
+  // expensive resources before throwing. Now all four fail-loud config
+  // checks (POCKETBASE_URL, SHARED_SECRET, OPS_TRIGGER_TOKEN,
+  // OPS_READ_TOKEN) fire at the top, before anything that would need
+  // teardown.
   const pbUrl = loadPocketbaseUrl(logger);
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
+  const readToken = loadOpsReadToken({ triggerToken, webhookSecrets }, logger);
   // These authenticate against `/api/collections/_superusers/auth-with-password`
   // in pb-client, so the env var names intentionally mirror "superuser" —
   // previously `POCKETBASE_WRITER_*`, renamed to eliminate the naming drift
@@ -1065,6 +1170,7 @@ export async function boot(opts: BootOptions = {}): Promise<{
     webhookSecrets,
     metrics,
     probes: probesDeps,
+    readToken,
   });
 
   // S3 backup — cron 0 3 * * * (daily 03:00 UTC). Retention handled via
@@ -2670,9 +2776,13 @@ export async function runControlPlane(
   // R3-F1: hoist `OPS_TRIGGER_TOKEN` set-but-empty fail-loud here too.
   // Pre-fix this check lived AFTER pb / claim / bus / queue / scheduler /
   // statusWriter / aggregator / fleet-health allocations, so a typo'd
-  // `OPS_TRIGGER_TOKEN=` allocated all of those before throwing.
+  // `OPS_TRIGGER_TOKEN=` allocated all of those before throwing. All four
+  // fail-loud config checks (SHARED_SECRET, OPS_TRIGGER_TOKEN,
+  // OPS_READ_TOKEN here, POCKETBASE_URL in `resolveFleetPbConfig`) now run
+  // before the first allocation.
   const webhookSecrets = loadWebhookSecrets(logger);
   const triggerToken = loadOpsTriggerToken(logger);
+  const readToken = loadOpsReadToken({ triggerToken, webhookSecrets }, logger);
   const pbCfg = resolveFleetPbConfig();
 
   const env = process.env;
@@ -3506,9 +3616,10 @@ export async function runControlPlane(
     // (the same token gating /api/probes), `triggerToken` mounts the mutating
     // POST /api/runs/:family/trigger route so EVERY fleet/D6 probe is
     // on-demand fireable — it enqueues an operator-triggered run through the
-    // producer this CP already owns. The three GETs stay unconditionally
-    // mounted regardless; only the trigger route is token-gated (and skipped
-    // when the token is unset, mirroring probesDeps).
+    // producer this CP already owns. The three GETs are always mounted and
+    // sit behind the `readToken` read auth like every other /api/* read;
+    // only the trigger route depends on OPS_TRIGGER_TOKEN (and is skipped
+    // when it is unset, mirroring probesDeps).
     fleetRuns: {
       summary: familySummary,
       pb,
@@ -3521,6 +3632,7 @@ export async function runControlPlane(
     // §9 compensating control: stamp the monitor's last evaluation cycle into
     // /health so an external poll can detect a wedged monitor.
     fleetRunsLastEvaluatedAt: () => familySilence.lastEvaluatedAt(),
+    readToken,
   });
 
   scheduler.start();

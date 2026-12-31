@@ -14,6 +14,11 @@ name: "showcase / eval"
 #   - `env:`-based pattern for UNTRUSTED values (comment body) prevents shell
 #     injection.
 #   - Slug whitelist (`^[a-z0-9-]+$`) prevents path traversal.
+#   - No harness token reaches PR-HEAD code. The eval runs in `--json` mode,
+#     which never reads the production-harness baseline, so the job does not
+#     pass `--baseline compare` and does not receive `OPS_READ_TOKEN` (or any
+#     other harness secret). Do not add one: every step after checkout runs
+#     PR-HEAD code, which can be fork code.
 #
 # Known TOCTOU — comment-trigger vs resolved HEAD SHA:
 #   Same gap as test_e2e-showcase-on-demand.yml. The `pulls.get` call resolves
@@ -352,6 +357,9 @@ jobs:
 
       - name: Run showcase eval
         id: run-eval
+        # No `--baseline compare` and no OPS_READ_TOKEN: this step runs PR-HEAD
+        # code, and `--json` output never uses the baseline (the verdict is
+        # `summary.fail` only). See the SECURITY header.
         run: |
           set -o pipefail
 
@@ -368,7 +376,7 @@ jobs:
           # eval's progress logs are all `if (!opts.json)`-guarded, so `--json`
           # keeps stdout clean JSON for the post-result job to parse.
           # shellcheck disable=SC2086
-          CMD="showcase/bin/showcase eval --${EVAL_LEVEL} ${EVAL_SCOPE_FLAG} --parallel 8 --json --baseline compare --timeout 60000"
+          CMD="showcase/bin/showcase eval --${EVAL_LEVEL} ${EVAL_SCOPE_FLAG} --parallel 8 --json --timeout 60000"
           echo "::group::Running: $CMD"
 
           EXIT_CODE=0

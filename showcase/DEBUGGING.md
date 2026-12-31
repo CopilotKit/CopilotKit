@@ -421,13 +421,14 @@ prints the real paths).
 
 ## Environment Variables
 
-| Variable            | Purpose                                                                            | Default                                                                         |
-| ------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `AIMOCK_SRC`        | Path to local aimock checkout for `aimock-rebuild`                                 | `../../aimock` relative to `showcase/` (sibling of repo root), then `../aimock` |
-| `SHOWCASE_LOCAL`    | Use localhost ports instead of Railway URLs in the shell app                       | unset                                                                           |
-| `DEPOT_DISABLE`     | Bypass Depot CLI for local Docker builds                                           | unset (set to `1` to disable)                                                   |
-| `OPENAI_API_KEY`    | Required for all integrations (even with aimock, some init code validates the key) | none                                                                            |
-| `ANTHROPIC_API_KEY` | Required for Claude Agent SDK demos                                                | none                                                                            |
+| Variable            | Purpose                                                                                                                                                                                                                                                                | Default                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `AIMOCK_SRC`        | Path to local aimock checkout for `aimock-rebuild`                                                                                                                                                                                                                     | `../../aimock` relative to `showcase/` (sibling of repo root), then `../aimock` |
+| `SHOWCASE_LOCAL`    | Use localhost ports instead of Railway URLs in the shell app                                                                                                                                                                                                           | unset                                                                           |
+| `DEPOT_DISABLE`     | Bypass Depot CLI for local Docker builds                                                                                                                                                                                                                               | unset (set to `1` to disable)                                                   |
+| `OPENAI_API_KEY`    | Required for all integrations (even with aimock, some init code validates the key)                                                                                                                                                                                     | none                                                                            |
+| `ANTHROPIC_API_KEY` | Required for Claude Agent SDK demos                                                                                                                                                                                                                                    | none                                                                            |
+| `OPS_READ_TOKEN`    | Bearer token for harness reads (`/api/*`, `/metrics`). Compose sets the same value on the dashboard and on `harness-control-plane`. A local curl to `http://localhost:8081/api/*` must send `Authorization: Bearer <value>`, or it gets 401. `/health` needs no token. | `showcase-local-read-token`                                                     |
 
 ## D5 Debugging Strategies
 
@@ -574,14 +575,20 @@ gh run list --branch main --limit 10 -R CopilotKit/CopilotKit --workflow "Showca
 
 If a feature flipped red right when a deploy happened and `fail_count=1`, it's deploy churn — the Railway service restarted mid-probe. Wait one cycle and re-check.
 
-**Get per-service flapping rates** from the harness API (last 10 probe runs):
+**Get per-service flapping rates** from the harness API (last 10 probe runs). The harness API needs the read token. See [Harness read token](#harness-read-token) to get it. The snippet saves the response to a file and records the HTTP status, so a missing or wrong token prints `harness returned HTTP 401`, and a PocketBase outage prints the `runsError`, not empty output:
 
 ```sh
-curl -s 'https://showcase-harness-production.up.railway.app/api/probes/probe:d6-all-pills-e2e' | \
-  python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-runs = [r for r in data.get('runs', []) if r.get('state') == 'completed' and r.get('summary')][:10]
+code=$(curl -sS -o /tmp/harness-probe.json -w '%{http_code}' \
+  -H "Authorization: Bearer ${OPS_READ_TOKEN:?export OPS_READ_TOKEN first}" \
+  'https://showcase-harness-production.up.railway.app/api/probes/probe:d6-all-pills-e2e')
+python3 -c "
+import json, os, sys
+code, path = sys.argv[1], sys.argv[2]
+body = open(path).read() if os.path.exists(path) else ''
+if code != '200': sys.exit(f'harness returned HTTP {code} (401 = missing or wrong OPS_READ_TOKEN): {body[:200]}')
+data = json.loads(body)
+if 'runs' not in data or data.get('runsError'): sys.exit(f'run history unavailable: {data.get(\"runsError\", data)}')
+runs = [r for r in data['runs'] if r.get('state') == 'completed' and r.get('summary')][:10]
 stats = {}
 for run in runs:
     for svc in run['summary'].get('services', []):
@@ -593,7 +600,7 @@ for slug in sorted(stats):
     s = stats[slug]
     rate = s['green'] / (s['green'] + s['red']) * 100
     print(f'{slug:<25} {s[\"green\"]}/{s[\"green\"]+s[\"red\"]} green ({rate:.0f}%)')
-"
+" "$code" /tmp/harness-probe.json
 ```
 
 **Key insight**: If ALL integrations flap at similar rates (50-70% green), the problem is systemic (probe infrastructure), not per-integration code bugs. If only one integration is consistently red while others are green, it's a real code bug in that integration.
@@ -612,7 +619,7 @@ So reading ONE PocketBase row (e.g. `chat:<slug>`) is NOT the dashboard's flag �
 
 **Diagnostic checklist** (so the next person doesn't waste a day):
 
-1. Red cell capped at D3 with BE✗ → FIRST check freshness + worker throughput, not the app. Pull `https://showcase-harness-production.up.railway.app/api/runs` (`families[]` gives `lastRun.finishedAt` + `durationMs` + `periodMs` + `workers`). If a family's `durationMs` > its staleness window, you're in the staleness trap.
+1. Red cell capped at D3 with BE✗ → FIRST check freshness + worker throughput, not the app. Pull the run summary with `curl -fsS -H "Authorization: Bearer $OPS_READ_TOKEN" https://showcase-harness-production.up.railway.app/api/runs` (see [Harness read token](#harness-read-token); `families[]` gives `lastRun.finishedAt` + `durationMs` + `periodMs` + `workers`). If a family's `durationMs` > its staleness window, you're in the staleness trap.
 2. Compare the failing cell's underlying row `observed_at` age to its `*_STALE_AFTER_MS`. An OLD green folded to stale → throughput/staleness, not a regression.
 3. Only after ruling out staleness, treat BE✗ as a real agent-round-trip failure.
 4. Worker concurrency = `numReplicas × HARNESS_POOL_COUNT` (Railway env on the harness-workers service). The browser-pool `MAX_CONTEXTS` (e.g. 40) is usually NOT the binding constraint.
@@ -687,6 +694,27 @@ the conversation runner and D5 scripts.
 To enable temporarily: set the env var in Railway dashboard → showcase-harness
 → Variables → `LOG_LEVEL=debug`. The service auto-restarts. Remember to unset
 after debugging — debug output is verbose.
+
+### Harness read token
+
+Every GET/HEAD on the harness `/api/*` and `/metrics` needs `Authorization: Bearer $OPS_READ_TOKEN`. Only `/health` is public. A browser cannot send this header, so a direct browser link to a harness `/api/*` URL returns 401. Use the dashboard, which reads through its `/api/ops` proxy.
+
+The token is the `OPS_READ_TOKEN` variable on the `showcase-harness` Railway service. Do not paste its value into docs, tickets or chat. Load it into your shell:
+
+```sh
+RAILWAY_PROJECT_ID=6f8c6bff-a80d-4f8f-b78d-50b32bcf4479 railway variables --service showcase-harness --json | python3 -c "
+import json, sys
+raw = sys.stdin.read()
+try:
+    print(json.loads(raw)['OPS_READ_TOKEN'])
+except json.JSONDecodeError:
+    sys.exit('railway printed no JSON; see its error above (run railway login if the session expired)')
+except KeyError:
+    sys.exit('OPS_READ_TOKEN is not set on the showcase-harness service')
+"
+```
+
+Then `export OPS_READ_TOKEN=<that value>`. A 401 from the harness means the token is missing or wrong. Always use `curl -f` on these reads: without `-f`, `curl` exits 0 on a 401 and passes the JSON error body down the pipe. With `-f` and a pipe into a parser, the parser fails on empty input and its error hides curl's `(22) ... 401` line, so save to a file and check the HTTP status first, as in the flapping-rate snippet above.
 
 ### Triggering probes manually
 

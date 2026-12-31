@@ -17,7 +17,14 @@
  *   LOAD_TEST_KEYS       number of simulated keys per burst (default 50)
  *   LOAD_TEST_ITERATIONS number of bursts (default 3)
  *   LOAD_TEST_MAX_MS     fail if p99 exceeds this (default 5000)
+ *   OPS_READ_TOKEN       harness read token; sent as `Authorization: Bearer`
+ *                        on /metrics (the harness gates /metrics on it).
+ *                        Only sent over https:// or to a loopback host.
+ *                        Must be visible ASCII (0x21-0x7E), the same rule
+ *                        the harness applies at boot; otherwise exit 2.
  */
+
+import { isVisibleAsciiToken } from "../src/http/auth.js";
 
 interface EndpointSpec {
   label: string;
@@ -25,19 +32,77 @@ interface EndpointSpec {
   method?: "GET" | "POST";
   body?: () => string;
   headers?: Record<string, string>;
+  /** True when the harness gates this path on OPS_READ_TOKEN. */
+  readAuth?: boolean;
+}
+
+const args = process.argv.slice(2);
+const urlFlagIdx = args.indexOf("--url");
+// Strip trailing slashes: "https://h/" + "/metrics" would be "//metrics",
+// which misses the gated route.
+const url = (
+  (urlFlagIdx !== -1 ? args[urlFlagIdx + 1] : undefined) ??
+  process.env.LOAD_TEST_URL ??
+  "http://localhost:8080"
+).replace(/\/+$/, "");
+
+const rawReadToken = process.env.OPS_READ_TOKEN;
+const readToken = rawReadToken?.trim() || undefined;
+
+/**
+ * Refuse a set OPS_READ_TOKEN that the harness itself would refuse at boot:
+ * blank, or any character outside visible ASCII (see `isVisibleAsciiToken`).
+ * Without this, fetch throws on a CR/LF token with an error whose message
+ * holds the whole token, and main().catch prints it. The message names the
+ * variable only, never the value.
+ */
+function checkReadToken(): void {
+  if (rawReadToken === undefined) return;
+  if (readToken === undefined || !isVisibleAsciiToken(readToken)) {
+    throw new Error(
+      "OPS_READ_TOKEN is set but invalid: it must be non-blank visible ASCII " +
+        "(0x21-0x7E) — no spaces, TABs, control characters or non-ASCII " +
+        "characters. Fix the value or unset it.",
+    );
+  }
 }
 
 const ENDPOINTS: EndpointSpec[] = [
   { label: "GET /health", path: "/health" },
-  { label: "GET /metrics", path: "/metrics" },
+  {
+    label: "GET /metrics",
+    path: "/metrics",
+    readAuth: true,
+    headers: readToken ? { Authorization: `Bearer ${readToken}` } : undefined,
+  },
 ];
 
-const args = process.argv.slice(2);
-const urlFlagIdx = args.indexOf("--url");
-const url =
-  (urlFlagIdx !== -1 ? args[urlFlagIdx + 1] : undefined) ??
-  process.env.LOAD_TEST_URL ??
-  "http://localhost:8080";
+/**
+ * Validate the target URL and refuse to send the read token over plain
+ * http:// to a non-loopback host. Runs inside main() so an invalid --url
+ * goes through main().catch and exits 2 like every other setup failure.
+ */
+function checkTarget(): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(
+      `invalid --url / LOAD_TEST_URL ${JSON.stringify(url)}: expected an absolute http(s):// URL`,
+    );
+  }
+  const { protocol, hostname } = parsed;
+  if (
+    readToken &&
+    protocol !== "https:" &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(hostname)
+  ) {
+    throw new Error(
+      `refusing to send OPS_READ_TOKEN over ${protocol}// to non-loopback host ${hostname}. Use an https:// --url or a loopback host.`,
+    );
+  }
+}
+
 const keys = Number(process.env.LOAD_TEST_KEYS ?? "50");
 const iterations = Number(process.env.LOAD_TEST_ITERATIONS ?? "3");
 const maxMs = Number(process.env.LOAD_TEST_MAX_MS ?? "5000");
@@ -63,12 +128,20 @@ async function measure(spec: EndpointSpec): Promise<number> {
   });
   // Drain response so the measurement includes body transfer.
   await res.text();
+  if (spec.readAuth && (res.status === 401 || res.status === 403)) {
+    throw new Error(
+      readToken
+        ? `${spec.label} → HTTP ${res.status}: OPS_READ_TOKEN was rejected by the harness`
+        : `${spec.label} → HTTP ${res.status}: OPS_READ_TOKEN is not set (the harness requires it for ${spec.path})`,
+    );
+  }
   if (!res.ok && res.status !== 404) {
     throw new Error(`${spec.label} → HTTP ${res.status}`);
   }
-  // 404 on /metrics is not fatal (some deploys disable the endpoint) but it
-  // IS operationally visible — warn so operators notice if they expected
-  // metrics to be enabled.
+  // 404 is not fatal but IS operationally visible — warn so operators notice.
+  // On /metrics it no longer means "no token": the harness answers a
+  // tokenless /metrics with 401 (handled above). A 404 there means the route
+  // is missing on this deploy, or the --url points at the wrong path.
   if (res.status === 404) {
     console.warn(
       `WARN: ${spec.label} returned 404 — endpoint disabled on this deploy?`,
@@ -86,6 +159,8 @@ async function runBurst(spec: EndpointSpec, count: number): Promise<number[]> {
 }
 
 async function main(): Promise<void> {
+  checkReadToken();
+  checkTarget();
   console.log(
     `load-test against ${url}: ${iterations} iterations × ${keys} keys`,
   );

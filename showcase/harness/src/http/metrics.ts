@@ -6,7 +6,8 @@
  * Keeping it in-house means no extra surface area to keep patched.
  *
  * Counters:  probe_runs, alert_matches, alert_sends, rule_reloads,
- *            webhook_rejections, hmac_failures (deprecated alias)
+ *            webhook_rejections, hmac_failures (deprecated alias),
+ *            internal_backup_failures_total, read_auth_rejections
  * Histogram: probe_duration_ms (buckets: 10, 50, 100, 500, 1000, 5000 ms)
  *
  * All metrics carry `showcase_harness_` prefix on export.
@@ -58,6 +59,11 @@ const COUNTER_NAMES = [
   // see phantom signal. Backup failures are a first-class, low-volume
   // counter on their own series.
   "internal_backup_failures_total",
+  // Rejected reads on the read surface (GET/HEAD on /api/* and /metrics),
+  // grouped by reason. Without it, token drift between the harness and its
+  // readers (dashboard proxy, Prometheus, CLI) showed only as a 401 on the
+  // client side.
+  "read_auth_rejections",
 ] as const;
 type CounterName = (typeof COUNTER_NAMES)[number];
 
@@ -79,6 +85,8 @@ const COUNTER_HELP: Record<CounterName, string> = {
     "DEPRECATED. Alias of webhook_rejections filtered to HMAC-verification reasons. Prefer webhook_rejections{reason=...}.",
   internal_backup_failures_total:
     "Total internal.backup.failed bus emissions (S3 backup producer/uploader failures).",
+  read_auth_rejections:
+    "Total read-surface (GET/HEAD /api/* and /metrics) requests rejected with 401, grouped by reason (missing, malformed, mismatch, unconfigured).",
 };
 
 const HISTOGRAM_HELP: Record<HistogramName, string> = {
@@ -102,7 +110,7 @@ function formatLabels(labels: Labels | undefined): string {
 }
 
 function formatLabelsWithLe(labels: Labels | undefined, le: string): string {
-  const merged: Labels = { ...(labels ?? {}), le };
+  const merged: Labels = { ...labels, le };
   return formatLabels(merged);
 }
 

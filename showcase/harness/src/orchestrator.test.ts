@@ -1,4 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  vi,
+} from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import yaml from "js-yaml";
 import { promises as fs } from "node:fs";
@@ -6,6 +15,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 import net from "node:net";
+import http from "node:http";
+import { execFile } from "node:child_process";
+import { isVisibleAsciiToken } from "./http/auth.js";
 import {
   boot,
   buildCronProbeResolver,
@@ -66,6 +78,10 @@ import {
   E2E_SMOKE_DRIVER_KIND,
 } from "./fleet/worker/payload-mapper.js";
 import type { WorkerRegistryReadPb } from "./orchestrator.js";
+import type * as OrchestratorExports from "./orchestrator.js";
+
+// The module shape returned by `await import("./orchestrator.js")`.
+type OrchestratorModule = typeof OrchestratorExports;
 import type { State, ProbeResult, Logger } from "./types/index.js";
 import type {
   StatusWriter,
@@ -129,6 +145,23 @@ afterEach(() => {
   vi.doUnmock("./fleet/queue-client.js");
   vi.doUnmock("./writers/status-writer.js");
   vi.doUnmock("./fleet/control-plane/result-consumer.js");
+});
+
+// The read surface (GET /api/* and /metrics) requires `OPS_READ_TOKEN`,
+// which both boot paths read from env. These hooks are at module scope and
+// apply to the whole file: every booted server in this file has a read
+// token, and booted-server GETs send READ_AUTH. Tests that need a different
+// value override it per test.
+const TEST_READ_TOKEN = "test-read-token";
+const READ_AUTH = { Authorization: `Bearer ${TEST_READ_TOKEN}` };
+let prevReadToken: string | undefined;
+beforeAll(() => {
+  prevReadToken = process.env.OPS_READ_TOKEN;
+  process.env.OPS_READ_TOKEN = TEST_READ_TOKEN;
+});
+afterAll(() => {
+  if (prevReadToken === undefined) delete process.env.OPS_READ_TOKEN;
+  else process.env.OPS_READ_TOKEN = prevReadToken;
 });
 
 async function pickPort(): Promise<number> {
@@ -1810,7 +1843,9 @@ describe("orchestrator /api/probes wiring (F1)", () => {
     });
     stopFn = booted.stop;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       probes: Array<{
@@ -2038,7 +2073,9 @@ describe("orchestrator probe unregister failure preserves config (CR-A2.2)", () 
     stopFn = booted.stop;
 
     // Sanity: probe shows with proper kind + config initially.
-    const beforeRes = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const beforeRes = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(beforeRes.status).toBe(200);
     const beforeBody = (await beforeRes.json()) as {
       probes: Array<{
@@ -2070,7 +2107,9 @@ describe("orchestrator probe unregister failure preserves config (CR-A2.2)", () 
     // is preserved (kind: "smoke", timeout_ms: 12345). Pre-fix, the
     // sync probeConfigs.delete would have nuked the config so kind
     // would render as "unknown" with timeout_ms: null.
-    const afterRes = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const afterRes = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(afterRes.status).toBe(200);
     const afterBody = (await afterRes.json()) as {
       probes: Array<{
@@ -2146,7 +2185,9 @@ describe("orchestrator OPS_TRIGGER_TOKEN empty-string handling (R2-B.3)", () => 
     });
     stopFn = booted.stop;
     // Router NOT mounted → /api/probes 404s.
-    const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(res.status).toBe(404);
   });
 
@@ -2159,7 +2200,9 @@ describe("orchestrator OPS_TRIGGER_TOKEN empty-string handling (R2-B.3)", () => 
     });
     stopFn = booted.stop;
     // Router mounted → /api/probes 200s (no probes registered → empty list).
-    const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
     expect(res.status).toBe(200);
   });
 
@@ -2178,11 +2221,11 @@ describe("orchestrator OPS_TRIGGER_TOKEN empty-string handling (R2-B.3)", () => 
       bootstrapWindowMs: 0,
     });
     stopFn = booted.stop;
-    // GET /api/probes is unauthenticated (the bearer-auth middleware only
-    // mounts on the trigger sub-routes), so 200 there only proves the
-    // router was mounted. Hit a trigger endpoint with the trimmed value
-    // and assert a non-401 response — the body may be 404 (no such probe)
-    // but it MUST NOT be 401, which is the symptom the fix prevents.
+    // GET /api/probes is gated by the read token, not the trigger token,
+    // so 200 there only proves the router was mounted. Hit a trigger
+    // endpoint with the trimmed value and assert a non-401 response — the
+    // body may be 404 (no such probe) but it MUST NOT be 401, which is the
+    // symptom the fix prevents.
     const res = await fetch(
       `http://127.0.0.1:${port}/api/probes/probe:does-not-exist/trigger`,
       {
@@ -2253,6 +2296,838 @@ describe("orchestrator R3-F1: loadOpsTriggerToken fail-loud helper", () => {
     process.env.OPS_TRIGGER_TOKEN = "real-token";
     const orchMod = await import("./orchestrator.js");
     expect(orchMod.loadOpsTriggerToken()).toBe("real-token");
+  });
+
+  it.each([
+    ["a code point above 0xFF", "trig☃x"],
+    ["an inner LF", "trig-a\nb"],
+    ["an inner CR", "trig-a\rb"],
+    // 0x80-0xFF boots under a "header-safe" rule, but curl sends UTF-8 and
+    // Node decodes Latin-1, so curl would get 401 on every trigger.
+    ["Latin-1 ö", "trig-tök"],
+    ["0x80", "trig-a\u0080b"],
+    ["NBSP 0xA0", "trig-a b"],
+    ["DEL 0x7F", "trig-a\u007fb"],
+    ["0x01", "trig-a\u0001b"],
+    ["an inner space", "trig-a b"],
+    ["an inner TAB", "trig-a\tb"],
+  ])(
+    "throws fail-loud when OPS_TRIGGER_TOKEN contains %s (outside visible ASCII)",
+    async (_label, value) => {
+      process.env.OPS_TRIGGER_TOKEN = value;
+      const orchMod = await import("./orchestrator.js");
+      const error = vi.fn();
+      const fakeLogger = { ...logger, error };
+      expect(() => orchMod.loadOpsTriggerToken(fakeLogger)).toThrow(
+        /OPS_TRIGGER_TOKEN contains characters outside visible ASCII \(0x21-0x7E\)/,
+      );
+      expect(error).toHaveBeenCalledWith(
+        "orchestrator.FATAL-CONFIG",
+        expect.anything(),
+      );
+      expectNotLogged(error.mock.calls, value);
+    },
+  );
+});
+
+/**
+ * Every string reachable from `value` (logger call arguments), read raw.
+ * "Never logs the token" checks use this instead of
+ * `JSON.stringify(mock.calls)`: stringify escapes control characters, so a
+ * leaked token containing LF, CR or another C0 character would not match.
+ */
+function rawStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") out.push(value);
+  else if (Array.isArray(value)) {
+    for (const v of value) rawStrings(v, out);
+  } else if (value !== null && typeof value === "object") {
+    for (const v of Object.values(value)) rawStrings(v, out);
+  }
+  return out;
+}
+
+function expectNotLogged(calls: unknown[][], secret: string): void {
+  for (const s of rawStrings(calls)) expect(s).not.toContain(secret);
+}
+
+/**
+ * Resolve OPS_READ_TOKEN from env the way both boot paths do: the trigger
+ * token and the webhook secrets come from their own loaders and are passed
+ * in as the values the routes use.
+ */
+function loadReadTokenFromEnv(
+  orchMod: OrchestratorModule,
+  logger_: Logger = logger,
+): string | undefined {
+  return orchMod.loadOpsReadToken(
+    {
+      triggerToken: orchMod.loadOpsTriggerToken(logger_),
+      webhookSecrets: orchMod.loadWebhookSecrets(logger_),
+    },
+    logger_,
+  );
+}
+
+/**
+ * Cross-surface token contract: one table, every surface that consumes a
+ * bearer token from env must give the same accept/refuse verdict.
+ *
+ * Surfaces checked here: isVisibleAsciiToken (http/auth.ts, the rule),
+ * OPS_READ_TOKEN boot, OPS_TRIGGER_TOKEN boot, and scripts/load-test.ts run
+ * as a real subprocess. The shell-dashboard ops proxy is a separate package;
+ * it keeps a COPY of this table in
+ * shell-dashboard/src/app/api/ops/[...path]/route.test.ts
+ * ("cross-surface token contract"). Keep the two in step.
+ *
+ * A refusing surface must name the variable and never print the value.
+ * There is no NUL row: a process env value cannot carry NUL.
+ */
+const TOKEN_CONTRACT: readonly [
+  label: string,
+  value: string,
+  accepted: boolean,
+][] = [
+  ["valid", "good-token", true],
+  ["padded", "  good-token  ", true],
+  ["blank", "   ", false],
+  ["inner SP", "SECRETHEAD SECRETTAIL", false],
+  ["inner TAB", "SECRETHEAD\tSECRETTAIL", false],
+  ["LF", "SECRETHEAD\nSECRETTAIL", false],
+  ["CR", "SECRETHEAD\rSECRETTAIL", false],
+  ["0x01", "SECRETHEAD\u0001SECRETTAIL", false],
+  ["DEL", "SECRETHEAD\u007fSECRETTAIL", false],
+  ["Latin-1 é", "SECRETHEADéSECRETTAIL", false],
+  ["NEL U+0085", "SECRETHEAD\u0085SECRETTAIL", false],
+  ["above 0xFF €", "SECRETHEAD€SECRETTAIL", false],
+];
+
+const HARNESS_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+
+function expectNoTokenText(text: string): void {
+  expect(text).not.toContain("SECRETHEAD");
+  expect(text).not.toContain("SECRETTAIL");
+}
+
+function runLoadTest(
+  token: string,
+  url: string,
+): Promise<{ code: number; output: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      path.join(HARNESS_ROOT, "node_modules/.bin/tsx"),
+      ["scripts/load-test.ts", "--url", url],
+      {
+        cwd: HARNESS_ROOT,
+        env: {
+          ...process.env,
+          OPS_READ_TOKEN: token,
+          LOAD_TEST_KEYS: "1",
+          LOAD_TEST_ITERATIONS: "1",
+        },
+        timeout: 60_000,
+      },
+      (err, stdout, stderr) => {
+        const code =
+          err && typeof err.code === "number" ? err.code : err ? -1 : 0;
+        resolve({ code, output: `${stdout}${stderr}` });
+      },
+    );
+  });
+}
+
+describe("cross-surface token contract", () => {
+  let prevRead: string | undefined;
+  let prevTrigger: string | undefined;
+  let server: http.Server;
+  let url: string;
+
+  beforeAll(async () => {
+    server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("ok");
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  beforeEach(() => {
+    prevRead = process.env.OPS_READ_TOKEN;
+    prevTrigger = process.env.OPS_TRIGGER_TOKEN;
+  });
+
+  afterEach(() => {
+    if (prevRead === undefined) delete process.env.OPS_READ_TOKEN;
+    else process.env.OPS_READ_TOKEN = prevRead;
+    if (prevTrigger === undefined) delete process.env.OPS_TRIGGER_TOKEN;
+    else process.env.OPS_TRIGGER_TOKEN = prevTrigger;
+  });
+
+  it.each(TOKEN_CONTRACT)(
+    "%s: the rule, both boots and load-test agree",
+    async (_label, value, accepted) => {
+      expect(isVisibleAsciiToken(value.trim())).toBe(accepted);
+
+      const orchMod = await import("./orchestrator.js");
+
+      // Read token boot.
+      process.env.OPS_READ_TOKEN = value;
+      const readError = vi.fn();
+      let readThrown = "";
+      try {
+        orchMod.loadOpsReadToken(
+          { triggerToken: undefined, webhookSecrets: [] },
+          { ...logger, error: readError },
+        );
+      } catch (err) {
+        readThrown = (err as Error).message;
+      }
+      expect(readThrown === "").toBe(accepted);
+
+      // Trigger token boot.
+      process.env.OPS_TRIGGER_TOKEN = value;
+      const triggerError = vi.fn();
+      let triggerThrown = "";
+      try {
+        orchMod.loadOpsTriggerToken({ ...logger, error: triggerError });
+      } catch (err) {
+        triggerThrown = (err as Error).message;
+      }
+      expect(triggerThrown === "").toBe(accepted);
+
+      // load-test, as a real subprocess against a loopback 200 stub.
+      const run = await runLoadTest(value, url);
+      expect(run.code).toBe(accepted ? 0 : 2);
+
+      if (!accepted) {
+        expect(readThrown).toMatch(/OPS_READ_TOKEN/);
+        expect(triggerThrown).toMatch(/OPS_TRIGGER_TOKEN/);
+        expect(run.output).toMatch(/OPS_READ_TOKEN is set but invalid/);
+        expectNoTokenText(readThrown);
+        expectNoTokenText(triggerThrown);
+        expectNoTokenText(run.output);
+        expectNotLogged(readError.mock.calls, "SECRETHEAD");
+        expectNotLogged(triggerError.mock.calls, "SECRETHEAD");
+      }
+    },
+    90_000,
+  );
+});
+
+describe("orchestrator loadOpsReadToken", () => {
+  let prevToken: string | undefined;
+  let prevTriggerToken: string | undefined;
+
+  beforeEach(() => {
+    prevToken = process.env.OPS_READ_TOKEN;
+    prevTriggerToken = process.env.OPS_TRIGGER_TOKEN;
+    delete process.env.OPS_TRIGGER_TOKEN;
+  });
+
+  afterEach(() => {
+    if (prevToken === undefined) delete process.env.OPS_READ_TOKEN;
+    else process.env.OPS_READ_TOKEN = prevToken;
+    if (prevTriggerToken === undefined) delete process.env.OPS_TRIGGER_TOKEN;
+    else process.env.OPS_TRIGGER_TOKEN = prevTriggerToken;
+  });
+
+  // Every refusal must name the variable but never print the token value,
+  // in the log metadata or in the thrown message.
+  function expectRefusal(
+    orchMod: OrchestratorModule,
+    pattern: RegExp,
+    secret: string,
+  ): void {
+    const error = vi.fn();
+    const fakeLogger = { ...logger, error };
+    let thrown: unknown;
+    try {
+      loadReadTokenFromEnv(orchMod, fakeLogger);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    const message = (thrown as Error).message;
+    expect(message).toMatch(pattern);
+    expect(message).not.toContain(secret);
+    expect(error).toHaveBeenCalledWith(
+      "orchestrator.FATAL-CONFIG",
+      expect.anything(),
+    );
+    expectNotLogged(error.mock.calls, secret);
+  }
+
+  it("throws fail-loud when OPS_READ_TOKEN equals OPS_TRIGGER_TOKEN", async () => {
+    process.env.OPS_TRIGGER_TOKEN = "shared-secret-tok";
+    process.env.OPS_READ_TOKEN = "shared-secret-tok";
+    const orchMod = await import("./orchestrator.js");
+    expectRefusal(
+      orchMod,
+      /OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/,
+      "shared-secret-tok",
+    );
+  });
+
+  it("compares the two tokens after trimming", async () => {
+    process.env.OPS_TRIGGER_TOKEN = " shared-secret-tok\t";
+    process.env.OPS_READ_TOKEN = "  shared-secret-tok ";
+    const orchMod = await import("./orchestrator.js");
+    expectRefusal(
+      orchMod,
+      /OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/,
+      "shared-secret-tok",
+    );
+  });
+
+  it("returns the read token when it differs from OPS_TRIGGER_TOKEN", async () => {
+    process.env.OPS_TRIGGER_TOKEN = "trigger-tok";
+    process.env.OPS_READ_TOKEN = "read-tok";
+    const orchMod = await import("./orchestrator.js");
+    expect(loadReadTokenFromEnv(orchMod)).toBe("read-tok");
+  });
+
+  it.each([
+    ["SHARED_SECRET", "SHARED_SECRET"],
+    ["SHARED_SECRET_PREV", "SHARED_SECRET_PREV"],
+  ])(
+    "throws fail-loud when OPS_READ_TOKEN equals %s (an HMAC webhook secret)",
+    async (_label, secretVar) => {
+      vi.stubEnv("SHARED_SECRET", "unrelated-hmac-secret");
+      vi.stubEnv(secretVar, " hmac-and-read-tok ");
+      process.env.OPS_READ_TOKEN = "hmac-and-read-tok";
+      try {
+        const orchMod = await import("./orchestrator.js");
+        expectRefusal(
+          orchMod,
+          /OPS_READ_TOKEN must differ from SHARED_SECRET and SHARED_SECRET_PREV/,
+          "hmac-and-read-tok",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("returns the read token when it differs from both HMAC secrets", async () => {
+    process.env.OPS_READ_TOKEN = "read-tok";
+    const orchMod = await import("./orchestrator.js");
+    expect(
+      orchMod.loadOpsReadToken({
+        triggerToken: "trigger-tok",
+        webhookSecrets: ["hmac-a", "hmac-b"],
+      }),
+    ).toBe("read-tok");
+  });
+
+  // The guard compares against the values the routes use (passed in by the
+  // boot path), not a fresh read of the environment.
+  it("compares against the effective trigger token it is given, not env", async () => {
+    delete process.env.OPS_TRIGGER_TOKEN;
+    process.env.OPS_READ_TOKEN = "effective-tok";
+    const orchMod = await import("./orchestrator.js");
+    expect(() =>
+      orchMod.loadOpsReadToken(
+        { triggerToken: "effective-tok", webhookSecrets: [] },
+        { ...logger, error: vi.fn() },
+      ),
+    ).toThrow(/OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/);
+    process.env.OPS_TRIGGER_TOKEN = "effective-tok";
+    expect(
+      orchMod.loadOpsReadToken({ triggerToken: undefined, webhookSecrets: [] }),
+    ).toBe("effective-tok");
+  });
+
+  it("compares against the effective webhook secrets it is given, not env", async () => {
+    vi.stubEnv("SHARED_SECRET", "env-only-secret");
+    process.env.OPS_READ_TOKEN = "env-only-secret";
+    try {
+      const orchMod = await import("./orchestrator.js");
+      expect(
+        orchMod.loadOpsReadToken({
+          triggerToken: undefined,
+          webhookSecrets: [],
+        }),
+      ).toBe("env-only-secret");
+      expect(() =>
+        orchMod.loadOpsReadToken(
+          { triggerToken: undefined, webhookSecrets: ["env-only-secret"] },
+          { ...logger, error: vi.fn() },
+        ),
+      ).toThrow(/OPS_READ_TOKEN must differ from SHARED_SECRET/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["a code point above 0xFF", "read-tokĀx"],
+    ["an emoji (surrogate pair)", "read-tok\u{1F600}"],
+    ["an inner LF", "read-a\nb"],
+    ["an inner CR", "read-a\rb"],
+    // No NUL case: an env value cannot carry NUL (execve passes C strings,
+    // and Node truncates `process.env` assignments at the NUL), so it can
+    // never reach this check. `isHeaderSafe` rejects it all the same.
+    ["an inner DEL", "read-a\u007fb"],
+    ["an inner C0 control", "read-a\u0001b"],
+    // Latin-1 (0x80-0xFF): Node and fetch can send these, but curl and
+    // Prometheus send UTF-8 bytes, which Node decodes as Latin-1, so the
+    // token never matches on the wire.
+    ["a Latin-1 letter", "read-tok\u00e9n"],
+    ["an inner NBSP (U+00A0)", "read-tok\u00a0n"],
+    ["an inner NEL (U+0085)", "read-tok\u0085n"],
+    ["a trailing NEL (U+0085), which trim() keeps", "read-tok\u0085"],
+    ["an inner space", "read tok"],
+    ["an inner TAB", "read\ttok"],
+  ])(
+    "throws fail-loud when OPS_READ_TOKEN contains %s (not visible ASCII)",
+    async (_label, value) => {
+      process.env.OPS_READ_TOKEN = value;
+      const orchMod = await import("./orchestrator.js");
+      expectRefusal(
+        orchMod,
+        /OPS_READ_TOKEN contains characters outside visible ASCII \(0x21-0x7E\)/,
+        value.trim(),
+      );
+    },
+  );
+
+  it("accepts every visible ASCII character (0x21-0x7E)", async () => {
+    let all = "";
+    for (let code = 0x21; code <= 0x7e; code++) {
+      all += String.fromCharCode(code);
+    }
+    process.env.OPS_READ_TOKEN = all;
+    const orchMod = await import("./orchestrator.js");
+    expect(loadReadTokenFromEnv(orchMod)).toBe(all);
+  });
+
+  it("returns undefined and logs an error when OPS_READ_TOKEN is unset (reads fail closed)", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    const orchMod = await import("./orchestrator.js");
+    const error = vi.fn();
+    const fakeLogger = { ...logger, error };
+    expect(loadReadTokenFromEnv(orchMod, fakeLogger)).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(
+      "orchestrator.read-auth-unconfigured",
+      expect.anything(),
+    );
+    // A `msg` key in the metadata would replace the event name in the
+    // emitted JSON line (logger.ts spreads meta after `msg`), hiding the
+    // grep target `orchestrator.read-auth-unconfigured`.
+    expect(error.mock.calls[0]?.[1]).not.toHaveProperty("msg");
+  });
+
+  it.each([
+    ["whitespace-only", "   "],
+    ["exactly empty", ""],
+  ])(
+    "throws fail-loud and logs FATAL-CONFIG when OPS_READ_TOKEN is %s",
+    async (_label, value) => {
+      process.env.OPS_READ_TOKEN = value;
+      const orchMod = await import("./orchestrator.js");
+      const error = vi.fn();
+      const fakeLogger = { ...logger, error };
+      expect(() => loadReadTokenFromEnv(orchMod, fakeLogger)).toThrow(
+        /OPS_READ_TOKEN.*empty/i,
+      );
+      expect(error).toHaveBeenCalledWith(
+        "orchestrator.FATAL-CONFIG",
+        expect.objectContaining({
+          reason: expect.stringMatching(/OPS_READ_TOKEN/),
+        }),
+      );
+    },
+  );
+
+  it("returns the trimmed token", async () => {
+    process.env.OPS_READ_TOKEN = "  read-abc  ";
+    const orchMod = await import("./orchestrator.js");
+    expect(loadReadTokenFromEnv(orchMod)).toBe("read-abc");
+  });
+});
+
+/**
+ * The config loaders log through the REAL logger, which writes one JSON line
+ * per call with the event name in `msg` and spreads the metadata AFTER it
+ * (logger.ts `emit`). A `msg` key in the metadata therefore replaces the
+ * event name, and `orchestrator.FATAL-CONFIG` /
+ * `orchestrator.read-auth-unconfigured` vanish from the logs. These tests
+ * parse the emitted line and assert on the event key itself.
+ */
+describe("orchestrator config loaders keep their event key in the emitted log line", () => {
+  const ENV_KEYS = [
+    "OPS_READ_TOKEN",
+    "OPS_TRIGGER_TOKEN",
+    "NODE_ENV",
+    "POCKETBASE_URL",
+    "HARNESS_ALLOW_NO_PB_URL",
+    "SHARED_SECRET",
+    "SHARED_SECRET_PREV",
+    "HARNESS_ALLOW_NO_SECRET",
+  ] as const;
+  let saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    saved = {};
+    for (const k of ENV_KEYS) saved[k] = process.env[k];
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const k of ENV_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+
+  // Runs `run` with stderr captured and returns the parsed JSON log lines.
+  // `outcome` states whether `run` must throw (a boot refusal) or return;
+  // a refusal that stops throwing fails the test here. Only this helper's
+  // own stderr spy is restored, never other spies.
+  function emittedLines(
+    run: () => unknown,
+    outcome: "throws" | "returns",
+  ): Array<Record<string, unknown>> {
+    const chunks: string[] = [];
+    const stderrSpy = vi
+      .spyOn(process.stderr, "write")
+      .mockImplementation((chunk: string | Uint8Array): boolean => {
+        chunks.push(String(chunk));
+        return true;
+      });
+    let thrown: unknown;
+    try {
+      run();
+    } catch (err) {
+      thrown = err;
+    } finally {
+      stderrSpy.mockRestore();
+    }
+    if (outcome === "throws") expect(thrown).toBeInstanceOf(Error);
+    else expect(thrown).toBeUndefined();
+    return chunks
+      .join("")
+      .split("\n")
+      .filter((l) => l.trim().startsWith("{"))
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  }
+
+  it("OPS_READ_TOKEN unset -> msg is orchestrator.read-auth-unconfigured", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    const orchMod = await import("./orchestrator.js");
+    const lines = emittedLines(() => loadReadTokenFromEnv(orchMod), "returns");
+    expect(lines.map((l) => l.msg)).toContain(
+      "orchestrator.read-auth-unconfigured",
+    );
+  });
+
+  it.each<[string, () => void, (m: OrchestratorModule) => unknown]>([
+    [
+      "OPS_READ_TOKEN blank",
+      () => {
+        process.env.OPS_READ_TOKEN = "  ";
+      },
+      (m) => loadReadTokenFromEnv(m),
+    ],
+    [
+      "OPS_READ_TOKEN equal to OPS_TRIGGER_TOKEN",
+      () => {
+        process.env.OPS_READ_TOKEN = "same-tok";
+        process.env.OPS_TRIGGER_TOKEN = "same-tok";
+      },
+      (m) => loadReadTokenFromEnv(m),
+    ],
+    [
+      "OPS_READ_TOKEN not header-safe",
+      () => {
+        process.env.OPS_READ_TOKEN = "read-a\nb";
+      },
+      (m) => loadReadTokenFromEnv(m),
+    ],
+    [
+      "OPS_TRIGGER_TOKEN blank",
+      () => {
+        process.env.OPS_TRIGGER_TOKEN = "";
+      },
+      (m) => m.loadOpsTriggerToken(),
+    ],
+    [
+      "POCKETBASE_URL missing in a deployable mode",
+      () => {
+        process.env.NODE_ENV = "production";
+        delete process.env.POCKETBASE_URL;
+        delete process.env.HARNESS_ALLOW_NO_PB_URL;
+      },
+      (m) => m.loadPocketbaseUrl(),
+    ],
+    [
+      "SHARED_SECRET missing in a deployable mode",
+      () => {
+        process.env.NODE_ENV = "production";
+        delete process.env.SHARED_SECRET;
+        delete process.env.SHARED_SECRET_PREV;
+        delete process.env.HARNESS_ALLOW_NO_SECRET;
+      },
+      (m) => m.loadWebhookSecrets(),
+    ],
+  ])("%s -> msg is orchestrator.FATAL-CONFIG", async (_label, arrange, act) => {
+    arrange();
+    const orchMod = await import("./orchestrator.js");
+    // Every case here is a boot refusal: it must throw, not only log.
+    const lines = emittedLines(() => act(orchMod), "throws");
+    const fatal = lines.filter((l) => l.msg === "orchestrator.FATAL-CONFIG");
+    expect(fatal).toHaveLength(1);
+    expect(typeof fatal[0]?.reason).toBe("string");
+  });
+});
+
+/**
+ * Read auth through a REAL booted server (worker `boot()` path), not only
+ * through the `loadOpsReadToken` helper: the unset-token boot logs
+ * `orchestrator.read-auth-unconfigured` and keeps `/health` public, a GET
+ * without the bearer gets 401, and invalid token configs refuse to boot.
+ */
+describe("orchestrator boot read-auth wiring", () => {
+  let tempDir: string;
+  let port = 0;
+  let stopFn: (() => Promise<void>) | null = null;
+  let prevBootReadToken: string | undefined;
+  let prevTriggerToken: string | undefined;
+
+  beforeEach(async () => {
+    tempDir = await mkTempConfigDir();
+    port = await pickPort();
+    prevBootReadToken = process.env.OPS_READ_TOKEN;
+    prevTriggerToken = process.env.OPS_TRIGGER_TOKEN;
+    process.env.OPS_TRIGGER_TOKEN = "boot-trigger-tok";
+  });
+
+  afterEach(async () => {
+    if (stopFn) {
+      await stopFn();
+      stopFn = null;
+    }
+    vi.restoreAllMocks();
+    await fs.rm(tempDir, { recursive: true, force: true });
+    if (prevBootReadToken === undefined) delete process.env.OPS_READ_TOKEN;
+    else process.env.OPS_READ_TOKEN = prevBootReadToken;
+    if (prevTriggerToken === undefined) delete process.env.OPS_TRIGGER_TOKEN;
+    else process.env.OPS_TRIGGER_TOKEN = prevTriggerToken;
+  });
+
+  it("boots with OPS_READ_TOKEN unset: logs read-auth-unconfigured, serves /health, 401s reads", async () => {
+    delete process.env.OPS_READ_TOKEN;
+    const errorSpy = vi.spyOn(logger, "error");
+    const booted = await boot({
+      configDir: tempDir,
+      port,
+      bootstrapWindowMs: 0,
+    });
+    stopFn = booted.stop;
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "orchestrator.read-auth-unconfigured",
+      expect.anything(),
+    );
+
+    // /health stays public: it answers (200 or 503 depending on PB) with
+    // its JSON body, never 401.
+    const health = await fetch(`http://127.0.0.1:${port}/health`);
+    expect(health.status).not.toBe(401);
+    const body = (await health.json()) as { loop?: unknown };
+    expect(body).toHaveProperty("loop");
+
+    // With no read token configured, every read fails closed, even one
+    // that presents a bearer.
+    const noAuth = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    expect(noAuth.status).toBe(401);
+    const withAuth = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
+    expect(withAuth.status).toBe(401);
+  });
+
+  it("a booted server answers a GET without the read token with 401, and with it 200", async () => {
+    process.env.OPS_READ_TOKEN = TEST_READ_TOKEN;
+    const booted = await boot({
+      configDir: tempDir,
+      port,
+      bootstrapWindowMs: 0,
+    });
+    stopFn = booted.stop;
+
+    const noAuth = await fetch(`http://127.0.0.1:${port}/api/probes`);
+    expect(noAuth.status).toBe(401);
+    const wrongAuth = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: { Authorization: "Bearer boot-trigger-tok" },
+    });
+    expect(wrongAuth.status).toBe(401);
+    const withAuth = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+      headers: READ_AUTH,
+    });
+    expect(withAuth.status).toBe(200);
+  });
+
+  it("refuses to boot when OPS_READ_TOKEN equals OPS_TRIGGER_TOKEN", async () => {
+    process.env.OPS_READ_TOKEN = " boot-trigger-tok ";
+    await expect(
+      boot({ configDir: tempDir, port, bootstrapWindowMs: 0 }),
+    ).rejects.toThrow(/OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/);
+  });
+
+  it("refuses to boot when OPS_READ_TOKEN equals SHARED_SECRET", async () => {
+    vi.stubEnv("SHARED_SECRET", "boot-hmac-and-read-tok");
+    process.env.OPS_READ_TOKEN = "boot-hmac-and-read-tok";
+    try {
+      await expect(
+        boot({ configDir: tempDir, port, bootstrapWindowMs: 0 }),
+      ).rejects.toThrow(/OPS_READ_TOKEN must differ from SHARED_SECRET/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["an inner LF", "read-a\nb"],
+    ["a Latin-1 letter", "read-tok\u00e9n"],
+  ])(
+    "refuses to boot when OPS_READ_TOKEN contains %s",
+    async (_label, value) => {
+      process.env.OPS_READ_TOKEN = value;
+      await expect(
+        boot({ configDir: tempDir, port, bootstrapWindowMs: 0 }),
+      ).rejects.toThrow(/OPS_READ_TOKEN contains characters outside visible/);
+    },
+  );
+});
+
+/**
+ * The same read-auth checks through the control-plane boot path
+ * (`runControlPlane`), which is the production role that serves the read
+ * surface. Without these, `runControlPlane` could read OPS_READ_TOKEN from
+ * env directly (skipping `loadOpsReadToken`) and every other test would
+ * still pass.
+ */
+describe("orchestrator runControlPlane read-auth wiring", () => {
+  let alertsDir: string;
+  let port = 0;
+  let stopFn: (() => Promise<void>) | null = null;
+
+  beforeEach(async () => {
+    port = await pickPort();
+    alertsDir = await fs.mkdtemp(path.join(os.tmpdir(), "harness-cp-read-"));
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("OPS_TRIGGER_TOKEN", "cp-trigger-tok");
+    vi.stubEnv("SHARED_SECRET", "cp-hmac-secret");
+  });
+
+  afterEach(async () => {
+    if (stopFn) {
+      await stopFn().catch(() => undefined);
+      stopFn = null;
+    }
+    await fs.rm(alertsDir, { recursive: true, force: true });
+    vi.resetModules();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.doUnmock("./storage/pb-client.js");
+  });
+
+  async function startControlPlane(orchMod: OrchestratorModule): Promise<void> {
+    const handle = await orchMod.runControlPlane(
+      { role: "control-plane", poolCount: 1 },
+      { port, configDir: alertsDir, fleetEnumerate: async () => [] },
+    );
+    stopFn = handle.stop;
+  }
+
+  it.each<[string, string, RegExp]>([
+    ["blank", "   ", /OPS_READ_TOKEN.*empty/i],
+    [
+      "equal to OPS_TRIGGER_TOKEN",
+      " cp-trigger-tok ",
+      /OPS_READ_TOKEN must differ from OPS_TRIGGER_TOKEN/,
+    ],
+    [
+      "equal to SHARED_SECRET",
+      "cp-hmac-secret",
+      /OPS_READ_TOKEN must differ from SHARED_SECRET/,
+    ],
+    [
+      "not header-safe (inner LF)",
+      "read-a\nb",
+      /OPS_READ_TOKEN contains characters outside visible/,
+    ],
+    [
+      "Latin-1",
+      "read-tokén",
+      /OPS_READ_TOKEN contains characters outside visible/,
+    ],
+  ])(
+    "refuses to boot when OPS_READ_TOKEN is %s",
+    async (_label, value, pattern) => {
+      vi.stubEnv("OPS_READ_TOKEN", value);
+      const orchMod = await import("./orchestrator.js");
+      await expect(startControlPlane(orchMod)).rejects.toThrow(pattern);
+    },
+  );
+
+  it("boots with OPS_READ_TOKEN unset and answers every read with 401", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", undefined as unknown as string);
+    vi.resetModules();
+    vi.doMock("./storage/pb-client.js", async () => {
+      const actual = await vi.importActual<
+        typeof import("./storage/pb-client.js")
+      >("./storage/pb-client.js");
+      return {
+        ...actual,
+        createPbClient: () => ({
+          health: async () => true,
+          getOne: async () => null,
+          getFirst: async () => null,
+          getList: async () => ({ items: [] }),
+        }),
+      };
+    });
+    // After resetModules, the orchestrator imports a fresh logger module;
+    // spy on that instance, not the file-level `logger` import.
+    const logMod = await import("./logger.js");
+    const errorSpy = vi.spyOn(logMod.logger, "error");
+    const orchMod = await import("./orchestrator.js");
+    await startControlPlane(orchMod);
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "orchestrator.read-auth-unconfigured",
+      expect.anything(),
+    );
+    for (const p of ["/metrics", "/api/runs", "/api/matrix"]) {
+      const noAuth = await fetch(`http://127.0.0.1:${port}${p}`);
+      expect(noAuth.status).toBe(401);
+      const withAuth = await fetch(`http://127.0.0.1:${port}${p}`, {
+        headers: READ_AUTH,
+      });
+      expect(withAuth.status).toBe(401);
+    }
+  });
+
+  it("boots with a valid OPS_READ_TOKEN and gates /metrics on it", async () => {
+    vi.stubEnv("OPS_READ_TOKEN", ` ${TEST_READ_TOKEN} `);
+    const orchMod = await import("./orchestrator.js");
+    await startControlPlane(orchMod);
+    const noAuth = await fetch(`http://127.0.0.1:${port}/metrics`);
+    expect(noAuth.status).toBe(401);
+    const withAuth = await fetch(`http://127.0.0.1:${port}/metrics`, {
+      headers: READ_AUTH,
+    });
+    expect(withAuth.status).toBe(200);
   });
 });
 
@@ -5301,7 +6176,9 @@ describe("orchestrator runControlPlane in-process HTTP probes", () => {
         { port, configDir: alertsDir, fleetEnumerate: async () => [] },
       );
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+        const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+          headers: READ_AUTH,
+        });
         expect(res.status).toBe(200);
         const body = (await res.json()) as { probes: Array<{ id: string }> };
         const ids = body.probes.map((p) => p.id).sort();
@@ -5444,7 +6321,9 @@ describe("orchestrator runControlPlane in-process HTTP probes", () => {
       );
       try {
         // Router not mounted → /api/probes returns Hono's default 404.
-        const res = await fetch(`http://127.0.0.1:${port}/api/probes`);
+        const res = await fetch(`http://127.0.0.1:${port}/api/probes`, {
+          headers: READ_AUTH,
+        });
         expect(res.status).toBe(404);
       } finally {
         await handle.stop();

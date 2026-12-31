@@ -12,6 +12,7 @@ import { registerMatrixRoute } from "./matrix.js";
 import { registerCompatibilityRoutes } from "./compatibility.js";
 import { loadRegistryDoc } from "../fleet/control-plane/d0-gone-monitor.js";
 import { renderPrometheus } from "./metrics.js";
+import { readBearerAuth } from "./auth.js";
 import type { MetricsRegistry } from "./metrics.js";
 
 export interface ServerDeps {
@@ -81,16 +82,21 @@ export interface ServerDeps {
    * Optional `/api/probes` wiring. When supplied, the three probe routes
    * (list / detail / trigger) are mounted; absent, the routes return
    * Hono's default 404 so older test setups that only need `/health`
-   * don't have to thread the full scheduler through. The orchestrator
-   * always supplies this in production.
+   * don't have to thread the full scheduler through. The 404 is seen only
+   * after read auth: a GET without a valid read token gets 401 first. The
+   * orchestrator always supplies this in production.
    */
   probes?: ProbesRouteDeps;
   /**
    * Optional `/api/runs*` wiring (§5.2). Optional at the TYPE level only
    * because worker-role/boot callers omit it — the CP role ALWAYS supplies
-   * it, and unlike `probes` there is deliberately NO token coupling: the
-   * fleet-runs router has no mutating route, so the §5.2 unconditional-mount
-   * guarantee is enforced at the orchestrator's CP call site.
+   * it. Unlike `probes`, mounting does not depend on the trigger token: the
+   * three read-only GETs are always mounted (the §5.2 unconditional-mount
+   * guarantee, enforced at the orchestrator's CP call site) and sit behind
+   * `readToken` like every other `/api/*` read. The one mutating route,
+   * `POST /api/runs/:family/trigger`, is mounted only when
+   * `fleetRuns.triggerToken` (OPS_TRIGGER_TOKEN) is set, and it checks that
+   * token with its own bearer gate; the read token does not open it.
    */
   fleetRuns?: FleetRunsRouteDeps;
   /**
@@ -100,6 +106,15 @@ export interface ServerDeps {
    * of the already-exposed health surface can detect a wedged monitor.
    */
   fleetRunsLastEvaluatedAt?: () => number | null;
+  /**
+   * Bearer token for the read surface: GET/HEAD on `/api/*` and `/metrics`
+   * (production: `OPS_READ_TOKEN`). Unset means every read gets 401 — the
+   * read surface fails closed — and the first rejected read logs
+   * `http.read-auth-unconfigured`. A blank string or a non-string value
+   * makes `buildServer` throw. `/health` and the write routes are not
+   * affected.
+   */
+  readToken?: string;
 }
 
 export function buildServer(deps: ServerDeps): Hono {
@@ -118,6 +133,16 @@ export function buildServer(deps: ServerDeps): Hono {
   }
 
   const app = new Hono();
+
+  // Read auth MUST be registered before any route: Hono runs handlers in
+  // registration order, so a middleware added after a route never guards it.
+  // `/api/*` covers every current and future API read; `/health` stays
+  // public for the platform health check.
+  const readAuth = readBearerAuth(deps.readToken, deps.logger, {
+    metrics: deps.metrics,
+  });
+  app.use("/api/*", readAuth);
+  app.use("/metrics", readAuth);
 
   if (deps.bus && deps.webhookSecrets && deps.webhookSecrets.length > 0) {
     registerDeployWebhook(app, {
@@ -158,14 +183,10 @@ export function buildServer(deps: ServerDeps): Hono {
 
   if (deps.metrics) {
     const registry = deps.metrics;
-    // NOTE: `/metrics` is intentionally unauthenticated so in-cluster
-    // Prometheus scrapers can reach it without credential plumbing. If
-    // this service is ever exposed directly to the public internet, this
-    // route leaks internal counters (probe cadence, alert volume, HMAC
-    // failure rate) and must be locked down (e.g. private network ACL,
-    // reverse-proxy basic auth, or token-based auth). Tracked as a
-    // hardening item post-v1 rather than a default; until then, operators
-    // must keep this service behind Railway's private network.
+    // `/metrics` is behind the read bearer token (see readAuth above): the
+    // service has a public domain, and these counters (probe cadence, alert
+    // volume, HMAC failure rate) are internal. A scraper sends
+    // `Authorization: Bearer $OPS_READ_TOKEN`.
     app.get("/metrics", (c) => {
       const body = renderPrometheus(registry);
       return c.body(body, 200, { "Content-Type": "text/plain; version=0.0.4" });
