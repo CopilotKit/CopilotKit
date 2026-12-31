@@ -39,6 +39,7 @@ export const CopilotChatAudioRecorder = forwardRef<
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
+  const startingRef = useRef(false);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const animationIdRef = useRef<number | null>(null);
@@ -88,13 +89,20 @@ export const CopilotChatAudioRecorder = forwardRef<
 
   // Start recording
   const start = useCallback(async () => {
-    if (recorderState !== "idle") {
+    if (startingRef.current || recorderState !== "idle") {
       throw new AudioRecorderError("Recorder is already active");
     }
 
+    startingRef.current = true;
+    let owned = false;
     try {
       // Request microphone access
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (streamRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new AudioRecorderError("Recorder is already active");
+      }
+      owned = true;
       streamRef.current = stream;
 
       // Set up audio context for visualization
@@ -130,7 +138,12 @@ export const CopilotChatAudioRecorder = forwardRef<
       mediaRecorder.start(100);
       setRecorderState("recording");
     } catch (error) {
-      cleanup();
+      if (owned) {
+        cleanup();
+      }
+      if (error instanceof AudioRecorderError) {
+        throw error;
+      }
       if (error instanceof Error && error.name === "NotAllowedError") {
         throw new AudioRecorderError("Microphone permission denied");
       }
@@ -140,6 +153,8 @@ export const CopilotChatAudioRecorder = forwardRef<
       throw new AudioRecorderError(
         error instanceof Error ? error.message : "Failed to start recording",
       );
+    } finally {
+      startingRef.current = false;
     }
   }, [recorderState, cleanup]);
 
