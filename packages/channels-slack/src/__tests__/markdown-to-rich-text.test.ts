@@ -92,4 +92,21 @@ describe("truncateRuns", () => {
     ];
     expect(truncateRuns(runs, 5)).toEqual(runs);
   });
+
+  it("keeps a surrogate pair whole when the straddling run is cut", () => {
+    const bold = {
+      type: "text" as const,
+      text: "abc😀def",
+      style: { bold: true as const },
+    };
+    expect(truncateRuns([bold], 5)).toEqual([
+      { type: "text", text: "abc…", style: { bold: true } },
+    ]);
+    expect(truncateRuns([{ type: "text", text: "ab😀cdef" }], 5)).toEqual([
+      { type: "text", text: "ab😀…" },
+    ]);
+    expect(
+      truncateRuns([{ type: "link", url: ISSUE_URL, text: "ab😀cd" }], 4),
+    ).toEqual([{ type: "link", url: ISSUE_URL, text: "ab…" }]);
+  });
 });

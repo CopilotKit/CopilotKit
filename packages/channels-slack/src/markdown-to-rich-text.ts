@@ -1,4 +1,5 @@
 import { markdownToMrkdwn } from "./markdown-to-mrkdwn.js";
+import { splitsSurrogatePair } from "./surrogate.js";
 
 /**
  * Inline character styles Slack's `rich_text` elements can carry. Omitted
@@ -112,7 +113,10 @@ export function truncateRuns(
     }
     // This run straddles the limit: keep budget-1 chars plus the ellipsis so
     // the cell lands at exactly `max`, then stop.
-    out.push(withText(run, text.slice(0, Math.max(0, budget - 1)) + "…"));
+    let cut = Math.max(0, budget - 1);
+    // Keep a surrogate pair whole rather than ending the cell with half of it.
+    if (splitsSurrogatePair(text, cut)) cut -= 1;
+    out.push(withText(run, text.slice(0, cut) + "…"));
     budget = 0;
   }
   return out;
