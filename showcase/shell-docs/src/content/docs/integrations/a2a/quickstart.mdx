@@ -19,10 +19,9 @@ Use this prompt to run the A2A starter with CopilotKit and verify a working conv
 Before you begin, you'll need the following:
 
 - A Google Gemini API key
-- Node.js 20+
+- Node.js 20+, which includes npm
 - Python 3.13+
 - [uv](https://docs.astral.sh/uv/)
-- Your favorite package manager
 
 ## Getting started
 
@@ -36,9 +35,13 @@ Before you begin, you'll need the following:
     <Step>
         ### Clone the A2A starter template
 
+        The starter is in the CopilotKit repository. These commands download only the starter folder and the repository's top-level files:
+
         ```bash
-        git clone https://github.com/copilotkit/with-a2a-a2ui.git
-        cd with-a2a-a2ui
+        git clone --depth 1 --filter=blob:none --sparse https://github.com/CopilotKit/CopilotKit.git
+        cd CopilotKit
+        git sparse-checkout set examples/integrations/a2a-a2ui
+        cd examples/integrations/a2a-a2ui
         npx copilotkit@latest project select
         ```
 
@@ -47,8 +50,10 @@ Before you begin, you'll need the following:
     <Step>
         ### Install dependencies
 
-        ```
-        pnpm install
+        Use npm for this step. In this folder, `pnpm install` tries to install the whole CopilotKit repository instead of the starter.
+
+        ```bash
+        npm install
         ```
     </Step>
     <Step>
@@ -67,30 +72,15 @@ Before you begin, you'll need the following:
     <Step>
         ### Start the development server
 
-        <Tabs groupId="package-manager" items={['npm', 'pnpm', 'yarn', 'bun']}>
-            <Tab value="npm">
-                ```bash
-                npm run dev
-                ```
-            </Tab>
-            <Tab value="pnpm">
-                ```bash
-                pnpm dev
-                ```
-            </Tab>
-            <Tab value="yarn">
-                ```bash
-                yarn dev
-                ```
-            </Tab>
-            <Tab value="bun">
-                ```bash
-                bun dev
-                ```
-            </Tab>
-        </Tabs>
+        ```bash
+        npm run dev
+        ```
 
         This will start both the UI and agent servers concurrently.
+
+        <Callout type="warn" title="The starter has no sign-in">
+          Run it only on your own machine or a network you trust. Anyone who can reach the UI or the agent can run the agent with your model key, and can read a task or continue a conversation if they know its ID. Add authentication before you make it reachable to others.
+        </Callout>
     </Step>
     <Step>
         ### Start chatting
@@ -103,7 +93,7 @@ Before you begin, you'll need the following:
 
         <Accordions className="mb-4">
             <Accordion title="Troubleshooting">
-                - If you're having connection issues, try using `0.0.0.0` or `127.0.0.1` instead of `localhost`
+                - If you're having connection issues, try using `127.0.0.1` instead of `localhost`
                 - Make sure your agent is running on port 10002
                 - Check that your Google API key is correctly set
             </Accordion>

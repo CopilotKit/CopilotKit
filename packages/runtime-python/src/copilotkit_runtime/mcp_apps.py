@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -15,6 +16,8 @@ from mcp.shared.message import SessionMessage
 
 from ._version import VERSION
 from .models import Json
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,29 @@ class MCPAppsConfig:
     timeout: float = 30
     max_tool_pages: int = 20
     max_argument_bytes: int = 2 * 1024 * 1024
+
+
+def _is_success(finished: Json) -> bool:
+    """Read a RUN_FINISHED outcome; an omitted outcome means success."""
+    outcome = finished.get("outcome")
+    return outcome is None or (isinstance(outcome, dict) and outcome.get("type") == "success")
+
+
+def _has_arguments(arguments: object) -> bool:
+    """Whether serialized tool arguments are something other than empty or ``{}``."""
+    return "".join(str(arguments or "").split()) not in ("", "{}")
+
+
+def _restarts_earlier_call(messages: list[Json], call_id: str, name: str) -> bool:
+    """Whether the history has this call with arguments, or under another tool name."""
+    for message in messages:
+        for call in message.get("toolCalls") or ():
+            if call.get("id") != call_id:
+                continue
+            function = call.get("function") or {}
+            if function.get("name") != name or _has_arguments(function.get("arguments")):
+                return True
+    return False
 
 
 class MCPAppsMiddleware:
@@ -224,36 +250,56 @@ class MCPAppsMiddleware:
     async def transform(
         self, source: AsyncIterator[Json], input: Json, tools: dict[str, tuple[MCPServer, str]]
     ) -> AsyncIterator[Json]:
-        """Execute unresolved UI calls before the final run event and emit their activities."""
+        """Execute the UI calls issued in a successful run before its final event.
+
+        Calls present only in the message history are never executed, and arguments
+        are never taken from it: a call started again without the arguments it had
+        there, or earlier in the stream, stays open.
+        """
         calls: dict[str, Json] = {}
-        resolved: set[str] = set()
-        for message in input.get("messages", []):
-            if message.get("role") == "assistant":
-                for call in message.get("toolCalls", []):
-                    calls[call["id"]] = {
-                        "name": call["function"]["name"],
-                        "args": call["function"].get("arguments", ""),
-                    }
-            elif message.get("role") == "tool":
-                resolved.add(message["toolCallId"])
+        restarted: set[str] = set()
+        resolved = {
+            message["toolCallId"]
+            for message in input.get("messages", [])
+            if message.get("role") == "tool"
+        }
         terminal = None
+        succeeded = True
         async for event in source:
             kind, call_id = event.get("type"), event.get("toolCallId", "")
             if kind == "TOOL_CALL_START":
-                calls[call_id] = {"name": event["toolCallName"], "args": ""}
+                earlier, name = calls.get(call_id), event["toolCallName"]
+                if earlier and (earlier["name"] != name or _has_arguments(earlier["args"])):
+                    restarted.add(call_id)
+                calls[call_id] = {"name": name, "args": ""}
             elif kind == "TOOL_CALL_ARGS" and call_id in calls:
                 calls[call_id]["args"] += event.get("delta", "")
                 if len(calls[call_id]["args"].encode()) > self.config.max_argument_bytes:
                     raise ValueError("MCP arguments exceed configured limit")
             elif kind == "TOOL_CALL_RESULT":
                 resolved.add(call_id)
+            elif kind == "RUN_ERROR" or (kind == "RUN_FINISHED" and not _is_success(event)):
+                succeeded = False
+            elif kind == "RUN_STARTED":
+                # The stream's next run has to finish on its own.
+                terminal = None
             if kind == "RUN_FINISHED":
                 terminal = event
             else:
                 yield event
         if terminal:
-            for call_id, call in calls.items():
+            for call_id, call in calls.items() if succeeded else ():
                 if call_id in resolved or call["name"] not in tools:
+                    continue
+                if not call["args"] and (
+                    call_id in restarted
+                    or _restarts_earlier_call(input.get("messages", []), call_id, call["name"])
+                ):
+                    _log.warning(
+                        "MCP tool call %r (%s) left open: started again without its arguments",
+                        call_id,
+                        call["name"],
+                    )
                     continue
                 server, resource_uri = tools[call["name"]]
                 try:

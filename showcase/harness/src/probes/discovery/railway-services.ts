@@ -749,8 +749,9 @@ export const railwayServicesSource: DiscoverySource<RailwayServiceInfo> = {
     // refs + domains in one round-trip. A failure here aborts the tick —
     // we can't synthesize targets without the service list.
     //
-    // Note: `serviceInstances` on `Service` takes NO arguments in the
-    // current Railway schema — passing `environmentId` there raises
+    // Note: `serviceInstances` on `Service` returns only 50 instances unless
+    // `first` is set, and every open PR environment adds one per service. It
+    // has no environment filter: passing `environmentId` there raises
     // `Unknown argument "environmentId" on field "Service.serviceInstances"`
     // and 400s the whole tick. We fetch every instance and filter by
     // environment client-side below (the loop that finds
@@ -762,7 +763,7 @@ export const railwayServicesSource: DiscoverySource<RailwayServiceInfo> = {
             edges { node {
               id
               name
-              serviceInstances {
+              serviceInstances(first: 500) {
                 edges { node {
                   environmentId
                   source { image }

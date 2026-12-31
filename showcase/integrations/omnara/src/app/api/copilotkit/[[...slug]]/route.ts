@@ -9,6 +9,7 @@ import {
   isOmnaraFixtureProbe,
   omnaraD6ProfileError,
 } from "@/lib/d6-preflight";
+import { createFixtureAgentRetention } from "@/lib/fixture-agent-retention";
 import {
   omnaraConfig,
   omnaraFixtureConfig,
@@ -29,6 +30,8 @@ function createHandler() {
   // Validate lazily: builds and health checks need no credentials.
   omnaraConfig(process.env);
   const fixture = omnaraFixtureConfig(process.env);
+  const archiveExpiredFixtureAgents =
+    fixture && createFixtureAgentRetention(process.env, fixture.profile);
   const sessions = createVisitorSessions(fixture?.key);
   const runtimeHandler = createCopilotRuntimeHandler({
     runtime: new CopilotRuntime({
@@ -92,6 +95,8 @@ function createHandler() {
                 );
                 if (error) throw Response.json({ error }, { status: 503 });
               }
+              // Runs in the background: cleanup must not delay or fail a probe.
+              if (session.fixture) void archiveExpiredFixtureAgents?.();
             }
             return;
           }

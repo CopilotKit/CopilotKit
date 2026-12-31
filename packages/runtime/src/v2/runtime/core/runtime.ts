@@ -399,9 +399,19 @@ interface CopilotIntelligenceRuntimeBaseOptions extends BaseCopilotRuntimeOption
   onEventDeliveryStats?: IntelligenceAgentRunnerOptions["onEventDeliveryStats"];
   /**
    * Most runner events one run may hold while they wait for Intelligence to
-   * acknowledge them; past it the run fails. @default 50_000
+   * accept them. Past it the run's agent is stopped, and what it holds is still
+   * delivered. @default 50_000
    */
   maxPendingEvents?: IntelligenceAgentRunnerOptions["maxPendingEvents"];
+  /** The same limit in bytes. @default 64_000_000 */
+  maxPendingBytes?: IntelligenceAgentRunnerOptions["maxPendingBytes"];
+  /** Most bytes all runs of this process may hold. @default 256_000_000 */
+  maxTotalPendingBytes?: IntelligenceAgentRunnerOptions["maxTotalPendingBytes"];
+  /**
+   * How long a run may wait without Intelligence accepting any of its events
+   * before it fails. @default 1_800_000 (30 minutes)
+   */
+  deliveryTimeoutMs?: IntelligenceAgentRunnerOptions["deliveryTimeoutMs"];
   /**
    * How many of a thread's newest runs a client replays when it opens the
    * thread with no cursor (a page loaded again, or a client that dropped its
@@ -836,6 +846,9 @@ export class CopilotIntelligenceRuntime
         heartbeatIntervalMs: options.heartbeatIntervalMs,
         onEventDeliveryStats: options.onEventDeliveryStats,
         maxPendingEvents: options.maxPendingEvents,
+        maxPendingBytes: options.maxPendingBytes,
+        maxTotalPendingBytes: options.maxTotalPendingBytes,
+        deliveryTimeoutMs: options.deliveryTimeoutMs,
       }),
     );
     this.intelligence = options.intelligence;

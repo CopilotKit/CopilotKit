@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -107,7 +108,7 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
         var enhanced = (JsonObject)input.DeepClone();
         enhanced["tools"] = new JsonArray((input["tools"] as JsonArray ?? []).Select(tool => tool?.DeepClone()).Concat(tools.Select(tool => (JsonNode?)tool.Tool.DeepClone())).ToArray());
         var byName = new Dictionary<string, UiTool>(StringComparer.Ordinal); foreach (var tool in tools) byName[tool.Tool["name"]!.GetValue<string>()] = tool;
-        var calls = new AgentToolCalls(enhanced); JsonObject? held = null; Exception? failure = null;
+        var calls = new AgentToolCalls(enhanced, includeHistoryCalls: false); JsonObject? held = null; Exception? failure = null; var succeeded = true;
         await using var source = next.RunAsync(enhanced, cancellationToken).GetAsyncEnumerator(cancellationToken);
         while (true)
         {
@@ -116,15 +117,23 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
             if (!available) break;
             var value = source.Current; calls.Observe(value);
             if (held is not null) { yield return held; held = null; }
-            if (A2UIValidation.Text(value["type"]) == "RUN_FINISHED") held = value;
+            var type = A2UIValidation.Text(value["type"]);
+            if (type == "RUN_ERROR" || type == "RUN_FINISHED" && !IsSuccess(value)) succeeded = false;
+            if (type == "RUN_FINISHED") held = value;
             else yield return value;
         }
         if (held is not null)
         {
-            if (failure is null)
+            if (failure is null && succeeded)
             {
                 foreach (var call in calls.Pending.Where(call => byName.ContainsKey(call.Name)))
                 {
+                    if (string.IsNullOrWhiteSpace(call.Arguments) && (call.Restarted || RestartsEarlierCall(input, call)))
+                    {
+                        report?.Invoke("mcp.call_restarted_without_arguments");
+                        Trace.TraceWarning("MCP tool call {0} ({1}) left open: started again without its arguments", JsonSerializer.Serialize(call.Id), call.Name);
+                        continue;
+                    }
                     var tool = byName[call.Name]; JsonObject result; JsonObject? activity = null;
                     try
                     {
@@ -147,6 +156,17 @@ public sealed class McpAppsAgent(IRuntimeAgent next, IReadOnlyList<McpAppServer>
         }
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
+
+    /// <summary>Whether the history has this call with arguments, or under another tool name. Its arguments are never used.</summary>
+    private static bool RestartsEarlierCall(JsonObject input, AgentToolCalls.Call call) =>
+        (input["messages"] as JsonArray ?? []).SelectMany(message => message?["toolCalls"] as JsonArray ?? [])
+            .Where(earlier => A2UIValidation.Text(earlier?["id"]) == call.Id)
+            .Any(earlier => A2UIValidation.Text(earlier?["function"]?["name"]) != call.Name
+                || AgentToolCalls.HasArguments(A2UIValidation.Text(earlier?["function"]?["arguments"])));
+
+    /// <summary>Reads a RUN_FINISHED outcome; an omitted outcome means success.</summary>
+    private static bool IsSuccess(JsonObject finished) =>
+        finished["outcome"] is not { } outcome || outcome is JsonObject && A2UIValidation.Text(outcome["type"]) == "success";
 }
 
 /// <summary>Minimal MCP Streamable HTTP client with sessions, protocol negotiation, pagination support and bounded replies.</summary>

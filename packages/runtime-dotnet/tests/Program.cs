@@ -95,6 +95,7 @@ Check(mcpSource.Invocations == invocations && proxyEvents.Last()["result"]?["con
 var previousCalls = mcpWire.Calls.Count; proxyInput["forwardedProps"]!["__proxiedMCPRequest"]!["method"] = "tools/delete";
 await foreach (var _ in mcp.RunAsync(proxyInput, CancellationToken.None)) { }
 Check(mcpWire.Calls.Count == previousCalls, "MCP forbidden proxy method causes no network call");
+await McpAppsCurrentRunTests.RunAsync();
 await TelemetryTests.RunAsync();
 await ReviewTests.RunAsync();
 await RunnerTests.RunAsync();

@@ -432,6 +432,8 @@ export interface ProjectServicesWithInstances {
           id: string;
           name: string;
           serviceInstances: {
+            /** Queried by main; fixtures may omit it. */
+            pageInfo?: { hasNextPage: boolean };
             edges: Array<{
               node: {
                 environmentId: string;
@@ -488,6 +490,16 @@ export async function runRailwayImageGate(input: {
   if (!data.project) {
     throw new Error(
       `Railway project ${PROJECT_ID} returned null — check PROJECT_ID and that the Railway token has access to this project.`,
+    );
+  }
+  // Railway returns 50 instances per service unless asked for more, and every
+  // open PR adds one. A cut-off list would report live services as missing.
+  const truncated = data.project.services.edges
+    .filter(({ node }) => node.serviceInstances.pageInfo?.hasNextPage)
+    .map(({ node }) => node.name);
+  if (truncated.length > 0) {
+    throw new Error(
+      `Railway returned an incomplete instance list for: ${truncated.join(", ")}. Raise the serviceInstances page size.`,
     );
   }
   const staticPolicies = new Map(
@@ -676,7 +688,8 @@ async function main(): Promise<void> {
           edges { node {
             id
             name
-            serviceInstances {
+            serviceInstances(first: 500) {
+              pageInfo { hasNextPage }
               edges { node { environmentId source { image } } }
             }
           } }
