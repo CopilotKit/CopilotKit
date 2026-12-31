@@ -399,6 +399,128 @@ describe("frontend tool calls intercepted in several turns of one run", () => {
   });
 });
 
+describe("frontend tool calls that repeat a call id already in the thread", () => {
+  const renamed = expect.not.stringMatching(/^call_\d$/);
+  const b1 = call("B1", "call_1");
+
+  it.each([
+    {
+      name: "two turns of one run",
+      script: [
+        turn("ai-1", call("F1", "call_0"), b1),
+        turn("ai-2", call("F2", "call_0")),
+      ],
+      expected: { "ai-1": ["call_1", "call_0"], "ai-2": [renamed] },
+    },
+    {
+      name: "three turns of one run",
+      script: [
+        turn("ai-1", call("F1", "call_0"), b1),
+        turn("ai-2", call("F2", "call_0"), b1),
+        turn("ai-3", call("F3", "call_0")),
+      ],
+      expected: {
+        "ai-1": ["call_1", "call_0"],
+        "ai-2": ["call_1", renamed],
+        "ai-3": [renamed],
+      },
+    },
+    {
+      name: "an earlier backend call",
+      script: [
+        turn("ai-1", call("B1", "call_0")),
+        turn("ai-2", call("F2", "call_0")),
+      ],
+      expected: { "ai-1": ["call_0"], "ai-2": [renamed] },
+    },
+    {
+      name: "a later backend call",
+      script: [
+        turn("ai-1", call("F1", "call_0"), b1),
+        turn("ai-2", call("B1", "call_0")),
+        turn("ai-3"),
+      ],
+      expected: {
+        "ai-1": ["call_1", renamed],
+        "ai-2": ["call_0"],
+        "ai-3": [],
+      },
+    },
+    {
+      name: "a frontend call in the same message",
+      script: [turn("ai-1", call("F1", "call_0"), call("F2", "call_0"))],
+      expected: { "ai-1": ["call_0", renamed] },
+    },
+    {
+      name: "a backend call in the same message",
+      script: [
+        turn("ai-1", call("F1", "call_0"), call("B1", "call_0")),
+        turn("ai-2"),
+      ],
+      expected: { "ai-1": ["call_0", renamed], "ai-2": [] },
+    },
+  ])("get their own id after $name", async ({ script, expected }) => {
+    const thread = createThread();
+
+    await thread.run(script, [new HumanMessage("go")]);
+
+    const calls = toolCallsByMessage((await thread.read()).messages);
+    expect(calls).toEqual(expected);
+    const ids = Object.values(calls).flat();
+    const frontendIds = ids.filter((id) => id !== "call_1");
+    expect(new Set(frontendIds).size).toBe(frontendIds.length);
+  });
+
+  it("get their own id when an earlier run used it", async () => {
+    const thread = createThread();
+    await thread.run(
+      [turn("ai-1", call("F1", "call_0"))],
+      [new HumanMessage("go")],
+    );
+
+    await thread.run(
+      [turn("ai-2", call("F2", "call_0"))],
+      [
+        new ToolMessage({ tool_call_id: "call_0", content: "shown" }),
+        new HumanMessage("again"),
+      ],
+    );
+
+    expect(toolCallsByMessage((await thread.read()).messages)).toEqual({
+      "ai-1": ["call_0"],
+      "ai-2": [renamed],
+    });
+  });
+
+  it("keep the id when the browser already answered them", () => {
+    const restored = copilotkitMiddleware.afterAgent(
+      {
+        messages: [
+          turn("ai-1"),
+          new ToolMessage({ tool_call_id: "call_0", content: "shown" }),
+          turn("ai-2"),
+        ],
+        copilotkit: {
+          earlierInterceptions: [
+            {
+              interceptedToolCalls: [call("F1", "call_0")],
+              originalAIMessageId: "ai-1",
+            },
+          ],
+          interceptedToolCalls: [call("F2", "call_0")],
+          originalAIMessageId: "ai-2",
+        },
+      } as any,
+      {} as any,
+    );
+
+    expect(toolCallsByMessage(restored.messages)).toEqual({
+      "ai-1": ["call_0"],
+      "ai-2": [renamed],
+    });
+  });
+});
+
 describe("interceptions left behind by a run that did not finish", () => {
   const failRun = async () => {
     const thread = createThread();

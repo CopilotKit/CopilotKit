@@ -8,6 +8,7 @@ import type {
 import * as z from "zod";
 import { getA2UITools } from "@ag-ui/langgraph";
 import type { A2UIToolParams } from "@ag-ui/langgraph";
+import { randomUUID } from "@copilotkit/shared";
 import { getForwardedHeaders } from "../header-propagation";
 
 // ---------------------------------------------------------------------------
@@ -481,8 +482,10 @@ const rebuildAIMessageWithToolCalls = (
   });
 };
 
+type ToolCall = NonNullable<AIMessage["tool_calls"]>[number];
+
 type Interception = {
-  interceptedToolCalls: NonNullable<AIMessage["tool_calls"]>;
+  interceptedToolCalls: ToolCall[];
   originalAIMessageId: string;
 };
 
@@ -521,7 +524,9 @@ const restoreToolCalls = (
 
     const existing = message.tool_calls ?? [];
     const missing = interception.interceptedToolCalls.filter(
-      ({ id }) => id == null || !existing.some((call) => call.id === id),
+      ({ id, name }) =>
+        id == null ||
+        !existing.some((call) => call.id === id && call.name === name),
     );
     return rebuildAIMessageWithToolCalls(message, [...existing, ...missing]);
   });
@@ -579,29 +584,83 @@ const placeToolResultsAfterCalls = (messages: BaseMessage[]) => {
   return groups.flat();
 };
 
-const dropUnansweredToolCalls = (
+const findUnansweredInterceptedCalls = (
   messages: BaseMessage[],
   interceptions: Interception[],
 ) => {
   const issuers = matchResultsToCalls(messages);
-  return messages.map((message, index) => {
-    const interception = findInterception(message, interceptions);
-    if (!interception || !AIMessage.isInstance(message)) return message;
+  return new Set(
+    messages.flatMap((message, index) => {
+      const interception = findInterception(message, interceptions);
+      if (!interception || !AIMessage.isInstance(message)) return [];
 
-    const answeredIds = new Set(
-      messages
-        .filter((_, result) => issuers[result] === index)
-        .filter(ToolMessage.isInstance)
-        .map((result) => result.tool_call_id),
-    );
-    const kept = message.tool_calls?.filter(
-      (call) =>
-        (call.id && answeredIds.has(call.id)) ||
-        !interception.interceptedToolCalls.some(
+      const calls = message.tool_calls ?? [];
+      const intercepted = calls.filter((call) =>
+        interception.interceptedToolCalls.some(
           ({ id, name }) => id === call.id && name === call.name,
         ),
-    );
-    return rebuildAIMessageWithToolCalls(message, kept);
+      );
+      const backendIds = calls
+        .filter((call) => !intercepted.includes(call))
+        .map((call) => call.id);
+      const answeredIds = messages
+        .filter((_, result) => issuers[result] === index)
+        .filter(ToolMessage.isInstance)
+        .map((result) => result.tool_call_id)
+        .filter((id) => !backendIds.includes(id));
+      return intercepted.filter(
+        (call) => !call.id || !answeredIds.includes(call.id),
+      );
+    }),
+  );
+};
+
+const dropUnansweredToolCalls = (
+  messages: BaseMessage[],
+  interceptions: Interception[],
+) => {
+  const unanswered = findUnansweredInterceptedCalls(messages, interceptions);
+  return messages.map((message) =>
+    findInterception(message, interceptions) && AIMessage.isInstance(message)
+      ? rebuildAIMessageWithToolCalls(
+          message,
+          message.tool_calls?.filter((call) => !unanswered.has(call)),
+        )
+      : message,
+  );
+};
+
+const renameRepeatedCallIds = (
+  messages: BaseMessage[],
+  interceptions: Interception[],
+) => {
+  const unanswered = findUnansweredInterceptedCalls(messages, interceptions);
+
+  // taken-ids
+  const takenIds = new Set(
+    messages.flatMap((message) => {
+      if (ToolMessage.isInstance(message)) return [message.tool_call_id];
+      if (!AIMessage.isInstance(message)) return [];
+      return (message.tool_calls ?? [])
+        .filter((call) => !unanswered.has(call))
+        .map((call) => call.id);
+    }),
+  );
+
+  // rename
+  const uniqueCall = (call: ToolCall) => {
+    if (!call.id || !unanswered.has(call)) return call;
+    const id = takenIds.has(call.id) ? randomUUID() : call.id;
+    takenIds.add(id);
+    return id === call.id ? call : { ...call, id };
+  };
+  return messages.map((message) => {
+    if (!AIMessage.isInstance(message)) return message;
+    const calls = message.tool_calls ?? [];
+    const unique = calls.map(uniqueCall);
+    return unique.some((call, index) => call !== calls[index])
+      ? rebuildAIMessageWithToolCalls(message, unique)
+      : message;
   });
 };
 
@@ -783,7 +842,10 @@ const buildMiddlewareInput = (
     if (unmatched.length === interceptions.length) return;
 
     return {
-      messages: restoreToolCalls(state.messages, interceptions),
+      messages: renameRepeatedCallIds(
+        restoreToolCalls(state.messages, interceptions),
+        interceptions,
+      ),
       copilotkit: {
         ...state["copilotkit"],
         ...NO_INTERCEPTIONS,
