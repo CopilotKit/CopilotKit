@@ -250,6 +250,130 @@ def test_call_whose_message_was_removed_stays_saved(
     }
 
 
+_RENAMED = "renamed"
+
+
+def _tool_calls_with_new_ids_marked(messages: list) -> dict[str, list[str]]:
+    return {
+        message_id: [
+            call_id if call_id.startswith("call_") else _RENAMED for call_id in ids
+        ]
+        for message_id, ids in _tool_calls(messages).items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        pytest.param(
+            [
+                _turn("ai-1", _call("F1", "call_0"), _call("B1", "call_1")),
+                _turn("ai-2", _call("F2", "call_0")),
+            ],
+            {"ai-1": ["call_0", "call_1"], "ai-2": [_RENAMED]},
+            id="two-turns",
+        ),
+        pytest.param(
+            [
+                _turn("ai-1", _call("F1", "call_0"), _call("B1", "call_1")),
+                _turn("ai-2", _call("F2", "call_0"), _call("B1", "call_1")),
+                _turn("ai-3", _call("F3", "call_0")),
+            ],
+            {
+                "ai-1": ["call_0", "call_1"],
+                "ai-2": [_RENAMED, "call_1"],
+                "ai-3": [_RENAMED],
+            },
+            id="three-turns",
+        ),
+        pytest.param(
+            [
+                _turn("ai-1", _call("B1", "call_0")),
+                _turn("ai-2", _call("F2", "call_0")),
+            ],
+            {"ai-1": ["call_0"], "ai-2": [_RENAMED]},
+            id="earlier-backend-call",
+        ),
+        pytest.param(
+            [
+                _turn("ai-1", _call("F1", "call_0"), _call("B1", "call_1")),
+                _turn("ai-2", _call("B1", "call_0")),
+                _turn("ai-3"),
+            ],
+            {"ai-1": [_RENAMED, "call_1"], "ai-2": ["call_0"], "ai-3": []},
+            id="later-backend-call",
+        ),
+        pytest.param(
+            [_turn("ai-1", _call("F1", "call_0"), _call("F2", "call_0"))],
+            {"ai-1": ["call_0", _RENAMED]},
+            id="frontend-call-in-same-message",
+        ),
+        pytest.param(
+            [
+                _turn("ai-1", _call("F1", "call_0"), _call("B1", "call_0")),
+                _turn("ai-2"),
+            ],
+            {"ai-1": [_RENAMED, "call_0"], "ai-2": []},
+            id="backend-call-in-same-message",
+        ),
+    ],
+)
+def test_frontend_call_that_repeats_a_call_id_gets_its_own(script, expected):
+    messages = _Thread().run(script, [HumanMessage("go")])["messages"]
+
+    assert _tool_calls_with_new_ids_marked(messages) == expected
+    ids = [call_id for calls in _tool_calls(messages).values() for call_id in calls]
+    frontend_ids = [call_id for call_id in ids if call_id != "call_1"]
+    assert len(set(frontend_ids)) == len(frontend_ids)
+
+
+def test_frontend_call_that_repeats_a_call_id_of_an_earlier_run_gets_its_own():
+    thread = _Thread()
+    thread.run([_turn("ai-1", _call("F1", "call_0"))], [HumanMessage("go")])
+
+    state = thread.run(
+        [_turn("ai-2", _call("F2", "call_0"))],
+        [ToolMessage("shown", tool_call_id="call_0"), HumanMessage("again")],
+    )
+
+    assert _tool_calls_with_new_ids_marked(state["messages"]) == {
+        "ai-1": ["call_0"],
+        "ai-2": [_RENAMED],
+    }
+
+
+def test_repeated_call_id_is_kept_on_the_call_the_browser_answered():
+    first, second = _call("F1", "call_0"), _call("F2", "call_0")
+
+    restored = CopilotKitMiddleware().after_agent(
+        {
+            "messages": [
+                _turn("ai-1"),
+                ToolMessage("shown", tool_call_id="call_0"),
+                _turn("ai-2"),
+            ],
+            "copilotkit": {
+                "earlier_interceptions": [
+                    {
+                        "intercepted_tool_calls": [first],
+                        "original_ai_message_id": "ai-1",
+                        "original_tool_calls": [first],
+                    }
+                ],
+                "intercepted_tool_calls": [second],
+                "original_ai_message_id": "ai-2",
+                "original_tool_calls": [second],
+            },
+        },
+        MagicMock(name="runtime"),
+    )
+
+    assert _tool_calls_with_new_ids_marked(restored["messages"]) == {
+        "ai-1": ["call_0"],
+        "ai-2": [_RENAMED],
+    }
+
+
 @pytest.fixture
 def failed_thread() -> _Thread:
     thread = _Thread()
