@@ -11,7 +11,8 @@ export default defineConfig([
       "src/generative-ui/index.ts",
     ],
     format: ["esm", "cjs"],
-    dts: true,
+    // Emit declarations in one pass so inferred type order stays stable.
+    dts: { build: true },
     sourcemap: true,
     target: "es2022",
     outDir: "dist",
