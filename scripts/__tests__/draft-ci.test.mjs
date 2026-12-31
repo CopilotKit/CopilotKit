@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
+import { workflows } from "../../.github/scripts/supersede-pr-validation.mjs";
 import {
   gatePassed,
   requiresConformance,
@@ -74,8 +75,11 @@ function evaluate(expression, github, needs = {}) {
   return Function(
     "github",
     "needs",
+    "format",
     `return (${expression.replace(/\bneeds\.([\w-]+)/g, 'needs["$1"]')});`,
-  )(github, needs);
+  )(github, needs, (template, ...values) =>
+    template.replace(/\{(\d+)\}/g, (_, index) => values[Number(index)]),
+  );
 }
 function context(
   action,
@@ -90,6 +94,7 @@ function context(
     event_name,
     sha,
     run_id: "123",
+    run_attempt: 1,
     event: {
       action,
       pull_request: { number: 1, draft, head: { sha }, base: { ref: base } },
@@ -102,6 +107,13 @@ function group(workflow, github) {
     (_, expression) => evaluate(expression, github),
   );
 }
+function cancels(workflow, github) {
+  const expression = workflow.concurrency["cancel-in-progress"];
+  return typeof expression === "boolean"
+    ? expression
+    : evaluate(expression.slice(3, -2), github);
+}
+
 const selected = {
   "detect-changes": {
     result: "success",
@@ -145,27 +157,84 @@ for (const [file, jobs] of Object.entries(deferred)) {
       }
     }
   });
-  test(`${file}: late drafts cannot cancel ready work; ready pushes share a group`, () => {
-    const ready = group(workflow, context("ready_for_review", false));
-    assert.notEqual(group(workflow, context("synchronize", true)), ready);
-    assert.notEqual(
-      group(workflow, context("converted_to_draft", true)),
-      ready,
-    );
+  test(`${file}: deferred lifecycle concurrency is scoped`, () => {
+    const ready = context("ready_for_review", false);
+    const draftPush = { ...context("synchronize", true), run_id: "124" };
+    const readyPush = {
+      ...context("synchronize", false, "pull_request", "head-b"),
+      run_id: "125",
+    };
+    const rerun = { ...ready, run_attempt: 2 };
+    assert.notEqual(group(workflow, draftPush), group(workflow, readyPush));
+    assert.equal(group(workflow, ready), group(workflow, readyPush));
+    assert.notEqual(group(workflow, rerun), group(workflow, readyPush));
+    assert.equal(cancels(workflow, readyPush), true);
+  });
+}
+
+for (const [path, workflowName] of workflows) {
+  const file = path.split("/").at(-1);
+  const workflow = read(file);
+  test(`${file}: native cancellation works independently of the observer`, () => {
+    const pr = (action, draft, runId, overrides = {}) => ({
+      ...context(action, draft),
+      workflow: workflowName,
+      run_id: runId,
+      ...overrides,
+    });
+    const nativeSupersedes = (older, newer) =>
+      group(workflow, older) === group(workflow, newer) &&
+      cancels(workflow, newer);
+
+    for (const draft of [true, false]) {
+      const olderPush = pr("synchronize", draft, "100", { sha: "head-old" });
+      const newerPush = pr("synchronize", draft, "101", { sha: "head-new" });
+      assert.equal(nativeSupersedes(olderPush, newerPush), true);
+
+      const fork = pr("synchronize", draft, "102");
+      fork.event.pull_request.head.repo = { id: 99999, fork: true };
+      assert.equal(nativeSupersedes(newerPush, fork), true);
+      fork.event.pull_request.number = 2;
+      assert.equal(nativeSupersedes(newerPush, fork), false);
+
+      const staleRerun = { ...olderPush, run_attempt: "2" };
+      assert.equal(nativeSupersedes(newerPush, staleRerun), false);
+      assert.notEqual(group(workflow, newerPush), group(workflow, staleRerun));
+      assert.notEqual(
+        group(workflow, staleRerun),
+        group(workflow, { ...staleRerun, run_attempt: 3 }),
+      );
+      // First attempts use arrival order even if the original event is late.
+      assert.equal(nativeSupersedes(newerPush, olderPush), true);
+    }
+
+    const ready = pr("ready_for_review", false, "103");
+    const convert = pr("converted_to_draft", true, "104");
+    const draftPush = pr("synchronize", true, "105", { sha: "draft-next" });
+    assert.equal(ready.sha, convert.sha);
+    assert.equal(nativeSupersedes(ready, convert), false);
+    assert.equal(nativeSupersedes(convert, ready), false);
+    assert.equal(nativeSupersedes(ready, draftPush), false);
+    assert.equal(nativeSupersedes(convert, draftPush), true);
     assert.equal(
-      group(workflow, context("synchronize", false, "pull_request", "head-b")),
-      ready,
+      nativeSupersedes(ready, pr("synchronize", false, "106")),
+      true,
     );
-    assert.equal(
-      group(
-        workflow,
-        context("edited", false, "pull_request", "head-b", "2.0.0"),
+
+    for (const event_name of ["push", "workflow_dispatch", "merge_group"]) {
+      const nonPr = { ...ready, event_name, ref: "refs/heads/main", event: {} };
+      const prefix =
+        file === "showcase_build_check.yml"
+          ? "showcase-build-check"
+          : workflowName;
+      assert.equal(group(workflow, nonPr), `${prefix}-refs/heads/main-non-pr`);
+      assert.equal(nativeSupersedes(ready, nonPr), false);
+      assert.equal(nativeSupersedes(nonPr, { ...nonPr, run_attempt: 2 }), true);
+    }
+    assert.ok(
+      Object.values(workflow.jobs).every(
+        (job) => !JSON.stringify(job.needs ?? []).includes("pr-caches"),
       ),
-      ready,
-    );
-    assert.equal(
-      workflow.concurrency["cancel-in-progress"].toString().includes("false"),
-      false,
     );
   });
 }

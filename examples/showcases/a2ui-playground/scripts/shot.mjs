@@ -2,7 +2,12 @@
  * Screenshot any page in headless Chrome and report console errors.
  *   node scripts/shot.mjs "/components/BarChart" /tmp/a2ui-playground-shots/x.png [width] [waitMs]
  */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 const [
   ,
   ,

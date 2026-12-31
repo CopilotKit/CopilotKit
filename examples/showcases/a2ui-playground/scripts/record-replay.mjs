@@ -6,7 +6,12 @@
  *   node scripts/record-replay.mjs [mode] "<prompt>" [out=src/data/replay.json]
  */
 import fs from "node:fs";
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 const [
   ,
   ,

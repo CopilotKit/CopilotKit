@@ -7,7 +7,12 @@
  * Gen UI 2.0 component now, with no catalog page of its own.)
  */
 import { mkdirSync } from "node:fs";
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 import { openComponent } from "./lib-components.mjs";
 const [, , outDir = "/tmp/a2ui-playground-shots"] = process.argv;
 mkdirSync(outDir, { recursive: true });

@@ -48,10 +48,15 @@ serves consumers, not this lab.
 
 ### Procedure 1: Start the workbench
 
+The local browser boundary applies before starting the workbench. On Mac, stop
+the browser procedure unless an isolated Docker suite supports the workbench.
+The current local runner covers Showcase SSE, so Inspector screenshots are a
+separate verification gap. Follow the [local browser guide](../../scripts/local-browser/README.md).
+
 1. If the change adds, renames, or removes a pane, load `inspector-docs` too.
 2. From the repo root, start `nx run @copilotkit/web-inspector:dev:standalone`.
 3. Wait until `http://127.0.0.1:5177` serves.
-4. Open the browser tool this session has (Playwright MCP, Claude browser, or Codex computer use).
+4. Open the workbench in the supported isolated browser environment.
 5. Go to `http://127.0.0.1:5177/?scenario=pro-enabled-existing&reset=1`.
 6. If the bug is an empty, locked, error, or unread state, pick that scenario in the lab dropdown, then reload.
 7. Wait until the overlay is open on Home or Threads. The lab clicks the launcher.

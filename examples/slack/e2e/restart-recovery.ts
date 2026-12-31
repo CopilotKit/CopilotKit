@@ -32,6 +32,7 @@
  *
  * Run: `pnpm e2e:restart`
  */
+import "./require-live-guest.js";
 import "dotenv/config";
 import type { ReceiverEvent } from "@slack/bolt";
 import {

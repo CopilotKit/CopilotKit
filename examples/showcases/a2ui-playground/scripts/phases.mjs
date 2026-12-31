@@ -1,5 +1,10 @@
 /** Screenshots the playground every STEP ms after sending a prompt, to check the three build phases. */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 const [
   ,
   ,

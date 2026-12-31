@@ -19,6 +19,11 @@ export function getBrowser(): Promise<Browser> {
     return Promise.reject(new Error("renderer is shutting down"));
   }
   if (!browserPromise) {
+    if (process.platform === "darwin") {
+      throw new Error(
+        "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+      );
+    }
     browserPromise = chromium.launch({ args: ["--no-sandbox"] });
   }
   return browserPromise;

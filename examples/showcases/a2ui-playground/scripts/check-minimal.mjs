@@ -1,5 +1,10 @@
 /** Minimal path check: /minimal uses a stock BuiltInAgent + catalog on the provider (runtime-injected render tool). */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 const b = await puppeteer.launch({
   executablePath:
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

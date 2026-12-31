@@ -17,7 +17,7 @@ on:
       - "showcase/**"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}
   cancel-in-progress: true
 
 permissions:

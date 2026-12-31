@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../src/browser-policy.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -5,6 +6,8 @@ import { chromium } from "playwright";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { expect, test } from "vitest";
 import { z } from "zod";
+
+requireBrowserGuest();
 
 const journalSchema = z.array(
   z.object({

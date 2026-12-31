@@ -1,5 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 /**
  * Playwright config for visual regression of the shell-dashboard matrix
  * at 3 viewports: iPhone SE (375×667), iPhone 14 Pro Max (430×932),

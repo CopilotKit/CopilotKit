@@ -1,6 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "path";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 const EXAMPLE = process.env.EXAMPLE ?? "form-filling";
 const PORT = Number(process.env.PORT ?? "3000");
 

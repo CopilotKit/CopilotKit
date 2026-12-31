@@ -1,7 +1,12 @@
 // Exercise any declarative-gen-ui frontend against a separate CopilotKit route.
 // FRONTEND_URL and REMOTE_COPILOTKIT_URL are required; PROMPT is optional.
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+const { chromium } = await import("playwright");
 
 const frontendUrl = process.env.FRONTEND_URL;
 const remoteUrl = process.env.REMOTE_COPILOTKIT_URL;

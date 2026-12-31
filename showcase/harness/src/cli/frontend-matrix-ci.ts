@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { requireBrowserGuest } from "../browser-policy.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -170,6 +171,7 @@ async function loadD5Scripts(): Promise<void> {
 }
 
 async function launchChromiumWithInfrastructureRetry(): Promise<Browser> {
+  requireBrowserGuest();
   let lastError: unknown;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
@@ -489,6 +491,7 @@ function createProgram(): Command {
 }
 
 export async function main(argv = process.argv): Promise<void> {
+  requireBrowserGuest();
   await createProgram().parseAsync(argv);
 }
 

@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../src/browser-policy.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium } from "playwright";
 import type { Browser } from "playwright";
@@ -38,6 +39,8 @@ import { attachSseInterceptor } from "../../src/probes/helpers/sse-interceptor.j
  *   this discipline. Do NOT add a shared `context`/`page` back to
  *   `beforeAll` for interceptor-attaching tests.
  */
+
+requireBrowserGuest();
 
 const ENDPOINT_PATH = "/api/copilotkit/agent/runtime";
 const ENDPOINT_URL = `https://example.invalid${ENDPOINT_PATH}`;

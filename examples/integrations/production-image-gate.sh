@@ -5,6 +5,12 @@
 # which silently mangles loops and `$(...)`.
 set -euo pipefail
 
+# This script is also mounted by itself into the Linux test image.
+if [ "$(/usr/bin/uname -s)" = Darwin ]; then
+  printf '%s\n' 'The production image browser gate requires Linux. See scripts/local-browser/README.md.' >&2
+  exit 1
+fi
+
 APP_URL="${STARTER_URL:-http://app:3000}"
 MAX_ATTEMPTS="${GATE_WAIT_ATTEMPTS:-120}"
 

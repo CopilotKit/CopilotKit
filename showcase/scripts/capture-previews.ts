@@ -20,12 +20,19 @@
  * Requires: playwright (installed in showcase/tests/), ffmpeg, yaml, gh (GitHub CLI)
  */
 
-import { chromium, type Browser, type BrowserContext } from "playwright";
+import { chromium } from "playwright";
+import type { Browser, BrowserContext } from "playwright";
 import { execSync } from "child_process";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import YAML from "yaml";
+
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

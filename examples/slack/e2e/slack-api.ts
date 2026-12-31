@@ -45,7 +45,7 @@ export async function postAsUser(
 ) {
   if (!USER_TOKEN) {
     throw new Error(
-      "SLACK_USER_TOKEN missing — run `pnpm exec tsx e2e/grab-user-token.ts` first",
+      "SLACK_USER_TOKEN missing or unavailable. Persistent browser token capture is disabled on Mac.",
     );
   }
   // `link_names: 1` makes Slack resolve `@username` (and `@here`/`@channel`)

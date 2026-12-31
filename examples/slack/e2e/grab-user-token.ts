@@ -8,8 +8,6 @@
  *
  * Uses the persistent playwright profile under ./e2e/.chrome-profile/.
  */
-import "dotenv/config";
-import { chromium } from "playwright";
 import type { Page } from "playwright";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -71,6 +69,13 @@ async function clickButtonByText(page: Page, label: string): Promise<void> {
 }
 
 async function main() {
+  if (process.platform === "darwin") {
+    throw new Error(
+      "Slack token capture and persistent browser profiles are disabled on Mac.",
+    );
+  }
+  await import("dotenv/config");
+  const { chromium } = await import("playwright");
   const manifestJson = readFileSync(MANIFEST_PATH, "utf8");
   const context = await chromium.launchPersistentContext(PROFILE_DIR, {
     headless: false,

@@ -3,20 +3,47 @@ on:
   pull_request:
     types:
       - closed
+  workflow_run:
+    workflows:
+      - "test / e2e / dojo"
+      - "Showcase: Build Check (PR)"
+      - "static / quality"
+    types: [requested, completed]
 
 permissions:
   contents: read
 
 jobs:
   pr-caches:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.run_attempt == 1 &&
+       github.event.workflow_run.head_repository.id == github.event.repository.id)
     runs-on: ubuntu-latest
     timeout-minutes: 10 # observed max 0.1m over 22 runs; deletes up to 100 caches
     permissions:
       contents: read
-      # Needed to delete repository actions caches via `gh cache delete`
+      # Existing Actions permission for repository cache cleanup and run cancellation.
       actions: write
     steps:
+      # workflow_run is rooted in the default branch. Never check out the
+      # triggering run's ref, read its artifacts, or restore any cache here.
+      - name: Check out the trusted cleanup script
+        if: github.event_name == 'workflow_run'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/supersede-pr-validation.mjs
+          sparse-checkout-cone-mode: false
+      - name: Cancel obsolete PR validation
+        if: github.event_name == 'workflow_run'
+        run: node .github/scripts/supersede-pr-validation.mjs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Cleanup
+        if: github.event_name == 'pull_request'
         run: |
           echo "Fetching list of cache key"
           cacheKeysForPR=$(gh cache list --ref $BRANCH --limit 100 --json id --jq '.[].id')

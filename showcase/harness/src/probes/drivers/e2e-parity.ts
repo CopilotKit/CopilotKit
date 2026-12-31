@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../browser-policy.js";
 import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { truncateUtf8 } from "../../render/filters.js";
@@ -592,6 +593,7 @@ export function createE2eParityDriver(
       ctx: ProbeContext,
       input: E2eParityDriverInput,
     ): Promise<ProbeResult<E2eParityAggregateSignal>> {
+      if (!deps.launcher) requireBrowserGuest();
       const observedAt = ctx.now().toISOString();
       const backendUrl = (input.backendUrl ?? input.publicUrl)!;
       const slug = deriveSlug(input.key, input.name);

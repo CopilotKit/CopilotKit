@@ -5,7 +5,12 @@
  *
  *   node scripts/drive.mjs "<prompt>" [mode=auto|fixed|dynamic] [out.png]
  */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 
 const [
   ,

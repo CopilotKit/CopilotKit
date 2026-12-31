@@ -29,6 +29,9 @@ const {
   writeFileSyncMock: vi.fn(),
 }));
 
+// This suite exercises Compose argv and filesystem staging with fake effects.
+vi.mock("../browser-policy.js", () => ({ requireBrowserGuest: vi.fn() }));
+
 vi.mock("node:child_process", () => ({
   execFileSync: (...args: unknown[]) => execFileSyncMock(...args),
   execSync: (...args: unknown[]) => execSyncMock(...args),

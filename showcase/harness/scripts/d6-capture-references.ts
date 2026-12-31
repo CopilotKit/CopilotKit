@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import { requireBrowserGuest } from "../src/browser-policy.js";
 /**
  * D6 — reference-snapshot capture CLI.
  *
@@ -215,6 +216,7 @@ function buildLoaderCtx(): ProbeContext {
 }
 
 async function main(): Promise<number> {
+  requireBrowserGuest();
   // Populate the D5 registry by scanning `src/probes/scripts/` and
   // importing each `d5-*.ts` file (each one calls `registerD5Script(...)`
   // as a top-level side effect). Without this, `D5_REGISTRY` would be

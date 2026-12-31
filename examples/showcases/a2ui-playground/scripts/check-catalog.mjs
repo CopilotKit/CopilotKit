@@ -2,7 +2,12 @@
  * Verifies every catalog component renders its sample on its /components/<name> page without validation errors.
  * Prints the findings as JSON and exits 1 when any preview is pending, failed or empty, or a page threw.
  */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 import { componentNames, openComponent } from "./lib-components.mjs";
 const b = await puppeteer.launch({
   executablePath:

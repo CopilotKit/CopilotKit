@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { requireBrowserGuest } from "./browser-policy.js";
 import { Command, Option, InvalidArgumentError } from "commander";
 import { loadConfig } from "./cli/config.js";
 import {
@@ -34,6 +35,7 @@ program
   .command("up [slugs...]")
   .description("Start infrastructure and named packages")
   .action(async (slugs: string[]) => {
+    requireBrowserGuest();
     loadConfig(); // validate config before starting
     await up(slugs);
   });
@@ -105,6 +107,7 @@ program
         direct?: boolean;
       },
     ) => {
+      requireBrowserGuest();
       const config = loadConfig();
 
       const shorthands = [opts.smoke, opts.d4, opts.d5, opts.d6].filter(

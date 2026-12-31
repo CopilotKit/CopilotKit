@@ -17,10 +17,9 @@ runner providers, and permissions remain in place.
 `ready_for_review` triggers validation even without a new commit. `edited`
 also triggers it, so retargeting is evaluated against the new base; other ready
 metadata edits can therefore repeat applicable checks. Returning to draft
-suppresses new ordinary work. Draft and ready runs use separate concurrency
-groups so a late draft event cannot cancel ready validation. New ready pushes
-replace older ready runs. Already-running ready work may finish after a return
-to draft; this avoids letting a skipped draft run cancel its coverage.
+suppresses new ordinary work. Deferred workflows use separate draft and ready concurrency groups.
+First-attempt pushes replace earlier runs in the matching state group. Reruns
+have their own groups.
 
 ## Coverage that stays active on drafts
 
@@ -38,6 +37,27 @@ to draft; this avoids letting a skipped draft run cancel its coverage.
   Post-merge, merge queue, scheduled, manual, release, and reusable workflow
   behavior is retained. A manual dispatch still runs normal validation.
 
+## Scoped cancellation across draft transitions
+
+Dojo, Showcase Build Check, and Static Quality use native cancellation per
+workflow, PR number, and draft or ready state. A new first-attempt push can
+cancel preceding work in the matching group. A same-head ready event selects
+ready validation and enters the ready group. Reruns use unique run and attempt
+groups. Non-PR runs retain their ref groups.
+
+The default-branch cleanup workflow also uses its existing Actions token
+permission to cancel older, different-head first attempts across draft
+transitions. It checks the workflow and PR association, requires the source to
+match the live head and base of an open same-repository PR, and rechecks the
+live PR and the candidate before cancelling. This cleanup runs independently
+of native cancellation, change selection, and required checks.
+
+The observer requires adoption on the default branch. It skips forks, reruns,
+same-head work, missing or ambiguous associations, and tied timestamps.
+Discovery is bounded to one page. API failures and filtered events can leave
+older work active. A delayed first attempt can still displace a newer arrival
+within its native state group.
+
 ## Cancellation for retained validation
 
 Release-workflow lint, package licenses, binary/config checks, the auto-update
@@ -49,8 +69,9 @@ Their checks still run on drafts, with their existing triggers and selection.
 
 Reruns use separate groups so an old rerun cannot cancel current automatic
 validation. Such reruns can continue after a newer push. Scheduled, manual,
-post-release, and other non-PR runs remain independent. Publishing workflows and
-required runtime/unit/type validation keep their existing cancellation behavior.
+post-release, and other non-PR runs remain independent. Publishing, the
+Node/React unit producers, and the runtime conformance workflow keep their
+existing concurrency. The legacy type producers remain in Static Quality.
 
 Native cancellation uses arrival order, so a delayed original event can still
 replace a newer run. A push excluded by a workflow's existing path or branch
@@ -59,6 +80,11 @@ not guarantees of validation. Cancelled or missing coverage must not be treated
 as passing; no required gate is changed to hide a cancelled dependency.
 
 ## Required checks
+
+The saved main ruleset listed `Intelligence runtime conformance`. Legacy
+contexts depend on repository settings and existing workflow producers. Treat
+Node/React unit results and Static Quality type results as potentially required,
+and verify exact legacy contexts against the deployed settings before rollout.
 
 The runtime gate is deliberately not draft-skipped. It validates the checked-out
 PR merge tree against its base and head, or the merge-queue tree, with its

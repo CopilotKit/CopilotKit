@@ -50,6 +50,7 @@ HELP
 }
 
 cmd_test() {
+  source "$SHOWCASE_ROOT/../scripts/local-browser/require-guest.sh"
   local slug=""
   local cycle=""
   local isolate_name=""

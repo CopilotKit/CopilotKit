@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../browser-policy.js";
 import type { A2uiFormat } from "../probes/helpers/a2ui-format.js";
 /**
  * CLI test runner — orchestrates probe execution against locally running
@@ -190,6 +191,7 @@ export async function run(
   options: RunOptions,
   config: LocalConfig,
 ): Promise<RunResult> {
+  requireBrowserGuest();
   const logger = createCliLogger(options.verbose);
   const runStart = Date.now();
   const allResults: TerminalResult[] = [];

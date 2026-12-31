@@ -1,0 +1,9 @@
+{
+  "name": "copilotkit-local-browser",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "playwright": "1.59.1",
+    "vitest": "3.2.4"
+  }
+}

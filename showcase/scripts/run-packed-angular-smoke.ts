@@ -9,6 +9,12 @@ import type { Page } from "playwright";
 
 import * as angularPackageNamespace from "../../scripts/release/lib/angular-package";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 type AngularPackageModule = typeof angularPackageNamespace;
 
 const angularPackage = angularPackageNamespace as AngularPackageModule & {
