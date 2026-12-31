@@ -234,7 +234,9 @@ export function BuildPanel({ runId }: { runId?: string | null } = {}) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    // Scrolls as a whole when the panel is shorter than its content, so the
+    // components list below is never squeezed to nothing and clipped.
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto">
       <div className="@container flex-none space-y-4 border-b border-[var(--pg-line)] p-6">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -312,7 +314,10 @@ export function BuildPanel({ runId }: { runId?: string | null } = {}) {
         <div
           className={cn(
             "grid min-h-0 flex-1 transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+            // min-h keeps ~6 rows visible when open; the list scrolls past that.
+            open
+              ? "min-h-48 grid-rows-[1fr] opacity-100"
+              : "grid-rows-[0fr] opacity-0",
           )}
         >
           <div className="flex min-h-0 flex-col overflow-hidden">
