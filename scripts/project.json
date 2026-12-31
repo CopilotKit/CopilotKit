@@ -77,7 +77,7 @@
       "executor": "nx:run-commands",
       "cache": false,
       "options": {
-        "command": "node --test scripts/__tests__/draft-ci.test.mjs scripts/__tests__/pr-supersession.test.mjs scripts/__tests__/cross-state-supersession.test.mjs tools/runtime-conformance/test/gate.test.mjs"
+        "command": "node --test scripts/__tests__/draft-ci.test.mjs scripts/__tests__/pr-supersession.test.mjs tools/runtime-conformance/test/gate.test.mjs"
       }
     }
   },

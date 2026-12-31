@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import { workflows } from "../../.github/scripts/supersede-pr-validation.mjs";
 import {
   gatePassed,
   requiresConformance,
@@ -172,10 +171,14 @@ for (const [file, jobs] of Object.entries(deferred)) {
   });
 }
 
-for (const [path, workflowName] of workflows) {
-  const file = path.split("/").at(-1);
+for (const file of [
+  "test_e2e-dojo.yml",
+  "showcase_build_check.yml",
+  "static_quality.yml",
+]) {
   const workflow = read(file);
-  test(`${file}: native cancellation works independently of the observer`, () => {
+  const workflowName = workflow.name;
+  test(`${file}: native cancellation is confined to the matching PR and draft state`, () => {
     const pr = (action, draft, runId, overrides = {}) => ({
       ...context(action, draft),
       workflow: workflowName,
@@ -238,6 +241,16 @@ for (const [path, workflowName] of workflows) {
     );
   });
 }
+
+test("cache cleanup uses its write token only on PR closure", () => {
+  const cleanup = read("cleanup_pr-caches.yml");
+  assert.deepEqual(cleanup.on, { pull_request: { types: ["closed"] } });
+  assert.deepEqual(cleanup.permissions, { contents: "read" });
+  assert.deepEqual(cleanup.jobs["pr-caches"].permissions, {
+    contents: "read",
+    actions: "write",
+  });
+});
 
 test("change-selection dependencies still fail closed and select the same work", () => {
   const dojo = read("test_e2e-dojo.yml");

@@ -37,7 +37,7 @@ have their own groups.
   Post-merge, merge queue, scheduled, manual, release, and reusable workflow
   behavior is retained. A manual dispatch still runs normal validation.
 
-## Scoped cancellation across draft transitions
+## Native cancellation for draft and ready runs
 
 Dojo, Showcase Build Check, and Static Quality use native cancellation per
 workflow, PR number, and draft or ready state. A new first-attempt push can
@@ -45,18 +45,10 @@ cancel preceding work in the matching group. A same-head ready event selects
 ready validation and enters the ready group. Reruns use unique run and attempt
 groups. Non-PR runs retain their ref groups.
 
-The default-branch cleanup workflow also uses its existing Actions token
-permission to cancel older, different-head first attempts across draft
-transitions. It checks the workflow and PR association, requires the source to
-match the live head and base of an open same-repository PR, and rechecks the
-live PR and the candidate before cancelling. This cleanup runs independently
-of native cancellation, change selection, and required checks.
-
-The observer requires adoption on the default branch. It skips forks, reruns,
-same-head work, missing or ambiguous associations, and tied timestamps.
-Discovery is bounded to one page. API failures and filtered events can leave
-older work active. A delayed first attempt can still displace a newer arrival
-within its native state group.
+Native groups stay separate across readiness transitions. A draft push cannot
+cancel a ready run, so earlier ready work can finish after conversion to draft.
+A delayed first attempt can still displace a newer arrival within its own group.
+Cache cleanup uses its existing write token only when a PR closes.
 
 ## Cancellation for retained validation
 
