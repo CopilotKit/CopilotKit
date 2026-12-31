@@ -87,7 +87,7 @@ test("demo route and recipe use the same SDK calls", () => {
     "stderr: res.logs.stderr",
     'error: res.error?.traceback.join("\\n")',
     "exitCode: res.process.exitCode ?? 1",
-    "await sandbox.delete()",
+    "await sandbox.delete().catch(console.error)",
   ]) {
     assert.ok(route.includes(call), `route.ts is missing: ${call}`);
     assert.ok(recipe.includes(call), `daytona.mdx is missing: ${call}`);

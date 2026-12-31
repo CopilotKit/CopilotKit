@@ -38,7 +38,7 @@ export async function recipeContract(
       exitCode: res.process.exitCode ?? 1,
     };
   } finally {
-    await sandbox.delete();
+    await sandbox.delete().catch(console.error);
   }
 }
 

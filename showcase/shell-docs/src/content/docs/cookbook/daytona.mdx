@@ -62,7 +62,7 @@ import { z } from "zod";
 
 const daytona = new Daytona().v2; // reads DAYTONA_API_KEY
 
-const runCode = defineTool({ // [!code highlight:32]
+const runCode = defineTool({ // [!code highlight:33]
   name: "runCode",
   description: "Execute code in an isolated Daytona sandbox and return its output.",
   parameters: z.object({
@@ -90,7 +90,8 @@ const runCode = defineTool({ // [!code highlight:32]
         exitCode: res.process.exitCode ?? 1,
       };
     } finally {
-      await sandbox.delete();
+      // If this fails, the lifecycle policy deletes the sandbox.
+      await sandbox.delete().catch(console.error);
     }
   },
 });
@@ -121,7 +122,7 @@ The two options on `create` limit what a call can cost:
 
 - `createTimeoutSeconds`: Daytona can queue a new sandbox when no capacity is free. After 45 seconds the tool
   fails with a clear error, and no sandbox starts later.
-- `lifecyclePolicy`: if your server stops before `delete()` runs, Daytona deletes the sandbox after 5 minutes.
+- `lifecyclePolicy`: if `delete()` fails or your server stops first, Daytona deletes the sandbox after 5 minutes.
   Code that runs longer than that is stopped too.
 
 <Callout type="info" title="Sandbox networking">
@@ -189,8 +190,10 @@ execution tool:
      not in the logs: it is on `res.error`. Return
      `{ stdout: res.logs.stdout, stderr: res.logs.stderr,
      error: res.error?.traceback.join("\n"),
-     exitCode: res.process.exitCode ?? 1 }`. Call `sandbox.delete()` in a
-     finally block so the sandbox is cleaned up even on error.
+     exitCode: res.process.exitCode ?? 1 }`. Call
+     `sandbox.delete().catch(console.error)` in a finally block, so the
+     sandbox is cleaned up even on error and a failed delete does not replace
+     the output.
 4. Register the tool on my BuiltInAgent (`tools: [runCode]`) and set
    `maxSteps: 2` so it can call the tool and then respond.
 

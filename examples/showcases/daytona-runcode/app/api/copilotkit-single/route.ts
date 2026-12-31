@@ -42,7 +42,8 @@ const runCode = defineTool({
           exitCode: res.process.exitCode ?? 1,
         };
       } finally {
-        await sandbox.delete();
+        // If this fails, the lifecycle policy deletes the sandbox.
+        await sandbox.delete().catch(console.error);
       }
     } catch (error) {
       // @copilotkit/runtime 1.58.0 sends no result for a tool that throws, so
