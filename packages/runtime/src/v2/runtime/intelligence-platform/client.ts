@@ -338,7 +338,7 @@ export interface ThreadDeletedPayload {
 
 export interface CopilotKitIntelligenceConfig {
   /**
-   * Base URL of the CopilotKit Intelligence API.
+   * Base URL of the CopilotKit Platform API.
    *
    * Defaults to CopilotKit's managed platform,
    * `https://api.intelligence.copilotkit.ai`. Set it only when pointing at a
@@ -1287,7 +1287,7 @@ export class CopilotKitIntelligence {
   /**
    * Fetch trusted Inspector metadata for this runtime's Intelligence project.
    *
-   * The request always uses the server-configured Intelligence API key. A 404
+   * The request always uses the server-configured Platform API key. A 404
    * is treated as compatible absence so runtimes can work with older App API
    * deployments that do not expose this endpoint yet.
    *

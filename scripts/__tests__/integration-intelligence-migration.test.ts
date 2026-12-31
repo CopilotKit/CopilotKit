@@ -1584,7 +1584,7 @@ interface ManagedEnvSections {
 /** Returns the exact ordered managed dotenv sections from the public contract. */
 function managedEnvSections(contents: string): ManagedEnvSections | null {
   const lines = contents.replaceAll("\r\n", "\n").split("\n");
-  const apiHeader = "# Your CopilotKit Intelligence API Key";
+  const apiHeader = "# Your CopilotKit Platform API Key";
   const telemetryHeader = "# CopilotKit Telemetry ID";
   if (
     lines.filter((line) => line === apiHeader).length !== 1 ||
@@ -3420,7 +3420,7 @@ function managedEnvExample(
   telemetryDescription = "Optional, non-secret analytics identity.",
 ): string {
   return [
-    "# Your CopilotKit Intelligence API Key",
+    "# Your CopilotKit Platform API Key",
     "# Project Name: xxxxxxxxxx",
     "CPK_INTELLIGENCE_API_KEY=xxxxx",
     "",
@@ -3563,7 +3563,7 @@ test("managed documentation helpers reject reordered managed dotenv sections", (
     "# Optional, non-secret analytics identity.",
     "CPK_TELEMETRY_ID=xxxxx",
     "",
-    "# Your CopilotKit Intelligence API Key",
+    "# Your CopilotKit Platform API Key",
     "# Project Name: xxxxxxxxxx",
     "CPK_INTELLIGENCE_API_KEY=xxxxx",
   ].join("\n");
@@ -3931,7 +3931,7 @@ for (const contract of INTELLIGENCE_TEMPLATE_CONTRACTS) {
   }
 
   if (contract.directory === "agentcore") {
-    test(`${contract.directory} runtime uses the managed Intelligence API key`, () => {
+    test(`${contract.directory} runtime uses the managed Platform API key`, () => {
       const runtime = readManagedSurface(
         contract,
         contract.runtimePath,

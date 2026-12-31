@@ -95,7 +95,7 @@ Say this plainly when it applies, because it changes how careful someone is:
 
 - Pasting a manifest over an **installed** Slack app can reinstall it and rotate
   its tokens, breaking every consumer that holds the old ones.
-- Regenerating an Intelligence API key invalidates the old one — any other
+- Regenerating a Platform API key invalidates the old one — any other
   runtime using it stops activating.
 - Reinstalling a Slack app to add a scope issues a new bot token. The token
   already stored in Intelligence becomes stale and must be re-entered. **Order

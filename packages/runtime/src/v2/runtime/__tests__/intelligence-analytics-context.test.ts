@@ -25,7 +25,7 @@ import { IntelligenceAgentRunner } from "../runner/intelligence";
  * `forwardedProps.__copilotkitAnalyticsContext`. The runtime forwards it as
  * `analyticsContext` on the Intelligence thread lock request, and nowhere else.
  *
- * Everything below runs the real runtime against a fake Intelligence API
+ * Everything below runs the real runtime against a fake Platform API
  * served over HTTP on 127.0.0.1, so the lock body asserted on is the one the
  * runtime actually put on the wire.
  */

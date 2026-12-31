@@ -8,7 +8,7 @@ import type {
 
 /**
  * Error thrown when a Channel activation config cannot be derived — either the
- * Intelligence API key does not carry a project id in the expected
+ * Platform API key does not carry a project id in the expected
  * `cpk-{projectId}_...` format, or the {@link Channel} is missing a `name`.
  */
 export class ChannelConfigError extends Error {
@@ -25,7 +25,7 @@ export class ChannelConfigError extends Error {
 export interface ChannelActivationConfig {
   /** Intelligence runner websocket URL the Channel connects to. */
   wsUrl: string;
-  /** Intelligence API key used to authenticate the runner connection. */
+  /** Platform API key used to authenticate the runner connection. */
   apiKey: string;
   /** Intelligence app-api HTTP base URL (`intelligence.ɵgetApiUrl()`), forwarded
    * to the transport so the managed realtime path enables file/history parity
@@ -51,16 +51,16 @@ export interface ChannelActivationConfig {
   runtimeInstanceId: string;
 }
 
-/** Matches the `cpk-{projectId}_...` Intelligence API key format. */
+/** Matches the `cpk-{projectId}_...` Platform API key format. */
 const API_KEY_PROJECT_ID_PATTERN = /^cpk-(\d+)_/;
 
 /**
- * Parse the project id embedded in an Intelligence API key.
+ * Parse the project id embedded in a Platform API key.
  *
- * Intelligence API keys are formatted `cpk-{projectId}_{rest}` — this
+ * Platform API keys are formatted `cpk-{projectId}_{rest}` — this
  * extracts and numerically parses the `{projectId}` segment.
  *
- * @param apiKey - The Intelligence API key to parse.
+ * @param apiKey - The Platform API key to parse.
  * @returns The parsed, strictly-positive, safe-integer project id.
  * @throws {ChannelConfigError} If `apiKey` does not match the expected
  *   `cpk-{projectId}_...` format — a wrong/missing prefix or an absent project
@@ -76,7 +76,7 @@ export function parseProjectIdFromApiKey(apiKey: string): number {
     // logged and surfaced through `ready()`'s AggregateError, so echo NONE of the
     // key value; name only the expected format to aid diagnosis.
     throw new ChannelConfigError(
-      `Could not parse a project id from the Intelligence API key — expected the ` +
+      `Could not parse a project id from the Platform API key — expected the ` +
         `"cpk-{projectId}_..." format (the key value is omitted here to avoid ` +
         `leaking secret material).`,
     );
@@ -92,7 +92,7 @@ export function parseProjectIdFromApiKey(apiKey: string): number {
   // belongs here. Reuse the same redaction: never echo the key value.
   if (!Number.isSafeInteger(projectId) || projectId <= 0) {
     throw new ChannelConfigError(
-      `Parsed an invalid project id (${projectId}) from the Intelligence API ` +
+      `Parsed an invalid project id (${projectId}) from the Platform API ` +
         `key — the project id in "cpk-{projectId}_..." must be a positive safe ` +
         `integer (the key value is omitted here to avoid leaking secret material).`,
     );
@@ -111,7 +111,7 @@ export function parseProjectIdFromApiKey(apiKey: string): number {
  * @param args.runtimeInstanceId - Identifier for the activating runtime
  *   instance, passed through unchanged.
  * @returns The resolved {@link ChannelActivationConfig}.
- * @throws {ChannelConfigError} If the Intelligence API key does not carry a
+ * @throws {ChannelConfigError} If the Platform API key does not carry a
  *   parseable, strictly-positive project id, or if `channel.name` is
  *   missing/empty.
  *

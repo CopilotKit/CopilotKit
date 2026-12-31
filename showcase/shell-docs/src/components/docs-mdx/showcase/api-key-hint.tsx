@@ -27,7 +27,7 @@ const PROVIDERS: Record<
     url: "https://smith.langchain.com/",
   },
   copilotkit: {
-    label: "CopilotKit Intelligence API key",
+    label: "CopilotKit Platform API key",
     url: (hosts) => `${hosts.dashboardUrl}/`,
   },
 };

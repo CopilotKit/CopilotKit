@@ -38,7 +38,7 @@ A project reference to `src/CopilotKit.Intelligence.Runtime.csproj` also works f
    | `Intelligence:ApiUrl`    | The Intelligence HTTP API URL                                   |
    | `Intelligence:RunnerUrl` | The runner WebSocket URL, without the final `/websocket` suffix |
    | `Intelligence:ClientUrl` | The browser WebSocket URL                                       |
-   | `Intelligence:ApiKey`    | Your server-side Intelligence API key                           |
+   | `Intelligence:ApiKey`    | Your server-side Platform API key                               |
    | `Agent:Url`              | Your agent's AG-UI SSE endpoint                                 |
 
    Environment variables use double underscores, for example `Intelligence__ApiKey`.

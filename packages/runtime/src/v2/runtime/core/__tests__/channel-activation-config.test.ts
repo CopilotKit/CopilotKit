@@ -22,7 +22,7 @@ describe("ChannelConfigError", () => {
 });
 
 describe("parseProjectIdFromApiKey", () => {
-  it("parses the project id out of a well-formed Intelligence API key", () => {
+  it("parses the project id out of a well-formed Platform API key", () => {
     expect(parseProjectIdFromApiKey("cpk-42_short_long")).toBe(42);
   });
 
