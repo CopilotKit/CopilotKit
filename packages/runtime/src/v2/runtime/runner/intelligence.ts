@@ -43,35 +43,87 @@ export interface IntelligenceAgentRunnerOptions {
    */
   onEventDeliveryStats?: (stats: RunnerEventDeliveryStats) => void;
   /**
-   * Most events one run may hold while they wait for Intelligence to
-   * acknowledge them. A run whose agent outpaces Intelligence long enough to
-   * exceed it fails with `RunnerEventQueueFullError` instead of growing the
-   * queue without bound: its agent is aborted, the events still waiting are
-   * dropped, and only the run's start and its ending are still delivered.
-   * The default is far above what a healthy gateway leaves pending; a stalled
-   * one fails the run on the durability deadline first.
+   * Most events one run may hold while they wait for Intelligence to accept
+   * them. A run that reaches this limit, or one of the two below, is ended
+   * with `RunnerEventQueueFullError`: its agent is stopped, and everything
+   * the run holds is still delivered, followed by the error.
    * @default 50_000
    */
   maxPendingEvents?: number;
+  /**
+   * Most bytes of events one run may hold, counted as they are sent.
+   * @default 64_000_000
+   */
+  maxPendingBytes?: number;
+  /**
+   * Most bytes of events all runs of this process may hold together. The run
+   * whose next event would pass it is ended. All three are soft limits: the
+   * events that start and close a run count, but are always taken.
+   * @default 256_000_000
+   */
+  maxTotalPendingBytes?: number;
+  /**
+   * How long a run may wait, in milliseconds, without Intelligence accepting
+   * any of its events. Each accepted batch starts the time anew. After it, the
+   * run fails, and the log says how many events were dropped.
+   * @default 1_800_000 (30 minutes)
+   */
+  deliveryTimeoutMs?: number;
 }
 
 /**
- * A run produced events faster than Intelligence acknowledged them until
- * `maxPendingEvents` were waiting. The run is failed and its agent aborted.
+ * More events were waiting for Intelligence to accept them than
+ * `maxPendingEvents`, `maxPendingBytes` or `maxTotalPendingBytes` allows. The
+ * run's agent was stopped; what the run had produced until then is kept.
  */
 export class RunnerEventQueueFullError extends Error {
   readonly threadId: string;
   readonly runId: string;
   readonly maxPendingEvents: number;
 
-  constructor(threadId: string, runId: string, maxPendingEvents: number) {
+  constructor(
+    threadId: string,
+    runId: string,
+    maxPendingEvents: number,
+    /** The limit that was reached, in words. */
+    limit = `${maxPendingEvents} events of one run`,
+  ) {
     super(
-      `Run ${runId} on thread ${threadId} has ${maxPendingEvents} events waiting for Intelligence to acknowledge them, the most a run may hold. The agent produces events faster than Intelligence accepts them.`,
+      `Run ${runId} on thread ${threadId} was stopped because Intelligence accepts its events too slowly: at most ${limit} may wait. What the run produced until then is kept.`,
     );
     this.name = "RunnerEventQueueFullError";
     this.threadId = threadId;
     this.runId = runId;
     this.maxPendingEvents = maxPendingEvents;
+  }
+}
+
+/**
+ * A run produced one event that is too big for Intelligence, which did not store
+ * it. Such an event is not sent again, so the run is failed and its agent
+ * aborted.
+ */
+export class RunnerEventTooLargeError extends Error {
+  readonly threadId: string;
+  readonly runId: string;
+  readonly eventType: string;
+  /** Size of the event as it is sent. */
+  readonly eventBytes: number;
+
+  constructor(
+    threadId: string,
+    runId: string,
+    eventType: string,
+    eventBytes: number,
+  ) {
+    super(
+      `Run ${runId} on thread ${threadId} produced a ${eventType} event of ${eventBytes} bytes, which is too big for Intelligence, so the run was ended. One event may have at most ${MAX_RUNNER_EVENT_BYTES} bytes, and less if it holds structured data such as a state snapshot.`,
+    );
+    this.name = "RunnerEventTooLargeError";
+    this.threadId = threadId;
+    this.runId = runId;
+    this.eventType = eventType;
+    this.eventBytes = eventBytes;
   }
 }
 
@@ -91,6 +143,15 @@ export interface RunnerEventDeliveryStats {
 export interface RunnerStartupBoundary {
   events: Observable<BaseEvent>;
   startup: Promise<void>;
+}
+
+interface PendingEvent {
+  payload: Record<string, unknown>;
+  /** Size of `payload` as it is sent: UTF-8 bytes of its JSON. */
+  bytes: number;
+  queuedAt: number;
+  /** How often it was sent, with or without an answer. */
+  sends: number;
 }
 
 interface ThreadState {
@@ -118,20 +179,11 @@ interface ThreadState {
   recordStop?: (signal: AbortSignal) => Promise<void>;
   /** Settles once a runtime-side stop is recorded, failed or timed out. */
   stopRecorded: Promise<void> | null;
-  pendingEvents: Map<
-    string,
-    { payload: Record<string, unknown>; queuedAt: number }
-  >;
-  /**
-   * When the queue last became non-empty or last had a batch acknowledged.
-   *
-   * The deadline runs from here, so it measures a stalled gateway, not a long
-   * queue. While the gateway keeps acknowledging, `pendingEvents` can hold up
-   * to the rest of the current run: at most the run's own events, which the
-   * runner used to retain in full anyway, and never more than
-   * `maxPendingEvents`. Watch the queue through `onEventDeliveryStats`.
-   */
-  durableProgressAt: number;
+  pendingEvents: Map<string, PendingEvent>;
+  /** Bytes of all `pendingEvents` together. */
+  pendingBytes: number;
+  /** Intelligence has accepted nothing for {@link STALL_WARNING_MS}. */
+  stalled: boolean;
   /** Highest `cpki_event_seq` queued so far in this run. */
   lastQueuedEventSeq: number;
   /** Set when an event was queued behind a higher sequence number. */
@@ -140,7 +192,7 @@ interface ThreadState {
   nextEventPushAttempt: number;
   eventRetryTimer: ReturnType<typeof setTimeout> | null;
   eventFlushTimer: ReturnType<typeof setTimeout> | null;
-  eventDeadlineTimer: ReturnType<typeof setTimeout> | null;
+  stallTimer: ReturnType<typeof setTimeout> | null;
   socketReconnectWatchdog: ReturnType<typeof setTimeout> | null;
   eventRetryAttempt: number;
   /** The AG-UI version the client declared, for a stopped run's ending. */
@@ -149,16 +201,15 @@ interface ThreadState {
   pushEvent: ((event: BaseEvent) => void) | null;
   /** The run's RUN_FINISHED or RUN_ERROR is queued; nothing may follow it. */
   terminalQueued: boolean;
+  /** Only the events that close the run are still added; no limit holds them. */
+  closing: boolean;
+  /** Why the runner ended the run in place of its agent, if it did. */
+  endedBy: Error | null;
   /**
-   * Set once the run gave up on live delivery (see `deliverEndingOnly`). Only
-   * the run's start and its ending are still sent, until `giveUpTimer`.
+   * The run was cut at an event that Intelligence cannot store, so only a
+   * start and an ending the runner wrote itself are left to send.
    */
-  endingDelivery: {
-    error: Error;
-    /** The ending is the agent's own and no event was dropped. */
-    clean: boolean;
-    giveUpTimer: ReturnType<typeof setTimeout> | null;
-  } | null;
+  cutAtEvent: boolean;
   completeRun: () => void;
   failRun: (error: Error) => void;
 }
@@ -168,16 +219,67 @@ const EVENT_RETRY_BASE_MS = 100;
 const EVENT_RETRY_MAX_MS = 2_000;
 const RUNNER_EVENT_BATCH_CAPABILITY = "runner_event_batch_v1";
 const MAX_RUNNER_EVENT_BATCH_SIZE = 32;
-const RUNNER_EVENT_BATCH_FLUSH_MS = 5;
-const EVENT_DURABILITY_DEADLINE_MS = 60_000;
 /**
- * How long a run that gave up on live delivery keeps redelivering its ending.
- * The request handler keeps the thread lock renewed until the run's stream
- * ends, so the gateway still accepts the ending for this long. Five minutes
- * matches Claude Code's stream idle watchdog.
+ * Most bytes one event may have to be sent again when it gets no answer.
+ * Intelligence stores at most 8 MiB of events at once. It answers more with a
+ * refusal, or closes the connection without an answer if the message is over
+ * 10,000,000 bytes. The same event would then be sent and refused again and
+ * again, so a bigger one is sent at most {@link MAX_TOO_LARGE_EVENT_SENDS}
+ * times. An older Intelligence stores it.
  */
-export const ENDING_DELIVERY_DEADLINE_MS = 5 * 60_000;
+const MAX_RUNNER_EVENT_BYTES = 8 * 1024 * 1024;
+/**
+ * How often an event over {@link MAX_RUNNER_EVENT_BYTES} is sent if it gets no
+ * final answer. An older Intelligence may have stored it before the connection
+ * broke. The second time, it recognises the event id and answers "ok". Without
+ * that, the run's ending would take the number of an event that is stored.
+ */
+const MAX_TOO_LARGE_EVENT_SENDS = 2;
+/**
+ * Most bytes a message may have when it holds more than one event. Intelligence
+ * counts its 8 MiB on the events as it stores them, not as they are sent. Text
+ * has the same size there, but structured data, such as a state snapshot, can
+ * have up to twice as much. Half the limit leaves room for that, so only an
+ * event that is sent alone can be too big to store. (Many numbers like 1e300 are
+ * an exception, because they are stored with all their digits.) It also keeps a
+ * message small enough for a slow connection to deliver before the
+ * acknowledgement times out.
+ */
+const MAX_RUNNER_BATCH_BYTES = 4_000_000;
+/**
+ * The parts of a run's input that only its agent needs. Intelligence rebuilds the
+ * conversation from the messages, so a start that is too big, or that has no
+ * JSON, goes without these.
+ */
+const AGENT_ONLY_INPUT_KEYS = ["state", "tools", "context", "forwardedProps"];
+const RUNNER_EVENT_BATCH_FLUSH_MS = 5;
+/**
+ * How long Phoenix waits for the answer to an event over
+ * {@link MAX_RUNNER_EVENT_BYTES}, instead of its usual 10 seconds.
+ */
+const TOO_LARGE_EVENT_ANSWER_MS = 60_000;
+/** How long `stop()` waits for the run's ending to be accepted. */
+const STOP_WAIT_MS = 60_000;
+/** After this long without an accepted batch, the runner logs a warning. */
+const STALL_WARNING_MS = 60_000;
 const DEFAULT_MAX_PENDING_EVENTS = 50_000;
+const DEFAULT_MAX_PENDING_BYTES = 64_000_000;
+const DEFAULT_MAX_TOTAL_PENDING_BYTES = 256_000_000;
+const DEFAULT_DELIVERY_TIMEOUT_MS = 30 * 60_000;
+/** The longest time a timer can wait; a longer one would fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/**
+ * Why the gateway refuses a rejoin for good, though it does not mark these
+ * `retryable: false`: the run no longer holds its thread, the thread is
+ * deleted, or the key is revoked.
+ */
+const PERMANENT_REJOIN_REFUSALS: readonly unknown[] = [
+  "active_lock_mismatch",
+  "thread_not_found",
+  "api_key_authority_denied",
+];
+/** Bytes of the events that all runs of this process hold. */
+let totalPendingBytes = 0;
 /**
  * How long a runtime-side stop waits for Intelligence to record it before the
  * terminal event is sent anyway. The agent is aborted at once; only the
@@ -189,10 +291,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
   private options: IntelligenceAgentRunnerOptions;
   private threads = new Map<string, ThreadState>();
   /**
-   * Runs that gave up on live delivery and only redeliver their ending. They
-   * leave `threads`, so they never block a new run on the same thread.
+   * Runs whose agent is done and whose last events are still being delivered,
+   * while a newer run has their place in `threads`.
    */
-  private endingDeliveries = new Set<ThreadState>();
+  private replacedRuns = new Set<ThreadState>();
 
   constructor(options: IntelligenceAgentRunnerOptions) {
     super();
@@ -281,6 +383,8 @@ export class IntelligenceAgentRunner extends AgentRunner {
     const metadata = { ...source.metadata };
     delete metadata.cpki_event_id;
     delete metadata.cpki_event_seq;
+    // This function writes the metadata's JSON, so it could bring them back.
+    if (typeof metadata.toJSON === "function") delete metadata.toJSON;
     return { ...source, metadata };
   }
 
@@ -344,13 +448,12 @@ export class IntelligenceAgentRunner extends AgentRunner {
   ): Observable<BaseEvent> {
     const { threadId, agent, input } = request;
 
-    const existing = this.threads.get(threadId);
-    if (existing?.isRunning) {
+    if (this.isAgentWorking(threadId)) {
       throw new ThreadAlreadyRunningError();
     }
 
     return new Observable((observer) => {
-      if (this.threads.get(threadId)?.isRunning) {
+      if (this.isAgentWorking(threadId)) {
         observer.error(new ThreadAlreadyRunningError());
         return;
       }
@@ -393,26 +496,31 @@ export class IntelligenceAgentRunner extends AgentRunner {
         ...(request.recordStop ? { recordStop: request.recordStop } : {}),
         stopRecorded: null,
         pendingEvents: new Map(),
-        durableProgressAt: 0,
+        pendingBytes: 0,
+        stalled: false,
         lastQueuedEventSeq: 0,
         pendingEventsOutOfOrder: false,
         activeEventBatch: null,
         nextEventPushAttempt: 0,
         eventRetryTimer: null,
         eventFlushTimer: null,
-        eventDeadlineTimer: null,
+        stallTimer: null,
         socketReconnectWatchdog: null,
         eventRetryAttempt: 0,
         protocolVersion: input.protocolVersion,
         pushEvent: null,
         terminalQueued: false,
-        endingDelivery: null,
+        closing: false,
+        endedBy: null,
+        cutAtEvent: false,
         completeRun: () => observer.complete(),
         failRun: (error) => {
           startupBoundary?.rejectStartup(error);
           observer.error(error);
         },
       };
+      const previous = this.threads.get(threadId);
+      if (previous) this.replacedRuns.add(previous);
       this.threads.set(threadId, state);
 
       let consecutiveSocketErrors = 0;
@@ -537,13 +645,13 @@ export class IntelligenceAgentRunner extends AgentRunner {
             return;
           }
           if (state.hasJoined) {
-            // The gateway admits the run's channel only while the run holds
-            // the thread lock. Once it does not, its ending can never land.
-            const lockGone =
-              state.endingDelivery !== null &&
-              (resp as { reason?: unknown } | null)?.reason ===
-                "active_lock_mismatch";
-            if (this.isPermanentEventFailure(resp) || lockGone) {
+            // Nothing the run holds can be stored any more.
+            if (
+              this.isPermanentEventFailure(resp) ||
+              PERMANENT_REJOIN_REFUSALS.includes(
+                (resp as { reason?: unknown } | null)?.reason,
+              )
+            ) {
               const reason =
                 typeof (resp as { reason?: unknown }).reason === "string"
                   ? `: ${(resp as { reason: string }).reason}`
@@ -645,12 +753,26 @@ export class IntelligenceAgentRunner extends AgentRunner {
     });
   }
 
+  /** A run whose agent is done never blocks a new run on its thread. */
+  private isAgentWorking(threadId: string): boolean {
+    const state = this.threads.get(threadId);
+    return (
+      state !== undefined &&
+      state.isRunning &&
+      !state.producerFinished &&
+      state.endedBy === null
+    );
+  }
+
   isRunning(request: AgentRunnerIsRunningRequest): Promise<boolean> {
     const state = this.threads.get(request.threadId);
     return Promise.resolve(state?.isRunning ?? false);
   }
 
-  /** Stops this run and waits until its terminal events have been acknowledged. */
+  /**
+   * Stops this run and waits until its terminal events have been acknowledged.
+   * Rejects after {@link STOP_WAIT_MS}; the events are delivered all the same.
+   */
   stop(request: AgentRunnerStopRequest): Promise<boolean | undefined> {
     return this.stopRun(request, { recordWithIntelligence: true });
   }
@@ -660,11 +782,17 @@ export class IntelligenceAgentRunner extends AgentRunner {
     options: { recordWithIntelligence: boolean },
   ): Promise<boolean | undefined> {
     const state = this.threads.get(request.threadId);
-    if (!state || !state.isRunning || state.stopRequested) {
+    if (!state || !state.isRunning) {
       return Promise.resolve(false);
     }
     if (request.runId !== undefined && state.runId !== request.runId) {
       return Promise.resolve(false);
+    }
+    if (state.stopRequested) {
+      // Another stop is waiting. Once that one gave up, a new one waits anew.
+      return state.stopTimer === null
+        ? this.waitForEnding(state)
+        : Promise.resolve(false);
     }
 
     state.stopRequested = true;
@@ -679,14 +807,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
     // Fence output before abort: adapters may emit synchronously, throw, or
     // ignore cancellation. Finalization must not depend on their cooperation.
     state.cancelRun();
-    state.stopTimer = setTimeout(() => {
-      state.stopTimer = null;
-      this.deliverEndingOnly(
-        state,
-        new Error("Timed out stopping Intelligence run"),
-        "RUNNER_STOP_TIMEOUT",
-      );
-    }, EVENT_DURABILITY_DEADLINE_MS);
+    const ending = this.waitForEnding(state);
 
     // Direct local abort — the runtime is the authority.
     if (state.agent) {
@@ -714,14 +835,23 @@ export class IntelligenceAgentRunner extends AgentRunner {
       }
     }
 
-    return state.completion.then((completed) => {
-      if (!completed) {
-        throw new Error(
-          "Intelligence run stopped before terminal events were acknowledged",
-        );
-      }
-      return true;
+    return ending;
+  }
+
+  /** Waits for a stopped run's ending to be accepted, {@link STOP_WAIT_MS} at most. */
+  private async waitForEnding(state: ThreadState): Promise<true> {
+    const tooLate = new Promise<false>((resolve) => {
+      state.stopTimer = setTimeout(() => {
+        state.stopTimer = null;
+        resolve(false);
+      }, STOP_WAIT_MS);
     });
+    if (!(await Promise.race([state.completion, tooLate]))) {
+      throw new Error(
+        "Intelligence run stopped before terminal events were acknowledged",
+      );
+    }
+    return true;
   }
 
   private async executeAgentRun(
@@ -735,6 +865,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
       if (!this.isCurrentThreadState(threadId, state) || state.terminalQueued) {
         return;
       }
+      if (event.type === EventType.RUN_STARTED) {
+        state.hasRunStarted = true;
+      }
+      const eventSeq = state.nextEventSeq;
       const canonicalEvent = this.stampRunnerMetadata(
         this.stampCanonicalRunOwnership(
           this.withoutAgentEventIdentity(event),
@@ -742,11 +876,56 @@ export class IntelligenceAgentRunner extends AgentRunner {
         ),
         state,
       );
+      const payload = this.createRunnerEventPayload(
+        canonicalEvent,
+        request,
+        state,
+      );
+      let pendingEvent: PendingEvent;
+      try {
+        pendingEvent = createPendingEvent(payload);
+      } catch (error) {
+        // An event without JSON is never sent. Its number is still free, and
+        // the run ends in its place. An error thrown from here does not end the
+        // run: outside of tests, the AG-UI client only logs it.
+        state.nextEventSeq = eventSeq;
+        if (event.type === EventType.RUN_STARTED) {
+          const input = withoutAgentOnlyInput((event as RunStartedEvent).input);
+          if (input) {
+            logger.warn(
+              { err: error, threadId, runId: state.runId },
+              `A run's start has no JSON; sending it without ${AGENT_ONLY_INPUT_KEYS.join(", ")}`,
+            );
+            pushCanonicalEvent({ ...event, input } as BaseEvent);
+            return;
+          }
+          // Intelligence replays a run only from its start, so a browser needs
+          // one to get the error. This one goes without its input.
+          pushCanonicalEvent({ type: EventType.RUN_STARTED } as BaseEvent);
+        }
+        pushCanonicalEvent({
+          type: EventType.RUN_ERROR,
+          message: `Run ${state.runId} on thread ${threadId} produced a ${event.type} event that has no JSON, so the run was ended: ${error instanceof Error ? error.message : String(error)}`,
+        } as BaseEvent);
+        this.stopAgent(state);
+        return;
+      }
+      const queueFull = this.queueFullError(state, pendingEvent);
+      if (queueFull) {
+        // The run ends in place of this event, so its number is still free.
+        state.nextEventSeq = eventSeq;
+        this.endRun(
+          state,
+          queueFull,
+          "RUNNER_EVENT_QUEUE_FULL",
+          state.finalizer
+            .finalize({ interruptionMessage: queueFull.message })
+            .filter(({ type }) => !isTerminalEventType(type)),
+        );
+        return;
+      }
       state.finalizer.observe(canonicalEvent);
 
-      if (canonicalEvent.type === EventType.RUN_STARTED) {
-        state.hasRunStarted = true;
-      }
       if (canonicalEvent.type === EventType.RUN_ERROR) {
         state.runErrorEmitted = true;
       }
@@ -754,10 +933,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         state.terminalQueued = true;
       }
 
-      this.queueRunnerEvent(
-        this.createRunnerEventPayload(canonicalEvent, request, state),
-        state,
-      );
+      this.queueRunnerEvent(payload, state, pendingEvent);
       // Tell the request handler when the run starts and when it fails; every
       // other event goes to the gateway only. RUN_STARTED lets the handler
       // tell a run that failed from one that never started. An agent may emit
@@ -817,7 +993,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
             if (
               state.stopRequested ||
               state.producerFinished ||
-              state.endingDelivery
+              state.endedBy
             ) {
               return;
             }
@@ -855,6 +1031,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         return;
       }
       ensureRunStarted();
+      state.closing = true;
       const appended = state.finalizer.finalize({
         stopRequested: state.stopRequested,
         protocolVersion: request.input.protocolVersion,
@@ -878,32 +1055,13 @@ export class IntelligenceAgentRunner extends AgentRunner {
   private queueRunnerEvent(
     payload: Record<string, unknown>,
     state: ThreadState,
+    event: PendingEvent = createPendingEvent(payload),
   ): void {
     if (!this.isCurrentThreadState(state.threadId, state)) {
       return;
     }
     const eventId = this.runnerEventId(payload);
     if (!state.pendingEvents.has(eventId)) {
-      const maxPendingEvents =
-        this.options.maxPendingEvents ?? DEFAULT_MAX_PENDING_EVENTS;
-      // The run's ending is always admitted: it is one event, and without it
-      // the run stays open on Intelligence.
-      if (
-        state.pendingEvents.size >= maxPendingEvents &&
-        !isTerminalEventType(payload.type)
-      ) {
-        this.deliverEndingOnly(
-          state,
-          new RunnerEventQueueFullError(
-            state.threadId,
-            state.runId,
-            maxPendingEvents,
-          ),
-          "RUNNER_EVENT_QUEUE_FULL",
-        );
-        return;
-      }
-      const queuedAt = Date.now();
       const wasEmpty = state.pendingEvents.size === 0;
       const eventSeq = this.runnerEventSeq(payload);
       if (
@@ -922,24 +1080,75 @@ export class IntelligenceAgentRunner extends AgentRunner {
         );
       }
       state.lastQueuedEventSeq = Math.max(state.lastQueuedEventSeq, eventSeq);
-      state.pendingEvents.set(eventId, {
-        payload: structuredClone(payload),
-        queuedAt,
-      });
-      if (wasEmpty) {
-        state.durableProgressAt = queuedAt;
-        // An empty queue has no deadline timer; its first event starts one.
-        this.scheduleEventDeadline(state);
-      }
+      state.pendingEvents.set(eventId, event);
+      this.countPendingBytes(state, event.bytes);
+      if (event.bytes > MAX_RUNNER_EVENT_BYTES) this.trimStart(state, event);
+      if (wasEmpty) this.watchForStall(state);
     }
     this.replayPendingEvents(state);
+  }
+
+  /**
+   * The error to end the run with if this event would pass a limit. A run's
+   * start and the events that close it are always taken: they are few, and
+   * without them the run cannot be shown or stays open.
+   */
+  private queueFullError(
+    state: ThreadState,
+    { payload: { type }, bytes }: PendingEvent,
+  ): RunnerEventQueueFullError | undefined {
+    if (
+      state.closing ||
+      type === EventType.RUN_STARTED ||
+      isTerminalEventType(type)
+    ) {
+      return undefined;
+    }
+    const {
+      maxPendingEvents = DEFAULT_MAX_PENDING_EVENTS,
+      maxPendingBytes = DEFAULT_MAX_PENDING_BYTES,
+      maxTotalPendingBytes = DEFAULT_MAX_TOTAL_PENDING_BYTES,
+    } = this.options;
+    let limit: string;
+    if (state.pendingEvents.size >= maxPendingEvents) {
+      limit = `${maxPendingEvents} events of one run`;
+    } else if (
+      // One event that is over the limit alone is refused for its own size.
+      state.pendingEvents.size > 0 &&
+      state.pendingBytes + bytes > maxPendingBytes
+    ) {
+      limit = `${maxPendingBytes} bytes of one run`;
+    } else if (totalPendingBytes + bytes > maxTotalPendingBytes) {
+      limit = `${maxTotalPendingBytes} bytes of all runs`;
+    } else {
+      return undefined;
+    }
+    return new RunnerEventQueueFullError(
+      state.threadId,
+      state.runId,
+      maxPendingEvents,
+      limit,
+    );
+  }
+
+  /** The one place that counts what a run, and the process, holds. */
+  private countPendingBytes(state: ThreadState, bytes: number): void {
+    state.pendingBytes += bytes;
+    totalPendingBytes += bytes;
+  }
+
+  private dropPendingEvent(state: ThreadState, eventId: string): void {
+    const event = state.pendingEvents.get(eventId);
+    if (!event) return;
+    state.pendingEvents.delete(eventId);
+    this.countPendingBytes(state, -event.bytes);
   }
 
   /** The oldest `limit` pending events, in sequence order. */
   private oldestPendingEvents(
     state: ThreadState,
     limit: number,
-  ): Array<[string, { payload: Record<string, unknown>; queuedAt: number }]> {
+  ): Array<[string, PendingEvent]> {
     // Guard for the invariant in queueRunnerEvent: should another path ever
     // queue an event behind a higher sequence number, fall back to sorting
     // until the queue drains rather than send out of order.
@@ -952,9 +1161,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
         )
         .slice(0, limit);
     }
-    const oldest: Array<
-      [string, { payload: Record<string, unknown>; queuedAt: number }]
-    > = [];
+    const oldest: Array<[string, PendingEvent]> = [];
     for (const entry of state.pendingEvents) {
       if (oldest.length >= limit) break;
       oldest.push(entry);
@@ -962,38 +1169,162 @@ export class IntelligenceAgentRunner extends AgentRunner {
     return oldest;
   }
 
+  /** Bytes a message to Intelligence has around its events. */
+  private messageEnvelopeBytes(state: ThreadState): number {
+    // Phoenix counts its join and message references up from 1; sixteen digits
+    // are more than either ever has.
+    const ref = "0".repeat(16);
+    return Buffer.byteLength(
+      JSON.stringify([ref, ref, state.channel.topic, "events", { events: [] }]),
+    );
+  }
+
   /**
-   * The next batch to send: the oldest `limit` pending events, except that the
-   * run's ending always travels alone. Once Intelligence has stored the ending
-   * it releases the run's lock, and a rejoined channel then accepts only that
-   * exact event again. Sent alone, a resend after a lost acknowledgement is
-   * recognised as the same ending instead of refused.
+   * Makes a run's start smaller by leaving out {@link AGENT_ONLY_INPUT_KEYS}, so
+   * the run can go on. Returns false if the event has none of them.
+   */
+  private trimStart(state: ThreadState, event: PendingEvent): boolean {
+    if (event.payload.type !== EventType.RUN_STARTED) return false;
+    const input = withoutAgentOnlyInput(event.payload.input);
+    if (!input) return false;
+
+    const fullBytes = event.bytes;
+    event.payload.input = input;
+    event.bytes = jsonBytes(event.payload);
+    this.countPendingBytes(state, event.bytes - fullBytes);
+    logger.warn(
+      {
+        threadId: state.threadId,
+        runId: state.runId,
+        fullBytes,
+        sentBytes: event.bytes,
+      },
+      `A run's start is too big for Intelligence; sending it without ${AGENT_ONLY_INPUT_KEYS.join(", ")}`,
+    );
+    return true;
+  }
+
+  /**
+   * The next batch to send: the oldest `limit` pending events that stay within
+   * {@link MAX_RUNNER_BATCH_BYTES} together, and at least one. A bigger event
+   * travels alone. The run's ending always travels alone: once Intelligence has
+   * stored the ending it releases the run's lock, and a rejoined channel then
+   * accepts only that exact event again. Sent alone, a resend after a lost
+   * acknowledgement is recognised as the same ending instead of refused.
    */
   private nextEventBatch(
     state: ThreadState,
     limit: number,
-  ): Array<[string, { payload: Record<string, unknown>; queuedAt: number }]> {
-    const batch = this.oldestPendingEvents(state, limit);
-    const terminalIndex = batch.findIndex(([, event]) =>
-      isTerminalEventType(event.payload.type),
+  ): Array<[string, PendingEvent]> {
+    const batch: Array<[string, PendingEvent]> = [];
+    let messageBytes = this.messageEnvelopeBytes(state);
+    for (const entry of this.oldestPendingEvents(state, limit)) {
+      const [, event] = entry;
+      const isTerminal = isTerminalEventType(event.payload.type);
+      // One more byte for the comma between two events.
+      messageBytes += event.bytes + 1;
+      if (
+        batch.length > 0 &&
+        (isTerminal || messageBytes > MAX_RUNNER_BATCH_BYTES)
+      ) {
+        break;
+      }
+      batch.push(entry);
+      if (isTerminal) break;
+    }
+    return batch;
+  }
+
+  private sendNextEventBatch(state: ThreadState, limit: number): void {
+    const batch = this.nextEventBatch(state, limit);
+    this.pushPendingEventBatch(
+      batch.map(([eventId]) => eventId),
+      batch.map(([, event]) => event),
+      state,
     );
-    if (terminalIndex === -1) return batch;
-    return batch.slice(0, terminalIndex === 0 ? 1 : terminalIndex);
+  }
+
+  /**
+   * Ends the run at its oldest pending event, which Intelligence cannot store.
+   *
+   * Everything before that event is stored. The event and what follows it are
+   * dropped, also an ending of the agent or of a stop: it would hide that
+   * something is missing. A RUN_ERROR takes the event's number, because
+   * Intelligence does not replay a run that skips one, and a browser would
+   * then never get the ending.
+   */
+  private async cutRunAtOldestEvent(state: ThreadState): Promise<void> {
+    const [[eventId, event]] = this.oldestPendingEvents(state, 1);
+    // A stop the runtime made goes on record before the terminal event.
+    if (state.stopRecorded) {
+      await state.stopRecorded;
+    }
+    if (
+      !this.isCurrentThreadState(state.threadId, state) ||
+      state.cutAtEvent ||
+      !state.pendingEvents.has(eventId)
+    ) {
+      return;
+    }
+    state.cutAtEvent = true;
+    // A late answer to the batch that is still out is ignored.
+    this.resetPendingEventRetry(state);
+    logger.error(
+      {
+        threadId: state.threadId,
+        runId: state.runId,
+        droppedEvents: state.pendingEvents.size,
+      },
+      "Dropped an event that Intelligence cannot store, and the events after it",
+    );
+    for (const pendingId of [...state.pendingEvents.keys()]) {
+      this.dropPendingEvent(state, pendingId);
+    }
+    state.nextEventSeq = this.runnerEventSeq(event.payload);
+    state.lastQueuedEventSeq = state.nextEventSeq - 1;
+    state.terminalQueued = false;
+
+    const { threadId, runId } = state;
+    const type = String(event.payload.type);
+    const tooLarge = event.bytes > MAX_RUNNER_BATCH_BYTES;
+    this.endRun(
+      state,
+      tooLarge
+        ? new RunnerEventTooLargeError(threadId, runId, type, event.bytes)
+        : new Error(
+            `Run ${runId} on thread ${threadId} produced a ${type} event that Intelligence cannot store, so the run was ended.`,
+          ),
+      tooLarge ? "RUNNER_EVENT_TOO_LARGE" : "RUNNER_EVENT_REFUSED",
+      // Intelligence replays a run only from its start. This one goes
+      // without its input, which is what cannot be stored.
+      type === EventType.RUN_STARTED
+        ? [{ type: EventType.RUN_STARTED } as BaseEvent]
+        : [],
+    );
   }
 
   private pushPendingEventBatch(
     eventIds: string[],
-    events: Array<{ payload: Record<string, unknown>; queuedAt: number }>,
+    events: PendingEvent[],
     state: ThreadState,
   ): void {
     if (
       !this.isCurrentThreadState(state.threadId, state) ||
-      this.handleEventDeadline(state) ||
       state.channel.state !== "joined" ||
       !state.socket.isConnected()
     ) {
       return;
     }
+
+    // An event over the limit is sent alone, and only a few times. This is the
+    // one place that every send passes, also the one after a reconnect.
+    const [first] = events;
+    const tooLarge = first.bytes > MAX_RUNNER_EVENT_BYTES;
+    if (tooLarge && first.sends >= MAX_TOO_LARGE_EVENT_SENDS) {
+      void this.cutRunAtOldestEvent(state);
+      return;
+    }
+    for (const event of events) event.sends += 1;
 
     const attempt = ++state.nextEventPushAttempt;
     const sentAt = Date.now();
@@ -1005,6 +1336,9 @@ export class IntelligenceAgentRunner extends AgentRunner {
       .push(
         isBatch ? "events" : "event",
         isBatch ? { events: payloads } : payloads[0],
+        // Phoenix ignores an answer that comes after this time, 10 seconds by
+        // default.
+        tooLarge ? TOO_LARGE_EVENT_ANSWER_MS : undefined,
       )
       .receive("ok", () => {
         if (
@@ -1013,19 +1347,10 @@ export class IntelligenceAgentRunner extends AgentRunner {
         ) {
           return;
         }
-        // An acknowledgement is progress, even one that lands on the
-        // deadline: the events it covers are durable and are not sent again.
         for (const eventId of eventIds) {
-          state.pendingEvents.delete(eventId);
+          this.dropPendingEvent(state, eventId);
         }
-        // The gateway is accepting events, so the deadline measures from here.
-        // A slow but healthy gateway must not fail a run that is still draining.
-        state.durableProgressAt = Date.now();
-        this.reportEventDelivery(
-          state,
-          eventIds.length,
-          state.durableProgressAt - sentAt,
-        );
+        this.reportEventDelivery(state, eventIds.length, Date.now() - sentAt);
         state.activeEventBatch = null;
         state.eventRetryAttempt = 0;
         if (state.pendingEvents.size === 0) {
@@ -1033,7 +1358,17 @@ export class IntelligenceAgentRunner extends AgentRunner {
           this.clearPendingEventRetry(state);
           this.clearPendingEventFlush(state);
         }
-        this.scheduleEventDeadline(state);
+        if (state.stalled) {
+          logger.info(
+            {
+              threadId: state.threadId,
+              runId: state.runId,
+              pendingEvents: state.pendingEvents.size,
+            },
+            "Intelligence accepts runner events again",
+          );
+        }
+        this.watchForStall(state);
         this.completeWhenDurable(state.threadId, state);
         this.replayPendingEvents(state);
       })
@@ -1086,9 +1421,6 @@ export class IntelligenceAgentRunner extends AgentRunner {
       return;
     }
 
-    if (this.handleEventDeadline(state)) {
-      return;
-    }
     if (this.isPermanentEventFailure(response)) {
       const reason =
         typeof response === "object" &&
@@ -1096,6 +1428,27 @@ export class IntelligenceAgentRunner extends AgentRunner {
         typeof (response as { reason?: unknown }).reason === "string"
           ? (response as { reason: string }).reason
           : "permanent_gateway_rejection";
+      // A batch refused for what it holds, not for its run. Nothing of it is
+      // stored, so its events are sent in smaller batches until the one that
+      // cannot be stored is alone.
+      if (reason === "invalid_event_batch" && !state.cutAtEvent) {
+        const { eventIds } = state.activeEventBatch;
+        if (eventIds.length > 1) {
+          state.activeEventBatch.eventIds = eventIds.slice(
+            0,
+            Math.ceil(eventIds.length / 2),
+          );
+          this.retryActiveEventBatch(state);
+          return;
+        }
+        const [[, oldest]] = this.oldestPendingEvents(state, 1);
+        if (this.trimStart(state, oldest)) {
+          this.retryActiveEventBatch(state);
+        } else {
+          void this.cutRunAtOldestEvent(state);
+        }
+        return;
+      }
       this.failThread(
         state.threadId,
         state,
@@ -1197,12 +1550,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
       state.pendingEvents.size >= batchSize
     ) {
       this.clearPendingEventFlush(state);
-      const batch = this.nextEventBatch(state, batchSize);
-      this.pushPendingEventBatch(
-        batch.map(([eventId]) => eventId),
-        batch.map(([, event]) => event),
-        state,
-      );
+      this.sendNextEventBatch(state, batchSize);
       return;
     }
 
@@ -1218,19 +1566,11 @@ export class IntelligenceAgentRunner extends AgentRunner {
       return;
     }
 
-    const batch = this.nextEventBatch(state, MAX_RUNNER_EVENT_BATCH_SIZE);
-    this.pushPendingEventBatch(
-      batch.map(([eventId]) => eventId),
-      batch.map(([, event]) => event),
-      state,
-    );
+    this.sendNextEventBatch(state, MAX_RUNNER_EVENT_BATCH_SIZE);
   }
 
   private retryActiveEventBatch(state: ThreadState): void {
-    if (
-      !this.isCurrentThreadState(state.threadId, state) ||
-      this.handleEventDeadline(state)
-    ) {
+    if (!this.isCurrentThreadState(state.threadId, state)) {
       return;
     }
     const activeBatch = state.activeEventBatch;
@@ -1241,12 +1581,7 @@ export class IntelligenceAgentRunner extends AgentRunner {
 
     const events = activeBatch.eventIds
       .map((eventId) => state.pendingEvents.get(eventId))
-      .filter(
-        (
-          event,
-        ): event is { payload: Record<string, unknown>; queuedAt: number } =>
-          event !== undefined,
-      );
+      .filter((event): event is PendingEvent => event !== undefined);
     if (events.length !== activeBatch.eventIds.length) {
       state.activeEventBatch = null;
       this.replayPendingEvents(state);
@@ -1259,29 +1594,20 @@ export class IntelligenceAgentRunner extends AgentRunner {
   private completeWhenDurable(threadId: string, state: ThreadState): void {
     if (
       !this.isCurrentThreadState(threadId, state) ||
-      // Once only the ending is delivered, nothing more can be queued, so an
-      // empty queue means the ending is durable even if the agent never
-      // returned from its abort.
-      !(state.producerFinished || state.endingDelivery) ||
+      // Once the runner ended the run, nothing more can be queued, so an empty
+      // queue means the ending is durable even if the agent never returned
+      // from its abort.
+      !(state.producerFinished || state.endedBy) ||
       state.pendingEvents.size !== 0
     ) {
       return;
     }
 
-    const ending = state.endingDelivery;
-    this.removeThread(threadId, state, true);
-    if (ending === null) {
-      state.completeRun();
-      return;
-    }
-    logger.info(
-      { threadId, runId: state.runId, err: ending.error },
-      "Delivered the run's ending to Intelligence after live delivery stalled",
-    );
-    if (ending.clean) {
-      state.completeRun();
+    this.removeThread(threadId, state, { completed: true });
+    if (state.endedBy) {
+      state.failRun(state.endedBy);
     } else {
-      state.failRun(ending.error);
+      state.completeRun();
     }
   }
 
@@ -1325,47 +1651,58 @@ export class IntelligenceAgentRunner extends AgentRunner {
     );
   }
 
-  private scheduleEventDeadline(state: ThreadState): void {
-    if (state.eventDeadlineTimer !== null) {
-      clearTimeout(state.eventDeadlineTimer);
-      state.eventDeadlineTimer = null;
+  /**
+   * Starts to wait anew for Intelligence to accept a batch. Logs a warning if it
+   * takes long, and gives the run up after `deliveryTimeoutMs`. Until then its
+   * events are kept and sent again.
+   */
+  private watchForStall(state: ThreadState): void {
+    const { threadId, runId } = state;
+    state.stalled = false;
+    if (state.stallTimer !== null) {
+      clearTimeout(state.stallTimer);
+      state.stallTimer = null;
     }
-    if (
-      !this.isCurrentThreadState(state.threadId, state) ||
-      state.pendingEvents.size === 0 ||
-      // Ending delivery has its own, longer bound.
-      state.endingDelivery !== null
-    ) {
+    if (state.pendingEvents.size === 0) return;
+
+    const timeoutMs = Math.min(
+      this.options.deliveryTimeoutMs ?? DEFAULT_DELIVERY_TIMEOUT_MS,
+      MAX_TIMER_MS,
+    );
+    const giveUp = () => {
+      state.stallTimer = null;
+      this.failThread(
+        threadId,
+        state,
+        new Error(
+          `Intelligence accepted no events of run ${runId} on thread ${threadId} for ${timeoutMs / 1_000} seconds, so the run was ended. ${state.pendingEvents.size} of its events were not saved.`,
+        ),
+      );
+    };
+    if (timeoutMs <= STALL_WARNING_MS) {
+      state.stallTimer = setTimeout(giveUp, timeoutMs);
       return;
     }
-
-    const deadline = state.durableProgressAt + EVENT_DURABILITY_DEADLINE_MS;
-    state.eventDeadlineTimer = setTimeout(
-      () => {
-        state.eventDeadlineTimer = null;
-        if (!this.isCurrentThreadState(state.threadId, state)) {
-          return;
-        }
-
-        if (!this.handleEventDeadline(state)) {
-          this.scheduleEventDeadline(state);
-        }
-      },
-      Math.max(0, deadline - Date.now()),
-    );
+    state.stallTimer = setTimeout(() => {
+      state.stallTimer = setTimeout(giveUp, timeoutMs - STALL_WARNING_MS);
+      state.stalled = true;
+      logger.warn(
+        {
+          threadId,
+          runId,
+          pendingEvents: state.pendingEvents.size,
+          pendingBytes: state.pendingBytes,
+        },
+        `Intelligence has accepted no runner events for ${STALL_WARNING_MS / 1_000} seconds; keeping them and sending them again`,
+      );
+    }, STALL_WARNING_MS);
   }
 
   private failThread(threadId: string, state: ThreadState, error: Error): void {
     if (!this.isCurrentThreadState(threadId, state)) {
       return;
     }
-    if (state.endingDelivery !== null) {
-      logger.error(
-        { err: error, threadId, runId: state.runId },
-        "Gave up delivering the run's ending to Intelligence",
-      );
-    }
-    this.removeThread(threadId, state);
+    this.removeThread(threadId, state, { error });
     try {
       state.agent?.abortRun();
     } catch {
@@ -1375,140 +1712,51 @@ export class IntelligenceAgentRunner extends AgentRunner {
   }
 
   /**
-   * Switches the run to ending-only delivery once Intelligence has
-   * acknowledged nothing for the durability deadline. Returns true when the
-   * caller must not go on with what it was sending.
+   * Ends the run in place of its agent: adds `last` and a RUN_ERROR behind the
+   * events the run holds, and stops the agent. All of them are still delivered.
+   * The run's stream stays open meanwhile, so its request handler keeps the
+   * thread lock renewed, and fails with `error` once the ending is accepted.
    */
-  private handleEventDeadline(state: ThreadState): boolean {
-    if (state.endingDelivery !== null || state.pendingEvents.size === 0) {
-      return false;
-    }
-    if (Date.now() < state.durableProgressAt + EVENT_DURABILITY_DEADLINE_MS) {
-      return false;
-    }
-    this.deliverEndingOnly(
-      state,
-      new Error("Timed out trying to durably deliver runner events"),
-      "RUNNER_EVENT_DELIVERY_TIMEOUT",
-    );
-    return true;
-  }
-
-  /**
-   * Gives up on live delivery without giving up the run's ending.
-   *
-   * The agent is aborted and every event still waiting is dropped except the
-   * run's RUN_STARTED and its ending (RUN_FINISHED or RUN_ERROR). A run with
-   * no ending yet gets a RUN_ERROR carrying `code`. Those events keep being
-   * resent with backoff, under the same event ids so Intelligence stores each
-   * once, for up to {@link ENDING_DELIVERY_DEADLINE_MS}. The run's stream stays
-   * open meanwhile, so its request handler keeps the thread lock renewed, but
-   * the run leaves its thread slot at once: a new run is never blocked by it.
-   *
-   * The stream completes once the ending is acknowledged, if it is the agent's
-   * own and nothing was dropped, and otherwise fails with `error`, then or at
-   * the bound.
-   */
-  private deliverEndingOnly(
+  private endRun(
     state: ThreadState,
     error: Error,
     code: string,
+    last: BaseEvent[],
   ): void {
-    const { threadId } = state;
-    if (
-      !this.isCurrentThreadState(threadId, state) ||
-      state.endingDelivery !== null
-    ) {
-      return;
-    }
-    const pushEvent = state.pushEvent;
-    if (pushEvent === null) {
-      // The agent never started, so nothing was queued and there is no run on
-      // Intelligence to end.
-      this.failThread(threadId, state, error);
-      return;
-    }
+    state.endedBy = error;
+    state.closing = true;
+    for (const event of last) state.pushEvent?.(event);
+    state.pushEvent?.({
+      type: EventType.RUN_ERROR,
+      message: error.message,
+      code,
+    } as BaseEvent);
+    this.stopAgent(state);
+    logger.warn(
+      {
+        err: error,
+        threadId: state.threadId,
+        runId: state.runId,
+        pendingEvents: state.pendingEvents.size,
+      },
+      "Ended the run; delivering the events it holds",
+    );
+  }
 
-    const ending: NonNullable<ThreadState["endingDelivery"]> = {
-      error,
-      clean: true,
-      giveUpTimer: null,
-    };
-    state.endingDelivery = ending;
-    // What is left is resent at once. A batch still in flight may hold events
-    // dropped below; its late reply is ignored, and a duplicate of an event it
-    // did deliver is stored once, by its event id.
-    this.resetPendingEventRetry(state);
-
-    let dropped = 0;
-    for (const [eventId, event] of state.pendingEvents) {
-      const type = event.payload.type;
-      if (type !== EventType.RUN_STARTED && !isTerminalEventType(type)) {
-        state.pendingEvents.delete(eventId);
-        dropped += 1;
-      }
-    }
-    if (!state.terminalQueued) {
-      ending.clean = false;
-      // The finalizer marks the run's lifecycles closed, so nothing else is
-      // appended; a stopped run keeps the RUN_FINISHED it was promised.
-      const closers = state.finalizer.finalize({
-        stopRequested: state.stopRequested,
-        interruptionMessage: error.message,
-        protocolVersion: state.protocolVersion,
-      });
-      const last = closers[closers.length - 1];
-      pushEvent(
-        state.stopRequested && last?.type === EventType.RUN_FINISHED
-          ? last
-          : ({
-              type: EventType.RUN_ERROR,
-              message: error.message,
-              code,
-            } as BaseEvent),
-      );
-    }
-    if (dropped > 0) {
-      ending.clean = false;
-    }
-
-    // Stop the agent. Its output is fenced: the ending is already queued.
+  /** Stops the agent. Its output is fenced: the ending is already queued. */
+  private stopAgent(state: ThreadState): void {
     state.cancelRun();
     try {
       state.agent?.abortRun();
     } catch {
       // The ending is still delivered.
     }
-
-    this.threads.delete(threadId);
-    this.endingDeliveries.add(state);
-    // A pending stop() learns now that its run did not end in time.
-    state.resolveCompletion(false);
-    if (state.stopTimer !== null) {
-      clearTimeout(state.stopTimer);
-      state.stopTimer = null;
-    }
-    if (state.eventDeadlineTimer !== null) {
-      clearTimeout(state.eventDeadlineTimer);
-      state.eventDeadlineTimer = null;
-    }
-    ending.giveUpTimer = setTimeout(() => {
-      ending.giveUpTimer = null;
-      this.failThread(threadId, state, error);
-    }, ENDING_DELIVERY_DEADLINE_MS);
-
-    logger.warn(
-      { err: error, threadId, runId: state.runId, droppedEvents: dropped },
-      "Intelligence stopped acknowledging runner events; delivering only the run's ending",
-    );
-
-    this.replayPendingEvents(state);
   }
 
   private isCurrentThreadState(threadId: string, state: ThreadState): boolean {
     return (
       state.isRunning &&
-      (this.threads.get(threadId) === state || this.endingDeliveries.has(state))
+      (this.threads.get(threadId) === state || this.replacedRuns.has(state))
     );
   }
 
@@ -1522,11 +1770,11 @@ export class IntelligenceAgentRunner extends AgentRunner {
   private removeThread(
     threadId: string,
     state: ThreadState,
-    completed = false,
+    { completed = false, error }: { completed?: boolean; error?: Error } = {},
   ): void {
     // Delete first so concurrent calls see the entry as already removed.
-    if (this.endingDeliveries.has(state)) {
-      this.endingDeliveries.delete(state);
+    if (this.replacedRuns.delete(state)) {
+      // A newer run has its place in `threads`.
     } else if (this.threads.get(threadId) === state) {
       this.threads.delete(threadId);
     } else {
@@ -1534,19 +1782,28 @@ export class IntelligenceAgentRunner extends AgentRunner {
     }
     state.isRunning = false;
     state.resolveCompletion(completed);
-    if (state.endingDelivery?.giveUpTimer) {
-      clearTimeout(state.endingDelivery.giveUpTimer);
-      state.endingDelivery.giveUpTimer = null;
+    if (state.pendingEvents.size > 0) {
+      logger.error(
+        {
+          err: error,
+          threadId,
+          runId: state.runId,
+          droppedEvents: state.pendingEvents.size,
+        },
+        "Gave up delivering runner events to Intelligence",
+      );
     }
+    state.pendingEvents.clear();
+    this.countPendingBytes(state, -state.pendingBytes);
     if (state.stopTimer !== null) {
       clearTimeout(state.stopTimer);
       state.stopTimer = null;
     }
     this.clearPendingEventRetry(state);
     this.clearPendingEventFlush(state);
-    if (state.eventDeadlineTimer !== null) {
-      clearTimeout(state.eventDeadlineTimer);
-      state.eventDeadlineTimer = null;
+    if (state.stallTimer !== null) {
+      clearTimeout(state.stallTimer);
+      state.stallTimer = null;
     }
     state.activeEventBatch = null;
     if (state.socketReconnectWatchdog !== null) {
@@ -1565,6 +1822,40 @@ export class IntelligenceAgentRunner extends AgentRunner {
       // Socket may already be disconnected.
     }
   }
+}
+
+/** Size of a value as it is sent: UTF-8 bytes of its JSON. */
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+/** The input without {@link AGENT_ONLY_INPUT_KEYS}, if it has any of them. */
+function withoutAgentOnlyInput(
+  input: unknown,
+): Record<string, unknown> | undefined {
+  const entries = Object.entries(input ?? {});
+  const kept = entries.filter(([key]) => !AGENT_ONLY_INPUT_KEYS.includes(key));
+  return kept.length < entries.length ? Object.fromEntries(kept) : undefined;
+}
+
+/** Copies and measures an event to send. Throws if the event has no JSON. */
+function createPendingEvent(payload: Record<string, unknown>): PendingEvent {
+  let copy: Record<string, unknown>;
+  try {
+    copy = structuredClone(payload);
+  } catch {
+    // It holds something that cannot be copied, such as a function. JSON
+    // leaves that out.
+    copy = JSON.parse(JSON.stringify(payload));
+  }
+  // The copy is what is sent, so the copy is measured. Copying drops an
+  // object's own `toJSON`, which can make its JSON several times bigger.
+  return {
+    payload: copy,
+    bytes: jsonBytes(copy),
+    queuedAt: Date.now(),
+    sends: 0,
+  };
 }
 
 /** RUN_FINISHED and RUN_ERROR end a run; Intelligence accepts one per run. */

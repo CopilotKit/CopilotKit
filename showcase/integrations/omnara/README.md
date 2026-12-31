@@ -96,6 +96,11 @@ executes model calls on its hosted service, so the Showcase container's
 `OPENAI_BASE_URL` does not affect where those calls go. For direct validation,
 run the fixture checks serially while the provider lacks per-run IDs.
 
+Every probe thread launches a hosted agent that stays active until it is
+archived, and Omnara limits the active agents of an organization. Fixture runs
+therefore archive idle agents of the fixture profile once they have been quiet
+for an hour, at most every 15 minutes. Agents of the live profile are kept.
+
 PNI-773 must establish public hosted aimock protocol support, strict misses,
 fixture context and concurrent isolation before these cells can count as
 verified deterministic coverage. No custom mock agent or copied probe is used.

@@ -22,7 +22,6 @@ import type {
   ToolMessage,
 } from "@ag-ui/client";
 import { AbstractAgent, EventType, PROTOCOL_VERSION } from "@ag-ui/client";
-import { Validator } from "@cfworker/json-schema";
 import type { AgentCapabilities } from "@ag-ui/core";
 import type {
   LanguageModel,
@@ -73,6 +72,7 @@ import {
 } from "./converters/usage";
 import type { AgentRunFinishedDetails } from "./converters/usage";
 import { createStateEventNormalizer } from "./state-delta";
+import { toolArgumentsFit } from "./check-tool-arguments";
 import { describeEndpoint } from "../v1-deprecated/lib/runtime/mcp-client-cache";
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -954,21 +954,19 @@ export function convertToolsToVercelAITools(
     if (!isJsonSchema(tool.parameters)) {
       throw new Error(`Invalid JSON schema for tool ${tool.name}`);
     }
-    const validator = new Validator(tool.parameters, "7");
     result[tool.name] = createVercelAISDKTool({
       description: tool.description,
       // AG-UI already supplies JSON Schema. A Zod round trip loses open object
       // fields (including A2UI components), references, and other constraints.
       inputSchema: aiJsonSchema(tool.parameters, {
-        validate: (value) => {
-          const result = validator.validate(value);
-          return result.valid
+        // The schema comes from the client, so the check on it is bounded.
+        validate: (value) =>
+          toolArgumentsFit(tool.parameters, value)
             ? { success: true, value }
             : {
                 success: false,
                 error: new Error(`Invalid arguments for tool ${tool.name}`),
-              };
-        },
+              },
       }),
       // A2UI components require open objects. Other tools keep the provider's
       // existing strictness default instead of opting every tool out.

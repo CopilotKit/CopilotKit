@@ -146,33 +146,39 @@ export async function waitForDeployedImages(
   }
 }
 
+/**
+ * Railway returns 50 entries per connection by default and does not report the
+ * cut. Every preview environment adds a service instance, so ask for more.
+ */
+export async function readDeploymentMetadata(token: string): Promise<Metadata> {
+  const response = await fetch(RAILWAY_GRAPHQL_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({
+      query: `query($id: String!) { project(id: $id) { services(first: 500) { edges { node {
+        name serviceInstances(first: 500) { edges { node { environmentId source { image } latestDeployment { status }
+          activeDeployments { status meta } } } }
+      } } } } }`,
+      variables: { id: PROJECT_ID },
+    }),
+  });
+  if (!response.ok)
+    throw new Error(
+      `Railway deployment metadata request failed: HTTP ${response.status}`,
+    );
+  return response.json();
+}
+
 export async function collectDeployedCommits(
   environment: "prod" | "staging",
 ): Promise<Record<string, string>> {
   const { envId } = resolveEnv(environment);
   const { token } = resolveRailwayToken();
-  const readMetadata = async (): Promise<Metadata> => {
-    const response = await fetch(RAILWAY_GRAPHQL_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      signal: AbortSignal.timeout(30_000),
-      body: JSON.stringify({
-        query: `query($id: String!) { project(id: $id) { services { edges { node {
-        name serviceInstances { edges { node { environmentId source { image } latestDeployment { status }
-          activeDeployments { status meta } } } }
-      } } } } }`,
-        variables: { id: PROJECT_ID },
-      }),
-    });
-    if (!response.ok)
-      throw new Error(
-        `Railway deployment metadata request failed: HTTP ${response.status}`,
-      );
-    return response.json();
-  };
+  const readMetadata = () => readDeploymentMetadata(token);
   // Undeployed variants have no Railway service to read an image from.
   const repo = fileURLToPath(new URL("../../../../", import.meta.url));
   const slugs = Object.keys(assessedLibraryRoster(readUndeployedSlugs(repo)));

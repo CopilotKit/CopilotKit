@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import {
   aimockModel,
@@ -69,6 +70,7 @@ test("only authenticated fixture sessions use the fixture profile on a dual-prof
   const launchedProfiles: string[] = [];
   const liveProfileId = `aprf_${"b".repeat(26)}`;
   let fixtureAvailable = false;
+  let cleanupLists = 0;
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const request = input instanceof Request ? input : new Request(input);
     const name = new URL(request.url).searchParams.get("name");
@@ -80,6 +82,10 @@ test("only authenticated fixture sessions use the fixture profile on a dual-prof
     if (request.method === "POST") {
       launchedProfiles.push((await request.json()).profile);
       return Response.json({ error: "test launch boundary" }, { status: 400 });
+    }
+    if (new URL(request.url).pathname.endsWith("/agents")) {
+      cleanupLists++;
+      return Response.json({ data: [], next_cursor: null });
     }
     requestedProfiles.push(name);
     if (name === "probe-profile" && !fixtureAvailable) {
@@ -134,11 +140,19 @@ test("only authenticated fixture sessions use the fixture profile on a dual-prof
   assert.equal(fixtureRun.status, 503);
   assert.deepEqual(requestedProfiles.splice(0), ["probe-profile"]);
   assert.deepEqual(launchedProfiles, [liveProfileId]);
+  assert.equal(cleanupLists, 0, "only a valid fixture run starts the cleanup");
 
   fixtureAvailable = true;
   const validFixture = await run(fixture);
   assert.equal(validFixture.status, 200);
   await validFixture.text();
-  assert.deepEqual(requestedProfiles, ["probe-profile", "probe-profile"]);
+  for (let i = 0; i < 100 && cleanupLists === 0; i++) await setImmediate();
+  assert.equal(cleanupLists, 1);
+  // Preflight, launch, and the background cleanup of old fixture agents.
+  assert.deepEqual(requestedProfiles, [
+    "probe-profile",
+    "probe-profile",
+    "probe-profile",
+  ]);
   assert.deepEqual(launchedProfiles, [liveProfileId, profileId]);
 });
