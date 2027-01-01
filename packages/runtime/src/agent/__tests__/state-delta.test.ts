@@ -10,7 +10,8 @@
  * and passes through.
  */
 import { describe, expect, it } from "vitest";
-import { EventType, type BaseEvent, type StateDeltaEvent } from "@ag-ui/client";
+import { EventType } from "@ag-ui/client";
+import type { BaseEvent, StateDeltaEvent } from "@ag-ui/client";
 
 import { __internals, createStateEventNormalizer } from "../state-delta";
 

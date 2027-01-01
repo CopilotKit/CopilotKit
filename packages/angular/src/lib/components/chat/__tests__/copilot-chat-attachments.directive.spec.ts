@@ -32,7 +32,9 @@ function dragEvent(types: string[], files: File[] = []) {
 
 @Component({
   imports: [CopilotChatAttachmentsDirective],
-  template: ` <div copilotChatAttachments [config]="config"></div> `,
+  template: `
+    <div copilotChatAttachments [config]="config"></div>
+  `,
 })
 class Host {
   config: AttachmentsConfig = { enabled: true, onUpload: inlineUpload };

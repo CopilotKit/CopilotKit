@@ -1,4 +1,5 @@
 import { isPlatformBrowser } from "@angular/common";
+import type { WritableSignal } from "@angular/core";
 import {
   Component,
   DestroyRef,
@@ -6,7 +7,6 @@ import {
   InjectionToken,
   Injector,
   PLATFORM_ID,
-  WritableSignal,
   computed,
   effect,
   inject,
@@ -15,11 +15,10 @@ import {
   signal,
   untracked,
 } from "@angular/core";
+import type { BehaviorNode, SurfaceModel } from "@a2ui/web_core/v0_9";
 import {
-  BehaviorNode,
   ComponentContext,
   GenericBinder,
-  SurfaceModel,
   scrapeSchemaBehavior,
 } from "@a2ui/web_core/v0_9";
 import { CopilotSlot } from "@copilotkit/angular";
@@ -28,9 +27,9 @@ import {
   A2UI_COMPONENT_CONTEXT,
   createA2UIComponentContext,
 } from "./component-context";
-import { CopilotA2UICatalogEntry } from "./types";
+import type { CopilotA2UICatalogEntry } from "./types";
+import type { A2uiWebComponentElement } from "./universal";
 import {
-  A2uiWebComponentElement,
   isWebComponentImplementation,
   registerUniversalElement,
 } from "./universal";
