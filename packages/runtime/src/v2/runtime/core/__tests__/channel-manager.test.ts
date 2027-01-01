@@ -1025,6 +1025,30 @@ describe("defaultActivateChannel", () => {
     });
   });
 
+  it("forwards createChannel({ allowChannelMentions }) to the managed launcher", async () => {
+    const { start, importer } = captureChannelsIntelligenceLaunch();
+    const channel = createChannel({
+      identifyUser: "platform",
+      name: "support",
+      allowChannelMentions: true,
+    });
+
+    await defaultActivateChannel(
+      deriveChannelActivationConfig({
+        intelligence: fakeIntelligence(),
+        channel,
+        runtimeInstanceId: "rti_x",
+      }),
+      channel,
+      importer,
+      undefined,
+      fakeServices(),
+    );
+
+    const [, opts] = start.mock.calls[0]!;
+    expect(opts.allowChannelMentions).toBe(true);
+  });
+
   it("omits replyContinuation when createChannel does not set it", async () => {
     const { start, importer } = captureChannelsIntelligenceLaunch();
     const channel = createChannel({

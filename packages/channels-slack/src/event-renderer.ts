@@ -122,6 +122,8 @@ export function createRunRenderer(args: {
      * straight through to the turn stream; unset leaves its defaults.
      */
     replyContinuation?: ReplyContinuationOptions;
+    /** Send channel-wide mentions as plain text. Default false. */
+    neutralizeMentions?: boolean;
     onStartFailure?: (err: unknown) => void;
     /**
      * Whether structured `task_update` chunks are known to work on this
@@ -302,6 +304,7 @@ export function createRunRenderer(args: {
       onStartFailure: ns.onStartFailure,
       strict: ns.strict,
       minIntervalMs: ns.minIntervalMs,
+      neutralizeMentions: ns.neutralizeMentions,
       ...(ns.replyContinuation?.messageByteLimit !== undefined
         ? { messageByteLimit: ns.replyContinuation.messageByteLimit }
         : {}),

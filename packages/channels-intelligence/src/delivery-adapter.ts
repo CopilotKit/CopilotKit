@@ -42,8 +42,11 @@ import type {
 import { ChannelDeliveryTerminatedError } from "@copilotkit/channels-core";
 import {
   createRunRenderer as createSlackRunRenderer,
+  neutralizeChannelMentions,
+  neutralizePayloadMentions,
   renderSlackMessage,
   slackFallbackText,
+  withoutUnfinishedMention,
 } from "@copilotkit/channels-slack/render";
 import {
   createRunRenderer as createTeamsRunRenderer,
@@ -135,6 +138,8 @@ export interface DeliveryAdapterOptions {
   showToolStatus?: boolean;
   /** Continuation-message tuning for long Slack replies. */
   replyContinuation?: ReplyContinuationOptions;
+  /** Let Slack replies notify whole channels and user groups. Default false. */
+  allowChannelMentions?: boolean;
 }
 
 /** Managed Channels adapter backed by the dedicated delivery boundary. */
@@ -222,6 +227,13 @@ export class DeliveryAdapter implements PlatformAdapter {
 
   constructor(private readonly options: DeliveryAdapterOptions) {
     this.stateStore = options.store;
+  }
+
+  /** Apply the `allowChannelMentions` option to an outgoing Slack message. */
+  private outgoing<T extends ChannelProviderPayload>(message: T): T {
+    return this.options.allowChannelMentions
+      ? message
+      : neutralizePayloadMentions(message);
   }
 
   /**
@@ -347,12 +359,15 @@ export class DeliveryAdapter implements PlatformAdapter {
     target.claimedDelivery.expectProviderOutput?.();
     assertProviderElements(ir, "slack");
     const rendered = renderSlackMessage(ir);
-    await target.claimedDelivery.effect(mintId("ephemeral_"), {
-      kind: "slack.message.ephemeral",
-      user: recipient,
-      text: slackFallbackText(ir),
-      blocks: rendered.blocks as unknown as Array<Record<string, unknown>>,
-    });
+    await target.claimedDelivery.effect(
+      mintId("ephemeral_"),
+      this.outgoing({
+        kind: "slack.message.ephemeral",
+        user: recipient,
+        text: slackFallbackText(ir),
+        blocks: rendered.blocks as unknown as Array<Record<string, unknown>>,
+      }),
+    );
     // No ref: Slack returns `message_ts` for an ephemeral post, which no API
     // accepts back, so there is nothing to update or delete later.
     return { ok: true, usedFallback: false };
@@ -634,7 +649,10 @@ export class DeliveryAdapter implements PlatformAdapter {
       let streamStarted = false;
       let fullText = "";
       try {
-        for await (const delta of chunks) {
+        const outgoing = this.options.allowChannelMentions
+          ? chunks
+          : withoutChannelMentions(chunks);
+        for await (const delta of outgoing) {
           if (delta.length === 0) continue;
           fullText += delta;
           if (legacy) {
@@ -1043,10 +1061,10 @@ export class DeliveryAdapter implements PlatformAdapter {
           legacyProviderReferences.set(
             localMessageId,
             providerReferenceFromResult(
-              await claimedDelivery.effect(responseId, {
-                kind: "slack.message.create",
-                text: message,
-              }),
+              await claimedDelivery.effect(
+                responseId,
+                this.outgoing({ kind: "slack.message.create", text: message }),
+              ),
             ),
           );
           return { ts: localMessageId };
@@ -1054,16 +1072,20 @@ export class DeliveryAdapter implements PlatformAdapter {
         updateMessage: async ({ ts, text: message }) => {
           const legacyProviderReference = legacyProviderReferences.get(ts);
           assertProviderReference(legacyProviderReference);
-          await claimedDelivery.effect(responseId, {
-            kind: "slack.message.replace",
-            providerReference: legacyProviderReference,
-            text: message,
-          });
+          await claimedDelivery.effect(
+            responseId,
+            this.outgoing({
+              kind: "slack.message.replace",
+              providerReference: legacyProviderReference,
+              text: message,
+            }),
+          );
         },
       },
       nativeStreaming: {
         strict: true,
         minIntervalMs: MANAGED_SLACK_TEXT_INTERVAL_MS,
+        neutralizeMentions: !this.options.allowChannelMentions,
         ...(this.options.replyContinuation !== undefined
           ? { replyContinuation: this.options.replyContinuation }
           : {}),
@@ -1176,11 +1198,16 @@ export class DeliveryAdapter implements PlatformAdapter {
     if (adapter === "slack") {
       const rendered = renderSlackMessage(ir);
       return providerMessageResultFromResult(
-        await claimedDelivery.effect(responseId, {
-          kind: "slack.message.create",
-          text: slackFallbackText(ir),
-          blocks: rendered.blocks as unknown as Array<Record<string, unknown>>,
-        }),
+        await claimedDelivery.effect(
+          responseId,
+          this.outgoing({
+            kind: "slack.message.create",
+            text: slackFallbackText(ir),
+            blocks: rendered.blocks as unknown as Array<
+              Record<string, unknown>
+            >,
+          }),
+        ),
       );
     }
     return providerMessageResultFromResult(
@@ -1203,12 +1230,15 @@ export class DeliveryAdapter implements PlatformAdapter {
     assertProviderReference(providerReference);
     if (adapter === "slack") {
       const rendered = renderSlackMessage(ir);
-      await claimedDelivery.effect(responseId, {
-        kind: "slack.message.replace",
-        text: slackFallbackText(ir),
-        blocks: rendered.blocks as unknown as Array<Record<string, unknown>>,
-        providerReference,
-      });
+      await claimedDelivery.effect(
+        responseId,
+        this.outgoing({
+          kind: "slack.message.replace",
+          text: slackFallbackText(ir),
+          blocks: rendered.blocks as unknown as Array<Record<string, unknown>>,
+          providerReference,
+        }),
+      );
       return;
     }
     await claimedDelivery.effect(
@@ -1523,6 +1553,25 @@ function historyText(content: unknown): string {
         : [],
     )
     .join("");
+}
+
+/**
+ * Stream text with channel-wide mentions as plain text. A trailing part that
+ * could still become one waits for the next chunk or the end of the stream, so
+ * the chunks add up to the text a snapshot of the whole stream would hold.
+ */
+async function* withoutChannelMentions(
+  chunks: AsyncIterable<string>,
+): AsyncGenerator<string> {
+  let text = "";
+  let sent = 0;
+  for await (const chunk of chunks) {
+    text += chunk;
+    const ready = neutralizeChannelMentions(withoutUnfinishedMention(text));
+    yield ready.slice(sent);
+    sent = Math.max(sent, ready.length);
+  }
+  yield neutralizeChannelMentions(text).slice(sent);
 }
 
 function slackStreamAppendPayload(

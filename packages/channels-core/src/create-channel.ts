@@ -475,6 +475,15 @@ export interface CreateChannelOptions<
    * configure direct Slack with `slack({ replyContinuation })` instead.
    */
   replyContinuation?: ReplyContinuationOptions;
+  /**
+   * Let managed Slack replies notify whole channels and user groups
+   * (`<!channel>`, `<!here>`, `<!subteam^ID>`, …). Default false: they are sent
+   * as plain text. Mentions of single users always work.
+   *
+   * Ignored for direct-adapter Channels. Configure direct Slack with
+   * `slack({ allowChannelMentions: true })` instead.
+   */
+  allowChannelMentions?: boolean;
   agent?: ChannelAgentInput | ((threadId: string) => ChannelAgentInput);
   /**
    * Tolerate the AG-UI event streams real agents emit. On by default.
@@ -526,6 +535,12 @@ export interface Channel<TState = unknown> {
    * Undefined leaves the provider defaults in place.
    */
   readonly replyContinuation?: ReplyContinuationOptions;
+  /**
+   * Managed Slack channel-wide mention opt-in from
+   * `createChannel({ allowChannelMentions })`. Ignored for direct-adapter
+   * Channels.
+   */
+  readonly allowChannelMentions?: boolean;
   /** Declared slash-command names (normalized). Surfaced for Channel activation metadata. */
   readonly commandNames: string[];
   onMention(h: ChannelHandler<TState>): void;
@@ -1811,6 +1826,9 @@ export function createChannel<
       : {}),
     ...(opts.replyContinuation !== undefined
       ? { replyContinuation: opts.replyContinuation }
+      : {}),
+    ...(opts.allowChannelMentions !== undefined
+      ? { allowChannelMentions: opts.allowChannelMentions }
       : {}),
     get adapters() {
       // Defensive read-only copy: mutating the returned array must not affect

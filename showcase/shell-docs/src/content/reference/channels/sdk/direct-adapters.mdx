@@ -92,6 +92,8 @@ default. HTTP mode requires `socketMode: false` and a `signingSecret`.
 `replyContinuation` accepts `messageByteLimit`, `maxMessages`, and
 `truncationMarker` for long replies; the defaults are 11,000 UTF-8 bytes and 20
 messages with a visible truncation notice.
+`allowChannelMentions` lets replies notify a whole channel or user group, such
+as `<!channel>`. The default is `false`. Mentions of single users always work.
 
 The Slack entry point also exports its listener, renderers, codec, streaming
 helpers, conversation store, built-in context and tools, file helpers, and
@@ -164,7 +166,9 @@ import {
 ```
 
 `DiscordAdapterOptions` requires `botToken` and `appId`; set `guildId` to
-register slash commands immediately in one development guild. The entry point
+register slash commands immediately in one development guild.
+`allowChannelMentions` lets replies notify `@everyone`, `@here`, and roles. The
+default is `false`. Mentions of single users always work. The entry point
 also exports its listener, renderer, command registration, conversation store,
 streaming helpers, built-in context and tools, file helpers, and
 `DISCORD_LIMITS`.

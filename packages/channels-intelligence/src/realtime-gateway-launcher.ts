@@ -108,6 +108,8 @@ export interface StartChannelsWithGatewayControlOptions {
   showToolStatus?: boolean;
   /** Continuation-message tuning forwarded to the Slack renderer. */
   replyContinuation?: ReplyContinuationOptions;
+  /** Let Slack replies notify whole channels and user groups. Default false. */
+  allowChannelMentions?: boolean;
   /** Execute one outer Channel run through the runtime's standard runner. */
   runCanonical(
     args: CanonicalChannelRunArgs,
@@ -164,6 +166,8 @@ export async function startChannelsWithGatewayControl(
       ...(opts.log ? { log: opts.log } : {}),
       showToolStatus: opts.showToolStatus ?? channel.showToolStatus,
       replyContinuation: opts.replyContinuation ?? channel.replyContinuation,
+      allowChannelMentions:
+        opts.allowChannelMentions ?? channel.allowChannelMentions,
     }),
   );
   await channel.ɵruntime.start();
@@ -278,6 +282,8 @@ export interface StartChannelsOverRealtimeGatewayOptions {
   showToolStatus?: boolean;
   /** Continuation-message tuning forwarded to the Slack renderer. */
   replyContinuation?: ReplyContinuationOptions;
+  /** Let Slack replies notify whole channels and user groups. Default false. */
+  allowChannelMentions?: boolean;
   /** Execute one outer Channel run through the runtime's standard runner. */
   runCanonical(
     args: CanonicalChannelRunArgs,
@@ -366,6 +372,7 @@ export async function startChannelsOverRealtimeGateway(
       ...(config.log ? { log: config.log } : {}),
       showToolStatus: config.showToolStatus,
       replyContinuation: config.replyContinuation,
+      allowChannelMentions: config.allowChannelMentions,
     });
   } catch (err) {
     session.disconnect();

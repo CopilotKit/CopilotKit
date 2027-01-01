@@ -30,6 +30,11 @@ export type {
   TextStream,
 } from "./native-stream.js";
 
+export {
+  neutralizeChannelMentions,
+  neutralizePayloadMentions,
+  withoutUnfinishedMention,
+} from "./channel-mentions.js";
 export { markdownToMrkdwn } from "./markdown-to-mrkdwn.js";
 export { autoCloseOpenMarkdown } from "./auto-close-streaming.js";
 export { slackFallbackText } from "./native-codec.js";
