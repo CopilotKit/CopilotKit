@@ -1,9 +1,9 @@
 /**
  * Shared by the catalog checks: every component's docs page (/components/<name>) renders its sample in [data-preview].
- * BASE is the site's root, including any base path (BASE=http://localhost:3100/a2ui when the app has one); a
- * trailing slash is dropped.
+ * BASE is the site's root, including its base path (pnpm dev's http://localhost:3100/a2ui by default); a trailing
+ * slash is dropped. Without the base path the redirects still load the pages, but the component links would not match.
  */
-export const BASE = (process.env.BASE ?? "http://localhost:3100").replace(
+export const BASE = (process.env.BASE ?? "http://localhost:3100/a2ui").replace(
   /\/+$/,
   "",
 );
