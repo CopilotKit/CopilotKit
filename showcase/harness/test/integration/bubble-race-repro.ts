@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../src/browser-policy.js";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,6 +91,7 @@ export interface BubbleRaceReproResult {
 export async function runBubbleRaceRepro(
   opts: BubbleRaceReproOpts,
 ): Promise<BubbleRaceReproResult> {
+  requireBrowserGuest();
   const env = {
     ...process.env,
     BUBBLE_RACE_MESSAGES: JSON.stringify(opts.messages),

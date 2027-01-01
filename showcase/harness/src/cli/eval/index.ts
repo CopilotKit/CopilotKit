@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../browser-policy.js";
 /**
  * Eval orchestrator — registers the `eval` subcommand and implements the
  * full evaluation pipeline: scope detection, baseline comparison, tiered
@@ -106,6 +107,7 @@ export function registerEvalCommand(program: Command): void {
 // ---------------------------------------------------------------------------
 
 export async function runEval(opts: EvalOptions): Promise<void> {
+  requireBrowserGuest();
   // In --json mode, redirect all logger output to stderr so it doesn't
   // corrupt the JSON payload on stdout.
   if (opts.json) {

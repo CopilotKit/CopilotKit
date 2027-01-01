@@ -72,6 +72,13 @@
       "options": {
         "command": "node --test scripts/__tests__/examples-readme-catalog.test.mjs"
       }
+    },
+    "test-draft-ci": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test scripts/__tests__/draft-ci.test.mjs scripts/__tests__/pr-supersession.test.mjs tools/runtime-conformance/test/gate.test.mjs tools/runtime-conformance/test/edit-evidence.test.mjs"
+      }
     }
   },
   "tags": []

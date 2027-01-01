@@ -1,5 +1,10 @@
 /** Screenshots the shell at narrower widths: home, after a run, and with the inspector drawer open. */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 const widths = (process.argv[2] ?? "1280,1024").split(",").map(Number);
 const prompt = process.argv[3] ?? "Q3 sales by region as a dashboard";
 const b = await puppeteer.launch({

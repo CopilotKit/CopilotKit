@@ -7,14 +7,32 @@ on:
       - "README.md"
       - "examples/**"
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths-ignore:
       - "README.md"
       - "examples/**"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ${{ github.workflow }}-${{
+    github.event_name == 'pull_request' &&
+    format('pr-{0}-{1}-{2}', github.event.pull_request.number,
+    github.event.pull_request.draft && 'draft' || 'ready',
+    github.run_attempt == 1 && 'automatic' || format('rerun-{0}-{1}', github.run_id, github.run_attempt)) ||
+    format('{0}-non-pr', github.ref) }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+  cancel-in-progress: ${{ github.event_name != 'pull_request' || github.run_attempt == 1 }}
 
 env:
   NODE_OPTIONS: "--max-old-space-size=4096"
@@ -27,7 +45,7 @@ permissions:
 
 jobs:
   format:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -208,6 +226,8 @@ jobs:
           git push
 
   oxlint:
+    if: >-
+      github.event_name != 'pull_request' || (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -234,10 +254,17 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test draft CI scheduling and required gate
+        run: pnpm nx run repo-scripts:test-draft-ci
+
       - name: Run oxlint check
         run: pnpm run lint
 
   package-quality:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -298,6 +325,10 @@ jobs:
         run: pnpm run check:packages
 
   check-types:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -341,6 +372,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Generate GraphQL codegen files
+        # This target and check-types both expand dependency builds in Nx.
         run: npx nx run @copilotkit/runtime-client-gql:graphql-codegen
 
       - name: Run check-types
@@ -351,6 +383,8 @@ jobs:
         run: npx nx run-many -t check-types --parallel=1
 
   commitlint:
+    if: >-
+      github.event_name != 'pull_request' || (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

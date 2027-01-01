@@ -4,6 +4,15 @@ on:
     paths:
       - "packages/**"
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "packages/**"
 
@@ -11,7 +20,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.repository }}-${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.repository }}-${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && format('-{0}-{1}', github.event.pull_request.draft && 'draft' || 'ready', github.run_attempt == 1 && 'automatic' || format('rerun-{0}-{1}', github.run_id, github.run_attempt)) || '' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 env:
@@ -20,12 +33,101 @@ env:
   NX_CI_EXECUTION_ENV: "Publish Commit"
 
 jobs:
+  preview-plan:
+    # Resolve push/PR duplication before installing dependencies or building.
+    # Protected default-branch pushes and tags already have a direct preview route.
+    if: >-
+      github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && !github.event.deleted &&
+      !(github.ref_protected && toJSON(github.event.repository.fork) == 'false' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.select.outputs.result }}
+    steps:
+      - name: Check for an open PR from this branch
+        id: select
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { repository } = context.payload;
+            const branch = context.ref.slice('refs/heads/'.length);
+            const validRepoId = (id) => Number.isSafeInteger(id) && id > 0;
+            if (!validRepoId(repository?.id) || !repository.owner?.login || !branch ||
+                typeof repository.fork !== 'boolean' || !repository.default_branch) {
+              throw new Error('Missing pushed branch or repository identity');
+            }
+
+            // A maintained release line still publishes its direct snapshots
+            // while its same-repo backmerge to the default branch is a draft.
+            const releaseLine = !repository.fork && /^\d+\.\d+\.\d+$/.test(branch);
+            function ownsPreview(pr) {
+              const ref = pr?.head?.ref;
+              const repoId = pr?.head?.repo?.id;
+              // An incomplete row can be ignored only if another field rules
+              // out the pushed source, or GitHub explicitly marks it closed.
+              if (pr?.state === 'closed' ||
+                  (typeof ref === 'string' && ref && ref !== branch) ||
+                  (validRepoId(repoId) && repoId !== repository.id)) return false;
+              if (pr?.state !== 'open' || ref !== branch || repoId !== repository.id) {
+                throw new Error('Could not establish complete PR associations for the pushed branch');
+              }
+              return !(releaseLine && pr.draft === true &&
+                pr.base?.repo?.id === repository.id && pr.base.ref === repository.default_branch);
+            }
+
+            async function hasPr(endpoint, params, target = context.repo) {
+              let pages = 0;
+              for await (const { data } of github.paginate.iterator(endpoint, {
+                ...target, ...params, per_page: 100, request: { timeout: 10000 },
+              })) {
+                if (++pages > 10 || !Array.isArray(data)) {
+                  throw new Error('Could not establish complete PR associations');
+                }
+                if (data.some(ownsPreview)) return true;
+              }
+              return false;
+            }
+
+            const openHead = { state: 'open', head: `${repository.owner.login}:${branch}` };
+            if (await hasPr(github.rest.pulls.list, openHead)) return false;
+            if (repository.fork) {
+              // Match the source branch against upstream PRs even if GitHub
+              // has yet to record the new commit on that PR.
+              const { data: fork } = await github.rest.repos.get(context.repo);
+              if (fork.id !== repository.id || !fork.parent?.full_name || !fork.source?.full_name) {
+                throw new Error('Could not establish the upstream fork repositories');
+              }
+              for (const name of new Set([fork.parent.full_name, fork.source.full_name])) {
+                const [owner, repo] = name.split('/');
+                if (await hasPr(github.rest.pulls.list, openHead, { owner, repo })) return false;
+              }
+              if (await hasPr(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+                commit_sha: context.sha,
+              })) return false;
+            }
+            return true;
+
   build:
+    needs: preview-plan
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'push' && !github.event.deleted &&
+        (startsWith(github.ref, 'refs/tags/') ||
+         (github.ref_protected && toJSON(github.event.repository.fork) == 'false' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+         (needs.preview-plan.result == 'success' && needs.preview-plan.outputs.publish == 'true'))) ||
+       (github.event_name == 'pull_request' &&
+        toJSON(github.event.pull_request.draft) == 'false' &&
+        (github.event.action != 'edited' || github.event.changes.base != null)))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # NOTE: deliberately NOT in the `npm` environment. pkg-pr-new publishes to
     # pkg.pr.new (not the npm registry) and uses no environment-scoped secrets,
-    # and this job runs on every push/PR touching packages/** — the npm
+    # and the job publishes direct push and ready PR snapshots — the npm
     # environment's deployment-branch policy (main, canary/*,
     # release/publish/*) would block it.
     permissions:

@@ -63,6 +63,13 @@ ls -l showcase/integrations/<slug>/shared-tools   # should print "-> ../../share
 
 ---
 
+## Local browser verification
+
+Use the [isolated Docker runner](../scripts/local-browser/README.md) for its
+allowlisted browser suites. On Mac, stop before starting Showcase browser
+probes, live deployments, browser MCP, or a Compose browser stack outside
+that runner. Record service-dependent value-test coverage separately.
+
 ## Preflight checklist (before editing a cell)
 
 These checks apply to changes to integration behavior, shared feature frontends,

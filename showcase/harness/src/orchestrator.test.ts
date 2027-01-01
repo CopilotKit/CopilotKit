@@ -97,6 +97,17 @@ import type { CompiledRule } from "./rules/rule-loader.js";
 import type { ProbeConfig } from "./probes/loader/schema.js";
 import { buildWorkerHealthServer } from "./fleet/worker/worker-health.js";
 
+// Exercise the orchestrator with an inert launcher on every host. Individual
+// tests that need a ready pool stub init explicitly.
+vi.mock("./browser-policy.js", () => ({ requireBrowserGuest: vi.fn() }));
+vi.mock("playwright", () => ({
+  chromium: {
+    launch: async () => {
+      throw new Error("Chromium is unavailable in orchestrator tests");
+    },
+  },
+}));
+
 /**
  * F1.1 integration coverage: `buildServer` in orchestrator.ts must pass
  * `schedulerJobCount` + `schedulerIsStopped` probes through to /health, NOT

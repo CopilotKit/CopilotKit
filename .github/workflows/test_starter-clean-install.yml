@@ -48,6 +48,15 @@ on:
     # ours to hang a trigger on.
     - cron: "0 5 * * *"
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "examples/integrations/**"
@@ -61,11 +70,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 jobs:
   detect:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -112,7 +129,11 @@ jobs:
 
   clean-install:
     needs: detect
-    if: needs.detect.outputs.any == 'true'
+    if: >-
+      (github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))) &&
+      (needs.detect.outputs.any == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

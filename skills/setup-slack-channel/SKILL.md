@@ -47,18 +47,9 @@ them here**; they are not hardened for this workflow yet. Never invent a command
 name to fill a gap, and if you are unsure whether a command covers something,
 check its `--help` rather than guessing.
 
-**Drive that browser yourself. That is the default here, not a bonus.** Check what
-you actually have before Phase 0 and say which it is — never assume either way.
-
-If you have no browser or computer-use tool, **ask the developer to install one
-before you start.** Work out which harness you are running in and name the single
-route that applies rather than reciting all of them: Claude Code and Codex each
-ship their own browser support and enable it differently, and most other harnesses
-take a general browser-use MCP server such as Playwright MCP. **If you are not sure
-what your harness supports, look it up before you guess.** Tell them what it buys —
-driving turns this into typing three secrets, while the fallback is roughly fifteen
-manual browser steps. Only if they decline, walk them through those steps one
-action at a time.
+This live service workflow requires Slack and Intelligence credentials.
+Stop before Phase 0 on Mac. The [local browser runner](../../scripts/local-browser/README.md)
+has no live Slack, browser MCP, or persistent-profile route.
 
 ## Done means three things, all verified
 

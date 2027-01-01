@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../browser-policy.js";
 import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { truncateUtf8 } from "../../render/filters.js";
@@ -639,6 +640,8 @@ export function createE2eParityDriver(
           observedAt,
         };
       }
+
+      if (!deps.launcher) requireBrowserGuest();
 
       // Populate the D5 script registry up front. Without this the
       // driver could be invoked standalone (without `e2e-deep` having

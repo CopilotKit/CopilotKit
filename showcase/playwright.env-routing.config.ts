@@ -1,4 +1,7 @@
+import { requireLiveEnvRouting } from "./tests/require-live-env-routing.js";
 import { defineConfig, devices } from "@playwright/test";
+
+requireLiveEnvRouting();
 
 /**
  * Playwright config for the env-routing test (B14).
@@ -10,9 +13,6 @@ import { defineConfig, devices } from "@playwright/test";
  *
  * Runs against LIVE deployments (staging + prod). No webServer block:
  * the test fetches public URLs; nothing local needs to be brought up.
- *
- * Usage:
- *   npx playwright test --config=showcase/playwright.env-routing.config.ts
  *
  * In CI this is gated to run after the B15 Railway env-var wiring
  * deploys settle.

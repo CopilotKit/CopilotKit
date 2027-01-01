@@ -3,7 +3,12 @@
  * overflow inside every catalog preview (/components/<name>), at several viewport widths.
  *   node scripts/check-wrap.mjs [widths=1440,900,640] [filter=Stat,StatGroup,Grid]
  */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 import { componentNames, openComponent } from "./lib-components.mjs";
 const [, , widthsArg = "1440,900,640", filter] = process.argv;
 const b = await puppeteer.launch({

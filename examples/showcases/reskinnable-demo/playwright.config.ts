@@ -4,6 +4,12 @@ import { defineConfig } from "@playwright/test";
 // for the skin the unlocked server serves at its default route.
 import { defaultSkinId } from "./src/shell/skins-config";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 // The LOCK_SKIN deploy shape gets its OWN server and project. It cannot share
 // the main one: the lock is a boot-time server env, so the two shapes are two
 // processes by definition. `locked-skin.spec.ts` runs only here; everything else

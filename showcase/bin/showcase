@@ -12,6 +12,10 @@ BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHOWCASE_ROOT="$(cd "$BIN_DIR/.." && pwd)"
 export SHOWCASE_ROOT
 
+case "${1:-}" in
+  up|test|eval) source "$SHOWCASE_ROOT/../scripts/local-browser/require-guest.sh" ;;
+esac
+
 # shellcheck source=../scripts/cli/_common.sh
 source "$SHOWCASE_ROOT/scripts/cli/_common.sh"
 

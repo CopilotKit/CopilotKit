@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../browser-policy.js";
 import { execSync, execFileSync, spawn } from "node:child_process";
 import type { SpawnOptions } from "node:child_process";
 import path from "node:path";
@@ -352,6 +353,7 @@ export async function up(
   slugs: string[],
   opts?: LifecycleOptions,
 ): Promise<void> {
+  requireBrowserGuest();
   try {
     stageSharedModules();
     const profileArgs: string[] = ["--profile", "infra"];

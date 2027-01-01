@@ -2,13 +2,26 @@ name: static / bundle-size
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths-ignore:
       - "README.md"
       - "examples/**"
       - "showcase/**"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -31,6 +44,10 @@ jobs:
   # hard-fail); see dev-docs/bundle-size.md for the relay pattern if the comment
   # ever becomes required.
   bundle-size:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # pull-requests: write is scoped to this job only — it's the one that posts
@@ -74,6 +91,10 @@ jobs:
   # for per-PR visibility. It is a relative regression signal across PRs, not a
   # production Vite/Next figure — see dev-docs/bundle-size.md.
   copilotchat-import-size:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

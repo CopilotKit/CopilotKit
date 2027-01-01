@@ -22,6 +22,10 @@ Happy contributing!
 
 -->
 
+> Open work in progress with `gh pr create --draft` or `draft=true`. Run applicable tests locally as you work. Avoid using GitHub Actions as an iterative development environment. Keep your PR in draft until ready for review, then mark ready so applicable CI can validate the changes. Security, policy, and retained unit/type/runtime checks still run on drafts. See [draft CI coverage](https://github.com/CopilotKit/CopilotKit/blob/main/.github/draft-ci.md).
+
+> Run supported local browser tests in the isolated Docker guest. Report the suites and outcomes you observed, plus native and service-dependent gaps. See the [local browser guide](https://github.com/CopilotKit/CopilotKit/blob/main/scripts/local-browser/README.md).
+
 ## What does this PR do?
 
 (Describe the changes introduced in this PR)

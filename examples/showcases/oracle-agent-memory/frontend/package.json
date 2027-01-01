@@ -9,7 +9,7 @@
     "lint": "eslint",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
-    "test:e2e:report": "playwright show-report"
+    "test:e2e:report": "node -e \"if (process.platform === 'darwin') throw Error('Mac host browser execution is disabled. See scripts/local-browser/README.md.')\" && playwright show-report"
   },
   "dependencies": {
     "@ag-ui/client": "^0.0.46",

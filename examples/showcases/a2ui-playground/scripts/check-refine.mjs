@@ -2,7 +2,12 @@
  * Refinement actions update the SAME surface: ask for flights, click "Nonstop only",
  * and check no new card was added and the original card changed.
  */
-import puppeteer from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { default: puppeteer } = await import("puppeteer-core");
 const b = await puppeteer.launch({
   executablePath:
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

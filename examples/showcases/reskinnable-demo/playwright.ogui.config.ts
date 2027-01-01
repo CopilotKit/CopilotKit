@@ -1,5 +1,11 @@
 import { defineConfig } from "@playwright/test";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 // Dedicated config for the OGUI routing test. Isolated ports (dev :3002, aimock
 // :7098) and OSS mode (no INTELLIGENCE_* env) so it never collides with the
 // Intelligence-mode suite in playwright.config.ts and needs no docker stack.

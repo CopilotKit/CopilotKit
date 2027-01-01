@@ -2,7 +2,12 @@
  * Point BEAUTIFUL_CHAT_URL at a cell backed by its aimock todo fixtures.
  */
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+const { chromium } = await import("playwright");
 
 const url = process.env.BEAUTIFUL_CHAT_URL;
 if (!url)

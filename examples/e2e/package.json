@@ -5,7 +5,7 @@
   "scripts": {
     "test": "playwright test",
     "test:headed": "playwright test --headed",
-    "test:ui": "playwright test --ui"
+    "test:ui": "node -e \"if (process.platform === 'darwin') throw Error('Mac host browser execution is disabled. See scripts/local-browser/README.md.')\" && playwright test --ui"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",

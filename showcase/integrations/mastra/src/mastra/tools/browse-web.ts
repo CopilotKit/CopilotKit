@@ -60,6 +60,11 @@ function planBrowse(task: string): {
  * browser binary) is easy to catch and translate into a friendly error.
  */
 async function launchLocalChromium(): Promise<Browser> {
+  if (process.platform === "darwin") {
+    throw new Error(
+      "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+    );
+  }
   // Lazy import so a missing `playwright` install surfaces as a caught error
   // in `execute` rather than a module-load crash for the whole route.
   const { chromium } = await import("playwright");

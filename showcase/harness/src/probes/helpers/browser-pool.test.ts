@@ -791,7 +791,8 @@ describe("BrowserPool — context pooling over fixed browser set", () => {
   );
 
   it("R3-A1: a serve rejection propagates and removes its cancellation subscriber", async () => {
-    const pool = new BrowserPool({ heartbeatMs: 0 });
+    const { launchBrowser } = makeFakeLauncher();
+    const pool = new BrowserPool({ heartbeatMs: 0, launchBrowser });
     const state = pool as unknown as {
       serveNextWaiter(): Promise<void>;
       serveNextWaiterOrShutdown(): Promise<void>;
@@ -818,7 +819,8 @@ describe("BrowserPool — context pooling over fixed browser set", () => {
   });
 
   it("R3-A1: shutdown clears active subscribers and observes a late serve rejection", async () => {
-    const pool = new BrowserPool({ heartbeatMs: 0 });
+    const { launchBrowser } = makeFakeLauncher();
+    const pool = new BrowserPool({ heartbeatMs: 0, launchBrowser });
     const state = pool as unknown as {
       serveNextWaiter(): Promise<void>;
       serveNextWaiterOrShutdown(): Promise<void>;

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { requireBrowserGuest } from "../browser-policy.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -275,6 +276,7 @@ function createProgram(): Command {
     )
     .option("--concurrency <n>", "parallel isolated cells", positiveInteger, 4)
     .action(async (options) => {
+      requireBrowserGuest();
       const shardIndex = Number(options.shardIndex);
       const matrix = await loadMatrix(options.catalog, {
         integration: options.integration,

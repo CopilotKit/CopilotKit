@@ -12,7 +12,12 @@
 // to deny the first approval instead, or --command to approve a built-in shell
 // command.
 import { mkdirSync } from "node:fs";
-import { launch } from "puppeteer-core";
+if (process.platform === "darwin") {
+  throw new Error(
+    "The installed Chrome helper is disabled on Mac. See scripts/local-browser/README.md.",
+  );
+}
+const { launch } = await import("puppeteer-core");
 
 const BASE_URL = process.env.APP_URL ?? "http://localhost:3000";
 const CHROME =

@@ -1,5 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 /**
  * Visual regression tests for the Angular demo. Each test opens a `/visual/*`
  * route that renders fixed UI states, so no agent or network is involved, and

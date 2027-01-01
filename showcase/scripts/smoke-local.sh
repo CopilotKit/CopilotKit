@@ -16,6 +16,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHOWCASE_DIR="$(dirname "$HERE")"
+source "$SHOWCASE_DIR/../scripts/local-browser/require-guest.sh"
 
 LEVEL=""
 KEEP=0

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { requireBrowserGuest } from "../browser-policy.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 
@@ -456,6 +457,7 @@ async function collectRuntimeReadiness(
 }
 
 async function main(options: ProofOptions): Promise<void> {
+  requireBrowserGuest();
   const integration = checkedId(options.integration, "integration");
   const baseUrl = checkedLoopbackBase(options.integrationBaseUrl);
   const sourceCommit = checkedRevision(options.sourceCommit, "source commit");

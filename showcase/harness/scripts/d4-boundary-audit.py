@@ -28,7 +28,8 @@ ASYNC_TEST = "src/probes/drivers/d4-request-failed-async-consumer.test.ts"
 TIMING_TEST = "src/probes/drivers/d4-request-failed-timing.test.ts"
 CORPUS = "src/probes/drivers/d4-request-failed-boundary.test.ts"
 IMMUTABLE = {
-    SOURCE: "daab55752fadc64a3d73e9f7a8a3c8e5c2cf0d6d",
+    # Includes the Mac host browser guard outside the audited event wiring.
+    SOURCE: "50a7ff220ce2e53989fdf91827945c65ce8a932d",
     f"showcase/harness/{OLD_TEST}": "6c6ddf71e232ad6d1ca650b7704a1329f09c1839",
     f"showcase/harness/{ASYNC_TEST}": "207c4f0c566dbf102937da9f5d46de55d7774c70",
     f"showcase/harness/{TIMING_TEST}": "ab7e251cae2b81cdfacb953f14e24abe2599be60",

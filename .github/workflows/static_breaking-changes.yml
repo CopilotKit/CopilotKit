@@ -9,7 +9,7 @@ on:
     types: [opened, synchronize, reopened, edited]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -44,10 +44,16 @@ jobs:
           cache-dependency-path: "**/pnpm-lock.yaml"
 
       - name: Install dependencies
+        if: github.event.action != 'edited' || github.event.changes.base != null
         run: pnpm install --frozen-lockfile
+
+      - name: Install Danger dependencies on a text edit
+        if: github.event.action == 'edited' && github.event.changes.base == null
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       # The rule diffs the committed manifest, so it must match the source.
       - name: Check the public API manifest
+        if: github.event.action != 'edited' || github.event.changes.base != null
         run: pnpm check:public-api-manifest
 
       - name: Run Danger

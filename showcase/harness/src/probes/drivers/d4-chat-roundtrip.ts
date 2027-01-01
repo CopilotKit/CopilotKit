@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../browser-policy.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -1275,6 +1276,7 @@ export function createE2eSmokeDriver(
       ctx: ProbeContext,
       input: E2eSmokeDriverInput,
     ): Promise<ProbeResult<E2eSmokeSignal>> {
+      if (!deps.launcher) requireBrowserGuest();
       const observedAt = ctx.now().toISOString();
       // CVDIAG emitter (L1-A). Injected for tests; otherwise constructed from
       // the probe's env so the resolved verbosity tier (default/verbose/debug)

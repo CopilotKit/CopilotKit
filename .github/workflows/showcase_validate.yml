@@ -2,6 +2,15 @@ name: "Showcase: Validate"
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "showcase/**"
       - "examples/integrations/**"
@@ -48,11 +57,19 @@ permissions:
 # mid-execution (we need Slack failure alerts to fire reliably). PR runs
 # still cancel in progress to keep PR CI responsive.
 concurrency:
-  group: showcase-validate-${{ github.ref }}-${{ github.event_name }}
+  group: >-
+    showcase-validate-${{ github.ref }}-${{ github.event_name }}${{ github.event_name == 'pull_request' && format('-{0}-{1}', github.event.pull_request.draft && 'draft' || 'ready', github.run_attempt == 1 && 'automatic' || format('rerun-{0}-{1}', github.run_id, github.run_attempt)) || '' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     name: Validate Showcase
     # Hoist the Slack webhook into an env var so step-level `if:`
     # expressions can reference it — `secrets.*` is not a valid
@@ -80,12 +97,14 @@ jobs:
         shell: bash
 
     steps:
-      - name: Checkout
+      - &showcase-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - name: Setup Node.js
+      - &showcase-node
+        name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -94,19 +113,23 @@ jobs:
           cache: "npm"
           cache-dependency-path: showcase/shell/package-lock.json
 
-      - name: Setup pnpm
+      - &showcase-pnpm
+        name: Setup pnpm
         # Pinned to a specific minor rather than floating @v4 so that a
         # silent upstream major/minor change can't alter install semantics
         # on a random CI run. Bump deliberately when refreshing the toolchain.
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - name: Verify lockfile is up to date
+      - &showcase-lockfile
+        name: Verify lockfile is up to date
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Enforce e2e coverage (legacy baseline or explicit shared D6)
+      - &showcase-e2e-policy
+        name: Enforce e2e coverage (legacy baseline or explicit shared D6)
         run: pnpm exec nx run @copilotkit/showcase-scripts:validate-e2e-coverage --excludeTaskDependencies --skip-nx-cache
 
-      - name: Run validate-parity (MUST checks gating)
+      - &showcase-parity
+        name: Run validate-parity (MUST checks gating)
         working-directory: showcase/scripts
         # MUST failures (missing manifest, missing src/app/demos dir) exit 1 and
         # fail the PR. SHOULD deviations print warnings and exit 0. See
@@ -117,7 +140,8 @@ jobs:
         # cache miss.
         run: pnpm exec tsx validate-parity.ts
 
-      - name: Run validate-shared-symlinks (single-source erosion ratchet)
+      - &showcase-symlinks
+        name: Run validate-shared-symlinks (single-source erosion ratchet)
         working-directory: showcase/scripts
         # Guards against "single-source erosion": a REAL directory where a
         # symlink into showcase/shared/... belongs (integrations/<slug>/
@@ -131,7 +155,8 @@ jobs:
         # showcase/scripts/validate-shared-symlinks.ts and showcase/AGENTS.md.
         run: pnpm exec tsx validate-shared-symlinks.ts
 
-      - name: Run validate-fixture-tool-surface (aimock drift)
+      - &showcase-tool-surface
+        name: Run validate-fixture-tool-surface (aimock drift)
         working-directory: showcase/scripts
         # Cross-references every aimock fixture's returned tool-call names
         # against the tool surface of each demo whose suggestion prompt
@@ -143,7 +168,8 @@ jobs:
         # postmortem linked from there.
         run: pnpm exec tsx validate-fixture-tool-surface.ts
 
-      - name: Run validate-pins (ratchet)
+      - &showcase-pins
+        name: Run validate-pins (ratchet)
         working-directory: showcase/scripts
         # Ratchet gate on pin drift. Baseline (count + SHA-256 hash of sorted
         # unique FAIL lines) lives in `showcase/scripts/fail-baseline.json`;
@@ -412,7 +438,8 @@ jobs:
               });
           "
 
-      - name: Validate manifests & generate registry
+      - &showcase-registry
+        name: Validate manifests & generate registry
         working-directory: showcase/scripts
         run: pnpm exec tsx generate-registry.ts
 
@@ -585,6 +612,10 @@ jobs:
           echo "::warning::showcase_validate failed on push but SLACK_WEBHOOK_OSS_ALERTS is not set; no Slack notification sent."
 
   shell-script-tests:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     name: Shell script tests (bats + shellcheck)
     # Separate job (mirrors python-unit-tests) so the showcase shell-script
     # regression suite runs independently of the JS/TS validate job. Runs on
@@ -599,7 +630,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Checkout
+      - &shell-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -620,16 +652,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bats
 
-      - name: Shellcheck promote workflow scripts
+      - &shellcheck-promote
+        name: Shellcheck promote workflow scripts
         # shellcheck is preinstalled on ubuntu-latest.
         run: shellcheck showcase/scripts/promote-fleet.sh showcase/scripts/verify-prod-display.sh showcase/scripts/reconcile-prod-gate.sh
 
-      - name: Shellcheck Python lock script
+      - &shellcheck-lock
+        name: Shellcheck Python lock script
         # The python-unit-tests job below runs it to check every
         # committed requirements.lock.
         run: shellcheck showcase/scripts/lock-python-deps.sh
 
-      - name: Shellcheck starter shell scripts
+      - &shellcheck-starters
+        name: Shellcheck starter shell scripts
         # The starters under examples/integrations/ ship `entrypoint.sh` as the
         # production container's CMD, plus dev helper scripts under scripts/.
         # None of them were linted by anything, so shell defects in the exact
@@ -655,6 +690,10 @@ jobs:
         run: bats showcase/scripts/__tests__/
 
   python-unit-tests:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     name: Python unit tests (${{ matrix.python-version }})
     # Separate job so pre-existing `validate-parity` failures don't mask new
     # Python unit-test regressions. pytest runs independently of JS/TS checks.
@@ -676,7 +715,8 @@ jobs:
         # catch a regression in either branch the first time it lands.
         python-version: ["3.10", "3.12"]
     steps:
-      - name: Checkout
+      - &python-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -916,13 +956,13 @@ jobs:
       - name: Install uv
         if: ${{ !cancelled() && matrix.python-version == '3.12' }}
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
+        with: &python-lock-uv
           version: "0.13.1"
           enable-cache: false
 
       - name: Check Python locks match requirements
         if: ${{ !cancelled() && matrix.python-version == '3.12' }}
-        run: |
+        run: &python-lock-check |
           set -uo pipefail
           failed=0
           for lock in showcase/integrations/*/requirements.lock; do
@@ -1014,3 +1054,61 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           echo "::warning::showcase_validate failed on $REF but SLACK_WEBHOOK_OSS_ALERTS is not set; no Slack notification sent."
+
+  # Coverage, manifest, and lock policies remain active on draft code changes.
+  draft-showcase-policy:
+    if: >-
+      github.event_name == 'pull_request' &&
+      toJSON(github.event.pull_request.draft) == 'true' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *showcase-checkout
+      - *showcase-node
+      - *showcase-pnpm
+      - *showcase-lockfile
+      - *showcase-e2e-policy
+      - *showcase-parity
+      - *showcase-symlinks
+      - *showcase-tool-surface
+      - *showcase-pins
+      - *showcase-registry
+
+  draft-shell-policy:
+    if: >-
+      github.event_name == 'pull_request' &&
+      toJSON(github.event.pull_request.draft) == 'true' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *shell-checkout
+      - *shellcheck-promote
+      - *shellcheck-lock
+      - *shellcheck-starters
+
+  draft-python-locks:
+    if: >-
+      github.event_name == 'pull_request' &&
+      toJSON(github.event.pull_request.draft) == 'true' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *python-checkout
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with: *python-lock-uv
+      - name: Check Python locks match requirements
+        run: *python-lock-check

@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../browser-policy.js";
 import type { Browser, BrowserContext } from "playwright";
 import { sampleResourceGauges, readCgroupPids } from "./resource-gauges.js";
 import type { ResourceGauges } from "./resource-gauges.js";
@@ -541,6 +542,7 @@ export class BrowserPool {
   private pendingLaunches = new Set<Promise<unknown>>();
 
   constructor(options: BrowserPoolOptions = {}) {
+    if (!options.launchBrowser) requireBrowserGuest();
     this.logger = options.logger;
     this.injectedLaunchBrowser = options.launchBrowser;
     this.cgroupPidsReader =

@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "../../browser-policy.js";
 import {
   publicProbeUrl,
   publicSurface,
@@ -830,6 +831,7 @@ export function createE2eFullDriver(
       ctx: ProbeContext,
       input: E2eFullDriverInput,
     ): Promise<ProbeResult<E2eFullAggregateSignal>> {
+      if (!deps.launcher) requireBrowserGuest();
       const observedAt = ctx.now().toISOString();
       const backendUrl = (input.backendUrl ?? input.publicUrl)!;
       const slug = deriveSlug(input.key, input.name);

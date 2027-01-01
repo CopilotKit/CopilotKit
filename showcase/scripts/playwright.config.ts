@@ -11,6 +11,12 @@
 
 import { defineConfig, devices } from "@playwright/test";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 export default defineConfig({
   testDir: "./__tests__/e2e",
   fullyParallel: true,

@@ -1,5 +1,8 @@
+import { requireLiveEnvRouting } from "./require-live-env-routing.js";
 import { test, expect } from "@playwright/test";
 import type { Route } from "@playwright/test";
+
+requireLiveEnvRouting();
 
 /**
  * Env-routing test (B14): for each shell × env combination, assert that

@@ -1,3 +1,4 @@
+import { requireBrowserGuest } from "./browser-policy.js";
 import path from "node:path";
 import url from "node:url";
 import { serve } from "@hono/node-server";
@@ -403,6 +404,7 @@ export async function boot(opts: BootOptions = {}): Promise<{
    */
   bus: ReturnType<typeof createEventBus>;
 }> {
+  requireBrowserGuest();
   // R1-F2: hoist all fail-loud config validation to the TOP of boot() —
   // BEFORE any pb client / bus / scheduler / writer / S3 uploader allocations.
   // Pre-fix `loadWebhookSecrets` lived AFTER the entire scheduler+writer
@@ -4111,6 +4113,7 @@ export async function runWorker(
   config: FleetRoleConfig,
   opts: BootOptions = {},
 ): Promise<Awaited<ReturnType<typeof boot>>> {
+  requireBrowserGuest();
   logger.info("showcase-harness.fleet.role-selected", {
     role: config.role,
     poolCount: config.poolCount,
@@ -4481,6 +4484,7 @@ export async function runWorker(
 export async function bootFleet(
   opts: BootOptions = {},
 ): Promise<Awaited<ReturnType<typeof boot>>> {
+  requireBrowserGuest();
   const config = resolveFleetRoleConfig();
   switch (config.role) {
     case "control-plane": {

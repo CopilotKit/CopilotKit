@@ -1,6 +1,15 @@
 name: test / integration / docs
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     branches: [main, "[0-9]+.[0-9]+.[0-9]+"]
     paths:
       - "showcase/shell-docs/src/content/**"
@@ -49,8 +58,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || github.run_id }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate-model-names:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     permissions:
@@ -58,18 +79,22 @@ jobs:
       # id-token: write is required for Depot OIDC auth (runs-on: depot-ubuntu-*).
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - &docs-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - &docs-pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - &docs-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The validator's own tests. Until PE-418 nothing in CI ran them.
       - run: pnpm exec vitest run scripts/__tests__/validate-doc-model-names.test.ts
-      - run: pnpm tsx scripts/validate-doc-model-names.ts
+      - &docs-models
+        run: pnpm tsx scripts/validate-doc-model-names.ts
       # Fails when a page teaches a deprecated v1 symbol it did not teach
       # before. v1 is still supported and documented on purpose, so this is a
       # ratchet against a baseline rather than a ban — see the validator's
@@ -79,6 +104,10 @@ jobs:
       - run: pnpm nx run repo-scripts:validate-docs-ag-ui-pins
 
   doc-tests:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     needs: validate-model-names
@@ -125,3 +154,23 @@ jobs:
       - name: Test docs dependency installation
         run: pnpm nx run learned-skill-conformance:test-doc-dependencies
       - run: pnpm tsx scripts/doc-tests/run.ts
+
+  # Preserve policy on drafts without running the validator's test suite.
+  draft-docs-policy:
+    if: >-
+      github.event_name == 'pull_request' &&
+      toJSON(github.event.pull_request.draft) == 'true' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - *docs-checkout
+      - *docs-pnpm
+      - *docs-node
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - *docs-models
+      - run: node scripts/validate-docs-deprecated-imports.mjs
+      - run: node scripts/validate-docs-ag-ui-pins.mjs

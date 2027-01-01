@@ -1,6 +1,12 @@
 import { chromium } from "@playwright/test";
 import type { ConsoleMessage, Page } from "@playwright/test";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 const BASE_URL = process.env.PREVIEW_URL ?? "http://localhost:3003";
 
 type FrameworkProbe = {

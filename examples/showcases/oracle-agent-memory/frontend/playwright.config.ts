@@ -1,6 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "node:path";
 
+if (process.platform === "darwin") {
+  throw new Error(
+    "Mac host browser execution is disabled. See scripts/local-browser/README.md for isolated suites.",
+  );
+}
+
 // End-to-end tests drive the real CopilotKit (V2) chat UI against the live Agent
 // Spec agent (LangGraph over AG-UI) and Oracle AI Database. Recorded to video.
 //
