@@ -61,6 +61,28 @@ function setMatchMedia(matches: boolean) {
   };
 }
 
+test("queries the mobile breakpoint at (max-width: 767px), matching react-core/vue", async () => {
+  const matchMediaSpy = vi
+    .fn()
+    .mockReturnValue({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+  window.matchMedia = matchMediaSpy as unknown as typeof window.matchMedia;
+
+  defineCopilotKitThreadsDrawer();
+  const element = document.createElement(
+    COPILOTKIT_THREADS_DRAWER_TAG,
+  ) as CopilotKitThreadsDrawer;
+  document.body.appendChild(element);
+  await element.updateComplete;
+
+  expect(matchMediaSpy).toHaveBeenCalledWith("(max-width: 767px)");
+
+  element.remove();
+});
+
 async function setup(options: SetupOptions = {}) {
   defineCopilotKitThreadsDrawer();
   const mediaController = setMatchMedia(options.mobile ?? false);
