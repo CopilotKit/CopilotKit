@@ -412,6 +412,37 @@ test("required runtime gate is never deferred or green on a missing matrix", () 
   }
 });
 
+test("runtime scope records the platform merge ref and PR ID only for fork validation", () => {
+  const { scope } = read("intelligence-runtimes.yml").jobs;
+  const stamp = scope.steps.find(({ name }) =>
+    name?.includes("runtime-fork-ref-v1"),
+  );
+  assert.ok(stamp);
+  const fork = context("synchronize", false);
+  Object.assign(fork.event.pull_request, {
+    id: 6160321255,
+    head: { repo: { id: 23 } },
+    base: { repo: { id: 42 } },
+  });
+  assert.equal(evaluate(scope.if, fork), true);
+  assert.equal(evaluate(stamp.if, fork), true);
+  assert.equal(
+    evaluate(stamp.name.slice(3, -2), fork),
+    "runtime-fork-ref-v1|refs/pull/1/merge|6160321255",
+  );
+  assert.equal(stamp.run, 'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"');
+  assert.equal(
+    evaluate(scope.if, { ...fork, event: { ...fork.event, action: "edited" } }),
+    false,
+  );
+  assert.equal(
+    evaluate(stamp.if, { ...fork, event_name: "merge_group" }),
+    false,
+  );
+  fork.event.pull_request.head.repo.id = 42;
+  assert.equal(evaluate(stamp.if, fork), false);
+});
+
 test("security, policy, and mixed validation jobs retain draft coverage", () => {
   for (const file of [
     "security_zizmor.yml",

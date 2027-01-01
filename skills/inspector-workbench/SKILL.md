@@ -56,7 +56,7 @@ separate verification gap. Follow the [local browser guide](../../scripts/local-
 1. If the change adds, renames, or removes a pane, load `inspector-docs` too.
 2. From the repo root, start `nx run @copilotkit/web-inspector:dev:standalone`.
 3. Wait until `http://127.0.0.1:5177` serves.
-4. Open the workbench in the supported isolated browser environment.
+4. On Mac, use the supported isolated Docker suite for the workbench when available. On other platforms, use a browser supported by your session.
 5. Go to `http://127.0.0.1:5177/?scenario=pro-enabled-existing&reset=1`.
 6. If the bug is an empty, locked, error, or unread state, pick that scenario in the lab dropdown, then reload.
 7. Wait until the overlay is open on Home or Threads. The lab clicks the launcher.

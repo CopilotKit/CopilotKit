@@ -8,11 +8,13 @@ const merge = "c".repeat(40);
 const opened = "2026-12-31T12:00:00Z";
 const ready = "2026-12-31T12:01:00Z";
 const created = "2026-12-31T12:01:02Z";
+const forkRef = "runtime-fork-ref-v1|refs/pull/9015/merge|6160321255";
 const stamp = (action = "ready_for_review", time = ready, state = "ready") =>
   `runtime-v1|9015|${state}|${action}|${time}|${base.sha}|${merge}`;
 
 function fixture() {
   const pr = {
+    id: 6160321255,
     number: 9015,
     state: "open",
     draft: false,
@@ -293,7 +295,7 @@ test("same-head validation from a draft supplies draft evidence only", async () 
 test("missing API fields, PR associations, workflow, or merge parents fail closed", async () => {
   for (const mutate of [
     (run) => {
-      run.pull_requests = [];
+      delete run.pull_requests;
     },
     (run) => {
       run.head_repository = { id: 888 };
@@ -318,6 +320,86 @@ test("missing API fields, PR associations, workflow, or merge parents fail close
   await assert.rejects(verifyEdit(state), /merge inputs have changed/);
   delete state.event.changes;
   await assert.rejects(verifyEdit(state), /Missing text-edit event/);
+});
+
+test("a fork with empty REST associations can follow independently attributed validation", async () => {
+  const { state, run } = fixture();
+  run.pull_requests = [];
+  run.status = "in_progress";
+  run.conclusion = null;
+  state.runs.push({
+    ...run,
+    id: 73,
+    run_number: 11,
+    display_title: stamp("metadata"),
+  });
+  state.jobs[0].steps.push({
+    name: forkRef,
+    status: "completed",
+    conclusion: "success",
+  });
+  state.wait = async () => {
+    run.status = "completed";
+    run.conclusion = "success";
+  };
+  assert.equal((await verifyEdit(state)).id, run.id);
+  state.latest = { ...run, run_attempt: 2, conclusion: "failure" };
+  await assert.rejects(verifyEdit(state), /latest result disagrees/);
+});
+
+test("empty fork associations require an exact successful ref stamp in the selected attempt", async () => {
+  for (const name of [
+    undefined,
+    forkRef.replace("9015", "9016"),
+    forkRef.replace("6160321255", "6160321256"),
+    forkRef.replace("/merge", "/head"),
+    forkRef,
+  ]) {
+    const { state, run } = fixture();
+    run.pull_requests = [];
+    if (name)
+      state.jobs[0].steps.push({
+        name,
+        status: "completed",
+        conclusion: name === forkRef ? "skipped" : "success",
+      });
+    await assert.rejects(verifyEdit(state), /scope, matrix or gate evidence/);
+  }
+  const { state, run } = fixture();
+  state.latest = { ...run, pull_requests: [] };
+  await assert.rejects(verifyEdit(state), /scope, matrix or gate evidence/);
+});
+
+test("a fork ref stamp cannot replace a contradictory or same-repository association", async () => {
+  for (const mutate of [
+    (state, run) => {
+      run.pull_requests = [{ number: 9016 }];
+    },
+    (state, run) => {
+      state.event.pull_request.head = { ...head, repo: base.repo };
+      state.live.head = state.event.pull_request.head;
+      run.head_repository = base.repo;
+    },
+  ]) {
+    const { state, run } = fixture();
+    run.pull_requests = [];
+    state.jobs[0].steps.push({
+      name: forkRef,
+      status: "completed",
+      conclusion: "success",
+    });
+    mutate(state, run);
+    await assert.rejects(verifyEdit(state), /Ambiguous runtime run evidence/);
+  }
+  const { state, run } = fixture();
+  run.pull_requests = [];
+  state.jobs[0].steps.push({
+    name: forkRef,
+    status: "completed",
+    conclusion: "success",
+  });
+  state.live.id++;
+  await assert.rejects(verifyEdit(state), /merge inputs have changed/);
 });
 
 test("a stamp without real scope and gate evidence, or a partial rerun, cannot pass", async () => {

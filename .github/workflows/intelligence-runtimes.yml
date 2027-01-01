@@ -77,6 +77,11 @@ jobs:
       - name: ${{ format('runtime-v1|{0}|{1}|{2}|{3}|{4}|{5}|{6}', github.event.pull_request.number, github.event.pull_request.draft && 'draft' || 'ready', github.event.action == 'edited' && 'retarget' || github.event.action, github.event.pull_request.updated_at, github.event.pull_request.base.sha, github.sha, steps.scope.outputs.required) }}
         if: github.event_name == 'pull_request'
         run: echo 'Recorded runtime validation inputs'
+      # REST can omit fork PR associations. Bind the platform event ref and
+      # global PR ID to this scope job on the checked-out merge commit.
+      - name: ${{ format('runtime-fork-ref-v1|{0}|{1}', github.ref, github.event.pull_request.id) }}
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id != github.event.pull_request.base.repo.id
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
   conformance:
     needs: scope

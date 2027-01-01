@@ -171,7 +171,6 @@ async function loadD5Scripts(): Promise<void> {
 }
 
 async function launchChromiumWithInfrastructureRetry(): Promise<Browser> {
-  requireBrowserGuest();
   let lastError: unknown;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
@@ -277,6 +276,7 @@ function createProgram(): Command {
     )
     .option("--concurrency <n>", "parallel isolated cells", positiveInteger, 4)
     .action(async (options) => {
+      requireBrowserGuest();
       const shardIndex = Number(options.shardIndex);
       const matrix = await loadMatrix(options.catalog, {
         integration: options.integration,
@@ -491,7 +491,6 @@ function createProgram(): Command {
 }
 
 export async function main(argv = process.argv): Promise<void> {
-  requireBrowserGuest();
   await createProgram().parseAsync(argv);
 }
 

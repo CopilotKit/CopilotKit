@@ -593,7 +593,6 @@ export function createE2eParityDriver(
       ctx: ProbeContext,
       input: E2eParityDriverInput,
     ): Promise<ProbeResult<E2eParityAggregateSignal>> {
-      if (!deps.launcher) requireBrowserGuest();
       const observedAt = ctx.now().toISOString();
       const backendUrl = (input.backendUrl ?? input.publicUrl)!;
       const slug = deriveSlug(input.key, input.name);
@@ -641,6 +640,8 @@ export function createE2eParityDriver(
           observedAt,
         };
       }
+
+      if (!deps.launcher) requireBrowserGuest();
 
       // Populate the D5 script registry up front. Without this the
       // driver could be invoked standalone (without `e2e-deep` having

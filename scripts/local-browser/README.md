@@ -29,9 +29,10 @@ node --test scripts/local-browser/policy.test.mjs
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/local-browser/test_runner.py
 ```
 
-The Node check uses Node.js 22.15 or later and inert imports. The shell check
-runs on Mac and uses sentinel commands. The Python checks substitute the
-Docker client and test lock ownership and error handling.
+The Node check uses inert imports. Run it with Node.js 22.18 or later in the
+22.x line, or Node.js 24 or later. The shell check runs on Mac and uses sentinel
+commands. The Python checks substitute the Docker client and test lock
+ownership and error handling.
 
 ## Verification gaps
 

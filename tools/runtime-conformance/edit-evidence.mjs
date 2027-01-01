@@ -68,6 +68,14 @@ function sameSide(left, right) {
   );
 }
 
+function needsForkRef(run, pr) {
+  return (
+    pr.head.repo.id !== pr.base.repo.id &&
+    Array.isArray(run.pull_requests) &&
+    run.pull_requests.length === 0
+  );
+}
+
 function hasRunIdentity(run, pr, associations) {
   return (
     run.event === "pull_request" &&
@@ -82,9 +90,10 @@ function hasRunIdentity(run, pr, associations) {
     run.run_number > 0 &&
     Number.isSafeInteger(run.run_attempt) &&
     run.run_attempt > 0 &&
-    associations.length === 1 &&
-    sameSide(associations[0].head, pr.head) &&
-    sameSide(associations[0].base, pr.base)
+    ((associations.length === 1 &&
+      sameSide(associations[0].head, pr.head) &&
+      sameSide(associations[0].base, pr.base)) ||
+      needsForkRef(run, pr))
   );
 }
 
@@ -142,7 +151,11 @@ function newestRun(runs, pr, boundary, currentRunId, merge) {
     if (
       validStamp &&
       action === "metadata" &&
-      hasRunIdentity(run, pr, matchingPr)
+      hasRunIdentity(run, pr, matchingPr) &&
+      (!needsForkRef(run, pr) ||
+        (state === (pr.draft ? "draft" : "ready") &&
+          base === pr.base.sha &&
+          mergeSha === merge))
     )
       continue;
     if (
@@ -203,7 +216,7 @@ function completedStep(job, name) {
   );
 }
 
-function validateJobs(run, jobs) {
+function validateJobs(run, jobs, forkRef) {
   const matching = (name) => {
     const matches = jobs.filter((job) => job.name === name);
     if (matches.length !== 1) return;
@@ -221,7 +234,8 @@ function validateJobs(run, jobs) {
   const gate = matching(gateName);
   if (
     !completedStep(gate, "Require the full matrix for runtime changes") ||
-    !completedStep(scope, "Find runtime changes")
+    !completedStep(scope, "Find runtime changes") ||
+    (forkRef && !completedStep(scope, forkRef))
   )
     return false;
 
@@ -263,6 +277,8 @@ export async function verifyEdit({
     event.changes?.base != null ||
     !(event.changes?.title || event.changes?.body) ||
     !Number.isSafeInteger(pr?.number) ||
+    !Number.isSafeInteger(pr.id) ||
+    pr.id <= 0 ||
     typeof pr.draft !== "boolean" ||
     !sameSide(pr.head, pr.head) ||
     !sameSide(pr.base, pr.base) ||
@@ -276,6 +292,7 @@ export async function verifyEdit({
     if (
       live.state !== "open" ||
       live.number !== pr.number ||
+      live.id !== pr.id ||
       live.draft !== pr.draft ||
       !sameSide(live.head, pr.head) ||
       !sameSide(live.base, pr.base) ||
@@ -301,10 +318,6 @@ export async function verifyEdit({
         `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`,
         "jobs",
       );
-      if (!validateJobs(run, jobs))
-        throw new Error(
-          "Runtime attempt lacks complete scope, matrix or gate evidence. Re-run all jobs to refresh coverage.",
-        );
       const commit = await get(`git/commits/${merge}`);
       if (
         commit.sha !== merge ||
@@ -324,6 +337,7 @@ export async function verifyEdit({
       if (
         confirmed?.id === run.id &&
         confirmed.run_attempt === run.run_attempt &&
+        confirmed.display_title === run.display_title &&
         confirmed.status === "completed" &&
         confirmed.conclusion === "success"
       ) {
@@ -349,6 +363,17 @@ export async function verifyEdit({
             "Ambiguous runtime attempt: the latest result disagrees with the run listing",
           );
         }
+        // GitHub may omit fork associations from REST. Only the selected
+        // attempt's successful scope job can establish its event ref.
+        const forkRef = [run, confirmed, latest].some((row) =>
+          needsForkRef(row, pr),
+        )
+          ? `runtime-fork-ref-v1|refs/pull/${pr.number}/merge|${pr.id}`
+          : undefined;
+        if (!validateJobs(run, jobs, forkRef))
+          throw new Error(
+            "Runtime attempt lacks complete scope, matrix or gate evidence. Re-run all jobs to refresh coverage.",
+          );
         await checkCurrent();
         return run;
       }
