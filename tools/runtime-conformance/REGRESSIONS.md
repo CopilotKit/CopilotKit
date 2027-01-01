@@ -395,3 +395,27 @@ pnpm nx run runtime-conformance:conformance --args='--filter a2ui.action-history
 ```
 
 This is local socket conformance with the existing platform fixture, not live-model or deployed-service validation. No production runtime behavior changed.
+
+## Go MCP Apps: an answered call reappears on the next turn
+
+At `f3063f350872357d947bebbdd51d9d8d47265eb6`, the Go middleware tracked results emitted
+during the run but missed tool results already in the input. Re-emitting the same
+call ID and arguments sent a second request to the MCP server.
+
+The native HTTP fixture in `TestMCPArgumentsNeverComeFromTheHistory` checks the
+received arguments. The `already_answered_in_history` case failed on that baseline
+(one execution, expected none). Seeding the answered IDs from tool messages
+skips that dispatch. A result for a different ID still allows execution.
+
+```sh
+pnpm nx exec --projects=runtime-go -- go -C "$PWD/packages/runtime-go" test -count=1 -run '^TestMCPArgumentsNeverComeFromTheHistory$' .
+```
+
+This checks the Go implementation with a loopback MCP server. It does not
+establish exactly-once delivery across gateway retries.
+
+The shared case `mcp-apps.skip-answered-call` repeats the answered call and
+issues a fresh one in the same run. At the same baseline the server received
+both First and Next. With the fix it receives only Next and the runtime emits
+only the fresh tool result. Run the case against the built Go driver with
+`node tools/runtime-conformance/run.mjs --filter mcp-apps.skip-answered-call -- "$RUNNER_TEMP/runtime-go-conformance"`.
