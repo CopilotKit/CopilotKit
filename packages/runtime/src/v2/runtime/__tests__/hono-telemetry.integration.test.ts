@@ -10,10 +10,35 @@
  * If either regresses, this test fails.
  */
 import { expect, test, vi } from "vitest";
-import type { AbstractAgent } from "@ag-ui/client";
+import { AbstractAgent, EventType } from "@ag-ui/client";
+import type {
+  BaseEvent,
+  RunAgentInput,
+  RunErrorEvent,
+  RunStartedEvent,
+} from "@ag-ui/client";
+import { of } from "rxjs";
+import type { Observable } from "rxjs";
 
 import { createCopilotHonoHandler } from "../endpoints/hono";
 import { CopilotRuntime } from "../core/runtime";
+import { InMemoryAgentRunner } from "../runner/in-memory";
+
+class FailingAgent extends AbstractAgent {
+  run({ threadId, runId }: RunAgentInput): Observable<BaseEvent> {
+    return of(
+      {
+        type: EventType.RUN_STARTED,
+        threadId,
+        runId,
+      } satisfies RunStartedEvent,
+      {
+        type: EventType.RUN_ERROR,
+        message: "test failure",
+      } satisfies RunErrorEvent,
+    );
+  }
+}
 
 function makeAgent(): AbstractAgent {
   const a: unknown = {
@@ -112,4 +137,51 @@ test("Hono adapter includes cloud.public_api_key when the header is present", as
   } finally {
     teardown();
   }
+});
+
+test("a failed SSE run is counted once even when connect replays its error", async () => {
+  const runtime = new CopilotRuntime({
+    agents: { default: new FailingAgent() },
+    runner: new InMemoryAgentRunner(),
+    sseKeepAliveIntervalSeconds: 0,
+  });
+  const captureSpy = vi
+    .spyOn(runtime.telemetry, "capture")
+    .mockResolvedValue(undefined);
+  const endpoint = createCopilotHonoHandler({ runtime, basePath: "/" });
+  const threadId = "hono-telemetry-replayed-error";
+  const post = (operation: "run" | "connect", body: object) =>
+    endpoint.fetch(
+      new Request(`http://localhost/agent/default/${operation}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const count = (name: string) =>
+    captureSpy.mock.calls.filter(([event]) => event === name).length;
+  const streamErrored = "oss.runtime.agent_execution_stream_errored";
+
+  const run = await post("run", {
+    threadId,
+    runId: "failed-run",
+    messages: [],
+  });
+  expect(run.status).toBe(200);
+  expect(await run.text()).toContain('"type":"RUN_ERROR"');
+  expect(count(streamErrored)).toBe(1);
+
+  for (let reconnect = 0; reconnect < 2; reconnect++) {
+    const replay = await post("connect", {
+      threadId,
+      runId: `reconnect-${reconnect}`,
+      messages: [],
+    });
+    expect(replay.status).toBe(200);
+    expect(await replay.text()).toContain('"type":"RUN_ERROR"');
+  }
+
+  expect(count("oss.runtime.agent_execution_stream_started")).toBe(3);
+  expect(count("oss.runtime.agent_execution_stream_ended")).toBe(3);
+  expect(count(streamErrored)).toBe(1);
 });

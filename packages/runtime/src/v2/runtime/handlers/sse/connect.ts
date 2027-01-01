@@ -53,6 +53,9 @@ export function handleSseConnect({
     // route resolved to — not the literal string "connect".
     agentId,
     telemetry: runtime.telemetry,
+    // Replayed and live RUN_ERROR events belong to the originating /run.
+    // An error in the connect observable itself still counts as a stream error.
+    captureRunErrorTelemetry: false,
     keepAliveIntervalSeconds: runtime.sseKeepAliveIntervalSeconds,
     observableFactory: () =>
       runtime.runner.connect({
