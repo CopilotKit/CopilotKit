@@ -173,6 +173,11 @@ export interface LocalThreadEndpointRunner extends AgentRunner {
     scope?: LocalThreadEndpointScope,
   ): Record<string, unknown> | null;
   clearThreads(scope?: LocalThreadEndpointScope): void;
+  /**
+   * Clears one Thread visible to `scope`. A Thread with a run still active or
+   * finalizing is kept, following the same rules as {@link clearThreads}.
+   */
+  clearThread(threadId: string, scope?: LocalThreadEndpointScope): void;
   /** See {@link ThreadOwnershipRunner.isThreadAccessible}. */
   isThreadAccessible(
     threadId: string,

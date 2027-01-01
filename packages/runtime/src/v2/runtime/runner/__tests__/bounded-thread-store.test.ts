@@ -155,6 +155,44 @@ describe("ɵBoundedThreadStore — threads & LRU", () => {
     expect(store.size).toBe(0);
     expect(store.peek("t1")).toBeUndefined();
   });
+
+  it("clearThread removes only the named thread and remembers its owner", () => {
+    const store = new ɵBoundedThreadStore(limits());
+    store.getOrCreate("t1", "alice");
+    store.getOrCreate("t2", "alice");
+
+    store.clearThread("t1", { ownerId: "alice" });
+
+    expect(store.peek("t1")).toBeUndefined();
+    expect(store.peek("t2")).toBeDefined();
+    expect(store.ownerOf("t1")).toBe("alice");
+    expect(store.canClaim("t1", "bob")).toBe(false);
+  });
+
+  it("clearThread leaves another owner's thread untouched", () => {
+    const store = new ɵBoundedThreadStore(limits());
+    store.getOrCreate("t1", "alice");
+
+    store.clearThread("t1", { ownerId: "bob" });
+    store.clearThread("t1");
+
+    expect(store.peek("t1")).toBeDefined();
+  });
+
+  it("clearThread keeps a running or stop-requested (finalizing) thread", () => {
+    const store = new ɵBoundedThreadStore(limits());
+    const running = store.getOrCreate("running", "alice");
+    running.isRunning = true;
+    const finalizing = store.getOrCreate("finalizing", "alice");
+    finalizing.isRunning = false;
+    finalizing.stopRequested = true;
+
+    store.clearThread("running", { ownerId: "alice" });
+    store.clearThread("finalizing", { ownerId: "alice" });
+
+    expect(store.peek("running")).toBe(running);
+    expect(store.peek("finalizing")).toBe(finalizing);
+  });
 });
 
 describe("ɵBoundedThreadStore — appendRun", () => {

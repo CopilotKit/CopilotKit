@@ -902,6 +902,19 @@ export class ɵBoundedThreadStore {
     this.totalBytes = 0;
     this.warned = false;
   }
+
+  /**
+   * Removes one thread visible to `scope`, under the same rules as
+   * {@link clear}: a thread that is running or still finalizing is kept, and
+   * another owner's thread is untouched. The removed thread's owner record is
+   * retained, so another identity still cannot claim its id.
+   */
+  clearThread(threadId: string, scope?: LocalThreadEndpointScope): void {
+    const store = this.map.get(threadId);
+    if (!store || store.isRunning || store.stopRequested) return;
+    if (!isVisibleTo(store, scopeOwner(scope))) return;
+    this.removeThread(threadId, store);
+  }
 }
 
 /**
@@ -1546,6 +1559,17 @@ export class InMemoryAgentRunner extends AgentRunner {
    */
   clearThreads(scope?: LocalThreadEndpointScope): void {
     sharedStore.clear({ ownerId: scopeOwner(scope) });
+  }
+
+  /**
+   * Clears the in-memory history of one thread belonging to `scope` (without
+   * a scope, the server owner's). A thread that is running or still finalizing
+   * is kept, following the same rules as {@link clearThreads}. Another owner's
+   * thread is untouched, and the cleared thread's owner record is retained so
+   * another identity cannot claim its id.
+   */
+  clearThread(threadId: string, scope?: LocalThreadEndpointScope): void {
+    sharedStore.clearThread(threadId, scope);
   }
 
   /**
