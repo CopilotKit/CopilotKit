@@ -157,6 +157,39 @@ describe("micro-redux", () => {
   });
 
   describe("selectors and operators", () => {
+    it.each([false, true])(
+      "preserves the last successful cache after a projector throws (inputs: %s)",
+      (withInputs) => {
+        let fail = false;
+        let calls = 0;
+        const project = (value: number) => {
+          calls += 1;
+          if (fail) throw new Error("projection failed");
+          return value * 2;
+        };
+        const selectValue = (state: { value: number }) => state.value;
+        const selector = withInputs
+          ? createSelector<{ value: number }, [typeof selectValue], number>(
+              selectValue,
+              project,
+            )
+          : createSelector((state: { value: number }) => project(state.value));
+        const initial = { value: 1 };
+        const updated = { value: 2 };
+
+        expect(selector(initial)).toBe(2);
+        fail = true;
+        expect(() => selector(updated)).toThrow("projection failed");
+        expect(selector(initial)).toBe(2);
+        expect(calls).toBe(2);
+        expect(() => selector(updated)).toThrow("projection failed");
+        fail = false;
+        expect(selector(updated)).toBe(4);
+        expect(selector(updated)).toBe(4);
+        expect(calls).toBe(4);
+      },
+    );
+
     it("memoizes selectors based on last input references", () => {
       type State = {
         items: number[];

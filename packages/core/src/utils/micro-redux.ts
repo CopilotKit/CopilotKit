@@ -394,8 +394,8 @@ export function createSelector<State, Result>(
         return lastResult;
       }
 
-      lastState = state;
       lastResult = projector(state);
+      lastState = state;
       hasCached = true;
       return lastResult;
     };
@@ -419,8 +419,8 @@ export function createSelector<State, Result>(
       return lastResult;
     }
 
-    lastInputs = inputs;
     lastResult = projector(...inputs);
+    lastInputs = inputs;
     hasCached = true;
     return lastResult;
   };
