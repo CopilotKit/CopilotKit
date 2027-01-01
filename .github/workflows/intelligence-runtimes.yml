@@ -1,5 +1,10 @@
 name: test / intelligence runtimes
 
+# The read-only edit gate uses this event stamp to select a run and verifies
+# it against the stamp recorded by the scope job in the selected attempt.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('runtime-v1|{0}|{1}|{2}|{3}|{4}|{5}', github.event.pull_request.number, github.event.pull_request.draft && 'draft' || 'ready', github.event.action == 'edited' && (github.event.changes.base && 'retarget' || 'metadata') || github.event.action, github.event.pull_request.updated_at, github.event.pull_request.base.sha, github.sha) || '' }}
+
 on:
   pull_request:
     types:
@@ -26,7 +31,15 @@ permissions:
 concurrency:
   # Each push to main gets its own group: the scope job diffs only that push,
   # so a later unrelated push must not cancel or replace an earlier runtime run.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  # A delayed draft event must stay out of the ready PR queue, including pending work.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}${{
+    github.event_name == 'pull_request' &&
+    (toJSON(github.event.pull_request.draft) == 'false' && '-ready' ||
+     toJSON(github.event.pull_request.draft) == 'true' && '-draft' || '-unknown') || '' }}${{
+    github.event_name == 'pull_request' &&
+    ((github.event.action == 'edited' && github.event.changes.base == null) || github.run_attempt > 1) &&
+    format('-event-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 env:
@@ -40,6 +53,7 @@ env:
 jobs:
   scope:
     name: Runtime change scope
+    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -60,6 +74,9 @@ jobs:
           BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || '' }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node tools/runtime-conformance/gate.mjs scope >> "$GITHUB_OUTPUT"
+      - name: ${{ format('runtime-v1|{0}|{1}|{2}|{3}|{4}|{5}|{6}', github.event.pull_request.number, github.event.pull_request.draft && 'draft' || 'ready', github.event.action == 'edited' && 'retarget' || github.event.action, github.event.pull_request.updated_at, github.event.pull_request.base.sha, github.sha, steps.scope.outputs.required) }}
+        if: github.event_name == 'pull_request'
+        run: echo 'Recorded runtime validation inputs'
 
   conformance:
     needs: scope
@@ -238,14 +255,25 @@ jobs:
     if: always()
     needs: [scope, conformance]
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null && 42 || 5 }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          sparse-checkout: tools/runtime-conformance
       - name: Require the full matrix for runtime changes
+        if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           CONFORMANCE_REQUIRED: ${{ needs.scope.outputs.required }}
           MATRIX_RESULT: ${{ needs.conformance.result }}
         run: node tools/runtime-conformance/gate.mjs check
+      - name: Verify the current runtime run on a text edit
+        if: github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/runtime-conformance/edit-evidence.mjs

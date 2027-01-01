@@ -40,7 +40,10 @@ concurrency:
     format('pr-{0}-{1}-{2}', github.event.pull_request.number,
     github.event.pull_request.draft && 'draft' || 'ready',
     github.run_attempt == 1 && 'automatic' || format('rerun-{0}-{1}', github.run_id, github.run_attempt)) ||
-    format('{0}-non-pr', github.ref) }}
+    format('{0}-non-pr', github.ref) }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: ${{ github.event_name != 'pull_request' || github.run_attempt == 1 }}
 
 permissions:
@@ -48,7 +51,10 @@ permissions:
 
 jobs:
   detect-changes:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -317,7 +323,9 @@ jobs:
     # Compile for Angular/package changes or integration images. For other
     # images, run a successful no-op so build-check's needs does not skip them.
     if: >-
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))) &&
       (needs.detect-changes.outputs.has_changes == 'true' || needs.detect-changes.outputs.needs_angular == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -363,7 +371,9 @@ jobs:
     # Compile for Vue/package changes or integration images. For other
     # images, run a successful no-op so build-check's needs does not skip them.
     if: >-
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))) &&
       (needs.detect-changes.outputs.has_changes == 'true' || needs.detect-changes.outputs.needs_vue == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -406,7 +416,9 @@ jobs:
   build-check:
     needs: [detect-changes, build-angular, build-vue]
     if: >-
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))) &&
       (needs.detect-changes.outputs.has_changes == 'true')
     # Depot builds the image remotely; this GitHub-hosted runner loads it
     # locally and verifies the resulting Node runtime without starting the app.

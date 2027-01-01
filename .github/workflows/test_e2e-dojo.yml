@@ -42,7 +42,10 @@ concurrency:
     format('pr-{0}-{1}-{2}', github.event.pull_request.number,
     github.event.pull_request.draft && 'draft' || 'ready',
     github.run_attempt == 1 && 'automatic' || format('rerun-{0}-{1}', github.run_id, github.run_attempt)) ||
-    format('{0}-non-pr', github.ref) }}
+    format('{0}-non-pr', github.ref) }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: ${{ github.event_name != 'pull_request' || github.run_attempt == 1 }}
 
 permissions:
@@ -50,7 +53,10 @@ permissions:
 
 jobs:
   detect-changes:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 5 # observed max 0.2m over 17 runs
     permissions:
@@ -73,7 +79,10 @@ jobs:
               - 'sdk-python/**'
 
   dojo:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     needs: detect-changes
     name: ${{ matrix.suite }}
     # 4-vCPU runner (was depot-ubuntu-24.04 = 2 vCPU) to speed the build, the

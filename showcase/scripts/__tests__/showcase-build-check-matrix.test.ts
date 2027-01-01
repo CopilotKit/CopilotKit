@@ -30,6 +30,8 @@ const workflow = load(
   jobs: Record<string, Job>;
 };
 const detect = workflow.jobs["detect-changes"];
+const readyOrNonPr =
+  "(github.event_name != 'pull_request' || (toJSON(github.event.pull_request.draft) == 'false' && (github.event.action != 'edited' || github.event.changes.base != null)))";
 const matrixStep = detect.steps.find((step) => step.id === "build-matrix")!;
 const filters = load(
   detect.steps.find((step) => step.id === "filter")!.with!.filters as string,
@@ -232,8 +234,8 @@ describe("showcase PR build matrix", () => {
       const job = workflow.jobs[`build-${frontend}`];
       const required = `needs.detect-changes.outputs.needs_${frontend} == 'true'`;
       expect(job.needs).toEqual(["detect-changes"]);
-      expect(job.if).toBe(
-        `(github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (needs.detect-changes.outputs.has_changes == 'true' || ${required})`,
+      expect(job.if?.replace(/\s+/g, " ")).toBe(
+        `${readyOrNonPr} && (needs.detect-changes.outputs.has_changes == 'true' || ${required})`,
       );
       expect(job.steps.length).toBeGreaterThan(0);
       for (const step of job.steps) expect(step.if).toBe(required);
@@ -260,8 +262,8 @@ describe("showcase PR build matrix", () => {
       "build-angular",
       "build-vue",
     ]);
-    expect(workflow.jobs["build-check"].if).toBe(
-      "(github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (needs.detect-changes.outputs.has_changes == 'true')",
+    expect(workflow.jobs["build-check"].if?.replace(/\s+/g, " ")).toBe(
+      `${readyOrNonPr} && (needs.detect-changes.outputs.has_changes == 'true')`,
     );
   });
 

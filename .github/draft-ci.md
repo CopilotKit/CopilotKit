@@ -1,97 +1,91 @@
 # Draft CI
 
-Open work in progress with `gh pr create --draft` or `draft=true`. Run applicable tests locally as you work.
-Avoid using GitHub Actions as an iterative development environment. Batch changes
-and keep your PR in draft until ready for review. Mark ready when ready for review
-so applicable CI can validate the changes. Ready PRs run the checks applicable to
-their changes, including on subsequent pushes; this does not require opening
-all PRs as drafts or change PR state automatically.
+Open work in progress with `gh pr create --draft` or `draft=true`. Run
+applicable tests locally and batch changes before pushing. Mark a PR ready when
+it is ready for review so the applicable CI runs, even at the same commit.
+Subsequent pushes to ready PRs use the existing path filters and change
+selectors.
 
-Eligible SDK/showcase unit, integration, Dojo, public example, visual, starter regression,
-clean-install, community, Intelligence smoke/adapter, bundle, compatibility,
-package-quality, and showcase image build checks defer at the job
-level on draft open, push, and reopen. No runner is allocated to those jobs.
-Existing path filters, change selectors, matrices, dependencies, commands,
-runner providers, and permissions remain in place.
+## When validation starts
 
-`ready_for_review` triggers validation even without a new commit. `edited`
-also triggers it, so retargeting is evaluated against the new base; other ready
-metadata edits can therefore repeat applicable checks. Returning to draft
-suppresses new ordinary work. Deferred workflows use separate draft and ready concurrency groups.
-First-attempt pushes replace earlier runs in the matching state group. Reruns
-have their own groups.
+Draft open, synchronize, reopen, conversion and retarget events defer optional
+builds and tests before runner allocation, including job matrices and the
+Showcase PR remote image builds. Ready open, reopen, synchronize and
+`ready_for_review` events start applicable jobs. An `edited` event with
+`changes.base` revalidates against the new target when ready and stays deferred
+when draft. An ordinary title or body edit starts no new optional validation.
 
-## Coverage that stays active on drafts
+The Node/React workflow still runs all six combinations when applicable.
+Integration Docs runs the validator's unit tests before doc tests on ready PRs.
+Showcase runs the TS, Python and shell suites and builds the shell on ready PRs.
+Starter smoke defers at `release-gate`, before planning or either image matrix.
+Its schedule, manual dispatch and post-release smoke still run. The release
+trigger checks that the upstream build actually succeeded.
 
-- The Node/React unit matrix and type checks retain potentially required coverage.
-  Formatting and lint remain active too; no required check names are changed.
+Package snapshots publish on direct pushes and ready PRs touching packages.
+Protected default-branch pushes in the source repository and tag pushes take
+the direct route. Other branch pushes use a read-only lookup that matches open
+PRs by head repository and ref, including upstream and commit associations for
+forks. An active PR normally owns the preview. Incomplete association data
+blocks the push preview when the PR could belong to that branch. A maintained
+release line still publishes direct snapshots while its same-repository
+backmerge to the default branch is a draft. RubyGems and NuGet validate
+packaging on ready PRs and retain manual validation and release conditions.
+The Showcase production build and deploy pipelines keep their existing
+automatic and manual triggers.
 
-- Required `Intelligence runtime conformance`, including its scope job and full
-  matrix when selected. The gate still uses `always()` and explicit results
-  from its own dependencies; failed, cancelled, or missing coverage fails closed.
-  Ready, retarget, and return-to-draft events revalidate this workflow too.
-- Security scanners, binary/configuration checks, licenses, dependency/model
-  policy, formatting, lint, commit checks, wiring and parity checks, and mixed
-  showcase validation. Docs model/import/pin policy still runs before doc tests.
-- Release smoke tests and publishing workflows retain their existing triggers.
-  Post-merge, merge queue, scheduled, manual, release, and reusable workflow
-  behavior is retained. A manual dispatch still runs normal validation.
+## Checks that can start during draft development
 
-## Native cancellation for draft and ready runs
+| Workflows or jobs                                                                                                                   | What they check                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `intelligence-runtimes.yml`                                                                                                         | Scope checks the actual PR merge tree. Runtime or shared-input changes select the six conformance legs. The gate rejects incomplete scope or coverage. This required exception also applies to merge queues. |
+| `static_quality.yml`                                                                                                                | Formatting, lint and commit-message policy remain active. Package checks and the full workspace type job, including its Nx dependency builds, wait for readiness.                                            |
+| `test_integration-docs.yml`                                                                                                         | The draft policy job checks model names in docs and starter source, deprecated imports against the baseline, and exact AG-UI pins. It installs locked dependencies without install scripts.                  |
+| `showcase_validate.yml`                                                                                                             | Draft policy checks enforce coverage declarations, manifest and registry rules, symlinks, fixture tool surface and dependency pins. Shellcheck and Python lock verification run separately.                  |
+| `security_zizmor.yml`, `lint-release-workflows.yml`, `plugin-skills-check.yml`, `package-licenses.yml`, `static_check-binaries.yml` | Security analysis, workflow and release configuration, plugin skill files, dependency licenses, and binary and repository configuration policy.                                                              |
+| `static_channels-zod.yml`, `static_intelligence-env-names.yml`, `static_retired-anthropic-models.yml`, `static_starter-deps.yml`    | Contract and dependency policy for their configured paths.                                                                                                                                                   |
+| `showcase_autoupdate_drift.yml`, `showcase_lint_prod.yml`, `showcase_validate-wiring.yml`, `integrations_parity.yml`                | Deployment and parity policy for the existing manifest, workflow and wiring inputs. The advisory digest audit runs on drafts and the Railway regression suite waits for readiness.                           |
+| `static_danger.yml`, `static_breaking-changes.yml`                                                                                  | Changed-file consistency and release-line breaking-change policy. The release-line check also reads PR titles and descriptions on text edits.                                                                |
+| `auto_merge_showcases.yml`, `update-branch.yml`, `cleanup_pr-caches.yml`                                                            | The existing bot identity and path policy, trusted label action, and PR-close cache cleanup.                                                                                                                 |
 
-Dojo, Showcase Build Check, and Static Quality use native cancellation per
-workflow, PR number, and draft or ready state. A new first-attempt push can
-cancel preceding work in the matching group. A same-head ready event selects
-ready validation and enters the ready group. Reruns use unique run and attempt
-groups. Non-PR runs retain their ref groups.
+The release-line Danger check reruns its text policy on ordinary edits and
+keeps the public API manifest verification on code and target changes. The
+required runtime gate uses read-only evidence from the matching runtime run
+for an ordinary edit. It verifies the PR, source repository, head, base,
+merge parents, current lifecycle and attempt. It follows an eligible queued
+or running validation for up to 40 minutes. It fails closed if no matching
+run exists, if the latest attempt failed, or if API data or any required job
+or suite is missing. A newer incomplete or contradictory run blocks reuse of
+an earlier result. The lookup confirms the latest attempt through the workflow
+run endpoint before accepting the scope, matrix and gate evidence. Partial
+reruns that omit required jobs cannot prove coverage. The next qualifying ordinary event or
+full rerun can supply evidence for the relevant validation. Merge queue
+checks always validate the queue's actual inputs.
 
-Native groups stay separate across readiness transitions. A draft push cannot
-cancel a ready run, so earlier ready work can finish after conversion to draft.
-A delayed first attempt can still displace a newer arrival within its own group.
-Cache cleanup uses its existing write token only when a PR closes.
+## Required checks and cancellation
 
-## Cancellation for retained validation
+The main ruleset requires `Intelligence runtime conformance` from GitHub
+Actions. Branch metadata also advertises legacy Actions contexts `ESLint`,
+`Prettier`, `Test (18.x)`, `TypeScript` and `Test (20.x)`. Their literal
+names differ from the current tracked job producers. The Node/React job names
+and current static policy jobs retain their existing names. Verify effective
+branch protection before making any deferred job a required context. A skipped
+job can satisfy GitHub's check state without providing validation.
 
-Release-workflow lint, package licenses, binary/config checks, the auto-update
-drift check, and starter smoke now share one cancellation group per workflow and
-PR for ordinary runs. A new qualifying PR push replaces queued or running work
-in that group, both during draft development and after review readiness. All
-matrix legs belong to the same workflow run; they do not cancel one another.
-Their checks still run on drafts, with their existing triggers and selection.
+Ignored edits use their own concurrency groups so they cannot replace pending
+work or cancel active validation. Draft and ready events use different queues for
+optional validation and required runtime conformance. New first-attempt pushes continue to supersede work
+in their applicable groups. Reruns use separate groups for the optional
+workflows and the runtime PR flow. The retained draft policies use their
+existing groups where applicable. The workflows do not attempt cross-event
+cancellation with a write token.
 
-Reruns use separate groups so an old rerun cannot cancel current automatic
-validation. Such reruns can continue after a newer push. Scheduled, manual,
-post-release, and other non-PR runs remain independent. Publishing, the
-Node/React unit producers, and the runtime conformance workflow keep their
-existing concurrency. The legacy type producers remain in Static Quality.
-
-Native cancellation uses arrival order, so a delayed original event can still
-replace a newer run. A push excluded by a workflow's existing path or branch
-filters cannot cancel that workflow's previous run. These are remaining limits,
-not guarantees of validation. Cancelled or missing coverage must not be treated
-as passing; no required gate is changed to hide a cancelled dependency.
-
-## Required checks
-
-The saved main ruleset listed `Intelligence runtime conformance`. Legacy
-contexts depend on repository settings and existing workflow producers. Treat
-Node/React unit results and Static Quality type results as potentially required,
-and verify exact legacy contexts against the deployed settings before rollout.
-
-The runtime gate is deliberately not draft-skipped. It validates the checked-out
-PR merge tree against its base and head, or the merge-queue tree, with its
-existing fail-closed scope rules. Independent test checks are not promoted to
-required checks by this change. Their skipped draft results are **not evidence
-of passing tests**, and must not be used to judge readiness.
-
-Before making a deferred job required, introduce an always-running gate that
-requires current validation of the applicable head/base tree. A skipped required
-job can otherwise satisfy GitHub branch protection. This change does not alter
-repository rules or add a cross-workflow status aggregator. Existing PRs need a
-new qualifying event after adopting this workflow change; old results are not
-retroactively invalidated.
+Native concurrency still uses arrival order. A delayed original event can
+replace a newer arrival within its own group. A push excluded by existing path or branch
+filters cannot cancel that workflow's previous run.
 
 Run the local regression suite with `pnpm nx run repo-scripts:test-draft-ci`.
-It checks lifecycle conditions, concurrency, selection, dependencies, and the
-required runtime gate. Ready lifecycle behavior must also be verified on an
-authorized ready PR before relying on live rollout evidence.
+The suite checks the workflow YAML, lifecycle and concurrency rules, matrix
+selection, nested build allocation, and the runtime gate's evidence cases.
+Confirm live scheduling and check results on natural events before relying
+on the rollout measurements.

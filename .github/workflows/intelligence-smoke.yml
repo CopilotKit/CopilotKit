@@ -17,12 +17,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: intelligence-smoke-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}
+  group: >-
+    intelligence-smoke-${{ github.ref }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 jobs:
   smoke:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:

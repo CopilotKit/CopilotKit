@@ -39,7 +39,11 @@ permissions:
 # Split per event so a main-branch push run is never cancelled mid-flight,
 # matching showcase_validate.yml.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'draft' || 'ready') || 'non-pr' }}-${{ github.event_name == 'pull_request' && github.run_attempt != 1 && format('rerun-{0}-{1}', github.run_id, github.run_attempt) || 'automatic' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -52,7 +56,10 @@ env:
 
 jobs:
   harness:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     name: harness unit suite
     runs-on: depot-ubuntu-24.04-4
     # Suite is ~64s wall-clock locally (173 files, sharded across workers).
@@ -168,7 +175,10 @@ jobs:
         run: npx nx run @copilotkit/showcase-harness:test:quarantine-ratchet
 
   dashboard:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     name: shell-dashboard unit suite
     runs-on: depot-ubuntu-24.04-4
     # Suite is ~7s wall-clock locally (67 files); the budget is install time.

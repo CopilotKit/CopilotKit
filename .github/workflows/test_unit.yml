@@ -44,11 +44,19 @@ permissions:
   id-token: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && format('-{0}-{1}', github.event.pull_request.draft && 'draft' || 'ready', github.run_attempt == 1 && 'automatic' || format('rerun-{0}-{1}', github.run_id, github.run_attempt)) || '' }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 jobs:
   unit:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
     name: "Node ${{ matrix.node-version }}, React ${{ matrix.react-version }}"
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 25

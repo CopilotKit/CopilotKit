@@ -20,7 +20,6 @@ const files = [
   "package-licenses.yml",
   "showcase_autoupdate_drift.yml",
   "static_check-binaries.yml",
-  "test_smoke-starter.yml",
 ];
 const context = (workflow, overrides = {}) => ({
   workflow: workflow.name,
@@ -44,7 +43,7 @@ const evaluate = (expression, github) =>
   Function(
     "github",
     "format",
-    `return (${expression});`,
+    `return (${expression.replaceAll("github.event.changes.base", "github.event.changes?.base")});`,
   )(github, (template, ...values) =>
     template.replace(/\{(\d+)\}/g, (_, index) => values[Number(index)]),
   );

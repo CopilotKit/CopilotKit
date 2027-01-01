@@ -26,6 +26,15 @@ on:
     workflows: ["release / publish"]
     types: [completed]
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "examples/integrations/**"
       - ".github/workflows/test_smoke-starter.yml"
@@ -44,7 +53,10 @@ permissions:
 # independent scheduling, including release smoke, schedules and dispatches.
 concurrency:
   group: >-
-    ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-attempt-{1}', github.run_id, github.run_attempt) }}
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}-{1}', github.event.pull_request.number, github.event.pull_request.draft && 'draft' || 'ready') || format('run-{0}-attempt-{1}', github.run_id, github.run_attempt) }}${{
+    github.event_name == 'pull_request' && github.event.action == 'edited' &&
+    github.event.changes.base == null &&
+    format('-edit-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
@@ -60,11 +72,14 @@ jobs:
   release-gate:
     runs-on: ubuntu-latest
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))) &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
         (startsWith(github.event.workflow_run.head_branch, 'release/publish/') ||
-          (github.event.workflow_run.event == 'workflow_dispatch' &&
-            github.event.workflow_run.head_branch == 'main')))
+         (github.event.workflow_run.event == 'workflow_dispatch' &&
+          github.event.workflow_run.head_branch == 'main'))))
     timeout-minutes: 2
     permissions:
       actions: read

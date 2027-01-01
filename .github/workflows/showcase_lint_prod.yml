@@ -1,6 +1,6 @@
 name: "Showcase: lint-prod (digest pinning)"
 
-# Runs `bin/railway lint-prod` on every PR that touches showcase/.
+# Runs `bin/railway lint-prod` on code and target changes that touch Showcase.
 #
 # Currently ADVISORY: the `--exit-zero` flag makes the step exit 0 even when
 # findings exist, so this workflow will not block PRs while we soak. Findings
@@ -18,24 +18,41 @@ name: "Showcase: lint-prod (digest pinning)"
 
 on:
   pull_request:
+    types:
+      [
+        opened,
+        synchronize,
+        reopened,
+        ready_for_review,
+        converted_to_draft,
+        edited,
+      ]
     paths:
       - "showcase/**"
       - ".github/workflows/showcase_lint_prod.yml"
   workflow_dispatch:
 
 concurrency:
-  group: showcase-lint-prod-${{ github.ref }}
+  group: >-
+    showcase-lint-prod-${{ github.ref }}${{
+    github.event_name == 'pull_request' && (github.event.pull_request.draft && '-draft' || '-ready') || '' }}${{
+    github.event_name == 'pull_request' &&
+    ((github.event.action == 'edited' && github.event.changes.base == null) || github.run_attempt > 1) &&
+    format('-event-{0}-{1}', github.run_id, github.run_attempt) || '' }}
   cancel-in-progress: true
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   lint-prod:
     name: Lint production pinning (advisory)
+    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -173,6 +190,24 @@ jobs:
             echo "Creating new sticky comment"
             gh pr comment "${PR_NUMBER}" --repo "${REPO}" --body-file comment.md
           fi
+
+  railway-tests:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (toJSON(github.event.pull_request.draft) == 'false' &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
+        with:
+          ruby-version: "3.2"
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
