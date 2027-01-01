@@ -36,6 +36,8 @@ bun install
 
 This will also install the Python agent dependencies via `uv sync`.
 
+Upgrading to LangGraph API 0.20.2 resets local `langgraph dev` threads, runs and store items: the new server uses `.langgraph_api/core.sqlite`; you can keep the old `.langgraph_*.pckl` files, but the new server does not read them.
+
 2. Set up your environment variables:
 
 ```bash

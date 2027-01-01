@@ -51,7 +51,7 @@
     "test-minimum": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "uv run --isolated --with langchain==1.2.16 --with langgraph==1.1.10 pytest",
+        "command": "uv run --isolated --with langchain==1.5.3 --with langgraph==1.3.2 pytest",
         "cwd": "packages/intelligence-langgraph-python"
       },
       "cache": false,
