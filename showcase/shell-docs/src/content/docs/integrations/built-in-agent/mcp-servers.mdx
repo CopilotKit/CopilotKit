@@ -232,6 +232,180 @@ const builtInAgent = new BuiltInAgent({
 });
 ```
 
+### Local stdio servers (Claude-Mem example)
+
+An agent often forgets facts once a chat session ends. You can give the Built-in Agent read access to existing memories (and allow explicit `save_memory` calls when the model invokes them) from [Claude-Mem](https://github.com/thedotmack/claude-mem) (Apache-2.0) over a local `stdio` MCP server through `mcpClients`.
+
+Claude-Mem exposes a 3-step progressive disclosure workflow (`search`, `timeline`, and `get_observations`) with per-project isolation, plus an explicit `save_memory` tool. Because `mcpClients` only exposes the tools returned by `.tools()` and does not install automatic conversation capture hooks, normal Built-in Agent turns are not recorded automatically unless you configure capture hooks separately on supported coding agents (`npx -y claude-mem@17.18.1 install`) or invoke `save_memory` explicitly. Local SQLite/FTS5 MCP reads need no API key, and require Node.js `^20.19.0 || >=22.12.0` (excluding Node 21) and Bun `>=1.2.16`.
+
+This example keeps the integration opt-in behind `ENABLE_CLAUDE_MEM_MCP=1`:
+
+```typescript
+import { BuiltInAgent } from "@copilotkit/runtime/v2";
+import type { MCPClientProvider } from "@copilotkit/runtime/v2";
+import { createMCPClient } from "@ai-sdk/mcp";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const mcpClients: MCPClientProvider[] = [];
+
+if (process.env.ENABLE_CLAUDE_MEM_MCP === "1") {
+  const transport = new StdioClientTransport({
+    command: "npx",
+    args: ["-y", "claude-mem@17.18.1", "mcp"],
+  });
+  const claudeMemClient = await createMCPClient({ transport });
+  mcpClients.push(claudeMemClient);
+}
+
+const builtInAgent = new BuiltInAgent({
+  model: "openai:gpt-6-luna",
+  mcpClients,
+});
+```
+
+#### Hosted Streamable-HTTP with OAuth 2.1
+
+To connect to the hosted endpoint (`https://cmem.ai/api/mcp`) with OAuth 2.1 PKCE (`S256`) and Dynamic Client Registration (`https://cmem.ai/oauth/register`), manage the `StreamableHTTPClientTransport` through `mcpClients` rather than `mcpServers`. Because `mcpServers` creates an internal transport that is not exposed for `finishAuth` and skips the server on `UnauthorizedError`, owning the transport via `mcpClients` lets your OAuth callback exchange the authorization code via `handleClaudeMemOAuthCallback` (which delegates to `transport.finishAuth(code)` and persists tokens via `authProvider.saveTokens`) while still skipping Claude-Mem tools while authorization is pending. If the user denies consent or closes the authorization window without completing the callback, call `resetClaudeMemAuth()` (or let `handleClaudeMemOAuthCallback` handle the OAuth `error` parameter) to clear `authPending` and reset the cached transport/client so the next `tools()` call can start a fresh authorization flow.
+
+> **Single-account scope & error behavior:** The module-scoped example below is for a **single-account** deployment. Because `MCPClientProvider.tools()` receives no user context and `BuiltInAgent.clone()` shares `mcpClients` references across runs, multi-user applications must create a separate `authProvider`, transport/provider instance, and `BuiltInAgent` per user (for example, per request). Non-authorization errors from `tools()` propagate to the runtime and fail the run so outages are surfaced to operators; catch them in `tools()` if you prefer to degrade silently.
+
+```typescript
+import { BuiltInAgent } from "@copilotkit/runtime/v2";
+import type { MCPClientProvider } from "@copilotkit/runtime/v2";
+import { createMCPClient } from "@ai-sdk/mcp";
+import {
+  UnauthorizedError,
+  type OAuthClientProvider,
+} from "@modelcontextprotocol/sdk/client/auth.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+// Single-account OAuthClientProvider persisting client info, PKCE verifier, and tokens (`saveTokens`)
+declare const authProvider: OAuthClientProvider;
+
+type MCPClient = Awaited<ReturnType<typeof createMCPClient>>;
+
+let transport: StreamableHTTPClientTransport | null = null;
+let client: MCPClient | null = null;
+let clientPromise: Promise<MCPClient> | null = null;
+let authPending = false;
+let authGeneration = 0;
+
+function getClaudeMemTransport(): StreamableHTTPClientTransport {
+  if (!transport) {
+    transport = new StreamableHTTPClientTransport(
+      new URL("https://cmem.ai/api/mcp"),
+      { authProvider },
+    );
+  }
+  return transport;
+}
+
+// Call this if the user cancels/abandons authorization or to reset state before retrying
+export async function resetClaudeMemAuth() {
+  authGeneration += 1;
+  const existingClient = client;
+  const existingTransport = transport;
+  client = null;
+  clientPromise = null;
+  transport = null;
+  authPending = false;
+  if (existingClient) {
+    await existingClient.close();
+  } else if (existingTransport) {
+    await existingTransport.close();
+  }
+}
+
+// Call this from your OAuth redirect_uri callback with query params (`code` or `error`)
+export async function handleClaudeMemOAuthCallback(params: {
+  code?: string | null;
+  error?: string | null;
+  errorDescription?: string | null;
+}) {
+  if (params.error || !params.code) {
+    await resetClaudeMemAuth();
+    throw new Error(
+      params.error
+        ? `Claude-Mem OAuth failed: ${params.error}${params.errorDescription ? ` (${params.errorDescription})` : ""}`
+        : "Claude-Mem OAuth callback missing authorization code",
+    );
+  }
+  const callbackGeneration = authGeneration;
+  const callbackTransport = getClaudeMemTransport();
+  try {
+    await callbackTransport.finishAuth(params.code);
+  } finally {
+    if (authGeneration === callbackGeneration && transport === callbackTransport) {
+      await resetClaudeMemAuth();
+    }
+  }
+}
+
+async function getClaudeMemClient(): Promise<MCPClient> {
+  if (client) return client;
+  if (!clientPromise) {
+    const gen = authGeneration;
+    const pendingPromise = createMCPClient({
+      transport: getClaudeMemTransport(),
+    })
+      .then(async (c) => {
+        if (gen === authGeneration) {
+          client = c;
+          return c;
+        }
+        await c.close().catch(() => {});
+        throw new Error("Claude-Mem auth state reset during initialization");
+      })
+      .catch((err) => {
+        if (gen === authGeneration) {
+          clientPromise = null;
+          if (err instanceof UnauthorizedError) {
+            // Keep `transport` for `finishAuth`; do not restart it before callback completes
+            authPending = true;
+          } else {
+            transport = null;
+          }
+        }
+        throw err;
+      });
+    if (gen === authGeneration) {
+      clientPromise = pendingPromise;
+    }
+  }
+  return clientPromise!;
+}
+
+const claudeMemProvider: MCPClientProvider = {
+  async tools() {
+    if (authPending) {
+      return {};
+    }
+    const gen = authGeneration;
+    try {
+      const mcpClient = await getClaudeMemClient();
+      return await mcpClient.tools();
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        // Authorization redirected via authProvider.redirectToAuthorization; skip until callback completes
+        if (gen === authGeneration) {
+          authPending = true;
+          client = null;
+          clientPromise = null;
+        }
+        return {};
+      }
+      throw err;
+    }
+  },
+};
+
+const builtInAgent = new BuiltInAgent({
+  model: "openai:gpt-6-luna",
+  mcpClients:
+    process.env.ENABLE_CLAUDE_MEM_MCP === "1" ? [claudeMemProvider] : [],
+});
+```
+
 ## Transport reference
 
 | Property | SSE | HTTP | Description |
