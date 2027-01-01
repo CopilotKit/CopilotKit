@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useCopilotKit } from "../context";
+import { useCopilotKit, useDefaultAgentId } from "../context";
 import { useCopilotChatConfiguration } from "../providers/CopilotChatConfigurationProvider";
 import { DEFAULT_AGENT_ID } from "@copilotkit/shared";
 import type {
@@ -29,11 +29,13 @@ export function useConfigureSuggestions(
 ): void {
   const { copilotkit } = useCopilotKit();
   const chatConfig = useCopilotChatConfiguration();
+  const providerAgentId = useDefaultAgentId();
   const extraDeps = deps ?? [];
 
+  // Same order as useSuggestions: the chat's agent, then the provider's.
   const resolvedConsumerAgentId = useMemo(
-    () => chatConfig?.agentId ?? DEFAULT_AGENT_ID,
-    [chatConfig?.agentId],
+    () => chatConfig?.agentId ?? providerAgentId ?? DEFAULT_AGENT_ID,
+    [chatConfig?.agentId, providerAgentId],
   );
 
   const rawConsumerAgentId = useMemo(
