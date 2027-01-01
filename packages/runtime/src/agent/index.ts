@@ -65,6 +65,7 @@ import {
   resolveStreamPartMessageId,
   toolCallThoughtSignatureEvent,
 } from "./converters/aisdk";
+import { pairToolCalls } from "./converters/pair-tool-calls";
 import { convertTanStackStream } from "./converters/tanstack";
 import {
   accruedUsage,
@@ -1442,6 +1443,11 @@ export class BuiltInAgent extends AbstractAgent {
     const abortController = this.abortController;
 
     return new Observable<BaseEvent>((subscriber) => {
+      subscriber.add(() => {
+        if (this.abortController === abortController)
+          this.abortController = undefined;
+      });
+
       // Emit RUN_STARTED event
       const startEvent: RunStartedEvent = {
         type: EventType.RUN_STARTED,
@@ -1521,6 +1527,7 @@ export class BuiltInAgent extends AbstractAgent {
       // addresses (interruptId === toolCallId) and is appended as that call's
       // tool-role result so the model can continue the agentic loop.
       const resumeEntries: ResumeEntry[] = input.resume ?? [];
+      const resumeAnswers = new Set<ModelMessage>();
       if (resumeEntries.length > 0) {
         // Recover the originating tool name for each interrupt tool call so the
         // injected tool-result carries the real name. Providers like Anthropic
@@ -1540,10 +1547,12 @@ export class BuiltInAgent extends AbstractAgent {
         // Skip those so we don't answer the same tool call twice.
         const alreadyAnswered = new Set<string>();
         for (const m of messages) {
-          if (m.role !== "tool" || !Array.isArray(m.content)) continue;
+          if (typeof m.content === "string") continue;
           for (const part of m.content) {
-            if (part && typeof part === "object" && "toolCallId" in part) {
-              alreadyAnswered.add((part as { toolCallId: string }).toolCallId);
+            if (part.type === "tool-call") {
+              alreadyAnswered.delete(part.toolCallId);
+            } else if (part.type === "tool-result") {
+              alreadyAnswered.add(part.toolCallId);
             }
           }
         }
@@ -1565,8 +1574,17 @@ export class BuiltInAgent extends AbstractAgent {
             ],
           };
           messages.push(toolResultMessage);
+          resumeAnswers.add(toolResultMessage);
         }
       }
+      const interruptToolNames = new Set(
+        (config.tools ?? []).filter((t) => t.interrupt).map((t) => t.name),
+      );
+      const pairedMessages = pairToolCalls(
+        messages,
+        interruptToolNames,
+        resumeAnswers,
+      );
 
       // Merge tools from input and config
       let allTools: ToolSet = convertToolsToVercelAITools(input.tools);
@@ -1577,7 +1595,7 @@ export class BuiltInAgent extends AbstractAgent {
 
       const streamTextParams: Parameters<typeof streamText>[0] = {
         model,
-        messages,
+        messages: pairedMessages,
         tools: allTools,
         toolChoice: config.toolChoice,
         stopWhen: config.maxSteps ? stepCountIs(config.maxSteps) : undefined,
@@ -1945,12 +1963,6 @@ export class BuiltInAgent extends AbstractAgent {
             onError: ({ error }) => logModelCallError(error),
           });
 
-          // Names of tools flagged as interrupt tools (classic config only).
-          const interruptToolNames = new Set(
-            (isFactoryConfig(this.config) ? [] : (this.config.tools ?? []))
-              .filter((t) => t.interrupt)
-              .map((t) => t.name),
-          );
           const interruptToolMeta = new Map(
             (isFactoryConfig(this.config) ? [] : (this.config.tools ?? []))
               .filter((t) => t.interrupt)
@@ -2437,8 +2449,6 @@ export class BuiltInAgent extends AbstractAgent {
       // Cleanup function
       return () => {
         abortController.abort();
-        if (this.abortController === abortController)
-          this.abortController = undefined;
         // Cleanup MCP clients if stream is unsubscribed
         Promise.all(mcpClients.map((client) => client.close())).catch(() => {
           // Ignore cleanup errors
