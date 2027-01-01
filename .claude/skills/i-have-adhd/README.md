@@ -14,7 +14,7 @@ Vendored from [ayghri/i-have-adhd](https://github.com/ayghri/i-have-adhd) (MIT).
 - **Makes wins visible.** Show what now works, in concrete terms.
 - **Drops preamble and closers.** No "Great question", no "Hope this helps".
 
-Invoke the skill with `/i-have-adhd`. Agents can also load it as a writing filter for a specific document, including when `docs` writes a page. In that case, it applies only to the target text and does not change the rest of the session.
+Invoke the skill with `/i-have-adhd`. Agents can also load it as a writing filter for a specific document, including when `write-cpk-docs` writes a page. In that case, it applies only to the target text and does not change the rest of the session.
 
 ## Usage
 
