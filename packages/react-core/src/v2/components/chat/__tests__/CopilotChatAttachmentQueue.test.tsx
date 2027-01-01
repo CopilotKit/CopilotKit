@@ -43,9 +43,33 @@ describe("CopilotChatAttachmentQueue", () => {
         onRemoveAttachment={vi.fn()}
       />,
     );
-
     fireEvent.click(screen.getByText("meeting-notes.txt"));
-
     expect(document.querySelector("pre")?.textContent).toBe(text);
+  });
+
+  it.each([
+    "text/plain;charset=iso-8859-1",
+    'text/plain; CHARSET="ISO-8859-1"',
+  ])("honors the declared charset: %s", (mimeType) => {
+    render(
+      <CopilotChatAttachmentQueue
+        attachments={[
+          {
+            id: "latin1-document",
+            type: "document",
+            filename: "latin1.txt",
+            status: "ready",
+            source: {
+              type: "data",
+              value: "Y2Fm6Q==",
+              mimeType,
+            },
+          },
+        ]}
+        onRemoveAttachment={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText("latin1.txt"));
+    expect(document.querySelector("pre")?.textContent).toBe("café");
   });
 });
