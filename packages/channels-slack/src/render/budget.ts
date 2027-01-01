@@ -1,3 +1,5 @@
+import { splitsSurrogatePair } from "../surrogate.js";
+
 export const SLACK_LIMITS = {
   blocksPerMessage: 50,
   sectionText: 3000,
@@ -24,7 +26,10 @@ export const SLACK_LIMITS = {
 export function truncateText(text: string, max: number): string {
   if (text.length <= max) return text;
   if (max <= 1) return text.slice(0, max);
-  return text.slice(0, max - 1) + "…"; // …
+  let cut = max - 1;
+  // Keep a surrogate pair whole rather than ending the text with half of it.
+  if (splitsSurrogatePair(text, cut)) cut -= 1;
+  return text.slice(0, cut) + "…"; // …
 }
 
 /** Clamp an array to max items; return the kept items plus how many overflowed (for an overflow signal). */

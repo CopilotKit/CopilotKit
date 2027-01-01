@@ -27,6 +27,13 @@ describe("budget: truncateText", () => {
       truncateText("b".repeat(5000), SLACK_LIMITS.buttonValue).length,
     ).toBe(2000);
   });
+  it("keeps a surrogate pair whole at the cut instead of leaving half an emoji", () => {
+    // "hello😀world": the pair occupies units 5-6, so a cut at 6 splits it.
+    expect(truncateText("hello😀world", 7)).toBe("hello…");
+    expect(truncateText("hi😀there", 4)).toBe("hi…");
+    expect(truncateText("ab😀cdef", 5)).toBe("ab😀…");
+    expect(truncateText("hello😀world", 12)).toBe("hello😀world");
+  });
 });
 
 describe("budget: clampArray", () => {
