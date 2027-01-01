@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { LocalConfig } from "./config.js";
 import type { TestTarget } from "./targets.js";
 import type { Logger } from "../types/index.js";
+import { TEST_DIGEST } from "../shared/cell-model/evidence-fixtures.js";
 
 // ---------------------------------------------------------------------------
 // Hoisted mocks — every dependency that opens a socket / shells out / reaches
@@ -239,6 +240,18 @@ describe("buildLocalServicesJson", () => {
     expect(out[0].demos).toEqual(["tool-rendering"]);
   });
 
+  it("passes the running image digest on, and nothing when it is unknown", () => {
+    const digests = (deployedDigests?: LocalConfig["deployedDigests"]) =>
+      JSON.parse(
+        buildLocalServicesJson([{ slug: "mastra" }], "d6", {
+          ...STUB_CONFIG,
+          deployedDigests,
+        }),
+      )[0];
+    expect(digests({ mastra: TEST_DIGEST }).deployedDigest).toBe(TEST_DIGEST);
+    expect(digests({ mastra: undefined })).not.toHaveProperty("deployedDigest");
+  });
+
   it("honors LOCAL_SERVICES_JSON env override verbatim", () => {
     process.env.LOCAL_SERVICES_JSON = '[{"name":"showcase-from-env"}]';
     const scopes: SlugScope[] = [{ slug: "ignored" }];
@@ -454,5 +467,72 @@ it("forwards an explicitly requested A2UI format in fleet driver inputs", async 
   expect(jobs[0].driverInputs).toEqual({
     demos: ["declarative-gen-ui"],
     a2uiFormat: "express",
+  });
+});
+
+describe("unverified cells (#8788)", () => {
+  const KEY = "d6:mastra/frontend-tools";
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it("reports the run's own job result instead of waiting for a status row", async () => {
+    const jobFilters: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/auth-with-password"))
+        return json({ token: "t" });
+      if (url.pathname.includes("/status/"))
+        // The writer left the older failure in place.
+        return json({
+          items: [
+            { key: KEY, state: "red", updated: "2020-01-01 00:00:00.000Z" },
+          ],
+        });
+      jobFilters.push(url.searchParams.get("filter") ?? "");
+      return json({
+        items: [
+          { result: null },
+          {
+            result: {
+              jobId: "job-1",
+              probeKey: "d6:mastra",
+              serviceSlug: "mastra",
+              runId: "test-run-1",
+              workerId: "w",
+              aggregateState: "green",
+              aggregateKey: "d6:mastra",
+              aggregateSignal: { unverified: ["frontend-tools"] },
+              cells: [
+                {
+                  cellId: "frontend-tools",
+                  cellKey: KEY,
+                  state: "green",
+                  signal: {},
+                  observedAt: new Date().toISOString(),
+                },
+              ],
+              rollup: { total: 1, passed: 0, failed: 0, unverified: 1 },
+              finishedAt: new Date().toISOString(),
+            },
+          },
+        ],
+      });
+    });
+    try {
+      const results = await runViaControlPlane(
+        [{ slug: "mastra", demo: "frontend-tools", level: "d6" }],
+        { level: "d6", timeoutMs: 2_000, pollIntervalMs: 1 },
+        STUB_CONFIG,
+        SILENT_LOGGER,
+      );
+      expect(results).toMatchObject([
+        { key: KEY, state: "unverified", error: "missing evidence" },
+      ]);
+      expect(jobFilters).toEqual(['run_id = "test-run-1"']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

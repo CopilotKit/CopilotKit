@@ -46,9 +46,13 @@ import { createPbClient } from "../storage/pb-client.js";
 import { createJobClaimClient } from "../fleet/job-claim.js";
 import { railwayServicesSource } from "../probes/discovery/railway-services.js";
 
-import type { Logger } from "../types/index.js";
+import { probeResultsForServiceJobResult } from "../fleet/contracts.js";
+import type { ServiceJobResult } from "../fleet/contracts.js";
+import { unverifiedReason } from "../shared/cell-model/evidence.js";
+import type { Logger, ProbeState } from "../types/index.js";
 import type { LocalConfig } from "./config.js";
 import type { TestTarget } from "./targets.js";
+import { probeResultToTerminal } from "./results.js";
 import type { TerminalResult } from "./results.js";
 import { demosForSlug, loadManifest } from "./targets.js";
 import { demosToFeatureTypes } from "../probes/helpers/d5-feature-mapping.js";
@@ -182,6 +186,9 @@ export function buildLocalServicesJson(
   const records = scopes.map(({ slug, demo }) => ({
     name: `showcase-${slug}`,
     publicUrl: `http://${slug}:10000`,
+    ...(config.deployedDigests?.[slug]
+      ? { deployedDigest: config.deployedDigests[slug] }
+      : {}),
     demos: demo
       ? [demo]
       : level === "d5"
@@ -290,8 +297,10 @@ export function expectedKeys(
 
 interface StatusRow {
   key: string;
-  state: string;
+  state: ProbeState;
   updated: string;
+  observed_at?: string;
+  signal?: unknown;
 }
 
 /**
@@ -305,6 +314,7 @@ async function pollStatusUntilTerminal(
   password: string,
   keys: string[],
   sinceIso: string,
+  runId: string,
   timeoutMs: number,
   pollIntervalMs: number,
   logger: Logger,
@@ -325,6 +335,15 @@ async function pollStatusUntilTerminal(
       );
       if (Number.isNaN(updMs) || updMs >= sinceMs) {
         fresh.set(key, row);
+      }
+    }
+    if (fresh.size < keys.length) {
+      // An unverified green never reaches the status row, so waiting for one
+      // would only time out. This run's own job results say what happened.
+      for (const row of await pbFetchUnverified(pbUrl, token, runId)) {
+        if (keys.includes(row.key) && !fresh.has(row.key)) {
+          fresh.set(row.key, row);
+        }
       }
     }
     if (fresh.size === keys.length) {
@@ -389,7 +408,7 @@ async function pbFetchStatus(
     throw new Error(`PocketBase status read failed: ${res.status}`);
   }
   const body = (await res.json()) as {
-    items: Array<{ key: string; state: string; updated: string }>;
+    items: StatusRow[];
   };
   const out = new Map<string, StatusRow>();
   for (const item of body.items) {
@@ -398,10 +417,47 @@ async function pbFetchStatus(
         key: item.key,
         state: item.state,
         updated: item.updated,
+        observed_at: item.observed_at,
+        signal: item.signal,
       });
     }
   }
   return out;
+}
+
+/** Observations from this run that completed without required evidence. */
+async function pbFetchUnverified(
+  url: string,
+  token: string,
+  runId: string,
+): Promise<StatusRow[]> {
+  const qs = new URLSearchParams({
+    perPage: "200",
+    filter: `run_id = ${JSON.stringify(runId)}`,
+    fields: "result",
+  });
+  const res = await fetch(
+    `${url}/api/collections/probe_jobs/records?${qs.toString()}`,
+    { headers: { Authorization: token } },
+  );
+  if (!res.ok) {
+    throw new Error(`PocketBase job read failed: ${res.status}`);
+  }
+  const body = (await res.json()) as {
+    items: Array<{ result?: ServiceJobResult | null }>;
+  };
+  return body.items
+    .flatMap(({ result }) =>
+      result ? probeResultsForServiceJobResult(result) : [],
+    )
+    .filter((observation) => unverifiedReason(observation) !== null)
+    .map(({ key, state, signal, observedAt }) => ({
+      key,
+      state,
+      updated: observedAt,
+      observed_at: observedAt,
+      signal,
+    }));
 }
 
 function sleep(ms: number): Promise<void> {
@@ -504,9 +560,11 @@ export async function runViaControlPlane(
   producer.start();
   let enqueued = 0;
   let enqueueFailures = 0;
+  let runId = "";
   try {
     const tick = await producer.tick({ triggered: true });
     enqueued = tick.enqueued;
+    runId = tick.runId;
     enqueueFailures = tick.enqueueFailures ?? 0;
     console.log(
       `  \x1b[2mEnqueued ${tick.enqueued} job(s) (runId ${tick.runId})\x1b[0m`,
@@ -559,6 +617,7 @@ export async function runViaControlPlane(
     creds.password,
     allKeys,
     sinceIso,
+    runId,
     timeoutMs,
     pollIntervalMs,
     logger,
@@ -567,11 +626,22 @@ export async function runViaControlPlane(
   const results: TerminalResult[] = [];
   for (const key of allKeys) {
     const row = terminalRows.get(key);
+    const terminal = probeResultToTerminal({
+      key,
+      state: row?.state ?? "error",
+      signal: row?.signal,
+      observedAt: row?.observed_at ?? "",
+    });
     results.push({
       key,
-      state: (row?.state ?? "error") as TerminalResult["state"],
+      state: terminal.state,
       durationMs: 0,
-      error: row && row.state !== "green" ? `state=${row.state}` : undefined,
+      error:
+        terminal.state === "unverified"
+          ? terminal.error
+          : row && row.state !== "green"
+            ? `state=${row.state}`
+            : undefined,
     });
   }
   return results;

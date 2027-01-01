@@ -10,6 +10,16 @@ import {
   backendUrlsFromRegistry,
   selectFrontendMatrixShard,
 } from "./frontend-matrix-ci.js";
+import {
+  createFrontendMatrixArtifact,
+  frontendEvidenceKey,
+  mergeFrontendMatrixShardArtifacts,
+} from "./frontend-matrix-runner.js";
+import { frontendParityCellsFromAggregate } from "./frontend-parity-gate.js";
+import {
+  frontendToolsProof,
+  TEST_DIGEST,
+} from "../shared/cell-model/evidence-fixtures.js";
 
 const CELLS: FrontendMatrixCell[] = [
   {
@@ -48,8 +58,10 @@ const PLAN: MeasuredShardPlan = {
   ],
 };
 
-function artifact(index: number): FrontendMatrixArtifact {
-  const cell = CELLS[index]!;
+function artifact(
+  index: number,
+  cell: FrontendMatrixCell = CELLS[index]!,
+): FrontendMatrixArtifact {
   return {
     schemaVersion: 1,
     sourceCommit: "abc123",
@@ -63,6 +75,7 @@ function artifact(index: number): FrontendMatrixArtifact {
       total: 1,
       passed: 1,
       failed: 0,
+      unverified: 0,
       p95CellDurationMs: 500,
     },
     cells: [
@@ -138,8 +151,10 @@ describe("frontend matrix CI contracts", () => {
 
     expect(report.summary).toMatchObject({
       total: 2,
-      passed: 2,
+      passed: 1,
       failed: 0,
+      // `frontend-tools` requires evidence, and this artifact has none.
+      unverified: 1,
       p95ShardWallTimeMs: 1000,
     });
     expect(report.cells.map((cell) => cell.cellId)).toEqual(
@@ -178,5 +193,151 @@ describe("frontend matrix CI contracts", () => {
     expect(() =>
       aggregateFrontendMatrixArtifacts(CELLS, [wrong, artifact(1)]),
     ).toThrow(/identity.*angular\/langgraph-python\/agentic-chat/i);
+  });
+});
+
+describe("frontend matrix evidence (#8788)", () => {
+  const STARTED = "2026-07-21T00:00:00.000Z";
+  const OBSERVED = "2026-07-21T00:01:00.000Z";
+  const FINISHED = "2026-07-21T00:02:00.000Z";
+  type Binding = Parameters<typeof frontendToolsProof>[2];
+
+  function cell(frontend: "react" | "angular"): FrontendMatrixCell {
+    return {
+      ...CELLS[1]!,
+      id: `${frontend}/mastra/frontend-tools`,
+      frontend,
+    };
+  }
+
+  function shard(
+    frontend: "react" | "angular",
+    binding: Binding = {},
+    change: Partial<FrontendMatrixArtifact> = {},
+  ): FrontendMatrixArtifact {
+    const target = cell(frontend);
+    return {
+      ...createFrontendMatrixArtifact({
+        sourceCommit: "abc123",
+        containerImageRevision: TEST_DIGEST,
+        fixtureRevision: "fixture123",
+        featureContractRevision: "contract123",
+        shardIndex: 0,
+        shardCount: 1,
+        startedAt: STARTED,
+        finishedAt: FINISHED,
+        results: [
+          {
+            cell: target,
+            status: "passed",
+            durationMs: 1,
+            probes: [
+              {
+                featureType: "frontend-tools",
+                status: "passed",
+                durationMs: 1,
+                testId: "t",
+                observedAt: OBSERVED,
+                functional: frontendToolsProof(
+                  frontendEvidenceKey(target.id, "frontend-tools"),
+                  OBSERVED,
+                  { frontend, runId: "42", ...binding },
+                ),
+              },
+            ],
+          },
+        ],
+      }),
+      ...change,
+    };
+  }
+
+  const aggregate = (
+    frontend: "react" | "angular",
+    artifact: FrontendMatrixArtifact,
+  ) =>
+    aggregateFrontendMatrixArtifacts([cell(frontend)], [artifact], {
+      runId: "42",
+    });
+
+  it.each(["react", "angular"] as const)(
+    "accepts complete %s evidence after a JSON round trip",
+    (frontend) => {
+      const artifact = JSON.parse(
+        JSON.stringify(shard(frontend)),
+      ) as FrontendMatrixArtifact;
+      expect(aggregate(frontend, artifact).summary).toMatchObject({
+        passed: 1,
+        unverified: 0,
+      });
+      // No agent ids or prompts in a public artifact.
+      expect(JSON.stringify(artifact)).not.toMatch(
+        /agent-run|thread-1|message-0|sunset gradient/,
+      );
+    },
+  );
+
+  it.each<[string, Binding, Partial<FrontendMatrixArtifact>, string]>([
+    ["React's proof", { frontend: "react" }, {}, "mismatched"],
+    [
+      "React's cell",
+      { key: "frontend-matrix:react/mastra/frontend-tools/frontend-tools" },
+      {},
+      "mismatched",
+    ],
+    ["another workflow run", { runId: "41" }, {}, "mismatched"],
+    [
+      "another image",
+      { deployedDigest: `sha256:${"b".repeat(64)}` },
+      {},
+      "mismatched",
+    ],
+    [
+      "outside its shard's time window",
+      {},
+      { startedAt: "2026-07-21T00:01:30.000Z" },
+      "stale",
+    ],
+  ])(
+    "does not pass an Angular cell on %s",
+    (_name, binding, change, reason) => {
+      const report = aggregate("angular", shard("angular", binding, change));
+      expect(report.summary).toMatchObject({
+        total: 1,
+        passed: 0,
+        failed: 0,
+        unverified: 1,
+      });
+      expect(report.cells[0]!.probes[0]).toMatchObject({
+        status: "unverified",
+        unverifiedReason: reason,
+      });
+    },
+  );
+
+  it("keeps a failed cell failed", () => {
+    const artifact = shard("react", { runId: "41" });
+    artifact.cells[0]!.status = "failed";
+    expect(aggregate("react", artifact).summary).toMatchObject({
+      failed: 1,
+      unverified: 0,
+    });
+  });
+
+  it("counts unverified cells when frontend phases are merged", () => {
+    const artifact = shard("react");
+    artifact.cells[0]!.status = "unverified";
+    expect(mergeFrontendMatrixShardArtifacts([artifact]).summary).toMatchObject(
+      { total: 1, passed: 0, failed: 0, unverified: 1 },
+    );
+  });
+
+  it("gives the parity gate a verified status, also for older reports", () => {
+    const report = aggregate("react", shard("react"));
+    expect(frontendParityCellsFromAggregate(report)[0]!.status).toBe("passed");
+    delete report.cells[0]!.probes[0]!.functional;
+    expect(frontendParityCellsFromAggregate(report)[0]!.status).toBe(
+      "unverified",
+    );
   });
 });

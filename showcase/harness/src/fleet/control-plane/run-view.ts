@@ -28,6 +28,7 @@ import type { PbClient } from "../../storage/pb-client.js";
 import type { JobStatus } from "../job-claim.js";
 import type {
   ServiceJobMeta,
+  ServiceCellResult,
   ServiceJobRollup,
   WorkerHealthState,
 } from "../contracts.js";
@@ -35,6 +36,7 @@ import {
   WORKERS_COLLECTION,
   deriveHealth,
   isPoolCommErrorKind,
+  withUnverifiedCells,
 } from "../contracts.js";
 import { PROBE_JOBS_COLLECTION } from "../queue-client.js";
 import { PROBE_RUNS_COLLECTION } from "../../probes/run-history.js";
@@ -182,7 +184,7 @@ export interface RunBatch {
   outcome: RunOutcome;
   jobs: { total: number; done: number; failed: number; reclaimed: number };
   /** Summed job rollups; null when no job carries a result. */
-  cells: { total: number; passed: number; failed: number } | null;
+  cells: ServiceJobRollup | null;
   redsIntroduced: number | null;
   redsCleared: number | null;
   /** Closed-vocabulary only (§5.2.1 redaction) — never commError.message. */
@@ -333,6 +335,35 @@ function payloadMeta(row: ProbeJobRecord): Partial<ServiceJobMeta> | null {
   return meta as Partial<ServiceJobMeta>;
 }
 
+/**
+ * Cell counts from a row's `result` JSON (untrusted column). Shared by the
+ * family and the per-job view, and counted by the same rule as the saved
+ * summary, so none of them can report a different number of passes.
+ */
+export function rollupFromResult(result: object): ServiceJobRollup | null {
+  const { rollup, cells } = result as { rollup?: unknown; cells?: unknown };
+  if (rollup === null || typeof rollup !== "object") return null;
+  const r = rollup as Partial<ServiceJobRollup>;
+  if (
+    typeof r.total !== "number" ||
+    typeof r.passed !== "number" ||
+    typeof r.failed !== "number"
+  ) {
+    return null;
+  }
+  return withUnverifiedCells(
+    {
+      total: r.total,
+      passed: r.passed,
+      failed: r.failed,
+      ...(typeof r.unverified === "number" ? { unverified: r.unverified } : {}),
+    },
+    (Array.isArray(cells) ? (cells as ServiceCellResult[]) : []).filter(
+      (cell) => typeof cell?.cellKey === "string",
+    ),
+  );
+}
+
 /** Minimal defensive view of a row's `result` JSON (untrusted column). */
 function resultView(row: ProbeJobRecord): {
   rollup: ServiceJobRollup | null;
@@ -343,20 +374,9 @@ function resultView(row: ProbeJobRecord): {
     return { rollup: null, commErrorKind: undefined };
   }
   const candidate = result as {
-    rollup?: unknown;
     commError?: unknown;
   };
-  let rollup: ServiceJobRollup | null = null;
-  if (candidate.rollup !== null && typeof candidate.rollup === "object") {
-    const r = candidate.rollup as Partial<ServiceJobRollup>;
-    if (
-      typeof r.total === "number" &&
-      typeof r.passed === "number" &&
-      typeof r.failed === "number"
-    ) {
-      rollup = { total: r.total, passed: r.passed, failed: r.failed };
-    }
-  }
+  const rollup = rollupFromResult(result);
   let commErrorKind: string | undefined;
   if (candidate.commError !== null && typeof candidate.commError === "object") {
     const kind = (candidate.commError as { kind?: unknown }).kind;
@@ -581,7 +601,7 @@ export function projectRunBatch(
 ): RunBatch {
   const rows = batch.rows;
   const jobs = { total: rows.length, done: 0, failed: 0, reclaimed: 0 };
-  let cells: { total: number; passed: number; failed: number } | null = null;
+  let cells: ServiceJobRollup | null = null;
   let allTerminal = true;
   let maxFinishedMs = Number.NEGATIVE_INFINITY;
   let triggered = false;
@@ -602,6 +622,9 @@ export function projectRunBatch(
       cells.total += rollup.total;
       cells.passed += rollup.passed;
       cells.failed += rollup.failed;
+      if (rollup.unverified) {
+        cells.unverified = (cells.unverified ?? 0) + rollup.unverified;
+      }
     }
   }
   const minEnqueued = minEnqueuedAtMs(rows);

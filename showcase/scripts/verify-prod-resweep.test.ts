@@ -374,6 +374,39 @@ describe("enqueueProdResweep", () => {
 // ---------------------------------------------------------------------------
 
 describe("pollProdFreshness", () => {
+  it("waits for the D6 row itself when the feature requires evidence (#8788)", async () => {
+    let clock = NOW0 + 1_000;
+    let reads = 0;
+    const cell = { ...CELL("mastra"), featureId: "frontend-tools" };
+    const rows = await pollProdFreshness(
+      {
+        controlPlane: {
+          enqueue: async () => {
+            throw new Error("not used");
+          },
+          readProdStatus: async () => {
+            reads += 1;
+            return new Map([
+              row("health", "mastra", undefined, "green", clock),
+              ...(reads > 1
+                ? [row("d6", "mastra", "frontend-tools", "green", clock)]
+                : []),
+            ]);
+          },
+        },
+        cells: [cell],
+        readStagingStatus: async () => new Map(),
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+      { triggerAt: NOW0, timeoutMs: 60_000, pollIntervalMs: 1_000 },
+    );
+    expect(reads).toBe(2);
+    expect(rows.has("d6:mastra/frontend-tools")).toBe(true);
+  });
+
   it("waits until every promoted cell has a post-trigger row, then returns", async () => {
     const fake = makeFake({ enqueued: 2 });
     const triggerAt = NOW0;

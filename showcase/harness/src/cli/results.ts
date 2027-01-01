@@ -30,6 +30,7 @@ import {
   serializeErr,
 } from "../writers/status-writer.js";
 import type { TypedEventBus } from "../events/event-bus.js";
+import { unverifiedReason } from "../shared/cell-model/evidence.js";
 
 // ---------------------------------------------------------------------------
 // Terminal result types
@@ -37,7 +38,8 @@ import type { TypedEventBus } from "../events/event-bus.js";
 
 export interface TerminalResult {
   key: string;
-  state: ProbeState;
+  /** `unverified`: it ran clean, but without the evidence a pass needs. */
+  state: ProbeState | "unverified";
   durationMs: number;
   signal?: Record<string, unknown>;
   error?: string;
@@ -53,15 +55,16 @@ const RED = "\x1b[31m";
 const YELLOW = "\x1b[33m";
 const DIM = "\x1b[2m";
 
-function stateColor(state: ProbeState): string {
+function stateColor(state: TerminalResult["state"]): string {
   if (state === "green") return GREEN;
   if (state === "red" || state === "error") return RED;
   return YELLOW; // degraded
 }
 
-function stateIcon(state: ProbeState): string {
+function stateIcon(state: TerminalResult["state"]): string {
   if (state === "green") return "\u2713"; // checkmark
   if (state === "red" || state === "error") return "\u2717"; // x-mark
+  if (state === "unverified") return "?";
   return "~"; // degraded
 }
 
@@ -124,8 +127,9 @@ export function printSummary(
 ): void {
   const passed = results.filter((r) => r.state === "green").length;
   const degraded = results.filter((r) => r.state === "degraded");
+  const unverified = results.filter((r) => r.state === "unverified");
   const failed = results.filter(
-    (r) => r.state !== "green" && r.state !== "degraded",
+    (r) => r.state === "red" || r.state === "error",
   );
   const totalMs = results.reduce((sum, r) => sum + r.durationMs, 0);
 
@@ -133,6 +137,9 @@ export function printSummary(
   const counts = [`${GREEN}${passed} passed${RESET}`];
   if (degraded.length > 0) {
     counts.push(`${YELLOW}${degraded.length} degraded${RESET}`);
+  }
+  if (unverified.length > 0) {
+    counts.push(`${YELLOW}${unverified.length} unverified${RESET}`);
   }
   if (failed.length > 0) {
     counts.push(`${RED}${failed.length} failed${RESET}`);
@@ -147,6 +154,16 @@ export function printSummary(
     for (const r of degraded) {
       console.log(
         `    ${YELLOW}${stateIcon(r.state)}${RESET} ${r.key}: ${r.state}${r.error ? ` \u2014 ${r.error}` : ""}`,
+      );
+    }
+  }
+
+  if (unverified.length > 0) {
+    console.log("");
+    console.log(`  ${YELLOW}? Unverified:${RESET}`);
+    for (const r of unverified) {
+      console.log(
+        `    ${YELLOW}${stateIcon(r.state)}${RESET} ${r.key}${r.error ? `: ${r.error}` : ""}`,
       );
     }
   }
@@ -246,9 +263,17 @@ export function probeResultToTerminal(
     }
   }
 
+  const unverified = unverifiedReason(result);
+  if (unverified !== null) {
+    const features = signal?.unverified;
+    error = Array.isArray(features)
+      ? `no complete evidence for ${features.join(", ")}`
+      : `${unverified} evidence`;
+  }
+
   return {
     key: result.key,
-    state: result.state,
+    state: unverified !== null ? "unverified" : result.state,
     durationMs,
     signal: signal ?? undefined,
     error,

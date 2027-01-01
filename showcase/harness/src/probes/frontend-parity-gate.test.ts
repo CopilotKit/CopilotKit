@@ -19,7 +19,7 @@ const CONTRACT = "4444444444444444444444444444444444444444";
 
 function cell(
   frontend: "react" | "angular",
-  status: "passed" | "failed",
+  status: FrontendParityCell["status"],
   sourceCommit: string,
   overrides: Partial<FrontendParityCell> = {},
 ): FrontendParityCell {
@@ -47,9 +47,9 @@ const acceptedFailure: AcceptedBaselineFailure = {
 };
 
 function evaluate(
-  baseStatus: "passed" | "failed",
-  reactStatus: "passed" | "failed",
-  angularStatus: "passed" | "failed",
+  baseStatus: FrontendParityCell["status"],
+  reactStatus: FrontendParityCell["status"],
+  angularStatus: FrontendParityCell["status"],
   acceptedBaselineFailures: AcceptedBaselineFailure[] = baseStatus === "failed"
     ? [acceptedFailure]
     : [],
@@ -77,6 +77,10 @@ describe("evaluateFrontendParity", () => {
     ["failed", "passed", "failed", false, "angular-regression"],
     ["passed", "failed", "failed", false, "react-regression"],
     ["passed", "failed", "passed", false, "react-regression"],
+    ["unverified", "passed", "passed", false, "unverified"],
+    ["passed", "unverified", "passed", false, "unverified"],
+    ["passed", "passed", "unverified", false, "unverified"],
+    ["passed", "failed", "unverified", false, "react-regression"],
   ] as const)(
     "base %s, React %s, Angular %s yields %s / %s",
     (base, react, angular, passed, outcome) => {
@@ -299,5 +303,24 @@ describe("evaluateCurrentFrontendParity", () => {
         },
       ],
     });
+  });
+});
+
+describe("evaluateCurrentFrontendParity evidence (#8788)", () => {
+  it.each([
+    ["unverified", "passed"],
+    ["passed", "unverified"],
+    ["unverified", "unverified"],
+    ["unverified", undefined],
+  ] as const)("blocks React %s against Angular %s", (react, angular) => {
+    const report = evaluateCurrentFrontendParity({
+      sourceCommit: PR_COMMIT,
+      cells: [
+        cell("react", react, PR_COMMIT),
+        ...(angular ? [cell("angular", angular, PR_COMMIT)] : []),
+      ],
+    });
+    expect(report.passed).toBe(false);
+    expect(report.summary.unverified).toBe(1);
   });
 });

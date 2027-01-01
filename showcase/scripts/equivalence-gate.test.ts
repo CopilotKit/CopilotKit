@@ -6,6 +6,7 @@ import type {
   StatusRow,
 } from "../shell-dashboard/src/lib/live-status";
 import { keyFor } from "../shell-dashboard/src/lib/live-status";
+import { frontendToolsProof } from "../harness/src/shared/cell-model/evidence-fixtures";
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -339,5 +340,96 @@ describe("runEquivalenceGate", () => {
     expect(result.passed).toBe(false);
     expect(result.comparisons).toHaveLength(2);
     expect(result.mismatches.map((m) => m.slug)).toEqual(["a"]);
+  });
+});
+
+describe("cells that require evidence (#8788)", () => {
+  const FEATURE = "frontend-tools";
+  const cell: GateCell = {
+    slug: "demo",
+    featureId: FEATURE,
+    isSupported: true,
+    isWired: true,
+  };
+
+  function rows(
+    d6: "proven" | "unproven" | "red" | "absent",
+    observedAt = FRESH_AT,
+  ): LiveStatusMap {
+    const proof = (dimension: string) => ({
+      observedAt,
+      signal: {
+        functional: frontendToolsProof(
+          `${dimension}:demo/${FEATURE}`,
+          observedAt,
+        ),
+      },
+    });
+    return new Map([
+      row("e2e", "demo", FEATURE, "green"),
+      row("chat", "demo", undefined, "green"),
+      row("d5", "demo", FEATURE, "green", proof("d5")),
+      ...(d6 === "absent"
+        ? []
+        : [
+            row(
+              "d6",
+              "demo",
+              FEATURE,
+              d6 === "red" ? "red" : "green",
+              d6 === "proven" ? proof("d6") : { observedAt },
+            ),
+          ]),
+    ]);
+  }
+
+  const gate = (staging: LiveStatusMap, prod: LiveStatusMap) =>
+    runEquivalenceGate(gateInput([cell], staging, prod));
+
+  it("approves verified staging against verified prod", () => {
+    const result = gate(rows("proven"), rows("proven"));
+    expect(result).toMatchObject({ passed: true, unproven: [] });
+  });
+
+  it.each(["unproven", "red", "absent"] as const)(
+    "blocks when the staging baseline is %s",
+    (baseline) => {
+      const result = gate(rows(baseline), rows("proven"));
+      expect(result.passed).toBe(false);
+      expect(result.unproven).toMatchObject([{ unproven: "staging" }]);
+      expect(result.summary).toContain(
+        "demo/frontend-tools: no verified staging pass",
+      );
+    },
+  );
+
+  it("blocks when staging has no rows at all", () => {
+    expect(gate(new Map(), rows("proven")).passed).toBe(false);
+  });
+
+  it("blocks prod proof from before the re-sweep, even with other fresh rows", () => {
+    const result = gate(rows("proven"), rows("proven", PRE_TRIGGER_AT));
+    expect(result.passed).toBe(false);
+    expect(result.unproven).toMatchObject([{ unproven: "prod" }]);
+  });
+
+  it("still reports a prod failure as a regression", () => {
+    const result = gate(rows("proven"), rows("red"));
+    expect(result.passed).toBe(false);
+    expect(result.mismatches).toHaveLength(1);
+    expect(result.unproven).toEqual([]);
+  });
+
+  it("does not ask an unsupported cell or another feature for evidence", () => {
+    expect(
+      runEquivalenceGate(
+        gateInput([{ ...cell, isSupported: false }], new Map(), new Map()),
+      ).passed,
+    ).toBe(true);
+    // agentic-chat has no definition yet: an absent baseline stays excluded.
+    expect(
+      runEquivalenceGate(gateInput([CELL], new Map(), cellMap("demo", "red")))
+        .passed,
+    ).toBe(true);
   });
 });

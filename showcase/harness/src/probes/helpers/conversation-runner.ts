@@ -38,6 +38,10 @@ import {
   readCascadeStateLast,
 } from "./assistant-message-count.js";
 import { formatCvdiag } from "./cv-diag.js";
+import type {
+  EvidenceBinding,
+  UnverifiedReason,
+} from "../../shared/cell-model/evidence.js";
 
 /**
  * Re-exports of the cascade tier constants. Cascade lives in
@@ -364,6 +368,10 @@ export interface FunctionalProof {
   }[];
   firstFailure?: { actionId?: string; turn: number; error: string };
   incompleteReason?: string;
+  /** The cell, run and image this proof belongs to (#8788). */
+  binding?: EvidenceBinding;
+  /** Set by a checker that refused the proof, so later readers agree. */
+  unverifiedReason?: UnverifiedReason;
 }
 
 export interface ConversationTurn {

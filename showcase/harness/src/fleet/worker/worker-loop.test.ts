@@ -34,6 +34,14 @@ import type {
 } from "../contracts.js";
 import type { ProbeResult, ProbeState, Logger } from "../../types/index.js";
 import type { BrowserPoolBudget } from "../../probes/helpers/browser-pool.js";
+import {
+  EVIDENCE_REVISIONS,
+  unverifiedReason,
+} from "../../shared/cell-model/evidence.js";
+import {
+  frontendToolsProof,
+  TEST_DIGEST,
+} from "../../shared/cell-model/evidence-fixtures.js";
 
 /**
  * S7 worker-loop contract pins. Drives the loop / job-runner with FAKES for the
@@ -3257,5 +3265,116 @@ describe("startWorkerLoop — worker recycle (WORKER_MAX_JOBS)", () => {
     expect(first).toBe(again); // deterministic within a fixed id
     expect(first).toBeGreaterThanOrEqual(2); // maxJobs - jitter floor
     expect(first).toBeLessThanOrEqual(5); // maxJobs ceiling
+  });
+});
+
+describe("evidence for features that require it (#8788)", () => {
+  const AT = "2026-06-04T00:04:00.000Z";
+  const KEY = "d6:langgraph-python/frontend-tools";
+
+  function build(
+    binding: Parameters<typeof frontendToolsProof>[2] = {},
+    driverInputs: Record<string, unknown> = {},
+  ) {
+    return buildServiceJobResult({
+      lease: makeLease({
+        payload: {
+          driverInputs: {
+            deployedDigest: TEST_DIGEST,
+            evidenceRevisions: EVIDENCE_REVISIONS,
+            ...driverInputs,
+          },
+        },
+      }),
+      workerId: "worker-test",
+      aggregate: {
+        key: "d6:langgraph-python",
+        state: "green",
+        signal: { slug: "langgraph-python", passed: 2 },
+        observedAt: AT,
+      },
+      cells: [
+        {
+          cellId: "frontend-tools",
+          cellKey: KEY,
+          state: "green",
+          signal: {
+            functional: frontendToolsProof(KEY, AT, {
+              runId: "run-42",
+              ...binding,
+            }),
+          },
+          observedAt: AT,
+        },
+        {
+          cellId: "agentic-chat",
+          cellKey: "d6:langgraph-python/agentic-chat",
+          state: "green",
+          signal: {},
+          observedAt: AT,
+        },
+      ],
+      finishedAt: AT,
+    });
+  }
+
+  it("counts proof for the queued run, image and revision as passed", () => {
+    const result = build();
+    expect(result.rollup).toEqual({ total: 2, passed: 2, failed: 0 });
+    expect(result.aggregateSignal).not.toHaveProperty("unverified");
+  });
+
+  it.each([
+    ["another run", { runId: "run-41" }, {}],
+    ["another image", { deployedDigest: `sha256:${"b".repeat(64)}` }, {}],
+    ["an unknown image", {}, { deployedDigest: undefined }],
+    [
+      "another revision than the control plane's",
+      {},
+      { evidenceRevisions: { "frontend-tools": "frontend-tools-v2+x" } },
+    ],
+    ["a control plane that sent no revision", {}, { evidenceRevisions: {} }],
+  ])("refuses proof from %s", (_name, binding, inputs) => {
+    const result = build(binding, inputs);
+    expect(result.rollup).toEqual({
+      total: 2,
+      passed: 1,
+      failed: 0,
+      unverified: 1,
+    });
+    expect(result.aggregateSignal).toMatchObject({
+      passed: 1,
+      unverified: ["frontend-tools"],
+    });
+    // Readers that see only the cell reach the same verdict.
+    const cell = result.cells[0]!;
+    expect(unverifiedReason({ ...cell, key: cell.cellKey })).toBe("mismatched");
+  });
+
+  it("gives the driver the queued run id", async () => {
+    let runId: string | undefined;
+    const driver = makeDriver({
+      slug: "langgraph-python",
+      cells: [],
+      aggregateState: "green",
+      onRun: (ctx) => {
+        runId = ctx.runId;
+      },
+    });
+    await runClaimedJob(
+      {
+        queue: makeQueue([]),
+        driver,
+        payloadToInput: (payload) => ({ slug: payload.serviceSlug }),
+        workerId: "worker-test",
+        logger: silentLogger,
+        env: {},
+        now: () => new Date(AT),
+        sleep: async () => {},
+      },
+      makeLease(),
+      { leaseSeconds: 300, heartbeatMs: 1_000_000 },
+    );
+    expect(runId).toBe("run-42");
   });
 });

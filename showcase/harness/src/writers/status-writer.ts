@@ -5,6 +5,10 @@ import type {
   SelectedOutcome,
 } from "./selected-observation.js";
 import { hostname } from "node:os";
+import {
+  evidenceFeatureType,
+  unverifiedReason,
+} from "../shared/cell-model/evidence.js";
 
 import type {
   TypedEventBus,
@@ -734,6 +738,33 @@ export function createStatusWriter(deps: StatusWriterDeps): StatusWriter & {
     return null;
   }
 
+  /**
+   * Has this exact observation already been written? Redelivery must neither
+   * raise a failure count nor repeat a history row. The durable row is checked
+   * first, which also covers a write whose history create failed.
+   */
+  async function isRecorded(
+    key: string,
+    state: State,
+    observedAt: string,
+    existing: StatusRecord | null,
+  ): Promise<boolean> {
+    const observedMs = Date.parse(observedAt);
+    if (
+      existing?.state === state &&
+      Date.parse(existing.observed_at) === observedMs
+    ) {
+      return true;
+    }
+    // PocketBase compares dates as text in its own space-separated format.
+    const pbDate = new Date(observedMs).toISOString().replace("T", " ");
+    const recorded = await pb.getFirst<StatusHistoryRecord>(
+      "status_history",
+      `key = ${JSON.stringify(key)} && state = ${JSON.stringify(state)} && observed_at = ${JSON.stringify(pbDate)}`,
+    );
+    return recorded !== null;
+  }
+
   async function doWrite(
     result: ProbeResult<unknown>,
     atomic?: AtomicObservation,
@@ -996,6 +1027,16 @@ export function createStatusWriter(deps: StatusWriterDeps): StatusWriter & {
     }
 
     const newState: State = result.state;
+    /** Outcome for every exit below that leaves the durable row unchanged. */
+    const notPersisted = (): WriteOutcome => ({
+      previousState: prevState,
+      newState,
+      errorStatePrev: prevState,
+      transition: "error",
+      firstFailureAt: existing?.first_failure_at || null,
+      failCount: existing?.fail_count ?? 0,
+      persisted: false,
+    });
 
     // A5 (round 5): the durable upsert writes result.observedAt into
     // observed_at / transitioned_at / state_written_at — all PB date fields
@@ -1010,14 +1051,54 @@ export function createStatusWriter(deps: StatusWriterDeps): StatusWriter & {
     // real observation of durable state). Round-8 #1: PB-safety is decided
     // by toPbSafeDate (PB shape or normalized ISO), not bare Date.parse.
     const safeObservedAt = toPbSafeDate(result.observedAt);
-    if (safeObservedAt === undefined) {
-      // A6(i): deduped — a broken probe feeds garbage every tick.
-      warnDeduped("status-writer.durable-unparseable-observed-at", result.key, {
-        key: result.key,
-        observedAt: result.observedAt,
-        currentObservedAt: existing?.observed_at,
-        hint: "incoming durable-write observedAt is unparseable — landing the history row with a substituted timestamp and skipping the durable upsert (PB would 400 on a non-date value)",
-      });
+
+    // #8788: features that require evidence have two more ways to leave the
+    // durable row alone. Both use the history-only path below, so the prior
+    // failure, its count and the last proof's timestamp survive.
+    const evidenceFeature = evidenceFeatureType(result.key) !== undefined;
+    if (
+      evidenceFeature &&
+      safeObservedAt !== undefined &&
+      // The atomic path has a receipt per job and handles replays itself.
+      !atomic &&
+      (await isRecorded(result.key, newState, safeObservedAt, existing))
+    ) {
+      return notPersisted();
+    }
+    const unverified = unverifiedReason(result);
+    const keepsDurableRow =
+      unverified !== null
+        ? // A service aggregate only has to keep a failure. Holding back every
+          // write would also strand a comm-error overlay on a green row.
+          evidenceFeature || prevState === "red" || prevState === "degraded"
+        : // A late delivery of an old proof says nothing about a newer failure.
+          evidenceFeature &&
+          newState === "green" &&
+          safeObservedAt !== undefined &&
+          existing !== null &&
+          Date.parse(existing.observed_at) > Date.parse(safeObservedAt);
+
+    if (safeObservedAt === undefined || keepsDurableRow) {
+      if (safeObservedAt === undefined) {
+        // A6(i): deduped — a broken probe feeds garbage every tick.
+        warnDeduped(
+          "status-writer.durable-unparseable-observed-at",
+          result.key,
+          {
+            key: result.key,
+            observedAt: result.observedAt,
+            currentObservedAt: existing?.observed_at,
+            hint: "incoming durable-write observedAt is unparseable — landing the history row with a substituted timestamp and skipping the durable upsert (PB would 400 on a non-date value)",
+          },
+        );
+      } else {
+        logger.info("status-writer.unverified-pass", {
+          key: result.key,
+          reason: unverified ?? "stale",
+          observedAt: result.observedAt,
+          currentState: prevState,
+        });
+      }
       const skippedHistory: StatusHistoryRecord = {
         key: result.key,
         dimension: deriveDimensionWithWarn(result.key),
@@ -1030,21 +1111,14 @@ export function createStatusWriter(deps: StatusWriterDeps): StatusWriter & {
         // established non-persisted posture (F2e — see types/index.ts).
         transition: "error",
         signal: result.signal,
-        observed_at: safeHistoryObservedAt(existing?.observed_at),
+        observed_at:
+          safeObservedAt ?? safeHistoryObservedAt(existing?.observed_at),
       };
       if (atomic) {
         // History and receipt commit together; no status change is proposed.
         // persisted:false describes the unchanged status, not a missing audit
         // record. Receipt replay returns its original outcome and adds no event.
-        const outcome: WriteOutcome = {
-          previousState: prevState,
-          newState,
-          errorStatePrev: prevState,
-          transition: "error",
-          firstFailureAt: existing?.first_failure_at || null,
-          failCount: existing?.fail_count ?? 0,
-          persisted: false,
-        };
+        const outcome = notPersisted();
         await atomic.commit(existing, null, skippedHistory, {
           kind: "write",
           value: outcome,
@@ -1079,15 +1153,7 @@ export function createStatusWriter(deps: StatusWriterDeps): StatusWriter & {
       // path (HF13-B2 convention: transition "error" → errorStatePrev
       // carries the last-known durable colour, null when never observed) —
       // consumers branching on that convention previously missed this exit.
-      return {
-        previousState: prevState,
-        newState,
-        errorStatePrev: prevState,
-        transition: "error",
-        firstFailureAt: existing?.first_failure_at || null,
-        failCount: existing?.fail_count ?? 0,
-        persisted: false,
-      };
+      return notPersisted();
     }
 
     const nowRed = newState === "red" || newState === "degraded";

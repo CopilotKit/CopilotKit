@@ -165,6 +165,8 @@ export interface RawRung {
    * scope note in `classifyRung`.
    */
   anyExpectedMissing: boolean;
+  /** A sub-row is green but lacks the evidence its feature requires. */
+  unverified?: boolean;
 }
 
 /** Stage B output — one classified contribution per rung. */
@@ -175,6 +177,8 @@ export interface RungContribution {
   rawStatus: TestStatus;
   /** Freshest contributing-row age, future-skew-clamped (§E); null = no datable row. */
   freshestAgeMs: number | null;
+  /** NO_DATA because a completed run lacks required evidence (#8788). */
+  unverified?: boolean;
 }
 
 /**
@@ -494,6 +498,16 @@ export function classifyRung(raw: RawRung, now: number): RungContribution {
 
   // Rule: no rows emitted for a mapped rung → ABSENT (never verified).
   if (raw.rows.length === 0) {
+    // An unverified run did happen, so it is NO_DATA rather than ABSENT.
+    if (raw.unverified) {
+      return {
+        kind,
+        contribution: "NO_DATA",
+        rawStatus: null,
+        freshestAgeMs: null,
+        unverified: true,
+      };
+    }
     return {
       kind,
       contribution: raw.mapped ? "ABSENT" : "STUB",
@@ -522,7 +536,12 @@ export function classifyRung(raw: RawRung, now: number): RungContribution {
     // the family unverified → NO_DATA (unless a present red dominates — handled
     // in the red branch below).
     if (raw.anyExpectedMissing) {
-      return { ...base, contribution: "NO_DATA", rawStatus: null };
+      return {
+        ...base,
+        contribution: "NO_DATA",
+        rawStatus: null,
+        ...(raw.unverified ? { unverified: true } : {}),
+      };
     }
     if (worst === "green") {
       return { ...base, contribution: "GREEN_FRESH", rawStatus };

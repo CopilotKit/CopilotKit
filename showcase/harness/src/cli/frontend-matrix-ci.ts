@@ -156,6 +156,11 @@ async function loadMatrix(
   });
 }
 
+/** Shared by the shards and the aggregate job of one workflow run. */
+function matrixRunId(): string {
+  return process.env.GITHUB_RUN_ID ?? "local";
+}
+
 async function loadD5Scripts(): Promise<void> {
   const scriptsDir = path.join(HARNESS_DIR, "src/probes/scripts");
   const names = (await fs.readdir(scriptsDir))
@@ -304,6 +309,8 @@ function createProgram(): Command {
           angularBaseUrl: integrationBaseUrl,
           backendUrls,
           invocationId,
+          runId: matrixRunId(),
+          deployedDigest: options.containerImageRevision,
           runProbe: createPlaywrightProbeExecutor({
             browser,
             scripts: D5_REGISTRY,
@@ -377,11 +384,13 @@ function createProgram(): Command {
       const artifacts = await Promise.all(
         artifactFiles.map((file) => readJson<FrontendMatrixArtifact>(file)),
       );
-      const report = aggregateFrontendMatrixArtifacts(matrix, artifacts);
+      const report = aggregateFrontendMatrixArtifacts(matrix, artifacts, {
+        runId: matrixRunId(),
+      });
       await writeJson(options.output, report);
       await writeJson(options.timingsOutput, report.measurements);
       console.log(
-        `Verified ${report.summary.total} exact cells; ${report.summary.failed} failed; shard p95 ${report.summary.p95ShardWallTimeMs} ms.`,
+        `Verified ${report.summary.total} exact cells; ${report.summary.failed} failed; ${report.summary.unverified} unverified; shard p95 ${report.summary.p95ShardWallTimeMs} ms.`,
       );
       if (report.summary.p95ShardWallTimeMs > P95_WALL_TIME_LIMIT_MS) {
         process.exitCode = 1;

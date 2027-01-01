@@ -4,7 +4,12 @@ import type {
   FrontendMatrixArtifactCell,
   MeasuredShardPlan,
 } from "./frontend-matrix-runner.js";
-import { percentile } from "./frontend-matrix-runner.js";
+import {
+  countFrontendCells,
+  frontendCellStatus,
+  percentile,
+  verifiedProbeStatus,
+} from "./frontend-matrix-runner.js";
 
 interface ShowcaseRegistryInput {
   integrations: Array<{ slug: string; backend_url: string }>;
@@ -98,6 +103,7 @@ export interface FrontendMatrixAggregateReport {
     total: number;
     passed: number;
     failed: number;
+    unverified: number;
     shardCount: number;
     p95CellDurationMs: number;
     p95ShardWallTimeMs: number;
@@ -142,12 +148,51 @@ function assertCellIdentity(
 }
 
 /**
+ * Check a cell's evidence against what the aggregator knows: the image and
+ * time window of the shard that uploaded it, and the CI run it belongs to.
+ */
+function verifyCell(
+  expected: FrontendMatrixCell,
+  cell: FrontendMatrixArtifactCell,
+  artifact: { image: string; startedAt: number; finishedAt: number },
+  runId: string | undefined,
+): FrontendMatrixArtifactCell {
+  const probes = cell.probes.map((probe) => {
+    const verified = verifiedProbeStatus(expected.id, probe, {
+      frontend: expected.frontend,
+      deployedDigest: artifact.image,
+      ...(runId === undefined ? {} : { runId }),
+    });
+    const observedAt = Date.parse(probe.observedAt ?? "");
+    const outsideShard =
+      probe.functional?.binding !== undefined &&
+      !(observedAt >= artifact.startedAt && observedAt <= artifact.finishedAt);
+    return verified.status === "passed" && outsideShard
+      ? {
+          ...probe,
+          status: "unverified" as const,
+          unverifiedReason: "stale" as const,
+        }
+      : { ...probe, ...verified };
+  });
+  return {
+    ...cell,
+    probes,
+    status: frontendCellStatus([
+      ...(cell.status === "failed" ? [cell.status] : []),
+      ...probes.map((probe) => probe.status),
+    ]),
+  };
+}
+
+/**
  * Merge all shard artifacts and fail closed unless every catalog cell and
  * mapped probe appears exactly once with its enumerated frontend identity.
  */
 export function aggregateFrontendMatrixArtifacts(
   matrix: readonly FrontendMatrixCell[],
   artifacts: readonly FrontendMatrixArtifact[],
+  options: { runId?: string } = {},
 ): FrontendMatrixAggregateReport {
   if (artifacts.length === 0) throw new Error("no matrix artifacts found");
   const byId = matrixById(matrix);
@@ -214,7 +259,15 @@ export function aggregateFrontendMatrixArtifacts(
       ) {
         throw new Error(`artifact revision mismatch for ${expected.id}`);
       }
-      cells.set(cell.cellId, cell);
+      cells.set(
+        cell.cellId,
+        verifyCell(
+          expected,
+          cell,
+          { image: artifact.containerImageRevision, startedAt, finishedAt },
+          options.runId,
+        ),
+      );
     }
   }
 
@@ -240,7 +293,6 @@ export function aggregateFrontendMatrixArtifacts(
   const sortedCells = [...cells.values()].sort((left, right) =>
     left.cellId.localeCompare(right.cellId),
   );
-  const failed = sortedCells.filter((cell) => cell.status === "failed").length;
   const p95ShardWallTimeMs = percentile(shardWallTimes, 0.95);
   return {
     schemaVersion: 1,
@@ -248,9 +300,7 @@ export function aggregateFrontendMatrixArtifacts(
     fixtureRevision,
     featureContractRevision,
     summary: {
-      total: sortedCells.length,
-      passed: sortedCells.length - failed,
-      failed,
+      ...countFrontendCells(sortedCells),
       shardCount: artifacts.length,
       p95CellDurationMs: percentile(
         sortedCells.map((cell) => cell.durationMs),

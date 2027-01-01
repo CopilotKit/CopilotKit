@@ -1,4 +1,10 @@
-export type FrontendParityStatus = "passed" | "failed";
+import {
+  frontendCellStatus,
+  verifiedProbeStatus,
+} from "./frontend-matrix-runner.js";
+import type { FrontendProbeStatus } from "./frontend-matrix-runner.js";
+
+export type FrontendParityStatus = FrontendProbeStatus;
 export type FrontendFailureCategory =
   | "product"
   | "integration"
@@ -35,6 +41,7 @@ export type FrontendParityOutcome =
   | "angular-improvement"
   | "react-only"
   | "unowned-baseline-failure"
+  | "unverified"
   | "identity-mismatch"
   | "missing-result";
 
@@ -65,6 +72,7 @@ export type CurrentFrontendParityOutcome =
   | "shared-failure"
   | "angular-improvement"
   | "react-only"
+  | "unverified"
   | "identity-mismatch"
   | "missing-counterpart";
 
@@ -103,6 +111,7 @@ const OUTCOMES: readonly FrontendParityOutcome[] = [
   "angular-improvement",
   "react-only",
   "unowned-baseline-failure",
+  "unverified",
   "identity-mismatch",
   "missing-result",
 ];
@@ -113,6 +122,7 @@ const CURRENT_OUTCOMES: readonly CurrentFrontendParityOutcome[] = [
   "shared-failure",
   "angular-improvement",
   "react-only",
+  "unverified",
   "identity-mismatch",
   "missing-counterpart",
 ];
@@ -212,6 +222,15 @@ function pairIdentityReasons(
   return reasons;
 }
 
+/** A side without the required evidence can neither prove nor break parity. */
+function unverifiedSides(
+  sides: Record<string, FrontendParityCell | undefined>,
+): string[] {
+  return Object.entries(sides)
+    .filter(([, cell]) => cell?.status === "unverified")
+    .map(([side]) => `${side} has no verified evidence`);
+}
+
 function comparisonFor(
   id: string,
   base: FrontendParityCell | undefined,
@@ -268,6 +287,12 @@ function comparisonFor(
       "PR React regressed from the frozen base",
     ]);
   }
+  const unverified = unverifiedSides({
+    "base React": base,
+    "PR React": react,
+    "PR Angular": angular,
+  });
+  if (unverified.length > 0) return result("unverified", unverified);
   if (!angular) {
     return result(
       base.status === "failed" && react.status === "failed"
@@ -386,7 +411,12 @@ export function evaluateCurrentFrontendParity(input: {
           "Angular cell has no React counterpart",
         ]);
       }
-      if (!angular) return result("react-only");
+      const unverified = unverifiedSides({ React: react, Angular: angular });
+      if (!angular) {
+        return unverified.length > 0
+          ? result("unverified", unverified)
+          : result("react-only");
+      }
 
       const identityReasons = pairIdentityReasons(
         react,
@@ -396,6 +426,7 @@ export function evaluateCurrentFrontendParity(input: {
       if (identityReasons.length > 0) {
         return result("identity-mismatch", identityReasons);
       }
+      if (unverified.length > 0) return result("unverified", unverified);
       if (react.status === "passed" && angular.status === "failed") {
         return result("angular-regression", [
           "React passed while Angular failed at the same revision",
@@ -438,7 +469,11 @@ interface FrontendAggregateCellInput {
   fixtureRevision: string;
   featureContractRevision: string;
   testIds: string[];
-  probes: Array<{ featureType: string }>;
+  probes: Array<{
+    featureType: string;
+    functional?: unknown;
+    observedAt?: string;
+  }>;
 }
 
 interface FrontendAggregateInput {
@@ -457,9 +492,30 @@ export function frontendParityCellsFromAggregate(
     ) {
       throw new Error(`unsupported aggregate frontend ${cell.frontend}`);
     }
-    if (cell.status !== "passed" && cell.status !== "failed") {
+    if (
+      cell.status !== "passed" &&
+      cell.status !== "failed" &&
+      cell.status !== "unverified"
+    ) {
       throw new Error(`unsupported aggregate status ${cell.status}`);
     }
+    // A stored pass may predate the evidence rules (the frozen baseline does).
+    const cellId = `${cell.frontend}/${cell.integration}/${cell.feature}`;
+    const { status } = cell;
+    const verifiedStatus = frontendCellStatus([
+      status,
+      ...cell.probes.map(
+        (probe) =>
+          verifiedProbeStatus(
+            cellId,
+            { ...probe, status },
+            {
+              frontend: cell.frontend,
+              deployedDigest: cell.containerImageRevision,
+            },
+          ).status,
+      ),
+    ]);
     // Vue cells are excluded until the parity gate is generalized to N
     // frontends.  Without this guard the gate keys Vue rows as standalone
     // comparison ids that block with "missing base React result" — widening
@@ -470,7 +526,7 @@ export function frontendParityCellsFromAggregate(
         frontend: cell.frontend,
         integration: cell.integration,
         feature: cell.feature,
-        status: cell.status,
+        status: verifiedStatus,
         sourceCommit: cell.sourceCommit,
         containerImageRevision: cell.containerImageRevision,
         fixtureRevision: cell.fixtureRevision,

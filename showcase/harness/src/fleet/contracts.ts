@@ -45,6 +45,7 @@
  */
 
 import type { BrowserPoolBudget } from "../probes/helpers/browser-pool.js";
+import { unverifiedReason } from "../shared/cell-model/evidence.js";
 import type { ProbeResult, ProbeState } from "../types/index.js";
 import type { JobStatus, JobView } from "./job-claim.js";
 
@@ -210,8 +211,8 @@ export interface ServiceJobResult {
 }
 
 /**
- * Pass/fail rollup. Its three fields match `ProbeRunSummary`'s required
- * `{ total, passed, failed }` exactly, so it maps straight onto a
+ * Pass/fail rollup. Its fields match `ProbeRunSummary`'s
+ * `{ total, passed, failed, unverified? }` exactly, so it maps straight onto a
  * `ProbeRunSummary` (which is the structural SUPERSET — it adds an optional
  * `services?` breakdown this rollup omits) via `runSummaryForServiceJobResult`.
  */
@@ -219,6 +220,39 @@ export interface ServiceJobRollup {
   total: number;
   passed: number;
   failed: number;
+  /** Greens without the evidence they require. Omitted when there are none. */
+  unverified?: number;
+}
+
+/**
+ * Move greens that lack required evidence out of `passed`. The one place
+ * rollups are counted, so saved summaries and both fleet API views agree, and
+ * so a result stored by an older worker is counted by today's rules.
+ */
+export function withUnverifiedCells(
+  rollup: ServiceJobRollup,
+  cells: readonly Pick<
+    ServiceCellResult,
+    "cellKey" | "state" | "signal" | "observedAt"
+  >[],
+): ServiceJobRollup {
+  const found = cells.filter(
+    (cell) =>
+      unverifiedReason({
+        key: cell.cellKey,
+        state: cell.state,
+        signal: cell.signal,
+        observedAt: cell.observedAt,
+      }) !== null,
+  ).length;
+  const recorded = rollup.unverified ?? 0;
+  const unverified = Math.max(recorded, found);
+  return {
+    total: rollup.total,
+    passed: Math.max(0, rollup.passed - (unverified - recorded)),
+    failed: rollup.failed,
+    ...(unverified > 0 ? { unverified } : {}),
+  };
 }
 
 // ───────────────────────────────────────────────────────────────────────
@@ -532,16 +566,10 @@ export function probeResultsForServiceJobResult(
  * `ProbeRunSummary` ({ total, passed, failed }) so the aggregator passes the
  * return value straight to `runWriter.finish`/`update`. Pure; unit-tested.
  */
-export function runSummaryForServiceJobResult(result: ServiceJobResult): {
-  total: number;
-  passed: number;
-  failed: number;
-} {
-  return {
-    total: result.rollup.total,
-    passed: result.rollup.passed,
-    failed: result.rollup.failed,
-  };
+export function runSummaryForServiceJobResult(
+  result: ServiceJobResult,
+): ServiceJobRollup {
+  return withUnverifiedCells(result.rollup, result.cells);
 }
 
 // ───────────────────────────────────────────────────────────────────────

@@ -541,6 +541,14 @@ function BadgeRow({
           </span>
         )}
       </div>
+      {badge.unverified && (
+        <div
+          data-testid="unverified-reason"
+          className="mt-1 pl-4 text-[10px] text-[var(--text-muted)]"
+        >
+          {badge.tooltip}
+        </div>
+      )}
       {isFailure && badge.row && (
         <div className="mt-1.5 pl-4 space-y-1">
           {/* Lazy-signal loading placeholder — shown while the targeted

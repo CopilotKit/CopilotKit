@@ -159,6 +159,8 @@ export interface ProbeResult<Signal = unknown> {
 }
 
 export interface ProbeContext {
+  /** Id of the run that asked for this probe. Bound into D5/D6 evidence. */
+  runId?: string;
   now: () => Date;
   logger: Logger;
   env: Readonly<Record<string, string | undefined>>;

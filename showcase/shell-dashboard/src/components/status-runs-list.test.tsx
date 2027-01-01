@@ -34,6 +34,29 @@ function run(overrides: Partial<ProbeRun> = {}): ProbeRun {
 }
 
 describe("StatusRunsList", () => {
+  it("does not call unverified services passed or skipped", () => {
+    const { getByTestId } = render(
+      <StatusRunsList
+        runs={[
+          run({
+            id: "a",
+            summary: { total: 3, passed: 0, failed: 1, unverified: 2 },
+          }),
+          run({
+            id: "b",
+            summary: { total: 2, passed: 0, failed: 0, unverified: 2 },
+          }),
+        ]}
+      />,
+    );
+    expect(getByTestId("status-run-row-a").textContent).toContain(
+      "0/3 pass (1 fail, 2 unverified)",
+    );
+    expect(getByTestId("status-run-row-b").textContent).toContain(
+      "partial (2 unverified)",
+    );
+  });
+
   it("renders empty-state message when runs is empty", () => {
     const { getByTestId } = render(<StatusRunsList runs={[]} />);
     expect(getByTestId("status-runs-empty")).toBeDefined();

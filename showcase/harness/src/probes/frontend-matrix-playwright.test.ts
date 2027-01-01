@@ -8,6 +8,10 @@ import {
   waitForFrameworkHydration,
 } from "./frontend-matrix-playwright.js";
 import type { FrontendProbeExecutor } from "./frontend-matrix-playwright.js";
+import {
+  frontendToolsProof,
+  TEST_DIGEST,
+} from "../shared/cell-model/evidence-fixtures.js";
 
 const ANGULAR_CELL: FrontendMatrixCell = {
   id: "angular/langgraph-python/beautiful-chat",
@@ -72,6 +76,8 @@ describe("frontend matrix Playwright execution", () => {
           "https://showcase-langgraph-python-production.up.railway.app",
       },
       invocationId: "run-42",
+      runId: "42",
+      deployedDigest: TEST_DIGEST,
       runProbe,
     });
 
@@ -90,6 +96,54 @@ describe("frontend matrix Playwright execution", () => {
     expect(result.status).toBe("failed");
     expect(result.probes).toHaveLength(2);
   });
+
+  it.each(["react", "angular"] as const)(
+    "binds clean %s evidence to its own cell, run and image",
+    async (frontend) => {
+      const cell: FrontendMatrixCell = {
+        id: `${frontend}/mastra/frontend-tools`,
+        frontend,
+        integration: "mastra",
+        feature: "frontend-tools",
+        featureTypes: ["frontend-tools"],
+      };
+      const execute = (surface: "preview" | "direct") =>
+        createFrontendCellExecutor({
+          angularBaseUrl: "http://127.0.0.1:4300",
+          backendUrls: { mastra: "http://127.0.0.1:4300" },
+          invocationId: "42-1-0",
+          runId: "42",
+          deployedDigest: TEST_DIGEST,
+          runProbe: async (input) => {
+            const { binding: _binding, ...functional } = frontendToolsProof(
+              "",
+              new Date().toISOString(),
+            );
+            return {
+              featureType: input.featureType,
+              status: "passed",
+              durationMs: 4,
+              testId: input.testId,
+              functional: { ...functional, surface },
+            };
+          },
+        })(cell);
+
+      const result = await execute("preview");
+      expect(result.status).toBe("passed");
+      expect(result.probes[0]!.functional!.binding).toMatchObject({
+        key: `frontend-matrix:${frontend}/mastra/frontend-tools/frontend-tools`,
+        runId: "42",
+        deployedDigest: TEST_DIGEST,
+        frontend,
+      });
+
+      const direct = await execute("direct");
+      expect(direct.status).toBe("unverified");
+      expect(direct.errorClass).toBeUndefined();
+      expect(direct.probes[0]!.unverifiedReason).toBe("diagnostic");
+    },
+  );
 
   it("uses framework-specific hydration contracts", async () => {
     const angularPage = {

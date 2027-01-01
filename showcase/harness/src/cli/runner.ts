@@ -15,6 +15,7 @@ import type { A2uiFormat } from "../probes/helpers/a2ui-format.js";
  *   7. Optionally stop auto-started services.
  */
 
+import { randomUUID } from "node:crypto";
 import type { ProbeContext, Logger } from "../types/index.js";
 import type { ProbeResult } from "../types/index.js";
 import type { ProbeDriver } from "../probes/types.js";
@@ -29,7 +30,14 @@ import {
   buildFullInputs,
 } from "./targets.js";
 
-import { up, down, rebuild, isRunning, healthCheck } from "./lifecycle.js";
+import {
+  up,
+  down,
+  rebuild,
+  isRunning,
+  healthCheck,
+  runningImageDigest,
+} from "./lifecycle.js";
 
 import {
   printResult,
@@ -95,6 +103,8 @@ export interface RunResult {
   degraded: number;
   /** red + error results only — excludes degraded (A5 round 7). */
   failed: number;
+  /** Clean runs without required evidence — neither passed nor failed. */
+  unverified: number;
   durationMs: number;
 }
 
@@ -107,16 +117,19 @@ export function countTerminalStates(results: TerminalResult[]): {
   passed: number;
   degraded: number;
   failed: number;
+  unverified: number;
 } {
   let passed = 0;
   let degraded = 0;
   let failed = 0;
+  let unverified = 0;
   for (const r of results) {
     if (r.state === "green") passed += 1;
     else if (r.state === "degraded") degraded += 1;
+    else if (r.state === "unverified") unverified += 1;
     else failed += 1;
   }
-  return { passed, degraded, failed };
+  return { passed, degraded, failed, unverified };
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +283,19 @@ export async function run(
   }
 
   // -- 7. Build ProbeContext ------------------------------------------------
+  // D5/D6 evidence names the image that is really running, not a mutable tag.
+  if (
+    options.level === "d5" ||
+    options.level === "d6" ||
+    options.level === "all"
+  ) {
+    config = {
+      ...config,
+      deployedDigests: Object.fromEntries(
+        slugs.map((slug) => [slug, runningImageDigest(slug)]),
+      ),
+    };
+  }
   const pbConfig = options.live ? resolvePbConfig(config) : null;
   const pbWriter = pbConfig ? createPbWriter(pbConfig, logger) : null;
 
@@ -293,6 +319,7 @@ export async function run(
   }
 
   const ctx: ProbeContext = {
+    runId: `cli-${randomUUID()}`,
     now: () => new Date(),
     logger,
     env: { ...process.env, SHOWCASE_LOCAL: "1" },
@@ -484,14 +511,10 @@ export async function run(
       : undefined,
   );
 
-  const { passed, degraded, failed } = countTerminalStates(allResults);
-
   return {
     target,
     results: allResults,
-    passed,
-    degraded,
-    failed,
+    ...countTerminalStates(allResults),
     durationMs: Date.now() - runStart,
   };
 }

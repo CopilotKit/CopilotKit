@@ -45,6 +45,8 @@ import {
   registerFleetRunsRoutes,
 } from "./fleet-runs.js";
 import type { FamilyHistoryResponse, RunDetailResponse } from "./fleet-runs.js";
+import { runSummaryForServiceJobResult } from "../fleet/contracts.js";
+import type { ServiceJobResult } from "../fleet/contracts.js";
 
 // ───────────────────────────────────────────────────────────────────────
 // Fixtures
@@ -1020,5 +1022,63 @@ describe("POST /api/runs/:family/trigger", () => {
       headers: { Authorization: `Bearer ${TRIGGER_TOKEN}` },
     });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("runs with unverified cells (#8788)", () => {
+  // Two clean cells without the evidence they require, and one failure. An
+  // older worker counted the clean ones as passed.
+  const result: ServiceJobResult = {
+    jobId: "job-1",
+    probeKey: "d6:mastra",
+    serviceSlug: "mastra",
+    runId: "run-unverified",
+    workerId: "worker-a",
+    aggregateState: "red",
+    aggregateKey: "d6:mastra",
+    aggregateSignal: {},
+    cells: (["d5", "d6"] as const)
+      .map((dimension) => ({
+        cellId: "frontend-tools",
+        cellKey: `${dimension}:mastra/frontend-tools`,
+        state: "green" as ServiceJobResult["aggregateState"],
+        signal: {},
+        observedAt: iso(-60_000),
+      }))
+      .concat({
+        cellId: "agentic-chat",
+        cellKey: "d6:mastra/agentic-chat",
+        state: "red",
+        signal: {},
+        observedAt: iso(-60_000),
+      }),
+    rollup: { total: 3, passed: 2, failed: 1 },
+    finishedAt: iso(-60_000),
+  };
+  const expected = { total: 3, passed: 0, failed: 1, unverified: 2 };
+
+  it("agrees between the saved summary, the family view and the job view", async () => {
+    expect(runSummaryForServiceJobResult(result)).toEqual(expected);
+
+    const { pb } = makeFakePb({
+      jobs: [
+        row({
+          family: "d6",
+          runId: "run-unverified",
+          created: iso(-600_000),
+          finishedAt: iso(-60_000),
+          result,
+        }),
+      ],
+    });
+    const app = makeApp({ pb });
+    const summary = await getJson<FamilySummaryResponse>(app, "/api/runs");
+    const family = summary.body.families.find((f) => f.family === "d6");
+    expect(family?.lastRun?.cells).toEqual(expected);
+    const detail = await getJson<RunDetailResponse>(
+      app,
+      "/api/runs/d6/run-unverified",
+    );
+    expect(detail.body.jobs[0]?.cells).toEqual(expected);
   });
 });

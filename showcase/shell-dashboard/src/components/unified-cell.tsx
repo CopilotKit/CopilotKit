@@ -398,6 +398,7 @@ function modelsEqual(a: CellModel, b: CellModel): boolean {
     a.commError?.message === b.commError?.message &&
     a.d6Effective === b.d6Effective &&
     a.isRegression === b.isRegression &&
+    a.unverified?.join() === b.unverified?.join() &&
     testLevelsEqual(a.d3, b.d3) &&
     testLevelsEqual(a.d4, b.d4) &&
     testLevelsEqual(a.d5, b.d5) &&

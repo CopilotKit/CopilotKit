@@ -30,6 +30,8 @@ export interface ProbeRunSummary {
   total: number;
   passed: number;
   failed: number;
+  /** Greens without the evidence they require: neither passed nor failed. */
+  unverified?: number;
   /**
    * Optional per-target breakdown. Kept as `unknown[]` so callers that
    * already produce richer per-target shapes (Railway service records,

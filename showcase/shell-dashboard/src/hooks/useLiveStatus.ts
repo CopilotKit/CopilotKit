@@ -1,6 +1,7 @@
 "use client";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { getPb, pbIsMisconfigured, PB_MISCONFIG_MESSAGE } from "../lib/pb";
+import { EVIDENCE_FEATURE_TYPES } from "../lib/live-status";
 import type { ConnectionStatus, StatusRow } from "../lib/live-status";
 import {
   STATUS_LIST_FIELDS,
@@ -214,13 +215,16 @@ export function useLiveStatus(dimension?: string): UseLiveStatusResult {
       ? pb.filter("dimension = {:dim}", { dim: dimension })
       : "";
 
-    // The bulk read omits signal. Restore it for two overlapping sets:
+    // The bulk read omits signal. Restore it for three overlapping sets:
     // - All non-green rows, for infrastructure/product failure attribution. Using
     //   != "green" also includes unknown state values.
     // - Fleet communication aggregates, even when green, for communication overlays.
     //   Keys containing / are per-feature rows and excluded from this clause.
     //
-    // A supplied dimension restricts both sets. Other green rows still lack signal
+    // - D5/D6 rows of features that require evidence, even when green: without
+    //   the signal their proof is unreadable and the pass cannot be shown.
+    //
+    // A supplied dimension restricts every set. Other green rows still lack signal
     // on initial load: failure classification does not need it for those rows, but
     // communication overlays stored only there are unavailable until a live update.
     // This filter does not guarantee complete signal coverage for the matrix.
@@ -237,10 +241,17 @@ export function useLiveStatus(dimension?: string): UseLiveStatusResult {
           ? `dimension = "${matchedCommDim}" && key !~ "%/%"`
           : null;
     const nonGreenClause = `state != "green"`;
-    const supplementalUnion =
-      commAggregateClause === null
-        ? nonGreenClause
-        : `(${commAggregateClause}) || (${nonGreenClause})`;
+    const evidenceClause = EVIDENCE_FEATURE_TYPES.flatMap((featureType) =>
+      ["d5", "d6"].map((dim) => `key ~ "${dim}:%/${featureType}"`),
+    ).join(" || ");
+    const supplementalUnion = [
+      commAggregateClause,
+      nonGreenClause,
+      evidenceClause,
+    ]
+      .filter((clause) => clause !== null && clause !== "")
+      .map((clause) => `(${clause})`)
+      .join(" || ");
     const supplementalFilter: string =
       dimension === undefined
         ? supplementalUnion

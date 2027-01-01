@@ -21,10 +21,19 @@ import type {
   RunnableFrontend,
 } from "./frontend-matrix.js";
 import { urlForFrontendCell } from "./frontend-matrix.js";
+import {
+  frontendCellStatus,
+  frontendEvidenceKey,
+  verifiedProbeStatus,
+} from "./frontend-matrix-runner.js";
 import type {
   FrontendCellExecutor,
   FrontendProbeResult,
 } from "./frontend-matrix-runner.js";
+import {
+  EVIDENCE_REVISIONS,
+  evidenceRevision,
+} from "../shared/cell-model/evidence.js";
 
 const DEFAULT_PROBE_TIMEOUT_MS = 90_000;
 const DEFAULT_HYDRATION_TIMEOUT_MS = 15_000;
@@ -47,6 +56,9 @@ export interface FrontendCellExecutorOptions {
   angularBaseUrl: string;
   backendUrls: Readonly<Record<string, string>>;
   invocationId: string;
+  /** Run and image the evidence is bound to; both known only to the caller. */
+  runId: string;
+  deployedDigest: string;
   runProbe: FrontendProbeExecutor;
 }
 
@@ -78,6 +90,49 @@ export function testIdForFrontendProbe(
   if (raw.length <= TEST_ID_MAX_LENGTH) return raw;
   const digest = createHash("sha256").update(raw).digest("hex").slice(0, 12);
   return `${raw.slice(0, TEST_ID_MAX_LENGTH - digest.length - 1)}-${digest}`;
+}
+
+/** Bind a clean probe to its cell, run and image, then check the evidence. */
+function bindEvidence(
+  cell: FrontendMatrixCell,
+  probe: FrontendProbeResult,
+  source: { runId: string; deployedDigest: string },
+): FrontendProbeResult {
+  if (
+    probe.status !== "passed" ||
+    !Object.hasOwn(EVIDENCE_REVISIONS, probe.featureType)
+  )
+    return probe;
+  const observedAt = new Date().toISOString();
+  const { functional } = probe;
+  const bound: FrontendProbeResult = {
+    ...probe,
+    observedAt,
+    ...(functional
+      ? {
+          functional: {
+            ...functional,
+            // Matrix probes never retry.
+            attempts: 1,
+            binding: {
+              key: frontendEvidenceKey(cell.id, probe.featureType),
+              observedAt,
+              runId: source.runId,
+              deployedDigest: source.deployedDigest,
+              frontend: cell.frontend,
+              revision: evidenceRevision({
+                id: functional.canonicalId ?? "",
+                assertionId: functional.assertionId ?? "",
+              }),
+            },
+          },
+        }
+      : {}),
+  };
+  return {
+    ...bound,
+    ...verifiedProbeStatus(cell.id, bound, { frontend: cell.frontend }),
+  };
 }
 
 /**
@@ -113,13 +168,17 @@ export function createFrontendCellExecutor(
       );
       try {
         probes.push(
-          await options.runProbe({
+          bindEvidence(
             cell,
-            featureType,
-            url,
-            backendUrl,
-            testId,
-          }),
+            await options.runProbe({
+              cell,
+              featureType,
+              url,
+              backendUrl,
+              testId,
+            }),
+            options,
+          ),
         );
       } catch {
         probes.push({
@@ -134,7 +193,7 @@ export function createFrontendCellExecutor(
     }
     const failed = probes.filter((probe) => probe.status === "failed");
     return {
-      status: failed.length === 0 ? "passed" : "failed",
+      status: frontendCellStatus(probes.map((probe) => probe.status)),
       durationMs: Date.now() - startedAt,
       probes,
       url,

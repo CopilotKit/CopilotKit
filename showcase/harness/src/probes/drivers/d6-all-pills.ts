@@ -54,6 +54,10 @@ import type { CvdiagPbWriter } from "../../cvdiag/pb-writer.js";
 import type { ProbeDriver } from "../types.js";
 import type { Logger, ProbeContext, ProbeResult } from "../../types/index.js";
 import type { BrowserPool } from "../helpers/browser-pool.js";
+import {
+  evidenceRevision,
+  unverifiedReason,
+} from "../../shared/cell-model/evidence.js";
 import { clearRemoteThreads } from "../helpers/clear-remote-threads.js";
 import {
   captureProbeThreads,
@@ -122,6 +126,8 @@ const inputSchema = z
     notSupportedFeatures: z.array(z.string()).optional(),
     shape: showcaseShapeSchema.optional(),
     deployedAt: z.string().optional(),
+    /** Digest of the image under test, bound into D5/D6 evidence (#8788). */
+    deployedDigest: z.string().optional(),
     /**
      * D5-take-one scoping. When true, the computed `requestedFeatures`
      * are filtered to ONLY the featureTypes present in the representatives
@@ -207,6 +213,11 @@ export interface E2eFullAggregateSignal {
    * feature intersects it.
    */
   incapable?: string[];
+  /**
+   * Features that completed without the evidence they require (#8788). They
+   * are in neither `passed` nor `failed`.
+   */
+  unverified?: string[];
   note?: string;
   errorDesc?: string;
   failureSummary?: string;
@@ -1404,6 +1415,7 @@ export function createE2eFullDriver(
             };
 
             let featureResult: Awaited<ReturnType<typeof runFeature>>;
+            let attempts = 1;
             try {
               const attempt1Start = Date.now();
               featureResult = await runOnce();
@@ -1425,6 +1437,7 @@ export function createE2eFullDriver(
                   errorDesc: featureResult.errorDesc,
                   attempt1DurationMs: attempt1Duration,
                 });
+                attempts = 2;
                 featureResult = await runOnce();
                 ctx.logger.info("probe.e2e-full.feature-retry-result", {
                   slug,
@@ -1494,6 +1507,27 @@ export function createE2eFullDriver(
             }
 
             if (featureResult.ok) {
+              const observedAt = ctx.now().toISOString();
+              const functional = featureResult.conversation.functional;
+              if (functional && script.canonical) {
+                functional.attempts = attempts;
+                functional.binding = {
+                  key: sideKey,
+                  observedAt,
+                  // `runId` above is per invocation so that aimock state never
+                  // carries over. Evidence names the run that queued the job.
+                  runId: ctx.runId ?? runId,
+                  deployedDigest: input.deployedDigest ?? "",
+                  frontend: "react",
+                  revision: evidenceRevision(script.canonical),
+                };
+              }
+              const unverified = unverifiedReason({
+                key: sideKey,
+                state: "green",
+                signal: { functional },
+                observedAt,
+              });
               await sideEmit(ctx, {
                 key: sideKey,
                 state: "green",
@@ -1503,21 +1537,22 @@ export function createE2eFullDriver(
                   backendUrl,
                   url,
                   fixtureFile: script.fixtureFile,
-                  functional: featureResult.conversation.functional,
+                  functional,
                   turns_completed: featureResult.conversation.turns_completed,
                   total_turns: featureResult.conversation.total_turns,
                   turn_durations_ms:
                     featureResult.conversation.turn_durations_ms,
                 },
-                observedAt: ctx.now().toISOString(),
+                observedAt,
               });
               ctx.logger.info("probe.e2e-full.feature-complete", {
                 slug,
                 featureType: ft,
-                pass: true,
+                pass: unverified === null,
+                ...(unverified ? { unverified } : {}),
                 durationMs: Date.now() - featureStart,
               });
-              return { ft, ok: true as const };
+              return { ft, ok: true as const, unverified };
             } else {
               // GRACEFUL DRAIN (FIX 3): a feature that STARTED then got aborted
               // MID-RUN by the worker drain (`errorClass: "abort"` while
@@ -1592,6 +1627,7 @@ export function createE2eFullDriver(
         // Aggregate results.
         let passed = 0;
         const failed: string[] = [...missingScript];
+        const unverified: string[] = [];
         const featureErrors: string[] = missingScript.map(
           (ft) => `${ft}: no script registered`,
         );
@@ -1599,7 +1635,8 @@ export function createE2eFullDriver(
           const outcome = settled[i]!;
           if (outcome.status === "fulfilled") {
             if (outcome.value.ok) {
-              passed++;
+              if (outcome.value.unverified) unverified.push(outcome.value.ft);
+              else passed++;
             } else {
               failed.push(outcome.value.ft);
               if (outcome.value.errorDesc) {
@@ -1645,6 +1682,7 @@ export function createE2eFullDriver(
           slug,
           passed,
           failed: failed.length,
+          unverified: unverified.length,
           skipped: filteredByTrigger.length + incapableFeatures.length,
           incapable: incapableFeatures.length,
           total: requestedFeatures.length,
@@ -1666,6 +1704,7 @@ export function createE2eFullDriver(
               incapableFeatures.length > 0
                 ? incapableFeatures.map(String)
                 : undefined,
+            ...(unverified.length > 0 ? { unverified } : {}),
             failureSummary:
               featureErrors.length > 0 ? featureErrors.join("; ") : undefined,
           },

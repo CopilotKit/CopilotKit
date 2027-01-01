@@ -2,39 +2,8 @@
 import { registerD5Script } from "../helpers/d5-registry.js";
 import type { D5BuildContext } from "../helpers/d5-registry.js";
 import type { ConversationTurn, Page } from "../helpers/conversation-runner.js";
+import { FRONTEND_TOOLS_CANONICAL } from "../../shared/cell-model/evidence.js";
 import { SIBLING_TIMEOUT_MS, waitForTestId } from "./_genuine-shared.js";
-
-export const FRONTEND_TOOLS_CANONICAL = {
-  id: "frontend-tools-v1",
-  assertionId: "frontend-tools-gradients-v1",
-  requiredActionIds: ["sunset", "forest", "cosmic"],
-  actions: [
-    {
-      id: "sunset",
-      kind: "pill-dispatch",
-      label: "Sunset theme",
-      prompt: "Make the background a sunset gradient.",
-      gradient:
-        "linear-gradient(135deg, #ff7e5f 0%, #feb47b 50%, #ff6b6b 100%)",
-    },
-    {
-      id: "forest",
-      kind: "pill-dispatch",
-      label: "Forest theme",
-      prompt: "Switch to a deep green forest gradient.",
-      gradient:
-        "linear-gradient(135deg, #0a3d2e 0%, #166534 50%, #059669 100%)",
-    },
-    {
-      id: "cosmic",
-      kind: "pill-dispatch",
-      label: "Cosmic theme",
-      prompt: "Make it a navy → magenta cosmic gradient.",
-      gradient:
-        "linear-gradient(135deg, #1e3a8a 0%, #6b21a8 50%, #9333ea 100%)",
-    },
-  ],
-} as const;
 
 export const FRONTEND_TOOL_PILLS = FRONTEND_TOOLS_CANONICAL.actions;
 

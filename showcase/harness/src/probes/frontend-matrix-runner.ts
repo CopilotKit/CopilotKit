@@ -1,11 +1,18 @@
+import { createHash } from "node:crypto";
 import type { FunctionalProof } from "./helpers/conversation-runner.js";
 import type { D5FeatureType } from "./helpers/d5-registry.js";
 import type {
   FrontendMatrixCell,
   RunnableFrontend,
 } from "./frontend-matrix.js";
+import { evidenceProblem } from "../shared/cell-model/evidence.js";
+import type {
+  EvidenceExpectation,
+  UnverifiedReason,
+} from "../shared/cell-model/evidence.js";
 
-export type FrontendProbeStatus = "passed" | "failed";
+/** `unverified`: it ran clean, but without the evidence a pass needs. */
+export type FrontendProbeStatus = "passed" | "failed" | "unverified";
 
 export interface FrontendProbeResult {
   functional?: FunctionalProof;
@@ -13,6 +20,9 @@ export interface FrontendProbeResult {
   status: FrontendProbeStatus;
   durationMs: number;
   testId: string;
+  /** When a clean probe finished; its evidence must carry the same time. */
+  observedAt?: string;
+  unverifiedReason?: UnverifiedReason;
   errorClass?: string;
   /** Bounded, privacy-safe classifier; never raw provider or page content. */
   failureReason?: string;
@@ -38,6 +48,65 @@ export interface FrontendCellResult extends FrontendCellExecutionResult {
 export type FrontendCellExecutor = (
   cell: FrontendMatrixCell,
 ) => Promise<FrontendCellExecutionResult>;
+
+/** Names one probe of one frontend, so React proof cannot stand for Angular. */
+export function frontendEvidenceKey(
+  cellId: string,
+  featureType: string,
+): string {
+  return `frontend-matrix:${cellId}/${featureType}`;
+}
+
+/**
+ * Re-derive a clean probe's status from its evidence. A stored `passed` is a
+ * claim by the shard that ran it, so every reader checks it again. Failures
+ * stand as they are.
+ */
+export function verifiedProbeStatus(
+  cellId: string,
+  probe: {
+    featureType: string;
+    status: FrontendProbeStatus;
+    functional?: unknown;
+    observedAt?: string;
+  },
+  expected: EvidenceExpectation,
+): { status: FrontendProbeStatus; unverifiedReason?: UnverifiedReason } {
+  if (probe.status === "failed") return { status: "failed" };
+  const reason = evidenceProblem(
+    probe.featureType,
+    {
+      key: frontendEvidenceKey(cellId, probe.featureType),
+      functional: probe.functional,
+      observedAt: probe.observedAt ?? "",
+    },
+    expected,
+  );
+  return reason
+    ? { status: "unverified", unverifiedReason: reason }
+    : { status: probe.status };
+}
+
+/** A failure outranks missing evidence; missing evidence outranks a pass. */
+export function frontendCellStatus(
+  statuses: readonly FrontendProbeStatus[],
+): FrontendProbeStatus {
+  if (statuses.includes("failed")) return "failed";
+  return statuses.includes("unverified") ? "unverified" : "passed";
+}
+
+export function countFrontendCells(
+  cells: readonly { status: FrontendProbeStatus }[],
+): { total: number; passed: number; failed: number; unverified: number } {
+  const count = (status: FrontendProbeStatus): number =>
+    cells.filter((cell) => cell.status === status).length;
+  return {
+    total: cells.length,
+    passed: count("passed"),
+    failed: count("failed"),
+    unverified: count("unverified"),
+  };
+}
 
 export interface MeasuredShard {
   index: number;
@@ -301,16 +370,70 @@ export interface FrontendMatrixArtifactInput {
   results: readonly FrontendCellResult[];
 }
 
-export interface FrontendMatrixArtifactProbe {
-  functional?: {
-    surface: FunctionalProof["surface"];
-    disposition: FunctionalProof["disposition"];
-    failedActionId?: string;
-    actions: Pick<
-      FunctionalProof["actions"][number],
-      "actionId" | "dispatch" | "terminal" | "result"
-    >[];
+type ArtifactAction = Omit<
+  FunctionalProof["actions"][number],
+  "label" | "prompt"
+>;
+
+/** Outcomes always; the evidence fields only when a clean probe was bound. */
+export type FrontendMatrixArtifactProof = Pick<
+  FunctionalProof,
+  "surface" | "disposition"
+> &
+  Partial<
+    Omit<FunctionalProof, "actions" | "firstFailure" | "incompleteReason">
+  > & { failedActionId?: string; actions: ArtifactAction[] };
+
+/**
+ * Agent ids stay out of public CI artifacts. A digest still lets the
+ * aggregator check that ids exist, match and do not repeat.
+ */
+function pseudonym(id: string | undefined): string | undefined {
+  return id && createHash("sha256").update(id).digest("hex").slice(0, 16);
+}
+
+function artifactProof(proof: FunctionalProof): FrontendMatrixArtifactProof {
+  const outcome = {
+    surface: proof.surface,
+    disposition: proof.disposition,
+    failedActionId: proof.firstFailure?.actionId,
   };
+  const actionOutcome = (
+    action: FunctionalProof["actions"][number],
+  ): ArtifactAction => ({
+    actionId: action.actionId,
+    dispatch: action.dispatch,
+    terminal: action.terminal,
+    result: action.result,
+  });
+  if (!proof.binding) {
+    return { ...outcome, actions: proof.actions.map(actionOutcome) };
+  }
+  return {
+    ...outcome,
+    canonicalId: proof.canonicalId,
+    assertionId: proof.assertionId,
+    attempts: proof.attempts,
+    requiredActionIds: proof.requiredActionIds,
+    attemptedActionIds: proof.attemptedActionIds,
+    successfulActionIds: proof.successfulActionIds,
+    binding: proof.binding,
+    actions: proof.actions.map((action) => ({
+      ...actionOutcome(action),
+      startedAt: action.startedAt,
+      completedAt: action.completedAt,
+      runId: pseudonym(action.runId),
+      threadId: pseudonym(action.threadId),
+      emittedMessageId: pseudonym(action.emittedMessageId),
+      terminalMessageId: pseudonym(action.terminalMessageId),
+    })),
+  };
+}
+
+export interface FrontendMatrixArtifactProbe {
+  functional?: FrontendMatrixArtifactProof;
+  observedAt?: string;
+  unverifiedReason?: UnverifiedReason;
   featureType: D5FeatureType;
   status: FrontendProbeStatus;
   durationMs: number;
@@ -348,6 +471,7 @@ export interface FrontendMatrixArtifact {
     total: number;
     passed: number;
     failed: number;
+    unverified: number;
     p95CellDurationMs: number;
   };
   cells: FrontendMatrixArtifactCell[];
@@ -410,9 +534,7 @@ export function mergeFrontendMatrixShardArtifacts(
     startedAt: new Date(startedAt).toISOString(),
     finishedAt: new Date(finishedAt).toISOString(),
     summary: {
-      total: cells.length,
-      passed: cells.filter((cell) => cell.status === "passed").length,
-      failed: cells.filter((cell) => cell.status === "failed").length,
+      ...countFrontendCells(cells),
       p95CellDurationMs: percentile(
         cells.map((cell) => cell.durationMs),
         0.95,
@@ -435,27 +557,14 @@ export function createFrontendMatrixArtifact(
           durationMs: probe.durationMs,
           testId: probe.testId,
           ...(probe.functional
-            ? {
-                functional: {
-                  surface: probe.functional.surface,
-                  disposition: probe.functional.disposition,
-                  failedActionId: probe.functional.firstFailure?.actionId,
-                  actions: probe.functional.actions.map(
-                    ({
-                      actionId,
-                      dispatch,
-                      terminal,
-                      result: actionResult,
-                    }) => ({
-                      actionId,
-                      dispatch,
-                      terminal,
-                      result: actionResult,
-                    }),
-                  ),
-                },
-              }
+            ? { functional: artifactProof(probe.functional) }
             : {}),
+          ...(probe.observedAt === undefined
+            ? {}
+            : { observedAt: probe.observedAt }),
+          ...(probe.unverifiedReason === undefined
+            ? {}
+            : { unverifiedReason: probe.unverifiedReason }),
           ...(probe.errorClass === undefined
             ? {}
             : { errorClass: probe.errorClass }),
@@ -493,9 +602,7 @@ export function createFrontendMatrixArtifact(
     startedAt: input.startedAt,
     finishedAt: input.finishedAt,
     summary: {
-      total: cells.length,
-      passed: cells.filter((cell) => cell.status === "passed").length,
-      failed: cells.filter((cell) => cell.status === "failed").length,
+      ...countFrontendCells(cells),
       p95CellDurationMs: percentile(
         cells.map((cell) => cell.durationMs),
         0.95,

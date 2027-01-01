@@ -10,6 +10,7 @@
  */
 import { useEffect, useState } from "react";
 import { StatusTriggerButton } from "./status-trigger-button";
+import { describeShortfall } from "../lib/ops-api";
 import type { ProbeScheduleEntry } from "./status-tab";
 
 export interface StatusTableProps {
@@ -197,12 +198,23 @@ export function StatusTable({
                     (s.result === "red" || s.result === "yellow")),
               ).length;
 
+              const unverified = inflight.services.filter(
+                (s) => s.state === "completed" && s.result === "unverified",
+              ).length;
+
               if (failed > 0) tone = "red";
-              else if (completed < total) tone = "amber";
+              else if (completed < total || unverified > 0) tone = "amber";
               else tone = "green";
 
               result = `${passed}/${total} pass`;
-              if (failed > 0) result += ` (${failed} fail)`;
+              if (failed > 0 || unverified > 0) {
+                result += ` (${describeShortfall({
+                  total: passed + failed + unverified,
+                  passed,
+                  failed,
+                  unverified,
+                })})`;
+              }
               if (completed < total) result += ` — running`;
 
               lastStartMs = Date.parse(inflight.startedAt);
@@ -216,11 +228,13 @@ export function StatusTable({
               const summary = e.lastRun?.summary;
               result = e.lastRun
                 ? summary
-                  ? summary.failed > 0
-                    ? `${summary.passed}/${summary.total} pass (${summary.failed} fail)`
-                    : summary.passed < summary.total
-                      ? `${summary.passed}/${summary.total} (${summary.total - summary.passed} skipped)`
-                      : `${summary.total}/${summary.total} pass`
+                  ? summary.unverified
+                    ? `${summary.passed}/${summary.total} pass (${describeShortfall(summary)})`
+                    : summary.failed > 0
+                      ? `${summary.passed}/${summary.total} pass (${summary.failed} fail)`
+                      : summary.passed < summary.total
+                        ? `${summary.passed}/${summary.total} (${summary.total - summary.passed} skipped)`
+                        : `${summary.total}/${summary.total} pass`
                   : "—"
                 : "never run";
             }
