@@ -293,7 +293,11 @@ function DocumentLightboxContent({
       attachment.source.type === "data"
         ? (() => {
             try {
-              return atob(attachment.source.value);
+              const bytes = Uint8Array.from(
+                atob(attachment.source.value),
+                (char) => char.charCodeAt(0),
+              );
+              return new TextDecoder("utf-8").decode(bytes);
             } catch {
               return attachment.source.value;
             }
