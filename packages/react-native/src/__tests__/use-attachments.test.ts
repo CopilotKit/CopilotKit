@@ -1,6 +1,7 @@
 // packages/react-native/src/__tests__/use-attachments.test.ts
 import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import type * as CopilotKitShared from "@copilotkit/shared";
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -17,21 +18,25 @@ vi.mock("expo-file-system", () => ({
   EncodingType: { Base64: "base64" },
 }));
 
-// Mock @copilotkit/shared -- only the utils we use
-vi.mock("@copilotkit/shared", () => ({
-  getModalityFromMimeType: (mimeType: string) => {
-    if (mimeType.startsWith("image/")) return "image";
-    if (mimeType.startsWith("audio/")) return "audio";
-    if (mimeType.startsWith("video/")) return "video";
-    return "document";
-  },
-  formatFileSize: (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  },
-  randomUUID: () => "test-uuid-" + Math.random().toString(36).slice(2, 8),
-}));
+// Mock @copilotkit/shared -- keep real matchesAcceptFilter so accept-filter regressions are caught
+vi.mock("@copilotkit/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof CopilotKitShared>();
+  return {
+    getModalityFromMimeType: (mimeType: string) => {
+      if (mimeType.startsWith("image/")) return "image";
+      if (mimeType.startsWith("audio/")) return "audio";
+      if (mimeType.startsWith("video/")) return "video";
+      return "document";
+    },
+    formatFileSize: (bytes: number) => {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    },
+    matchesAcceptFilter: actual.matchesAcceptFilter,
+    randomUUID: () => "test-uuid-" + Math.random().toString(36).slice(2, 8),
+  };
+});
 
 // Import AFTER mocks
 import { useAttachments } from "../hooks/use-attachments";
@@ -191,6 +196,40 @@ describe("useAttachments (React Native)", () => {
           reason: "invalid-type",
         }),
       );
+    });
+
+    it('accepts any file when "*/*" is part of a comma-separated accept list', async () => {
+      mockReadAsStringAsync.mockResolvedValue("base64AudioData");
+      const onUploadFailed = vi.fn();
+
+      const { result } = renderHook(() =>
+        useAttachments({
+          config: {
+            enabled: true,
+            accept: "image/*,*/*",
+            onUploadFailed,
+          },
+        }),
+      );
+
+      const file: NativeFileInput = {
+        uri: "file:///tmp/clip.mp3",
+        name: "clip.mp3",
+        size: 1024,
+        mimeType: "audio/mp3",
+      };
+
+      await act(async () => {
+        await result.current.processFiles([file]);
+      });
+
+      expect(onUploadFailed).not.toHaveBeenCalled();
+      expect(result.current.attachments).toHaveLength(1);
+      expect(result.current.attachments[0]).toMatchObject({
+        type: "audio",
+        filename: "clip.mp3",
+        status: "ready",
+      });
     });
 
     it("handles file read errors gracefully", async () => {
