@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { defineComponent, h, nextTick, ref } from "vue";
+import { defineComponent, h, nextTick, reactive, ref } from "vue";
 import { z } from "zod";
 import type { AbstractAgent } from "@ag-ui/client";
 import { useHumanInTheLoop } from "../use-human-in-the-loop";
@@ -497,6 +497,96 @@ describe("useHumanInTheLoop", () => {
         }),
       ).toBeDefined();
     });
+
+    it("removes its renderer on scope disposal after agentId changed", async () => {
+      const tool = reactive({
+        name: "movedLifecycleTool",
+        agentId: "agent-a",
+        parameters: z.object({}),
+        render: () => null,
+      });
+      const ToolUser = defineComponent({
+        setup() {
+          useHumanInTheLoop(tool);
+          return {};
+        },
+        template: `<div />`,
+      });
+      const { wrapper, getCore } = mountWithProvider(() => h(ToolUser));
+      const rendererAgentIds = () =>
+        getCore()
+          .renderToolCalls.filter(
+            (renderer) => renderer.name === "movedLifecycleTool",
+          )
+          .map((renderer) => renderer.agentId);
+      expect(rendererAgentIds()).toEqual(["agent-a"]);
+
+      tool.agentId = "agent-b";
+      await nextTick();
+      wrapper.unmount();
+
+      expect(rendererAgentIds()).toEqual([]);
+    });
+
+    it.each([
+      ["both components are mounted", true],
+      ["the later component replaces it in one tick", false],
+    ])(
+      "keeps a later component's renderer on scope disposal when %s",
+      async (_label, isLaterMountedFirst) => {
+        const createToolUser = (description: string) =>
+          defineComponent({
+            setup() {
+              useHumanInTheLoop({
+                name: "sharedLifecycleTool",
+                description,
+                agentId: "agent-a",
+                parameters: z.object({}),
+                render: () => null,
+              });
+              return {};
+            },
+            template: `<div />`,
+          });
+        const isEarlierMounted = ref(true);
+        const isLaterMounted = ref(false);
+        const Host = defineComponent({
+          components: {
+            Earlier: createToolUser("earlier"),
+            Later: createToolUser("later"),
+          },
+          setup: () => ({ isEarlierMounted, isLaterMounted }),
+          template: `<Later v-if="isLaterMounted" /><Earlier v-if="isEarlierMounted" />`,
+        });
+        const { getCore } = mountWithProvider(() => h(Host));
+        const renderedDescriptions = () =>
+          getCore()
+            .renderToolCalls.filter(
+              (renderer) => renderer.name === "sharedLifecycleTool",
+            )
+            .map((renderer) => {
+              const vnode = renderer.render({
+                name: "sharedLifecycleTool",
+                toolCallId: "tc-shared",
+                args: {},
+                status: "executing",
+                result: undefined,
+              }) as { props?: Record<string, unknown> };
+              return vnode.props?.description;
+            });
+        expect(renderedDescriptions()).toEqual(["earlier"]);
+
+        isLaterMounted.value = true;
+        if (isLaterMountedFirst) await nextTick();
+        isEarlierMounted.value = false;
+        await nextTick();
+        expect(renderedDescriptions()).toEqual(["later"]);
+
+        isLaterMounted.value = false;
+        await nextTick();
+        expect(renderedDescriptions()).toEqual([]);
+      },
+    );
 
     it("leaves agentId undefined for an unscoped HITL tool", () => {
       const { renderer } = mountHitlTool();
