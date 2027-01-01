@@ -338,15 +338,13 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
     def _properties_from_carrier(carrier: Any, namespace: str) -> dict:
         if not isinstance(carrier, dict):
             return {}
+        # Only the namespaced key is CopilotKit's. Top-level ``context`` /
+        # ``actions`` on runtime/config carriers belong to the app (e.g.
+        # ``configurable`` forwarded by ag-ui-langgraph) and must never be
+        # rendered into the prompt or treated as frontend tools. See #7536.
         nested = carrier.get(namespace)
         if isinstance(nested, dict) and nested:
             return nested
-        # Legacy unnamespaced CopilotKit runtime/config carriers only. Never
-        # expose an arbitrary runtime context (tenant ids, headers, etc.).
-        if namespace == "copilotkit" and any(
-            key in carrier for key in ("actions", "context")
-        ):
-            return carrier
         return {}
 
     @staticmethod
