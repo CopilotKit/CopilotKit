@@ -1,10 +1,11 @@
-import { Component, signal } from "@angular/core";
+import { Component, input, signal } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
 import type { AssistantMessage } from "@ag-ui/client";
 import { describe, expect, it } from "vitest";
 
 import { CopilotKit } from "./copilotkit";
 import type {
+  AngularToolCall,
   FrontendToolConfig,
   HumanInTheLoopConfig,
   RenderToolCallConfig,
@@ -33,6 +34,11 @@ class FrontendRenderer {
 @Component({ template: "{{ label }}", standalone: true })
 class WildcardRenderer {
   protected readonly label = "wildcard";
+}
+
+@Component({ template: "<span data-weather>{{ toolCall().args.city }}</span>" })
+class WeatherRenderer {
+  readonly toolCall = input.required<AngularToolCall<{ city: string }>>();
 }
 
 const application = [
@@ -120,6 +126,43 @@ describe("tool renderer precedence", () => {
         builtInFallback: true,
       })?.type,
     ).toBe("builtIn");
+  });
+
+  it("renders a single tool card and keeps the populated arguments", () => {
+    TestBed.configureTestingModule({
+      imports: [RenderToolCalls],
+      providers: [
+        {
+          provide: CopilotKit,
+          useValue: {
+            toolCallRenderConfigs: signal([
+              { name: "weather", component: WeatherRenderer },
+            ]),
+            clientToolCallRenderConfigs: signal([]),
+            humanInTheLoopToolRenderConfigs: signal([]),
+            defaultToolRenderingEnabled: false,
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(RenderToolCalls);
+    fixture.componentRef.setInput("message", {
+      id: "message-1",
+      role: "assistant",
+      content: "",
+      toolCalls: ["", '{"city":"London"}'].map((args) => ({
+        id: "tool-1",
+        type: "function",
+        function: { name: "weather", arguments: args },
+      })),
+    } satisfies AssistantMessage);
+    fixture.componentRef.setInput("messages", []);
+    fixture.detectChanges();
+    const cards = (fixture.nativeElement as HTMLElement).querySelectorAll(
+      "[data-weather]",
+    );
+    expect(cards).toHaveLength(1);
+    expect(cards[0]?.textContent).toBe("London");
   });
 
   it("uses the ambient agent id to select a scoped renderer", () => {

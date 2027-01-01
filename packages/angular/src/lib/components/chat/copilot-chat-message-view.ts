@@ -1,3 +1,4 @@
+import { deduplicateMessages } from "../../chat-transcript-dedupe";
 import type { TemplateRef, Type } from "@angular/core";
 import {
   Component,
@@ -59,7 +60,9 @@ import {
             <!-- Assistant message with slot support -->
             @if (assistantMessageComponent() || assistantMessageTemplate()) {
               <copilot-slot
-                [slot]="assistantMessageTemplate() || assistantMessageComponent()"
+                [slot]="
+                  assistantMessageTemplate() || assistantMessageComponent()
+                "
                 [context]="mergeAssistantProps(message)"
                 [defaultComponent]="defaultAssistantComponent"
               >
@@ -97,7 +100,9 @@ import {
           } @else if (message && message.role === "reasoning") {
             @if (reasoningMessageComponent() || reasoningMessageTemplate()) {
               <copilot-slot
-                [slot]="reasoningMessageTemplate() || reasoningMessageComponent()"
+                [slot]="
+                  reasoningMessageTemplate() || reasoningMessageComponent()
+                "
                 [context]="mergeReasoningProps(asReasoningMessage(message))"
                 [defaultComponent]="defaultReasoningComponent"
               />
@@ -194,7 +199,9 @@ export class CopilotChatMessageView {
   protected readonly defaultCursorComponent = CopilotChatMessageViewCursor;
 
   // Derived values from inputs
-  protected messagesValue = computed(() => this.messages());
+  protected messagesValue = computed(() =>
+    deduplicateMessages(this.messages()),
+  );
 
   /**
    * Override table backing `rowRenderKey`. Per component instance, so its
