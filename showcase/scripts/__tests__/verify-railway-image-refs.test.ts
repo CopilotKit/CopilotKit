@@ -29,41 +29,6 @@ describe("ServiceEntry gateIgnore field", () => {
   });
 });
 
-describe("staging-only Intelligence services", () => {
-  const kept = [
-    "showcase-intelligence-api",
-    "showcase-intelligence-composite",
-    "showcase-intelligence-gateway",
-    "showcase-intelligence-gateway-proxy",
-    "showcase-intelligence-postgres",
-    "showcase-intelligence-redis",
-  ];
-  const toDelete = ["showcase-intelligence-init"];
-
-  it("acknowledges all six retained services without claiming a prod instance", () => {
-    for (const name of kept) {
-      const entry = SERVICES[name];
-      expect(entry, name).toBeDefined();
-      expect(Object.keys(entry.environments), name).toEqual(["staging"]);
-      expect(entry.ciBuilt, name).toBe(false);
-      expect(entry.gateValidated, name).toBe(false);
-      expect(entry.gateIgnore, name).toBe(true);
-      expect(entry.environments.staging.probe, name).toBe(false);
-    }
-    for (const name of toDelete) {
-      expect(SERVICES[name], name).toBeUndefined();
-    }
-  });
-
-  it("leaves no prod-missing finding for retained services and still flags init", () => {
-    const prodMissing = findMissingServices("prod", new Set());
-    for (const name of kept) expect(prodMissing).not.toContain(name);
-    expect(findUntrackedServices(new Set([...kept, ...toDelete]))).toEqual(
-      toDelete,
-    );
-  });
-});
-
 describe("findUntrackedServices (Railway -> SSOT direction)", () => {
   it("returns empty when every Railway-reported service is in the SSOT", () => {
     // The SSOT keys themselves are by definition all in the SSOT, so
@@ -232,7 +197,7 @@ describe("summarizeFailures", () => {
       violations: [],
       missingByEnv: { prod: [], staging: [] },
       untracked: [],
-      checked: 53,
+      checked: 47,
       skipped: 0,
     });
     expect(out.shouldFail).toBe(false);
@@ -279,8 +244,8 @@ describe("WS-C: all gate-managed services gateValidated, with correct overrides"
     ["harness", "showcase-harness"],
   ] as const;
 
-  it("has 53 registered services", () => {
-    expect(Object.keys(SERVICES)).toHaveLength(53);
+  it("has 47 registered services", () => {
+    expect(Object.keys(SERVICES)).toHaveLength(47);
   });
 
   it("marks every gate-managed service gateValidated (no Phase-2 holdouts)", () => {

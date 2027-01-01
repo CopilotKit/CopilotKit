@@ -109,9 +109,9 @@ describe("railway-envs SSOT", () => {
     expect(ENV_IDS.staging).toBe(STAGING_ENV_ID);
   });
 
-  it("contains 45 dual-environment services and eight staging-only services", () => {
+  it("contains 46 dual-environment services and one staging-only service", () => {
     const names = listServiceNames();
-    expect(names.length).toBe(53);
+    expect(names.length).toBe(47);
   });
 
   it("models CrewAI conversational flows as a dual-environment showcase deployment", () => {
@@ -1478,7 +1478,7 @@ describe("static gate and disposable approval policy", () => {
   });
 
   it("approves only the reviewed bounded milestone images and preserves permanent identities", () => {
-    expect(Object.keys(SERVICES)).toHaveLength(53);
+    expect(Object.keys(SERVICES)).toHaveLength(47);
     expect(DISPOSABLE_LIFECYCLE_POLICY).toEqual({
       projectId: PROJECT_ID,
       forbiddenEnvironmentIds: [PRODUCTION_ENV_ID],
@@ -1496,18 +1496,5 @@ describe("static gate and disposable approval policy", () => {
         "ghcr.io/copilotkit/rich-thread-inspector@sha256:1c5249083985cde25d8422ebc6a7ca7007d8eb92477daa5b854fe10c7ed2dd71",
       ],
     });
-    const independent = Object.entries(SERVICES).filter(([name]) =>
-      name.startsWith("showcase-intelligence-"),
-    );
-    expect(independent).toHaveLength(6);
-    for (const [, entry] of independent) {
-      expect(effectiveStaticGatePolicy(entry)).toEqual({
-        presence: "optional",
-        image: "ignored",
-      });
-      expect(entry.gateIgnore).toBe(true);
-      expect(entry.autoUpdates).toEqual({ staging: "unmanaged" });
-      expect(entry.environments.staging.probe).toBe(false);
-    }
   });
 });

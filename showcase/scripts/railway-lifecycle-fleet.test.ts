@@ -40,12 +40,6 @@ const ACTIVE = {
   ],
 };
 const STAGING_ONLY_IDS = {
-  "showcase-intelligence-api": "2cf17267-31c4-4e92-8270-5ad92bd7ad19",
-  "showcase-intelligence-composite": "70b24c88-81a5-469d-ae57-3df0daea2b3c",
-  "showcase-intelligence-gateway": "f2eec3fd-d841-481b-9a9d-c8fd94c27870",
-  "showcase-intelligence-gateway-proxy": "12513b2b-e368-4f7a-8141-1c28ab4f6f09",
-  "showcase-intelligence-postgres": "6c2d2998-e7ae-413d-997d-7277f9fd6e07",
-  "showcase-intelligence-redis": "7b99fa95-2124-4d19-838a-652464e351da",
   "docs-preview": "a5ff33b4-8b8d-4fbc-94b1-177374464bb8",
 };
 
@@ -282,12 +276,12 @@ describe("permanent fleet lifecycle isolation", () => {
       expect(computePromoteClosure(Object.keys(SERVICES))).toEqual(
         emitted.closure,
       );
-      expect(Object.keys(SERVICES)).toHaveLength(53);
+      expect(Object.keys(SERVICES)).toHaveLength(47);
     },
   );
 
   it("keeps static staging-only identities and the emitted permanent closure unchanged", () => {
-    expect(Object.keys(SERVICES)).toHaveLength(53);
+    expect(Object.keys(SERVICES)).toHaveLength(47);
     expect(Object.hasOwn(SERVICES, TEMP_NAME)).toBe(false);
     expect(DISPOSABLE_LIFECYCLE_POLICY.approvedImages).not.toContain(IMAGE);
     for (const [name, id] of Object.entries(STAGING_ONLY_IDS)) {
