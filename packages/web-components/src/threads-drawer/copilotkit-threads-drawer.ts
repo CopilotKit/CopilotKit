@@ -9,8 +9,8 @@ import type { DrawerFilter, DrawerThread, LicensedDetail } from "./types";
 export const COPILOTKIT_THREADS_DRAWER_TAG =
   "copilotkit-threads-drawer" as const;
 
-/** Mobile breakpoint (px). At or below this width the drawer is a modal overlay. */
-const MOBILE_BREAKPOINT = 768;
+/** Mobile breakpoint (px). At or below this width the drawer is a modal overlay. Matches the 767px boundary used by react-core and vue. */
+const MOBILE_BREAKPOINT = 767;
 
 /**
  * Whether an inbound error message should surface an error state. Only a
