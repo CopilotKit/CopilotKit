@@ -246,6 +246,48 @@ describe("Learning results hierarchy", () => {
     view.remove();
   });
 
+  it("renders one evidence panel when a source Insight is also on the insights page", async () => {
+    const view = await renderResults();
+    view.snapshot = snapshot({
+      ...resultSnapshot,
+      skillsPage: {
+        ...resultSnapshot.skillsPage,
+        items: [
+          {
+            ...resultSnapshot.skillsPage.items[0]!,
+            sourceInsight: {
+              ...resultSnapshot.skillsPage.items[0]!.sourceInsight!,
+              id: "insight-1",
+            },
+          },
+        ],
+      },
+    });
+    await view.updateComplete;
+    view.shadowRoot!.querySelector<HTMLButtonElement>(".insight-row")!.click();
+    await view.updateComplete;
+
+    expect(view.shadowRoot!.querySelectorAll(".detail-panel")).toHaveLength(1);
+    expect(
+      view.shadowRoot!.querySelectorAll('[aria-label="Close evidence"]'),
+    ).toHaveLength(1);
+    view.remove();
+  });
+
+  it("still opens evidence for a source Insight that is off the insights page", async () => {
+    const view = await renderResults();
+    view
+      .shadowRoot!.querySelector<HTMLButtonElement>(".skill-lineage button")!
+      .click();
+    await view.updateComplete;
+
+    expect(view.shadowRoot!.querySelectorAll(".detail-panel")).toHaveLength(1);
+    expect(view.shadowRoot!.querySelector(".detail-panel p")?.textContent).toBe(
+      "Escalations succeed with a decision summary.",
+    );
+    view.remove();
+  });
+
   it("keeps unavailable evidence inert and preserves the unnamed accessible Thread fallback", async () => {
     const view = await renderResults();
     view.snapshot = snapshot({

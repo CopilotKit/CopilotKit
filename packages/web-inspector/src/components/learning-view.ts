@@ -1690,7 +1690,14 @@ export class CpkLearningView extends LitElement {
           : nothing
       }
       ${this.renderSkills(snapshot)}
-      ${sourceInsight ? this.renderEvidence(sourceInsight) : nothing}
+      ${
+        sourceInsight &&
+        !snapshot.insightsPage.items.some(
+          (item) => item.id === sourceInsight.id,
+        )
+          ? this.renderEvidence(sourceInsight)
+          : nothing
+      }
       ${this.renderInsights(snapshot)}
     `;
   }
