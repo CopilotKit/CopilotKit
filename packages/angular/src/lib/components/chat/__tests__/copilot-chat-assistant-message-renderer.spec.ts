@@ -31,10 +31,11 @@ vi.mock("dompurify", async (importOriginal) => {
   return { ...actual, default: factory };
 });
 
-function createRenderer(content: string) {
+function createRenderer(content: string, textPolicy = false) {
   TestBed.resetTestingModule();
   const fixture = TestBed.createComponent(CopilotChatAssistantMessageRenderer);
   fixture.componentRef.setInput("content", content);
+  fixture.componentRef.setInput("textPolicy", textPolicy);
   fixture.detectChanges();
   const root = fixture.nativeElement.querySelector("div") as HTMLElement;
   return { fixture, root };
@@ -92,6 +93,40 @@ describe("CopilotChatAssistantMessageRenderer markdown", () => {
     );
     expect(boxes.map((box) => box.checked)).toEqual([true, false]);
     expect(boxes.every((box) => box.disabled)).toBe(true);
+  });
+
+  it("keeps images and relative links under the chat policy", () => {
+    const root = render(
+      "![chart](https://example.com/i.png) [local](/settings)",
+    );
+    expect(root.querySelector("img")?.getAttribute("src")).toBe(
+      "https://example.com/i.png",
+    );
+    const link = root.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe("/settings");
+    expect(link.hasAttribute("target")).toBe(false);
+  });
+
+  it("loads no passive resources and only follows safe links under the text policy", () => {
+    const { root } = createRenderer(
+      "![chart](https://tracker.example/pixel.png)\n\n" +
+        '<video src="https://tracker.example/v.mp4" poster="https://tracker.example/p.png"></video>\n\n' +
+        '<span style="background-image: url(https://tracker.example/bg.png)">styled</span>\n\n' +
+        "[local](/settings) [docs](https://example.com/docs) [mail](mailto:a@example.com)",
+      true,
+    );
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector("video")).toBeNull();
+    expect(root.textContent).toContain("chart");
+    expect(root.querySelector("[style]")).toBeNull();
+    const [local, docs, mail] = [...root.querySelectorAll("a")];
+    expect(local?.textContent).toBe("local");
+    expect(local?.hasAttribute("href")).toBe(false);
+    expect(docs?.getAttribute("href")).toBe("https://example.com/docs");
+    expect(docs?.getAttribute("target")).toBe("_blank");
+    expect(docs?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(mail?.getAttribute("href")).toBe("mailto:a@example.com");
+    expect(mail?.getAttribute("target")).toBe("_blank");
   });
 
   it("replaces the rendered output when content changes", () => {

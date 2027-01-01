@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defined, layoutStyle, px, radiusStyle } from "../style-helpers";
+import { underlineToHtml } from "../text";
 import { faviconSrc, hostOf, openUrl, safeHref } from "../url";
 import {
   chartConfig,
@@ -403,5 +404,46 @@ describe("isValidMarker and isMapLibre", () => {
     expect(isMapLibre({ Map: class {} })).toBe(true);
     expect(isMapLibre({ Map: "not a constructor" })).toBe(false);
     expect(isMapLibre(null)).toBe(false);
+  });
+});
+
+describe("underlineToHtml", () => {
+  it("underlines prose after a literal ]( with no opening bracket", () => {
+    // Only a real link (an open "[" label) parks its destination; a
+    // bare "](" is prose.
+    expect(underlineToHtml("- literal ](++yes++)")).toBe(
+      "- literal ](<u>yes</u>)",
+    );
+    expect(
+      underlineToHtml("- [x](https://example.com/++a++) and ++yes++"),
+    ).toBe("- [x](https://example.com/++a++) and <u>yes</u>");
+  });
+
+  it("keeps angle-bracket destinations whole, with no placeholder left", () => {
+    // The "<...>" of an angle-bracket destination is not an autolink to
+    // park on its own; nesting the placeholders left a private-use
+    // marker in the output.
+    const out = underlineToHtml(
+      "- [link](<https://example.com/page>)\n" +
+        "- ![alt](<https://example.com/i.png>)\n" +
+        "- ++yes++",
+    );
+    expect(out).toBe(
+      "- [link](<https://example.com/page>)\n" +
+        "- ![alt](<https://example.com/i.png>)\n" +
+        "- <u>yes</u>",
+    );
+    expect(out).not.toContain("\uE000");
+  });
+
+  it("does not rescan the rest of the text for every unclosed ](", () => {
+    // Each candidate used to scan to the end looking for its ")",
+    // which is quadratic on inputs like these. The scan is linear
+    // now, so both finish as part of this test instead of taking
+    // seconds; the text itself is unchanged.
+    const literal = "## X\n" + "](".repeat(20000);
+    const unclosed = "## X\n" + "[x](".repeat(20000);
+    expect(underlineToHtml(literal)).toBe(literal);
+    expect(underlineToHtml(unclosed)).toBe(unclosed);
   });
 });

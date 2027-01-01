@@ -3,6 +3,7 @@ import type { HLJSApi } from "highlight.js";
 import type { KatexOptions } from "katex";
 import DOMPurify from "dompurify";
 import { completePartialMarkdown } from "@copilotkit/core";
+import { safeHref } from "@copilotkit/shared/generative-ui";
 
 /**
  * DOMPurify instance owned by this module, or undefined without a DOM. The
@@ -190,6 +191,87 @@ function highlightCode(code: HTMLElement): string {
 }
 
 /**
+ * Applies the standard Text resource and link policy to a sanitized
+ * fragment, before it is inserted into the document, so nothing in it
+ * can start a request on its own. A standard Text is generated content
+ * in a surface, not a chat message or an explicit Markdown component:
+ * before block markdown, it could only show text, formatting and
+ * click-activated links. So images become their alt text, other
+ * passive resources (video, audio, frames, embeds, style `url(...)`)
+ * are removed, form controls go (task-list checkboxes stay), and the
+ * only navigation left is a link `safeHref` allows (http, https or
+ * mailto), opening in a new tab. A relative or otherwise unsafe link
+ * keeps its label and loses its `href`, as on the inline path.
+ */
+function applyTextPolicy(fragment: DocumentFragment): void {
+  for (const img of fragment.querySelectorAll("img")) {
+    img.replaceWith(
+      img.ownerDocument.createTextNode(img.getAttribute("alt") ?? ""),
+    );
+  }
+  for (const el of fragment.querySelectorAll(
+    "source, track, iframe, embed, link, meta, base, area, select, textarea",
+  )) {
+    el.remove();
+  }
+  for (const input of fragment.querySelectorAll("input")) {
+    if (input.getAttribute("type") !== "checkbox") input.remove();
+  }
+  // Unwrap what can hold fallback text; the resource itself is gone.
+  for (const el of fragment.querySelectorAll(
+    "video, audio, picture, object, form, button",
+  )) {
+    el.replaceWith(...Array.from(el.childNodes));
+  }
+  for (const el of fragment.querySelectorAll("*")) {
+    for (const name of [
+      "src",
+      "srcset",
+      "imagesrcset",
+      "poster",
+      "background",
+      "ping",
+      "data",
+      "action",
+      "formaction",
+      "longdesc",
+      "dynsrc",
+      "lowsrc",
+      "manifest",
+      "codebase",
+      "archive",
+      "classid",
+    ]) {
+      el.removeAttribute(name);
+    }
+    // Only an anchor may carry an href; an SVG <use> or <image> href
+    // would fetch without a click.
+    if (el.tagName.toLowerCase() !== "a") {
+      el.removeAttribute("href");
+      el.removeAttribute("xlink:href");
+    }
+    const style = el.getAttribute("style");
+    if (style && /url\s*\(|image-set\s*\(/i.test(style)) {
+      el.removeAttribute("style");
+    }
+  }
+  for (const anchor of fragment.querySelectorAll("a")) {
+    const href = anchor.getAttribute("href");
+    const safe = href === null ? undefined : safeHref(href);
+    if (safe) {
+      anchor.removeAttribute("xlink:href");
+      anchor.setAttribute("href", safe);
+      anchor.setAttribute("target", "_blank");
+      anchor.setAttribute("rel", "noopener noreferrer");
+    } else {
+      anchor.removeAttribute("href");
+      anchor.removeAttribute("xlink:href");
+      anchor.removeAttribute("target");
+    }
+  }
+}
+
+/**
  * Renders possibly incomplete (streaming) markdown into sanitized DOM nodes,
  * with math and highlighted code. `decorateCodeBlock` is called for each code
  * block so the caller can add its own UI around it.
@@ -200,11 +282,15 @@ function highlightCode(code: HTMLElement): string {
 export function renderMarkdown(
   content: string,
   decorateCodeBlock: (code: HTMLElement, language: string) => void,
+  options?: { textPolicy?: boolean },
 ): DocumentFragment | string {
   const source = completePartialMarkdown(content);
   const fragment = sanitizeHtml(marked.parse(source) as string);
   if (!fragment) {
     return source;
+  }
+  if (options?.textPolicy) {
+    applyTextPolicy(fragment);
   }
   for (const code of Array.from(
     fragment.querySelectorAll<HTMLElement>("pre > code"),

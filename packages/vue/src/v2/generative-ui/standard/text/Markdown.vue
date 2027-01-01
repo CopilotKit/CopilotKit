@@ -4,6 +4,7 @@ import type { z } from "zod";
 import type { markdownSchema } from "@copilotkit/shared/generative-ui";
 import { useKatexStyles } from "../../../hooks/use-katex-styles";
 import { useStandardStyles } from "../../standard-styles";
+import { rehypeUnderline } from "./underline";
 
 defineOptions({ name: "CopilotGenerativeUIMarkdown" });
 
@@ -20,6 +21,11 @@ defineProps<{
   text: MarkdownProps["text"];
   /** Default false. */
   streaming?: MarkdownProps["streaming"];
+  /**
+   * Render the Text inline `++underline++` syntax. Internal: only the
+   * Text block path sets it, so Markdown itself stays plain GFM.
+   */
+  underline?: boolean;
 }>();
 
 useStandardStyles();
@@ -28,6 +34,10 @@ useKatexStyles();
 
 <template>
   <div class="a2ui-markdown" data-a2ui-std="">
-    <StreamMarkdown :content="text" :parse-incomplete-markdown="streaming" />
+    <StreamMarkdown
+      :content="text"
+      :parse-incomplete-markdown="streaming"
+      :rehype-plugins="underline ? [rehypeUnderline] : []"
+    />
   </div>
 </template>

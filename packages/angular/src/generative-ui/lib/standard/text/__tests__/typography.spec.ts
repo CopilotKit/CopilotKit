@@ -164,6 +164,103 @@ describe("standard text", () => {
     expect(text?.querySelector("span")?.textContent).toBe("Pro");
   });
 
+  it("accepts the A2UI Text variant and renders headings and lists as block markdown", () => {
+    const view = renderSurface(ui, [
+      { id: "root", component: "Column", children: ["t", "h", "b", "c"] },
+      { id: "t", component: "Text", text: "Updated just now", variant: "caption" },
+      { id: "h", component: "Text", text: "## Your flights", variant: "body" },
+      { id: "b", component: "Text", text: "- ++one++\n- ++a+b++" },
+      {
+        id: "c",
+        component: "Text",
+        text: "## Example\n\n~~~\n~~~not-a-close\n++x++\n~~~",
+      },
+    ]);
+    const caption = byText(view.container, "Updated just now");
+    expect(caption.style.fontSize).toBe("0.875em");
+    expect(caption.style.color).toContain("--a2ui-color-text-secondary");
+    expect(view.container.querySelector("h2")?.textContent).toContain("Your flights");
+    expect([...view.container.querySelectorAll("ul li")].map((li) => li.textContent)).toEqual([
+      "one",
+      "a+b",
+    ]);
+    expect(view.container.textContent).not.toContain("##");
+    // The ++underline++ inline syntax survives the block path.
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "one",
+      "a+b",
+    ]);
+    // "~~~not-a-close" does not close the fence (CommonMark), so the
+    // ++x++ inside stays literal code instead of becoming an underline.
+    const code = view.container.querySelector("pre code");
+    expect(code?.textContent).toContain("~~~not-a-close");
+    expect(code?.textContent).toContain("++x++");
+    expect(code?.querySelector("u")).toBeNull();
+  });
+
+  it("keeps ++ markers in link destinations literal on the block path", () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text: "- [link](https://example.com/++a++)\n- ++yes++ and [docs](https://example.com/++b++)",
+      },
+    ]);
+    // The destinations are not prose: rewriting them would point the
+    // links at a different resource. Prose still underlines.
+    expect(
+      [...view.container.querySelectorAll("a")].map((a) =>
+        a.getAttribute("href"),
+      ),
+    ).toEqual(["https://example.com/++a++", "https://example.com/++b++"]);
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "yes",
+    ]);
+  });
+
+  it("underlines after a literal ]( and keeps angle-bracket destinations on the block path", () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text: "- literal ](++yes++)\n- [link](<https://example.com/page>)",
+      },
+    ]);
+    // The bare "](" has no opening "[", so it is prose and underlines;
+    // the angle-bracket destination stays whole, with no placeholder
+    // marker leaking into the rendered text.
+    expect([...view.container.querySelectorAll("u")].map((u) => u.textContent)).toEqual([
+      "yes",
+    ]);
+    const link = view.container.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe("https://example.com/page");
+    expect(view.container.textContent).not.toContain("\uE000");
+  });
+
+  it("loads no images and follows no relative links on the block path", () => {
+    const view = renderSurface(ui, [
+      {
+        id: "root",
+        component: "Text",
+        text:
+          "- ![chart](https://tracker.example/pixel.png)\n" +
+          '- <img src="https://tracker.example/raw.png" alt="raw">\n' +
+          "- [local](/settings) and [docs](https://example.com/docs)",
+      },
+    ]);
+    // A Text keeps the inline path's boundary: no passive fetch, and
+    // only safe links, in a new tab. The image alt text stays.
+    expect(view.container.querySelector("img")).toBeNull();
+    expect(view.container.textContent).toContain("chart");
+    expect(view.container.textContent).toContain("raw");
+    const [local, docs] = [...view.container.querySelectorAll("a")];
+    expect(local?.textContent).toBe("local");
+    expect(local?.hasAttribute("href")).toBe(false);
+    expect(docs?.getAttribute("href")).toBe("https://example.com/docs");
+    expect(docs?.getAttribute("target")).toBe("_blank");
+    expect(docs?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
   it("renders Badge, Bold, Code and a safe Link", () => {
     const view = renderSurface(ui, [
       {
