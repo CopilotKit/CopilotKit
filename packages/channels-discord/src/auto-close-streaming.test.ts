@@ -182,4 +182,42 @@ describe("autoCloseOpenMarkdown", () => {
       "**Bold opener** and `code` and *italic* and `unclosed inline`",
     );
   });
+
+  // ── Literal markers ──────────────────────────────────────────────
+  it.each([
+    "Set the user_id field",
+    "2 * 3 = 6",
+    "* one\n* two\n* three",
+    "* **Name**: Ada",
+    "$5* per seat",
+    "see note*.",
+    "the user\\_id field",
+    "Use user_id in **config**",
+    "Rename _user_id to account",
+    "Call _get_name() first",
+    "_user_id_ in italics",
+    "*a\\\\* after",
+    "x𝐀_𝐁y",
+    "_a x_𝐁y_",
+    "`width`*`height` in px",
+    "*see `a`*",
+  ])("leaves literal `*` and `_` alone: %j", (text) => {
+    expect(autoCloseOpenMarkdown(text)).toBe(text);
+  });
+
+  it.each([
+    "__user_id is _required___",
+    "__user_id is _required___ ok",
+    "**bold *both***",
+    "***both*** ok",
+  ])("adds nothing after a closing run of three: %j", (text) => {
+    expect(autoCloseOpenMarkdown(text)).toBe(text);
+  });
+
+  it("still closes emphasis that contains a literal marker", () => {
+    expect(autoCloseOpenMarkdown("_the user_id field")).toBe(
+      "_the user_id field_",
+    );
+    expect(autoCloseOpenMarkdown("* *2 * 3")).toBe("* *2 * 3*");
+  });
 });

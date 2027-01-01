@@ -105,14 +105,17 @@ export function autoCloseOpenMarkdown(text: string): string {
  */
 function scanBracketStack(text: string): string[] {
   const stack: string[] = [];
-  const tryToggle = (m: string) => {
+  const tryToggle = (m: string, canOpen = true) => {
     if (stack[stack.length - 1] === m) stack.pop();
-    else stack.push(m);
+    else if (canOpen) stack.push(m);
   };
 
   let i = 0;
   while (i < text.length) {
-    if (text.startsWith("**", i)) {
+    if (closesSingleFirst(text, i, stack[stack.length - 1])) {
+      stack.pop();
+      i += 1;
+    } else if (text.startsWith("**", i)) {
       tryToggle("**");
       i += 2;
     } else if (text.startsWith("__", i)) {
@@ -121,11 +124,10 @@ function scanBracketStack(text: string): string[] {
     } else if (text.startsWith("~~", i)) {
       tryToggle("~~");
       i += 2;
-    } else if (text[i] === "*") {
-      tryToggle("*");
-      i += 1;
-    } else if (text[i] === "_") {
-      tryToggle("_");
+    } else if (text[i] === "*" || text[i] === "_") {
+      if (!isLiteralMarker(text, i)) {
+        tryToggle(text[i]!, canOpenEmphasis(text, i));
+      }
       i += 1;
     } else {
       i += 1;
@@ -142,6 +144,63 @@ function scanBracketStack(text: string): string[] {
   }
 
   return stack;
+}
+
+/**
+ * True when a run of three or more at `i` closes the open single marker `top`
+ * before the double one around it, as in `***both***` or `__bold _both___`.
+ */
+function closesSingleFirst(
+  text: string,
+  i: number,
+  top: string | undefined,
+): boolean {
+  if (top !== "*" && top !== "_") return false;
+  return text.startsWith(top.repeat(3), i) && /\S/.test(text[i - 1] ?? " ");
+}
+
+/**
+ * True when the lone `*` or `_` at `i` is plain text rather than emphasis:
+ * escaped, surrounded by whitespace (`2 * 3`, a `* ` bullet), or an underscore
+ * inside a word (`user_id`).
+ */
+function isLiteralMarker(text: string, i: number): boolean {
+  const prev = text[i - 1] ?? " ";
+  const next = text[i + 1];
+  // An even run of backslashes is escaped backslashes, not an escaped marker.
+  let backslashes = 0;
+  while (text[i - 1 - backslashes] === "\\") backslashes += 1;
+  if (backslashes % 2 === 1) return true;
+  if (next === undefined) return false;
+  if (/\s/.test(prev) && /\s/.test(next)) return true;
+  return text[i] === "_" && wordCharBefore(text, i) && wordCharAfter(text, i);
+}
+
+/**
+ * True when the lone marker at `i` can open emphasis. One at the end of a word
+ * (`5* per seat`, `see note*.`) cannot, nor can the first underscore of a name
+ * like `_user_id`, nor one directly between two code spans. A `*` that ends the
+ * text can: a long reply may be split right after its opener.
+ */
+function canOpenEmphasis(text: string, i: number): boolean {
+  if (/^_[\p{L}\p{N}]+_[\p{L}\p{N}]/u.test(text.slice(i))) return false;
+  if (text[i - 1] === SENTINEL_INLINE && text[i + 1] === SENTINEL_INLINE) {
+    return false;
+  }
+  const atEnd = i === text.length - 1;
+  if (wordCharBefore(text, i)) {
+    return text[i] === "*" && (atEnd || wordCharAfter(text, i));
+  }
+  return atEnd || !/\s/.test(text[i + 1]!);
+}
+
+// Two code units on each side, so a letter stored as a surrogate pair counts.
+function wordCharBefore(text: string, i: number): boolean {
+  return /[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, i - 2), i));
+}
+
+function wordCharAfter(text: string, i: number): boolean {
+  return /^[\p{L}\p{N}]/u.test(text.slice(i + 1, i + 3));
 }
 
 function hasContentAfterMarker(tail: string, marker: string): boolean {

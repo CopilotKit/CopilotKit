@@ -77,6 +77,24 @@ describe("createRunRenderer", () => {
     expect(fake.updates.at(-1)?.text).toBe("ECHO");
   });
 
+  it("commits a reply with snake_case and `*` bullets without stray markers", async () => {
+    const fake = makeFakeClient();
+    const { subscriber: sub } = createRunRenderer({
+      transport: fake.transport,
+      target: { channel: "D1" },
+    });
+    await sub.onTextMessageStartEvent!({
+      event: { messageId: "m1", role: "assistant" },
+    } as never);
+    sub.onTextMessageContentEvent!({
+      event: { messageId: "m1", delta: "Set user_id:\n* first" },
+    } as never);
+    await sub.onTextMessageEndEvent!({ event: { messageId: "m1" } } as never);
+    expect((fake.updates.at(-1) ?? fake.posts.at(-1))?.text).toBe(
+      "Set user_id:\n•  first",
+    );
+  });
+
   it("posts placeholder with thread_ts for thread replies, none for DMs (only on first content)", async () => {
     const fake = makeFakeClient();
     const { subscriber: dm } = createRunRenderer({
