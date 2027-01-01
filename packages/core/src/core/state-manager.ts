@@ -3,8 +3,6 @@ import type {
   Message,
   State,
   RunAgentInput,
-  StateSnapshotEvent,
-  StateDeltaEvent,
   MessagesSnapshotEvent,
   TextMessageStartEvent,
   ToolCallResultEvent,
@@ -384,13 +382,17 @@ export class StateManager {
         }
         events.set(event.toolCallId, event);
       },
-      onStateSnapshotEvent: ({ event, input, state }) => {
+      onStateChanged: ({ state, input }) => {
         if (revoked) return;
-        this.handleStateSnapshot(agent, event, effectiveInput(input), state);
-      },
-      onStateDeltaEvent: ({ event, input, state }) => {
-        if (revoked) return;
-        this.handleStateDelta(agent, event, effectiveInput(input), state);
+        // Before RUN_STARTED, `subRunId` still names the previous logical run
+        // (for example during initialization of the next run). Remapping the
+        // new run's input there would overwrite the previous run's saved
+        // state. Only remap once the current run has started.
+        const stateInput =
+          input && !runFinished && subRunId !== undefined
+            ? effectiveInput(input)
+            : input;
+        this.handleStateChanged(agent, stateInput, state);
       },
       onTextMessageStartEvent: ({ event, input }) => {
         if (revoked) return;
@@ -460,7 +462,7 @@ export class StateManager {
     runId: string,
   ): State | undefined {
     const state = this.stateByRun.get(agentId)?.get(threadId)?.get(runId);
-    if (!state) return undefined;
+    if (state === undefined) return undefined;
     // Return a deep copy to prevent mutations
     return JSON.parse(JSON.stringify(state));
   }
@@ -522,7 +524,7 @@ export class StateManager {
     // initial-state-less run would cause getStateByRun to return {} instead
     // of undefined, breaking renderers that rely on undefined to mean "no
     // state snapshot received yet".
-    if (state && Object.keys(state).length > 0) {
+    if (this.hasPersistableState(state)) {
       this.saveState(agent.agentId, threadId, runId, state);
     }
   }
@@ -539,41 +541,44 @@ export class StateManager {
 
     const { threadId, runId } = input;
     this.activeRun.delete(`${agent.agentId}:${threadId}`);
-    if (state && Object.keys(state).length > 0) {
+    if (this.hasPersistableState(state)) {
       this.saveState(agent.agentId, threadId, runId, state);
     }
   }
 
   /**
-   * Handle state snapshot event
+   * A state value can legitimately be falsy (for example a JSON Patch that
+   * replaces the root with `false`). Only an absent value, or the empty object
+   * used by an initial-state-less run, means "no state yet".
    */
-  private handleStateSnapshot(
-    agent: AbstractAgent,
-    event: StateSnapshotEvent,
-    input: RunAgentInput,
-    state: State,
-  ): void {
-    if (!agent.agentId) return;
-
-    const { threadId, runId } = input;
-    // Merge snapshot into current state
-    const mergedState = { ...state, ...event.snapshot };
-    this.saveState(agent.agentId, threadId, runId, mergedState);
+  private hasPersistableState(state: State): boolean {
+    return (
+      state !== undefined &&
+      state !== null &&
+      (typeof state !== "object" || Object.keys(state).length > 0)
+    );
   }
 
   /**
-   * Handle state delta event
+   * Handle a committed state change.
+   *
+   * Subscribers receive STATE_SNAPSHOT / STATE_DELTA before the upstream
+   * pipeline applies them. Persisting there would save state that a later
+   * subscriber can still reject with `stopPropagation` (#8193). The
+   * `onStateChanged` notification fires only after the state is committed.
    */
-  private handleStateDelta(
+  private handleStateChanged(
     agent: AbstractAgent,
-    event: StateDeltaEvent,
-    input: RunAgentInput,
+    input: RunAgentInput | undefined,
     state: State,
   ): void {
     if (!agent.agentId) return;
 
-    const { threadId, runId } = input;
-    // State is already updated by the agent, just save it
+    const threadId = input?.threadId ?? agent.threadId;
+    const runId =
+      input?.runId ?? this.activeRun.get(`${agent.agentId}:${threadId}`);
+    if (!runId) return;
+
     this.saveState(agent.agentId, threadId, runId, state);
   }
 
