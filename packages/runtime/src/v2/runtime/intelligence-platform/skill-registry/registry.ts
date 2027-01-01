@@ -5,7 +5,11 @@ import type {
 } from "../learned-skills";
 import { createHash } from "node:crypto";
 import { resolveRegistryConfig } from "./config";
-import type { SingleContainerConfig, SkillRegistryOptions } from "./config";
+import type {
+  RegistryConfig,
+  SingleContainerConfig,
+  SkillRegistryOptions,
+} from "./config";
 import { SkillDeliveryError, invalidSnapshot } from "./errors";
 import type { SkillDeliveryErrorCode } from "./errors";
 import { validateSnapshot } from "./snapshot";
@@ -48,6 +52,10 @@ function deliveryError(error: unknown): SkillDeliveryError {
   );
 }
 
+type SnapshotLoader = (
+  request: GetLearnedSkillsSnapshotRequest,
+) => Promise<LearnedSkillsSnapshotResult>;
+
 /** Internal registry shared by framework adapters; public API is framework-native. */
 class SingleContainerRegistry {
   readonly #config: SingleContainerConfig;
@@ -60,9 +68,7 @@ class SingleContainerRegistry {
 
   constructor(
     config: SingleContainerConfig,
-    private readonly fetchSnapshot = (
-      request: GetLearnedSkillsSnapshotRequest,
-    ) => config.client.getLearnedSkillsSnapshot(request),
+    private readonly fetchSnapshot: SnapshotLoader,
   ) {
     this.#config = config;
   }
@@ -207,15 +213,13 @@ class SingleContainerRegistry {
 }
 
 /** Coalesce refreshes from this registry into one request in the next microtask. */
-function batchLoader(client: CopilotKitIntelligence) {
+function batchLoader(client: CopilotKitIntelligence): SnapshotLoader {
   let pending: {
     request: GetLearnedSkillsSnapshotRequest;
     resolve: (value: LearnedSkillsSnapshotResult) => void;
     reject: (error: unknown) => void;
   }[] = [];
-  return (
-    request: GetLearnedSkillsSnapshotRequest,
-  ): Promise<LearnedSkillsSnapshotResult> =>
+  return (request) =>
     new Promise((resolve, reject) => {
       pending.push({ request, resolve, reject });
       if (pending.length !== 1) return;
@@ -250,6 +254,14 @@ function batchLoader(client: CopilotKitIntelligence) {
     });
 }
 
+/** A custom source has no batch call; it loads each container on its own. */
+function snapshotLoader(config: RegistryConfig): SnapshotLoader {
+  const { client, source } = config;
+  if (source) return (request) => source.getSnapshot(request);
+  if (config.containers) return batchLoader(client);
+  return (request) => client.getLearnedSkillsSnapshot(request);
+}
+
 /** Compose independent container caches into one immutable invocation snapshot. */
 export class SkillRegistry {
   readonly #sources: readonly {
@@ -264,34 +276,35 @@ export class SkillRegistry {
   constructor(options: SkillRegistryOptions = {}) {
     const config = resolveRegistryConfig(options);
     this.#multiple = config.containers !== undefined;
-    const fetchBatch = batchLoader(config.client);
+    const fetchSnapshot = snapshotLoader(config);
     this.#sources =
       config.containers !== undefined
         ? config.containers.map(({ id, revision }) => ({
             id,
             registry: new SingleContainerRegistry(
               Object.freeze({
-                client: config.client,
                 freshnessWindowMs: config.freshnessWindowMs,
                 requestTimeoutMs: config.requestTimeoutMs,
                 debug: config.debug,
                 containerId: id,
                 ...(revision !== undefined ? { revision } : {}),
               }),
-              fetchBatch,
+              fetchSnapshot,
             ),
           }))
         : [
             {
               id: config.containerId!,
-              registry: new SingleContainerRegistry({
-                client: config.client,
-                containerId: config.containerId!,
-                revision: config.revision,
-                freshnessWindowMs: config.freshnessWindowMs,
-                requestTimeoutMs: config.requestTimeoutMs,
-                debug: config.debug,
-              }),
+              registry: new SingleContainerRegistry(
+                {
+                  containerId: config.containerId!,
+                  revision: config.revision,
+                  freshnessWindowMs: config.freshnessWindowMs,
+                  requestTimeoutMs: config.requestTimeoutMs,
+                  debug: config.debug,
+                },
+                fetchSnapshot,
+              ),
             },
           ];
   }

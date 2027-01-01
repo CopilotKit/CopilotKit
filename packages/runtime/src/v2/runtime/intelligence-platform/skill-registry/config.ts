@@ -1,10 +1,8 @@
 import { CopilotKitIntelligence } from "../client";
+import type { LearnedSkillsSource } from "../learned-skills";
 import { SkillDeliveryError } from "./errors";
 
 export interface SkillRegistryCommonOptions {
-  client?: CopilotKitIntelligence;
-  apiKey?: string;
-  apiUrl?: string;
   freshnessWindowMs?: number;
   requestTimeoutMs?: number;
   debug?: boolean;
@@ -15,19 +13,53 @@ export interface SkillRegistryContainer {
   readonly revision?: string;
 }
 
-/** Legacy selection and explicit multi-container selection cannot be combined. */
+interface MultipleContainerSelection {
+  containers: readonly SkillRegistryContainer[];
+  containerId?: never;
+  revision?: never;
+}
+
+/** Load snapshots from Intelligence. This is the default. */
+interface IntelligenceConnectionOptions {
+  client?: CopilotKitIntelligence;
+  apiKey?: string;
+  apiUrl?: string;
+  source?: never;
+}
+
+/** Load snapshots from a custom store. Intelligence environment is not read. */
+interface CustomSourceOptions {
+  source: LearnedSkillsSource;
+  client?: never;
+  apiKey?: never;
+  apiUrl?: never;
+}
+
+/**
+ * Legacy selection and explicit multi-container selection cannot be combined.
+ * Neither can a custom source and an Intelligence connection. A custom source
+ * has no environment defaults, so it needs an explicit container.
+ */
 export type SkillRegistryOptions = SkillRegistryCommonOptions &
   (
-    | { containerId?: string; revision?: string; containers?: never }
-    | {
-        containers: readonly SkillRegistryContainer[];
-        containerId?: never;
-        revision?: never;
-      }
+    | (IntelligenceConnectionOptions &
+        (
+          | { containerId?: string; revision?: string; containers?: never }
+          | MultipleContainerSelection
+        ))
+    | (CustomSourceOptions &
+        (
+          | { containerId: string; revision?: string; containers?: never }
+          | MultipleContainerSelection
+        ))
   );
 
+/** Exactly one of an Intelligence client or a custom source. */
+type RegistryConnection =
+  | { readonly client: CopilotKitIntelligence; readonly source?: never }
+  | { readonly source: LearnedSkillsSource; readonly client?: never };
+
 interface RegistryCommonConfig {
-  readonly client: CopilotKitIntelligence;
   readonly freshnessWindowMs: number;
   readonly requestTimeoutMs: number;
   readonly debug: boolean;
@@ -39,13 +71,15 @@ export type SingleContainerConfig = RegistryCommonConfig & {
   readonly containers?: never;
 };
 
-export type RegistryConfig =
-  | SingleContainerConfig
-  | (RegistryCommonConfig & {
-      readonly containers: readonly SkillRegistryContainer[];
-      readonly containerId?: never;
-      readonly revision?: never;
-    });
+export type RegistryConfig = RegistryConnection &
+  (
+    | SingleContainerConfig
+    | (RegistryCommonConfig & {
+        readonly containers: readonly SkillRegistryContainer[];
+        readonly containerId?: never;
+        readonly revision?: never;
+      })
+  );
 
 /** Resolve once. Never retain the options object, environment, or a second key. */
 export function resolveRegistryConfig(
@@ -53,6 +87,7 @@ export function resolveRegistryConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): RegistryConfig {
   try {
+    const customSource = options.source;
     const multiple = options.containers !== undefined;
     if (
       multiple &&
@@ -60,13 +95,13 @@ export function resolveRegistryConfig(
     ) {
       throw new SkillDeliveryError("INVALID_CONFIG", false);
     }
-    const containerId = multiple
-      ? undefined
-      : (options.containerId ??
-        environment.CPK_INTELLIGENCE_LEARNING_CONTAINER_ID);
-    const revision = multiple
-      ? undefined
-      : (options.revision ?? environment.CPK_INTELLIGENCE_SKILLS_REVISION);
+    // Environment defaults name an Intelligence container and revision. They
+    // must not select anything in a custom store.
+    const defaults = multiple || customSource !== undefined ? {} : environment;
+    const containerId =
+      options.containerId ?? defaults.CPK_INTELLIGENCE_LEARNING_CONTAINER_ID;
+    const revision =
+      options.revision ?? defaults.CPK_INTELLIGENCE_SKILLS_REVISION;
     let containers: readonly SkillRegistryContainer[] | undefined;
     if (multiple) {
       if (
@@ -120,7 +155,16 @@ export function resolveRegistryConfig(
     )
       throw new SkillDeliveryError("INVALID_CONFIG", false);
     let client = options.client;
-    if (client !== undefined) {
+    if (customSource !== undefined) {
+      if (
+        !customSource ||
+        typeof customSource.getSnapshot !== "function" ||
+        client !== undefined ||
+        options.apiKey !== undefined ||
+        options.apiUrl !== undefined
+      )
+        throw new SkillDeliveryError("INVALID_CONFIG", false);
+    } else if (client !== undefined) {
       if (
         !client ||
         typeof (multiple
@@ -155,7 +199,7 @@ export function resolveRegistryConfig(
       });
     }
     return Object.freeze({
-      client,
+      ...(customSource ? { source: customSource } : { client: client! }),
       ...(containers
         ? { containers }
         : {

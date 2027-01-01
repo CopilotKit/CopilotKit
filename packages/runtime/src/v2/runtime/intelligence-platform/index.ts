@@ -17,6 +17,7 @@ export {
   type GetLearnedSkillsSnapshotsRequest,
   type LearnedSkillsBatchResult,
   type LearnedSkillsSnapshotResult,
+  type LearnedSkillsSource,
 } from "./learned-skills";
 
 export type * as experimental from "./experimental";

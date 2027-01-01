@@ -84,6 +84,34 @@ describe("BuiltInAgent learned skills", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("delivers skills from a custom source without an Intelligence key", async () => {
+    vi.stubEnv("CPK_INTELLIGENCE_API_KEY", undefined);
+    const getSnapshot = vi.fn(async () => response());
+    const contexts: AgentFactoryContext[] = [];
+    const agent = new BuiltInAgent({
+      type: "custom",
+      learnedSkills: { source: { getSnapshot }, containerId: "support" },
+      factory: async function* (ctx) {
+        contexts.push(ctx);
+      },
+    });
+    await collectEvents(agent.run(createDefaultInput()));
+    // A clone shares the registry, so it uses the same cached snapshot.
+    await collectEvents(
+      agent.clone().run(createDefaultInput({ runId: "next" })),
+    );
+    expect(contexts).toHaveLength(2);
+    for (const { learnedSkills } of contexts) {
+      expect(learnedSkills.catalog).toContain("refund-policy");
+      expect(
+        await execute(learnedSkills.tools, "copilotkit_load_skill", {
+          skill_name: "refund-policy",
+        }),
+      ).toContain("published refund policy");
+    }
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   it("does not invoke a factory after immediate unsubscribe", async () => {
     const factory = vi.fn(async function* () {});
     const agent = new BuiltInAgent({ type: "custom", factory });

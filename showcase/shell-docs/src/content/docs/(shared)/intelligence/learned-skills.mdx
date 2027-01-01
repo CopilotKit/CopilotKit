@@ -488,6 +488,85 @@ await registry.initialize();
 
 For LangChain TypeScript, import `SkillRegistry` from `@copilotkit/intelligence-langgraph` and use the same configuration. Then pass the registry to the framework adapter shown above.
 
+## Load skills from your own store
+
+By default, the registry loads skills from Intelligence. If your reviewed skills are in a different store, such as a Git repository, set `source`. The registry keeps its cache, revision pins, timeout, and snapshot validation. BuiltInAgent and the TypeScript adapters for LangChain and Mastra accept this option.
+
+This example reads one directory for each skill, for example `skills/support/refund-policy/SKILL.md`. It uses `fflate` to make the ZIP file:
+
+```typescript title="skill-source.ts"
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import type { LearnedSkillsSource } from "@copilotkit/runtime/v2";
+import { zipSync } from "fflate";
+
+const sha256 = (bytes: Uint8Array) =>
+  createHash("sha256").update(bytes).digest("hex");
+const byBytes = (a: string, b: string) =>
+  Buffer.compare(Buffer.from(a), Buffer.from(b));
+
+export const skillSource: LearnedSkillsSource = {
+  async getSnapshot({ containerId, ifNoneMatch, signal }) {
+    const root = join("skills", containerId);
+    const files: Record<string, Uint8Array> = {};
+    const skills = [];
+    for (const name of (await readdir(root)).sort(byBytes)) {
+      signal?.throwIfAborted();
+      const bytes = new Uint8Array(await readFile(join(root, name, "SKILL.md")));
+      files[`${name}/SKILL.md`] = bytes;
+      skills.push({
+        name,
+        description: `Company guidance for ${name}.`,
+        files: [
+          { path: "SKILL.md", size: bytes.length, sha256: sha256(bytes) },
+        ],
+      });
+    }
+
+    const revision = sha256(Buffer.from(JSON.stringify(skills)));
+    files["manifest.json"] = new Uint8Array(
+      Buffer.from(JSON.stringify({ schemaVersion: 1, revision, skills })),
+    );
+    // A fixed date keeps the ETag the same when the skills do not change.
+    const bytes = zipSync(files, { mtime: "2000-01-01T00:00:00" });
+    const etag = `"${sha256(bytes)}"`;
+    if (etag === ifNoneMatch) return { status: "unchanged", revision, etag };
+    return {
+      status: "snapshot",
+      bytes,
+      revision,
+      etag,
+      contentType: "application/zip",
+    };
+  },
+};
+```
+
+Pass the source to your agent:
+
+```typescript
+const agent = new BuiltInAgent({
+  model: "openai/gpt-6-luna",
+  learnedSkills: { containerId: "support", source: skillSource },
+});
+```
+
+For LangChain and Mastra, pass the same two fields to `SkillRegistry`.
+
+The registry rejects a snapshot that does not follow these rules:
+
+- `etag` is the SHA-256 digest of the ZIP bytes, in lowercase hexadecimal and double quotes.
+- `manifest.json` contains `schemaVersion: 1`, the returned `revision`, and the list of skills. Each skill has a `name`, a `description`, and a list of files with `path`, `size`, and `sha256`.
+- Skills and their files are in byte order, by name and by path.
+- Each skill has a `SKILL.md` file. The ZIP contains only the manifest and the files in it.
+
+If you set a `revision` pin, the source receives it as `revision` and must return that revision. The example does not keep old revisions, so do not use a pin with it.
+
+With `source`, set `containerId` or `containers` in code. The registry does not read the Intelligence environment variables, and it rejects `client`, `apiKey`, and `apiUrl`. With `containers`, it calls `getSnapshot` one time for each container that needs a refresh.
+
+To block new invocations, throw `LearnedSkillsError` from `@copilotkit/runtime/v2` with a denial code, for example `new LearnedSkillsError("REVISION_REVOKED", false)`. The registry handles other errors as network failures and [keeps the previous snapshot](#failures-and-status).
+
 ## Make sure delivery works
 
 For framework adapters, this check requires automatic updates. Remove `revision` (or `Revision` in .NET) from the example and unset `CPK_INTELLIGENCE_SKILLS_REVISION`. A pinned adapter continues to use its selected revision after you publish a newer one.

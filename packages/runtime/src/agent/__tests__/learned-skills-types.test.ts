@@ -24,6 +24,7 @@ void immutableTools;
 import type {
   GetLearnedSkillsSnapshotsRequest,
   LearnedSkillsBatchResult,
+  LearnedSkillsSource,
 } from "../../v2";
 const batchRequest: GetLearnedSkillsSnapshotsRequest = {
   containers: [{ containerId: "support" }],
@@ -34,4 +35,12 @@ const batchResult: LearnedSkillsBatchResult = {
   revision: "r1",
   etag: '"etag"',
 };
-void [batchRequest, batchResult];
+// So is the type that a custom skill store implements.
+const customSource: LearnedSkillsSource = {
+  getSnapshot: async ({ revision = "r1" }) => ({
+    status: "unchanged",
+    revision,
+    etag: '"etag"',
+  }),
+};
+void [batchRequest, batchResult, customSource];

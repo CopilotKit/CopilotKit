@@ -21,6 +21,7 @@ export {
   type GetLearnedSkillsSnapshotsRequest,
   type LearnedSkillsBatchResult,
   type LearnedSkillsSnapshotResult,
+  type LearnedSkillsSource,
   type CopilotKitIntelligenceConfig,
   type CreateThreadRequest,
   type ThreadSummary,

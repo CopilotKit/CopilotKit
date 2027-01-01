@@ -67,6 +67,25 @@ export type LearnedSkillsSnapshotResult =
     }
   | { status: "unchanged"; revision: string; etag: string };
 
+/**
+ * Supplies learned-skill snapshots from a store other than Intelligence.
+ *
+ * The registry keeps its caching, revision pins, timeout, and snapshot
+ * validation. Throw a {@link LearnedSkillsError} to report a specific failure,
+ * such as `REVISION_REVOKED`. Any other error counts as a retryable
+ * `NETWORK_ERROR`, so a registry with a loaded snapshot keeps using it.
+ */
+export interface LearnedSkillsSource {
+  /**
+   * Load one container's snapshot. Return `unchanged` only when `ifNoneMatch`
+   * equals the current ETag. With several containers, the registry calls this
+   * once for each container that needs a refresh.
+   */
+  getSnapshot(
+    request: GetLearnedSkillsSnapshotRequest,
+  ): Promise<LearnedSkillsSnapshotResult>;
+}
+
 /** @internal */
 export function learnedSkillsResponseError(body: unknown): LearnedSkillsError {
   if (typeof body === "object" && body !== null && "error" in body) {
