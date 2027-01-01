@@ -21,8 +21,12 @@ describe("docs.copilotkit.ai search engine verification", () => {
       new URL("src/app/layout.tsx", shellDocs),
       "utf8",
     );
+    // The root metadata also holds the site-wide SEO fields, so the tokens
+    // can sit among other keys. A second `metadata` export would break the
+    // Next.js build, so the layout must have exactly one.
+    expect(layout.match(/export const metadata\b/g)).toHaveLength(1);
     expect(layout).toMatch(
-      /export const metadata: Metadata = \{\s*verification: \{\s*yandex: "06a3e0811089939b",\s*other: \{ "seznam-wmt": "7C3zsWQWm7ATjOy8LOhqLJgyf3Vck627" \},\s*\},\s*\};/,
+      /export const metadata: Metadata = \{[^]*?\n  verification: \{\s*yandex: "06a3e0811089939b",\s*other: \{ "seznam-wmt": "7C3zsWQWm7ATjOy8LOhqLJgyf3Vck627" \},\s*\},\n(?:[^]*?\n)?\};/,
     );
   });
 });
