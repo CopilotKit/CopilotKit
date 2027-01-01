@@ -483,6 +483,30 @@ describe("booking through the website", () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
+  test("a connection that never opened gives its shared booking slot back", async () => {
+    const { bookChannelDemo } = await loadProxy();
+    website(() => json(200, BOOKED));
+    for (let i = 0; i < 4; i++) {
+      expect((await bookChannelDemo(bookRequest(VALID))).status).toBe(200);
+    }
+    website(() => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("ECONNREFUSED"), {
+          code: "ECONNREFUSED",
+        }),
+      });
+    });
+    const unavailable = await bookChannelDemo(bookRequest(VALID));
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toEqual({
+      ok: false,
+      code: "unavailable",
+    });
+    // Nothing reached the website, so one of the five is still free.
+    website(() => json(200, BOOKED));
+    expect((await bookChannelDemo(bookRequest(VALID))).status).toBe(200);
+  });
+
   test("a reader over their own limit doesn't use up everyone's", async () => {
     const { bookChannelDemo } = await loadProxy();
     website(() => json(409, { ok: false, code: "slot_taken" }));

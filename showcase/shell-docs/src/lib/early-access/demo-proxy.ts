@@ -687,6 +687,12 @@ export async function bookChannelDemo(request: Request) {
     });
     const answer =
       code && PRE_CONNECTION_ERROR_CODES.has(code) ? UNAVAILABLE : UNCONFIRMED;
+    // A connection that never opened used none of the website's allowance;
+    // a timeout keeps its slot, since the booking may still have gone through.
+    if (answer === UNAVAILABLE) {
+      const i = sharedBookings.lastIndexOf(now);
+      if (i !== -1) sharedBookings.splice(i, 1);
+    }
     return respond(answer.status, answer.body);
   }
   const { status, body } = await readWebsiteBooking(response);
