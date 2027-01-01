@@ -35,7 +35,7 @@ There are two documentation domains — make sure your change goes to the right 
 
 Merged docs changes update [docs staging](https://docs.staging.copilotkit.ai). Production (`docs.copilotkit.ai`) updates when a maintainer merges the bot-opened `release/docs/prod` PR. Do not run **Showcase: Promote** for docs-only changes.
 
-- **AG-UI protocol docs** (docs.ag-ui.com) are authored upstream in [`ag-ui-protocol/ag-ui`](https://github.com/ag-ui-protocol/ag-ui), not in this repo. The `showcase/shell-docs/src/content/ag-ui/` copy is a downstream mirror.
+- **AG-UI protocol docs** (docs.ag-ui.com) are authored upstream in [`ag-ui-protocol/ag-ui`](https://github.com/ag-ui-protocol/ag-ui), not in this repo. CopilotKit does not keep a local mirror.
 
 # How do I make a code contribution?
 
