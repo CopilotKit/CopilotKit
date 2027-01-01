@@ -1,6 +1,8 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.core.event.RunErrorEvent;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.message.Role;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,37 +11,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;
 
-import static com.agui.server.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.toolCallResultEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Wire-shape contract for the terminal {@code RUN_ERROR} event.
+ * Wire-shape contract for the events the showcase streams, checked against the
+ * application context (the same {@link AgUiService} bean the SSE controllers use).
  *
  * <p>The AG-UI protocol's {@code RunErrorEventSchema} (see {@code @ag-ui/core})
  * requires the human-readable text in a <b>required {@code message} field</b>.
- * The AG-UI Java SDK's {@link com.agui.core.event.RunErrorEvent} stores it in
- * a field named {@code error}, which serializes as
- * {@code {"type":"RUN_ERROR","error":...}} — the CopilotKit frontend's zod
- * decode then fails with {@code invalid_type} at path {@code ["message"]} and
- * the chat surfaces a raw ZodError instead of the run-error banner (observed
- * on the mcp-apps and tool-rendering-custom-catchall demos whenever any agent
- * run errors).
- *
- * <p>{@link JacksonConfig} works around the SDK gap with a mixin registered
- * via a {@code Jackson2ObjectMapperBuilderCustomizer}. <b>That customizer is
- * only effective if Boot's builder-built {@link ObjectMapper} actually wins
- * bean resolution.</b> AG-UI's {@code AgUiAutoConfiguration} registers a bare
- * {@code new ObjectMapper()} bean that alphabetically wins the
- * {@code @ConditionalOnMissingBean} race against Boot's mapper (observed on
- * Boot 3.5.4 / 3.5.8); when that happens the customizer is silently inert and
- * the bug ships to production despite the mixin being present in source.
- *
- * <p>This is therefore a {@link SpringBootTest} that resolves the
- * {@link ObjectMapper} via {@code @Autowired} — exactly the way the SSE
- * controllers and {@code MappingJackson2HttpMessageConverter} get it at
- * runtime. A test that builds its own {@code Jackson2ObjectMapperBuilder}
- * cannot catch the bean-race regression — it always sees the customizer
- * apply because no competing bean is in scope.
+ * The older AG-UI Java SDK wrote it as {@code error}, and the CopilotKit
+ * frontend's zod decode then failed. The current SDK's serializer writes
+ * {@code message}; this test keeps it that way.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
@@ -50,56 +34,68 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RunErrorEventWireShapeTest {
 
     @Autowired
+    private AgUiService agUiService;
+
+    @Autowired
     private ObjectMapper objectMapper;
 
     @Test
     void runErrorEventSerializesProtocolRequiredMessageField() throws Exception {
-        String json = objectMapper.writeValueAsString(
+        String json = agUiService.serialize(
                 runErrorEvent("agent run failed: boom (see server logs)"));
         JsonNode node = objectMapper.readTree(json);
 
         assertThat(node.path("type").asText())
                 .as("type discriminator")
                 .isEqualTo("RUN_ERROR");
-        assertThat(node.hasNonNull("message"))
-                .as("protocol-required `message` field present (RunErrorEventSchema)")
-                .isTrue();
         assertThat(node.path("message").asText())
+                .as("protocol-required `message` field present (RunErrorEventSchema)")
                 .isEqualTo("agent run failed: boom (see server logs)");
-        // Renamed, not duplicated — zod strips unknown keys, but a stray
-        // `error` key invites future readers to depend on the wrong field.
         assertThat(node.has("error"))
-                .as("SDK-internal `error` field must not leak onto the wire")
+                .as("no stray `error` field on the wire")
                 .isFalse();
     }
 
     @Test
-    void runErrorEventDeserializesProtocolMessageFieldBackToError() throws Exception {
-        // JacksonConfig's mixin renames the field on BOTH the getter and the
-        // setter (@JsonProperty("message") on both halves). A regression that
-        // drops the setter half would leave serialization green but break
-        // round-trip deserialization (e.g. anything that consumes a peer
-        // backend's RUN_ERROR event off the wire). Guard that explicitly.
-        String wire = "{\"type\":\"RUN_ERROR\",\"message\":\"agent run failed: boom\"}";
-        RunErrorEvent decoded = objectMapper.readValue(wire, RunErrorEvent.class);
-        assertThat(decoded.getError())
-                .as("protocol `message` field deserialized into SDK `error` getter (mixin setter half)")
-                .isEqualTo("agent run failed: boom");
+    void toolCallResultEventCarriesRoleAndOwnMessageId() throws Exception {
+        String json = agUiService.serialize(
+                toolCallResultEvent("tc-1", "ok", "msg-tool-1", Role.TOOL));
+        JsonNode node = objectMapper.readTree(json);
+
+        assertThat(node.path("type").asText()).isEqualTo("TOOL_CALL_RESULT");
+        assertThat(node.path("toolCallId").asText()).isEqualTo("tc-1");
+        assertThat(node.path("messageId").asText()).isEqualTo("msg-tool-1");
+        assertThat(node.path("role").asText()).isEqualTo("tool");
+        assertThat(node.path("content").asText()).isEqualTo("ok");
+    }
+
+    @Test
+    void parseDropsUnsupportedRolesAndFlattensArrayContent() {
+        String body = """
+                {"threadId":"t1","runId":"r1","state":{"notes":[]},
+                 "messages":[
+                   {"id":"a1","role":"activity","content":"ignored"},
+                   {"id":"u1","role":"user","content":[{"type":"text","text":"hello"}]}
+                 ],
+                 "tools":[{"name":"frontend_tool"}],
+                 "context":[],"forwardedProps":{}}
+                """;
+        RunAgentInput input = agUiService.parse(body);
+
+        assertThat(input.messages()).hasSize(1);
+        assertThat(input.messages().get(0).role()).isEqualTo(Role.USER);
+        assertThat(input.messages().get(0).content()).isEqualTo("hello");
+        assertThat(input.tools()).hasSize(1);
+        assertThat(input.tools().get(0).name()).isEqualTo("frontend_tool");
     }
 
     @Test
     void tolerantDeserializationIsApplied() {
-        // The companion contract of JacksonConfig — tolerant deserialization
-        // must be in effect on the application's ObjectMapper, not just on a
-        // local mapper a test builds. Catches the same bean-race regression
-        // from the deserialization side.
         assertThat(objectMapper.isEnabled(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES))
-                .as("FAIL_ON_UNKNOWN_PROPERTIES must be disabled on the application ObjectMapper "
-                        + "(JacksonConfig customizer effective)")
+                .as("FAIL_ON_UNKNOWN_PROPERTIES must be disabled on the application ObjectMapper")
                 .isFalse();
         assertThat(objectMapper.isEnabled(DeserializationFeature.FAIL_ON_INVALID_SUBTYPE))
-                .as("FAIL_ON_INVALID_SUBTYPE must be disabled on the application ObjectMapper "
-                        + "(JacksonConfig customizer effective)")
+                .as("FAIL_ON_INVALID_SUBTYPE must be disabled on the application ObjectMapper")
                 .isFalse();
     }
 }

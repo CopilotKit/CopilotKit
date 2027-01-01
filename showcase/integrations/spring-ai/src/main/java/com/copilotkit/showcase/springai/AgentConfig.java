@@ -29,8 +29,10 @@ public class AgentConfig {
      * and never executed tool callbacks (Spring AI streaming does not
      * auto-execute tools).
      */
+    // chatClients is not used directly: it must exist before the agent builds its
+    // ChatClient, so the agent picks up the bounded ToolCallingManager.
     @Bean
-    public StreamingToolAgent agent(ChatModel chatModel) {
+    public StreamingToolAgent agent(ChatModel chatModel, ShowcaseChatClients chatClients) {
         // Shared mutable todos list between get/manage tools
         var salesTodosTool = new GetSalesTodosTool();
         List<SalesTodo> sharedTodos = salesTodosTool.getTodos();

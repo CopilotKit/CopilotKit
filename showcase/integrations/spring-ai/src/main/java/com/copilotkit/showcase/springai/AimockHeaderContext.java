@@ -90,6 +90,34 @@ public final class AimockHeaderContext {
     }
 
     /**
+     * Runs {@code body} with exactly {@code headers} bound (an empty or
+     * {@code null} map binds an empty context), restoring the prior binding
+     * afterwards.
+     *
+     * <p>Use this at a hop onto a pooled thread. A pooled thread can carry a
+     * stale value it inherited when it was created; unlike
+     * {@link #runWith(Map, Runnable)}, this never lets that value leak into a
+     * request that had no {@code x-*} headers.
+     */
+    public static void runExactly(Map<String, String> headers, Runnable body) {
+        Map<String, String> previous = HEADERS.get();
+        if (headers == null || headers.isEmpty()) {
+            HEADERS.remove();
+        } else {
+            HEADERS.set(Collections.unmodifiableMap(new java.util.HashMap<>(headers)));
+        }
+        try {
+            body.run();
+        } finally {
+            if (previous == null || previous.isEmpty()) {
+                HEADERS.remove();
+            } else {
+                HEADERS.set(previous);
+            }
+        }
+    }
+
+    /**
      * Runs {@code body} with {@code headers} bound to the current thread's
      * context, restoring the prior binding afterwards. This is the explicit
      * propagation primitive used to carry request-thread headers across the

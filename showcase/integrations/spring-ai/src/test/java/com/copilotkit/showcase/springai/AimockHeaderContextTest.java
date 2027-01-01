@@ -94,4 +94,15 @@ class AimockHeaderContextTest {
                 assertThat(AimockHeaderContext.get()).containsEntry("x-aimock-context", "outer"));
         assertThat(AimockHeaderContext.get()).containsEntry("x-aimock-context", "outer");
     }
+
+    @Test
+    void runExactlyWithEmptyHeadersHidesStaleBinding() {
+        // A pooled worker that inherited an earlier request's headers must not
+        // leak them into a request that had no x-* headers.
+        AimockHeaderContext.set(Map.of("X-AIMock-Context", "stale"));
+        AimockHeaderContext.runExactly(Map.of(), () ->
+                assertThat(AimockHeaderContext.get()).isEmpty());
+        assertThat(AimockHeaderContext.get()).containsEntry("x-aimock-context", "stale");
+        AimockHeaderContext.clear();
+    }
 }

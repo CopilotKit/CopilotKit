@@ -29,10 +29,11 @@ not_supported_features:
   # for the `reasoning-custom` / `reasoning-default` demos (via the dedicated
   # ReasoningController at /reasoning/, which writes raw-JSON
   # REASONING_MESSAGE_START/CONTENT/END frames whose `type` matches the
-  # @ag-ui/core zod schema — workaround for the AG-UI Java SDK gap where
-  # Spring AI 1.0.1's SDK has no REASONING_MESSAGE_* subtypes), the following
-  # canonical reasoning cell-ids are NOT covered by that workaround and
-  # cannot mount here:
+  # @ag-ui/core zod schema — written when Spring AI 1.0.1 dropped
+  # reasoning_content), the following canonical reasoning cell-ids are NOT
+  # covered by that controller and do not mount here. Spring AI 2.1 surfaces
+  # reasoning_content (AssistantMessage.getReasoning()), so this is now a
+  # showcase wiring gap, not an SDK limit (see PARITY_NOTES.md):
   #   * `reasoning-default-render` — alternate render-path for default
   #     reasoning that this Spring backend does not parallel.
   #   * `agentic-chat-reasoning` — agentic-chat composed with reasoning
@@ -41,14 +42,18 @@ not_supported_features:
   #     Spring agent at the root path (no reasoning emission), and spring-ai
   #     has no parallel multi-tool-call streaming surface to interleave with
   #     reasoning frames, so the reasoning-chain composition cannot mount.
-  # Skipped-incapable, not regressions. NSF entries are canonical cell-ids
-  # matching the dashboard cell-schema.
+  # Not regressions. NSF entries are canonical cell-ids matching the
+  # dashboard cell-schema.
   - reasoning-default-render
   - agentic-chat-reasoning
   - tool-rendering-reasoning-chain
-  # Spring AI 1.0.1 merges OpenAI streaming tool-call argument deltas inside
-  # OpenAiApi.chatCompletionStream(...), leaving no supported public Spring AI
-  # adapter/configuration seam for genuine within-turn document progression.
+  # Live document previews are not supported. The dedicated controller
+  # (/shared-state-streaming/run) commits the final write_document result as
+  # one validated STATE_SNAPSHOT, but it does not publish partial documents:
+  # the shared demo frontend renders only the committed `document` and has no
+  # way to keep a separate draft or clear it after a lost connection, so a
+  # streamed draft could survive as committed data. Supporting live previews
+  # would need a shared frontend contract across integrations.
   - shared-state-streaming
 features:
   - cli-start
@@ -366,10 +371,10 @@ demos:
   - id: shared-state-streaming
     name: Shared State Streaming
     description:
-      Retained demo wiring for write_document, state.document, and the
-      document view. Genuine within-turn document progression is unsupported
-      with installed Spring AI 1.0.1, whose OpenAiApi merges streaming tool-call
-      argument deltas before they reach the controller.
+      The agent writes the document with write_document; the dedicated
+      controller commits the final, validated document to state.document in
+      one snapshot when the tool call completes. Live in-progress previews of
+      the document are not supported.
     tags:
       - agent-state
     route: /demos/shared-state-streaming

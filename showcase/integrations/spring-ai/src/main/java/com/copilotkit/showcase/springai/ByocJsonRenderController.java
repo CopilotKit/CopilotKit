@@ -1,13 +1,12 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.exception.AGUIException;
-import com.agui.core.message.AssistantMessage;
-import com.agui.core.state.State;
-import com.agui.server.spring.AgUiParameters;
-import com.agui.server.spring.AgUiService;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.copilotkit.showcase.springai.agui.AGUIException;
+import com.copilotkit.showcase.springai.agui.AssistantMessageDraft;
+import com.copilotkit.showcase.springai.agui.State;
+import com.copilotkit.showcase.springai.agui.AgUiService;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -26,12 +25,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.ArrayList;
 import java.util.UUID;
 
-import static com.agui.server.EventFactory.runErrorEvent;
-import static com.agui.server.EventFactory.runFinishedEvent;
-import static com.agui.server.EventFactory.runStartedEvent;
-import static com.agui.server.EventFactory.textMessageContentEvent;
-import static com.agui.server.EventFactory.textMessageEndEvent;
-import static com.agui.server.EventFactory.textMessageStartEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runFinishedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runStartedEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageContentEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageEndEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.textMessageStartEvent;
 
 /**
  * BYOC json-render demo controller.
@@ -63,10 +62,10 @@ public class ByocJsonRenderController {
     }
 
     @PostMapping("/byoc-json-render/run")
-    public ResponseEntity<SseEmitter> run(@RequestBody AgUiParameters params) {
-        MessageListFilter.filterNulls(params);
+    public ResponseEntity<SseEmitter> run(@RequestBody String body) {
+        RunAgentInput input = agUiService.parse(body);
         ByocJsonRenderAgent agent = new ByocJsonRenderAgent(chatModel);
-        SseEmitter emitter = agUiService.runAgent(agent, params);
+        SseEmitter emitter = agUiService.runAgent(agent, input);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache())
                 .body(emitter);
@@ -84,7 +83,7 @@ public class ByocJsonRenderController {
 
         ByocJsonRenderAgent(ChatModel chatModel) {
             super(AGENT_ID, new State(), new ArrayList<>());
-            this.chatClient = ChatClient.builder(chatModel).build();
+            this.chatClient = ShowcaseChatClients.builder(chatModel).build();
         }
 
         @Override
@@ -107,7 +106,7 @@ public class ByocJsonRenderController {
             // Treat empty content as a handled error.
             String userContent;
             try {
-                userContent = this.getLatestUserMessage(messages).getContent();
+                userContent = this.getLatestUserMessage(messages).content();
             } catch (AGUIException e) {
                 log.error("Failed to read latest user message", e);
                 this.emitEvent(runErrorEvent(String.format(
@@ -130,7 +129,7 @@ public class ByocJsonRenderController {
 
             this.emitEvent(textMessageStartEvent(messageId, "assistant"), subscriber);
 
-            AssistantMessage assistantMessage = new AssistantMessage();
+            AssistantMessageDraft assistantMessage = new AssistantMessageDraft();
             assistantMessage.setId(messageId);
             assistantMessage.setName(this.agentId);
             assistantMessage.setContent("");

@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.16</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
 
@@ -18,13 +18,14 @@
 
     <properties>
         <java.version>17</java.version>
-        <spring-ai.version>1.0.1</spring-ai.version>
-        <ag-ui.version>0.0.1</ag-ui.version>
-        <ag-ui.spring-ai.version>1.0.1</ag-ui.spring-ai.version>
-        <!-- Security floors above what Spring Boot 3.5.16 manages. Remove
-             these once the parent manages these versions or newer. -->
-        <tomcat.version>10.1.63</tomcat.version>
-        <jackson-bom.version>2.21.9</jackson-bom.version>
+        <spring-ai.version>2.1.0</spring-ai.version>
+        <!-- AG-UI Java SDK, from Maven Central. ag-ui-spring-server-core brings
+             java-core / java-server (the protocol types) and the Jackson
+             serializer. Spring itself comes from the Spring Boot parent. -->
+        <ag-ui-spring-server.version>4.1.0</ag-ui-spring-server.version>
+        <!-- Security floor above what Spring Boot 4.2.0 manages (2.21.8).
+             Remove once the parent manages this version or newer. -->
+        <jackson-2-bom.version>2.21.9</jackson-2-bom.version>
     </properties>
 
     <dependencyManagement>
@@ -52,21 +53,11 @@
             <artifactId>spring-ai-starter-model-openai</artifactId>
         </dependency>
 
-        <!-- AG-UI Java SDK (installed from source in Dockerfile) -->
+        <!-- AG-UI Java SDK (Maven Central) -->
         <dependency>
             <groupId>com.ag-ui.community</groupId>
-            <artifactId>spring-ai</artifactId>
-            <version>${ag-ui.spring-ai.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.ag-ui.community</groupId>
-            <artifactId>java-server</artifactId>
-            <version>${ag-ui.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.ag-ui.community</groupId>
-            <artifactId>spring</artifactId>
-            <version>${ag-ui.version}</version>
+            <artifactId>ag-ui-spring-server-core</artifactId>
+            <version>${ag-ui-spring-server.version}</version>
         </dependency>
 
         <!-- Caffeine: bounded, time-expiring cache backing BoundedToolCallingManager's

@@ -1,22 +1,19 @@
 package com.copilotkit.showcase.springai;
 
-import com.agui.core.agent.AgentSubscriber;
-import com.agui.core.agent.AgentSubscriberParams;
-import com.agui.core.agent.RunAgentInput;
-import com.agui.core.agent.RunAgentParameters;
-import com.agui.core.message.BaseMessage;
-import com.agui.core.state.State;
-import com.agui.server.LocalAgent;
+import com.copilotkit.showcase.springai.agui.AgentSubscriber;
+import com.copilotkit.showcase.springai.agui.AgentSubscriberParams;
+import com.agui.community.core.agent.RunAgentInput;
+import com.agui.community.core.message.Message;
+import com.copilotkit.showcase.springai.agui.State;
+import com.copilotkit.showcase.springai.agui.LocalAgent;
 import com.copilotkit.showcase.springai.cvdiag.CvdiagBackend;
 import com.copilotkit.showcase.springai.cvdiag.CvdiagRunContext;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-import static com.agui.server.EventFactory.runErrorEvent;
+import static com.copilotkit.showcase.springai.agui.EventFactory.runErrorEvent;
 
 /**
  * A {@link LocalAgent} that propagates the inbound {@code x-aimock-*} /
@@ -55,7 +52,7 @@ public abstract class PropagatingLocalAgent extends LocalAgent {
     protected PropagatingLocalAgent(
             final String agentId,
             final State state,
-            final List<BaseMessage> messages) {
+            final List<Message> messages) {
         super(agentId, state, messages);
     }
 
@@ -88,7 +85,7 @@ public abstract class PropagatingLocalAgent extends LocalAgent {
      * emits, exactly as before.
      */
     @Override
-    public CompletableFuture<Void> runAgent(RunAgentParameters parameters, AgentSubscriber subscriber) {
+    public CompletableFuture<Void> runAgent(RunAgentInput input, AgentSubscriber subscriber) {
         // Captured on the CALLING thread (Tomcat request thread), where the
         // inbound HandlerInterceptor has populated the header context. This MUST
         // happen before the runAsync hop — afterCompletion() will clear the
@@ -99,20 +96,6 @@ public abstract class PropagatingLocalAgent extends LocalAgent {
         // boundaries against the same run an InheritableThreadLocal would lose.
         final CvdiagBackend.CvdiagRun capturedRun = CvdiagRunContext.capture();
 
-        var input = new RunAgentInput(
-                parameters.getThreadId(),
-                Objects.isNull(parameters.getRunId())
-                        ? UUID.randomUUID().toString()
-                        : parameters.getRunId(),
-                Objects.nonNull(parameters.getState())
-                        ? parameters.getState()
-                        : this.state,
-                parameters.getMessages(),
-                parameters.getTools(),
-                parameters.getContext(),
-                parameters.getForwardedProps()
-        );
-
         // Return the runAsync future directly so its completion / exceptional
         // completion is observable. handle() bridges a swallowed worker-thread
         // exception into a terminal RUN_ERROR + run-failed finalization so the
@@ -121,7 +104,7 @@ public abstract class PropagatingLocalAgent extends LocalAgent {
         return CompletableFuture
                 .runAsync(() ->
                         CvdiagRunContext.runWith(capturedRun, () ->
-                                AimockHeaderContext.runWith(capturedHeaders,
+                                AimockHeaderContext.runExactly(capturedHeaders,
                                         () -> this.run(input, subscriber))))
                 .handle((unused, throwable) -> {
                     if (throwable != null) {

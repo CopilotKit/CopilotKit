@@ -123,6 +123,11 @@ public class BoundedToolCallingManagerConfig {
         ToolCallingManager delegate = ToolCallingManager.builder()
                 .observationRegistry(observationRegistry)
                 .toolCallbackResolver(lenientResolver)
+                // Spring AI 2.1 only asks the resolver for tools that are not in the
+                // request when this is on. Without it, frontend tools (for example
+                // render_a2ui) fail with "No ToolCallback found" instead of getting
+                // the FrontendToolPlaceholder.
+                .resolutionFallbackEnabled(true)
                 .toolExecutionExceptionProcessor(
                         DefaultToolExecutionExceptionProcessor.builder().build())
                 .build();
@@ -207,7 +212,9 @@ public class BoundedToolCallingManagerConfig {
      * per-conversation-turn scope without a thread-local — reactor hops
      * threads between iterations).
      *
-     * <p>Verified against Spring-AI 1.0.1 (see {@code pom.xml}). The invariant
+     * <p>Verified against Spring AI 1.0.1 and 2.1.0 (on 2.1.0 the loop runs in
+     * the ChatClient's ToolCallingAdvisor; checked with a stub model that
+     * always returns a tool call: the cap stops it). The invariant
      * relied upon is "same ChatOptions instance across all iterations of a
      * single streaming tool-calling turn".
      *

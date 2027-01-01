@@ -293,10 +293,8 @@ class BoundedToolCallingManagerConfigTest {
         @Override public Double getTemperature() { return null; }
         @Override public Integer getTopK() { return null; }
         @Override public Double getTopP() { return null; }
-        @Override public <T extends ChatOptions> T copy() {
-            @SuppressWarnings("unchecked")
-            T t = (T) new EqualsBasedChatOptions(marker);
-            return t;
+        @Override public ChatOptions.Builder<?> mutate() {
+            throw new UnsupportedOperationException("not used by these tests");
         }
     }
 
