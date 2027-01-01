@@ -196,6 +196,21 @@ describe("matchesAcceptFilter", () => {
   it("returns false for empty file type against a specific filter", () => {
     expect(matchesAcceptFilter(mockFileWithType(""), "image/*")).toBe(false);
   });
+
+  it('returns true when "*/*" appears alongside other filters in a comma-separated list', () => {
+    expect(
+      matchesAcceptFilter(mockFileWithType("audio/mp3"), "image/*,*/*"),
+    ).toBe(true);
+  });
+
+  it('matches an arbitrary mime type via a "*/*" entry mixed with unrelated filters', () => {
+    expect(
+      matchesAcceptFilter(
+        mockFileWithType("application/zip"),
+        "image/*,*/*,application/pdf",
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("getSourceUrl", () => {
