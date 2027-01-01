@@ -5,6 +5,7 @@ import type {
   CopilotKitMessageFilter,
 } from "@copilotkit/core";
 import type { DebugConfig } from "@copilotkit/shared";
+import type { Anchor as InspectorAnchor } from "@copilotkit/web-inspector";
 import type {
   A2UITheme,
   SandboxFunction,
@@ -140,6 +141,12 @@ export interface CopilotKitProviderProps {
    * always disabled in production and during server rendering.
    */
   enableInspector?: boolean;
+  /**
+   * Starting corner for the Inspector launcher button before the user drags it.
+   * Defaults to `{ horizontal: "right", vertical: "top" }`. A dragged position
+   * saved by the user takes precedence over this default.
+   */
+  inspectorDefaultAnchor?: InspectorAnchor;
   onError?: (event: {
     error: Error;
     code: CopilotKitCoreErrorCode;

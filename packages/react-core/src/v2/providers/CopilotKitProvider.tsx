@@ -34,6 +34,7 @@ export type { CopilotKitContextValue } from "../context";
 export { CopilotKitContext, useLicenseContext } from "../context";
 import { z } from "zod";
 import { CopilotKitInspector } from "../components/CopilotKitInspector";
+import type { Anchor as InspectorAnchor } from "@copilotkit/web-inspector";
 import { CopilotKitInspectorContextProvider } from "../components/CopilotKitInspectorContext";
 import type { CopilotKitInspectorOpenRequest } from "../components/CopilotKitInspectorContext";
 import { LicenseWarningBanner } from "../components/license-warning-banner";
@@ -267,6 +268,12 @@ export interface CopilotKitProviderProps {
    */
   enableInspector?: boolean;
   /**
+   * Starting corner for the Inspector launcher button before the user drags it.
+   * Defaults to `{ horizontal: "right", vertical: "top" }`. A dragged position
+   * saved by the user takes precedence over this default.
+   */
+  inspectorDefaultAnchor?: InspectorAnchor;
+  /**
    * Whether to automatically mount the Intelligence indicator in chat.
    *
    * @default true
@@ -469,6 +476,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
   defaultWebMCPTools = false,
   openGenerativeUI,
   enableInspector,
+  inspectorDefaultAnchor,
   agentId,
   showIntelligenceIndicator = true,
   useSingleEndpoint,
@@ -1389,6 +1397,7 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
             {shouldRenderInspector ? (
               <CopilotKitInspector
                 core={copilotkit}
+                defaultAnchor={inspectorDefaultAnchor}
                 openRequest={inspectorOpenRequest}
                 onVisibilityChange={setInspectorVisible}
               />

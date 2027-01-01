@@ -8,6 +8,7 @@ vi.mock("@copilotkit/web-inspector", () => {
   const WEB_INSPECTOR_TAG = "cpk-web-inspector";
   class MockWebInspectorElement extends HTMLElement {
     core: unknown = undefined;
+    defaultAnchor: unknown = undefined;
     autoAttachCore = true;
     coreAtConnection: unknown = undefined;
     autoAttachCoreAtConnection = true;
@@ -27,8 +28,16 @@ vi.mock("@copilotkit/web-inspector", () => {
     WEB_INSPECTOR_TAG,
     WebInspectorElement: MockWebInspectorElement,
     configureWebInspectorElement: vi.fn(
-      (inspector: MockWebInspectorElement, core: unknown) => {
+      (
+        inspector: MockWebInspectorElement,
+        core: unknown,
+        _notificationContext?: unknown,
+        options?: { defaultAnchor?: unknown },
+      ) => {
         inspector.autoAttachCore = false;
+        if (options && "defaultAnchor" in options) {
+          inspector.defaultAnchor = options.defaultAnchor;
+        }
         inspector.core = core;
         return inspector;
       },

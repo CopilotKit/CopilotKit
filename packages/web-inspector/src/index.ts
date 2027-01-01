@@ -229,6 +229,10 @@ import type {
 } from "./lib/telemetry.js";
 
 export type { Anchor } from "./lib/types.js";
+export type ConfigureWebInspectorOptions = {
+  /** Starting corner for the launcher button before the user drags it. */
+  defaultAnchor?: Anchor;
+};
 export { buildCapabilityRows as ɵbuildCapabilityRows };
 export type { CapabilityToolRow as ɵCapabilityToolRow };
 
@@ -682,6 +686,13 @@ type CoreStatusSummary = Readonly<{
 type InspectorColorScheme = "light" | "dark";
 
 const EDGE_MARGIN = 16;
+const DEFAULT_BUTTON_ANCHOR: Anchor = { horizontal: "right", vertical: "top" };
+
+function normalizeDefaultAnchor(anchor?: Anchor | null): Anchor {
+  return isValidAnchor(anchor)
+    ? { horizontal: anchor.horizontal, vertical: anchor.vertical }
+    : { ...DEFAULT_BUTTON_ANCHOR };
+}
 /** HUD card plus the hover bridge. Used to pick left vs right. */
 const LAUNCHER_HUD_WIDTH = 258;
 /**
@@ -6711,6 +6722,7 @@ export class WebInspectorElement extends LitElement {
   static properties = {
     core: { attribute: false },
     notificationContext: { attribute: false },
+    defaultAnchor: { attribute: false },
     autoAttachCore: { type: Boolean, attribute: "auto-attach-core" },
     _capabilitiesVersion: { state: true },
   } as const;
@@ -6961,6 +6973,8 @@ export class WebInspectorElement extends LitElement {
 
   /** Host package identity and development gate, set before connecting the element. */
   notificationContext: NotificationContext = { development: false };
+  /** Starting corner for the launcher button before the user drags it. */
+  defaultAnchor?: Anchor;
   private notificationFeed: NotificationFeed | null = null;
   private notificationState = emptyNotificationState();
   private notificationDocuments = new Map<string, string>();
@@ -11716,7 +11730,9 @@ export class WebInspectorElement extends LitElement {
     this.measureContext("button");
     this.measureContext("window");
 
-    this.contextState.button.anchor = { horizontal: "right", vertical: "top" };
+    this.contextState.button.anchor = normalizeDefaultAnchor(
+      this.defaultAnchor,
+    );
     this.contextState.button.anchorOffset = { x: EDGE_MARGIN, y: EDGE_MARGIN };
 
     this.contextState.window.anchor = { horizontal: "right", vertical: "top" };
@@ -11795,6 +11811,24 @@ export class WebInspectorElement extends LitElement {
     if (changed.has("notificationContext") || changed.has("core")) {
       this.ensureAnnouncementLoading();
       this.refreshNotifications();
+    }
+    if (changed.has("defaultAnchor") && !this.hasCustomPosition.button) {
+      const nextAnchor = normalizeDefaultAnchor(this.defaultAnchor);
+      const current = this.contextState.button;
+      if (
+        current.anchor.horizontal !== nextAnchor.horizontal ||
+        current.anchor.vertical !== nextAnchor.vertical ||
+        current.anchorOffset.x !== EDGE_MARGIN ||
+        current.anchorOffset.y !== EDGE_MARGIN
+      ) {
+        current.anchor = nextAnchor;
+        current.anchorOffset = { x: EDGE_MARGIN, y: EDGE_MARGIN };
+        this.applyAnchorPosition("button");
+        if (this.launcherHudOpen) {
+          this.resolveLauncherHudSide();
+          this.requestUpdate();
+        }
+      }
     }
     // Host shortcuts follow actual Inspector visibility, including dismissals.
     const visible = !this.isInspectorDismissed;
@@ -14890,16 +14924,20 @@ export class WebInspectorElement extends LitElement {
 
     const persistedButton = persisted.button;
     if (persistedButton) {
-      if (isValidAnchor(persistedButton.anchor)) {
-        this.contextState.button.anchor = persistedButton.anchor;
-      }
+      const hasCustomButtonPosition =
+        persistedButton.hasCustomPosition === true;
+      this.hasCustomPosition.button = hasCustomButtonPosition;
 
-      if (isValidPosition(persistedButton.anchorOffset)) {
-        this.contextState.button.anchorOffset = persistedButton.anchorOffset;
-      }
+      // Only restore a button position that came from a user drag; otherwise
+      // an old saved default would override a newly configured defaultAnchor.
+      if (hasCustomButtonPosition) {
+        if (isValidAnchor(persistedButton.anchor)) {
+          this.contextState.button.anchor = persistedButton.anchor;
+        }
 
-      if (typeof persistedButton.hasCustomPosition === "boolean") {
-        this.hasCustomPosition.button = persistedButton.hasCustomPosition;
+        if (isValidPosition(persistedButton.anchorOffset)) {
+          this.contextState.button.anchorOffset = persistedButton.anchorOffset;
+        }
       }
     }
 
@@ -15127,9 +15165,10 @@ export class WebInspectorElement extends LitElement {
         this.hasCustomPosition.window = true;
         this.applyAnchorPosition(this.pointerContext);
       } else if (this.pointerContext === "button") {
+        // Set before snapButtonToCorner(), which persists state immediately.
+        this.hasCustomPosition.button = true;
         // Snap button to nearest corner
         this.snapButtonToCorner();
-        this.hasCustomPosition.button = true;
         if (this.draggedDuringInteraction) {
           this.ignoreNextButtonClick = true;
         }
@@ -22756,9 +22795,13 @@ export function configureWebInspectorElement(
   inspector: WebInspectorElement,
   core: CopilotKitCore | null,
   notificationContext: NotificationContext = { development: false },
+  options?: ConfigureWebInspectorOptions,
 ): WebInspectorElement {
   inspector.autoAttachCore = false;
   inspector.notificationContext = notificationContext;
+  if (options && "defaultAnchor" in options) {
+    inspector.defaultAnchor = options.defaultAnchor;
+  }
   inspector.core = core;
   return inspector;
 }
