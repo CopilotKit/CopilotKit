@@ -62,3 +62,36 @@ describe("MemoryStore lock default TTL", () => {
     }
   });
 });
+
+describe("MemoryStore non-positive TTL", () => {
+  it("treats kv.set with ttlMs of 0 or negative as already expired", async () => {
+    const s = new MemoryStore();
+    await s.kv.set("zero", 1, 0);
+    expect(await s.kv.get("zero")).toBeUndefined();
+    expect(await s.kv.consume("zero")).toBeUndefined();
+
+    await s.kv.set("neg", 1, -10);
+    expect(await s.kv.get("neg")).toBeUndefined();
+
+    // Overwriting an existing key with ttlMs: 0 expires it instead of keeping it forever
+    await s.kv.set("existing", "live");
+    expect(await s.kv.get("existing")).toBe("live");
+    await s.kv.set("existing", "expired", 0);
+    expect(await s.kv.get("existing")).toBeUndefined();
+  });
+
+  it("treats list.append with ttlMs of 0 or negative as already expired", async () => {
+    const s = new MemoryStore();
+    await s.list.append("L0", "a", { ttlMs: 0 });
+    expect(await s.list.range("L0")).toEqual([]);
+
+    await s.list.append("Lneg", "a", { ttlMs: -10 });
+    expect(await s.list.range("Lneg")).toEqual([]);
+
+    // Appending with ttlMs: 0 to an existing list expires it instead of keeping old expiry
+    await s.list.append("Lexist", "a", { ttlMs: 60_000 });
+    expect(await s.list.range("Lexist")).toEqual(["a"]);
+    await s.list.append("Lexist", "b", { ttlMs: 0 });
+    expect(await s.list.range("Lexist")).toEqual([]);
+  });
+});
