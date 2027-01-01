@@ -35,6 +35,10 @@ Requires Node.js 22.13+, pnpm 10.33.4, and an OpenAI API key. Run these commands
 
 The Next.js route runs Mastra in the same process; the web app needs no separate agent server or Intelligence connection. `/api/copilotkit/info` exposes agent discovery, and `/api/copilotkit/agent/default/run` streams agent runs. State lives in memory and resets when the server restarts. Each conversation gets its own working-memory resource.
 
+## Deploy
+
+`vercel.json` installs and builds from the repository root, so the deployed app uses the workspace's CopilotKit packages. In the Vercel project, set the Root Directory to `examples/canvas/mastra-pm` and add `OPENAI_API_KEY`. Board state lives in the function's memory, so a cold start resets it.
+
 ## Optional clients
 
 Run the terminal client from the repository root:
