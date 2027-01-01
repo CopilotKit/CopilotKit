@@ -183,14 +183,16 @@ function RunCodeCard({
     );
   }
 
-  let stdout = "";
+  let output = "";
   let exitCode = 0;
   try {
     const parsed = JSON.parse(result ?? "{}");
-    stdout = typeof parsed.stdout === "string" ? parsed.stdout : "";
+    output = [parsed.stdout, parsed.stderr, parsed.error]
+      .filter((part) => typeof part === "string" && part !== "")
+      .join("\n");
     exitCode = typeof parsed.exitCode === "number" ? parsed.exitCode : 0;
   } catch {
-    stdout = String(result ?? "");
+    output = String(result ?? "");
   }
   const ok = exitCode === 0;
 
@@ -203,7 +205,7 @@ function RunCodeCard({
       )}
       {codeBlock}
       <div style={resultLabel}>Result:</div>
-      <pre style={resultPane}>{stdout || "(no output)"}</pre>
+      <pre style={resultPane}>{output || "(no output)"}</pre>
     </div>
   );
 }

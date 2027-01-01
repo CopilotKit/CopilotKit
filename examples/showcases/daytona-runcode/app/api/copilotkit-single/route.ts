@@ -5,31 +5,50 @@ import {
   BuiltInAgent,
   defineTool,
 } from "@copilotkit/runtime/v2";
-import { Daytona } from "@daytonaio/sdk";
+import { Daytona } from "@daytona/sdk";
 import { handle } from "hono/vercel";
 import { z } from "zod";
 
 // --- The cookbook recipe: a server tool that runs code in a Daytona sandbox ---
-const daytona = new Daytona(); // reads DAYTONA_API_KEY
+const daytona = new Daytona().v2; // reads DAYTONA_API_KEY
 
 const runCode = defineTool({
   name: "runCode",
   description:
     "Execute code in an isolated Daytona sandbox and return its output.",
   parameters: z.object({
-    code: z.string().describe("The code to run in the sandbox"),
+    code: z
+      .string()
+      .describe(
+        "The code to run in the sandbox. In TypeScript and JavaScript, use import, not require.",
+      ),
     language: z
       .enum(["python", "typescript", "javascript"])
       .default("python")
       .describe("Language runtime for the code"),
   }),
   execute: async ({ code, language }) => {
-    const sandbox = await daytona.create({ language });
     try {
-      const res = await sandbox.process.codeRun(code);
-      return { stdout: res.result, exitCode: res.exitCode };
-    } finally {
-      await sandbox.delete();
+      const sandbox = await daytona.create({
+        createTimeoutSeconds: 45, // give up if no capacity is free by then
+        lifecyclePolicy: { timeoutSeconds: 300, onTimeout: "delete" }, // backstop
+      });
+      try {
+        const res = await sandbox.runCode(code, { language });
+        return {
+          stdout: res.logs.stdout,
+          stderr: res.logs.stderr,
+          error: res.error?.traceback.join("\n"), // uncaught exception
+          exitCode: res.process.exitCode ?? 1,
+        };
+      } finally {
+        // If this fails, the lifecycle policy deletes the sandbox.
+        await sandbox.delete().catch(console.error);
+      }
+    } catch (error) {
+      // @copilotkit/runtime 1.58.0 sends no result for a tool that throws, so
+      // the card would spin forever. Return the failure for the card to show.
+      return { error: String(error), exitCode: 1 };
     }
   },
 });

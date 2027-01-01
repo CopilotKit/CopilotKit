@@ -1,6 +1,9 @@
 {
   "name": "daytona-runcode-showcase",
   "private": true,
+  "engines": {
+    "node": ">=22.15.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,7 +13,7 @@
   "dependencies": {
     "@copilotkit/react-core": "1.58.0",
     "@copilotkit/runtime": "1.58.0",
-    "@daytonaio/sdk": "0.232.0",
+    "@daytona/sdk": "2.24.0",
     "@types/node": "^22.10.5",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
