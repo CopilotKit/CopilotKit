@@ -1075,6 +1075,71 @@ describe("thread handlers", () => {
     });
   });
 
+  it.each([
+    ["non-numeric", "abc"],
+    ["negative", "-1"],
+    ["fractional", "1.5"],
+    ["a number with a unit", "10px"],
+    ["in exponent form", "1e3"],
+    ["an unsafe integer", "9".repeat(20)],
+  ])(
+    "returns 400 without calling listThreads when limit is %s",
+    async (_label, raw) => {
+      const intelligence = {
+        listThreads: vi.fn().mockResolvedValue({ threads: [], joinCode: "jc" }),
+      };
+      const runtime = createIntelligenceRuntime({ intelligence });
+      const request = new Request(
+        `https://example.com/threads?agentId=agent-1&limit=${raw}`,
+      );
+
+      const response = await handleListThreads({ runtime, request });
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "limit query param must be a non-negative integer",
+      });
+      expect(intelligence.listThreads).not.toHaveBeenCalled();
+    },
+  );
+
+  it("forwards a limit of 0, which the platform clamps to 1", async () => {
+    const intelligence = {
+      listThreads: vi.fn().mockResolvedValue({ threads: [], joinCode: "jc" }),
+    };
+    const runtime = createIntelligenceRuntime({ intelligence });
+    const request = new Request(
+      "https://example.com/threads?agentId=agent-1&limit=0",
+    );
+
+    const response = await handleListThreads({ runtime, request });
+
+    expect(response.status).toBe(200);
+    expect(intelligence.listThreads).toHaveBeenCalledWith({
+      userId: "user-1",
+      agentId: "agent-1",
+      limit: 0,
+    });
+  });
+
+  it("treats an empty limit query param as no limit", async () => {
+    const intelligence = {
+      listThreads: vi.fn().mockResolvedValue({ threads: [], joinCode: "jc" }),
+    };
+    const runtime = createIntelligenceRuntime({ intelligence });
+    const request = new Request(
+      "https://example.com/threads?agentId=agent-1&limit=",
+    );
+
+    const response = await handleListThreads({ runtime, request });
+
+    expect(response.status).toBe(200);
+    expect(intelligence.listThreads).toHaveBeenCalledWith({
+      userId: "user-1",
+      agentId: "agent-1",
+    });
+  });
+
   describe("handleGetThreadEvents", () => {
     it("returns events from the in-memory runner for a known thread", async () => {
       const runner = new InMemoryAgentRunner();
