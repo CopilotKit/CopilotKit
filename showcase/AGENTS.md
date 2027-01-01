@@ -33,10 +33,10 @@ Each integration's backend is the minimal glue needed to drive the feature. No p
 
 ### 4. Per-integration fixtures ONLY — the single sanctioned variation
 
-The ONLY sanctioned per-integration variation is the aimock fixture: one per integration, keyed to its slug, under `showcase/aimock/d6/<slug>/...`.
+The ONLY sanctioned per-integration variation is the aimock fixture: one per integration, keyed to its slug, under `showcase/aimock/d4/<slug>/...` (D4-depth, single-demo coverage) or `showcase/aimock/d6/<slug>/...` (D6-depth, all-pills coverage) — see [`showcase/aimock/README.md`](./aimock/README.md).
 
 - **What a violation looks like:** encoding an integration's differences anywhere other than its fixture (in the test, frontend, or shared code).
-- **How to satisfy it:** put the integration-specific recorded behavior in `showcase/aimock/d6/<slug>/`; leave everything else shared.
+- **How to satisfy it:** put the integration-specific recorded behavior in that integration's aimock fixture directory (`showcase/aimock/d4/<slug>/` or `showcase/aimock/d6/<slug>/`, matching the depth being exercised); leave everything else shared.
 
 ---
 
@@ -44,12 +44,12 @@ The ONLY sanctioned per-integration variation is the aimock fixture: one per int
 
 Rules 1 and 3 are mechanically enforced by symlinks. This is the part that keeps eroding, so read carefully.
 
-`showcase/integrations/*/shared-tools/`, `*/tools/`, and `*/_shared/` are meant to be **SYMLINKS to `showcase/shared/...`** — a single source of truth. The build honors this:
+`showcase/integrations/*/shared-tools/` and `*/tools/` are meant to be **SYMLINKS to `showcase/shared/...`** (the language-specific `showcase/shared/{python,typescript}/tools`), and `*/_shared/` is meant to be a **SYMLINK to `showcase/integrations/_shared`** — a single source of truth in each case. The build honors this:
 
 - `stage_shared()` in `showcase/scripts/cli/_common.sh` dereferences the symlinks into real files for the Docker build.
 - `restore_symlinks()` (same file) restores them to symlinks afterward.
 
-**So: EDIT THE SHARED SOURCE ONLY** (`showcase/shared/...`). A real file (not a symlink) under `shared-tools/` / `tools/` / `_shared/` is a **BUG** — it means the symlink was clobbered and that copy will drift.
+**So: EDIT THE SHARED SOURCE ONLY** — `showcase/shared/...` for `shared-tools/` / `tools/`, `showcase/integrations/_shared` for `_shared/`. A real file (not a symlink) under `shared-tools/` / `tools/` / `_shared/` is a **BUG** — it means the symlink was clobbered and that copy will drift.
 
 ⚠️ **This has ERODED on `main`.** Several of these paths are now real committed `100644` files that have DRIFTED from `showcase/shared/`. That drift IS the root cause of showcase divergence bugs (e.g. the a2ui flat-vs-nested + `render_a2ui` vs `_design_a2ui_surface` split fixed in PR #5971).
 
@@ -59,6 +59,7 @@ To check whether a path is still a proper symlink:
 
 ```
 ls -l showcase/integrations/<slug>/shared-tools   # should print "-> ../../shared/..."
+ls -l showcase/integrations/<slug>/_shared        # should print "-> ../_shared"
 ```
 
 ---
@@ -71,7 +72,7 @@ use the verification scope below.
 
 1. **Locate the shared source first.** Is what you're about to edit a shared probe (rule 1), a shared frontend (rule 2), shared tool logic (rule 3), or a per-integration fixture (rule 4)? Edit the correct layer.
 2. **Confirm symlink integrity.** If you're editing anything under `shared-tools/` / `tools/` / `_shared/`, verify it's a symlink (`ls -l`). If it's a real file, you're looking at drift — fix the shared source and restore the symlink instead.
-3. **Never per-integration-copy a test or frontend.** Differences go in the fixture (`showcase/aimock/d6/<slug>/`) only.
+3. **Never per-integration-copy a test or frontend.** Differences go in the fixture (`showcase/aimock/d4/<slug>/` or `showcase/aimock/d6/<slug>/`) only.
 4. **Value-test before merge (mandatory).** Run the real probe surface, not unit tests against fakes:
    ```
    bin/showcase test <slug>:<feature> --d6 --direct
