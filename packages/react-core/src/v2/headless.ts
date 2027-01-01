@@ -87,7 +87,10 @@ export type { ReactToolCallRenderer } from "./types/react-tool-call-renderer";
 
 // Platform-agnostic types
 export type { ReactFrontendTool } from "./types/frontend-tool";
-export type { ReactHumanInTheLoop } from "./types/human-in-the-loop";
+export type {
+  ReactHumanInTheLoop,
+  HumanInTheLoopRespondOptions,
+} from "./types/human-in-the-loop";
 export type { Interrupt, ResumeEntry } from "./types/interrupt";
 export type { ResumeStatus } from "@ag-ui/client";
 

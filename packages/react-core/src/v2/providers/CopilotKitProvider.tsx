@@ -48,7 +48,10 @@ import type {
   CopilotKitCoreErrorCode,
   CopilotKitHeadersSource,
 } from "@copilotkit/core";
-import { ɵwithHeaderDefaults } from "@copilotkit/core";
+import {
+  ɵwithHeaderDefaults,
+  createToolResponseWithFollowUp,
+} from "@copilotkit/core";
 import {
   MCPAppsActivityContentSchema,
   MCPAppsActivityRenderer,
@@ -82,7 +85,10 @@ import type {
   ReactToolCallRenderer,
 } from "../types";
 import type { ReactFrontendTool } from "../types/frontend-tool";
-import type { ReactHumanInTheLoop } from "../types/human-in-the-loop";
+import type {
+  HumanInTheLoopRespondOptions,
+  ReactHumanInTheLoop,
+} from "../types/human-in-the-loop";
 import type { ReactCustomMessageRenderer } from "../types/react-custom-message-renderer";
 import type { SandboxFunction } from "../types/sandbox-function";
 import { SandboxFunctionsContext } from "./SandboxFunctionsContext";
@@ -811,14 +817,24 @@ export const CopilotKitProvider: React.FC<CopilotKitProviderProps> = ({
             // phase with a promise waiting on the user.
             respond:
               props.status === ToolCallStatus.Executing
-                ? async (result: unknown) => {
+                ? async (
+                    result: unknown,
+                    options?: HumanInTheLoopRespondOptions,
+                  ) => {
                     const pending = pendingHumanInTheLoopRef.current.get(
                       props.toolCallId,
                     );
                     if (!pending) return;
                     pending.detachAbort?.();
                     pendingHumanInTheLoopRef.current.delete(props.toolCallId);
-                    pending.resolve(result);
+                    pending.resolve(
+                      options?.followUp !== undefined
+                        ? createToolResponseWithFollowUp(
+                            result,
+                            options.followUp,
+                          )
+                        : result,
+                    );
                   }
                 : undefined,
           });

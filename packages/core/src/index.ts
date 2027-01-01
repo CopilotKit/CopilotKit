@@ -11,5 +11,6 @@ export * from "./memory";
 export * from "./features";
 export * from "./interrupt-state";
 export * from "./inspector-thread-bridge";
+export * from "./core/tool-response-override";
 export * from "./a2ui-markdown";
 export type { RunErrorPhase } from "./utils/connect-replay";

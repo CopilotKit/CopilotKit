@@ -25,6 +25,8 @@ import {
   toToolResultContent,
 } from "./tool-result-content";
 import { createToolSchema } from "./tool-schema";
+import type { ToolResponseFollowUp } from "./tool-response-override";
+import { unwrapToolResponse } from "./tool-response-override";
 import {
   ɵgetAgentInterruptState,
   ɵclearAgentInterruptState,
@@ -145,6 +147,29 @@ interface ExecuteToolHandlerResult {
   result: string;
   error?: string;
   isArgumentError: boolean;
+  /**
+   * Per-response follow-up override set by the handler via
+   * `createToolResponseWithFollowUp`. `undefined` means use the tool's own
+   * `followUp` setting.
+   */
+  followUp?: ToolResponseFollowUp;
+}
+
+/**
+ * Decide whether a handled tool call needs a follow-up agent run. A per-response
+ * override wins over the tool's `followUp`. Returns `false` for no follow-up,
+ * `true` for a plain follow-up, or the custom user message text to add first.
+ */
+function resolveFollowUpRequest(
+  handlerFollowUp: ToolResponseFollowUp | undefined,
+  toolFollowUp: boolean | undefined,
+): false | true | string {
+  const followUp = handlerFollowUp ?? toolFollowUp;
+  if (followUp === false) return false;
+  if (typeof followUp === "string" && followUp !== "generate" && followUp) {
+    return followUp;
+  }
+  return true;
 }
 
 /**
@@ -1114,6 +1139,10 @@ export class RunHandler {
     const agentId = agent.agentId!;
 
     let needsFollowUp = false;
+    // Custom follow-up user messages requested by handlers via a per-response
+    // override. Added to history just before the follow-up run, after every
+    // tool result, so the batch's tool messages stay contiguous.
+    const customFollowUpTexts: string[] = [];
     // Same-thread reconnects leave an executing handler in charge of its
     // eventual follow-up; a new explicit run still supersedes that ownership.
     let ownsHandlerFollowUp = false;
@@ -1332,6 +1361,8 @@ export class RunHandler {
                 if (followUp) {
                   ownsHandlerFollowUp ||= !!tool.handler;
                   needsFollowUp = true;
+                  if (typeof followUp === "string")
+                    customFollowUpTexts.push(followUp);
                 }
               } else {
                 const fallbackTool = getWildcardTool();
@@ -1349,6 +1380,8 @@ export class RunHandler {
                   if (followUp) {
                     ownsHandlerFollowUp ||= !!fallbackTool.handler;
                     needsFollowUp = true;
+                    if (typeof followUp === "string")
+                      customFollowUpTexts.push(followUp);
                   }
                 } else if (advertisedToolNames?.has(toolCall.function.name)) {
                   await this.rejectUnregisteredTool(
@@ -1432,6 +1465,14 @@ export class RunHandler {
           for (const result of decision.toolResults) {
             agent.addMessage({ id: randomUUID(), role: "tool", ...result });
           }
+        }
+        for (const text of customFollowUpTexts) {
+          const userMessage: Message = {
+            id: randomUUID(),
+            role: "user",
+            content: text,
+          };
+          editAgentMessages(agent, (messages) => messages.push(userMessage));
         }
         const continuationHandoff =
           this._internal.stateManager.markNextRunAsContinuation(agent, runId);
@@ -1542,6 +1583,7 @@ export class RunHandler {
     let toolCallText = "";
     let errorMessage: string | undefined;
     let isArgumentError = false;
+    let handlerFollowUp: ToolResponseFollowUp | undefined;
 
     let parsedArgs: unknown;
     try {
@@ -1579,14 +1621,17 @@ export class RunHandler {
 
     if (!errorMessage) {
       try {
-        const result = await tool.handler!(parsedArgs as any, {
+        const handlerValue = await tool.handler!(parsedArgs as any, {
           toolCall: toolCall as any,
           agent,
           signal,
           ...(isReplay ? { isReplay } : {}),
         });
-        ({ content: toolCallResult, text: toolCallText } =
-          toToolResultContent(result));
+        const unwrapped = unwrapToolResponse(handlerValue);
+        handlerFollowUp = unwrapped.followUp;
+        ({ content: toolCallResult, text: toolCallText } = toToolResultContent(
+          unwrapped.result,
+        ));
       } catch (error) {
         const handlerError =
           error instanceof Error ? error : new Error(String(error));
@@ -1630,6 +1675,7 @@ export class RunHandler {
       result: toolCallText,
       error: errorMessage,
       isArgumentError,
+      followUp: handlerFollowUp,
     };
   }
 
@@ -1645,7 +1691,7 @@ export class RunHandler {
     signal?: AbortSignal,
     discardOnAbort = false,
     isReplay = false,
-  ): Promise<boolean> {
+  ): Promise<false | true | string> {
     const threadId = agent.threadId;
     // Check if tool is constrained to a specific agent
     if (tool?.agentId && tool.agentId !== agent.agentId) {
@@ -1709,8 +1755,12 @@ export class RunHandler {
         messages.splice(insertAt, 0, toolMessage),
       );
 
-      if (!handlerResult.error && tool?.followUp !== false) {
-        return true; // Needs follow-up
+      if (!handlerResult.error) {
+        const followUp = resolveFollowUpRequest(
+          handlerResult.followUp,
+          tool?.followUp,
+        );
+        if (followUp) return followUp; // Needs follow-up
       }
     }
 
@@ -1732,7 +1782,7 @@ export class RunHandler {
     signal?: AbortSignal,
     discardOnAbort = false,
     isReplay = false,
-  ): Promise<boolean> {
+  ): Promise<false | true | string> {
     const threadId = agent.threadId;
     // Check if wildcard tool is constrained to a specific agent
     if (wildcardTool?.agentId && wildcardTool.agentId !== agent.agentId) {
@@ -1743,6 +1793,7 @@ export class RunHandler {
     let toolCallResult: string | ContentPart[] = "";
     let toolCallText = "";
     let errorMessage: string | undefined;
+    let handlerFollowUp: ToolResponseFollowUp | undefined;
 
     if (wildcardTool?.handler) {
       let parsedArgs: unknown;
@@ -1788,7 +1839,7 @@ export class RunHandler {
 
       if (!errorMessage) {
         try {
-          const result = await wildcardTool.handler(wildcardArgs as any, {
+          const handlerValue = await wildcardTool.handler(wildcardArgs as any, {
             toolCall,
             agent,
             // Use the same execution signal as named tools, including the
@@ -1796,8 +1847,10 @@ export class RunHandler {
             signal,
             ...(isReplay ? { isReplay } : {}),
           });
+          const unwrapped = unwrapToolResponse(handlerValue);
+          handlerFollowUp = unwrapped.followUp;
           ({ content: toolCallResult, text: toolCallText } =
-            toToolResultContent(result));
+            toToolResultContent(unwrapped.result));
         } catch (error) {
           const handlerError =
             error instanceof Error ? error : new Error(String(error));
@@ -1871,8 +1924,12 @@ export class RunHandler {
         messages.splice(insertAt, 0, toolMessage),
       );
 
-      if (!errorMessage && wildcardTool?.followUp !== false) {
-        return true; // Needs follow-up
+      if (!errorMessage) {
+        const followUp = resolveFollowUpRequest(
+          handlerFollowUp,
+          wildcardTool?.followUp,
+        );
+        if (followUp) return followUp; // Needs follow-up
       }
     }
 
