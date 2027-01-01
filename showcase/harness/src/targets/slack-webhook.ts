@@ -237,9 +237,14 @@ export function createSlackWebhookTarget(opts: SlackWebhookOptions): Target {
           // records a target-failed outcome and does not mark the alert
           // as delivered.
           const text = await res.text().catch(() => "");
+          // Slice by code point, not UTF-16 code unit: an astral character
+          // (e.g. an emoji echoed from the rejected payload) landing on the
+          // 200-unit boundary would otherwise log a lone surrogate.
+          const chars = Array.from(text);
           opts.logger.warn("slack-webhook.4xx", {
             status: res.status,
-            body: text.length > 200 ? text.slice(0, 200) + "…" : text,
+            body:
+              chars.length > 200 ? chars.slice(0, 200).join("") + "…" : text,
           });
           throw new Error(
             `slack-webhook rejected with ${res.status} (non-retryable)`,
