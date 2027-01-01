@@ -184,6 +184,120 @@ describe("completePartialMarkdown", () => {
       expect(result).toBe("~~~bash\nnpm install\n~~~");
     });
 
+    it("closes the fence that is open, not the first fence in the message", () => {
+      const input = "```js\nconsole.log(1);\n```\n\n~~~bash\nnpm install";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe(
+        "```js\nconsole.log(1);\n```\n\n~~~bash\nnpm install\n~~~",
+      );
+    });
+
+    it("closes a backtick fence after a closed tilde fence", () => {
+      const input = "~~~\nold\n~~~\n\n```python\nprint(1)";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("~~~\nold\n~~~\n\n```python\nprint(1)\n```");
+    });
+
+    it("does not treat an opening fence with an info string as a closer", () => {
+      const input = "```\n~~~\n```js\nhello";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("```\n~~~\n```js\nhello\n```");
+    });
+
+    it("keeps code content untouched when another fence character is inside", () => {
+      const input = "~~~\n```\n**x";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("~~~\n```\n**x\n~~~");
+    });
+
+    it("keeps code fences aligned after an emoji", () => {
+      const input = "😀\n~~~\n**x";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("😀\n~~~\n**x\n~~~");
+    });
+
+    it("closes a fence that follows an emoji inside the block", () => {
+      const input = "~~~\n😀\n**x";
+      const result = completePartialMarkdown(input);
+      expect(result).toBe("~~~\n😀\n**x\n~~~");
+    });
+
+    it("does not complete parentheses from code inside a closed fence", () => {
+      expect(completePartialMarkdown("~~~js\nconsole.log(")).toBe(
+        "~~~js\nconsole.log(\n~~~",
+      );
+      expect(completePartialMarkdown("~~~js\nfoo(\n~~~\ntext")).toBe(
+        "~~~js\nfoo(\n~~~\ntext",
+      );
+    });
+
+    it("still closes a prose parenthesis after a closed fence", () => {
+      expect(completePartialMarkdown("Call fn(arg\n```js\nfoo()\n```")).toBe(
+        "Call fn(arg\n```js\nfoo()\n```\n)",
+      );
+      expect(completePartialMarkdown("Call fn(arg\n```js\nfoo()\n```\n")).toBe(
+        "Call fn(arg\n```js\nfoo()\n```\n)",
+      );
+    });
+
+    it("keeps a fence closed when the block uses lone CR line endings", () => {
+      expect(completePartialMarkdown("~~~\r**x\r~~~")).toBe("~~~\r**x\r~~~");
+    });
+
+    it("completes prose parentheses after a fence that contains a backtick", () => {
+      expect(completePartialMarkdown("~~~\n`x\n~~~\n\nNote (see docs")).toBe(
+        "~~~\n`x\n~~~\n\nNote (see docs)",
+      );
+    });
+
+    it("keeps the fence closer when an unfinished link is inside the block", () => {
+      expect(completePartialMarkdown("~~~\n[text](http://x")).toBe(
+        "~~~\n[text](http://x\n~~~",
+      );
+      expect(completePartialMarkdown("~~~\n[text](http://x\n~~~")).toBe(
+        "~~~\n[text](http://x\n~~~",
+      );
+    });
+
+    it("does not treat an inline code span as a fence opener", () => {
+      expect(completePartialMarkdown("```foo``` and **bold")).toBe(
+        "```foo``` and **bold**",
+      );
+      expect(completePartialMarkdown("~~~\n```foo``` and **bold")).toBe(
+        "~~~\n```foo``` and **bold\n~~~",
+      );
+    });
+
+    it("keeps a completed parenthesis off an earlier closing fence", () => {
+      expect(completePartialMarkdown("(see\n~~~\nx\n~~~\n~~~\ny")).toBe(
+        "(see\n~~~\nx\n~~~\n)\n~~~\ny\n~~~",
+      );
+    });
+
+    it("puts closing emphasis on a new line after a closed fence", () => {
+      expect(completePartialMarkdown("**a\n```\nx\n```")).toBe(
+        "**a\n```\nx\n```\n**",
+      );
+      expect(completePartialMarkdown("**a\n```\nx")).toBe(
+        "**a\n```\nx\n```\n**",
+      );
+    });
+
+    it("completes a prose parenthesis before an unfinished fence", () => {
+      expect(completePartialMarkdown("(see\n```\nx")).toBe(
+        "(see)\n```\nx\n```",
+      );
+      expect(completePartialMarkdown("**a (see\n```\nx")).toBe(
+        "**a (see)\n```\nx\n```\n**",
+      );
+    });
+
+    it("does not treat a fence after a Unicode line separator as open", () => {
+      expect(completePartialMarkdown("\u2028~~~\n**x")).toBe(
+        "\u2028~~~\n**x**~~",
+      );
+    });
+
     it("handles indented code block", () => {
       const input = "    ```sql\n    SELECT * FROM users";
       const result = completePartialMarkdown(input);
