@@ -277,6 +277,8 @@ export class ClaimedChannelDelivery {
   private transcriptTriggerPersisted = false;
   private providerOutputApplied = false;
   private providerOutputExpected = false;
+  /** Producing file refs for each hydrated `data` part, keyed by base64 value in emission order. */
+  readonly dataPartRefs = new Map<string, ChannelFileRef[]>();
   /** After a successful terminal or permanent non-terminal failure, refuse further effects. */
   private effectsClosed = false;
   /** After a successful terminal apply, refuse all further packets. */
@@ -523,6 +525,7 @@ export class ClaimedChannelDelivery {
       files,
       this.files?.fetchFile.bind(this.files),
       log,
+      this.dataPartRefs,
     );
   }
 

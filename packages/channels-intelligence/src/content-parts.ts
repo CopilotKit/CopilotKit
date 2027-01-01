@@ -22,6 +22,11 @@ export function mediaKindForMime(
  * it.
  *
  * Used by the admitted live delivery before the canonical runner starts.
+ *
+ * When `dataPartRefs` is supplied, each emitted `data` part appends its
+ * producing ref under its base64 value (preserving order when distinct
+ * attachments share identical bytes). The canonical persistence path uses this
+ * mapping to replace hydrated bytes with the exact managed-asset handle.
  */
 export async function buildContentParts(
   files: ChannelFileRef[] | undefined,
@@ -29,6 +34,7 @@ export async function buildContentParts(
     | ((handle: string) => Promise<{ bytes: Uint8Array; mimeType?: string }>)
     | undefined,
   log?: (msg: string, meta?: unknown) => void,
+  dataPartRefs?: Map<string, ChannelFileRef[]>,
 ): Promise<AgentContentPart[]> {
   if (!files?.length) return [];
   if (!fetchFile) {
@@ -53,6 +59,16 @@ export async function buildContentParts(
       const kind = mediaKindForMime(mime);
       if (kind) {
         const value = Buffer.from(bytes).toString("base64");
+        if (dataPartRefs) {
+          const refs = dataPartRefs.get(value);
+          if (refs) {
+            if (!refs.some((existing) => existing.handle === ref.handle)) {
+              refs.push(ref);
+            }
+          } else {
+            dataPartRefs.set(value, [ref]);
+          }
+        }
         parts.push({
           type: kind,
           source: { type: "data", value, mimeType: mime },
