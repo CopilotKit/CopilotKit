@@ -210,10 +210,7 @@ export function suggestionsConfigForFeature(
         {
           suggestions: [...suggestions],
           available: "always",
-          consumerAgentId:
-            feature === "frontend-tools"
-              ? agentIdForFeature(feature, integration)
-              : feature,
+          consumerAgentId: agentIdForFeature(feature, integration),
         },
       ]
     : [];

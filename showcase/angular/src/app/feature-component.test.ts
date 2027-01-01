@@ -96,6 +96,21 @@ describe("Angular showcase static suggestions", () => {
     ).toBe("frontend-tools");
   });
 
+  it("pins reasoning suggestions to the integration-specific agent", () => {
+    expect(
+      suggestionsConfigForFeature("reasoning-custom", "llamaindex")[0]
+        ?.consumerAgentId,
+    ).toBe("agentic-chat-reasoning");
+    expect(
+      suggestionsConfigForFeature("reasoning-default", "llamaindex")[0]
+        ?.consumerAgentId,
+    ).toBe("reasoning-default-render");
+    expect(
+      suggestionsConfigForFeature("reasoning-custom", "langgraph-python")[0]
+        ?.consumerAgentId,
+    ).toBe("reasoning-custom");
+  });
+
   it("pins state-demo suggestions to their canonical prompts", () => {
     expect(
       suggestionsConfigForFeature("shared-state-streaming")[0]?.suggestions,
