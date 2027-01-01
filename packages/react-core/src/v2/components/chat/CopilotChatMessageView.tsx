@@ -49,6 +49,8 @@ import type {
 } from "@ag-ui/core";
 import { twMerge } from "tailwind-merge";
 import { useRenderActivityMessage, useRenderCustomMessages } from "../../hooks";
+import { A2UIInterruptHost } from "../../a2ui/A2UIInterruptHost";
+import { A2UI_SURFACE_ACTIVITY_TYPE } from "../../a2ui/interrupt-surfaces";
 import { useCopilotKit } from "../../providers/CopilotKitProvider";
 import { useCopilotChatConfiguration } from "../../providers/CopilotChatConfigurationProvider";
 import {
@@ -643,7 +645,7 @@ export function CopilotChatMessageView({
 }: CopilotChatMessageViewProps) {
   const isPinnedToBottom = useContext(ScrollPinnedContext);
   const renderCustomMessage = useRenderCustomMessages();
-  const { renderActivityMessage } = useRenderActivityMessage();
+  const { renderActivityMessage, findRenderer } = useRenderActivityMessage();
   const { copilotkit, showIntelligenceIndicator = true } = useCopilotKit();
   const config = useCopilotChatConfiguration();
   const [, forceUpdate] = useReducer((x) => x + 1, 0);
@@ -661,7 +663,7 @@ export function CopilotChatMessageView({
   }, [config?.agentId, copilotkit, forceUpdate]);
 
   // Subscribe to interrupt element changes for in-chat rendering.
-  const [interruptElement, setInterruptElement] =
+  const [appInterruptElement, setInterruptElement] =
     useState<React.ReactElement | null>(null);
   useEffect(() => {
     setInterruptElement(copilotkit.interruptElement);
@@ -672,6 +674,17 @@ export function CopilotChatMessageView({
     });
     return () => subscription.unsubscribe();
   }, [copilotkit]);
+
+  // Interrupts that carry A2UI operations need no `useInterrupt` in the app.
+  // When the app does render its own interrupt UI, that UI wins.
+  const [a2uiInterruptElement, setA2UIInterruptElement] =
+    useState<React.ReactElement | null>(null);
+  const interruptElement = appInterruptElement ?? a2uiInterruptElement;
+  // A wildcard renderer does not count: it cannot draw a surface or answer it.
+  const a2uiInterruptHost = findRenderer(A2UI_SURFACE_ACTIVITY_TYPE)
+    ?.activityType === A2UI_SURFACE_ACTIVITY_TYPE && (
+    <A2UIInterruptHost onElementChange={setA2UIInterruptElement} />
+  );
 
   // Helper to get state snapshot for a message (used for memoization)
   const getStateSnapshotForMessage = (messageId: string): unknown => {
@@ -2113,6 +2126,7 @@ export function CopilotChatMessageView({
       <MessageFeedbackScopeContext.Provider value={feedbackScope}>
         <ToolCallDisplayContext.Provider value={toolCallDisplayContext}>
           <div data-copilotkit style={{ display: "contents" }}>
+            {a2uiInterruptHost}
             {children({
               messageElements,
               messages,
@@ -2203,6 +2217,7 @@ export function CopilotChatMessageView({
           ) : (
             messageElements
           )}
+          {a2uiInterruptHost}
           {interruptElement}
           {pendingWorkSummary && renderWorkSummary(latestTurnKey, [])}
           {showCursor && (

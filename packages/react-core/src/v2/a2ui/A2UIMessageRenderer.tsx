@@ -1,6 +1,13 @@
 import { useCopilotKit } from "../providers";
 import type { ReactActivityMessageRenderer } from "../types/react-activity-message-renderer";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { z } from "zod";
 import {
   A2UIProvider,
@@ -22,6 +29,10 @@ import {
   resolveDebugExposure,
 } from "./A2UIRecoveryStates";
 import type { A2UIRecoveryRendererOptions } from "./A2UIRecoveryStates";
+import {
+  A2UI_SURFACE_ACTIVITY_TYPE,
+  A2UIActionResumeContext,
+} from "./interrupt-surfaces";
 
 /**
  * The container key used to wrap A2UI operations for explicit detection.
@@ -65,6 +76,9 @@ export type A2UIUserAction = {
  *   the action is NOT forwarded to the agent.
  * - return an `A2UIUserAction` → that (possibly modified) action is forwarded.
  * - return `undefined` / `void` → the original action is forwarded unchanged.
+ *
+ * On a card that belongs to a paused interrupt, forwarding answers that
+ * interrupt instead of starting a new run.
  *
  * `forward` is provided for advanced cases where you want to do async work and
  * forward manually; if you call it yourself, return `null` to suppress the
@@ -248,7 +262,7 @@ export function createA2UIMessageRenderer(
   const optionDebugExposure = recovery?.debugExposure ?? "collapsed";
 
   return {
-    activityType: "a2ui-surface",
+    activityType: A2UI_SURFACE_ACTIVITY_TYPE,
     content: A2UISurfaceContentSchema,
     render: ({ content, agent }) => {
       ensureInitialized();
@@ -438,7 +452,8 @@ type ReactSurfaceHostProps = {
 /**
  * Orchestrates a single A2UI user action: runs the optional `onAction`
  * interceptor first, then forwards to the agent unless the interceptor
- * suppressed it (returned `null`). Exported for unit testing; the wiring lives
+ * suppressed it (returned `null`). With `resume`, forwarding answers the paused
+ * interrupt that owns the card instead of starting a run. Exported for unit testing; the wiring lives
  * in {@link ReactSurfaceHost}.
  */
 export async function runA2UIAction({
@@ -446,11 +461,13 @@ export async function runA2UIAction({
   agent,
   copilotkit,
   onAction,
+  resume,
 }: {
   message: A2UIClientEventMessage;
   agent: any;
   copilotkit: any;
   onAction?: A2UIActionInterceptor;
+  resume?: ((action: A2UIUserAction | undefined) => Promise<void>) | null;
 }): Promise<void> {
   if (!agent) return;
 
@@ -461,6 +478,10 @@ export async function runA2UIAction({
   // the prior properties afterwards so `a2uiAction` does not leak into later
   // runs. Called with no argument → the original message is forwarded as-is.
   const forward = async (forwardAction?: A2UIUserAction) => {
+    if (resume) {
+      await resume(forwardAction ?? action);
+      return;
+    }
     const a2uiAction =
       forwardAction !== undefined
         ? { ...message, userAction: forwardAction }
@@ -509,11 +530,12 @@ function ReactSurfaceHost({
   onAction,
   onReady,
 }: ReactSurfaceHostProps) {
+  const resume = useContext(A2UIActionResumeContext);
   // Bridge: when the React renderer dispatches an action, forward to CopilotKit
   const handleAction = useCallback(
     (message: A2UIClientEventMessage) =>
-      runA2UIAction({ message, agent, copilotkit, onAction }),
-    [agent, copilotkit, onAction],
+      runA2UIAction({ message, agent, copilotkit, onAction, resume }),
+    [agent, copilotkit, onAction, resume],
   );
 
   return (
