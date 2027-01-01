@@ -54,7 +54,9 @@ const EXTENSION_BY_LANGUAGE: Record<string, string> = {
 function normalizeLanguage(lang: string | undefined): string | undefined {
   const cleaned = lang?.trim().toLowerCase().split(/\s+/)[0];
   if (!cleaned) return undefined;
-  return LANGUAGE_ALIASES[cleaned] ?? cleaned;
+  return Object.hasOwn(LANGUAGE_ALIASES, cleaned)
+    ? LANGUAGE_ALIASES[cleaned]
+    : cleaned;
 }
 
 function escapeHtml(value: string): string {
@@ -91,6 +93,9 @@ export function getLanguageLabel(lang?: string): string {
 
 export function getDownloadFilename(lang?: string): string {
   const language = normalizeLanguage(lang);
-  const extension = (language && EXTENSION_BY_LANGUAGE[language]) || "txt";
+  const extension =
+    language && Object.hasOwn(EXTENSION_BY_LANGUAGE, language)
+      ? EXTENSION_BY_LANGUAGE[language]
+      : "txt";
   return `code.${extension}`;
 }
