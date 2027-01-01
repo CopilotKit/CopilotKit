@@ -64,6 +64,9 @@ import {
   getAISDKRunFinishedDetails,
   resolveStreamPartMessageId,
   toolCallThoughtSignatureEvent,
+  collectReasoningMetadata,
+  reasoningMessageEncryptedValueEvent,
+  reasoningProviderOptions,
 } from "./converters/aisdk";
 import { convertTanStackStream } from "./converters/tanstack";
 import {
@@ -709,6 +712,12 @@ function convertUserMessageContent(
   return parts.length > 0 ? parts : "";
 }
 
+/** The AI SDK's assistant reasoning part (not exported by name from "ai"). */
+type ReasoningPart = Extract<
+  Exclude<AssistantModelMessage["content"], string>[number],
+  { type: "reasoning" }
+>;
+
 /**
  * Options for converting AG-UI messages to Vercel AI SDK format
  */
@@ -725,8 +734,25 @@ export function convertMessagesToVercelAISDKMessages(
   options: MessageConversionOptions = {},
 ): ModelMessage[] {
   const result: ModelMessage[] = [];
+  // Claude's signed thinking blocks, returned at the start of the assistant
+  // message that follows them (the turn's tool calls must come back with them).
+  let pendingReasoning: ReasoningPart[] = [];
 
   for (const message of messages) {
+    if (message.role === "reasoning") {
+      const providerOptions = reasoningProviderOptions(message.encryptedValue);
+      if (providerOptions) {
+        pendingReasoning.push({
+          type: "reasoning",
+          text: message.content ?? "",
+          providerOptions,
+        });
+      }
+      continue;
+    }
+    const reasoningParts = pendingReasoning;
+    pendingReasoning = [];
+
     if (message.role === "system" && options.forwardSystemMessages) {
       const systemMsg: SystemModelMessage = {
         role: "system",
@@ -743,9 +769,10 @@ export function convertMessagesToVercelAISDKMessages(
       };
       result.push(systemMsg);
     } else if (message.role === "assistant") {
-      const parts: Array<TextPart | ToolCallPart> = message.content
-        ? [{ type: "text", text: message.content }]
-        : [];
+      const parts: Array<ReasoningPart | TextPart | ToolCallPart> = [
+        ...reasoningParts,
+      ];
+      if (message.content) parts.push({ type: "text", text: message.content });
 
       for (const toolCall of message.toolCalls ?? []) {
         const toolCallPart: ToolCallPart = {
@@ -1713,6 +1740,7 @@ export class BuiltInAgent extends AbstractAgent {
         let messageId = randomUUID();
         let reasoningMessageId = randomUUID();
         let isInReasoning = false;
+        let reasoningMetadata: Record<string, string> | undefined;
 
         // Auto-close an open reasoning lifecycle.
         // Some AI SDK providers (notably @ai-sdk/anthropic) never emit "reasoning-end",
@@ -1723,6 +1751,17 @@ export class BuiltInAgent extends AbstractAgent {
         const closeReasoningIfOpen = () => {
           if (!isInReasoning) return;
           isInReasoning = false;
+          const encryptedValueEvent = reasoningMessageEncryptedValueEvent(
+            reasoningMessageId,
+            reasoningMetadata,
+          );
+          reasoningMetadata = undefined;
+          if (encryptedValueEvent) {
+            subscriber.next(encryptedValueEvent);
+            // A tool call that follows needs its own assistant message. On the
+            // earlier one it would come before this block in the history.
+            messageId = randomUUID();
+          }
           const reasoningMsgEnd: ReasoningMessageEndEvent = {
             type: EventType.REASONING_MESSAGE_END,
             messageId: reasoningMessageId,
@@ -2028,9 +2067,17 @@ export class BuiltInAgent extends AbstractAgent {
                 };
                 subscriber.next(reasoningMessageStart);
                 isInReasoning = true;
+                reasoningMetadata = collectReasoningMetadata(
+                  undefined,
+                  part.providerMetadata,
+                );
                 break;
               }
               case "reasoning-delta": {
+                reasoningMetadata = collectReasoningMetadata(
+                  reasoningMetadata,
+                  part.providerMetadata,
+                );
                 const delta = part.text ?? "";
                 if (!delta) break; // skip — @ag-ui/core schema requires delta to be non-empty
                 const reasoningDeltaEvent: ReasoningMessageContentEvent = {
