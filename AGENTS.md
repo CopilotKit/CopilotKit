@@ -57,7 +57,7 @@ Before editing anything that looks like product docs, read [Documentation](.clau
   - Shared MDX snippets: `showcase/shell-docs/src/content/snippets/`
   - Framework overview pages: `showcase/shell-docs/src/content/framework-overviews/`
 - When adding or moving a guide page under `showcase/shell-docs/src/content/docs/`, update that section's `meta.json` so the page appears in navigation.
-- The React v2 component and hook reference pages use frontmatter for navigation. Find the other API reference sections under `showcase/shell-docs/src/content/reference/`.
+- The React v2 component and hook reference pages use frontmatter for navigation. Under `showcase/shell-docs/src/content/reference/`, only `v1/` and `channels/` use `meta.json`.
 - For framework docs, check the framework's `docs_mode` in `showcase/integrations/<slug>/manifest.yaml` and confirm the docs folder with `getDocsFolder()` in `showcase/shell-docs/src/components/docs-mdx/data.ts`.
 - For showcase-driven frameworks (`docs_mode: generated`), update the showcase source of truth: manifests, demos, feature coverage, source regions, registry inputs, shared/root MDX, and sparse framework overrides. Do not hand-edit the generated data under `showcase/shell-docs/src/data/`.
 - For authored frameworks (`docs_mode: authored`), edit `showcase/shell-docs/src/content/docs/integrations/<docsFolder>/` and its `meta.json`.
