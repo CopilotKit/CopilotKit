@@ -177,7 +177,7 @@ const overCapAnswer = (functionCallId: string): FunctionCallAnswer => ({
 export interface FunctionCallRunnerOptions {
   /** Starts the follow-up runs. A framework's core subclass fits. */
   core: Pick<CopilotKitCore, "runAgent">;
-  dispatcher: GenerativeUIDispatcher;
+  dispatcher: Pick<GenerativeUIDispatcher, "invoke">;
   manifest: ValidateOperationOptions["manifest"];
   /**
    * Lets the app apply the state that the handlers set before the follow-up

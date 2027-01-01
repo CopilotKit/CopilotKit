@@ -1,4 +1,4 @@
-import React, { StrictMode, useState } from "react";
+import React, { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import {
   envelopeToManifest,
   GENERATIVE_UI_ACTIVITY_TYPE,
   GENERATIVE_UI_AGENT_FUNCTION_CALLS,
+  GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
   randomUUID,
   readCopilotKitUIEnvelope,
 } from "@copilotkit/shared";
@@ -20,6 +21,7 @@ import { useCopilotKit } from "../../context";
 import { useFrontendTool } from "../../hooks/use-frontend-tool";
 import {
   MockStepwiseAgent,
+  activitySnapshotEvent,
   runFinishedEvent,
   runStartedEvent,
   toolCallChunkEvent,
@@ -88,10 +90,11 @@ function setup(config: GenerativeUIConfig = { ui }) {
     return null;
   }
   // StrictMode mounts, unmounts and mounts the handler hook's effect again.
+  let current = config;
   const tree = (handler?: CouponHandler) => (
     <CopilotKitProvider
       agents__unsafe_dev_only={{ default: agent, other }}
-      generativeUI={config}
+      generativeUI={current}
     >
       <Probe />
       {handler && (
@@ -108,6 +111,12 @@ function setup(config: GenerativeUIConfig = { ui }) {
     runtime: captured.runtime!,
     copilotkit: captured.copilotkit!,
     setHandler: (handler?: CouponHandler) => rerender(tree(handler)),
+    /** Renders with a new config. Returns the runtime of that config. */
+    setConfig: (next: GenerativeUIConfig) => {
+      current = next;
+      rerender(tree());
+      return captured.runtime!;
+    },
     unmount,
   };
 }
@@ -841,6 +850,182 @@ describe("useGenerativeUIRoot", () => {
       await runOnce(copilotkit, agent);
       expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeDefined();
       expect(malformedWarnings(warn)).toHaveLength(0);
+    });
+  });
+
+  describe("runs that the app starts with agent.runAgent()", () => {
+    const messages = [
+      {
+        id: "a1",
+        role: "activity" as const,
+        activityType: GENERATIVE_UI_ACTIVITY_TYPE,
+        content: buttonSurface("s1"),
+      },
+    ];
+
+    it("reads the messages of the run", async () => {
+      const { runtime, agent } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      agent.setMessages(messages);
+      agent.emit(runFinishedEvent());
+      await pending;
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeDefined();
+    });
+
+    const surfaceEvent = (surfaceId = "s1") =>
+      activitySnapshotEvent({
+        messageId: `activity-${surfaceId}`,
+        activityType: GENERATIVE_UI_ACTIVITY_TYPE,
+        content: { ...buttonSurface(surfaceId) },
+      });
+
+    it.each([
+      ["an effect", useEffect],
+      ["a layout effect", useLayoutEffect],
+    ])(
+      "reads a run that a child starts in %s when it mounts",
+      async (_label, useMountEffect) => {
+        CapturingAgent.inputs = [];
+        const agent = new CapturingAgent();
+        const handler = vi.fn<CouponHandler>(() => "ok");
+        let runtime: GenerativeUIRuntime | null = null;
+        let pending: Promise<unknown> | undefined;
+        function Starter() {
+          runtime = useGenerativeUIRuntime();
+          useMountEffect(() => {
+            pending = agent.runAgent();
+          }, []);
+          return null;
+        }
+        render(
+          <CopilotKitProvider
+            agents__unsafe_dev_only={{ default: agent }}
+            generativeUI={{ ui }}
+          >
+            <Coupon handler={handler} />
+            <Starter />
+          </CopilotKitProvider>,
+        );
+        await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+        agent.emit(runStartedEvent());
+        agent.emit(surfaceEvent());
+        agent.emit(
+          activitySnapshotEvent({
+            messageId: "activity-call",
+            activityType: GENERATIVE_UI_FUNCTION_CALL_ACTIVITY_TYPE,
+            content: {
+              functionCallId: "call-1",
+              callFunction: { "@call": "applyCoupon", args: { code: "SAVE" } },
+            },
+          }),
+        );
+        // The surface streams before this first run ends.
+        await waitFor(() =>
+          expect(runtime?.manager.getSurfaceForTarget("chat")?.surfaceId).toBe(
+            "s1",
+          ),
+        );
+        agent.emit(runFinishedEvent());
+        await pending;
+        // The call gets its answer from this run. While agent calls are off,
+        // the answer is an error, and the handler does not run.
+        await waitFor(() =>
+          expect(
+            agent.messages.filter(({ role }) => role === "developer"),
+          ).toEqual([
+            expect.objectContaining({
+              content: expect.stringContaining('"functionCallId":"call-1"'),
+            }),
+          ]),
+        );
+        expect(handler.mock.calls).toEqual(
+          GENERATIVE_UI_AGENT_FUNCTION_CALLS ? [[{ code: "SAVE" }]] : [],
+        );
+      },
+    );
+
+    it("makes the thread of the run active, so a named target shows its surface", async () => {
+      const { runtime, agent } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      agent.emit(surfaceEvent());
+      await waitFor(() =>
+        expect(runtime.manager.getSurfaceForTarget("chat")?.surfaceId).toBe(
+          "s1",
+        ),
+      );
+      expect(runtime.manager.getActiveThread()).toBe(agent.threadId);
+      agent.emit(runFinishedEvent());
+      await pending;
+    });
+
+    it("streams a run that is under way into the new manager when the ui changes", async () => {
+      const { runtime, agent, setConfig } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      // A new `ui` object makes a new manager. The run keeps the subscribers
+      // that it started with, so the events must come from the agent.
+      const next = setConfig({ ui: { ...ui } });
+      expect(next.manager).not.toBe(runtime.manager);
+      agent.emit(surfaceEvent());
+      await waitFor(() =>
+        expect(next.manager.getSurfaceForTarget("chat")).toBeDefined(),
+      );
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
+      agent.emit(runFinishedEvent());
+      await pending;
+    });
+
+    it("ignores a run of an agent that left the registry, until the agent is back", async () => {
+      const { runtime, agent, other, copilotkit } = setup();
+      const pending = agent.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      agent.emit(runStartedEvent());
+      act(() => copilotkit.setAgents__unsafe_dev_only({ other }));
+      agent.emit(surfaceEvent("s1"));
+      await waitFor(() => expect(agent.messages).toHaveLength(1));
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
+
+      act(() =>
+        copilotkit.setAgents__unsafe_dev_only({ default: agent, other }),
+      );
+      agent.emit(surfaceEvent("s2"));
+      await waitFor(() =>
+        expect(runtime.manager.getSurface(agent.threadId, "s2")).toBeDefined(),
+      );
+      agent.emit(runFinishedEvent());
+      await pending;
+    });
+
+    it("does not read the runs of a clone of the agent", async () => {
+      const { runtime, agent } = setup();
+      const clone = agent.clone();
+      // AbstractAgent.clone() copies the subscribers. The mock does not.
+      clone.subscribers = [...agent.subscribers];
+      clone.threadId = "suggestion-thread";
+      const pending = clone.runAgent();
+      await waitFor(() => expect(CapturingAgent.inputs).toHaveLength(1));
+      clone.emit(runStartedEvent());
+      clone.setMessages(messages);
+      clone.emit(runFinishedEvent());
+      await pending;
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
+      expect(
+        runtime.manager.getSurface("suggestion-thread", "s1"),
+      ).toBeUndefined();
+    });
+
+    it("does not read the messages of an agent before its first run", async () => {
+      const { runtime, agent } = setup();
+      const onMessagesChanged = vi.fn();
+      agent.subscribe({ onMessagesChanged });
+      agent.setMessages(messages);
+      await waitFor(() => expect(onMessagesChanged).toHaveBeenCalled());
+      expect(runtime.manager.getSurface(agent.threadId, "s1")).toBeUndefined();
     });
   });
 });
