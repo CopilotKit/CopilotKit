@@ -190,6 +190,11 @@ export interface ThreadDeps {
   transcripts?: Transcripts;
   /** The inbound message that triggered this turn (for transcript bridging). */
   message?: IncomingMessage;
+  /**
+   * `false` when no platform message stands behind `message` (a triggered
+   * turn), so a history rebuilt from the platform cannot contain it.
+   */
+  messageInHistory?: boolean;
   /** Fallback prompt for agent runs with neither an explicit nor an inbound prompt. */
   defaultPrompt?: string;
   user: ApplicationUser | null;
@@ -1030,7 +1035,7 @@ export class Thread implements ThreadInterface {
             : message?.text;
         const implicitPrompt =
           input?.prompt === undefined &&
-          !this.deps.adapter.conversationStore.seedsInboundTurn &&
+          !this.historyHasInbound() &&
           (!this.deps.adapter.injectInboundTurnOnce ||
             !this.implicitInboundConsumed);
         if (implicitPrompt && inboundPrompt) {
@@ -1231,6 +1236,14 @@ export class Thread implements ThreadInterface {
     }
   }
 
+  /** Whether the adapter's history already contains this turn's message. */
+  private historyHasInbound(): boolean {
+    return (
+      this.deps.adapter.conversationStore.seedsInboundTurn === true &&
+      this.deps.messageInHistory !== false
+    );
+  }
+
   private async run(
     initialResume?: { resume: unknown; interruptEvent?: unknown },
     extra?: {
@@ -1252,7 +1265,7 @@ export class Thread implements ThreadInterface {
       // attachments built into multimodal content parts). A non-empty array is
       // truthy, so this guard also admits multimodal prompts.
       const promptAlreadySeeded =
-        this.deps.adapter.conversationStore.seedsInboundTurn &&
+        this.historyHasInbound() &&
         promptMatchesInbound(extra?.prompt, this.deps.message);
       if (extra?.prompt && !promptAlreadySeeded) {
         session.agent.addMessage({

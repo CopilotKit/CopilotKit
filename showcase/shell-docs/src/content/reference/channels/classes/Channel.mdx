@@ -156,6 +156,62 @@ channel.onMessage(async ({ thread, message }) => {
 `message.platform` is the native provider (`"slack"` or `"teams"`).
 `thread.platform` carries that same native provider on a managed Channel.
 
+## Trigger a turn from your own code
+
+`channel.trigger(options)` runs a turn without a provider event, for example
+from a scheduler. It works with direct adapters only. A managed Slack or Teams
+conversation can be answered only while its inbound delivery is open.
+
+```ts title="scheduler.ts"
+import { slackConversation } from "@copilotkit/channels-slack";
+import { channel } from "./channel.js";
+
+export async function sendDailyReport(day: string) {
+  const { status } = await channel.trigger({
+    ...slackConversation({ channel: "C0123456789", threadTs: "1766570400.000100" }),
+    text: "Write today's incident report.",
+    idempotencyKey: `daily-report:${day}`,
+  });
+  console.log(`Daily report: ${status}`);
+}
+```
+
+The turn takes the same path as a live one: `identifyUser`, `store.concurrency`,
+deduplication, and then the `onMention` handlers, or the `onMessage` handlers
+when there are none. The agent gets the conversation history followed by `text`.
+`text` is not posted to the provider, so later turns do not see it in history.
+
+| Option            | Type                  | Description                                                                                                                                    |
+| ----------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `conversationKey` | `string`              | Conversation to run in. It must equal the key that live turns use. `slackConversation()` builds it.                                             |
+| `replyTarget`     | `unknown`             | Where replies go, in the adapter's own shape. `slackConversation()` builds it.                                                                  |
+| `text`            | `string`              | The user message for the turn.                                                                                                                 |
+| `contentParts`    | `AgentContentPart[]`  | Extra multimodal parts, sent after `text`.                                                                                                     |
+| `platform`        | `string`              | Platform to run on. Needed only when several adapters are attached.                                                                            |
+| `adapter`         | `PlatformAdapter`     | Exact adapter to run on, when several serve the same platform.                                                                                 |
+| `actor`           | `ProviderActor`       | Who the turn runs for. Default: a `system` actor with no id. The SDK trusts this value, so authorize it first.                                  |
+| `tenant`          | `ChannelTenant`       | Tenant of a human `actor`. Slack supplies it. Other adapters need it when `identifyUser` is `"platform"`.                                       |
+| `idempotencyKey`  | `string`              | Runs the turn at most once per conversation within `store.dedupTtl`. A turn that throws or is dropped gives the key back.                      |
+
+The promise rejects when a handler throws. Otherwise `status` is one of:
+
+| Status        | Meaning                                                                      |
+| ------------- | ---------------------------------------------------------------------------- |
+| `"handled"`   | The handlers ran.                                                            |
+| `"duplicate"` | The `idempotencyKey` was already used.                                       |
+| `"dropped"`   | `store.concurrency: "drop"` discarded the turn because another one was running. |
+
+- Set `store.concurrency: "serial"` to keep a triggered turn from overlapping a
+  live one in the same conversation. The queue is in process memory, so run the
+  trigger in the process that serves the Channel. In this mode, do not await
+  `trigger()` inside a handler of the same conversation: each waits for the other.
+- With the default actor, call `thread.awaitChoice()` with
+  `answerableBy: "conversation"`, because no person started the turn.
+- To start a new Slack channel thread, post its first message and pass that
+  message's `ts` as `threadTs`. For a flat DM, omit `threadTs`.
+- Pass `recipientUserId` to `slackConversation()` to use Slack's native streaming
+  in a channel. Without it, the reply streams by editing a message.
+
 ## Interaction and interrupt handlers
 
 | Method                               | Purpose                                                            | Managed Slack/Teams                                                 |

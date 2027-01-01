@@ -412,6 +412,19 @@ export interface PlatformAdapter {
     operation: () => Promise<T>,
   ): Promise<T>;
   decodeInteraction(raw: unknown): InteractionEvent | undefined;
+  /**
+   * Optional: the tenant, installation and conversation this adapter reports
+   * for a live turn in the conversation. `Channel.trigger()` uses it so an actor
+   * resolves to the same application user as on a live turn.
+   */
+  identityContextFor?(input: {
+    conversationKey: string;
+    replyTarget: ReplyTarget;
+    actor: ProviderActor;
+  }): Pick<
+    IngressIdentityContext,
+    "tenant" | "installation" | "conversation" | "lookupProfile"
+  >;
   lookupUser(q: UserQuery): Promise<ProviderActor | undefined>;
   readonly conversationStore: ConversationStore;
   /**

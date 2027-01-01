@@ -4,7 +4,7 @@ import type { BaseEvent, RunAgentInput } from "@ag-ui/core";
 import { EMPTY } from "rxjs";
 import type { Observable } from "rxjs";
 import { createChannel } from "@copilotkit/channels-core";
-import type { Channel } from "@copilotkit/channels-core";
+import type { Channel, StoreConfig } from "@copilotkit/channels-core";
 import type { SlackRespondToOptions } from "../types.js";
 
 /**
@@ -163,6 +163,11 @@ export async function startSlackHarness(opts: {
   respondTo?: SlackRespondToOptions;
   /** The agent each turn runs (default: one that does nothing). */
   agent?: () => AbstractAgent;
+  /** Messages every thread read returns (default: no text). */
+  history?: Array<Record<string, unknown>>;
+  /** Replaces `chat.startStream` (default: absent, so native streaming fails). */
+  startStream?: (args: Record<string, unknown>) => Promise<unknown>;
+  store?: StoreConfig;
   setup: (channel: Channel) => void;
 }): Promise<SlackHarness> {
   const { SlackAdapter } = await import("../adapter.js");
@@ -210,6 +215,13 @@ export async function startSlackHarness(opts: {
     },
     chat: {
       postMessage,
+      ...(opts.startStream
+        ? {
+            startStream: opts.startStream,
+            appendStream: vi.fn().mockResolvedValue({ ok: true }),
+            stopStream: vi.fn().mockResolvedValue({ ok: true }),
+          }
+        : {}),
       update: vi.fn(
         async (args: { channel: string; ts: string; blocks?: unknown }) => {
           updates.push({
@@ -237,6 +249,7 @@ export async function startSlackHarness(opts: {
       // filed where Slack tracks it. No message text: history stays empty.
       replies: vi.fn(async (args: { channel: string; ts: string }) => {
         threadReads.push({ channel: args.channel, ts: args.ts });
+        if (opts.history) return { ok: true, messages: opts.history };
         const root =
           threadRoots.get(args.ts) ??
           ([...threadRoots.values()].includes(args.ts) ? args.ts : undefined);
@@ -263,6 +276,7 @@ export async function startSlackHarness(opts: {
     identifyUser: "platform",
     adapters: [adapter],
     agent: opts.agent ?? (() => new NoopAgent()),
+    ...(opts.store ? { store: opts.store } : {}),
   });
   opts.setup(channel);
   await channel.ɵruntime.start();

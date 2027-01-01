@@ -17,6 +17,41 @@ export function conversationKeyOf(key: ConversationKey): string {
 }
 
 /**
+ * Address a Slack conversation for `channel.trigger()`. The key is the one live
+ * messages there use, so triggered and live turns share order and state.
+ *
+ * Pass `threadTs` for a channel: a channel conversation is always a thread, so
+ * to start a new one, post its first message and pass that message's `ts`.
+ * Omit it for a flat DM. `recipientUserId` is the person a channel reply is
+ * for; Slack's native streaming needs it, and without it the reply is streamed
+ * by editing a message.
+ */
+export function slackConversation(address: {
+  channel: string;
+  threadTs?: string;
+  recipientUserId?: string;
+}): { platform: "slack"; conversationKey: string; replyTarget: ReplyTarget } {
+  const { channel, threadTs, recipientUserId } = address;
+  if (!threadTs && !channel.startsWith("D")) {
+    throw new Error(
+      `slackConversation: \`threadTs\` is required for channel "${channel}"; post a message first and pass its ts`,
+    );
+  }
+  return {
+    platform: "slack",
+    conversationKey: conversationKeyOf({
+      channelId: channel,
+      scope: threadTs ?? DM_SCOPE,
+    }),
+    replyTarget: {
+      channel,
+      ...(threadTs ? { threadTs } : {}),
+      ...(recipientUserId ? { recipientUserId } : {}),
+    },
+  };
+}
+
+/**
  * The conversation scope of a click on a message: its thread when it is in
  * one, `DM_SCOPE` for an unthreaded DM, else the message's own ts (a top-level
  * channel message is the root of its own conversation).

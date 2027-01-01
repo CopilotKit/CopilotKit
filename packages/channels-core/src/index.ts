@@ -28,6 +28,8 @@ export type {
   StoreConfig,
   LockConflictDecision,
   ChannelConcurrency,
+  ChannelTriggerOptions,
+  ChannelTriggerResult,
   StatefulThread,
   ChannelComponent,
   ChannelComponentRegistration,

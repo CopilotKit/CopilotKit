@@ -85,7 +85,11 @@ export type { SlackAdapterOptions } from "./adapter.js";
 export { createRunRenderer } from "./event-renderer.js";
 export type { SlackRenderTransport } from "./render/transport.js";
 
-export { decodeInteraction, conversationKeyOf } from "./interaction.js";
+export {
+  decodeInteraction,
+  conversationKeyOf,
+  slackConversation,
+} from "./interaction.js";
 
 export {
   renderBlockKit,

@@ -480,10 +480,7 @@ export class SlackAdapter implements PlatformAdapter {
 
     // Native streaming only where a thread exists (Slack requires streams to be
     // thread replies); flat DMs always use the legacy streamer.
-    const useNative =
-      this.opts.streaming !== "legacy" &&
-      !!t.threadTs &&
-      this.nativeStreamingOk;
+    const useNative = this.canStreamNatively(t);
 
     let sink: TextStream;
     if (useNative) {
@@ -520,6 +517,21 @@ export class SlackAdapter implements PlatformAdapter {
     await sink.finish();
 
     return { id: firstTs ?? "", channel, ts: firstTs };
+  }
+
+  /**
+   * Whether a reply to `t` can use Slack's streaming API. Slack rejects a
+   * channel stream that names no recipient, and one rejected start turns native
+   * streaming off for the whole adapter, so such a target (a triggered turn for
+   * nobody in particular) uses the legacy streamer from the start.
+   */
+  private canStreamNatively(t: ReplyTarget): boolean {
+    return (
+      this.opts.streaming !== "legacy" &&
+      !!t.threadTs &&
+      (t.channel.startsWith("D") || !!t.recipientUserId) &&
+      this.nativeStreamingOk
+    );
   }
 
   /**
@@ -698,10 +710,7 @@ export class SlackAdapter implements PlatformAdapter {
           }
         : undefined;
     // Native streaming wherever a thread exists (and the workspace supports it).
-    const useNative =
-      this.opts.streaming !== "legacy" &&
-      !!t.threadTs &&
-      this.nativeStreamingOk;
+    const useNative = this.canStreamNatively(t);
     return createRunRenderer({
       transport: this.renderTransport(),
       target: t,
@@ -879,6 +888,22 @@ export class SlackAdapter implements PlatformAdapter {
       raw: { actionId: event.id },
     });
     return event;
+  }
+
+  /** Identity facts of a live turn in this conversation, for `trigger()`. */
+  identityContextFor(input: {
+    conversationKey: string;
+    actor: ProviderActor;
+  }): IngressIdentityContext {
+    return this.identityContext({
+      conversationKey: input.conversationKey,
+      conversationKind: input.conversationKey.endsWith(`::${DM_SCOPE}`)
+        ? "direct"
+        : "thread",
+      trigger: "programmatic",
+      actor: input.actor,
+      raw: undefined,
+    });
   }
 
   /** Build bounded identity facts without fetching a Slack profile eagerly. */

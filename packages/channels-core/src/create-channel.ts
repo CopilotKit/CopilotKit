@@ -1,5 +1,6 @@
 import type {
   PlatformAdapter,
+  ReplyTarget,
   IngressSink,
   IncomingTurn,
   InteractionEvent,
@@ -41,6 +42,7 @@ import type { RenderConfig } from "./render/config.js";
 import type { AbstractAgent } from "@ag-ui/client";
 import { sanitizeAgentEventStream } from "./sanitize-agent-events.js";
 import type {
+  AgentContentPart,
   ChannelMessage,
   InteractionContext,
   IncomingMessage,
@@ -65,6 +67,7 @@ import { resolveChannelUser } from "./identity.js";
 import type {
   ChannelIdentifyUser,
   ChannelIdentityContext,
+  ChannelTenant,
 } from "./identity.js";
 import type { StandardSchemaV1, InferSchemaOutput } from "./standard-schema.js";
 import { isChannelComponentDefinition } from "./channel-component.js";
@@ -510,6 +513,52 @@ export interface CreateChannelOptions<
   render?: RenderConfig;
 }
 
+/** A turn started by the application instead of by a platform event. */
+export interface ChannelTriggerOptions {
+  /**
+   * Conversation to run in, in the form the adapter reports for live turns.
+   * `concurrency`, thread state and HITL are all scoped to it, so it must match
+   * exactly. Adapter packages provide helpers, e.g. `slackConversation()`.
+   */
+  conversationKey: string;
+  /** Where replies go, in the adapter's own shape. */
+  replyTarget: ReplyTarget;
+  /** The user message for this turn. It is not posted to the platform. */
+  text: string;
+  /** Extra multimodal parts, sent to the agent after `text`. */
+  contentParts?: AgentContentPart[];
+  /** Platform to run on. Needed only when several adapters are attached. */
+  platform?: string;
+  /** Exact adapter to run on, when several serve the same platform. */
+  adapter?: PlatformAdapter;
+  /**
+   * Who the turn runs for. Defaults to a `system` actor with no id, which has
+   * no application user under `identifyUser: "platform"`, and for which
+   * `awaitChoice` needs `answerableBy: "conversation"`. The caller is trusted:
+   * check that it may act for this actor before you pass one.
+   */
+  actor?: ProviderActor;
+  /**
+   * Provider tenant of `actor`. Adapters that know their tenant (Slack) supply
+   * it; otherwise a human `actor` needs it under `identifyUser: "platform"`.
+   */
+  tenant?: ChannelTenant;
+  /**
+   * Run at most once per conversation for this key within `store.dedupTtl`.
+   * A turn that throws or is dropped gives the key back, so it can be retried.
+   */
+  idempotencyKey?: string;
+}
+
+/**
+ * How a triggered turn ended: `"handled"` when the handlers ran, `"duplicate"`
+ * when its `idempotencyKey` was already used, `"dropped"` when the concurrency
+ * setting discarded it because another turn was running.
+ */
+export interface ChannelTriggerResult {
+  status: "handled" | "duplicate" | "dropped";
+}
+
 export interface Channel<TState = unknown> {
   /** Project-unique identifier from `createChannel({ name })`; used by the Channel runtime. */
   readonly name?: string;
@@ -530,6 +579,21 @@ export interface Channel<TState = unknown> {
   readonly commandNames: string[];
   onMention(h: ChannelHandler<TState>): void;
   onMessage(h: ChannelHandler<TState>): void;
+  /**
+   * Run a turn without a platform event, e.g. from a scheduler. It takes the
+   * same path as a live turn: identity, `store.concurrency`, deduplication, and
+   * then the `onMention` handlers, or the `onMessage` handlers when there are
+   * none. Resolves when the handlers finish and rejects when one throws.
+   *
+   * To keep a triggered turn from overlapping a live one in the same
+   * conversation, set `store.concurrency` to `"serial"`. In that mode, do not
+   * await a trigger from a handler of the same conversation: each would wait
+   * for the other.
+   *
+   * Direct adapters only. A managed Intelligence conversation can be answered
+   * only while its inbound delivery is open.
+   */
+  trigger(options: ChannelTriggerOptions): Promise<ChannelTriggerResult>;
   /** Welcome a newly installed or activated provider conversation. */
   onWelcome(h: WelcomeHandler<TState>): void;
   /**
@@ -846,10 +910,10 @@ export function createChannel<
 
   /** Per-conversation serial turn queue (error-boundaried so one failure cannot poison the chain). */
   const conversationTurnQueues = new Map<string, Promise<void>>();
-  function enqueueConversationTurn(
+  function enqueueConversationTurn<T>(
     conversationKey: string,
-    work: () => Promise<void>,
-  ): Promise<void> {
+    work: () => Promise<T>,
+  ): Promise<T> {
     const previous =
       conversationTurnQueues.get(conversationKey) ?? Promise.resolve();
     const run = previous.then(work, work);
@@ -966,6 +1030,11 @@ export function createChannel<
   }[] = [];
   const modalSubmitHandlers = new Map<string, ModalSubmitHandler>();
   const modalCloseHandlers = new Map<string, ModalCloseHandler>();
+  /** Turn entry point of every running direct adapter, for `trigger()`. */
+  const triggerTargets = new Map<
+    PlatformAdapter,
+    (turn: IncomingTurn) => Promise<ChannelTriggerResult>
+  >();
   const waiters = new Map<string, ChoiceWaiter>();
   /**
    * Who owns each awaitChoice picker control, by action id, from before the
@@ -1124,6 +1193,7 @@ export function createChannel<
     extras?: {
       platform?: string;
       message?: IncomingMessage;
+      messageInHistory?: boolean;
       defaultPrompt?: string;
       user?: ApplicationUser | null;
       actor?: ProviderActor;
@@ -1158,6 +1228,7 @@ export function createChannel<
       defaultPrompt: extras?.defaultPrompt,
       user: extras?.user ?? null,
       actor: extras?.actor ?? { id: "unknown", kind: "unknown" },
+      messageInHistory: extras?.messageInHistory,
       channelName: opts.name ?? adapter.platform,
       threadId: adapter.getCanonicalThreadId?.(replyTarget) ?? conversationKey,
       interactionActionId: extras?.interactionActionId,
@@ -1185,7 +1256,10 @@ export function createChannel<
       adapter.openModal!(replyTarget, triggerId, renderToIR(view));
   }
 
-  function makeSink(adapter: PlatformAdapter): IngressSink {
+  function makeIngress(adapter: PlatformAdapter): {
+    sink: IngressSink;
+    runTriggeredTurn: (turn: IncomingTurn) => Promise<ChannelTriggerResult>;
+  } {
     // backend/registry are resolved in start() before any adapter.start() runs,
     // so they are always set by the time the sink receives an event.
     const store = backend!;
@@ -1194,9 +1268,17 @@ export function createChannel<
      * Core turn body (dedup → identity → handlers). Used by all concurrency modes.
      * Dedup marks the event seen at the start so a Slack redelivery of an
      * in-flight event does not double-run under parallel mode either.
+     *
+     * A `triggered` turn has no platform message behind it, so its text is not
+     * in the adapter's history, and nothing redelivers it: a failure gives its
+     * dedup key back so the caller can retry.
      */
-    async function processTurn(turn: IncomingTurn): Promise<void> {
+    async function processTurn(
+      turn: IncomingTurn,
+      triggered: boolean,
+    ): Promise<ChannelTriggerResult> {
       const platform = ingressPlatform(adapter, turn);
+      let recordedKey: string | undefined;
       if (!adapter.skipIngressDedup) {
         const dupKey = [
           "message",
@@ -1206,7 +1288,10 @@ export function createChannel<
           turn.operation.revisionId,
         ].join(":");
         try {
-          if (await store.dedup.seen(dupKey, cfg.dedupTtl ?? 300_000)) return;
+          if (await store.dedup.seen(dupKey, cfg.dedupTtl ?? 300_000)) {
+            return { status: "duplicate" };
+          }
+          recordedKey = dupKey;
         } catch (err) {
           console.warn(
             `[channel] dedup check failed for ${platform}; processing without dedup`,
@@ -1215,6 +1300,30 @@ export function createChannel<
         }
       }
 
+      try {
+        await runTurnHandlers(turn, platform, triggered);
+      } catch (err) {
+        if (triggered && recordedKey) {
+          try {
+            await store.dedup.forget?.(recordedKey);
+          } catch (forgetErr) {
+            console.warn(
+              `[channel] could not release a triggered ${platform} turn after a failure`,
+              forgetErr,
+            );
+          }
+        }
+        throw err;
+      }
+      return { status: "handled" };
+    }
+
+    /** Resolve identity, then run the matching handlers for one accepted turn. */
+    async function runTurnHandlers(
+      turn: IncomingTurn,
+      platform: string,
+      triggered: boolean,
+    ): Promise<void> {
       const identityContext = identityContextFromIngress(
         platform,
         turn,
@@ -1236,6 +1345,7 @@ export function createChannel<
         {
           platform,
           message,
+          messageInHistory: !triggered,
           user,
           actor: identityContext.actor,
         },
@@ -1254,7 +1364,10 @@ export function createChannel<
      * retry can still be processed once the lock frees — hence dedup lives
      * inside `processTurn` only after we hold the lock (or force through).
      */
-    async function processTurnWithLock(turn: IncomingTurn): Promise<void> {
+    async function processTurnWithLock(
+      turn: IncomingTurn,
+      triggered: boolean,
+    ): Promise<ChannelTriggerResult> {
       const lockKey = `turn:${turn.conversationKey}`;
       const acquired = await store.lock.acquire(lockKey, {
         ttlMs: cfg.lockTtl ?? 60_000,
@@ -1265,13 +1378,14 @@ export function createChannel<
           typeof cfg.onLockConflict === "function"
             ? await cfg.onLockConflict(turn.conversationKey, msgFromTurn(turn))
             : (cfg.onLockConflict ?? "drop");
-        if (decision === "drop") return; // discard overlapping turn
+        // Discard the overlapping turn.
+        if (decision === "drop") return { status: "dropped" };
         // "force": proceed WITHOUT a lock token. Does NOT cancel the
         // in-flight handler — cooperative cancellation is a future extension.
       }
 
       try {
-        await processTurn(turn);
+        return await processTurn(turn, triggered);
       } finally {
         // acquired is null on "force" — naturally skips release.
         if (acquired) await store.lock.release(lockKey, acquired.token);
@@ -1318,21 +1432,25 @@ export function createChannel<
       }
     }
 
+    /** Apply the configured concurrency mode. Live and triggered turns share it. */
+    function runTurn(
+      turn: IncomingTurn,
+      triggered: boolean,
+    ): Promise<ChannelTriggerResult> {
+      const mode = resolveChannelConcurrency(cfg);
+      if (mode === "parallel") return processTurn(turn, triggered);
+      if (mode === "serial") {
+        return enqueueConversationTurn(turn.conversationKey, () =>
+          processTurn(turn, triggered),
+        );
+      }
+      // "drop" or legacy callback — exclusive lock + drop/force.
+      return processTurnWithLock(turn, triggered);
+    }
+
     const sink: IngressSink = {
       async onTurn(turn: IncomingTurn) {
-        const mode = resolveChannelConcurrency(cfg);
-        if (mode === "parallel") {
-          await processTurn(turn);
-          return;
-        }
-        if (mode === "serial") {
-          await enqueueConversationTurn(turn.conversationKey, () =>
-            processTurn(turn),
-          );
-          return;
-        }
-        // "drop" or legacy callback — exclusive lock + drop/force.
-        await processTurnWithLock(turn);
+        await runTurn(turn, false);
       },
       async onInteraction(evt: InteractionEvent) {
         const platform = ingressPlatform(adapter, evt);
@@ -1797,11 +1915,110 @@ export function createChannel<
     };
 
     return {
-      ...sink,
-      onInteraction: (evt) => oncePerEvent(evt, () => sink.onInteraction(evt)),
-      onCommand: (cmd) => oncePerEvent(cmd, () => sink.onCommand(cmd)),
-      onWelcome: (evt) => oncePerEvent(evt, () => sink.onWelcome(evt)),
+      sink: {
+        ...sink,
+        onInteraction: (evt) =>
+          oncePerEvent(evt, () => sink.onInteraction(evt)),
+        onCommand: (cmd) => oncePerEvent(cmd, () => sink.onCommand(cmd)),
+        onWelcome: (evt) => oncePerEvent(evt, () => sink.onWelcome(evt)),
+      },
+      runTriggeredTurn: (turn) => runTurn(turn, true),
     };
+  }
+
+  /** The running direct adapter a trigger addresses; throws when unclear. */
+  function resolveTriggerAdapter(
+    options: ChannelTriggerOptions,
+  ): PlatformAdapter {
+    if (!started || !backend) {
+      throw new Error(
+        "channel.trigger: the runner must start the channel before it can run a turn",
+      );
+    }
+    const matches = (adapter: PlatformAdapter) =>
+      (options.adapter === undefined || adapter === options.adapter) &&
+      (options.platform === undefined || adapter.platform === options.platform);
+    const [match, ...others] = [...triggerTargets.keys()].filter(matches);
+    if (!match) {
+      const wanted = options.platform
+        ? ` for platform "${options.platform}"`
+        : "";
+      throw new Error(
+        `channel.trigger: no running direct adapter${wanted}. ` +
+          "Managed Intelligence conversations cannot be triggered.",
+      );
+    }
+    if (others.length > 0) {
+      throw new Error(
+        "channel.trigger: several adapters match; pass `platform`, or `adapter` when they share a platform",
+      );
+    }
+    return match;
+  }
+
+  async function trigger(
+    options: ChannelTriggerOptions,
+  ): Promise<ChannelTriggerResult> {
+    const adapter = resolveTriggerAdapter(options);
+    const { conversationKey, replyTarget, text, idempotencyKey } = options;
+    if (!conversationKey) {
+      throw new Error("channel.trigger: `conversationKey` is required");
+    }
+    if (!text && !options.contentParts?.length) {
+      throw new Error("channel.trigger: `text` or `contentParts` is required");
+    }
+    if (mentionHandlers.length === 0 && messageHandlers.length === 0) {
+      throw new Error(
+        "channel.trigger: register onMention or onMessage to handle the turn",
+      );
+    }
+    const actor: ProviderActor = options.actor ?? { id: "", kind: "system" };
+    const known = adapter.identityContextFor?.({
+      conversationKey,
+      replyTarget,
+      actor,
+    });
+    const tenant = options.tenant ?? known?.tenant;
+    if (!tenant && opts.identifyUser === "platform" && actor.kind === "human") {
+      // The platform user id contains the tenant. Without it, this would be a
+      // different application user from the one the actor's live turns get.
+      throw new Error(
+        `channel.trigger: pass \`tenant\` to identify a human actor on "${adapter.platform}"`,
+      );
+    }
+    const messageId = `trigger:${conversationKey}:${idempotencyKey ?? globalThis.crypto.randomUUID()}`;
+    return triggerTargets.get(adapter)!({
+      conversationKey,
+      replyTarget,
+      platform: adapter.platform,
+      userText: text,
+      ...(options.contentParts?.length
+        ? {
+            contentParts: [
+              ...(text ? [{ type: "text" as const, text }] : []),
+              ...options.contentParts,
+            ],
+          }
+        : {}),
+      operation: {
+        kind: "created",
+        logicalMessageId: messageId,
+        revisionId: messageId,
+        // The caller addresses the Channel directly, as a mention does.
+        mentioned: true,
+      },
+      actor,
+      identityContext: {
+        installation: { id: "" },
+        conversation: { id: conversationKey },
+        ...known,
+        tenant: tenant ?? { id: "" },
+        trigger: "programmatic",
+        event: idempotencyKey ? { id: idempotencyKey } : {},
+        raw: undefined,
+      },
+      ...(idempotencyKey ? { eventId: idempotencyKey } : {}),
+    });
   }
 
   const channel: Channel<ThreadStateOf<TStateSchema>> = {
@@ -1908,8 +2125,11 @@ export function createChannel<
         // Telegram's setMyCommands rejecting a hyphenated command name, a revoked
         // token, a port already in use) must NOT crash the channel or prevent the
         // other adapters from starting. Log + degrade, never throw.
+        const ingresses = adapters.map((a) => makeIngress(a));
         const startResults = await Promise.allSettled(
-          adapters.map((a) => a.start(makeSink(a), { channelName: opts.name })),
+          adapters.map((a, i) =>
+            a.start(ingresses[i]!.sink, { channelName: opts.name }),
+          ),
         );
         const startedPlatforms: string[] = [];
         const failedPlatforms: string[] = [];
@@ -2021,6 +2241,12 @@ export function createChannel<
           // healthy adapters that make this a valid degraded start.
           await stopAdapters(rejectedAdapterIndexes, "after its start failed");
         }
+        startResults.forEach((result, index) => {
+          const adapter = adapters[index]!;
+          if (result.status === "fulfilled" && !adapter.__intelligenceChannel) {
+            triggerTargets.set(adapter, ingresses[index]!.runTriggeredTurn);
+          }
+        });
         if (startedPlatforms.length > 0) {
           tel.capture("oss.channel.started", {
             platforms: startedPlatforms,
@@ -2064,6 +2290,7 @@ export function createChannel<
         // no-op. The idempotency guard in start() only exists to block a DOUBLE
         // start() while running — not a legitimate start→stop→start cycle.
         started = false;
+        triggerTargets.clear();
         // Isolate per-adapter shutdown failures: one adapter's stop() rejecting
         // must not prevent the others from being stopped.
         const stopResults = await Promise.allSettled(
@@ -2079,6 +2306,7 @@ export function createChannel<
         });
       },
     },
+    trigger,
     onMention(h) {
       // The public surface narrows `thread` to StatefulThread<TState>; the
       // internal arrays hold the loose `ChannelHandler` shape. A real Thread is
