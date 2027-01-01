@@ -46,7 +46,9 @@ export async function GET(req: NextRequest) {
       NODE_ENV: process.env.NODE_ENV,
       OPENAI_API_KEY: process.env.OPENAI_API_KEY ? "set" : "NOT SET",
       // Voice transcription only (`/api/copilotkit-voice`).
-      OPENAI_API_KEY: process.env.OPENAI_API_KEY ? "set" : "NOT SET",
+      OPENAI_TRANSCRIPTION_API_KEY: process.env.OPENAI_TRANSCRIPTION_API_KEY
+        ? "set"
+        : "NOT SET",
     },
     nodeVersion: process.version,
   });
