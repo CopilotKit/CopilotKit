@@ -8,9 +8,9 @@ export const maxDuration = 60;
 export async function GET() {
   const start = Date.now();
   // Hit our own Beautiful Chat runtime endpoint — tests the full deployed stack.
-  const baseUrl =
-    process.env.NEXT_PUBLIC_BASE_URL ||
-    `http://localhost:${process.env.PORT || 3000}`;
+  // Always call localhost: a configurable URL can point this check at another
+  // service.
+  const baseUrl = `http://localhost:${process.env.PORT || 3000}`;
 
   try {
     const res = await fetch(`${baseUrl}/api/copilotkit-beautiful-chat`, {

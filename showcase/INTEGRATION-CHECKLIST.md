@@ -209,7 +209,7 @@ false-reds the whole column until the prod instance exists).
 - [ ] Image URL: `ghcr.io/copilotkit/showcase-<slug>:latest`
 - [ ] Health check path: `/api/health`
 - [ ] Link shared variables group (contains API keys)
-- [ ] Set `NODE_ENV=production`, `NEXT_PUBLIC_BASE_URL=https://showcase.copilotkit.dev`
+- [ ] Set `NODE_ENV=production`
 
 ### 2. GitHub Secrets
 

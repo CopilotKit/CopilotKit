@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
   const mem = process.memoryUsage();
 
   return NextResponse.json({
-    integration: "strands",
+    integration: "strands-typescript",
     uptime: `${Math.floor(uptime / 60)}m ${Math.floor(uptime % 60)}s`,
     agent: { url: AGENT_URL, status: agentStatus, detail: agentDetail },
     memory: {

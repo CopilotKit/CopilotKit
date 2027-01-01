@@ -309,6 +309,41 @@ describe("Template Generator", () => {
     expect(gitignore.split(/\r?\n/)).toContain(".copilotkit/");
   });
 
+  it("generates a smoke route that only calls its own service", () => {
+    cleanup();
+
+    runGenerator([
+      "--name",
+      "Test Integration",
+      "--slug",
+      TEST_SLUG,
+      "--category",
+      "agent-framework",
+      "--language",
+      "python",
+      "--features",
+      "agentic-chat",
+      "--starter-reason",
+      "No starter template exists for this test fixture integration.",
+    ]);
+
+    const smokeRoute = fs.readFileSync(
+      path.join(TEST_DIR, "src/app/api/smoke/route.ts"),
+      "utf-8",
+    );
+    expect(smokeRoute).toContain(`const INTEGRATION_SLUG = "${TEST_SLUG}";`);
+    expect(smokeRoute).toContain(
+      "const baseUrl = `http://localhost:${process.env.PORT || 10000}`;",
+    );
+    expect(smokeRoute).not.toContain("NEXT_PUBLIC_BASE_URL");
+
+    const envExample = fs.readFileSync(
+      path.join(TEST_DIR, ".env.example"),
+      "utf-8",
+    );
+    expect(envExample).not.toContain("NEXT_PUBLIC_BASE_URL");
+  });
+
   it("generates a manifest that passes schema validation", () => {
     cleanup();
 
