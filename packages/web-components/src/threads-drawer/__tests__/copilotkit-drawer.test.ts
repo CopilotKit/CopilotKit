@@ -598,6 +598,45 @@ test("shows the fetching-more spinner instead of Load more while a page is in fl
   teardown();
 });
 
+test("keeps Load more available when the active filter empties the list", async () => {
+  const { element, q, events, teardown } = await setup({
+    threads: [makeThread({ id: "z", archived: true })],
+  });
+  element.hasMore = true;
+  await flush(element);
+
+  expect(q('[data-testid="drawer-empty"]')).not.toBeNull();
+  expect(q('[data-testid="drawer-empty"]')?.textContent).toContain(
+    "No matching threads loaded.",
+  );
+  const btn = q('[part="load-more"]') as HTMLElement | null;
+  expect(btn).not.toBeNull();
+
+  btn!.click();
+
+  expect(events).toContainEqual({ type: "load-more", detail: {} });
+  teardown();
+});
+
+test("keeps the fetch-more error retry available when the active filter empties the list", async () => {
+  const { element, q, events, teardown } = await setup({
+    threads: [makeThread({ id: "z", archived: true })],
+  });
+  element.fetchMoreError = "page 2 failed";
+  await flush(element);
+
+  expect(q('[data-testid="drawer-empty"]')).not.toBeNull();
+  expect(q('[part="fetch-more-error"]')).not.toBeNull();
+
+  (q('[part="fetch-more-retry"]') as HTMLElement).click();
+
+  expect(events).toContainEqual({
+    type: "retry",
+    detail: { scope: "fetch-more" },
+  });
+  teardown();
+});
+
 test("null name renders a 'New thread' placeholder", async () => {
   const { q, teardown } = await setup({
     threads: [makeThread({ id: "n", name: null })],
@@ -985,6 +1024,67 @@ test("pending confirm-delete auto-dismisses when its thread leaves the list", as
 
   // consumer removes the thread under confirmation
   element.threads = [makeThread({ id: "keep", name: "Keep" })];
+  await flush(element);
+
+  expect(dialog.open).toBe(false);
+  teardown();
+});
+
+test("switching filters closes a kebab menu whose row is filtered away", async () => {
+  const { element, q, teardown } = await setup({
+    threads: [
+      makeThread({ id: "a", name: "Active", archived: false }),
+      makeThread({ id: "z", name: "Archived", archived: true }),
+    ],
+  });
+
+  (q('[part="filter-toggle"]') as HTMLElement).click();
+  await flush(element);
+  (q('[part="filter-all"]') as HTMLElement).click();
+  await flush(element);
+
+  (q('li.row[data-thread-id="z"] [part="row-menu"]') as HTMLElement).click();
+  await flush(element);
+  expect(q('[part="row-menu-popover"]')).not.toBeNull();
+
+  // The filter switch changes the visible set without a `threads` change.
+  (q('[part="filter-toggle"]') as HTMLElement).click();
+  await flush(element);
+  (q('[part="filter-active"]') as HTMLElement).click();
+  await flush(element);
+
+  expect(q('[part="row-menu-popover"]')).toBeNull();
+  expect(
+    (q('[part="list"]') as HTMLElement).classList.contains("menu-open"),
+  ).toBe(false);
+  teardown();
+});
+
+test("switching filters dismisses a confirm-delete whose row is filtered away", async () => {
+  const { element, q, teardown } = await setup({
+    threads: [
+      makeThread({ id: "a", name: "Active", archived: false }),
+      makeThread({ id: "z", name: "Archived", archived: true }),
+    ],
+  });
+
+  (q('[part="filter-toggle"]') as HTMLElement).click();
+  await flush(element);
+  (q('[part="filter-all"]') as HTMLElement).click();
+  await flush(element);
+
+  (q('li.row[data-thread-id="z"] [part="row-menu"]') as HTMLElement).click();
+  await flush(element);
+  (q('li.row[data-thread-id="z"] [part="row-delete"]') as HTMLElement).click();
+  await flush(element);
+  const dialog = q(
+    '[data-testid="drawer-confirm-delete"]',
+  ) as HTMLDialogElement;
+  expect(dialog.open).toBe(true);
+
+  (q('[part="filter-toggle"]') as HTMLElement).click();
+  await flush(element);
+  (q('[part="filter-active"]') as HTMLElement).click();
   await flush(element);
 
   expect(dialog.open).toBe(false);
