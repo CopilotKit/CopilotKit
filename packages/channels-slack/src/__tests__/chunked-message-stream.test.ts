@@ -246,4 +246,38 @@ describe("ChunkedMessageStream", () => {
     expect(slack.posts).toHaveLength(0);
     expect(slack.updates).toHaveLength(0);
   });
+
+  it("never splits a surrogate pair across a boundary (#8930)", async () => {
+    const slack = makeFakeSlack();
+    const s = new ChunkedMessageStream({
+      ...slack,
+      // Even limit 50 + no whitespace: 49 CJK chars put the emoji's
+      // high surrogate at index 49, so the cut at 50 falls between its halves.
+      limit: 50,
+      minIntervalMs: 0,
+    });
+    const full = "\u6f22".repeat(49) + "\u{1F600}" + "\u6f22".repeat(50);
+    s.append(full);
+    await s.finish();
+    expect(slack.posts.length).toBeGreaterThan(1);
+
+    const final: Record<string, string> = {};
+    for (const u of slack.updates) final[u.ts] = u.text;
+    const chunks = Object.entries(final)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([, text]) => text);
+
+    for (const chunk of chunks) {
+      // A lone high surrogate at the end (or low at the start) is a
+      // broken glyph — and on the legacy Slack path it makes the
+      // request fail to encode entirely, losing the text.
+      expect(/[\uD800-\uDBFF]$/.test(chunk)).toBe(false);
+      expect(/^[\uDC00-\uDFFF]/.test(chunk)).toBe(false);
+    }
+    expect(chunks.join("")).toBe(full);
+    // encodeURIComponent is what querystring encoding does with the
+    // chunk text; a lone surrogate would throw URI malformed here.
+    for (const chunk of chunks)
+      expect(() => encodeURIComponent(chunk)).not.toThrow();
+  });
 });
