@@ -226,6 +226,55 @@ function isText(mimeType: string | undefined): boolean {
   return !!mimeType && mimeType.startsWith("text/");
 }
 
+function getTextCharset(mimeType: string | undefined): string {
+  if (!mimeType) return "utf-8";
+
+  let start = mimeType.indexOf(";");
+  if (start === -1) return "utf-8";
+
+  let inQuotes = false;
+
+  for (let i = start + 1; i <= mimeType.length; i++) {
+    const char = mimeType[i];
+
+    // Skip escaped characters inside quoted parameter values.
+    if (inQuotes && char === "\\") {
+      i++;
+      continue;
+    }
+
+    if (char === '"') {
+      inQuotes = !inQuotes;
+      continue;
+    }
+
+    if (inQuotes || (char !== ";" && i !== mimeType.length)) {
+      continue;
+    }
+
+    const parameter = mimeType.slice(start + 1, i);
+    start = i;
+    const equals = parameter.indexOf("=");
+
+    if (
+      equals === -1 ||
+      parameter.slice(0, equals).trim().toLowerCase() !== "charset"
+    ) {
+      continue;
+    }
+
+    const raw = parameter.slice(equals + 1).trim();
+    const value =
+      raw.startsWith('"') && raw.endsWith('"')
+        ? raw.slice(1, -1).replace(/\\(.)/g, "$1")
+        : raw;
+
+    return value || "utf-8";
+  }
+
+  return "utf-8";
+}
+
 function canPreviewInBrowser(mimeType: string | undefined): boolean {
   return isPdf(mimeType) || isText(mimeType);
 }
@@ -297,10 +346,7 @@ function DocumentLightboxContent({
               const bytes = Uint8Array.from(binary, (char) =>
                 char.charCodeAt(0),
               );
-              const charset = mimeType?.match(
-                /;\s*charset\s*=\s*(?:"([^"]+)"|([^;\s]+))/i,
-              );
-              const encoding = charset?.[1] ?? charset?.[2] ?? "utf-8";
+              const encoding = getTextCharset(mimeType);
               try {
                 return new TextDecoder(encoding).decode(bytes);
               } catch {

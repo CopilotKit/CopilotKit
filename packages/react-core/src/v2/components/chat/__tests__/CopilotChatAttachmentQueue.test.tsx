@@ -50,6 +50,8 @@ describe("CopilotChatAttachmentQueue", () => {
   it.each([
     "text/plain;charset=iso-8859-1",
     'text/plain; CHARSET="ISO-8859-1"',
+    'text/plain; title="notes; charset=utf-8; draft"; charset=iso-8859-1',
+    "text/plain;charset=unknown-charset",
   ])("honors the declared charset: %s", (mimeType) => {
     render(
       <CopilotChatAttachmentQueue
@@ -71,5 +73,33 @@ describe("CopilotChatAttachmentQueue", () => {
     );
     fireEvent.click(screen.getByText("latin1.txt"));
     expect(document.querySelector("pre")?.textContent).toBe("café");
+  });
+
+  it.each([
+    'text/plain; title="notes; charset=windows-1252; draft"; charset=utf-8',
+    'text/plain; title="notes; charset=windows-1252"',
+    String.raw`text/plain; title="notes\"; charset=windows-1252; draft"; charset="utf-8"`,
+  ])("ignores charset-like text in quoted parameters: %s", (mimeType) => {
+    const text = "café 你好";
+    render(
+      <CopilotChatAttachmentQueue
+        attachments={[
+          {
+            id: "quoted-parameter-document",
+            type: "document",
+            filename: "notes.txt",
+            status: "ready",
+            source: {
+              type: "data",
+              value: Buffer.from(text, "utf8").toString("base64"),
+              mimeType,
+            },
+          },
+        ]}
+        onRemoveAttachment={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText("notes.txt"));
+    expect(document.querySelector("pre")?.textContent).toBe(text);
   });
 });
