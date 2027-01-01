@@ -344,6 +344,10 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			// Origins are matched by exact string, so echoing one is already an explicit trust
+			// decision; without this header a browser using credentials="include" drops the
+			// response after the preflight, which is how the other native runtimes behave too.
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
 	}
 	path := strings.TrimPrefix(req.URL.Path, strings.TrimRight(r.config.BasePath, "/"))
