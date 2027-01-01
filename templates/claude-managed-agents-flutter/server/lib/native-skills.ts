@@ -74,7 +74,7 @@ function waitForUpload<T>(upload: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /**
  * Attach published Intelligence Skill files when Managed Agents creates a session.
- * The adapter has no session-overrides hook in 0.0.1, so use Anthropic's public
+ * The adapter has no session-overrides hook in 0.0.5, so use Anthropic's public
  * fetch hook. All other requests pass through. Existing sessions keep their pin.
  * No agent resource is edited. A failed fetch, validation, or upload blocks creation.
  */

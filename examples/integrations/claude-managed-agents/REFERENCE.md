@@ -44,7 +44,7 @@ Skills on the base agent remain available. The integration does not change the s
 Existing sessions keep their versions for their lifetime. New chats read the current published snapshot.
 Download, archive, or upload errors stop session creation.
 
-AG-UI adapter 0.0.1 has no session-overrides hook.
+AG-UI adapter 0.0.5 has no session-overrides hook.
 The integration uses the Anthropic SDK's public `fetch` hook to change only `POST /v1/sessions` requests.
 Other requests retain their original arguments, including cancellation signals.
 Internal runtime archive helpers check the download. The Intelligence SDK owns authentication for that download.
