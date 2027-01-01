@@ -218,6 +218,26 @@ const val = obj.ImageUpload;
       expect(output).toContain("{ ImageUpload: true }");
       expect(output).toContain("obj.ImageUpload");
     });
+
+    it("does not rename JSX attribute names", () => {
+      const input = `
+import { ImageUploadQueue } from "@copilotkit/react-ui";
+<CopilotChat ImageUploadQueue={handler} />;
+`;
+      const output = run(input);
+      expect(output).toContain("import { AttachmentQueue }");
+      expect(output).toContain("ImageUploadQueue={handler}");
+    });
+
+    it("does not rename JSX member expression properties", () => {
+      const input = `
+import { ImageUploadQueue } from "@copilotkit/react-ui";
+<NS.ImageUploadQueue />;
+`;
+      const output = run(input);
+      expect(output).toContain("import { AttachmentQueue }");
+      expect(output).toContain("<NS.ImageUploadQueue />");
+    });
   });
 
   // -----------------------------------------------------------------------
