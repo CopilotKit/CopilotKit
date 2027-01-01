@@ -41,6 +41,14 @@ const SCHEMA_VERSION = 2;
  */
 const LEGACY_THREAD_OWNER = "\u0000legacy";
 
+/**
+ * A live run refreshes `run_state.updated_at` every HEARTBEAT ms. A row marked
+ * running that has not been refreshed for STALE_AFTER ms belongs to a process
+ * that died mid-run (crash, deploy, OOM kill) and no longer locks its thread.
+ */
+const RUN_HEARTBEAT_MS = 5_000;
+const RUN_STALE_AFTER_MS = 30_000;
+
 interface AgentRunRecord {
   id: number;
   thread_id: string;
@@ -273,16 +281,45 @@ export class SqliteAgentRunner extends AgentRunner {
     currentRunId: string | null;
   } {
     const stmt = this.db.prepare(`
-      SELECT is_running, current_run_id FROM run_state WHERE thread_id = ?
+      SELECT is_running, current_run_id, updated_at FROM run_state WHERE thread_id = ?
     `);
     const result = stmt.get(threadId) as
-      | { is_running: number; current_run_id: string | null }
+      | {
+          is_running: number;
+          current_run_id: string | null;
+          updated_at: number;
+        }
       | undefined;
 
+    // A run this instance is executing is live even if its heartbeat is late.
+    const isLive =
+      this.activeConnections.get(threadId)?.agent !== undefined ||
+      Date.now() - (result?.updated_at ?? 0) < RUN_STALE_AFTER_MS;
+
     return {
-      isRunning: result?.is_running === 1,
+      isRunning: result?.is_running === 1 && isLive,
       currentRunId: result?.current_run_id ?? null,
     };
+  }
+
+  /** Keeps a live run's `run_state` row fresh until the returned timer is cleared. */
+  private startHeartbeat(
+    threadId: string,
+    runId: string,
+  ): ReturnType<typeof setInterval> {
+    const timer = setInterval(() => {
+      try {
+        this.db
+          .prepare(
+            "UPDATE run_state SET updated_at = ? WHERE thread_id = ? AND current_run_id = ? AND is_running = 1",
+          )
+          .run(Date.now(), threadId, runId);
+      } catch (error) {
+        console.error("Failed to refresh sqlite run state", error);
+      }
+    }, RUN_HEARTBEAT_MS);
+    timer.unref?.();
+    return timer;
   }
 
   /**
@@ -593,33 +630,40 @@ export class SqliteAgentRunner extends AgentRunner {
       });
     }
 
+    const heartbeat = this.startHeartbeat(
+      request.threadId,
+      request.input.runId,
+    );
+
     // Start the agent execution immediately (not lazily). A failure while
     // storing or finishing the run must not leave the thread marked running
     // in the database, where it would refuse every later run, even after a
     // restart.
-    runAgent().catch((error) => {
-      console.error(
-        "Failed to finish sqlite agent run",
-        { threadId: request.threadId, runId: request.input.runId },
-        error,
-      );
-      try {
-        const state = this.getRunState(request.threadId);
-        if (
-          state.currentRunId === null ||
-          state.currentRunId === request.input.runId
-        ) {
-          this.setRunState(request.threadId, false);
+    runAgent()
+      .catch((error) => {
+        console.error(
+          "Failed to finish sqlite agent run",
+          { threadId: request.threadId, runId: request.input.runId },
+          error,
+        );
+        try {
+          const state = this.getRunState(request.threadId);
+          if (
+            state.currentRunId === null ||
+            state.currentRunId === request.input.runId
+          ) {
+            this.setRunState(request.threadId, false);
+          }
+        } catch (stateError) {
+          console.error("Failed to reset sqlite run state", stateError);
         }
-      } catch (stateError) {
-        console.error("Failed to reset sqlite run state", stateError);
-      }
-      if (this.activeConnections.get(request.threadId) === runConnection) {
-        this.activeConnections.delete(request.threadId);
-      }
-      runSubject.complete();
-      nextSubject.complete();
-    });
+        if (this.activeConnections.get(request.threadId) === runConnection) {
+          this.activeConnections.delete(request.threadId);
+        }
+        runSubject.complete();
+        nextSubject.complete();
+      })
+      .finally(() => clearInterval(heartbeat));
 
     // Return the run subject (only agent events, no injected messages)
     return runSubject.asObservable();
