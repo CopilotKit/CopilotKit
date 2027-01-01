@@ -64,8 +64,10 @@ export type CellRenderer = (ctx: CellContext) => React.ReactNode;
  * This ensures the header tally matches what the Coverage-tab cells actually
  * render — both use `buildCellModel` as the single source of truth.
  *
- * Gray cells (no data yet, unsupported, or unwired) are excluded from the
- * count so the tally reflects only cells with actionable signal.
+ * A gray cell with `blockedBy` counts as `unavailable`: a failed health/agent
+ * check of the integration blocks it. Other gray cells (no data yet,
+ * unsupported, or unwired) are excluded from the count so the tally reflects
+ * only cells with actionable signal.
  *
  * When the SSE stream is down (`connection === "error"`) we return all-zero —
  * the column header falls back to an "unknown" rendering so stale counts
@@ -89,22 +91,38 @@ export function computeColumnTally(
   green: number;
   amber: number;
   red: number;
+  unavailable: number;
   unknown: boolean;
   loading: boolean;
 } {
   if (connection === "error") {
-    return { green: 0, amber: 0, red: 0, unknown: true, loading: false };
+    return {
+      green: 0,
+      amber: 0,
+      red: 0,
+      unavailable: 0,
+      unknown: true,
+      loading: false,
+    };
   }
 
   // Initial-load window: connecting AND no rows yet. Surface a loading state
   // (which the header treats as unknown) instead of authoritative zeros.
   if (connection === "connecting" && liveStatus.size === 0) {
-    return { green: 0, amber: 0, red: 0, unknown: true, loading: true };
+    return {
+      green: 0,
+      amber: 0,
+      red: 0,
+      unavailable: 0,
+      unknown: true,
+      loading: true,
+    };
   }
 
   let green = 0;
   let amber = 0;
   let red = 0;
+  let unavailable = 0;
 
   for (const feature of features) {
     const isSupported = !integration.not_supported_features?.includes(
@@ -126,10 +144,11 @@ export function computeColumnTally(
     if (model.chipColor === "green") green++;
     else if (model.chipColor === "amber") amber++;
     else if (model.chipColor === "red") red++;
+    else if (model.blockedBy) unavailable++;
     // gray → skip (no data / unsupported / unwired)
   }
 
-  return { green, amber, red, unknown: false, loading: false };
+  return { green, amber, red, unavailable, unknown: false, loading: false };
 }
 
 /**
@@ -137,7 +156,7 @@ export function computeColumnTally(
  * `computeColumnTally()` that returns `TallyItem[]` arrays instead of counts.
  *
  * Logic mirrors `computeColumnTally()` exactly: both derive from
- * `buildCellModel().chipColor`. Gray cells are excluded.
+ * `buildCellModel()`. Gray cells are excluded unless `blockedBy` is set.
  */
 export function computeColumnTallyDetail(
   integration: Integration,
@@ -151,6 +170,7 @@ export function computeColumnTallyDetail(
       green: [],
       amber: [],
       red: [],
+      unavailable: [],
       unknown: true,
       loading: false,
       stale: false,
@@ -163,6 +183,7 @@ export function computeColumnTallyDetail(
       green: [],
       amber: [],
       red: [],
+      unavailable: [],
       unknown: true,
       loading: true,
       stale: false,
@@ -179,6 +200,7 @@ export function computeColumnTallyDetail(
   const green: TallyItem[] = [];
   const amber: TallyItem[] = [];
   const red: TallyItem[] = [];
+  const unavailable: TallyItem[] = [];
 
   for (const feature of features) {
     const isSupported = !integration.not_supported_features?.includes(
@@ -197,8 +219,18 @@ export function computeColumnTallyDetail(
       now,
     );
 
-    // Gray → skip (no data / unsupported / unwired)
-    if (model.chipColor === "gray") continue;
+    if (model.chipColor === "gray") {
+      // A failed health/agent check blocks this feature. Other gray → skip (no
+      // data / unsupported / unwired).
+      if (model.blockedBy) {
+        unavailable.push({
+          label: feature.name,
+          dimension: "health",
+          featureId: feature.id,
+        });
+      }
+      continue;
+    }
 
     // Derive dimension from model: D4/D5/D6 failures are "health" (live
     // round-trip/conversation/parity checks); D3 failures are "e2e" (page-load).
@@ -236,7 +268,15 @@ export function computeColumnTallyDetail(
     else if (model.chipColor === "red") red.push(item);
   }
 
-  return { green, amber, red, unknown: false, loading: false, stale };
+  return {
+    green,
+    amber,
+    red,
+    unavailable,
+    unknown: false,
+    loading: false,
+    stale,
+  };
 }
 
 /**
@@ -1016,6 +1056,7 @@ export function FeatureGrid({
                   green: 0,
                   amber: 0,
                   red: 0,
+                  unavailable: 0,
                   unknown: true,
                   loading: true,
                 };

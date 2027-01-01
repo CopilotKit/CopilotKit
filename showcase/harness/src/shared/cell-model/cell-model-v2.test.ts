@@ -17,6 +17,7 @@ import {
   mergeRowsToMap,
   CATALOG_TO_D5_KEY,
   STARTER_ROW_LEVELS,
+  FLEET_COMM_ERROR_SIGNAL_KEY,
 } from "./live-status.js";
 import { buildCellModel } from "./cell-model.js";
 import type { CellModelInput } from "./cell-model.js";
@@ -132,16 +133,103 @@ describe("§7 I5: cold-load stripped signal → red (pending attribution)", () =
 });
 
 describe("§7 §F: D1/D2 liveness gate", () => {
-  it("present fresh-red D1 gates → red, achieved 0, regression", () => {
+  /** The green ladder with the named rows replaced by fresh reds. */
+  const withRed = (...prefixes: string[]) =>
+    mergeRowsToMap(
+      greenBase(F).map((r) =>
+        prefixes.some((p) => r.key.startsWith(p))
+          ? row(r.key, "red", { failCount: 4 })
+          : r,
+      ),
+    );
+
+  it.each([
+    { prefixes: ["health:"], blockedBy: "health" },
+    { prefixes: ["agent:"], blockedBy: "agent" },
+    // D1 is below D2, so it is the first cause when both fail.
+    { prefixes: ["health:", "agent:"], blockedBy: "health" },
+    // chat/tools rows are slug-scoped too: they do not observe this feature.
+    { prefixes: ["agent:", "chat:"], blockedBy: "agent" },
+  ])(
+    "a failed shared check ($prefixes) → gray, blocked by $blockedBy, no feature regression",
+    ({ prefixes, blockedBy }) => {
+      const m = buildCellModel(withRed(...prefixes), wired(F), NOW);
+      expect(m.blockedBy).toBe(blockedBy);
+      expect(m.chipColor).toBe("gray");
+      expect(m.surfaceState).toBe("gray");
+      expect(m.achievedDepth).toBe(0);
+      expect(m.isRegression).toBe(false);
+      expect(m.d6Effective).toBeNull();
+    },
+  );
+
+  it.each(["e2e:", "d5:", "d6:"])(
+    "an independent fresh %s failure stays red next to the blocker",
+    (prefix) => {
+      const m = buildCellModel(withRed("agent:", prefix), wired(F), NOW);
+      expect(m.blockedBy).toBe("agent");
+      expect(m.chipColor).toBe("red");
+      expect(m.isRegression).toBe(true);
+      expect(m.d6Effective).toBe(prefix === "d6:" ? "red" : null);
+    },
+  );
+
+  it("inconclusive feature evidence does not turn a blocked cell red", () => {
+    const live = mergeRowsToMap(
+      greenBase(F).map((r) => {
+        if (r.key.startsWith("health:")) return row(r.key, "red");
+        if (r.key.startsWith("e2e:"))
+          return row(r.key, "red", { signal: { errorClass: "driver-error" } });
+        if (r.key.startsWith("d5:"))
+          return row(r.key, "red", { observedAt: STALE });
+        return r;
+      }),
+    );
+    const m = buildCellModel(live, wired(F), NOW);
+    expect(m.blockedBy).toBe("health");
+    expect(m.chipColor).toBe("gray");
+  });
+
+  it("a stale red shared check is inconclusive: gray, no blocker, no credit", () => {
     const live = mergeRowsToMap(
       greenBase(F).map((r) =>
-        r.key.startsWith("health:") ? row(r.key, "red") : r,
+        r.key.startsWith("health:")
+          ? row(r.key, "red", { observedAt: STALE })
+          : r,
       ),
     );
     const m = buildCellModel(live, wired(F), NOW);
-    expect(m.chipColor).toBe("red");
+    expect(m.blockedBy).toBeUndefined();
+    expect(m.chipColor).toBe("gray");
     expect(m.achievedDepth).toBe(0);
-    expect(m.isRegression).toBe(true);
+    expect(m.isRegression).toBe(false);
+  });
+
+  it("a re-queued job does not mask the blocker as pending", () => {
+    const live = withRed("health:");
+    const aggregate = keyFor("d6", SLUG);
+    live.set(
+      aggregate,
+      row(aggregate, "green", {
+        signal: {
+          [FLEET_COMM_ERROR_SIGNAL_KEY]: {
+            kind: "worker-reclaimed-pending",
+            message: "lease lapsed",
+            observedAt: FRESH,
+          },
+        },
+      }),
+    );
+    const m = buildCellModel(live, wired(F), NOW);
+    expect(m.commError?.kind).toBe("worker-reclaimed-pending");
+    expect(m.blockedBy).toBe("health");
+    expect(m.surfaceState).toBe("gray");
+  });
+
+  it("a liveness-only cell reports its own check, so it stays red", () => {
+    const m = buildCellModel(withRed("health:"), wired(null), NOW);
+    expect(m.blockedBy).toBeUndefined();
+    expect(m.chipColor).toBe("red");
   });
 
   it("absent liveness over green ladder → green (non-gating, item 7)", () => {

@@ -26,6 +26,9 @@
  *   - ONE-DIRECTIONAL (§1.1): prod GREENER than staging PASSES (the ~81-vs-~99
  *     asymmetry is the point, not a defect). We only flag staging-green →
  *     prod-not-green regressions.
+ *   - A prod cell that is gray because the integration is unavailable
+ *     (`blockedBy`) is NOT excluded: a failed health/agent check on prod is an
+ *     observed outage, so staging-green / prod-unavailable is a mismatch.
  *   - `amber` = not-green (a staging-green / prod-amber cell IS a mismatch).
  *
  * ── Freshness (spec §6.4) ─────────────────────────────────────────────────
@@ -41,6 +44,7 @@
 
 import { buildCellModel } from "../harness/src/shared/cell-model/cell-model.js";
 import type {
+  BlockedBy,
   ChipColor,
   CellModelInput,
 } from "../harness/src/shared/cell-model/cell-model.js";
@@ -78,13 +82,16 @@ export interface CellComparison {
    * have rendered another colour).
    */
   prodChip: ChipColor;
+  /** The failed shared check that makes the integration unavailable on prod. */
+  prodBlockedBy?: BlockedBy;
   /** True when the cell does not count toward the gate verdict. */
   excluded: boolean;
   /** Populated iff `excluded` — the dominant reason. */
   excludedReason?: ExclusionReason;
   /**
    * True when this cell is a GATE MISMATCH (staging-green, prod-not-green,
-   * neither side gray, fresh prod). A mismatch fails the gate.
+   * neither side gray unless prod is unavailable, fresh prod). A mismatch
+   * fails the gate.
    */
   mismatch: boolean;
 }
@@ -181,7 +188,8 @@ function newestProdObservation(
  *                                     on staging-green).
  *   3. stale prod (§6.4)            — every prod row predates the re-sweep.
  *   4. gray on prod (U7/U8)         — driver-error/abort/stale → not a product
- *                                     red.
+ *                                     red. An unavailable integration is an
+ *                                     observed outage, so it is not excluded.
  * A cell is a MISMATCH only when it is NOT excluded, staging is `green`, and
  * prod is not `green`.
  */
@@ -201,6 +209,7 @@ function compareCell(
   const prodIsStaleForGate =
     newestProd !== null && newestProd < input.reSweepTriggerAt;
   const prodChip: ChipColor = prodIsStaleForGate ? "gray" : prodModel.chipColor;
+  const prodBlockedBy = prodIsStaleForGate ? undefined : prodModel.blockedBy;
 
   let excluded = false;
   let excludedReason: ExclusionReason | undefined;
@@ -214,7 +223,7 @@ function compareCell(
   } else if (prodIsStaleForGate) {
     excluded = true;
     excludedReason = "stale-prod";
-  } else if (prodChip === "gray") {
+  } else if (prodChip === "gray" && !prodBlockedBy) {
     excluded = true;
     excludedReason = "gray-prod";
   }
@@ -226,6 +235,7 @@ function compareCell(
     featureId: cell.featureId,
     stagingChip,
     prodChip,
+    ...(prodBlockedBy ? { prodBlockedBy } : {}),
     excluded,
     ...(excludedReason ? { excludedReason } : {}),
     mismatch,
@@ -247,10 +257,12 @@ function buildSummary(
     );
   }
   const lines = mismatches
-    .map(
-      (m) =>
-        `  - ${m.slug}/${m.featureId}: staging=${m.stagingChip} prod=${m.prodChip}`,
-    )
+    .map((m) => {
+      const prod = m.prodBlockedBy
+        ? `unavailable (${m.prodBlockedBy})`
+        : m.prodChip;
+      return `  - ${m.slug}/${m.featureId}: staging=${m.stagingChip} prod=${prod}`;
+    })
     .join("\n");
   return (
     `Equivalence gate FAILED — ${mismatches.length} prod regression(s) ` +

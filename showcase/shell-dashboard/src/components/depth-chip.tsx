@@ -16,7 +16,14 @@
  */
 
 import { StatusChip } from "@/components/badges";
+import type { BlockedBy } from "@/lib/cell-model";
 import { GLYPHS } from "@/lib/glyphs";
+
+/** The one operator-facing sentence for an unavailable integration. */
+export function unavailableReason(blockedBy: BlockedBy): string {
+  const check = blockedBy === "health" ? "health" : "API";
+  return `Integration unavailable: ${check} check failed`;
+}
 
 export interface DepthChipProps {
   depth: 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -65,6 +72,12 @@ export interface DepthChipProps {
    * ambiguous reclaim).
    */
   pending?: boolean;
+  /**
+   * The failed shared check that makes the integration unavailable. The chip is
+   * hollow gray and names the check. A red `chipColor` wins, because it is a
+   * failure of the feature itself.
+   */
+  blockedBy?: BlockedBy;
   /** Tooltip text for the unreachable / pending treatment (names the kind). */
   commTooltip?: string;
 }
@@ -127,6 +140,7 @@ export function DepthChip({
   chipColor,
   unreachable,
   pending,
+  blockedBy,
   commTooltip,
 }: DepthChipProps) {
   // Pool comm-error overlay (REQ-B) takes precedence over every probe colour:
@@ -152,6 +166,22 @@ export function DepthChip({
         size="md"
         label={GLYPHS.fault.mark}
         title={commTooltip ?? "pool unreachable — comm error"}
+      />
+    );
+  }
+
+  if (blockedBy && chipColor !== "red") {
+    return (
+      <StatusChip
+        testId="depth-chip"
+        dataAttrs={{
+          "data-status": "unavailable",
+          "data-blocked-by": blockedBy,
+        }}
+        tone="gray"
+        size="md"
+        label={GLYPHS.gated.mark}
+        title={unavailableReason(blockedBy)}
       />
     );
   }

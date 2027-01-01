@@ -199,6 +199,7 @@ function DepthLayer({ ctx, model }: { ctx: CellContext; model: CellModel }) {
           status="wired"
           unreachable={model.surfaceState === "unreachable"}
           pending={model.surfaceState === "pending"}
+          blockedBy={model.blockedBy}
           commTooltip={
             model.commError ? commErrorTooltip(model.commError) : undefined
           }
@@ -212,6 +213,7 @@ function DepthLayer({ ctx, model }: { ctx: CellContext; model: CellModel }) {
           featureName={ctx.feature.name}
           liveStatus={ctx.liveStatus}
           connection={ctx.connection}
+          blockedBy={model.blockedBy}
           onClose={closeDrilldown}
         />
       )}
@@ -237,7 +239,8 @@ function HealthLayer({ model }: { model: CellModel }) {
         `model.d6.status`. When the ladder is broken/unverified below D6,
         `d6Effective` collapses to null. We distinguish three cases:
           - GATED-BY-FAILURE (d6 EXISTS, d6Effective === null, AND a lower rung
-            is genuinely FAILING — D3/D4 non-green or a mapped D5 red/amber):
+            is genuinely FAILING — a D1/D2 blocker, D3/D4 non-green or a mapped
+            D5 red/amber):
             render a VISIBLE not-achieved indicator ("—", gray) — NOT the
             no-data "?" (which the real Badge hides → the badge would vanish).
             The actual lower-rung failure is already shown by the 1P/API/BE
@@ -262,6 +265,7 @@ function HealthLayer({ model }: { model: CellModel }) {
         // indicator fires ONLY on case (a). This mirrors `cell-model.ts`'s
         // `d1d4GateFails` predicate plus a present, failing D5.
         const lowerRungFailing =
+          model.blockedBy !== undefined ||
           Boolean(model.d3?.exists && model.d3.status !== "green") ||
           Boolean(model.d4?.exists && model.d4.status !== "green") ||
           Boolean(
@@ -393,6 +397,7 @@ function modelsEqual(a: CellModel, b: CellModel): boolean {
     a.ceilingDepth === b.ceilingDepth &&
     a.chipColor === b.chipColor &&
     a.surfaceState === b.surfaceState &&
+    a.blockedBy === b.blockedBy &&
     a.commError?.kind === b.commError?.kind &&
     a.commError?.workerId === b.commError?.workerId &&
     a.commError?.message === b.commError?.message &&

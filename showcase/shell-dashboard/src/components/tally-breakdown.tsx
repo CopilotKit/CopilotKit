@@ -14,7 +14,7 @@ import type { TallyItem } from "@/components/tally-types";
 
 interface TallyBreakdownPopoverProps {
   items: TallyItem[];
-  tone: "green" | "amber" | "red";
+  tone: "green" | "amber" | "red" | "gray";
   onClose: () => void;
 }
 
@@ -22,6 +22,7 @@ const TONE_DOT: Record<string, string> = {
   green: "bg-[var(--ok)]",
   amber: "bg-[var(--amber)]",
   red: "bg-[var(--danger)]",
+  gray: "bg-[var(--text-muted)]",
 };
 
 function TallyBreakdownPopover({
@@ -64,7 +65,7 @@ function TallyBreakdownPopover({
 
 interface TallyTriggerProps {
   items: TallyItem[];
-  tone: "green" | "amber" | "red";
+  tone: "green" | "amber" | "red" | "gray";
   children: React.ReactNode;
 }
 

@@ -195,6 +195,27 @@ describe("runEquivalenceGate", () => {
     expect(result.summary).toContain("demo");
   });
 
+  it.each(["health", "agent"] as const)(
+    "FAILS on staging-green / prod-unavailable (%s check down)",
+    (check) => {
+      const prod = cellMap("demo", "green");
+      prod.set(...row(check, "demo", undefined, "red"));
+
+      const result = runEquivalenceGate(
+        gateInput([CELL], cellMap("demo", "green"), prod),
+      );
+
+      expect(result.passed).toBe(false);
+      expect(result.mismatches).toHaveLength(1);
+      expect(result.mismatches[0]).toMatchObject({
+        prodChip: "gray",
+        prodBlockedBy: check,
+        excluded: false,
+      });
+      expect(result.summary).toContain(`prod=unavailable (${check})`);
+    },
+  );
+
   it("FAILS a STARTER-axis cell green-on-staging / red-on-prod (resolved on the starter-smoke axis)", () => {
     // The starter cell's ChipColor must be derived from `starter:<col>/<level>`
     // rows — NOT the agent e2e/d5/d6 ladder. Staging green + prod red on the

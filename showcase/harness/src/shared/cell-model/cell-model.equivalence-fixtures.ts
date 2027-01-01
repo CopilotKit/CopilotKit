@@ -688,6 +688,7 @@ export const FIXTURES: Fixture[] = [
  */
 export function serializeModel(m: {
   supported: boolean;
+  blockedBy?: string | undefined;
   achievedDepth: number;
   ceilingDepth: number;
   chipColor: string;
@@ -706,6 +707,7 @@ export function serializeModel(m: {
     l === null ? null : { exists: l.exists, status: l.status };
   return {
     supported: m.supported,
+    ...(m.blockedBy ? { blockedBy: m.blockedBy } : {}),
     achievedDepth: m.achievedDepth,
     ceilingDepth: m.ceilingDepth,
     chipColor: m.chipColor,

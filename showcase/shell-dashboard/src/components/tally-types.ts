@@ -8,6 +8,8 @@ export interface TallyDetail {
   green: TallyItem[];
   amber: TallyItem[];
   red: TallyItem[];
+  /** Gray features that a failed health/agent check of the integration blocks. */
+  unavailable: TallyItem[];
   unknown: boolean;
   /**
    * True only during the initial-load window (connecting + no rows yet). A
