@@ -19,6 +19,7 @@ import path from "path";
 import {
   CopilotRuntime,
   ThreadAccessDeniedError,
+  ThreadAlreadyRunningError,
   createCopilotRuntimeHandler,
 } from "@copilotkit/runtime/v2";
 import { SqliteAgentRunner } from "..";
@@ -478,6 +479,60 @@ describe("SqliteAgentRunner run teardown failures", () => {
 });
 
 describe("SqliteAgentRunner runners that share one database file", () => {
+  it("can still start a run when the nullable running flag is unset", async () => {
+    const dbPath = tempDbPath("shared.db");
+    const runner = newRunner(dbPath);
+    const threadId = threadIdFor("sqlite-unset");
+    const db = new Database(dbPath);
+    try {
+      db.prepare(
+        "INSERT INTO run_state (thread_id, is_running, updated_at) VALUES (?, NULL, ?)",
+      ).run(threadId, Date.now());
+    } finally {
+      db.close();
+    }
+    const agent = new SecretAgent();
+    const input = inputFor(threadId, "FIRST");
+    const events = await collect(runner.run({ threadId, agent, input }));
+    expect(events.at(-1)?.type).toBe(EventType.RUN_FINISHED);
+  });
+
+  it("admits only one concurrent run for the same owner", async () => {
+    const dbPath = tempDbPath("shared.db");
+    const winner = newRunner(dbPath);
+    const loser = newRunner(dbPath);
+    const threadId = threadIdFor("sqlite-run-race");
+    const scope = { threadId, ownerId: "alice" };
+    const agent = new SecretAgent(true);
+    hanging.push(agent);
+    const input = inputFor(threadId, "FIRST");
+
+    // Both runners see an idle thread. The other connection starts a run
+    // before this one can write its run id.
+    const state = loser as unknown as { getRunState(id: string): unknown };
+    const readState = state.getRunState.bind(loser);
+    let done: Promise<BaseEvent[]> | undefined;
+    vi.spyOn(state, "getRunState").mockImplementationOnce((id) => {
+      const idle = readState(id);
+      done = collect(winner.run({ ...scope, agent, input }));
+      return idle;
+    });
+
+    const second = {
+      ...scope,
+      agent: new SecretAgent(),
+      input: inputFor(threadId, "SECOND"),
+    };
+    const start = vi.spyOn(second.agent, "runAgent");
+    expect(() => loser.run(second)).toThrow(ThreadAlreadyRunningError);
+    expect(start).not.toHaveBeenCalled();
+    expect(await winner.stop({ ...scope, runId: input.runId })).toBe(true);
+    await done;
+
+    await collect(loser.run(second));
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a run whose owner claim lost to another runner", async () => {
     const dbPath = tempDbPath("shared.db");
     const winner = newRunner(dbPath);
