@@ -8,7 +8,6 @@ import type {
   A2UIComponentNode,
   A2UIOperation,
   GenerativeUIComponentManifest,
-  GenerativeUITemplateChildren,
 } from "@copilotkit/shared";
 import { renderHighlightedJsonBlock } from "../lib/json-block.js";
 import type {
@@ -112,10 +111,21 @@ export function componentTree(
       if (!childKeys.has(name)) props[name] = value;
       else if (Array.isArray(value)) {
         for (const child of value) children.push(...build(child));
-      } else if (typeof value === "object" && value !== null) {
-        const template = value as Partial<GenerativeUITemplateChildren>;
-        children.push(...build(template.componentId, template.path));
-      } else children.push(...build(value));
+      } else if (
+        typeof value === "object" &&
+        value !== null &&
+        "componentId" in value &&
+        typeof value.componentId === "string" &&
+        "path" in value &&
+        typeof value.path === "string"
+      ) {
+        children.push(...build(value.componentId, value.path));
+      } else if (typeof value === "string") {
+        children.push(...build(value));
+      } else {
+        // A bound or computed ref, or plain data, is a prop rather than an id.
+        props[name] = value;
+      }
     }
     for (const child of childIdsAtRefs(rest, nested)) {
       children.push(...build(child));
