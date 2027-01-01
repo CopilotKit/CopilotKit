@@ -1,20 +1,39 @@
 import path from "node:path";
 import ts from "typescript";
-import { assert, expect, it } from "vitest";
+import { afterAll, assert, beforeAll, expect, it } from "vitest";
 
-it.each([
+const entrypoints = [
   "./src/index",
   "./src/components",
   "./src/components/copilot-textarea/copilot-textarea",
-])("exposes editor deprecation guidance through %s", (entrypoint) => {
-  const packageRoot = path.resolve(__dirname, "..");
-  const consumerFile = path.join(packageRoot, "deprecation-consumer.tsx");
-  const source = `
+];
+
+const packageRoot = path.resolve(__dirname, "..");
+const consumers = new Map(
+  entrypoints.map((entrypoint, index) => [
+    entrypoint,
+    {
+      file: path.join(packageRoot, `deprecation-consumer-${index}.tsx`),
+      source: `
 import { CopilotTextarea, type CopilotTextareaProps } from "${entrypoint}";
 CopilotTextarea;
 type Props = CopilotTextareaProps;
-`;
-  const service = ts.createLanguageService({
+`,
+    },
+  ]),
+);
+const sources = new Map(
+  [...consumers.values()].map(({ file, source }) => [file, source]),
+);
+
+let service: ts.LanguageService | undefined;
+
+// One language service checks every entrypoint. Building its program loads
+// the TypeScript lib and the package's dependency types, which takes several
+// seconds on a busy CI runner, so it happens here, with its own timeout,
+// instead of inside the first test.
+beforeAll(() => {
+  service = ts.createLanguageService({
     ...ts.sys,
     useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
     getCompilationSettings: () => ({
@@ -24,10 +43,10 @@ type Props = CopilotTextareaProps;
       target: ts.ScriptTarget.ESNext,
       types: [],
     }),
-    getScriptFileNames: () => [consumerFile],
+    getScriptFileNames: () => [...sources.keys()],
     getScriptVersion: () => "0",
     getScriptSnapshot: (file) => {
-      const text = file === consumerFile ? source : ts.sys.readFile(file);
+      const text = sources.get(file) ?? ts.sys.readFile(file);
       return text === undefined
         ? undefined
         : ts.ScriptSnapshot.fromString(text);
@@ -35,11 +54,24 @@ type Props = CopilotTextareaProps;
     getCurrentDirectory: () => packageRoot,
     getDefaultLibFileName: ts.getDefaultLibFilePath,
   });
+  service.getProgram()?.getTypeChecker();
+}, 60_000);
 
-  try {
+afterAll(() => {
+  service?.dispose();
+});
+
+it.each(entrypoints)(
+  "exposes editor deprecation guidance through %s",
+  (entrypoint) => {
+    assert(service, "language service was not created");
+    const consumer = consumers.get(entrypoint);
+    assert(consumer, `${entrypoint}: no consumer file`);
+    const { file, source } = consumer;
+
     for (const name of ["CopilotTextarea", "CopilotTextareaProps"]) {
       const info = service.getQuickInfoAtPosition(
-        consumerFile,
+        file,
         source.lastIndexOf(`${name};`),
       );
       assert(info, `${entrypoint}: ${name} has no quick info`);
@@ -65,7 +97,5 @@ type Props = CopilotTextareaProps;
         expect(warning).toContain(text);
       }
     }
-  } finally {
-    service.dispose();
-  }
-});
+  },
+);
