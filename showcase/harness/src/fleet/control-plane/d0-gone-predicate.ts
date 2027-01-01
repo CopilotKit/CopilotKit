@@ -126,21 +126,23 @@ export function columnGone(cells: readonly CellGoneInput[]): boolean {
 }
 
 /**
- * §5.2 fresh-healthy predicate: a column is fresh-healthy (positive recovery
- * evidence) ONLY when it has ≥1 wired+supported cell AND every such cell
- * classifies `"healthy"` (POSITIVE green — a real, fresh, passing ladder). This
- * is the positive evidence a CLOSE/recovery requires (§2.5/§5.2 F1 hardening):
- * absence-of-gone is NOT recovery.
+ * §5.2 recovery predicate: a column has recovered when AT LEAST ONE
+ * wired+supported cell classifies `"healthy"` (POSITIVE green — a real, fresh,
+ * passing ladder). It is the exact opposite of what opens an outage: OPEN means
+ * no cell works, so one working cell ends it. Requiring every cell to be green
+ * instead would let a single failing demo hold a finished outage open forever.
  *
- * B-F1: a column with ANY `"unknown"` cell (gray / no-data / stale / amber /
- * comm-error) is NOT fresh-healthy — it is inconclusive and HOLDs. In
- * particular a gone column that goes to NO-DATA (every cell gray) classifies
- * every cell `"unknown"`, so it can no longer auto-recover; it stays open (or
- * SUSPENDED, per the producer-liveness gate).
+ * An outage opens only when every cell is red, so a green cell seen while it is
+ * open is newer than the outage. A column can never be both gone and recovered.
+ *
+ * B-F1: absence-of-gone is NOT recovery. A column with no `"healthy"` cell
+ * (gray / no-data / stale / amber / comm-error, or red mixed with those) is
+ * inconclusive and HOLDs. In particular a gone column that goes to NO-DATA
+ * (every cell gray) cannot auto-recover; it stays open (or SUSPENDED, per the
+ * producer-liveness gate).
  */
-export function columnFreshHealthy(cells: readonly CellGoneInput[]): boolean {
-  if (cells.length === 0) return false;
-  return cells.every((c) => classifyCell(c) === "healthy");
+export function columnRecovered(cells: readonly CellGoneInput[]): boolean {
+  return cells.some((c) => classifyCell(c) === "healthy");
 }
 
 // ───────────────────────────────────────────────────────────────────────

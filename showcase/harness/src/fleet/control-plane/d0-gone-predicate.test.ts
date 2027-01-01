@@ -33,7 +33,7 @@ import {
   cellHealthy,
   classifyCell,
   columnGone,
-  columnFreshHealthy,
+  columnRecovered,
   wiredSupportedCells,
 } from "./d0-gone-predicate.js";
 import type { CellGoneInput } from "./d0-gone-predicate.js";
@@ -265,16 +265,16 @@ describe("d0-gone-predicate — no divergence from buildCellModel (§10.1)", () 
     }
   });
 
-  it("columnFreshHealthy is positive evidence: true only for a fresh non-gone column", () => {
+  it("columnRecovered is positive evidence: true only with a fresh green cell", () => {
     const green = FIXTURES.find((f) => f.name === "all-green")!;
     const red = FIXTURES.find((f) => f.name === "red-d0-fresh")!;
     const stale = FIXTURES.find((f) => f.name === "stale-column")!;
-    expect(columnFreshHealthy(modelsFor(green))).toBe(true);
-    // gone column is not fresh-healthy
-    expect(columnFreshHealthy(modelsFor(red))).toBe(false);
-    // stale column is inconclusive — neither gone NOR fresh-healthy
+    expect(columnRecovered(modelsFor(green))).toBe(true);
+    // gone column is not recovered
+    expect(columnRecovered(modelsFor(red))).toBe(false);
+    // stale column is inconclusive — neither gone NOR recovered
     expect(columnGone(modelsFor(stale))).toBe(false);
-    expect(columnFreshHealthy(modelsFor(stale))).toBe(false);
+    expect(columnRecovered(modelsFor(stale))).toBe(false);
   });
 });
 
@@ -283,7 +283,7 @@ describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data"
   // buildCellModel yields { achievedDepth: 4, chipColor: "gray" } (the D5
   // exists-but-unemitted no-data collapse). This is EXACTLY the shape a gone
   // column decays into when the producer stops writing d5/d6 rows — the cell
-  // goes to NO-DATA (gray), NOT green. The OLD `columnFreshHealthy` (`!some
+  // goes to NO-DATA (gray), NOT green. The OLD rule (`!some
   // cellGone`) marked this gray cell as recovered; the fixed predicate must NOT.
   const noDataLive = mergeRowsToMap([
     row(keyFor("e2e", SLUG, "agentic-chat"), "green"),
@@ -310,11 +310,11 @@ describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data"
     expect(classifyCell(model)).toBe("unknown");
   });
 
-  it("a gone column going to NO-DATA does NOT count as fresh-healthy (no auto-recover)", () => {
-    // The whole column is gray/no-data → columnFreshHealthy must be false: a
+  it("a gone column going to NO-DATA does NOT count as recovered (no auto-recover)", () => {
+    // The whole column is gray/no-data → columnRecovered must be false: a
     // gone→no-data transition can no longer masquerade as recovered. The OLD
     // `!some cellGone` rule returned TRUE here (the B-F1 bug).
-    expect(columnFreshHealthy([noDataModel()])).toBe(false);
+    expect(columnRecovered([noDataModel()])).toBe(false);
     // And it is not gone either (gray, not red) — inconclusive, HOLDs.
     expect(columnGone([noDataModel()])).toBe(false);
   });
@@ -331,7 +331,7 @@ describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data"
     expect(m.chipColor).toBe("green");
     expect(cellHealthy(model)).toBe(true);
     expect(classifyCell(model)).toBe("healthy");
-    expect(columnFreshHealthy([model])).toBe(true);
+    expect(columnRecovered([model])).toBe(true);
   });
 
   it("amber (degraded) classifies UNKNOWN — not recovery", () => {
@@ -344,7 +344,31 @@ describe("B-F1 — recovery requires POSITIVE green, never mere absence/no-data"
       surfaceState: "amber",
     };
     expect(classifyCell(amber)).toBe("unknown");
-    expect(columnFreshHealthy([amber])).toBe(false);
+    expect(columnRecovered([amber])).toBe(false);
+  });
+
+  it("one healthy cell recovers a column whose other cells still fail", () => {
+    const cell = (over: Partial<CellGoneInput>): CellGoneInput => ({
+      achievedDepth: 6,
+      chipColor: "green",
+      isStaleCell: false,
+      surfaceState: "green",
+      ...over,
+    });
+    const healthy = cell({});
+    const red = cell({
+      achievedDepth: 0,
+      chipColor: "red",
+      surfaceState: "red",
+    });
+    const gray = cell({ achievedDepth: 4, chipColor: "gray" });
+    const stale = cell({ isStaleCell: true });
+
+    expect(columnRecovered([healthy, red, gray])).toBe(true);
+    expect(columnGone([healthy, red, gray])).toBe(false);
+    // No healthy cell: not recovered, whatever the mix.
+    expect(columnRecovered([red, gray, stale])).toBe(false);
+    expect(columnRecovered([])).toBe(false);
   });
 });
 

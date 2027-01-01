@@ -496,6 +496,98 @@ describe("D0-gone monitor — recovery/clear (§10.4)", () => {
   });
 });
 
+describe("D0-gone monitor — a partly healthy column closes its outage", () => {
+  // `gamma` wires TWO cells, so its column can be mixed. OPEN requires every
+  // cell gone; one permanently failing cell must not hold the outage open.
+  const MIXED_REGISTRY: RegistryDoc = {
+    feature_registry: {
+      features: [{ id: "agentic-chat" }, { id: "frontend-tools" }],
+    },
+    integrations: [
+      {
+        slug: "gamma",
+        features: ["agentic-chat", "frontend-tools"],
+        demos: [
+          { id: "agentic-chat", route: "/demos/agentic-chat" },
+          { id: "frontend-tools", route: "/demos/frontend-tools" },
+        ],
+      },
+    ],
+  };
+
+  function allGoneRows(atMs: number): StatusRow[] {
+    return [
+      ...goneRows("gamma", atMs),
+      row("gamma", keyFor("e2e", "gamma", "frontend-tools"), "red", atMs),
+    ];
+  }
+
+  /** agentic-chat is green end to end; frontend-tools still fails. */
+  function partlyHealthyRows(atMs: number): StatusRow[] {
+    return [
+      ...healthyRows("gamma", atMs),
+      row("gamma", keyFor("e2e", "gamma", "frontend-tools"), "red", atMs),
+    ];
+  }
+
+  async function openOutage() {
+    const f = makeFakes();
+    const deps = { ...f.deps, registry: MIXED_REGISTRY };
+    f.setSummary(f.liveProducer());
+    f.setStatusRows(allGoneRows(T0));
+    await createD0GoneMonitor(deps).tick();
+    expect(f.posted).toHaveLength(1);
+    expect(f.posted[0]).toContain("`gamma`");
+    return { f, deps };
+  }
+
+  it("one cell green, one still red → ONE recovery post, then silence", async () => {
+    const { f, deps } = await openOutage();
+    const m = createD0GoneMonitor(deps);
+
+    // Past the 1h re-post gate: before the fix this re-posted the outage.
+    for (const mins of [70, 140]) {
+      f.setClock(T0 + mins * MIN);
+      f.setSummary(f.liveProducer(T0 + mins * MIN));
+      f.setStatusRows(partlyHealthyRows(T0 + mins * MIN));
+      await m.tick();
+    }
+    expect(f.posted).toHaveLength(2);
+    expect(f.posted[1]).toContain("recovered");
+    expect(JSON.parse(f.getState().hash!).gamma).toBeUndefined();
+  });
+
+  it("the green cell is gone again on the confirm read → held open", async () => {
+    const { f, deps } = await openOutage();
+    f.setClock(T0 + 20 * MIN);
+    f.setSummary(f.liveProducer(T0 + 20 * MIN));
+    f.setStatusRows(partlyHealthyRows(T0 + 20 * MIN));
+    await createD0GoneMonitor({
+      ...deps,
+      sleep: async () => {
+        f.setStatusRows(allGoneRows(T0 + 20 * MIN));
+      },
+    }).tick();
+    expect(f.posted).toHaveLength(1);
+    expect(JSON.parse(f.getState().hash!).gamma).toBeDefined();
+  });
+
+  it("no cell green (one red, one no-data) → held open", async () => {
+    const { f, deps } = await openOutage();
+    f.setClock(T0 + 20 * MIN);
+    f.setSummary(f.liveProducer(T0 + 20 * MIN));
+    // Without its d5/d6 rows the agentic-chat cell is gray, not green.
+    f.setStatusRows(
+      partlyHealthyRows(T0 + 20 * MIN).filter(
+        (r) => !["d5", "d6"].includes(r.dimension),
+      ),
+    );
+    await createD0GoneMonitor(deps).tick();
+    expect(f.posted).toHaveLength(1);
+    expect(JSON.parse(f.getState().hash!).gamma).toBeDefined();
+  });
+});
+
 describe("D0-gone monitor — B-F1 gone→no-data must NOT auto-recover", () => {
   /** e2e/chat/tools green but NO d5/d6 → chipColor gray (no-data), NOT green. */
   function noDataRows(slug: string, atMs: number): StatusRow[] {
@@ -516,7 +608,7 @@ describe("D0-gone monitor — B-F1 gone→no-data must NOT auto-recover", () => 
 
     // The producer is LIVE, but alpha's ladder decays to no-data (gray) — e.g.
     // the d5/d6 rows stopped being written while the earlier green ones aged
-    // out, or a partial re-sweep. Under the OLD `columnFreshHealthy`
+    // out, or a partial re-sweep. Under the OLD rule
     // (!some cellGone), a gray/no-data column read as fresh-healthy → a FALSE
     // recovery. With the positive-green classifier it is UNKNOWN → HOLD.
     for (const mins of [20, 40, 60]) {
