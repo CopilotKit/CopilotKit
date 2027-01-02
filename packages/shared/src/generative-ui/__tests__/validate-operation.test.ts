@@ -102,6 +102,18 @@ describe("validateOperation: version and kind", () => {
     ).toBe('unsupported version "v0.9"; use "1.0"');
   });
 
+  it("says what came instead of a component object", () => {
+    expect(reasonOf(update('{"id":"c1"}'))).toBe(
+      "component must be a JSON object, not a string",
+    );
+    expect(reasonOf(update(null))).toBe(
+      "component must be a JSON object, not null",
+    );
+    expect(reasonOf(update([]))).toBe(
+      "component must be a JSON object, not an array",
+    );
+  });
+
   it("rejects an operation without a version", () => {
     expect(reasonOf({ deleteSurface: { surfaceId: "s1" } })).toBe(
       'operation needs "version":"1.0"',

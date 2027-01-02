@@ -2,6 +2,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
 import type { ModelEntry } from "./config";
 import { createCodexModel, isCodexModel } from "./codex";
+import { isComposeModel } from "./compose";
 import { createFakeModel } from "./fake";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -21,16 +22,43 @@ export function isFakeModel(model: string) {
   return model.startsWith("fake:");
 }
 
-/** True for a model that costs nothing per call: the fake and the codex backend. */
+/**
+ * True for an agent endpoint instead of a model: `agui:<url>` is any AG-UI
+ * agent, `runtime:<url>` the agent run route of a CopilotKit runtime
+ * (`.../agent/<id>/run`). The endpoint picks its own model.
+ */
+export function isAgentModel(model: string) {
+  return model.startsWith("agui:") || model.startsWith("runtime:");
+}
+
+/**
+ * True for an endpoint that runs its own model: an agent endpoint or a
+ * Compose server (`compose:<url>`).
+ */
+export function isEndpointModel(model: string) {
+  return isAgentModel(model) || isComposeModel(model);
+}
+
+/** The URL of an endpoint model string (agent or Compose). */
+export function agentUrl(model: string) {
+  return model.slice(model.indexOf(":") + 1);
+}
+
+/**
+ * True for a model that costs the eval nothing per call: the fake, the
+ * codex backend, and an agent endpoint or Compose server (it runs and pays
+ * for its own model, so its cost is not known here).
+ */
 export function isFreeModel(model: string) {
-  return isFakeModel(model) || isCodexModel(model);
+  return isFakeModel(model) || isCodexModel(model) || isEndpointModel(model);
 }
 
 /**
  * Fails before any call when an OpenRouter model is in use and
- * `OPENROUTER_API_KEY` is not set. Fake and codex models need no key.
+ * `OPENROUTER_API_KEY` is not set. Fake and codex models and agent endpoints need no key.
  */
 export function requireKey(models: readonly string[], env = process.env) {
+  // An agent endpoint brings its own model and key.
   const real = models.filter((m) => !isFreeModel(m));
   if (real.length > 0 && !env.OPENROUTER_API_KEY) {
     throw new Error(
@@ -138,6 +166,11 @@ export function createLanguageModel(
 ): LanguageModel {
   if (isFakeModel(entry.model)) return createFakeModel(entry.model);
   if (isCodexModel(entry.model)) return createCodexModel(entry, report);
+  if (isEndpointModel(entry.model)) {
+    throw new Error(
+      `"${entry.model}" is an endpoint, not a model: it runs its own model`,
+    );
+  }
   requireKey([entry.model], env);
   const openrouter = createOpenAI({
     baseURL: OPENROUTER_BASE_URL,

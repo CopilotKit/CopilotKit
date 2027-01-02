@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+}
+
+html,
+body {
+  @apply bg-slate-50 text-slate-900;
+}
+
+/* The chat fills the space under the header. */
+.bi-chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.bi-chat > * {
+  flex: 1;
+  min-height: 0;
+}

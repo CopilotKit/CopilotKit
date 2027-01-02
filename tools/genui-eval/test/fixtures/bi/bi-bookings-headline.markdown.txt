@@ -1,0 +1,5 @@
+Bookings fell last quarter.
+
+```a2ui
+{"version":"1.0","createSurface":{"surfaceId":"bookings","components":[{"id":"root","component":"Column","children":["kpi","source"]},{"id":"kpi","component":"KpiCard","label":"Bookings","value":23052500,"previous":24945500,"previousLabel":"vs Q2 2026","period":"Q3 2026","format":"currency"},{"id":"source","component":"SourceNote","source":"bookings_summary","dateRange":"Q3 2026"}]}}
+```

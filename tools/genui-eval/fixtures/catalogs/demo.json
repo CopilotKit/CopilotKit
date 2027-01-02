@@ -1,0 +1,265 @@
+{
+  "catalogId": "demo/cards@1",
+  "catalogIds": ["demo/cards@1"],
+  "components": {
+    "Column": {
+      "props": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "$ref": "common_types.json#/$defs/ChildList",
+            "description": "The items, from top to bottom."
+          }
+        },
+        "required": ["children"],
+        "additionalProperties": false
+      },
+      "description": "Stacks its children from top to bottom. Use it as the root of the surface."
+    },
+    "Row": {
+      "props": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "$ref": "common_types.json#/$defs/ChildList",
+            "description": "The items, from left to right."
+          }
+        },
+        "required": ["children"],
+        "additionalProperties": false
+      },
+      "description": "Puts its children side by side, from left to right. Use it for KPI cards or for a field next to a button."
+    },
+    "Heading": {
+      "props": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The title text."
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false
+      },
+      "description": "A title for the surface or for a group of items."
+    },
+    "KpiCard": {
+      "props": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "What the number is. For example: Revenue in November."
+          },
+          "value": {
+            "description": "The number to show. Bind it to the data, for example { \"@path\": \"/revenue\" }.",
+            "type": ["string", "number"]
+          },
+          "hint": {
+            "description": "A short note under the number. For example: the unit or the period.",
+            "type": "string"
+          }
+        },
+        "required": ["label", "value"],
+        "additionalProperties": false
+      },
+      "description": "Shows one key number with a label, for example monthly revenue."
+    },
+    "TextField": {
+      "props": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "The visible label of the input."
+          },
+          "value": {
+            "type": "string",
+            "description": "The text in the input. Bind it to a data path, for example { \"@path\": \"/month\" }."
+          }
+        },
+        "required": ["label", "value"],
+        "additionalProperties": false
+      },
+      "description": "A text input with a label. The user can change the value. Bind value to a data path, so other components that read the same path show the new value."
+    },
+    "Button": {
+      "props": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "The visible text of the button. For example: Refresh."
+          }
+        },
+        "required": ["label"],
+        "additionalProperties": false
+      },
+      "description": "A button that the user presses to do an action.",
+      "events": {
+        "onPress": {
+          "description": "Runs when the user presses the button. Bind it to an event with a name, for example refresh.",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      }
+    }
+  },
+  "functions": {
+    "required": {
+      "description": "Valid when the value is not empty",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: unknown }"
+      },
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly"
+    },
+    "regex": {
+      "description": "Valid when the value matches the pattern",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: string; pattern: string }"
+      },
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly"
+    },
+    "length": {
+      "description": "Valid when the length of the value is within min and max",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: string; min?: number; max?: number }"
+      },
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly"
+    },
+    "numeric": {
+      "description": "Valid when the value is a number within min and max",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: number; min?: number; max?: number }"
+      },
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly"
+    },
+    "email": {
+      "description": "Valid when the value is an email address",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: string }"
+      },
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly"
+    },
+    "formatString": {
+      "description": "Interpolates ${/path}, ${relative/path} and ${fn(arg: value)} in the value; \\${ is a literal",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: string }"
+      },
+      "returnType": "string",
+      "allowedCallers": "rendererOnly"
+    },
+    "formatNumber": {
+      "description": "The number in the locale of the user",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: number; decimals?: number; grouping?: boolean }"
+      },
+      "returnType": "string",
+      "allowedCallers": "rendererOnly"
+    },
+    "formatCurrency": {
+      "description": "The amount as money, with an ISO 4217 currency code",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: number; currency: string; decimals?: number; grouping?: boolean }"
+      },
+      "returnType": "string",
+      "allowedCallers": "rendererOnly"
+    },
+    "formatDate": {
+      "description": "A date or ISO string in a TR35 pattern, for example \"MMM d, yyyy\" or \"HH:mm\"",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: string | number; format: string }"
+      },
+      "returnType": "string",
+      "allowedCallers": "rendererOnly"
+    },
+    "pluralize": {
+      "description": "The string of the plural category of the value",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: number; zero?: string; one?: string; two?: string; few?: string; many?: string; other: string }"
+      },
+      "returnType": "string",
+      "allowedCallers": "rendererOnly"
+    },
+    "openUrl": {
+      "description": "Opens an http(s) URL in a new tab. Only from an event",
+      "parameters": {
+        "type": "object",
+        "description": "{ url: string }"
+      },
+      "returnType": "void",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": true
+    },
+    "and": {
+      "description": "True when every value is true",
+      "parameters": {
+        "type": "object",
+        "description": "{ values: boolean[] }"
+      },
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly"
+    },
+    "or": {
+      "description": "True when any value is true",
+      "parameters": {
+        "type": "object",
+        "description": "{ values: boolean[] }"
+      },
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly"
+    },
+    "not": {
+      "description": "The negated value",
+      "parameters": {
+        "type": "object",
+        "description": "{ value: boolean }"
+      },
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly"
+    },
+    "calc": {
+      "description": "The value of an arithmetic expression over the other args, by name: + - * / % ( ), x ^ y (power), comparisons, && || !, cond ? a : b, min max round floor ceil abs pow sqrt exp ln log10, the constants pi and e, 'text' + name",
+      "parameters": {
+        "type": "object",
+        "description": "{ expression: string; [name: string]: number | string | boolean }"
+      },
+      "returnType": "any",
+      "allowedCallers": "rendererOnly"
+    },
+    "series": {
+      "description": "A list of count copies of item, for chart data and template lists. Put arithmetic in ${expression} strings in item, using the loop variable (default i, counting from start, default 1) and other named args. A whole-expression string retains the result type, so \"${i * monthlyCost}\" yields a number. Arguments, including nested calc or formatString calls in item, resolve before the series loop; those calls cannot use the loop variable. Example: {\"@call\":\"series\",\"args\":{\"count\":6,\"item\":{\"month\":\"${i}\",\"cost\":\"${i * monthlyCost}\"},\"monthlyCost\":{\"@path\":\"/monthlyCost\"}}}. Omit variable to use i.",
+      "parameters": {
+        "type": "object",
+        "description": "{ count: number; item: unknown; variable?: string; start?: number; [name: string]: unknown }"
+      },
+      "returnType": "array",
+      "allowedCallers": "rendererOnly"
+    }
+  },
+  "targets": [
+    {
+      "id": "chat",
+      "kind": "chat"
+    }
+  ],
+  "surfaces": {}
+}

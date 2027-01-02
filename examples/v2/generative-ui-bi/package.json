@@ -1,0 +1,38 @@
+{
+  "name": "@copilotkit/example-generative-ui-bi",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#app/*": "./app/*"
+  },
+  "scripts": {
+    "example-dev": "react-router dev",
+    "example-build": "react-router build",
+    "typecheck": "react-router typegen && tsc"
+  },
+  "dependencies": {
+    "@copilotkit/react-core": "workspace:*",
+    "@copilotkit/runtime": "workspace:*",
+    "@react-router/node": "^7.11.0",
+    "@tanstack/ai": "0.42.0",
+    "@tanstack/ai-openai": "0.17.1",
+    "dotenv": "16.6.1",
+    "isbot": "^5.1.27",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router": "^7.11.0",
+    "zod": "^3.25.75",
+    "zod-to-json-schema": "^3.24.5"
+  },
+  "devDependencies": {
+    "@react-router/dev": "^7.11.0",
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "^4.0.0",
+    "typescript": "~5.7.0",
+    "vite": "~7.3.2"
+  }
+}
