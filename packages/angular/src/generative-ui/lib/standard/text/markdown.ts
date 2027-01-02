@@ -32,8 +32,9 @@ const DELIMITERS: Array<{ open: string; tag: Wrap }> = [
 /** The link that starts at `start` (`[label](url)`), or `null`. */
 function matchLink(text: string, start: number) {
   if (text[start] !== "[") return null;
-  const close = text.indexOf("](", start + 1);
-  if (close < 0) return null;
+  const close = text.indexOf("]", start + 1);
+  if (close < 0 || text[close + 1] !== "(") return null;
+  if (text.slice(start + 1, close).includes("[")) return null;
   const end = text.indexOf(")", close + 2);
   if (end < 0) return null;
   // One level of balanced parentheses can be in the URL, e.g. "alert(1)".

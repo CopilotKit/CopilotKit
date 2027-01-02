@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { renderSurface } from "../../../__tests__/render";
 import { preloadMathRenderer, safeHref } from "..";
+import { tokenizeInlineMarkdown } from "../markdown";
 import { renderInline, ui } from "./helpers";
 
 describe("standard text", () => {
@@ -124,5 +125,23 @@ describe("inline markdown", () => {
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link.textContent).toBe("m (opens in a new tab)");
+  });
+
+  it("does not swallow earlier bracketed text into a link label", () => {
+    expect(
+      tokenizeInlineMarkdown("See [draft] and [docs](https://example.com)"),
+    ).toEqual([
+      { kind: "text", text: "See [draft] and " },
+      { kind: "link", text: "docs", href: "https://example.com" },
+    ]);
+  });
+
+  it("keeps plain links and label-only text for unsafe links", () => {
+    expect(tokenizeInlineMarkdown("[docs](https://example.com)")).toEqual([
+      { kind: "link", text: "docs", href: "https://example.com" },
+    ]);
+    expect(tokenizeInlineMarkdown("[x](javascript:alert(1))")).toEqual([
+      { kind: "text", text: "x" },
+    ]);
   });
 });
