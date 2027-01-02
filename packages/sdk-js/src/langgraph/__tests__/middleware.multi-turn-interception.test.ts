@@ -725,6 +725,49 @@ describe("interceptions left behind by a run that did not finish", () => {
     });
   });
 
+  it.each([
+    { type: "tool_use", idKey: "id", metadata: {} },
+    { type: "function_call", idKey: "call_id", metadata: {} },
+    { type: "tool_call", idKey: "id", metadata: { output_version: "v1" } },
+  ])(
+    "lose their $type content block when they are dropped",
+    ({ type, idKey, metadata }) => {
+      const calls = [call("F1", "call_0"), call("B1", "call_0")];
+      const settled = copilotkitMiddleware.beforeAgent(
+        {
+          messages: [
+            new AIMessage({
+              id: "ai-1",
+              content: [
+                { type: "text", text: "on it" },
+                ...calls.map(({ id, name }) => ({ type, name, [idKey]: id })),
+              ],
+              tool_calls: calls,
+              response_metadata: metadata,
+            }),
+            new ToolMessage({
+              tool_call_id: "call_0",
+              name: "B1",
+              content: "ok",
+            }),
+          ],
+          copilotkit: {
+            interceptedToolCalls: [calls[0]],
+            originalAIMessageId: "ai-1",
+          },
+        } as any,
+        {} as any,
+      );
+
+      const [{ content, tool_calls }] = settled.messages;
+      expect(tool_calls.map((c: any) => c.name)).toEqual(["B1"]);
+      expect(content.map((block: any) => block.name ?? block.text)).toEqual([
+        "on it",
+        "B1",
+      ]);
+    },
+  );
+
   const shared = [call("F1", "call_0"), call("B1", "call_0")];
 
   it.each([

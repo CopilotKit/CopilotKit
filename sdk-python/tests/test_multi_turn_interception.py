@@ -552,6 +552,42 @@ def test_two_answered_turns_that_reused_one_call_id_are_both_restored():
     assert _tool_calls(settled["messages"]) == {"ai-1": ["call_0"], "ai-2": ["call_0"]}
 
 
+@pytest.mark.parametrize(
+    ("block_type", "id_key", "metadata"),
+    [
+        pytest.param("tool_use", "id", {}, id="tool_use"),
+        pytest.param("function_call", "call_id", {}, id="function_call"),
+        pytest.param("tool_call", "id", {"output_version": "v1"}, id="tool_call"),
+    ],
+)
+def test_dropped_call_loses_its_content_block(block_type, id_key, metadata):
+    calls = [_call(name, "call_0") for name in ("F1", "B1")]
+    blocks = [{"type": block_type, "name": c["name"], id_key: c["id"]} for c in calls]
+
+    settled = CopilotKitMiddleware().before_agent(
+        {
+            "messages": [
+                AIMessage(
+                    id="ai-1",
+                    content=[{"type": "text", "text": "on it"}, *blocks],
+                    tool_calls=calls,
+                    response_metadata=metadata,
+                ),
+                ToolMessage("ok", tool_call_id="call_0", name="B1"),
+            ],
+            "copilotkit": {
+                "intercepted_tool_calls": [calls[0]],
+                "original_ai_message_id": "ai-1",
+                "original_tool_calls": calls,
+            },
+        },
+        MagicMock(name="runtime"),
+    )["messages"][0]
+
+    assert [call["name"] for call in settled.tool_calls] == ["B1"]
+    assert settled.content == [{"type": "text", "text": "on it"}, blocks[1]]
+
+
 _SHARED_ID = ("F1", "B1")
 
 

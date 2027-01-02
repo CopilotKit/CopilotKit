@@ -581,8 +581,10 @@ const matchResultsToCalls = (
     return [{ index, anchor, isNamed, slots: isNamed ? named : earlier }];
   });
   const claimOrder = [
-    ...results.filter(({ isNamed }) => isNamed).toReversed(),
-    ...results.filter(({ isNamed }) => !isNamed).toReversed(),
+    // oxlint-disable-next-line unicorn/no-array-reverse
+    ...results.filter(({ isNamed }) => isNamed).reverse(),
+    // oxlint-disable-next-line unicorn/no-array-reverse
+    ...results.filter(({ isNamed }) => !isNamed).reverse(),
   ];
 
   // claim
@@ -641,40 +643,48 @@ const findUnansweredInterceptedCalls = (
   );
 };
 
-const dropUnansweredToolCalls = (
-  messages: BaseMessage[],
-  interceptions: Interception[],
-) => {
-  const unanswered = findUnansweredInterceptedCalls(messages, interceptions);
-  return messages.map((message) =>
-    findInterception(message, interceptions) && AIMessage.isInstance(message)
-      ? rebuildAIMessageWithToolCalls(
-          message,
-          message.tool_calls?.filter((call) => !unanswered.has(call)),
-        )
-      : message,
-  );
-};
-
-const renameCallBlocks = (
+const updateCallBlocks = (
   content: AIMessage["content"],
   calls: ToolCall[],
-  renamedCalls: ToolCall[],
+  updatedCalls: (ToolCall | undefined)[],
 ): AIMessage["content"] => {
   if (!Array.isArray(content)) return content;
   const pending = calls.map(({ id, name }, index) => ({
     id,
     name,
-    newId: renamedCalls[index].id,
+    updated: updatedCalls[index],
   }));
-  return content.map((block) => {
+  return content.flatMap((block) => {
     const idKey = "call_id" in block ? "call_id" : "id";
     const position = pending.findIndex(
       ({ id, name }) => id === block[idKey] && name === block.name,
     );
-    if (position < 0) return block;
-    const [{ id, newId }] = pending.splice(position, 1);
-    return id === newId ? block : { ...block, [idKey]: newId };
+    if (position < 0) return [block];
+    const [{ id, updated }] = pending.splice(position, 1);
+    if (!updated) return [];
+    return [id === updated.id ? block : { ...block, [idKey]: updated.id }];
+  });
+};
+
+const dropUnansweredToolCalls = (
+  messages: BaseMessage[],
+  interceptions: Interception[],
+) => {
+  const unanswered = findUnansweredInterceptedCalls(messages, interceptions);
+  return messages.map((message) => {
+    if (
+      !findInterception(message, interceptions) ||
+      !AIMessage.isInstance(message)
+    ) {
+      return message;
+    }
+    const calls = message.tool_calls ?? [];
+    const kept = calls.map((call) => (unanswered.has(call) ? undefined : call));
+    return rebuildAIMessageWithToolCalls(
+      message,
+      kept.filter((call) => call !== undefined),
+      updateCallBlocks(message.content, calls, kept),
+    );
   });
 };
 
@@ -710,7 +720,7 @@ const renameRepeatedCallIds = (
       ? rebuildAIMessageWithToolCalls(
           message,
           unique,
-          renameCallBlocks(message.content, calls, unique),
+          updateCallBlocks(message.content, calls, unique),
         )
       : message;
   });

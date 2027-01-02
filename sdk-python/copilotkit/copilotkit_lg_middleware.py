@@ -1091,14 +1091,16 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         }
 
     @staticmethod
-    def _rename_call_blocks(
-        content: str | list[str | dict], calls: list[dict], renamed_calls: list[dict]
+    def _update_call_blocks(
+        content: str | list[str | dict],
+        calls: list[dict],
+        updated_calls: list[dict | None],
     ) -> str | list[str | dict]:
         if not isinstance(content, list):
             return content
         pending = [
-            (call.get("id"), call.get("name"), renamed.get("id"))
-            for call, renamed in zip(calls, renamed_calls)
+            (call.get("id"), call.get("name"), updated)
+            for call, updated in zip(calls, updated_calls)
         ]
         blocks = []
         for block in content:
@@ -1108,8 +1110,11 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
                 match = next((entry for entry in pending if entry[:2] == key), None)
                 if match:
                     pending.remove(match)
-                    if match[2] != match[0]:
-                        block = {**block, id_key: match[2]}
+                    call_id, _, updated = match
+                    if updated is None:
+                        continue
+                    if updated.get("id") != call_id:
+                        block = {**block, id_key: updated.get("id")}
             blocks.append(block)
         return blocks
 
@@ -1142,7 +1147,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
                 renamed[index] = cls._copy_ai_message_with_tool_calls(
                     messages[index],
                     calls,
-                    cls._rename_call_blocks(
+                    cls._update_call_blocks(
                         messages[index].content, messages[index].tool_calls, calls
                     ),
                 )
@@ -1419,13 +1424,15 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         messages = self._restore_tool_calls(state.get("messages", []), interceptions)
         unanswered = self._unanswered_intercepted_calls(messages, interceptions)
         for index, positions in unanswered.items():
+            calls = messages[index].tool_calls
+            kept = [
+                None if position in positions else call
+                for position, call in enumerate(calls)
+            ]
             messages[index] = self._copy_ai_message_with_tool_calls(
                 messages[index],
-                [
-                    call
-                    for position, call in enumerate(messages[index].tool_calls)
-                    if position not in positions
-                ],
+                [call for call in kept if call is not None],
+                self._update_call_blocks(messages[index].content, calls, kept),
             )
         return self._close_interceptions(state, messages)
 
