@@ -1,3 +1,4 @@
+/// <reference lib="es2024.string" />
 import {
   CopilotKitCore,
   CopilotKitCoreRuntimeConnectionStatus,
@@ -1672,6 +1673,33 @@ test("tool shimmer requires live argument streaming for this thread", async () =
     ];
     await flushDetail(detail);
     expect(streaming()).toBeNull();
+  } finally {
+    detail.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("collapsed long messages do not split a surrogate pair at the collapse threshold", async () => {
+  prepareDom();
+  const content = "a".repeat(799) + "🔥" + "b".repeat(100);
+  const detail = appendDetail({
+    threadId: "surrogate-boundary",
+    provider: {
+      getMessages: async () => [{ id: "reply", role: "assistant", content }],
+    },
+  });
+  try {
+    await flushDetail(detail);
+    const root = detail.shadowRoot!;
+    const collapsed = () =>
+      root.querySelector(".cpk-td__bubble-inner > div")?.textContent ?? "";
+    expect(collapsed().isWellFormed()).toBe(true);
+    expect(collapsed()).toBe("a".repeat(799) + "…");
+
+    root.querySelector<HTMLElement>(".cpk-td__show-more")!.click();
+    await flushDetail(detail);
+    expect(collapsed()).toBe(content);
   } finally {
     detail.remove();
     vi.restoreAllMocks();
