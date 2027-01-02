@@ -33,10 +33,10 @@ Each integration's backend is the minimal glue needed to drive the feature. No p
 
 ### 4. Per-integration fixtures ONLY — the single sanctioned variation
 
-The ONLY sanctioned per-integration variation is the aimock fixture: one per integration, keyed to its slug, under `showcase/aimock/d6/<slug>/...`.
+The ONLY sanctioned per-integration variation is the aimock fixture: one per integration, keyed to its slug, under `showcase/aimock/<depth>/<slug>/...` where `<depth>` is `d4` (D4 probes) or `d6` (the D6 e2e-full matrix). Both `d4/` and `d6/` are committed and packaged into the aimock image (`showcase/aimock/Dockerfile` copies both); add the fixture to the depth the probe runs (`bin/showcase test <slug> --d4` or `--d6`).
 
 - **What a violation looks like:** encoding an integration's differences anywhere other than its fixture (in the test, frontend, or shared code).
-- **How to satisfy it:** put the integration-specific recorded behavior in `showcase/aimock/d6/<slug>/`; leave everything else shared.
+- **How to satisfy it:** put the integration-specific recorded behavior in `showcase/aimock/d4/<slug>/` and/or `showcase/aimock/d6/<slug>/` for the matching depth; leave everything else shared.
 
 ---
 
@@ -44,14 +44,14 @@ The ONLY sanctioned per-integration variation is the aimock fixture: one per int
 
 Rules 1 and 3 are mechanically enforced by symlinks. This is the part that keeps eroding, so read carefully.
 
-`showcase/integrations/*/shared-tools/`, `*/tools/`, and `*/_shared/` are meant to be **SYMLINKS to `showcase/shared/...`** — a single source of truth. The build honors this:
+`showcase/integrations/*/shared-tools/` and `*/tools/` are meant to be **SYMLINKS to `showcase/shared/...`** (the Python/TypeScript tool dirs), while `*/_shared/` is a **SYMLINK to `showcase/integrations/_shared/`** (the canonical `_shared` tree the per-slug links all resolve to — see `expectedTargets()` in `showcase/scripts/validate-shared-symlinks.ts`). These are single sources of truth. The build honors this:
 
 - `stage_shared()` in `showcase/scripts/cli/_common.sh` dereferences the symlinks into real files for the Docker build.
 - `restore_symlinks()` (same file) restores them to symlinks afterward.
 
-**So: EDIT THE SHARED SOURCE ONLY** (`showcase/shared/...`). A real file (not a symlink) under `shared-tools/` / `tools/` / `_shared/` is a **BUG** — it means the symlink was clobbered and that copy will drift.
+**So: EDIT THE CANONICAL SOURCE ONLY** — `showcase/shared/...` for `shared-tools`/`tools` (and `data`), or `showcase/integrations/_shared/` for `_shared`. A real file (not a symlink) under `shared-tools/` / `tools/` / `_shared/` is a **BUG** — it means the symlink was clobbered and that copy will drift.
 
-⚠️ **This has ERODED on `main`.** Several of these paths are now real committed `100644` files that have DRIFTED from `showcase/shared/`. That drift IS the root cause of showcase divergence bugs (e.g. the a2ui flat-vs-nested + `render_a2ui` vs `_design_a2ui_surface` split fixed in PR #5971).
+⚠️ **This has ERODED on `main`.** Several of these paths are now real committed `100644` files that have DRIFTED from their canonical source (`showcase/shared/...` for tools, or `showcase/integrations/_shared/` for `_shared`). That drift IS the root cause of showcase divergence bugs (e.g. the a2ui flat-vs-nested + `render_a2ui` vs `_design_a2ui_surface` split fixed in PR #5971).
 
 **NEVER "fix all N copies byte-identically."** That fights the design and reintroduces drift. If you find a real file where a symlink should be: fix the shared source, then restore the symlink — don't perpetuate the copies.
 
@@ -70,8 +70,8 @@ fixtures, and the probes that exercise them. For changes confined to the dashboa
 use the verification scope below.
 
 1. **Locate the shared source first.** Is what you're about to edit a shared probe (rule 1), a shared frontend (rule 2), shared tool logic (rule 3), or a per-integration fixture (rule 4)? Edit the correct layer.
-2. **Confirm symlink integrity.** If you're editing anything under `shared-tools/` / `tools/` / `_shared/`, verify it's a symlink (`ls -l`). If it's a real file, you're looking at drift — fix the shared source and restore the symlink instead.
-3. **Never per-integration-copy a test or frontend.** Differences go in the fixture (`showcase/aimock/d6/<slug>/`) only.
+2. **Confirm symlink integrity.** If you're editing anything under `shared-tools/` / `tools/` / `_shared/`, verify it's a symlink (`ls -l`). If it's a real file, you're looking at drift — fix the canonical source (`showcase/shared/...` for tools, `showcase/integrations/_shared/` for `_shared`) and restore the symlink instead.
+3. **Never per-integration-copy a test or frontend.** Differences go in the aimock fixture for the depth being run (`showcase/aimock/d4/<slug>/` and/or `showcase/aimock/d6/<slug>/`) only.
 4. **Value-test before merge (mandatory).** Run the real probe surface, not unit tests against fakes:
    ```
    bin/showcase test <slug>:<feature> --d6 --direct
