@@ -136,7 +136,7 @@ async def get_weather(
 
 
 agentic_chat_router = get_ag_ui_workflow_router(
-    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") overrides this;
+    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") overrides this;
     # unset, the agent uses gpt-6-luna. The OpenAI provider keeps StarterOpenAI
     # and its tool-exchange repair.
     llm=create_llm("openai:gpt-6-luna", openai_class=StarterOpenAI),

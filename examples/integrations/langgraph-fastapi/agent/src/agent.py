@@ -15,7 +15,7 @@ from src.a2ui_fixed_schema import search_flights
 from src.query import query_data
 from src.todos import AgentState, todo_tools
 
-# COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") overrides this and
+# COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") overrides this and
 # every other model site in the agent; unset, this site uses gpt-6-luna.
 model = create_chat_model(
     "openai:gpt-6-luna", model_kwargs={"parallel_tool_calls": False}

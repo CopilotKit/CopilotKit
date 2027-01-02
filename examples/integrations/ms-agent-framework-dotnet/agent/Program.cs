@@ -75,7 +75,7 @@ public class ProverbsAgentFactory
         _logger = loggerFactory.CreateLogger<ProverbsAgentFactory>();
         _jsonSerializerOptions = jsonSerializerOptions;
 
-        // COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") picks the
+        // COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") picks the
         // provider and model; unset, the agent uses gpt-6-luna on OpenAI. Like
         // OPENAI_API_KEY it is read from configuration (user-secrets or an
         // environment variable). Anthropic and Google are reached through their

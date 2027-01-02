@@ -42,7 +42,7 @@ class AppDeps(StateDeps[ProverbsState]):
 # Agent
 # =====
 agent = Agent(
-    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") overrides this;
+    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") overrides this;
     # unset, the agent uses gpt-6-luna.
     model=resolve_model("openai:gpt-6-luna"),
     model_settings=model_settings("openai:gpt-6-luna"),

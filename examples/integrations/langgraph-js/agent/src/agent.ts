@@ -23,7 +23,7 @@ const AgentStateSchema = new StateSchema({
   ...(CopilotKitStateSchema.fields as Record<string, any>),
 });
 
-// COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") overrides this
+// COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") overrides this
 // and every other model site in the agent; unset, this site uses gpt-6-luna.
 const model = createChatModel("openai:gpt-6-luna", {
   modelKwargs: { parallel_tool_calls: false },

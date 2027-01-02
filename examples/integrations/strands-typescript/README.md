@@ -87,7 +87,7 @@ npm run channel
 ## Customize the starter
 
 Set `COPILOTKIT_AGENT_MODEL` in `.env` to choose the model, for example
-`anthropic:claude-sonnet-4-5`. Edit `agent/src/agent.ts` to change the prompt,
+`anthropic:claude-sonnet-5`. Edit `agent/src/agent.ts` to change the prompt,
 tools, or shared state.
 Edit files under `src/` to change the application UI.
 

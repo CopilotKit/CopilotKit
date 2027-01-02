@@ -36,7 +36,7 @@ cd ..
 cp .env.example .env
 # Add the key of the model provider in .env. COPILOTKIT_AGENT_MODEL chooses
 # the provider and model of all three agents (default google:gemini-3.8-flash,
-# with GOOGLE_API_KEY), for example anthropic:claude-sonnet-4-5.
+# with GOOGLE_API_KEY), for example anthropic:claude-sonnet-5.
 ```
 
 4. **Start all services:**

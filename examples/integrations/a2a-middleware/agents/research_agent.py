@@ -45,7 +45,7 @@ class ResearchState(TypedDict):
 class ResearchAgent:
     def __init__(self):
         # COPILOTKIT_AGENT_MODEL overrides this agent too; unset, it uses gpt-6-luna.
-        self.llm = langchain_model("openai:gpt-6-luna", temperature=0.7)
+        self.llm = langchain_model("openai:gpt-6-luna")
         self.graph = self._build_graph()
 
     def _build_graph(self):

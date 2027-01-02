@@ -198,7 +198,7 @@ const searchFlights = tool({
     ),
 });
 
-// COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") picks the model
+// COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") picks the model
 // for BOTH model sites below; unset, both use MODEL_ID or gpt-6-luna on OpenAI.
 const agentModel = resolveAgentModel();
 const clientExtras = {

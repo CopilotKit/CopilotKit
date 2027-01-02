@@ -107,7 +107,7 @@ class SampleAgentFlow(Flow[AgentState]):
         #    Note: In order to stream the response, wrap the completion call in
         #    copilotkit_stream and set stream=True.
         # 1.1 Specify the model to use. COPILOTKIT_AGENT_MODEL (e.g.
-        #     "anthropic:claude-sonnet-4-5") overrides it; unset, the agent
+        #     "anthropic:claude-sonnet-5") overrides it; unset, the agent
         #     uses gpt-6-luna.
         model = resolve_model("openai:gpt-6-luna")
         response = await copilotkit_stream(
