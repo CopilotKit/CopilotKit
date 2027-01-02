@@ -939,10 +939,15 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
     def _copy_ai_message_with_tool_calls(
         message: AIMessage,
         tool_calls: list[dict[str, Any]],
+        content: str | list[str | dict] | None = None,
     ) -> AIMessage:
+        update = {
+            "tool_calls": tool_calls,
+            "content": message.content if content is None else content,
+        }
         if hasattr(message, "model_copy"):
-            return message.model_copy(update={"tool_calls": tool_calls})
-        return message.copy(update={"tool_calls": tool_calls})
+            return message.model_copy(update=update)
+        return message.copy(update=update)
 
     @staticmethod
     def _list_interceptions(copilotkit_state: dict[str, Any] | None) -> list[dict]:
@@ -992,44 +997,9 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         return restored
 
     @staticmethod
-    def _answered_call_ids(messages: list) -> dict[int, set[str]]:
-        slots: dict[str, dict[int, int | None]] = defaultdict(dict)
-        anchor = -1
-
-        # adjacent
-        for index, message in enumerate(messages):
-            if isinstance(message, ToolMessage):
-                if anchor in slots[message.tool_call_id]:
-                    slots[message.tool_call_id][anchor] = index
-                continue
-            anchor = index
-            if isinstance(message, AIMessage):
-                for call in message.tool_calls or []:
-                    if call.get("id"):
-                        slots[call["id"]][index] = None
-
-        # detached
-        for index, message in reversed(list(enumerate(messages))):
-            if not isinstance(message, ToolMessage):
-                continue
-            issuers = slots[message.tool_call_id]
-            unanswered = [i for i, r in issuers.items() if r is None and i < index]
-            if unanswered and index not in issuers.values():
-                issuers[unanswered[-1]] = index
-
-        # collect
-        answered: dict[int, set[str]] = defaultdict(set)
-        for call_id, issuers in slots.items():
-            for issuer, result in issuers.items():
-                if result is not None:
-                    answered[issuer].add(call_id)
-        return answered
-
-    @classmethod
-    def _unanswered_intercepted_calls(
-        cls, messages: list, interceptions: list[dict]
-    ) -> dict[int, set[int]]:
-        answered = cls._answered_call_ids(messages)
+    def _intercepted_positions(
+        messages: list, interceptions: list[dict]
+    ) -> dict[int, list[int]]:
         intercepted = {
             interception["original_ai_message_id"]: {
                 (call.get("id"), call.get("name"))
@@ -1037,21 +1007,111 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
             }
             for interception in interceptions
         }
-
-        unanswered = {}
-        for index, message in enumerate(messages):
-            if not isinstance(message, AIMessage) or message.id not in intercepted:
-                continue
-            keys = [(call.get("id"), call.get("name")) for call in message.tool_calls]
-            frontend = intercepted[message.id]
-            backend_ids = {key[0] for key in keys if key not in frontend}
-            answered_ids = answered[index] - backend_ids
-            unanswered[index] = {
+        return {
+            index: [
                 position
-                for position, key in enumerate(keys)
-                if key in frontend and key[0] not in answered_ids
+                for position, call in enumerate(message.tool_calls)
+                if (call.get("id"), call.get("name")) in intercepted[message.id]
+            ]
+            for index, message in enumerate(messages)
+            if isinstance(message, AIMessage) and message.id in intercepted
+        }
+
+    @staticmethod
+    def _answered_calls(
+        messages: list, intercepted: dict[int, list[int]]
+    ) -> set[tuple[int, int]]:
+        # calls
+        calls_by_id: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for issuer, message in enumerate(messages):
+            if not isinstance(message, AIMessage):
+                continue
+            frontend = intercepted.get(issuer, [])
+            backend = [i for i in range(len(message.tool_calls)) if i not in frontend]
+            for position in [*backend, *frontend]:
+                call_id = message.tool_calls[position].get("id")
+                if call_id:
+                    calls_by_id[call_id].append((issuer, position))
+
+        # results
+        anchor = -1
+        named_results, unnamed_results = [], []
+        for index, message in enumerate(messages):
+            if not isinstance(message, ToolMessage):
+                anchor = index
+                continue
+            earlier = [c for c in calls_by_id[message.tool_call_id] if c[0] < index]
+            named = [
+                (issuer, position)
+                for issuer, position in earlier
+                if messages[issuer].tool_calls[position].get("name") == message.name
+            ]
+            if named:
+                named_results.append((index, anchor, named))
+            else:
+                unnamed_results.append((index, anchor, earlier))
+        claim_order = [*reversed(named_results), *reversed(unnamed_results)]
+
+        # claim
+        answered: set[tuple[int, int]] = set()
+        placed: set[int] = set()
+        for adjacent in (True, False):
+            for index, anchor, calls in claim_order:
+                available = [
+                    call
+                    for call in calls
+                    if call not in answered and (not adjacent or call[0] == anchor)
+                ]
+                if index in placed or not available:
+                    continue
+                newest = [call for call in available if call[0] == available[-1][0]]
+                awaited = {
+                    call
+                    for other, _, named in named_results
+                    if other not in placed and len(newest) > 1
+                    for call in named
+                }
+                answered.add(
+                    next((call for call in newest if call not in awaited), newest[0])
+                )
+                placed.add(index)
+        return answered
+
+    @classmethod
+    def _unanswered_intercepted_calls(
+        cls, messages: list, interceptions: list[dict]
+    ) -> dict[int, set[int]]:
+        intercepted = cls._intercepted_positions(messages, interceptions)
+        answered = cls._answered_calls(messages, intercepted)
+        return {
+            index: {
+                position for position in positions if (index, position) not in answered
             }
-        return unanswered
+            for index, positions in intercepted.items()
+        }
+
+    @staticmethod
+    def _rename_call_blocks(
+        content: str | list[str | dict], calls: list[dict], renamed_calls: list[dict]
+    ) -> str | list[str | dict]:
+        if not isinstance(content, list):
+            return content
+        pending = [
+            (call.get("id"), call.get("name"), renamed.get("id"))
+            for call, renamed in zip(calls, renamed_calls)
+        ]
+        blocks = []
+        for block in content:
+            if isinstance(block, dict):
+                id_key = "call_id" if "call_id" in block else "id"
+                key = (block.get(id_key), block.get("name"))
+                match = next((entry for entry in pending if entry[:2] == key), None)
+                if match:
+                    pending.remove(match)
+                    if match[2] != match[0]:
+                        block = {**block, id_key: match[2]}
+            blocks.append(block)
+        return blocks
 
     @classmethod
     def _rename_repeated_call_ids(
@@ -1080,7 +1140,11 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
                 taken.add(call_id)
             if calls != messages[index].tool_calls:
                 renamed[index] = cls._copy_ai_message_with_tool_calls(
-                    messages[index], calls
+                    messages[index],
+                    calls,
+                    cls._rename_call_blocks(
+                        messages[index].content, messages[index].tool_calls, calls
+                    ),
                 )
         return renamed
 

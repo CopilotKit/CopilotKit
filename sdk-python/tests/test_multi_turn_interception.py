@@ -374,6 +374,46 @@ def test_repeated_call_id_is_kept_on_the_call_the_browser_answered():
     }
 
 
+@pytest.mark.parametrize(
+    ("block_type", "id_key", "metadata"),
+    [
+        pytest.param("tool_use", "id", {}, id="tool_use"),
+        pytest.param("function_call", "call_id", {}, id="function_call"),
+        pytest.param("tool_call", "id", {"output_version": "v1"}, id="tool_call"),
+    ],
+)
+def test_renamed_call_gets_the_same_id_in_its_content_block(
+    block_type, id_key, metadata
+):
+    names = ["F1", "B1", "F1", "F2"]
+    calls = [_call(name, "call_0") for name in names]
+    blocks = [{"type": block_type, "name": name, id_key: "call_0"} for name in names]
+    message = AIMessage(
+        id="ai-1",
+        content=[{"type": "text", "text": "on it"}, *blocks],
+        tool_calls=calls,
+        response_metadata=metadata,
+    )
+
+    restored = CopilotKitMiddleware().after_agent(
+        {
+            "messages": [message, ToolMessage("ok", tool_call_id="call_0", name="B1")],
+            "copilotkit": {
+                "intercepted_tool_calls": [c for c in calls if c["name"] != "B1"],
+                "original_ai_message_id": "ai-1",
+                "original_tool_calls": calls,
+            },
+        },
+        MagicMock(name="runtime"),
+    )["messages"][0]
+
+    ids = [call["id"] for call in restored.tool_calls]
+    assert restored.content[0] == {"type": "text", "text": "on it"}
+    assert [block[id_key] for block in restored.content[1:]] == ids
+    assert [call_id == "call_0" for call_id in ids] == [False, True, False, False]
+    assert len(set(ids)) == 4
+
+
 @pytest.fixture
 def failed_thread() -> _Thread:
     thread = _Thread()
@@ -510,6 +550,101 @@ def test_two_answered_turns_that_reused_one_call_id_are_both_restored():
     )
 
     assert _tool_calls(settled["messages"]) == {"ai-1": ["call_0"], "ai-2": ["call_0"]}
+
+
+_SHARED_ID = ("F1", "B1")
+
+
+@pytest.mark.parametrize("saves_original", [True, False], ids=["current", "legacy"])
+@pytest.mark.parametrize(
+    ("names", "answers", "expected"),
+    [
+        pytest.param(_SHARED_ID, ["B1", "F1"], ["F1", "B1"], id="both-named"),
+        pytest.param(_SHARED_ID, [None, None], ["F1", "B1"], id="both-unnamed"),
+        pytest.param(_SHARED_ID, [None, "B1"], ["F1", "B1"], id="backend-and-unnamed"),
+        pytest.param(_SHARED_ID, ["F1"], ["F1", "B1"], id="frontend-only"),
+        pytest.param(_SHARED_ID, ["B1"], ["B1"], id="backend-only"),
+        pytest.param(_SHARED_ID, ["B1", "B1"], ["B1"], id="backend-twice"),
+        pytest.param(_SHARED_ID, [None], ["B1"], id="one-unnamed"),
+        pytest.param(("F1", "F1"), ["F1"], ["F1"], id="same-tool-twice"),
+    ],
+)
+def test_calls_that_share_an_id_keep_what_was_answered(
+    saves_original, names, answers, expected
+):
+    calls = [_call(name, "call_0") for name in names]
+    saved = {
+        "intercepted_tool_calls": [c for c in calls if c["name"] != "B1"],
+        "original_ai_message_id": "ai-1",
+    }
+    if saves_original:
+        saved["original_tool_calls"] = calls
+
+    settled = CopilotKitMiddleware().before_agent(
+        {
+            "messages": [
+                _turn("ai-1", *calls),
+                *(ToolMessage("ok", tool_call_id="call_0", name=n) for n in answers),
+            ],
+            "copilotkit": saved,
+        },
+        MagicMock(name="runtime"),
+    )
+
+    assert [call["name"] for call in settled["messages"][0].tool_calls] == expected
+
+
+@pytest.mark.parametrize("names", [("F1", "B1"), ("B1", "F1")])
+def test_late_backend_result_leaves_the_first_one_to_the_frontend_call(names):
+    calls = [_call(name, "call_0") for name in names]
+
+    settled = CopilotKitMiddleware().before_agent(
+        {
+            "messages": [
+                _turn("ai-1", *calls),
+                ToolMessage("shown", tool_call_id="call_0"),
+                HumanMessage("again"),
+                ToolMessage("ok", tool_call_id="call_0", name="B1"),
+            ],
+            "copilotkit": {
+                "intercepted_tool_calls": [_call("F1", "call_0")],
+                "original_ai_message_id": "ai-1",
+                "original_tool_calls": calls,
+            },
+        },
+        MagicMock(name="runtime"),
+    )
+
+    assert _tool_calls(settled["messages"]) == {"ai-1": ["call_0", "call_0"]}
+
+
+def test_late_result_answers_the_older_call_it_names():
+    first, second = _call("F1", "call_0"), _call("F2", "call_0")
+
+    settled = CopilotKitMiddleware().before_agent(
+        {
+            "messages": [
+                _turn("ai-1"),
+                _turn("ai-2"),
+                ToolMessage("shown", tool_call_id="call_0", name="F1"),
+            ],
+            "copilotkit": {
+                "earlier_interceptions": [
+                    {
+                        "intercepted_tool_calls": [first],
+                        "original_ai_message_id": "ai-1",
+                        "original_tool_calls": [first],
+                    }
+                ],
+                "intercepted_tool_calls": [second],
+                "original_ai_message_id": "ai-2",
+                "original_tool_calls": [second],
+            },
+        },
+        MagicMock(name="runtime"),
+    )
+
+    assert _tool_calls(settled["messages"]) == {"ai-1": ["call_0"], "ai-2": []}
 
 
 def test_interceptions_survive_a_resume_of_the_same_run(failed_thread):
