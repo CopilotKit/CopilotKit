@@ -17,9 +17,11 @@ Example:
 
 import json
 import re
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable
 from copy import copy, deepcopy
 from typing import Any, ClassVar
+from uuid import uuid4
 
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -365,6 +367,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
             "intercepted_tool_calls",
             "original_ai_message_id",
             "original_tool_calls",
+            "earlier_interceptions",
         }
         resolved = {}
         carriers = [runtime_context]
@@ -686,10 +689,8 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         _extract_forwarded_headers_from_config()
         _ensure_httpx_hook(request.model)
         request = request.override(messages=list(request.messages))
-        self._restore_intercepted_tool_call_history(
-            request.messages,
-            request.state.get("copilotkit", {}),
-        )
+        for interception in self._list_interceptions(request.state.get("copilotkit")):
+            self._restore_intercepted_tool_call_history(request.messages, interception)
         self._fix_messages_for_bedrock(request.messages)
         request = self._apply_state_note(request)
         request = self._apply_app_context_note(request)
@@ -938,10 +939,236 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
     def _copy_ai_message_with_tool_calls(
         message: AIMessage,
         tool_calls: list[dict[str, Any]],
+        content: str | list[str | dict] | None = None,
     ) -> AIMessage:
+        update = {
+            "tool_calls": tool_calls,
+            "content": message.content if content is None else content,
+        }
         if hasattr(message, "model_copy"):
-            return message.model_copy(update={"tool_calls": tool_calls})
-        return message.copy(update={"tool_calls": tool_calls})
+            return message.model_copy(update=update)
+        return message.copy(update=update)
+
+    @staticmethod
+    def _list_interceptions(copilotkit_state: dict[str, Any] | None) -> list[dict]:
+        state = copilotkit_state or {}
+        interceptions = list(state.get("earlier_interceptions") or [])
+        if (
+            state.get("intercepted_tool_calls")
+            and state.get("original_ai_message_id") is not None
+        ):
+            interceptions.append(
+                {
+                    "intercepted_tool_calls": state["intercepted_tool_calls"],
+                    "original_ai_message_id": state["original_ai_message_id"],
+                    "original_tool_calls": state.get("original_tool_calls"),
+                }
+            )
+        return interceptions
+
+    @classmethod
+    def _restore_tool_calls(cls, messages: list, interceptions: list[dict]) -> list:
+        by_message_id = {
+            interception["original_ai_message_id"]: interception
+            for interception in interceptions
+        }
+        restored = []
+        for message in messages:
+            interception = by_message_id.get(message.id)
+            if interception and isinstance(message, AIMessage):
+                existing = message.tool_calls or []
+                existing_keys = {
+                    (call["id"], call.get("name"))
+                    for call in existing
+                    if call.get("id")
+                }
+                tool_calls = interception["original_tool_calls"] or [
+                    *existing,
+                    *(
+                        call
+                        for call in interception["intercepted_tool_calls"]
+                        if (call.get("id"), call.get("name")) not in existing_keys
+                    ),
+                ]
+                message = cls._copy_ai_message_with_tool_calls(
+                    message, list(tool_calls)
+                )
+            restored.append(message)
+        return restored
+
+    @staticmethod
+    def _intercepted_positions(
+        messages: list, interceptions: list[dict]
+    ) -> dict[int, list[int]]:
+        intercepted = {
+            interception["original_ai_message_id"]: {
+                (call.get("id"), call.get("name"))
+                for call in interception["intercepted_tool_calls"]
+            }
+            for interception in interceptions
+        }
+        return {
+            index: [
+                position
+                for position, call in enumerate(message.tool_calls)
+                if (call.get("id"), call.get("name")) in intercepted[message.id]
+            ]
+            for index, message in enumerate(messages)
+            if isinstance(message, AIMessage) and message.id in intercepted
+        }
+
+    @staticmethod
+    def _answered_calls(
+        messages: list, intercepted: dict[int, list[int]]
+    ) -> set[tuple[int, int]]:
+        # calls
+        calls_by_id: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        for issuer, message in enumerate(messages):
+            if not isinstance(message, AIMessage):
+                continue
+            frontend = intercepted.get(issuer, [])
+            backend = [i for i in range(len(message.tool_calls)) if i not in frontend]
+            for position in [*backend, *frontend]:
+                call_id = message.tool_calls[position].get("id")
+                if call_id:
+                    calls_by_id[call_id].append((issuer, position))
+
+        # results
+        anchor = -1
+        named_results, unnamed_results = [], []
+        for index, message in enumerate(messages):
+            if not isinstance(message, ToolMessage):
+                anchor = index
+                continue
+            earlier = [c for c in calls_by_id[message.tool_call_id] if c[0] < index]
+            named = [
+                (issuer, position)
+                for issuer, position in earlier
+                if messages[issuer].tool_calls[position].get("name") == message.name
+            ]
+            if named:
+                named_results.append((index, anchor, named))
+            else:
+                unnamed_results.append((index, anchor, earlier))
+        claim_order = [*reversed(named_results), *reversed(unnamed_results)]
+
+        # claim
+        answered: set[tuple[int, int]] = set()
+        placed: set[int] = set()
+        for adjacent in (True, False):
+            for index, anchor, calls in claim_order:
+                available = [
+                    call
+                    for call in calls
+                    if call not in answered and (not adjacent or call[0] == anchor)
+                ]
+                if index in placed or not available:
+                    continue
+                newest = [call for call in available if call[0] == available[-1][0]]
+                awaited = {
+                    call
+                    for other, _, named in named_results
+                    if other not in placed and len(newest) > 1
+                    for call in named
+                }
+                answered.add(
+                    next((call for call in newest if call not in awaited), newest[0])
+                )
+                placed.add(index)
+        return answered
+
+    @classmethod
+    def _unanswered_intercepted_calls(
+        cls, messages: list, interceptions: list[dict]
+    ) -> dict[int, set[int]]:
+        intercepted = cls._intercepted_positions(messages, interceptions)
+        answered = cls._answered_calls(messages, intercepted)
+        return {
+            index: {
+                position for position in positions if (index, position) not in answered
+            }
+            for index, positions in intercepted.items()
+        }
+
+    @staticmethod
+    def _update_call_blocks(
+        content: str | list[str | dict],
+        calls: list[dict],
+        updated_calls: list[dict | None],
+    ) -> str | list[str | dict]:
+        if not isinstance(content, list):
+            return content
+        pending = [
+            (call.get("id"), call.get("name"), updated)
+            for call, updated in zip(calls, updated_calls)
+        ]
+        blocks = []
+        for block in content:
+            if isinstance(block, dict):
+                id_key = "call_id" if "call_id" in block else "id"
+                key = (block.get(id_key), block.get("name"))
+                match = next((entry for entry in pending if entry[:2] == key), None)
+                if match:
+                    pending.remove(match)
+                    call_id, _, updated = match
+                    if updated is None:
+                        continue
+                    if updated.get("id") != call_id:
+                        block = {**block, id_key: updated.get("id")}
+            blocks.append(block)
+        return blocks
+
+    @classmethod
+    def _rename_repeated_call_ids(
+        cls, messages: list, interceptions: list[dict]
+    ) -> list:
+        unanswered = cls._unanswered_intercepted_calls(messages, interceptions)
+
+        # taken-ids
+        taken = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+        for index, message in enumerate(messages):
+            if isinstance(message, AIMessage):
+                taken.update(
+                    call.get("id")
+                    for position, call in enumerate(message.tool_calls)
+                    if position not in unanswered.get(index, ())
+                )
+
+        # rename
+        renamed = list(messages)
+        for index, positions in unanswered.items():
+            calls = list(messages[index].tool_calls)
+            for position in sorted(positions):
+                call_id = calls[position].get("id")
+                if call_id and call_id in taken:
+                    calls[position] = {**calls[position], "id": str(uuid4())}
+                taken.add(call_id)
+            if calls != messages[index].tool_calls:
+                renamed[index] = cls._copy_ai_message_with_tool_calls(
+                    messages[index],
+                    calls,
+                    cls._update_call_blocks(
+                        messages[index].content, messages[index].tool_calls, calls
+                    ),
+                )
+        return renamed
+
+    @staticmethod
+    def _close_interceptions(
+        state: StateSchema,
+        messages: list,
+        unrestored: list[dict] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "messages": messages,
+            "copilotkit": {
+                **(state.get("copilotkit") or {}),
+                "intercepted_tool_calls": None,
+                "original_ai_message_id": None,
+                "original_tool_calls": None,
+                "earlier_interceptions": unrestored or None,
+            },
+        }
 
     @classmethod
     def _restore_intercepted_tool_call_history(
@@ -962,7 +1189,7 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         original_message_id = copilotkit_state.get("original_ai_message_id")
         original_tool_calls = copilotkit_state.get("original_tool_calls")
 
-        if not intercepted_tool_calls or not original_message_id:
+        if not intercepted_tool_calls or original_message_id is None:
             return False
 
         intercepted_by_id = {
@@ -1061,10 +1288,8 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         _extract_forwarded_headers_from_config()
         _ensure_httpx_hook(request.model)
         request = request.override(messages=list(request.messages))
-        self._restore_intercepted_tool_call_history(
-            request.messages,
-            request.state.get("copilotkit", {}),
-        )
+        for interception in self._list_interceptions(request.state.get("copilotkit")):
+            self._restore_intercepted_tool_call_history(request.messages, interception)
         self._fix_messages_for_bedrock(request.messages)
         request = self._apply_state_note(request)
         request = self._apply_app_context_note(request)
@@ -1186,13 +1411,30 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
             return awaited
         return await handler(self._resolve_a2ui_request(request))
 
-    # Inject app context before agent runs
+    # settle-unfinished
     def before_agent(
         self,
         state: StateSchema,
         runtime: Runtime[Any],
     ) -> dict[str, Any] | None:
-        return None
+        interceptions = self._list_interceptions(state.get("copilotkit"))
+        if not interceptions:
+            return None
+
+        messages = self._restore_tool_calls(state.get("messages", []), interceptions)
+        unanswered = self._unanswered_intercepted_calls(messages, interceptions)
+        for index, positions in unanswered.items():
+            calls = messages[index].tool_calls
+            kept = [
+                None if position in positions else call
+                for position, call in enumerate(calls)
+            ]
+            messages[index] = self._copy_ai_message_with_tool_calls(
+                messages[index],
+                [call for call in kept if call is not None],
+                self._update_call_blocks(messages[index].content, calls, kept),
+            )
+        return self._close_interceptions(state, messages)
 
     async def abefore_agent(
         self,
@@ -1283,6 +1525,13 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
                 "intercepted_tool_calls": frontend_tool_calls,
                 "original_ai_message_id": last_message.id,
                 "original_tool_calls": tool_calls,
+                "earlier_interceptions": [
+                    interception
+                    for interception in self._list_interceptions(
+                        state.get("copilotkit")
+                    )
+                    if interception["original_ai_message_id"] != last_message.id
+                ],
             },
         }
 
@@ -1304,40 +1553,21 @@ class CopilotKitMiddleware(AgentMiddleware[StateSchema, Any]):
         # have executed by now; the next model call re-stashes if needed.
         _a2ui_tools_by_thread.pop(_current_thread_id() or _DEFAULT_THREAD_KEY, None)
 
-        copilotkit_state = state.get("copilotkit", {})
-        intercepted_tool_calls = copilotkit_state.get("intercepted_tool_calls")
-        original_message_id = copilotkit_state.get("original_ai_message_id")
-
-        if not intercepted_tool_calls or not original_message_id:
+        interceptions = self._list_interceptions(state.get("copilotkit"))
+        if not interceptions:
             return None
 
         messages = state.get("messages", [])
-        updated_messages = []
-
-        for message in messages:
-            if isinstance(message, AIMessage) and message.id == original_message_id:
-                restored_tool_calls = copilotkit_state.get("original_tool_calls") or [
-                    *(message.tool_calls or []),
-                    *intercepted_tool_calls,
-                ]
-                updated_messages.append(
-                    self._copy_ai_message_with_tool_calls(
-                        message,
-                        list(restored_tool_calls),
-                    )
-                )
-            else:
-                updated_messages.append(message)
-
-        return {
-            "messages": updated_messages,
-            "copilotkit": {
-                **copilotkit_state,
-                "intercepted_tool_calls": None,
-                "original_ai_message_id": None,
-                "original_tool_calls": None,
-            },
-        }
+        message_ids = {message.id for message in messages}
+        unrestored = [
+            interception
+            for interception in interceptions
+            if interception["original_ai_message_id"] not in message_ids
+        ]
+        restored = self._restore_tool_calls(messages, interceptions)
+        return self._close_interceptions(
+            state, self._rename_repeated_call_ids(restored, interceptions), unrestored
+        )
 
     async def aafter_agent(
         self,

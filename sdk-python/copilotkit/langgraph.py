@@ -7,7 +7,7 @@ import json
 import warnings
 import asyncio
 from typing import List, Optional, Any, Union, Dict
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 from langgraph.graph import MessagesState
 
 
@@ -46,6 +46,7 @@ class CopilotKitProperties(TypedDict):
     intercepted_tool_calls: Any
     original_ai_message_id: Any
     original_tool_calls: Any
+    earlier_interceptions: NotRequired[Any]
 
 
 class CopilotKitState(MessagesState):
