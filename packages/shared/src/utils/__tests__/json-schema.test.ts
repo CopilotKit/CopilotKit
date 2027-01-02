@@ -571,6 +571,58 @@ describe("convertJsonSchemaToZodSchema", () => {
 
     warnSpy.mockRestore();
   });
+
+  it("should resolve root-level $ref against sibling $defs and definitions", () => {
+    const withDefs = convertJsonSchemaToZodSchema(
+      {
+        $ref: "#/$defs/Payload",
+        $defs: {
+          Payload: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+            },
+            required: ["id"],
+          },
+        },
+      },
+      true,
+    );
+
+    expect(withDefs._def.typeName).toBe("ZodObject");
+    expect(withDefs.safeParse({ id: "abc" }).success).toBe(true);
+    expect(withDefs.safeParse({ id: 123 }).success).toBe(false);
+
+    const withDefinitions = convertJsonSchemaToZodSchema(
+      {
+        $ref: "#/definitions/Tag",
+        definitions: {
+          Tag: { type: "string" },
+        },
+      },
+      true,
+    );
+
+    expect(withDefinitions._def.typeName).toBe("ZodString");
+    expect(withDefinitions.safeParse("v1").success).toBe(true);
+    expect(withDefinitions.safeParse(42).success).toBe(false);
+  });
+
+  it("should handle array schemas without an items property", () => {
+    const result = convertJsonSchemaToZodSchema(
+      {
+        type: "object",
+        properties: {
+          tags: { type: "array", description: "Untyped list" },
+        },
+        required: ["tags"],
+      },
+      true,
+    );
+
+    expect(result.safeParse({ tags: ["a", 1, true] }).success).toBe(true);
+    expect(result.safeParse({ tags: "not-an-array" }).success).toBe(false);
+  });
 });
 
 describe("jsonSchemaToActionParameters", () => {

@@ -269,8 +269,15 @@ export function convertJsonSchemaToZodSchema(
     return required ? z.any() : z.any().optional();
   }
 
+  if (!jsonSchema || typeof jsonSchema !== "object") {
+    return required ? z.any() : z.any().optional();
+  }
+
+  // Collect top-level definitions before $ref resolution so root-level $ref works
+  const defs = definitions ?? jsonSchema.$defs ?? jsonSchema.definitions;
+
   // Resolve $ref references
-  if (jsonSchema.$ref && definitions) {
+  if (jsonSchema.$ref && defs) {
     const refPath = jsonSchema.$ref.replace(
       /^#\/\$defs\/|^#\/definitions\//,
       "",
@@ -289,7 +296,7 @@ export function convertJsonSchemaToZodSchema(
       return required ? schema : schema.optional();
     }
 
-    const resolved = definitions[refPath];
+    const resolved = defs[refPath];
     if (resolved) {
       // Clone the set so sibling branches don't see each other's visited refs
       const nextRefs = new Set(refs);
@@ -297,15 +304,12 @@ export function convertJsonSchemaToZodSchema(
       return convertJsonSchemaToZodSchema(
         resolved,
         required,
-        definitions,
+        defs,
         nextRefs,
         refExpansion,
       );
     }
   }
-
-  // Collect top-level definitions for $ref resolution
-  const defs = definitions ?? jsonSchema.$defs ?? jsonSchema.definitions;
 
   // Handle null-union types like ["string", "null"]
   if (Array.isArray(jsonSchema.type)) {
@@ -385,13 +389,16 @@ export function convertJsonSchemaToZodSchema(
     let schema = z.boolean().describe(jsonSchema.description);
     return required ? schema : schema.optional();
   } else if (jsonSchema.type === "array") {
-    let itemSchema = convertJsonSchemaToZodSchema(
-      jsonSchema.items,
-      true,
-      defs,
-      visitedRefs,
-      refExpansion,
-    );
+    let itemSchema =
+      jsonSchema.items !== undefined
+        ? convertJsonSchemaToZodSchema(
+            jsonSchema.items,
+            true,
+            defs,
+            visitedRefs,
+            refExpansion,
+          )
+        : z.any();
     let schema = z.array(itemSchema).describe(jsonSchema.description);
     return required ? schema : schema.optional();
   } else if (jsonSchema.type === "null") {
