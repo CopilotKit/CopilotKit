@@ -1455,14 +1455,23 @@ export class BuiltInAgent extends AbstractAgent {
       // Resolve the model, passing API key if provided
       const model = resolveModel(config.model, config.apiKey);
 
+      const forwardedProps =
+        input.forwardedProps && typeof input.forwardedProps === "object"
+          ? (input.forwardedProps as Record<string, unknown>)
+          : undefined;
+      const effectivePrompt =
+        typeof forwardedProps?.prompt === "string" && this.canOverride("prompt")
+          ? forwardedProps.prompt
+          : config.prompt;
+
       // Build prompt based on conditions
       let systemPrompt: string | undefined = undefined;
 
       // Check if we should build a prompt:
-      // - config.prompt is set, OR
+      // - effectivePrompt is set, OR
       // - input.context is non-empty, OR
       // - input.state is non-empty and not an empty object
-      const hasPrompt = !!config.prompt;
+      const hasPrompt = !!effectivePrompt;
       const hasContext = input.context && input.context.length > 0;
       const hasState =
         input.state !== undefined &&
@@ -1477,7 +1486,7 @@ export class BuiltInAgent extends AbstractAgent {
 
         // First: the prompt if any
         if (hasPrompt) {
-          parts.push(config.prompt!);
+          parts.push(effectivePrompt!);
         }
 
         // Second: context from the application
@@ -1608,7 +1617,7 @@ export class BuiltInAgent extends AbstractAgent {
         if (props.model !== undefined && this.canOverride("model")) {
           if (
             typeof props.model === "string" ||
-            typeof props.model === "object"
+            (typeof props.model === "object" && props.model !== null)
           ) {
             // Accept any string or LanguageModel instance for model override
             // Use the configured API key when resolving overridden models

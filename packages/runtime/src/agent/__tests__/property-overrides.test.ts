@@ -124,6 +124,179 @@ describe("Property Overrides - Edge Cases", () => {
       const callArgs = vi.mocked(streamText).mock.calls[0][0];
       expect((callArgs.model as { modelId: string }).modelId).toBe("gpt-4o"); // Original value
     });
+
+    it("should ignore null model override", async () => {
+      const agent = new BasicAgent({
+        model: "openai/gpt-4o",
+        overridableProperties: ["model"],
+      });
+
+      vi.mocked(streamText).mockReturnValue(
+        mockStreamTextResponse([finish()]) as any,
+      );
+
+      const input: RunAgentInput = {
+        threadId: "thread1",
+        runId: "run1",
+        messages: [],
+        tools: [],
+        context: [],
+        state: {},
+        forwardedProps: { model: null },
+      };
+
+      await collectEvents(agent["run"](input));
+
+      const callArgs = vi.mocked(streamText).mock.calls[0][0];
+      expect((callArgs.model as { modelId: string }).modelId).toBe("gpt-4o");
+    });
+  });
+
+  describe("Prompt Override", () => {
+    it("should override configured prompt when allowed and preserve context/state", async () => {
+      const agent = new BasicAgent({
+        model: "openai/gpt-4o",
+        prompt: "Default prompt",
+        overridableProperties: ["prompt"],
+      });
+
+      vi.mocked(streamText).mockReturnValue(
+        mockStreamTextResponse([finish()]) as any,
+      );
+
+      const input: RunAgentInput = {
+        threadId: "thread1",
+        runId: "run1",
+        messages: [{ id: "m1", role: "user", content: "hello" }],
+        tools: [],
+        context: [{ description: "User role", value: "admin" }],
+        state: { count: 1 },
+        forwardedProps: { prompt: "Custom SQL prompt" },
+      };
+
+      await collectEvents(agent["run"](input));
+
+      const callArgs = vi.mocked(streamText).mock.calls[0][0];
+      const system = callArgs.system as Array<{
+        role: string;
+        content: string;
+      }>;
+      expect(system).toHaveLength(1);
+      expect(system[0].content).toContain("Custom SQL prompt");
+      expect(system[0].content).not.toContain("Default prompt");
+      expect(system[0].content).toContain("User role:\nadmin");
+      expect(system[0].content).toContain('"count": 1');
+    });
+
+    it("should apply prompt override when config.prompt is unset", async () => {
+      const agent = new BasicAgent({
+        model: "openai/gpt-4o",
+        overridableProperties: ["prompt"],
+      });
+
+      vi.mocked(streamText).mockReturnValue(
+        mockStreamTextResponse([finish()]) as any,
+      );
+
+      const input: RunAgentInput = {
+        threadId: "thread1",
+        runId: "run1",
+        messages: [{ id: "m1", role: "user", content: "hello" }],
+        tools: [],
+        context: [],
+        state: {},
+        forwardedProps: { prompt: "Runtime system prompt" },
+      };
+
+      await collectEvents(agent["run"](input));
+
+      const callArgs = vi.mocked(streamText).mock.calls[0][0];
+      expect(callArgs.system).toEqual([
+        { role: "system", content: "Runtime system prompt" },
+      ]);
+    });
+
+    it("should allow empty string prompt override to clear default prompt", async () => {
+      const agent = new BasicAgent({
+        model: "openai/gpt-4o",
+        prompt: "Default prompt",
+        overridableProperties: ["prompt"],
+      });
+
+      vi.mocked(streamText).mockReturnValue(
+        mockStreamTextResponse([finish()]) as any,
+      );
+
+      const input: RunAgentInput = {
+        threadId: "thread1",
+        runId: "run1",
+        messages: [{ id: "m1", role: "user", content: "hello" }],
+        tools: [],
+        context: [],
+        state: {},
+        forwardedProps: { prompt: "" },
+      };
+
+      await collectEvents(agent["run"](input));
+
+      const callArgs = vi.mocked(streamText).mock.calls[0][0];
+      expect(callArgs.system).toBeUndefined();
+    });
+
+    it("should ignore prompt override when not allowed or non-string", async () => {
+      const disallowedAgent = new BasicAgent({
+        model: "openai/gpt-4o",
+        prompt: "Default prompt",
+        overridableProperties: ["temperature"],
+      });
+
+      vi.mocked(streamText).mockReturnValue(
+        mockStreamTextResponse([finish()]) as any,
+      );
+
+      await collectEvents(
+        disallowedAgent["run"]({
+          threadId: "thread1",
+          runId: "run1",
+          messages: [{ id: "m1", role: "user", content: "hello" }],
+          tools: [],
+          context: [],
+          state: {},
+          forwardedProps: { prompt: "Injected prompt" },
+        }),
+      );
+
+      expect(vi.mocked(streamText).mock.calls[0][0].system).toEqual([
+        { role: "system", content: "Default prompt" },
+      ]);
+
+      vi.clearAllMocks();
+      const allowedAgent = new BasicAgent({
+        model: "openai/gpt-4o",
+        prompt: "Default prompt",
+        overridableProperties: ["prompt"],
+      });
+
+      vi.mocked(streamText).mockReturnValue(
+        mockStreamTextResponse([finish()]) as any,
+      );
+
+      await collectEvents(
+        allowedAgent["run"]({
+          threadId: "thread1",
+          runId: "run1",
+          messages: [{ id: "m1", role: "user", content: "hello" }],
+          tools: [],
+          context: [],
+          state: {},
+          forwardedProps: { prompt: 42 },
+        }),
+      );
+
+      expect(vi.mocked(streamText).mock.calls[0][0].system).toEqual([
+        { role: "system", content: "Default prompt" },
+      ]);
+    });
   });
 
   describe("ToolChoice Override", () => {
