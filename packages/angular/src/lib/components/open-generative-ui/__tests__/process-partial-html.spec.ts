@@ -30,6 +30,17 @@ describe("Open Generative UI partial HTML processing", () => {
     ).toContain("<head><style>.metric { color: blue; }</style></head>");
   });
 
+  it("injects generated CSS into a mixed-case closing head tag", () => {
+    expect(
+      injectCssIntoHtml(
+        "<html><HEAD><title>Demo</title></HEAD><body>Body</body></html>",
+        ".a{}",
+      ),
+    ).toBe(
+      "<html><HEAD><title>Demo</title><style>.a{}</style></HEAD><body>Body</body></html>",
+    );
+  });
+
   it("ensures sandbox content has a head element", () => {
     expect(ensureHead("<body>Body</body>")).toBe(
       "<head></head><body>Body</body>",
