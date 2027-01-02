@@ -17,6 +17,7 @@ import {
   useCopilotChatConfiguration,
 } from "../../providers/CopilotChatConfigurationProvider";
 import { useModalOpenControl } from "./modal-open-control";
+import { usePopupDrag } from "./use-popup-drag";
 
 const DEFAULT_POPUP_WIDTH = 420;
 const DEFAULT_POPUP_HEIGHT = 560;
@@ -29,6 +30,11 @@ export type CopilotPopupViewProps = CopilotChatViewProps & {
   height?: number | string;
   clickOutsideToClose?: boolean;
   defaultOpen?: boolean;
+  /**
+   * When `true`, users can drag the popup by its header on desktop viewports
+   * (`>= 768px`) within the viewport bounds. Defaults to `false`.
+   */
+  draggable?: boolean;
 };
 
 const dimensionToCss = (
@@ -53,6 +59,7 @@ export function CopilotPopupView({
   height,
   clickOutsideToClose,
   defaultOpen = true,
+  draggable,
   className,
   ...restProps
 }: CopilotPopupViewProps) {
@@ -69,6 +76,7 @@ export function CopilotPopupView({
       width={width}
       height={height}
       clickOutsideToClose={clickOutsideToClose}
+      draggable={draggable}
       className={className}
       {...restProps}
     />
@@ -97,6 +105,7 @@ function CopilotPopupViewInternal({
   width,
   height,
   clickOutsideToClose,
+  draggable = false,
   className,
   ...restProps
 }: Omit<CopilotPopupViewProps, "defaultOpen">) {
@@ -105,9 +114,21 @@ function CopilotPopupViewInternal({
   const setModalOpen = configuration?.setModalOpen;
   const labels = configuration?.labels ?? CopilotChatDefaultLabels;
 
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isRendered, setIsRendered] = useState(isPopupOpen);
   const [isAnimatingOut, setIsAnimatingOut] = useState(false);
+
+  const {
+    isDraggable,
+    isDragging,
+    wrapperStyle,
+    handlePointerDown: handleDragStart,
+  } = usePopupDrag({
+    enabled: draggable,
+    isOpen: isPopupOpen,
+    wrapperRef,
+  });
 
   useEffect(() => {
     if (isPopupOpen) {
@@ -242,11 +263,13 @@ function CopilotPopupViewInternal({
 
   const popupContent = isRendered ? (
     <div
+      ref={wrapperRef}
       data-copilotkit
       className={cn(
         "cpk:fixed cpk:inset-0 cpk:z-[1200] cpk:flex cpk:max-w-full cpk:flex-col cpk:items-stretch cpk:bg-transparent",
         "cpk:md:inset-auto cpk:md:bottom-24 cpk:md:right-6 cpk:md:items-end cpk:md:gap-4",
       )}
+      style={wrapperStyle}
     >
       <div
         ref={containerRef}
@@ -255,6 +278,8 @@ function CopilotPopupViewInternal({
         aria-label={labels.modalHeaderTitle}
         data-testid="copilot-popup"
         data-copilot-popup
+        data-draggable={isDraggable ? "true" : undefined}
+        data-dragging={isDragging ? "true" : undefined}
         className={cn(
           "copilotKitPopup copilotKitWindow",
           "cpk:relative cpk:flex cpk:h-full cpk:w-full cpk:flex-col cpk:overflow-hidden cpk:bg-background cpk:text-foreground",
@@ -268,7 +293,20 @@ function CopilotPopupViewInternal({
         )}
         style={popupStyle}
       >
-        {headerElement}
+        {draggable ? (
+          <div
+            data-copilot-popup-drag-handle
+            onPointerDown={handleDragStart}
+            className={cn(
+              "cpk:shrink-0 cpk:md:select-none cpk:md:touch-none",
+              isDragging ? "cpk:md:cursor-grabbing" : "cpk:md:cursor-grab",
+            )}
+          >
+            {headerElement}
+          </div>
+        ) : (
+          headerElement
+        )}
         <div className="cpk:flex-1 cpk:overflow-hidden" data-popup-chat>
           <CopilotChatView
             {...restProps}
