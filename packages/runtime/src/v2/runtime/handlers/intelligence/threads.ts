@@ -136,11 +136,16 @@ export async function handleListThreads({
         return errorResponse("Valid agentId query param is required", 400);
       }
 
+      const limit = readLimit(url.searchParams);
+      if (limitParam != null && limit === undefined) {
+        return errorResponse("limit must be a positive integer", 400);
+      }
+
       const data = await runtime.intelligence.listThreads({
         userId: user.id,
         agentId,
         ...(includeArchived ? { includeArchived: true } : {}),
-        ...(limitParam ? { limit: Number(limitParam) } : {}),
+        ...(limit ? { limit } : {}),
         ...(cursor ? { cursor } : {}),
       });
 
