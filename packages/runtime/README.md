@@ -159,8 +159,9 @@ The HTTP request and response formats are unchanged. Empty-body Stop requests
 still stop the current run. Direct runner callers can pass the existing optional
 `runId` to stop only that run. A missing, mismatched, or already-requested Stop
 returns `false`. Failed terminal delivery rejects Stop; the HTTP handler returns
-its existing error response instead of reporting success. The wait is bounded by
-the existing 60-second durability window.
+its existing error response instead of reporting success. Stop also rejects when
+the ending is not accepted within 60 seconds. The runner goes on delivering it,
+and a new Stop waits again.
 
 No Intelligence upgrade is required. The runtime uses the existing terminal
 events and supports both single-event and batched gateway acknowledgments.
@@ -206,5 +207,34 @@ period; the runner does not negotiate it. A gateway with no reconnect grace can
 record `RUNNER_CONNECTION_DROPPED` before the runner reconnects.
 
 This recovers a lost WebSocket while the agent runtime remains alive. It does
-not restart an agent after its runtime process exits. The existing 60-second
-event acknowledgment deadline still applies.
+not restart an agent after its runtime process exits.
+
+## Intelligence runner event delivery
+
+The runner keeps an event until Intelligence accepts it, and sends it again until
+then. When Intelligence refuses a batch for what it holds, the runner divides the
+batch and sends the parts. After 60 seconds without an accepted event, it logs
+one warning.
+
+The runtime renews the thread's lock while the run is open. An interruption costs
+no event if it is shorter than the time that the lock still has. If Intelligence
+cannot be reached for longer, the lock expires. The run then fails, and the events that
+wait are dropped.
+
+Four options of `CopilotRuntime` limit what waits:
+
+| Option                 | Limit                                        | Default     |
+| ---------------------- | -------------------------------------------- | ----------- |
+| `maxPendingEvents`     | Events that wait, for each run               | 50,000      |
+| `maxPendingBytes`      | Size of the waiting events, for each run     | 64,000,000  |
+| `maxTotalPendingBytes` | The same, for all runs of the process        | 256,000,000 |
+| `deliveryTimeoutMs`    | Time without an accepted event, for each run | 1,800,000   |
+
+A run that reaches one of the first three limits is stopped and ends with an
+error that says why. The runner still delivers the events that the run produced
+until then. These are soft limits: the events that start and close a run count,
+but the runner always takes them.
+
+A run that reaches `deliveryTimeoutMs` fails, and its waiting events are dropped.
+A process that waits for its runs before it exits thus waits for a limited time.
+Whenever the runner drops events, the log says how many.
