@@ -37,6 +37,7 @@ except ImportError:
 from crewai.utilities.events import crewai_event_bus as _crewai_event_bus
 
 from copilotkit.types import Message
+from copilotkit.utils import _pair_tool_results
 from copilotkit.logging import get_logger
 from copilotkit.runloop import queue_put, get_context_execution
 from copilotkit.protocol import (
@@ -582,21 +583,8 @@ def crewai_flow_messages_to_copilotkit(messages: List[Dict]) -> List[Message]:  
     Convert CrewAI Flow messages to CopilotKit messages
     """
     result = []
-    tool_call_names = {}
 
     message_ids = {id(m): m.get("id", str(uuid.uuid4())) for m in messages}
-
-    for message in messages:
-        if "content" in message and message.get("role") == "assistant":
-            if message.get("tool_calls"):
-                for tool_call in message["tool_calls"]:
-                    tc_id = tool_call.get("id")
-                    if tc_id is None:
-                        continue
-                    if tool_call.get("function"):
-                        tool_call_names[tc_id] = tool_call["function"].get("name", "")
-                    else:
-                        tool_call_names[tc_id] = tool_call.get("name", "")
 
     for message in messages:
         message_id = message_ids[id(message)]
@@ -605,9 +593,7 @@ def crewai_flow_messages_to_copilotkit(messages: List[Dict]) -> List[Message]:  
             result.append(
                 {
                     "actionExecutionId": message["tool_call_id"],
-                    "actionName": tool_call_names.get(
-                        message["tool_call_id"], message.get("name", "")
-                    ),
+                    "actionName": message.get("name"),
                     "result": message["content"],
                     "id": message_id,
                 }
@@ -670,27 +656,4 @@ def crewai_flow_messages_to_copilotkit(messages: List[Dict]) -> List[Message]:  
                 }
             )
 
-    # Create a dictionary to map message ids to their corresponding messages
-    results_dict = {
-        msg["actionExecutionId"]: msg for msg in result if "actionExecutionId" in msg
-    }
-
-    # since we are splitting multiple tool calls into multiple messages,
-    # we need to reorder the corresponding result messages to be after the tool call
-    reordered_result = []
-
-    for msg in result:
-        # add all messages that are not tool call results
-        if not "actionExecutionId" in msg:
-            reordered_result.append(msg)
-
-        # if the message is a tool call, also add the corresponding result message
-        # immediately after the tool call
-        if msg.get("name"):
-            msg_id = msg["id"]
-            if msg_id in results_dict:
-                reordered_result.append(results_dict[msg_id])
-            else:
-                logger.warning("Tool call result message not found for id: %s", msg_id)
-
-    return reordered_result
+    return _pair_tool_results(result, logger)

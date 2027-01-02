@@ -25,6 +25,7 @@ from langgraph.types import interrupt
 from .types import Message, IntermediateStateConfig
 from .exc import CopilotKitMisuseError
 from .logging import get_logger
+from .utils import _pair_tool_results
 
 logger = get_logger(__name__)
 
@@ -59,12 +60,6 @@ def langchain_messages_to_copilotkit(messages: List[BaseMessage]) -> List[Messag
     Convert LangChain messages to CopilotKit messages
     """
     result = []
-    tool_call_names = {}
-
-    for message in messages:
-        if isinstance(message, AIMessage):
-            for tool_call in message.tool_calls or []:
-                tool_call_names[tool_call["id"]] = tool_call["name"]
 
     for message in messages:
         content = None
@@ -131,38 +126,13 @@ def langchain_messages_to_copilotkit(messages: List[BaseMessage]) -> List[Messag
             result.append(
                 {
                     "actionExecutionId": message.tool_call_id,
-                    "actionName": tool_call_names.get(
-                        message.tool_call_id, message.name or ""
-                    ),
+                    "actionName": message.name,
                     "result": content,
                     "id": message.id,
                 }
             )
 
-    # Create a dictionary to map message ids to their corresponding messages
-    results_dict = {
-        msg["actionExecutionId"]: msg for msg in result if "actionExecutionId" in msg
-    }
-
-    # since we are splitting multiple tool calls into multiple messages,
-    # we need to reorder the corresponding result messages to be after the tool call
-    reordered_result = []
-
-    for msg in result:
-        # add all messages that are not tool call results
-        if not "actionExecutionId" in msg:
-            reordered_result.append(msg)
-
-        # if the message is a tool call, also add the corresponding result message
-        # immediately after the tool call
-        if "arguments" in msg:
-            msg_id = msg["id"]
-            if msg_id in results_dict:
-                reordered_result.append(results_dict[msg_id])
-            else:
-                logger.warning("Tool call result message not found for id: %s", msg_id)
-
-    return reordered_result
+    return _pair_tool_results(result, logger)
 
 
 def copilotkit_customize_config(

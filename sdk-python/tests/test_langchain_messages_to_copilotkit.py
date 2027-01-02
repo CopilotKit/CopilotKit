@@ -20,6 +20,76 @@ def _convert_and_split(messages):
     return result, assistant_msgs, tool_call_msgs
 
 
+def test_reused_tool_call_ids_keep_results_in_call_order():
+    messages = [
+        AIMessage(
+            id="a1",
+            content="",
+            tool_calls=[
+                {"id": "call_0", "name": "weather", "args": {}},
+                {"id": "call_1", "name": "time", "args": {}},
+            ],
+        ),
+        ToolMessage(id="r2", tool_call_id="call_1", content="noon"),
+        ToolMessage(id="r1", tool_call_id="call_0", content="sunny"),
+        AIMessage(
+            id="a2",
+            content="",
+            tool_calls=[{"id": "call_0", "name": "traffic", "args": {}}],
+        ),
+        ToolMessage(id="r3", tool_call_id="call_0", content="clear"),
+    ]
+
+    result = langchain_messages_to_copilotkit(messages)
+
+    expected_ids = ["a1", "call_0", "r1", "call_1", "r2", "a2", "call_0", "r3"]
+    assert [m["id"] for m in result] == expected_ids
+    assert [(m["actionName"], m["result"]) for m in result if "result" in m] == [
+        ("weather", "sunny"),
+        ("time", "noon"),
+        ("traffic", "clear"),
+    ]
+
+
+def test_late_named_result_finds_the_unanswered_call_even_after_a_retry():
+    messages = [
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "weather", "args": {}}]),
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "weather", "args": {}}]),
+        ToolMessage(tool_call_id="x", content="cloudy"),
+        HumanMessage(content="What about traffic?"),
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "traffic", "args": {}}]),
+        ToolMessage(tool_call_id="x", content="clear"),
+        ToolMessage(tool_call_id="x", name="weather", content="sunny"),
+    ]
+
+    result = langchain_messages_to_copilotkit(messages)
+
+    assert [(m["actionName"], m["result"]) for m in result if "result" in m] == [
+        ("weather", "sunny"),
+        ("weather", "cloudy"),
+        ("traffic", "clear"),
+    ]
+
+
+def test_replayed_result_cannot_replace_another_tools_reply(caplog):
+    messages = [
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "weather", "args": {}}]),
+        ToolMessage(tool_call_id="x", name="weather", content="sunny"),
+        AIMessage(content="", tool_calls=[{"id": "x", "name": "traffic", "args": {}}]),
+        ToolMessage(tool_call_id="x", name="traffic", content="clear"),
+        ToolMessage(tool_call_id="x", name="weather", content="stale"),
+    ]
+
+    with caplog.at_level("WARNING", logger="copilotkit.langgraph"):
+        result = langchain_messages_to_copilotkit(messages)
+
+    assert [(m["actionName"], m["result"]) for m in result if "result" in m] == [
+        ("weather", "sunny"),
+        ("traffic", "clear"),
+    ]
+    assert "Ignoring stale tool result for id: x" in caplog.messages
+
+
 class TestAssistantMessageAlwaysEmitted:
     """The assistant message must always be present so tool call entries can
     reference it via parentMessageId. Without it, tool calls are orphaned
