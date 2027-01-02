@@ -380,6 +380,8 @@ MCPApps: &copilotkit.MCPAppsConfig{
 MCP Apps uses Streamable HTTP. Server registrations control endpoint URLs,
 headers, and optional agent scope. Credentials do not enter browser activity
 events. The runtime discovers UI tools, handles calls, and closes each session.
+When an agent supplies a large integer ID in its tool arguments, the Go runtime
+preserves the number in the outgoing MCP `tools/call` request.
 Iframe requests can call tools, read resources, send message notifications, or
 ping configured servers. They bypass the agent.
 For agent runs, the runtime executes only calls issued in the current run, after that run succeeds. An earlier call that the agent starts again without its arguments stays open with a warning; arguments never come from the message history.

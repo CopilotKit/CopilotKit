@@ -64,3 +64,59 @@ func TestMCPProxyRejectsUnconfiguredServerBeforeNetworkOrAgent(t *testing.T) {
 		t.Fatalf("called=%v events=%v", called, events)
 	}
 }
+
+func TestMCPToolCallPreservesIntegerArguments(t *testing.T) {
+	calls := make(chan json.RawMessage, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int
+			Method string
+			Params struct{ Arguments json.RawMessage }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		result := map[string]any{}
+		switch req.Method {
+		case "initialize":
+			result["protocolVersion"] = "2025-03-26"
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/call":
+			calls <- req.Params.Arguments
+			result["content"] = []any{}
+		default:
+			t.Errorf("unexpected method %q", req.Method)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	defer server.Close()
+
+	tool := mcpTool{name: "lookup", server: MCPServer{Type: "http", URL: server.URL}}
+	call := &mcpCall{tool: tool, args: `{"order_id":9007199254740993}`}
+	if err := (&uiAgent{}).executeCall(t.Context(), "id", call, func(Event) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-calls:
+		if string(got) != call.args {
+			t.Fatalf("tools/call arguments = %s, want %s", got, call.args)
+		}
+	default:
+		t.Fatal("missing tools/call")
+	}
+
+	for _, invalidArgs := range []string{`{"id":1}{}`, `{"filter":[{"order_id":1e309}]}`} {
+		call.args = invalidArgs
+		var invalid bool
+		err := (&uiAgent{}).executeCall(t.Context(), "id", call, func(e Event) error {
+			invalid = e["content"] == `{"error":"Invalid MCP tool arguments"}`
+			return nil
+		})
+		if err != nil || !invalid || len(calls) != 0 {
+			t.Fatalf("args %s: invalid=%v calls=%d err=%v", invalidArgs, invalid, len(calls), err)
+		}
+	}
+}
