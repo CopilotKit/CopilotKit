@@ -1,11 +1,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import type { Observable, OperatorFunction } from "rxjs";
 import {
   BehaviorSubject,
-  Observable,
-  OperatorFunction,
   Subject,
   Subscription,
   asapScheduler,
+  merge,
 } from "rxjs";
 import { distinctUntilChanged, filter, map, observeOn } from "rxjs/operators";
 
@@ -558,6 +558,7 @@ export function createStore<
   );
   const stateSubject = new BehaviorSubject<State>(currentState);
   const actionsSubject = new Subject<Action | StoreLifecycleAction>();
+  const stopActionsSubject = new Subject<Action | StoreLifecycleAction>();
 
   const dispatchInternal = (action: Action | StoreLifecycleAction): void => {
     if (hasFatalError) {
@@ -585,13 +586,14 @@ export function createStore<
 
   const startEffects = (): void => {
     for (const effect of effects) {
-      const scheduledActions$ = actionsSubject
-        .asObservable()
-        .pipe(observeOn(asapScheduler));
+      const effectActions$ = merge(
+        actionsSubject.asObservable().pipe(observeOn(asapScheduler)),
+        stopActionsSubject.asObservable(),
+      );
       const state$ = stateSubject.asObservable();
 
       if (effect.dispatch) {
-        const subscription = effect.run(scheduledActions$, state$).subscribe({
+        const subscription = effect.run(effectActions$, state$).subscribe({
           next: (effectAction) => {
             if (hasFatalError) {
               return;
@@ -607,7 +609,7 @@ export function createStore<
         continue;
       }
 
-      const subscription = effect.run(scheduledActions$, state$).subscribe({
+      const subscription = effect.run(effectActions$, state$).subscribe({
         error: (error) => {
           failFast(error);
         },
@@ -653,6 +655,9 @@ export function createStore<
       }
 
       dispatchInternal({ type: INTERNAL_ACTION_TYPES.stop });
+      // Effect action streams observe on asapScheduler, so deliver the stop
+      // action through the synchronous channel before tearing them down.
+      stopActionsSubject.next({ type: INTERNAL_ACTION_TYPES.stop });
       effectSubscriptions.unsubscribe();
       effectSubscriptions = new Subscription();
       isRunning = false;
