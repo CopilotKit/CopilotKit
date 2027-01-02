@@ -62,6 +62,8 @@ export {
   segmentSurfaceProse,
   select,
   splitA2UIMarkdown,
+  unwrapPerCallFollowUp,
+  wrapToolResultWithFollowUp,
   ɵCOPILOTKIT_FEATURES,
   ɵInterruptState,
   ɵMAX_SOCKET_RETRIES,

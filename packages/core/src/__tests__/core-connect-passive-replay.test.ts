@@ -4,6 +4,7 @@ import { of } from "rxjs";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { CopilotKitCore, CopilotKitCoreErrorCode } from "../core";
+import { wrapToolResultWithFollowUp } from "../core/tool-result-content";
 import type { FrontendToolHandlerContext } from "../types";
 import {
   createTool,
@@ -197,6 +198,55 @@ describe("reconnect respects user turn boundaries", () => {
         }),
       ],
     );
+  });
+
+  it("a restored custom-string response triggers exactly one follow-up run", async () => {
+    // #3206: a restored HITL call answering via respond(result,
+    // { followUp: "…" }) must rerun once, like a restored `true`
+    // response. Appending the synthetic user message before the restore
+    // guard made isInLatestUserTurn() reject the captured assistant
+    // message, so the follow-up run never started.
+    const answer = deferredAnswer();
+    const handler = vi.fn(() =>
+      answer.promise.then((result) =>
+        wrapToolResultWithFollowUp(result, "please try again"),
+      ),
+    );
+    const core = new CopilotKitCore({});
+    core.addTool(
+      createTool({
+        name: "approval",
+        type: "human-in-the-loop",
+        handler,
+        followUp: false,
+      }),
+    );
+    const history: Message[] = [
+      { id: "latest-request", role: "user", content: "please approve this" },
+      getAssistantMessage(createToolCallMessage("approval", { topic: "sales" })),
+    ];
+    const agent = new ReplayAgent(structuredClone(history));
+    await core.connectAgent({ agent });
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    expect(agent.runs).toHaveLength(0);
+    answer.resolve("approved");
+    await vi.waitFor(() => expect(agent.runs).toHaveLength(1));
+    expect(agent.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "user",
+    ]);
+    expect(
+      agent.messages
+        .filter((message) => message.role === "user")
+        .map((message) => message.content),
+    ).toEqual(["please approve this", "please try again"]);
+    expect(
+      agent.messages
+        .filter((message) => message.role === "tool")
+        .map((message) => message.content),
+    ).toEqual(["approved"]);
   });
 
   it.each(["approval", "*"])(

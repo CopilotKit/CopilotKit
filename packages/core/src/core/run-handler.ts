@@ -23,6 +23,7 @@ import type { CopilotKitCoreContinuationHandoff } from "./state-manager";
 import {
   isForwardedToClientPlaceholder,
   toToolResultContent,
+  unwrapPerCallFollowUp,
 } from "./tool-result-content";
 import { createToolSchema } from "./tool-schema";
 import {
@@ -117,10 +118,11 @@ export interface CopilotKitCoreRunToolParams {
   /**
    * Whether to trigger an LLM follow-up after tool execution.
    * - `false` (default): execute tool, add messages to history, done.
-   * - `"generate"`: after execution, trigger another agent run so the LLM responds to the tool result.
+   * - `true` or `"generate"`: after execution, trigger another agent run so
+   *   the LLM responds to the tool result.
    * - Any other string: add a user message with this text, then trigger another agent run.
    */
-  followUp?: string | false;
+  followUp?: boolean | string;
 }
 
 /**
@@ -145,6 +147,54 @@ interface ExecuteToolHandlerResult {
   result: string;
   error?: string;
   isArgumentError: boolean;
+  /**
+   * Per-call follow-up override carried with the handler's result, e.g. from
+   * `respond(result, { followUp })` (see #3206). Undefined when the handler
+   * returned a plain result. The gate that consumes it resolves it against
+   * the registration-level value; a handler error clears it.
+   */
+  followUp?: boolean | string;
+}
+
+/**
+ * A follow-up decision after normalization: `false` runs nothing,
+ * `"generate"` re-runs the agent without injecting a message, any other
+ * string injects one user message with that text and then re-runs.
+ */
+type NormalizedFollowUp = false | string;
+
+/** Normalize one follow-up value: `true` and unset both mean `"generate"`. */
+function normalizeFollowUp(
+  value: boolean | string | undefined,
+): NormalizedFollowUp {
+  if (value === false) return false;
+  if (value === true || value === undefined) return "generate";
+  return value;
+}
+
+/**
+ * Effective follow-up for one tool call: a per-call override from `respond()`
+ * wins, otherwise the registration-level value; unset means `"generate"`
+ * (the historical default for the tool-call path).
+ */
+function resolveFollowUp(
+  perCall: boolean | string | undefined,
+  registered: boolean | string | undefined,
+): NormalizedFollowUp {
+  return normalizeFollowUp(perCall !== undefined ? perCall : registered);
+}
+
+/** Outcome of executing one tool call in the agent-result loop. */
+interface ToolFollowUpDecision {
+  needsFollowUp: boolean;
+  /** User message to append at the end of the transcript before the re-run. */
+  message?: string;
+}
+
+function followUpDecision(effective: NormalizedFollowUp): ToolFollowUpDecision {
+  if (effective === false) return { needsFollowUp: false };
+  if (effective === "generate") return { needsFollowUp: true };
+  return { needsFollowUp: true, message: effective };
 }
 
 /**
@@ -1114,6 +1164,10 @@ export class RunHandler {
     const agentId = agent.agentId!;
 
     let needsFollowUp = false;
+    // String follow-ups collected in tool-call order, appended as user
+    // messages at the end of the transcript once every tool result of the
+    // batch is recorded, before the single follow-up run (#3206).
+    const followUpMessages: string[] = [];
     // Same-thread reconnects leave an executing handler in charge of its
     // eventual follow-up; a new explicit run still supersedes that ownership.
     let ownsHandlerFollowUp = false;
@@ -1211,16 +1265,28 @@ export class RunHandler {
             existingResult &&
             !this.isFrontendPlaceholderResult(existingResult)
           ) {
+            // Replaying a stored result after a reconnect. A per-call value
+            // from respond() is not stored with the result, so the replay
+            // falls back to the registered value (#3206).
             if (
               executableTool &&
-              executableTool.followUp !== false &&
               agent.pendingInterrupts?.some(
                 (interrupt) =>
                   interrupt.reason === "tool_call" &&
                   interrupt.toolCallId === toolCall.id,
               )
-            )
-              needsFollowUp = true;
+            ) {
+              const replayFollowUp = normalizeFollowUp(executableTool.followUp);
+              if (replayFollowUp !== false) {
+                needsFollowUp = true;
+                if (
+                  typeof replayFollowUp === "string" &&
+                  replayFollowUp !== "generate"
+                ) {
+                  followUpMessages.push(replayFollowUp);
+                }
+              }
+            }
             continue;
           }
           // Handlerless frontend tools (e.g. chart components) must recreate
@@ -1319,7 +1385,7 @@ export class RunHandler {
               toolExecutionMode === "restore" || !!interactionController;
             try {
               if (tool) {
-                const followUp = await this.executeSpecificTool(
+                const decision = await this.executeSpecificTool(
                   tool,
                   toolCall,
                   message,
@@ -1329,14 +1395,17 @@ export class RunHandler {
                   discardOnAbort,
                   toolExecutionMode === "restore",
                 );
-                if (followUp) {
+                if (decision.needsFollowUp) {
                   ownsHandlerFollowUp ||= !!tool.handler;
                   needsFollowUp = true;
+                  if (decision.message !== undefined) {
+                    followUpMessages.push(decision.message);
+                  }
                 }
               } else {
                 const fallbackTool = getWildcardTool();
                 if (fallbackTool) {
-                  const followUp = await this.executeWildcardTool(
+                  const decision = await this.executeWildcardTool(
                     fallbackTool,
                     toolCall,
                     message,
@@ -1346,9 +1415,12 @@ export class RunHandler {
                     discardOnAbort,
                     toolExecutionMode === "restore",
                   );
-                  if (followUp) {
+                  if (decision.needsFollowUp) {
                     ownsHandlerFollowUp ||= !!fallbackTool.handler;
                     needsFollowUp = true;
+                    if (decision.message !== undefined) {
+                      followUpMessages.push(decision.message);
+                    }
                   }
                 } else if (advertisedToolNames?.has(toolCall.function.name)) {
                   await this.rejectUnregisteredTool(
@@ -1435,6 +1507,19 @@ export class RunHandler {
         }
         const continuationHandoff =
           this._internal.stateManager.markNextRunAsContinuation(agent, runId);
+        // Append each collected string follow-up as its own user message, in
+        // tool-call order, at the end of the transcript — after every tool
+        // result of the batch, which some providers (OpenAI) require to stay
+        // grouped — then trigger exactly one agent re-run for the whole batch.
+        // This runs only after every guard above passed (thread, cancellation,
+        // generation, restore eligibility): a stale batch appends nothing to
+        // a replacement thread, and a restored response is judged eligible on
+        // the transcript without the synthetic message (#3206).
+        for (const content of followUpMessages) {
+          editAgentMessages(agent, (messages) =>
+            messages.push({ id: randomUUID(), role: "user", content }),
+          );
+        }
         return await this.runAgent(
           {
             agent,
@@ -1542,6 +1627,9 @@ export class RunHandler {
     let toolCallText = "";
     let errorMessage: string | undefined;
     let isArgumentError = false;
+    // Per-call follow-up override unwrapped from the handler's result, if it
+    // resolved with one via respond(result, { followUp }) (#3206).
+    let perCallFollowUp: boolean | string | undefined;
 
     let parsedArgs: unknown;
     try {
@@ -1585,8 +1673,14 @@ export class RunHandler {
           signal,
           ...(isReplay ? { isReplay } : {}),
         });
-        ({ content: toolCallResult, text: toolCallText } =
-          toToolResultContent(result));
+        // A respond() wrapper carries the per-call follow-up beside the
+        // result; unwrap it here so only the bare result is stringified
+        // into the tool message.
+        const unwrapped = unwrapPerCallFollowUp(result);
+        perCallFollowUp = unwrapped.followUp;
+        ({ content: toolCallResult, text: toolCallText } = toToolResultContent(
+          unwrapped.result,
+        ));
       } catch (error) {
         const handlerError =
           error instanceof Error ? error : new Error(String(error));
@@ -1630,11 +1724,15 @@ export class RunHandler {
       result: toolCallText,
       error: errorMessage,
       isArgumentError,
+      // A handler error suppresses the per-call override along with the
+      // follow-up itself, matching the registered-value gates.
+      ...(errorMessage ? {} : { followUp: perCallFollowUp }),
     };
   }
 
   /**
-   * Execute a specific tool
+   * Execute a specific tool. Returns whether the call needs a follow-up run
+   * and, for a string follow-up, the user message to inject before it.
    */
   private async executeSpecificTool(
     tool: FrontendTool<any>,
@@ -1645,12 +1743,12 @@ export class RunHandler {
     signal?: AbortSignal,
     discardOnAbort = false,
     isReplay = false,
-  ): Promise<boolean> {
+  ): Promise<ToolFollowUpDecision> {
     const threadId = agent.threadId;
     // Check if tool is constrained to a specific agent
     if (tool?.agentId && tool.agentId !== agent.agentId) {
       // Tool is not available for this agent, skip it
-      return false;
+      return { needsFollowUp: false };
     }
 
     let handlerResult: ExecuteToolHandlerResult = {
@@ -1691,7 +1789,7 @@ export class RunHandler {
       ) {
         // The interaction was removed, the thread changed, or another client
         // already answered. Do not insert a stale answer or start a follow-up.
-        return false;
+        return { needsFollowUp: false };
       }
       const insertAt = this.toolResultInsertionIndex(
         agent.messages,
@@ -1709,16 +1807,19 @@ export class RunHandler {
         messages.splice(insertAt, 0, toolMessage),
       );
 
-      if (!handlerResult.error && tool?.followUp !== false) {
-        return true; // Needs follow-up
+      if (!handlerResult.error) {
+        return followUpDecision(
+          resolveFollowUp(handlerResult.followUp, tool?.followUp),
+        );
       }
     }
 
-    return false;
+    return { needsFollowUp: false };
   }
 
   /**
-   * Execute a wildcard tool.
+   * Execute a wildcard tool. Returns whether the call needs a follow-up run
+   * and, for a string follow-up, the user message to inject before it.
    * Wildcard tools receive args wrapped as `{toolName, args}`, which differs from
    * specific tools, so this method keeps its own arg-wrapping logic rather than
    * delegating to `executeToolHandler`.
@@ -1732,17 +1833,20 @@ export class RunHandler {
     signal?: AbortSignal,
     discardOnAbort = false,
     isReplay = false,
-  ): Promise<boolean> {
+  ): Promise<ToolFollowUpDecision> {
     const threadId = agent.threadId;
     // Check if wildcard tool is constrained to a specific agent
     if (wildcardTool?.agentId && wildcardTool.agentId !== agent.agentId) {
       // Wildcard tool is not available for this agent, skip it
-      return false;
+      return { needsFollowUp: false };
     }
 
     let toolCallResult: string | ContentPart[] = "";
     let toolCallText = "";
     let errorMessage: string | undefined;
+    // Per-call follow-up override unwrapped from the handler's result, if it
+    // resolved with one via respond(result, { followUp }) (#3206).
+    let perCallFollowUp: boolean | string | undefined;
 
     if (wildcardTool?.handler) {
       let parsedArgs: unknown;
@@ -1796,8 +1900,12 @@ export class RunHandler {
             signal,
             ...(isReplay ? { isReplay } : {}),
           });
+          // Same unwrap as executeToolHandler: only the bare result is
+          // stringified into the tool message.
+          const unwrapped = unwrapPerCallFollowUp(result);
+          perCallFollowUp = unwrapped.followUp;
           ({ content: toolCallResult, text: toolCallText } =
-            toToolResultContent(result));
+            toToolResultContent(unwrapped.result));
         } catch (error) {
           const handlerError =
             error instanceof Error ? error : new Error(String(error));
@@ -1853,7 +1961,7 @@ export class RunHandler {
       ) {
         // The interaction was removed, the thread changed, or another client
         // already answered. Do not insert a stale answer or start a follow-up.
-        return false;
+        return { needsFollowUp: false };
       }
       const insertAt = this.toolResultInsertionIndex(
         agent.messages,
@@ -1871,12 +1979,14 @@ export class RunHandler {
         messages.splice(insertAt, 0, toolMessage),
       );
 
-      if (!errorMessage && wildcardTool?.followUp !== false) {
-        return true; // Needs follow-up
+      if (!errorMessage) {
+        return followUpDecision(
+          resolveFollowUp(perCallFollowUp, wildcardTool?.followUp),
+        );
       }
     }
 
-    return false;
+    return { needsFollowUp: false };
   }
 
   /**
@@ -2024,14 +2134,20 @@ export class RunHandler {
       editAgentMessages(agent, (messages) => messages.push(toolResultMessage));
     }
 
-    // 7. Handle followUp (only if no error)
-    if (!handlerResult.error && followUp !== false) {
-      if (typeof followUp === "string" && followUp !== "generate") {
+    // 7. Handle followUp (only if no error). A per-call override carried
+    // with the handler's result (e.g. from respond()) wins over the
+    // programmatic parameter for this one call.
+    const effectiveFollowUp = resolveFollowUp(handlerResult.followUp, followUp);
+    if (!handlerResult.error && effectiveFollowUp !== false) {
+      if (
+        typeof effectiveFollowUp === "string" &&
+        effectiveFollowUp !== "generate"
+      ) {
         // Custom text: add a user message first
         const userMessage: Message = {
           id: randomUUID(),
           role: "user",
-          content: followUp,
+          content: effectiveFollowUp,
         };
         editAgentMessages(agent, (messages) => messages.push(userMessage));
       }

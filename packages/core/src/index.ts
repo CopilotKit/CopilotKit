@@ -1,5 +1,9 @@
 export * from "./core";
 export * from "./types";
+export {
+  wrapToolResultWithFollowUp,
+  unwrapPerCallFollowUp,
+} from "./core/tool-result-content";
 export * from "./agent";
 export * from "./utils/markdown";
 export * from "./utils/http-agent";
