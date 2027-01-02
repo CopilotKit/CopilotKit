@@ -7,5 +7,11 @@ export interface TranscribeFileOptions {
 }
 
 export abstract class TranscriptionService {
+  /**
+   * Maximum allowed audio size in bytes.
+   * When omitted, the transcribe handler defaults to 25 MB (25 * 1024 * 1024).
+   */
+  maxAudioBytes?: number;
+
   abstract transcribeFile(options: TranscribeFileOptions): Promise<string>;
 }
