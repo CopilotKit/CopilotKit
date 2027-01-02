@@ -53,6 +53,7 @@ func (a *HTTPAgent) Run(ctx context.Context, input map[string]any, emit func(Eve
 	scanner := bufio.NewScanner(res.Body)
 	scanner.Buffer(make([]byte, 4096), 4<<20)
 	var lines []string
+	done := false
 	flush := func() error {
 		if len(lines) == 0 {
 			return nil
@@ -60,6 +61,7 @@ func (a *HTTPAgent) Run(ctx context.Context, input map[string]any, emit func(Eve
 		raw := strings.Join(lines, "\n")
 		lines = nil
 		if raw == "[DONE]" {
+			done = true
 			return nil
 		}
 		var event Event
@@ -74,7 +76,7 @@ func (a *HTTPAgent) Run(ctx context.Context, input map[string]any, emit func(Eve
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
-			if e := flush(); e != nil {
+			if e := flush(); e != nil || done {
 				return e
 			}
 		} else if strings.HasPrefix(line, "data:") {

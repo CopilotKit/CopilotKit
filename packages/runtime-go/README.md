@@ -301,7 +301,9 @@ Agents can implement the optional `DescribedAgent` interface with
 `Description() string`. Discovery exposes that text to the frontend.
 Agents that implement only `Run` have an empty description.
 A successful run must emit `RUN_FINISHED`.
-EOF without a terminal event produces `RUN_ERROR` with code `INCOMPLETE_STREAM`.
+`HTTPAgent` stops reading on a complete `data: [DONE]` frame without waiting for EOF.
+If the stream ends at `[DONE]` or EOF without a terminal event, the runtime emits
+`RUN_ERROR` with code `INCOMPLETE_STREAM`.
 
 The runtime renews the thread lock during startup and execution. Lock loss
 cancels the agent. Transient gateway failures replay the same event IDs without
