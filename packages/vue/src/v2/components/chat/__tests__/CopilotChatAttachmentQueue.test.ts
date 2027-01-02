@@ -158,33 +158,36 @@ describe("CopilotChatAttachmentQueue", () => {
     ).not.toBeNull();
   });
 
-  it("previewable base64 text document opens decoded text preview", async () => {
-    const base64Text = btoa("hello attachment preview");
-    const { getByTestId } = render(CopilotChatAttachmentQueue, {
-      props: {
-        attachments: [
-          createAttachment({
-            id: "doc-text",
-            type: "document",
-            status: "ready",
-            source: {
-              type: "data",
-              value: base64Text,
-              mimeType: "text/plain",
-            },
-          }),
-        ],
-      },
-    });
+  it.each(["hello attachment preview", "Café — नमस्ते 👋"])(
+    "previewable base64 text document opens decoded text preview: %s",
+    async (text) => {
+      const base64Text = Buffer.from(text, "utf8").toString("base64");
+      const { getByTestId } = render(CopilotChatAttachmentQueue, {
+        props: {
+          attachments: [
+            createAttachment({
+              id: "doc-text",
+              type: "document",
+              status: "ready",
+              source: {
+                type: "data",
+                value: base64Text,
+                mimeType: "text/plain",
+              },
+            }),
+          ],
+        },
+      });
 
-    await fireEvent.click(
-      getByTestId("copilot-chat-attachment-document-button"),
-    );
-    expect(
-      screen.getByTestId("copilot-chat-attachment-lightbox-document-text")
-        .textContent,
-    ).toContain("hello attachment preview");
-  });
+      await fireEvent.click(
+        getByTestId("copilot-chat-attachment-document-button"),
+      );
+      expect(
+        screen.getByTestId("copilot-chat-attachment-lightbox-document-text")
+          .textContent,
+      ).toBe(text);
+    },
+  );
 
   it("non-previewable document remains inert", async () => {
     const { getByTestId, queryByTestId } = render(CopilotChatAttachmentQueue, {
