@@ -820,6 +820,119 @@ describe("IntelligenceAgent", () => {
       });
     });
 
+    // Two clones on one thread share its cursor. One follows the thread in
+    // connect mode and receives a tool call's start and first args while the
+    // other, running the turn, has lost its socket. After repeated socket
+    // errors the run stream rejoins. It must resume from what it passed on
+    // itself: resuming from the shared cursor skipped the TOOL_CALL_START, and
+    // AG-UI verification failed the run on the call's next args.
+    it("resumes a run stream from its own place after repeated socket errors, not from a clone's", async () => {
+      const stored = (
+        type: EventType,
+        seq: number,
+        extra: Record<string, unknown>,
+        numbered = true,
+      ) =>
+        ({
+          type,
+          ...(numbered ? { run_id: "run-1" } : {}),
+          metadata: { cpki_event_id: `event-${seq}`, cpki_event_seq: seq },
+          ...extra,
+        }) as unknown as BaseEvent;
+      const thread = [
+        stored(EventType.RUN_STARTED, 1, {
+          threadId: "thread-1",
+          runId: "run-1",
+        }),
+        stored(EventType.TOOL_CALL_START, 2, {
+          toolCallId: "call-1",
+          toolCallName: "search",
+        }),
+        stored(
+          EventType.TOOL_CALL_ARGS,
+          3,
+          { toolCallId: "call-1", delta: '{"q":' },
+          false,
+        ),
+        stored(
+          EventType.TOOL_CALL_ARGS,
+          4,
+          { toolCallId: "call-1", delta: '"x"}' },
+          false,
+        ),
+        stored(EventType.TOOL_CALL_END, 5, { toolCallId: "call-1" }),
+        stored(EventType.RUN_FINISHED, 6, {
+          threadId: "thread-1",
+          runId: "run-1",
+        }),
+      ];
+      // What the gateway sends on a connect-mode join: every stored event
+      // after the join's cursor.
+      const replayAfter = (channel: MockChannel, upTo: number) => {
+        const cursor = channel.params.last_seen_event_id as string | undefined;
+        const from = thread.findIndex(
+          (event) =>
+            (event as unknown as { metadata: { cpki_event_id: string } })
+              .metadata.cpki_event_id === cursor,
+        );
+        for (const event of thread.slice(from + 1, upTo)) {
+          channel.serverPush("ag_ui_event", event);
+        }
+        channel.serverPush("replay_complete", {
+          latestEventId: `event-${upTo}`,
+        });
+      };
+
+      const runner = createAgent();
+      const follower = runner.clone() as IntelligenceAgentInstance;
+      setThreadIdForTest(runner, "thread-1");
+      let failure: string | null = null;
+      const running = runner
+        .runAgent(
+          { runId: "run-1" },
+          {
+            onRunFailed: ({ error }) => {
+              failure ??= error.message;
+            },
+          },
+        )
+        .catch((error: Error) => {
+          failure ??= error.message;
+        });
+      await waitForConnection(runner);
+      const runChannel = getChannel(runner)!;
+      runChannel.triggerJoin("ok");
+      runChannel.serverPush("ag_ui_event", thread[0]);
+
+      connectWithTestAccess(follower).subscribe({
+        next: () => {},
+        error: () => {},
+      });
+      await waitForConnection(follower);
+      const followChannel = getChannel(follower)!;
+      followChannel.triggerJoin("ok");
+      replayAfter(followChannel, 3);
+
+      // The run stream's socket gives up; the follower already has the
+      // call's start and first args.
+      for (let i = 0; i < 5; i++) {
+        getSocket(runner)!.triggerError(new Error("network failure"));
+      }
+      await waitForConnection(runner);
+      const rejoined = getChannel(runner)!;
+      expect(rejoined).not.toBe(runChannel);
+      const rejoinParams = rejoined.params;
+      rejoined.triggerJoin("ok");
+      replayAfter(rejoined, thread.length);
+      await running;
+
+      expect(failure).toBeNull();
+      expect(rejoinParams).toEqual({
+        stream_mode: "connect",
+        last_seen_event_id: "event-1",
+      });
+    });
+
     // The gateway consumes a join token on first use, so a phoenix.js
     // reconnect must carry a token minted for it, in connect mode: the
     // channel rejoins in connect mode from the cursor.
