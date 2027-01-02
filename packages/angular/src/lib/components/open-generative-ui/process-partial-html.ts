@@ -32,8 +32,9 @@ export function ensureHead(html: string): string {
 }
 
 export function injectCssIntoHtml(html: string, css: string): string {
-  const headCloseIdx = html.indexOf("</head>");
-  if (headCloseIdx !== -1) {
+  const match = /<\/head>/i.exec(html);
+  if (match) {
+    const headCloseIdx = match.index;
     return (
       html.slice(0, headCloseIdx) +
       `<style>${css}</style>` +
