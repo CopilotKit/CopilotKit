@@ -7,6 +7,7 @@ import type { RunAgentParameters as ConnectAgentParameters } from "./shared/agen
 import {
   parseConnectRequest,
   cloneAgentForRequest,
+  configureAgentForRequest,
 } from "./shared/agent-utils";
 
 export async function handleConnectAgent({
@@ -50,6 +51,13 @@ export async function handleConnectAgent({
       return connectRequest;
     }
 
+    // Configure the clone exactly like the run path does (#3170): without
+    // this, `configureAgentForRequest`'s header merge never ran on connect,
+    // so the clone's `agent.headers` lacked the caller's forwardable headers
+    // (e.g. `Authorization`) even though /run forwarded them — agents reached
+    // over HTTP (such as A2A) then saw auth on some requests but not others.
+    configureAgentForRequest({ runtime, request, agentId, agent });
+
     if (isIntelligenceRuntime(runtime)) {
       return handleIntelligenceConnect({
         runtime,
@@ -75,8 +83,9 @@ export async function handleConnectAgent({
       threadId: connectRequest.input.threadId,
       lastSeenEventId: connectRequest.lastSeenEventId,
       ownerId,
-      // Pass the per-request clone so its server-configured `agent.headers` are
-      // folded into the merged header set threaded into `runner.connect`. That
+      // Pass the per-request clone so its configured `agent.headers` (server
+      // headers merged with forwardable inbound ones above) are folded into
+      // the merged header set threaded into `runner.connect`. That
       // merge is forward-looking plumbing — no shipped runner consumes
       // connect-path headers yet; see the note in `sse/connect.ts`.
       agent,
