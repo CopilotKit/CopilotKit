@@ -209,6 +209,61 @@ describe("runtime construction", () => {
     expect(runtime.lockHeartbeatIntervalSeconds).toBe(3000);
   });
 
+  it.each([0, -1, Number.NaN, Number.NEGATIVE_INFINITY])(
+    "rejects lockHeartbeatIntervalSeconds of %s",
+    (lockHeartbeatIntervalSeconds) => {
+      const sdk = createMockIntelligence();
+
+      expect(
+        () =>
+          new CopilotIntelligenceRuntime({
+            agents,
+            intelligence: sdk,
+            identifyUser,
+            lockHeartbeatIntervalSeconds,
+          }),
+      ).toThrow(
+        new RangeError(
+          `Intelligence Runtime \`lockHeartbeatIntervalSeconds\` must be greater than 0, got ${String(lockHeartbeatIntervalSeconds)}`,
+        ),
+      );
+      expect(sdk.ɵgetRunnerWsUrl).not.toHaveBeenCalled();
+    },
+  );
+
+  it("clamps an Infinity lockHeartbeatIntervalSeconds to the maximum", () => {
+    const runtime = new CopilotIntelligenceRuntime({
+      agents,
+      intelligence: createMockIntelligence(),
+      identifyUser,
+      lockHeartbeatIntervalSeconds: Number.POSITIVE_INFINITY,
+    });
+
+    expect(runtime.lockHeartbeatIntervalSeconds).toBe(3000);
+  });
+
+  it("accepts a fractional lockHeartbeatIntervalSeconds", () => {
+    const runtime = new CopilotIntelligenceRuntime({
+      agents,
+      intelligence: createMockIntelligence(),
+      identifyUser,
+      lockHeartbeatIntervalSeconds: 0.5,
+    });
+
+    expect(runtime.lockHeartbeatIntervalSeconds).toBe(0.5);
+  });
+
+  it("keeps accepting a lockTtlSeconds of 0, which renewals ignore", () => {
+    const runtime = new CopilotIntelligenceRuntime({
+      agents,
+      intelligence: createMockIntelligence(),
+      identifyUser,
+      lockTtlSeconds: 0,
+    });
+
+    expect(runtime.lockTtlSeconds).toBe(0);
+  });
+
   it("uses provided values when they are within allowed range", () => {
     const sdk = createMockIntelligence();
 

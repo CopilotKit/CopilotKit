@@ -152,7 +152,7 @@ The runtime acquires a Redis-backed lock on the thread for the duration of each 
 | Option | Default | Max | Description |
 |--------|---------|-----|-------------|
 | `lockTtlSeconds` | `20` | `3600` (1 hour) | How long the lock is held before it expires automatically. |
-| `lockHeartbeatIntervalSeconds` | `15` | `3000` (50 min) | How often the runtime renews the lock during a run. The heartbeat always runs; you only need to adjust the interval. |
+| `lockHeartbeatIntervalSeconds` | `15` | `3000` (50 min) | How often the runtime renews the lock during a run. The heartbeat always runs, so the value must be greater than 0. |
 | `lockKeyPrefix` | None | None | Custom Redis key prefix for the thread lock. Useful when multiple apps share a Redis instance. |
 
 If a run completes normally, the lock is released immediately. The TTL is a safety net for cases where the runtime crashes without releasing the lock.
