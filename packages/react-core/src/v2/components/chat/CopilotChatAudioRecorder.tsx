@@ -179,19 +179,24 @@ export const CopilotChatAudioRecorder = forwardRef<
         return;
       }
 
+      const generation = startGenerationRef.current;
       updateRecorderState("processing");
 
       mediaRecorder.onstop = () => {
         const mimeType = mediaRecorder.mimeType || "audio/webm";
         const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
 
-        // Clean up but keep the blob
-        cleanup();
+        // Only clean up if a newer recording session hasn't already started
+        if (generation === startGenerationRef.current) {
+          cleanup();
+        }
         resolve(audioBlob);
       };
 
       mediaRecorder.onerror = () => {
-        cleanup();
+        if (generation === startGenerationRef.current) {
+          cleanup();
+        }
         reject(new AudioRecorderError("Recording failed"));
       };
 
@@ -343,12 +348,17 @@ export const CopilotChatAudioRecorder = forwardRef<
     };
   }, [recorderState]);
 
-  // Track mounted state and clean up on unmount
+  // Track mounted state and clean up on unmount (deferred via microtask so
+  // React StrictMode's synchronous effect replay does not cancel an in-flight start)
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
-      cleanup();
+      queueMicrotask(() => {
+        if (!isMountedRef.current) {
+          cleanup();
+        }
+      });
     };
   }, [cleanup]);
 

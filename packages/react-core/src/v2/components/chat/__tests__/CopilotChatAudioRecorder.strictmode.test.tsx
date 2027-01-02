@@ -118,10 +118,10 @@ describe("CopilotChatAudioRecorder StrictMode & async cancellation", () => {
       </StrictMode>,
     );
 
-    // StrictMode runs mount -> cleanup -> remount, triggering two getUserMedia calls.
-    expect(deferreds.length).toBeGreaterThanOrEqual(2);
+    // StrictMode replays effects synchronously; deferred unmount cleanup keeps
+    // the active start() alive without leaking or prematurely stopping tracks.
+    expect(deferreds.length).toBeGreaterThanOrEqual(1);
 
-    // Resolve the first (superseded) and second (active) getUserMedia promises.
     await act(async () => {
       for (const d of deferreds) {
         const fake = createFakeStream();
@@ -132,11 +132,11 @@ describe("CopilotChatAudioRecorder StrictMode & async cancellation", () => {
       await Promise.resolve();
     });
 
-    // The superseded stream from mount #1 must be stopped so no mic track leaks.
-    expect(streams[0]!.track.stop).toHaveBeenCalledTimes(1);
-    expect(streams[0]!.track.readyState).toBe("ended");
-
-    // The active stream from remount #2 must stay live and be recording.
+    // Any superseded stream must be stopped; the active stream must stay live and record.
+    for (let i = 0; i < streams.length - 1; i++) {
+      expect(streams[i]!.track.stop).toHaveBeenCalledTimes(1);
+      expect(streams[i]!.track.readyState).toBe("ended");
+    }
     const activeStream = streams[streams.length - 1]!;
     expect(activeStream.track.readyState).toBe("live");
     expect(startedRecorders.length).toBe(1);
