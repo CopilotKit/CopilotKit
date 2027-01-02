@@ -119,6 +119,107 @@ describe("CopilotKitCore.runAgent - Follow-up Logic", () => {
     expect(agent.runAgentCalls).toHaveLength(1);
   });
 
+  it("should trigger follow-up when the tool handler throws (#8921)", async () => {
+    // The error tool message is the result the model must see to tell the
+    // user the action failed; without a follow-up the run ends silently.
+    copilotKitCore.addTool(
+      createTool({
+        name: "saveFile",
+        handler: vi.fn(async () => {
+          throw new Error("Not enough disk space");
+        }),
+        // createTool defaults followUp to false; undefined exercises the
+        // production default this test is about.
+        followUp: undefined,
+      }),
+    );
+
+    const followUpMessage = createAssistantMessage({
+      content: "Saving failed: not enough disk space.",
+    });
+    const agent = new MockAgent({
+      newMessages: [createToolCallMessage("saveFile")],
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test",
+      agent: agent as any,
+    });
+    let callCount = 0;
+    agent.runAgentCallback = () => {
+      callCount++;
+      if (callCount === 2) {
+        agent.setNewMessages([followUpMessage]);
+      }
+    };
+
+    const result = await copilotKitCore.runAgent({ agent: agent as any });
+
+    expect(agent.runAgentCalls).toHaveLength(2);
+    expect(result.newMessages).toContain(followUpMessage);
+    const toolMessage = agent.messages.find((m) => m.role === "tool") as any;
+    expect(toolMessage.content).toBe("Error: Not enough disk space");
+    expect(toolMessage.error).toBe("Not enough disk space");
+  });
+
+  it("should not trigger follow-up when a throwing tool sets followUp: false", async () => {
+    copilotKitCore.addTool(
+      createTool({
+        name: "saveFileQuietly",
+        handler: vi.fn(async () => {
+          throw new Error("Not enough disk space");
+        }),
+        followUp: false,
+      }),
+    );
+
+    const agent = new MockAgent({
+      newMessages: [createToolCallMessage("saveFileQuietly")],
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test",
+      agent: agent as any,
+    });
+
+    await copilotKitCore.runAgent({ agent: agent as any });
+
+    expect(agent.runAgentCalls).toHaveLength(1);
+  });
+
+  it("should trigger follow-up when the wildcard tool handler throws (#8921)", async () => {
+    copilotKitCore.addTool(
+      createTool({
+        name: "*",
+        handler: vi.fn(async () => {
+          throw new Error("Wildcard exploded");
+        }),
+        followUp: undefined,
+      }),
+    );
+
+    const followUpMessage = createAssistantMessage({
+      content: "That action failed.",
+    });
+    const agent = new MockAgent({
+      newMessages: [createToolCallMessage("unregisteredTool")],
+    });
+    copilotKitCore.addAgent__unsafe_dev_only({
+      id: "test",
+      agent: agent as any,
+    });
+    let callCount = 0;
+    agent.runAgentCallback = () => {
+      callCount++;
+      if (callCount === 2) {
+        agent.setNewMessages([followUpMessage]);
+      }
+    };
+
+    const result = await copilotKitCore.runAgent({ agent: agent as any });
+
+    expect(agent.runAgentCalls).toHaveLength(2);
+    expect(result.newMessages).toContain(followUpMessage);
+  });
+
   it("should trigger recursive call when tool.followUp is undefined (default)", async () => {
     const tool: FrontendTool = {
       name: "defaultFollowUpTool",
