@@ -5574,10 +5574,14 @@ export class CpkThreadInspector extends PortableLitElement {
     const threshold = CpkThreadInspector.COLLAPSE_THRESHOLD;
     const expanded = this._expandedMessages.has(item.id);
     const tooLong = item.content.length > threshold;
+    // Truncating UTF-16 code units must not cut a surrogate pair in half.
+    const lastCodeUnit = item.content.charCodeAt(threshold - 1);
+    const end =
+      lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff
+        ? threshold - 1
+        : threshold;
     const shown =
-      tooLong && !expanded
-        ? item.content.slice(0, threshold) + "…"
-        : item.content;
+      tooLong && !expanded ? item.content.slice(0, end) + "…" : item.content;
     return html`
       <div
         class="cpk-td__bubble ${
