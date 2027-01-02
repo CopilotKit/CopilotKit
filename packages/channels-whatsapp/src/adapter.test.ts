@@ -217,4 +217,10 @@ describe("splitForWhatsApp", () => {
   it("splits text over the limit into max-sized chunks", () => {
     expect(splitForWhatsApp("abcdef", 3)).toEqual(["abc", "def"]);
   });
+  it("moves a chunk boundary off a split surrogate pair", () => {
+    expect(splitForWhatsApp("abc😀def", 4)).toEqual(["abc", "😀de", "f"]);
+  });
+  it("keeps a surrogate pair that ends at the boundary whole", () => {
+    expect(splitForWhatsApp("ab😀cdef", 4)).toEqual(["ab😀", "cdef"]);
+  });
 });

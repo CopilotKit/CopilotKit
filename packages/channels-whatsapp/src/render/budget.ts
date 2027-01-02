@@ -1,3 +1,5 @@
+import { splitsSurrogatePair } from "../surrogate.js";
+
 /**
  * WhatsApp Cloud API hard limits we clamp against when lowering IR to
  * messages. Sources: Cloud API "Messages" + "Interactive messages" docs.
@@ -29,7 +31,10 @@ export const WA_LIMITS = {
 export function truncateText(text: string, max: number): string {
   if (text.length <= max) return text;
   if (max <= 1) return text.slice(0, max);
-  return text.slice(0, max - 1) + "…";
+  let cut = max - 1;
+  // Keep a surrogate pair whole rather than ending the text with half of it.
+  if (splitsSurrogatePair(text, cut)) cut -= 1;
+  return text.slice(0, cut) + "…";
 }
 
 /** Clamp an array to max items; return kept items plus how many overflowed. */

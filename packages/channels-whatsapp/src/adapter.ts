@@ -33,6 +33,7 @@ import { renderWhatsAppMessage } from "./render/message.js";
 import type { WhatsAppOutbound } from "./render/message.js";
 import { markdownToWhatsApp } from "./markdown-to-wa.js";
 import { WA_LIMITS } from "./render/budget.js";
+import { splitsSurrogatePair } from "./surrogate.js";
 
 /** Factory mirroring `slack(opts)`. */
 export function whatsapp(opts: WhatsAppAdapterOptions): WhatsAppAdapter {
@@ -300,8 +301,14 @@ export function splitForWhatsApp(text: string, max: number): string[] {
   const parts: string[] = [];
   let i = 0;
   while (i < text.length) {
-    parts.push(text.slice(i, i + max));
-    i += max;
+    let end = Math.min(i + max, text.length);
+    // Never cut between the two code units of a surrogate pair: each half
+    // would be sent as a replacement glyph in its own message.
+    if (end < text.length && end > i + 1 && splitsSurrogatePair(text, end)) {
+      end -= 1;
+    }
+    parts.push(text.slice(i, end));
+    i = end;
   }
   return parts;
 }
