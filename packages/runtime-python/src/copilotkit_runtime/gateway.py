@@ -78,7 +78,7 @@ class Gateway:
         query = dict(parse_qsl(parts.query))
         query["vsn"] = "2.0.0"
         url = urlunsplit((parts.scheme, parts.netloc, path, urlencode(query), ""))
-        token = base64.b64encode(self.config.api_key.encode()).decode().rstrip("=")
+        token = base64.urlsafe_b64encode(self.config.api_key.encode()).decode().rstrip("=")
         self.socket = await connect(
             url,
             subprotocols=[Subprotocol("phoenix"), Subprotocol("base64url.bearer.phx." + token)],

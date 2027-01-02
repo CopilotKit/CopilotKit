@@ -254,3 +254,33 @@ async def test_join_retry_logs_warning_on_transient_failure(caplog):
     assert any("join attempt" in r.message.lower() for r in warning_records), (
         f"Expected a WARNING 'join attempt' log, got: {[r.message for r in warning_records]}"
     )
+
+
+async def test_join_uses_urlsafe_base64_bearer_subprotocol():
+    """Bearer subprotocol must use unpadded base64url so '+' and '/' never break Phoenix auth."""
+    observed_protocols: list[str] = []
+
+    async def server(socket):
+        observed_protocols.append(socket.request.headers.get("Sec-WebSocket-Protocol", ""))
+        frame = json.loads(await socket.recv())
+        await socket.send(json.dumps([*frame[:3], "phx_reply", {"status": "ok"}]))
+        await socket.wait_closed()
+
+    async with serve(server, "127.0.0.1", 0) as host:
+        gateway = Gateway(
+            RuntimeConfig(
+                api_key="???~~~",
+                runner_url=f"ws://127.0.0.1:{host.sockets[0].getsockname()[1]}/runner",
+            ),
+            "thread",
+            "run",
+            Telemetry(enabled=False),
+        )
+        await gateway.join()
+        await gateway.aclose()
+
+    assert len(observed_protocols) == 1
+    protocols = [part.strip() for part in observed_protocols[0].split(",")]
+    assert "phoenix" in protocols
+    assert "base64url.bearer.phx.Pz8_fn5-" in protocols
+    assert not any("+" in p or "/" in p or "=" in p for p in protocols)
