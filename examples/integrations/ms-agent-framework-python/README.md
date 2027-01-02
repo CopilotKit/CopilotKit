@@ -49,7 +49,7 @@ This is a starter template for building CopilotKit experiences using the [Micros
    ```
 
    The model comes from `COPILOTKIT_AGENT_MODEL` in the root `.env` (copy
-   `.env.example`), for example `anthropic:claude-sonnet-4-5` with
+   `.env.example`), for example `anthropic:claude-sonnet-5` with
    `ANTHROPIC_API_KEY`. The agent reads `agent/.env` first, then the root `.env`.
 
    **Azure OpenAI**

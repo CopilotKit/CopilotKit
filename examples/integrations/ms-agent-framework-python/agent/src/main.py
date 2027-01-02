@@ -69,7 +69,7 @@ def _openai_client_class() -> type[OpenAIChatClient] | type[OpenAIChatCompletion
 def _build_chat_client() -> SupportsChatGetResponse:
     azure_endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
     openai_api_key = os.getenv("OPENAI_API_KEY")
-    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") picks the
+    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") picks the
     # provider and model when Azure OpenAI is not configured; unset, the agent
     # uses OPENAI_CHAT_MODEL_ID or gpt-6-luna on OpenAI. An OpenAI-compatible
     # provider is openai:<its model id> plus OPENAI_BASE_URL, which the OpenAI

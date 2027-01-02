@@ -40,7 +40,7 @@ def add_page_context(
 
 orchestrator_agent = LlmAgent(
     name="OrchestratorAgent",
-    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") overrides this
+    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") overrides this
     # and the other two agents; unset, the orchestrator uses gemini-3.8-flash.
     model=adk_model("google:gemini-3.8-flash"),
     instruction="""

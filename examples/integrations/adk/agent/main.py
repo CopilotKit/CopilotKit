@@ -158,7 +158,7 @@ def simple_after_model_modifier(
 
 proverbs_agent = LlmAgent(
     name="ProverbsAgent",
-    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") overrides this;
+    # COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") overrides this;
     # unset, the agent uses gemini-3.8-flash.
     model=resolve_model(AGENT_MODEL_DEFAULT),
     instruction="""

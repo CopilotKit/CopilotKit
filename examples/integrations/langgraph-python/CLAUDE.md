@@ -253,7 +253,7 @@ npm run build
 ```bash
 cp .env.example .env
 # Add the key of the model provider in .env. COPILOTKIT_AGENT_MODEL chooses
-# the provider and model, for example anthropic:claude-sonnet-4-5.
+# the provider and model, for example anthropic:claude-sonnet-5.
 ```
 
 ## Design Principles

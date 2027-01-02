@@ -53,7 +53,7 @@ bun run install:agent
 ```bash
 cp .env.example .env
 # Add the key of the model provider in .env. COPILOTKIT_AGENT_MODEL chooses
-# the provider and model, for example anthropic:claude-sonnet-4-5.
+# the provider and model, for example anthropic:claude-sonnet-5.
 ```
 
 4. Start the development server:

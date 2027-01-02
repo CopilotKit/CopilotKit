@@ -23,7 +23,7 @@ from ag_ui_strands import (
 )
 from copilotkit import a2ui
 from dotenv import load_dotenv
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool as lc_tool
 from pydantic import BaseModel, Field
 from strands import Agent, tool
@@ -212,7 +212,11 @@ def generate_a2ui(user_intent: str, agent) -> str:
         for e in context_entries
         if isinstance(e, dict) and e.get("value")
     )
-    prompt = f"{context_text}\n\n{user_intent}" if context_text else user_intent
+    messages = (
+        [SystemMessage(content=context_text), HumanMessage(content=user_intent)]
+        if context_text
+        else [HumanMessage(content=user_intent)]
+    )
 
     # COPILOTKIT_AGENT_MODEL overrides this site too; unset, it uses gpt-6-luna.
     model = create_chat_model("openai:gpt-6-luna")
@@ -221,9 +225,7 @@ def generate_a2ui(user_intent: str, agent) -> str:
         tool_choice="render_a2ui",
     )
     try:
-        response = model_with_tool.invoke(
-            [SystemMessage(content=prompt)],
-        )
+        response = model_with_tool.invoke(messages)
     except Exception as exc:  # pragma: no cover — surface LLM/network failures
         return json.dumps({"error": f"dynamic-a2ui LLM call failed: {exc}"})
 
@@ -318,7 +320,7 @@ shared_state_config = StrandsAgentConfig(
 # ---------------------------------------------------------------------------
 # Agent wiring
 # ---------------------------------------------------------------------------
-# COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-4-5") overrides this and
+# COPILOTKIT_AGENT_MODEL (e.g. "anthropic:claude-sonnet-5") overrides this and
 # every other model site in the agent; unset, this site uses gpt-6-luna.
 model = create_strands_model(
     "openai:gpt-6-luna", openai_params={"parallel_tool_calls": False}
