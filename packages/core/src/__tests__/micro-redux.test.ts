@@ -73,6 +73,44 @@ describe("micro-redux", () => {
   });
 
   describe("reducers", () => {
+    it("preserves null for unknown actions and registered handlers", () => {
+      const actions = createActionGroup("Selection", { inspect: empty() });
+      const seen: Array<string | null> = [];
+      const reducer = widenReducer(
+        createReducer(
+          "selected" as string | null,
+          on(actions.inspect, (state: string | null) => {
+            seen.push(state);
+            return state;
+          }),
+        ),
+      );
+
+      expect(reducer(undefined, { type: "unknown" })).toBe("selected");
+      expect(reducer(null, { type: "unknown" })).toBeNull();
+      expect(reducer(null, actions.inspect())).toBeNull();
+      expect(seen).toEqual([null]);
+    });
+
+    it("does not restore a cleared selection during store lifecycle actions", () => {
+      const actions = createActionGroup("Selection", { clear: empty() });
+      const store = createStore({
+        reducer: widenReducer(
+          createReducer(
+            "selected" as string | null,
+            on(actions.clear, (_state: string | null) => null),
+          ),
+        ),
+      });
+
+      store.dispatch(actions.clear());
+      expect(store.getState()).toBeNull();
+      store.init();
+      expect(store.getState()).toBeNull();
+      store.stop();
+      expect(store.getState()).toBeNull();
+    });
+
     it("handles reducers with single and multiple action creators", () => {
       type CounterState = { count: number; updates: number };
 
