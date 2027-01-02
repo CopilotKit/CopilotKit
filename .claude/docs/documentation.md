@@ -43,8 +43,11 @@ Content resolution differs by mode:
 
 - **Authored frameworks** load the framework-owned MDX tree first, then fall back to
   shared/root pages for intentionally shared content.
-- **Showcase-driven frameworks (`docs_mode: generated`)** load shared/root MDX first and use
-  sparse framework overrides only where a generated framework needs framework-specific copy.
+- **Showcase-driven frameworks (`docs_mode: generated`)** resolve a page in this order: the
+  frontend's own page first (for example a Vue page under the `vue` folder wins over a new
+  `integrations/<docsFolder>/` copy of the same feature), then framework-specific overrides
+  under `integrations/<docsFolder>/`, then shared/root MDX (`index.react` for React, then
+  `index.shared` for any frontend).
 - **Hidden frameworks (`docs_mode: hidden`)** should not receive user-facing docs edits until
   the framework is ready to become authored or showcase-driven.
 
@@ -79,13 +82,18 @@ Before editing framework docs, check the framework's `docs_mode`.
   change `docs_mode`, regenerate shell-docs data, and verify routes, sidebar entries, search
   results, snippets, and framework switching.
 
-**API reference is different.** The v2 reference (`reference/{components,hooks,sdk}/`) has
-**no `meta.json`** — navigation is generated automatically by walking the tree and reading
-each page's `title`/`description` frontmatter (see
-`showcase/shell-docs/src/lib/live-nav.ts`). To add a reference page, drop an `.mdx`
-file with frontmatter into the right subdirectory; it appears in nav on its own. Only the
-legacy `reference/v1/` tree uses `meta.json`. For the full new-hook checklist see
-[Hook Development](hooks.md).
+**API reference is different.** The reference root is React's v2 tree (`reference/components/`,
+`reference/hooks/`), served under `/reference/v2`. The other SDK folders — `reference/core/`,
+`reference/channels/`, `reference/angular/`, `reference/react-native/`, `reference/vue/` — have
+their own sidebars and URLs (for example `/reference/vue/`) and do not appear in the React v2
+sidebar. Navigation is generated automatically by walking the tree and reading each page's
+`title`/`description` frontmatter (see `showcase/shell-docs/src/lib/live-nav.ts`), with **no
+`meta.json`** for the React v2 pages. To add a React v2 reference page, drop an `.mdx` file
+with frontmatter into the right subdirectory; it appears in nav on its own. The exception is
+`reference/channels/sdk/`, which has a `meta.json` (`{"title": "Provider SDKs"}`); the legacy
+`reference/v1/` tree uses `meta.json` throughout, so a new page under `reference/v1/` only
+appears in the sidebar once its name is added to that folder's `meta.json` page list. For the
+full new-hook checklist see [Hook Development](hooks.md).
 
 **The top-level `docs/` path is only a symlink to `showcase/shell-docs/`.**
 It exists for `cd docs` muscle memory, not as a separate docs app. The old
