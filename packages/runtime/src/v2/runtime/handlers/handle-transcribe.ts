@@ -2,8 +2,14 @@ import type { CopilotRuntimeLike } from "../core/runtime";
 import {
   TranscriptionErrorCode,
   TranscriptionErrors,
-  type TranscriptionErrorResponse,
 } from "@copilotkit/shared";
+import type { TranscriptionErrorResponse } from "@copilotkit/shared";
+
+/**
+ * Default maximum allowed audio payload size in bytes (25 MB),
+ * matching the limit enforced by standard transcription models.
+ */
+export const DEFAULT_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
 /**
  * HTTP status codes for transcription error codes
@@ -62,16 +68,70 @@ function createErrorResponse(
   });
 }
 
+function resolveMaxAudioBytes(
+  transcriptionService: CopilotRuntimeLike["transcriptionService"],
+): number {
+  const configured = transcriptionService?.maxAudioBytes;
+  if (typeof configured === "number" && configured > 0) {
+    return configured;
+  }
+  return DEFAULT_MAX_AUDIO_BYTES;
+}
+
+function stripBase64DataUrlPrefix(base64: string): string {
+  // Remove data URL prefix if present (e.g., "data:audio/webm;base64,")
+  const commaIndex = base64.indexOf(",");
+  return commaIndex === -1 ? base64 : base64.slice(commaIndex + 1);
+}
+
+function exceedsMaxBase64Bytes(
+  base64Data: string,
+  maxAudioBytes: number,
+): boolean {
+  // Fast O(1) upper bound: decoded bytes can never exceed floor(length * 3 / 4).
+  if (Math.floor((base64Data.length * 3) / 4) <= maxAudioBytes) {
+    return false;
+  }
+
+  let nonWhitespace = 0;
+  let trailingEquals = 0;
+  for (let i = 0; i < base64Data.length; i++) {
+    const code = base64Data.charCodeAt(i);
+    // WHATWG atob ignores ASCII whitespace (\t, \n, \f, \r, space).
+    if (
+      code === 32 ||
+      code === 9 ||
+      code === 10 ||
+      code === 12 ||
+      code === 13
+    ) {
+      continue;
+    }
+    nonWhitespace++;
+    if (code === 61 /* '=' */) {
+      trailingEquals++;
+    } else {
+      trailingEquals = 0;
+    }
+    // Even with maximum padding (2 bytes), this already exceeds maxAudioBytes.
+    if (Math.floor((nonWhitespace * 3) / 4) - 2 > maxAudioBytes) {
+      return true;
+    }
+  }
+
+  const padding = Math.min(trailingEquals, 2);
+  const decodedBytes = Math.max(
+    0,
+    Math.floor((nonWhitespace * 3) / 4) - padding,
+  );
+  return decodedBytes > maxAudioBytes;
+}
+
 function base64ToFile(
-  base64: string,
+  base64Data: string,
   mimeType: string,
   filename: string,
 ): File {
-  // Remove data URL prefix if present (e.g., "data:audio/webm;base64,")
-  const base64Data = base64.includes(",")
-    ? (base64.split(",")[1] ?? base64)
-    : base64;
-
   // Decode base64 to binary
   const binaryString = atob(base64Data);
   const bytes = new Uint8Array(binaryString.length);
@@ -85,6 +145,7 @@ function base64ToFile(
 
 async function extractAudioFromFormData(
   request: Request,
+  maxAudioBytes: number,
 ): Promise<{ file: File } | { error: Response }> {
   const formData = await request.formData();
   let audioFile = formData.get("audio") as File | null;
@@ -102,6 +163,10 @@ async function extractAudioFromFormData(
       VALID_AUDIO_TYPES,
     );
     return { error: createErrorResponse(err) };
+  }
+
+  if (audioFile.size > maxAudioBytes) {
+    return { error: createErrorResponse(TranscriptionErrors.audioTooLong()) };
   }
 
   // Browser MediaRecorder Blobs often arrive at the server with their
@@ -122,6 +187,7 @@ async function extractAudioFromFormData(
 
 async function extractAudioFromJson(
   request: Request,
+  maxAudioBytes: number,
 ): Promise<{ file: File } | { error: Response }> {
   let body: Base64AudioInput;
 
@@ -156,9 +222,14 @@ async function extractAudioFromJson(
     return { error: createErrorResponse(err) };
   }
 
+  const base64Data = stripBase64DataUrlPrefix(body.audio);
+  if (exceedsMaxBase64Bytes(base64Data, maxAudioBytes)) {
+    return { error: createErrorResponse(TranscriptionErrors.audioTooLong()) };
+  }
+
   try {
     const filename = body.filename || "recording.webm";
-    const file = base64ToFile(body.audio, body.mimeType, filename);
+    const file = base64ToFile(base64Data, body.mimeType, filename);
     return { file };
   } catch {
     const err = TranscriptionErrors.invalidRequest(
@@ -168,40 +239,195 @@ async function extractAudioFromJson(
   }
 }
 
+interface ProviderErrorMetadata {
+  status?: number;
+  code?: string;
+  type?: string;
+  nestedMessage?: string;
+}
+
+function getProviderErrorMetadata(error: unknown): ProviderErrorMetadata {
+  if (typeof error !== "object" || error === null) {
+    return {};
+  }
+
+  const err = error as Record<string, unknown>;
+  const nested =
+    typeof err.error === "object" && err.error !== null
+      ? (err.error as Record<string, unknown>)
+      : undefined;
+  const response =
+    typeof err.response === "object" && err.response !== null
+      ? (err.response as Record<string, unknown>)
+      : undefined;
+
+  const rawStatus = err.status ?? err.statusCode ?? response?.status;
+  const status =
+    typeof rawStatus === "number" && Number.isInteger(rawStatus)
+      ? rawStatus
+      : undefined;
+
+  const rawCode = err.code ?? nested?.code;
+  const code = typeof rawCode === "string" ? rawCode.toLowerCase() : undefined;
+
+  const rawType = err.type ?? nested?.type;
+  const type = typeof rawType === "string" ? rawType.toLowerCase() : undefined;
+
+  const nestedMessage =
+    typeof nested?.message === "string" ? nested.message : undefined;
+
+  return { status, code, type, nestedMessage };
+}
+
+function isAudioTooShortError(text: string, code?: string): boolean {
+  return (
+    code === "audio_too_short" ||
+    /\btoo short\b/.test(text) ||
+    /\bminimum audio (?:length|duration)\b/.test(text)
+  );
+}
+
+function isAudioTooLongError(text: string, code?: string): boolean {
+  return (
+    code === "audio_too_long" ||
+    code === "payload_too_large" ||
+    code === "content_size_limit_exceeded" ||
+    /\btoo long\b/.test(text) ||
+    /\btoo large\b/.test(text) ||
+    /\bpayload too large\b/.test(text) ||
+    /\bentity too large\b/.test(text) ||
+    /\bmaximum content size\b/.test(text) ||
+    /\bexceeds?\b.*\b(?:mb|mib|kb|bytes?|limit|size|length|duration)\b/.test(
+      text,
+    ) ||
+    /\bmax(?:imum)?\s+(?:file\s+|audio\s+)?(?:size|length|duration)\b/.test(
+      text,
+    ) ||
+    /\bfile\s+size\b.*\b(?:limit|exceeded|large|big)\b/.test(text) ||
+    /\b(?:audio\s+)?duration\b/.test(text) ||
+    /\b(?:audio|file|recording)\s+length\b/.test(text) ||
+    /\blength\b.*\b(?:exceed|limit|max|too|large|long)\b/.test(text)
+  );
+}
+
+function isInvalidAudioFormatError(text: string, code?: string): boolean {
+  return (
+    code === "invalid_audio_format" ||
+    code === "invalid_file_format" ||
+    code === "unsupported_media_type" ||
+    /\binvalid (?:file |audio |media )?format\b/.test(text) ||
+    /\bunrecognized (?:file |audio |media )?format\b/.test(text) ||
+    /\bunsupported (?:file |audio |media )?(?:format|type|codec|sample rate)\b/.test(
+      text,
+    ) ||
+    /\bcould not (?:decode|parse) (?:the )?(?:audio|file)\b/.test(text) ||
+    /\bcorrupt(?:ed)? (?:audio|file)\b/.test(text)
+  );
+}
+
+function isRateLimitError(text: string, code?: string, type?: string): boolean {
+  return (
+    code === "rate_limit_exceeded" ||
+    type === "rate_limit_error" ||
+    /\brate[\s_-]?limit/.test(text) ||
+    /\btoo many requests?\b/.test(text) ||
+    /\bquota exceeded\b/.test(text) ||
+    /\b429\b/.test(text)
+  );
+}
+
+function isAuthError(text: string, code?: string, type?: string): boolean {
+  return (
+    code === "invalid_api_key" ||
+    code === "authentication_error" ||
+    type === "authentication_error" ||
+    /\bauthentication\b/.test(text) ||
+    /\bunauthenticated\b/.test(text) ||
+    /\bunauthorized\b/.test(text) ||
+    /\bapi[\s_-]?key\b/.test(text) ||
+    /\binvalid[\s_-]?token\b/.test(text) ||
+    /\baccess denied\b/.test(text) ||
+    /\b401\b/.test(text)
+  );
+}
+
+function invalidAudioFormatProviderError(
+  message: string,
+): TranscriptionErrorResponse {
+  return {
+    error: TranscriptionErrorCode.INVALID_AUDIO_FORMAT,
+    message,
+    retryable: false,
+  };
+}
+
 /**
  * Categorize provider errors into appropriate transcription error responses.
  */
-function categorizeProviderError(error: unknown): TranscriptionErrorResponse {
+export function categorizeProviderError(
+  error: unknown,
+): TranscriptionErrorResponse {
+  const { status, code, type, nestedMessage } = getProviderErrorMetadata(error);
   const message =
-    error instanceof Error ? error.message : "Unknown error occurred";
-  const errorStr = String(error).toLowerCase();
+    error instanceof Error
+      ? error.message || nestedMessage || "Unknown error occurred"
+      : nestedMessage || "Unknown error occurred";
+  const errorText = (
+    error instanceof Error
+      ? `${error.message} ${nestedMessage ?? ""} ${code ?? ""} ${type ?? ""}`
+      : `${String(error)} ${nestedMessage ?? ""} ${code ?? ""} ${type ?? ""}`
+  ).toLowerCase();
 
-  // Check for rate limiting
-  if (
-    errorStr.includes("rate") ||
-    errorStr.includes("429") ||
-    errorStr.includes("too many")
-  ) {
+  // 1. Prefer structured HTTP status codes when exposed by the provider SDK
+  if (status !== undefined) {
+    if (status === 429) {
+      return TranscriptionErrors.rateLimited();
+    }
+    if (status === 401 || status === 403) {
+      return TranscriptionErrors.authFailed();
+    }
+    if (status === 413) {
+      return TranscriptionErrors.audioTooLong();
+    }
+    if (status === 415) {
+      return invalidAudioFormatProviderError(message);
+    }
+    if (status === 400 || status === 422) {
+      if (isAudioTooShortError(errorText, code)) {
+        return TranscriptionErrors.audioTooShort();
+      }
+      if (isAudioTooLongError(errorText, code)) {
+        return TranscriptionErrors.audioTooLong();
+      }
+      if (isInvalidAudioFormatError(errorText, code)) {
+        return invalidAudioFormatProviderError(message);
+      }
+      return TranscriptionErrors.invalidRequest(message);
+    }
+    if (status >= 500) {
+      return TranscriptionErrors.providerError(message);
+    }
+  }
+
+  // 2. Fallback to structured error code/type and message heuristics
+  if (isRateLimitError(errorText, code, type)) {
     return TranscriptionErrors.rateLimited();
   }
 
-  // Check for auth errors
-  if (
-    errorStr.includes("auth") ||
-    errorStr.includes("401") ||
-    errorStr.includes("api key") ||
-    errorStr.includes("unauthorized")
-  ) {
+  if (isAuthError(errorText, code, type)) {
     return TranscriptionErrors.authFailed();
   }
 
-  // Check for audio too long
-  if (
-    errorStr.includes("too long") ||
-    errorStr.includes("duration") ||
-    errorStr.includes("length")
-  ) {
+  if (isAudioTooShortError(errorText, code)) {
+    return TranscriptionErrors.audioTooShort();
+  }
+
+  if (isAudioTooLongError(errorText, code)) {
     return TranscriptionErrors.audioTooLong();
+  }
+
+  if (isInvalidAudioFormatError(errorText, code)) {
+    return invalidAudioFormatProviderError(message);
   }
 
   // Default to provider error
@@ -219,6 +445,8 @@ export async function handleTranscribe({
       return createErrorResponse(err);
     }
 
+    const maxAudioBytes = resolveMaxAudioBytes(runtime.transcriptionService);
+
     // Determine input type based on content-type header
     const contentType = request.headers.get("content-type") || "";
 
@@ -226,10 +454,10 @@ export async function handleTranscribe({
 
     if (contentType.includes("multipart/form-data")) {
       // Handle multipart/form-data (REST mode)
-      extractResult = await extractAudioFromFormData(request);
+      extractResult = await extractAudioFromFormData(request, maxAudioBytes);
     } else if (contentType.includes("application/json")) {
       // Handle JSON with base64 audio (single-endpoint mode)
-      extractResult = await extractAudioFromJson(request);
+      extractResult = await extractAudioFromJson(request, maxAudioBytes);
     } else {
       const err = TranscriptionErrors.invalidRequest(
         "Request must be multipart/form-data or application/json with base64 audio",
@@ -243,6 +471,10 @@ export async function handleTranscribe({
     }
 
     const audioFile = extractResult.file;
+
+    if (audioFile.size > maxAudioBytes) {
+      return createErrorResponse(TranscriptionErrors.audioTooLong());
+    }
 
     // Transcribe the audio file
     const transcription = await runtime.transcriptionService.transcribeFile({
