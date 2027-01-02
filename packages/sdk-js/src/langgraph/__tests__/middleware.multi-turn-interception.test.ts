@@ -519,6 +519,59 @@ describe("frontend tool calls that repeat a call id already in the thread", () =
       "ai-2": [renamed],
     });
   });
+
+  it.each([
+    { type: "tool_use", idKey: "id", metadata: {} },
+    { type: "function_call", idKey: "call_id", metadata: {} },
+    { type: "tool_call", idKey: "id", metadata: { output_version: "v1" } },
+  ])(
+    "get the same new id in their $type content block",
+    ({ type, idKey, metadata }) => {
+      const names = ["F1", "B1", "F1", "F2"];
+      const calls = names.map((name) => call(name, "call_0"));
+      const message = new AIMessage({
+        id: "ai-1",
+        content: [
+          { type: "text", text: "on it" },
+          ...names.map((name) => ({ type, name, [idKey]: "call_0" })),
+        ],
+        tool_calls: calls,
+        response_metadata: metadata,
+      });
+
+      const restored = copilotkitMiddleware.afterAgent(
+        {
+          messages: [
+            message,
+            new ToolMessage({
+              tool_call_id: "call_0",
+              name: "B1",
+              content: "ok",
+            }),
+          ],
+          copilotkit: {
+            interceptedToolCalls: calls.filter(({ name }) => name !== "B1"),
+            originalAIMessageId: "ai-1",
+          },
+        } as any,
+        {} as any,
+      );
+
+      const [{ content, tool_calls }] = restored.messages;
+      const idsByName = (entries: any[], key: string) =>
+        ["B1", "F1", "F2"].map((name) =>
+          entries.filter((entry) => entry.name === name).map((e) => e[key]),
+        );
+      expect(content[0]).toEqual({ type: "text", text: "on it" });
+      expect(idsByName(content, idKey)).toEqual(idsByName(tool_calls, "id"));
+      expect(idsByName(tool_calls, "id")).toEqual([
+        ["call_0"],
+        [renamed, renamed],
+        [renamed],
+      ]);
+      expect(new Set(tool_calls.map((c: any) => c.id)).size).toBe(4);
+    },
+  );
 });
 
 describe("interceptions left behind by a run that did not finish", () => {
@@ -669,6 +722,151 @@ describe("interceptions left behind by a run that did not finish", () => {
     expect(toolCallsByMessage(settled.messages)).toEqual({
       "ai-1": ["call_0"],
       "ai-2": ["call_0"],
+    });
+  });
+
+  const shared = [call("F1", "call_0"), call("B1", "call_0")];
+
+  it.each([
+    {
+      name: "results that name both calls",
+      calls: shared,
+      answers: ["B1", "F1"],
+      expected: ["F1", "B1"],
+    },
+    {
+      name: "two results without names",
+      calls: shared,
+      answers: [undefined, undefined],
+      expected: ["F1", "B1"],
+    },
+    {
+      name: "a backend result and one without a name",
+      calls: shared,
+      answers: [undefined, "B1"],
+      expected: ["F1", "B1"],
+    },
+    {
+      name: "only a frontend result",
+      calls: shared,
+      answers: ["F1"],
+      expected: ["F1", "B1"],
+    },
+    {
+      name: "only a backend result",
+      calls: shared,
+      answers: ["B1"],
+      expected: ["B1"],
+    },
+    {
+      name: "a backend result sent twice",
+      calls: shared,
+      answers: ["B1", "B1"],
+      expected: ["B1"],
+    },
+    {
+      name: "only one result without a name",
+      calls: shared,
+      answers: [undefined],
+      expected: ["B1"],
+    },
+    {
+      name: "one result for two calls to the same tool",
+      calls: [call("F1", "call_0"), call("F1", "call_0")],
+      answers: ["F1"],
+      expected: ["F1"],
+    },
+  ])(
+    "keep what was answered when calls share an id and there is $name",
+    ({ calls, answers, expected }) => {
+      const settled = copilotkitMiddleware.beforeAgent(
+        {
+          messages: [
+            turn("ai-1", ...calls),
+            ...answers.map(
+              (name) =>
+                new ToolMessage({
+                  tool_call_id: "call_0",
+                  name,
+                  content: "ok",
+                }),
+            ),
+          ],
+          copilotkit: {
+            interceptedToolCalls: calls.filter(({ name }) => name !== "B1"),
+            originalAIMessageId: "ai-1",
+          },
+        } as any,
+        {} as any,
+      );
+
+      expect(settled.messages[0].tool_calls.map((c: any) => c.name)).toEqual(
+        expected,
+      );
+    },
+  );
+
+  it.each([
+    { name: "first", calls: shared },
+    { name: "last", calls: [...shared].toReversed() },
+  ])(
+    "are kept when the backend result comes late and the frontend call is $name",
+    ({ calls }) => {
+      const settled = copilotkitMiddleware.beforeAgent(
+        {
+          messages: [
+            turn("ai-1", ...calls),
+            new ToolMessage({ tool_call_id: "call_0", content: "shown" }),
+            new HumanMessage("again"),
+            new ToolMessage({
+              tool_call_id: "call_0",
+              name: "B1",
+              content: "ok",
+            }),
+          ],
+          copilotkit: {
+            interceptedToolCalls: [shared[0]],
+            originalAIMessageId: "ai-1",
+          },
+        } as any,
+        {} as any,
+      );
+
+      expect(toolCallsByMessage(settled.messages)).toEqual({
+        "ai-1": ["call_0", "call_0"],
+      });
+    },
+  );
+
+  it("keep the older call when a late result names it", () => {
+    const settled = copilotkitMiddleware.beforeAgent(
+      {
+        messages: [
+          turn("ai-1"),
+          turn("ai-2"),
+          new ToolMessage({
+            tool_call_id: "call_0",
+            name: "F1",
+            content: "shown",
+          }),
+        ],
+        copilotkit: {
+          earlierInterceptions: [
+            {
+              interceptedToolCalls: [call("F1", "call_0")],
+              originalAIMessageId: "ai-1",
+            },
+          ],
+          interceptedToolCalls: [call("F2", "call_0")],
+          originalAIMessageId: "ai-2",
+        },
+      } as any,
+      {} as any,
+    );
+
+    expect(toolCallsByMessage(settled.messages)).toEqual({
+      "ai-1": ["call_0"],
+      "ai-2": [],
     });
   });
 
