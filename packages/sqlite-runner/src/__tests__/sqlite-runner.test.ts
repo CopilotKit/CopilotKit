@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { ThreadAlreadyRunningError } from "@copilotkit/runtime/v2";
 import { SqliteAgentRunner } from "..";
-import {
-  AbstractAgent,
+import type {
   BaseEvent,
-  EventType,
   Message,
   RunAgentInput,
   RunFinishedEvent,
@@ -12,6 +11,7 @@ import {
   TextMessageEndEvent,
   TextMessageStartEvent,
 } from "@ag-ui/client";
+import { AbstractAgent, EventType } from "@ag-ui/client";
 import { EMPTY, firstValueFrom } from "rxjs";
 import { toArray } from "rxjs/operators";
 import Database from "better-sqlite3";
@@ -446,5 +446,117 @@ describe("SqliteAgentRunner", () => {
       EventType.TOOL_CALL_RESULT,
       EventType.RUN_FINISHED,
     ]);
+  });
+
+  it("rejects a concurrent run while a stopped run is still unwinding", async () => {
+    const threadId = "sqlite-stop-race";
+    let markRun1Started!: () => void;
+    const run1Started = new Promise<void>((resolve) => {
+      markRun1Started = resolve;
+    });
+    let releaseRun1Unwind!: () => void;
+    const run1Unwind = new Promise<void>((resolve) => {
+      releaseRun1Unwind = resolve;
+    });
+
+    class DeferredAbortAgent extends AbstractAgent {
+      aborted = false;
+
+      constructor(
+        private readonly onStarted: () => void,
+        private readonly waitUnwind: Promise<void>,
+      ) {
+        super();
+      }
+
+      async runAgent(
+        input: RunAgentInput,
+        callbacks: RunCallbacks,
+      ): Promise<void> {
+        await callbacks.onEvent({
+          event: {
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          } as RunStartedEvent,
+        });
+        await callbacks.onRunStartedEvent?.();
+        this.onStarted();
+        await this.waitUnwind;
+      }
+
+      abortRun(): void {
+        this.aborted = true;
+      }
+
+      protected run(): ReturnType<AbstractAgent["run"]> {
+        return EMPTY;
+      }
+
+      protected connect(): ReturnType<AbstractAgent["connect"]> {
+        return EMPTY;
+      }
+
+      clone(): AbstractAgent {
+        return new DeferredAbortAgent(this.onStarted, this.waitUnwind);
+      }
+    }
+
+    const agent1 = new DeferredAbortAgent(markRun1Started, run1Unwind);
+    const run1Collected = firstValueFrom(
+      runner
+        .run({
+          threadId,
+          agent: agent1,
+          input: { threadId, runId: "run-1", messages: [], state: {} },
+        })
+        .pipe(toArray()),
+    );
+
+    await run1Started;
+    expect(await runner.stop({ threadId })).toBe(true);
+    expect(agent1.aborted).toBe(true);
+
+    // Run 1 is still finalizing asynchronously; starting run 2 now must be rejected.
+    expect(() =>
+      runner.run({
+        threadId,
+        agent: new MockAgent(),
+        input: { threadId, runId: "run-2", messages: [], state: {} },
+      }),
+    ).toThrow(ThreadAlreadyRunningError);
+
+    releaseRun1Unwind();
+    const run1Events = await run1Collected;
+    expect(run1Events[run1Events.length - 1].type).toBe(EventType.RUN_FINISHED);
+    expect(await runner.isRunning({ threadId })).toBe(false);
+
+    // After run 1 finishes unwinding, a subsequent run starts and stops cleanly.
+    let markRun2Started!: () => void;
+    const run2Started = new Promise<void>((resolve) => {
+      markRun2Started = resolve;
+    });
+    let releaseRun2Unwind!: () => void;
+    const run2Unwind = new Promise<void>((resolve) => {
+      releaseRun2Unwind = resolve;
+    });
+    const agent2 = new DeferredAbortAgent(markRun2Started, run2Unwind);
+    const run2Collected = firstValueFrom(
+      runner
+        .run({
+          threadId,
+          agent: agent2,
+          input: { threadId, runId: "run-2", messages: [], state: {} },
+        })
+        .pipe(toArray()),
+    );
+
+    await run2Started;
+    expect(await runner.isRunning({ threadId })).toBe(true);
+    expect(await runner.stop({ threadId })).toBe(true);
+    releaseRun2Unwind();
+    const run2Events = await run2Collected;
+    expect(run2Events[run2Events.length - 1].type).toBe(EventType.RUN_FINISHED);
+    expect(await runner.isRunning({ threadId })).toBe(false);
   });
 });
