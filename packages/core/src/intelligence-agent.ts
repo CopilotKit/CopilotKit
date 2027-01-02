@@ -147,6 +147,13 @@ interface ThreadSessionCursorState {
    */
   latest: string | null;
   /**
+   * The last durable event this session itself passed on, whether or not it
+   * moved the thread's shared cursor. Another agent on the same thread (a
+   * clone shares the cursor) can be ahead of this session, and then `latest`
+   * stays behind. A run stream that starts a new session resumes from here.
+   */
+  passed: string | null;
+  /**
    * What this session already delivered. A replay after a rejoin that still
    * repeats an event is dropped before it can move the cursor or reach AG-UI
    * verification.
@@ -174,6 +181,14 @@ interface DeliveredEvents {
 }
 
 const MAX_DELIVERED_UNNUMBERED_IDS = 1_024;
+
+function newSessionCursor(): ThreadSessionCursorState {
+  return {
+    latest: null,
+    passed: null,
+    delivered: { runs: new Map(), unnumberedIds: new Set<string>() },
+  };
+}
 
 /** Control-frame cursor state for one channel join. */
 interface ControlCursorState {
@@ -766,20 +781,45 @@ export class IntelligenceAgent extends AbstractAgent {
       replayCursor?: string | null;
       unopenedRefreshes?: number;
       failedReplays?: number;
+      sessionCursor?: ThreadSessionCursorState;
     },
   ): Observable<BaseEvent> {
     const {
       unopenedRefreshes: previousUnopened = 0,
       failedReplays: previousFailedReplays = 0,
+      sessionCursor: carriedCursor,
       ...sessionOptions
     } = options;
+    // A run stream keeps one record of what it passed on for its whole life,
+    // across the sessions a rejoin starts, so that a rejoin resumes from this
+    // stream's own place and drops what the stream already delivered. A
+    // connect starts each session from the thread's shared cursor.
+    const runCursor =
+      options.streamMode === "run"
+        ? (carriedCursor ?? newSessionCursor())
+        : undefined;
     // A new session with fresh credentials, joined in connect mode from the
     // saved cursor.
+    //
+    // For a run stream that cursor is the last event this stream passed on,
+    // never the thread's shared cursor: another agent on the same thread (a
+    // clone shares the cursor) may have moved it past events this stream never
+    // received, such as a tool call's TOOL_CALL_START, and the stream would go
+    // on with that call's args alone and fail AG-UI verification. A run stream
+    // that passed nothing durable yet falls back to the thread's cursor.
     const rejoin$ = (counts: {
       unopenedRefreshes: number;
       failedReplays: number;
     }): Observable<BaseEvent> => {
-      const replayCursor = this.getReconnectCursor(input);
+      const ownCursor = runCursor?.passed ?? null;
+      const replayCursor = ownCursor ?? this.getReconnectCursor(input);
+      const nextCursor: ThreadSessionCursorState | undefined = runCursor
+        ? {
+            latest: ownCursor,
+            passed: ownCursor,
+            delivered: runCursor.delivered,
+          }
+        : undefined;
       return this.requestJoinCredentials$("connect", input, replayCursor).pipe(
         switchMap((refreshedCredentials) =>
           refreshedCredentials === null
@@ -794,6 +834,7 @@ export class IntelligenceAgent extends AbstractAgent {
                   channelMode: "connect",
                   replayCursor,
                   ...counts,
+                  ...(nextCursor ? { sessionCursor: nextCursor } : {}),
                 },
               ),
         ),
@@ -803,6 +844,7 @@ export class IntelligenceAgent extends AbstractAgent {
       let socketOpened = false;
       return this.observeThreadSession$(input, credentials, {
         ...sessionOptions,
+        ...(runCursor ? { sessionCursor: runCursor } : {}),
         onSocketOpen: () => {
           socketOpened = true;
         },
@@ -876,6 +918,7 @@ export class IntelligenceAgent extends AbstractAgent {
       channelMode?: "run" | "connect";
       replayCursor?: string | null;
       onSocketOpen?: () => void;
+      sessionCursor?: ThreadSessionCursorState;
     },
   ): Observable<BaseEvent> {
     return defer(() => {
@@ -944,10 +987,7 @@ export class IntelligenceAgent extends AbstractAgent {
         }),
         shareReplay({ bufferSize: 1, refCount: true }),
       );
-      const sessionCursor: ThreadSessionCursorState = {
-        latest: null,
-        delivered: { runs: new Map(), unnumberedIds: new Set<string>() },
-      };
+      const sessionCursor = options.sessionCursor ?? newSessionCursor();
       let reconnectCursor = this.readDurableEventId(
         options.replayCursor ?? this.getReconnectCursor(input),
       );
@@ -1241,8 +1281,10 @@ export class IntelligenceAgent extends AbstractAgent {
           return false;
         }),
         tap((payload) => {
+          const eventId = this.readEventId(payload);
+          if (eventId !== null) sessionCursor.passed = eventId;
           if (this.updateLastSeenEventId(threadId, payload)) {
-            sessionCursor.latest = this.readEventId(payload);
+            sessionCursor.latest = eventId;
           }
         }),
       );
