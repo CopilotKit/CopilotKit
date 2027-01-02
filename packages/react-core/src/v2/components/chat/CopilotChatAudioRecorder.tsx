@@ -36,7 +36,16 @@ export const CopilotChatAudioRecorder = forwardRef<
   // Recording state
   const [recorderState, setRecorderState] =
     useState<AudioRecorderState>("idle");
+  const recorderStateRef = useRef<AudioRecorderState>("idle");
+  const isStartingRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const startGenerationRef = useRef<number>(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+
+  const updateRecorderState = useCallback((next: AudioRecorderState) => {
+    recorderStateRef.current = next;
+    setRecorderState(next);
+  }, []);
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -52,6 +61,9 @@ export const CopilotChatAudioRecorder = forwardRef<
 
   // Clean up all resources
   const cleanup = useCallback(() => {
+    // Invalidate any in-flight getUserMedia() request so it releases its stream on resolution
+    startGenerationRef.current += 1;
+    isStartingRef.current = false;
     if (animationIdRef.current) {
       cancelAnimationFrame(animationIdRef.current);
       animationIdRef.current = null;
@@ -84,17 +96,29 @@ export const CopilotChatAudioRecorder = forwardRef<
     scrollOffsetRef.current = 0;
     smoothedAmplitudeRef.current = 0;
     fadeOpacityRef.current = 0;
-  }, []);
+    updateRecorderState("idle");
+  }, [updateRecorderState]);
 
   // Start recording
   const start = useCallback(async () => {
-    if (recorderState !== "idle") {
+    if (recorderStateRef.current !== "idle" || isStartingRef.current) {
       throw new AudioRecorderError("Recorder is already active");
     }
+
+    isStartingRef.current = true;
+    const generation = ++startGenerationRef.current;
 
     try {
       // Request microphone access
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      // If disposed, unmounted, or superseded (e.g. React StrictMode double-invoke)
+      // while awaiting getUserMedia, release the stream immediately and abort.
+      if (!isMountedRef.current || generation !== startGenerationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
       streamRef.current = stream;
 
       // Set up audio context for visualization
@@ -128,9 +152,12 @@ export const CopilotChatAudioRecorder = forwardRef<
 
       // Start recording with timeslice to collect data periodically
       mediaRecorder.start(100);
-      setRecorderState("recording");
+      isStartingRef.current = false;
+      updateRecorderState("recording");
     } catch (error) {
-      cleanup();
+      if (generation === startGenerationRef.current) {
+        cleanup();
+      }
       if (error instanceof Error && error.name === "NotAllowedError") {
         throw new AudioRecorderError("Microphone permission denied");
       }
@@ -141,7 +168,7 @@ export const CopilotChatAudioRecorder = forwardRef<
         error instanceof Error ? error.message : "Failed to start recording",
       );
     }
-  }, [recorderState, cleanup]);
+  }, [cleanup, updateRecorderState]);
 
   // Stop recording and return audio blob
   const stop = useCallback((): Promise<Blob> => {
@@ -152,21 +179,24 @@ export const CopilotChatAudioRecorder = forwardRef<
         return;
       }
 
-      setRecorderState("processing");
+      const generation = startGenerationRef.current;
+      updateRecorderState("processing");
 
       mediaRecorder.onstop = () => {
         const mimeType = mediaRecorder.mimeType || "audio/webm";
         const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
 
-        // Clean up but keep the blob
-        cleanup();
-        setRecorderState("idle");
+        // Only clean up if a newer recording session hasn't already started
+        if (generation === startGenerationRef.current) {
+          cleanup();
+        }
         resolve(audioBlob);
       };
 
       mediaRecorder.onerror = () => {
-        cleanup();
-        setRecorderState("idle");
+        if (generation === startGenerationRef.current) {
+          cleanup();
+        }
         reject(new AudioRecorderError("Recording failed"));
       };
 
@@ -318,9 +348,18 @@ export const CopilotChatAudioRecorder = forwardRef<
     };
   }, [recorderState]);
 
-  // Cleanup on unmount
+  // Track mounted state and clean up on unmount (deferred via microtask so
+  // React StrictMode's synchronous effect replay does not cancel an in-flight start)
   useEffect(() => {
-    return cleanup;
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      queueMicrotask(() => {
+        if (!isMountedRef.current) {
+          cleanup();
+        }
+      });
+    };
   }, [cleanup]);
 
   // Expose AudioRecorder API via ref
