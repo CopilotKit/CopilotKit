@@ -330,6 +330,9 @@ function isRateLimitError(text: string, code?: string, type?: string): boolean {
     code === "rate_limit_exceeded" ||
     type === "rate_limit_error" ||
     /\brate[\s_-]?limit/.test(text) ||
+    /(?<!\bsample\s)(?<!\bbit\s)\brate\b.*\b(?:exceeded|throttl\w*|quota)\b/.test(
+      text,
+    ) ||
     /\btoo many requests?\b/.test(text) ||
     /\bquota exceeded\b/.test(text) ||
     /\b429\b/.test(text)
@@ -341,9 +344,13 @@ function isAuthError(text: string, code?: string, type?: string): boolean {
     code === "invalid_api_key" ||
     code === "authentication_error" ||
     type === "authentication_error" ||
-    /\bauthentication\b/.test(text) ||
+    /\bauthentication/.test(text) ||
     /\bunauthenticated\b/.test(text) ||
-    /\bunauthorized\b/.test(text) ||
+    /\bunauthori[zs]ed\b/.test(text) ||
+    /\bnot authori[zs]ed\b/.test(text) ||
+    /\bauthori[zs]ation\b/.test(text) ||
+    /\boauth\b/.test(text) ||
+    /\bauth(?:[\s_-]?error)?\b/.test(text) ||
     /\bapi[\s_-]?key\b/.test(text) ||
     /\binvalid[\s_-]?token\b/.test(text) ||
     /\baccess denied\b/.test(text) ||
@@ -374,7 +381,7 @@ export function categorizeProviderError(
       : nestedMessage || "Unknown error occurred";
   const errorText = (
     error instanceof Error
-      ? `${error.message} ${nestedMessage ?? ""} ${code ?? ""} ${type ?? ""}`
+      ? `${error.name} ${error.message} ${nestedMessage ?? ""} ${code ?? ""} ${type ?? ""}`
       : `${String(error)} ${nestedMessage ?? ""} ${code ?? ""} ${type ?? ""}`
   ).toLowerCase();
 
@@ -401,6 +408,12 @@ export function categorizeProviderError(
       }
       if (isInvalidAudioFormatError(errorText, code)) {
         return invalidAudioFormatProviderError(message);
+      }
+      if (isRateLimitError(errorText, code, type)) {
+        return TranscriptionErrors.rateLimited();
+      }
+      if (isAuthError(errorText, code, type)) {
+        return TranscriptionErrors.authFailed();
       }
       return TranscriptionErrors.invalidRequest(message);
     }

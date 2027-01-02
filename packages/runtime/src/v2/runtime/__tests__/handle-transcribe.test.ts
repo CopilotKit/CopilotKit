@@ -535,6 +535,14 @@ describe("handleTranscribe", () => {
           expectedRetryable: false,
         },
         {
+          error: Object.assign(new Error("API key not valid"), {
+            status: 400,
+          }),
+          expectedStatus: 401,
+          expectedCode: "auth_failed",
+          expectedRetryable: false,
+        },
+        {
           error: Object.assign(new Error("Unrecognized parameter: foo"), {
             status: 400,
           }),
@@ -655,7 +663,53 @@ describe("handleTranscribe", () => {
       });
 
       expect(
+        categorizeProviderError(new Error("Request rate exceeded")),
+      ).toEqual({
+        error: "rate_limited",
+        message: "Rate limited. Please try again later.",
+        retryable: true,
+      });
+
+      expect(
+        categorizeProviderError(
+          Object.assign(new Error("Something went wrong"), {
+            name: "RateLimitError",
+          }),
+        ),
+      ).toEqual({
+        error: "rate_limited",
+        message: "Rate limited. Please try again later.",
+        retryable: true,
+      });
+
+      expect(
         categorizeProviderError(new Error("401 Incorrect API key provided")),
+      ).toEqual({
+        error: "auth_failed",
+        message: "Authentication failed with transcription provider",
+        retryable: false,
+      });
+
+      expect(categorizeProviderError(new Error("Not authorized"))).toEqual({
+        error: "auth_failed",
+        message: "Authentication failed with transcription provider",
+        retryable: false,
+      });
+
+      expect(categorizeProviderError(new Error("OAuth token expired"))).toEqual(
+        {
+          error: "auth_failed",
+          message: "Authentication failed with transcription provider",
+          retryable: false,
+        },
+      );
+
+      expect(
+        categorizeProviderError(
+          Object.assign(new Error("Something went wrong"), {
+            name: "AuthenticationError",
+          }),
+        ),
       ).toEqual({
         error: "auth_failed",
         message: "Authentication failed with transcription provider",
