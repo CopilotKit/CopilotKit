@@ -221,6 +221,23 @@ is deterministic. Both packed libraries contain net8.0 assemblies. CI installs
 .NET 8 and runs the same tests and complete shared suite. This does not prove
 hosted-model, browser, or deployed-platform behavior.
 
+## Go MCP Apps: initialization fails after session allocation
+
+At `79ab31c386b10ab7cd5a6a473f74da95e50fee06` a truncated JSON response
+or an unsupported protocol version left an allocated session open. The Go
+transport test reported `got 0 DELETE requests, want 1` for both cases. It
+also checks that a 405 on cleanup preserves the original error and that no
+DELETE is sent without a session ID.
+
+```sh
+pnpm nx exec --projects=runtime-go -- go -C "$PWD/packages/runtime-go" test -count=1 -run '^TestMCPInitializeFailureReleasesAllocatedSession$' .
+```
+
+The test passes when the two early returns use the same bounded close as
+the notification failure path. This native test injects wire failures below
+the shared suite's successful session teardown check. It uses a loopback
+HTTP server and does not require a deployed Intelligence service.
+
 ## MCP model visibility and account selection
 
 Baseline: `f2926a54e3c0b2140b95c3bd984c1ac6c0d96649`.

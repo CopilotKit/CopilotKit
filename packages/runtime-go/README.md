@@ -384,6 +384,9 @@ Iframe requests can call tools, read resources, send message notifications, or
 ping configured servers. They bypass the agent.
 For agent runs, the runtime executes only calls issued in the current run, after that run succeeds. An earlier call that the agent starts again without its arguments stays open with a warning; arguments never come from the message history.
 
+If initialization fails after the server assigns a session ID, the runtime
+also attempts to close it before returning the initialization error.
+
 Gateway replay preserves runtime events. It does not undo or deduplicate
 external MCP side effects. Design side-effecting tools for safe retries.
 
