@@ -114,6 +114,22 @@ describe("basic functions", () => {
     expect(() => fn("and", { values: true })).toThrow("values must be a list");
   });
 
+  it("rejects decimals out of range as a bad decimals argument", () => {
+    expect(() => fn("formatNumber", { value: 1, decimals: -1 })).toThrow(
+      ExpressionError,
+    );
+    expect(() => fn("formatNumber", { value: 1, decimals: 200 })).toThrow(
+      "decimals must be from 0 to 20",
+    );
+    // A valid currency is not blamed for bad decimals.
+    expect(() =>
+      fn("formatCurrency", { value: 1, currency: "USD", decimals: -1 }),
+    ).toThrow("decimals must be from 0 to 20");
+    expect(fn("formatNumber", { value: 1, decimals: 20 })).toBe(
+      "1.00000000000000000000",
+    );
+  });
+
   describe("without Intl.NumberFormat or Intl.DateTimeFormat", () => {
     afterEach(() => vi.unstubAllGlobals());
 

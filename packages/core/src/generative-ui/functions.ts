@@ -113,6 +113,12 @@ function numberFormat(
     caller,
   );
   const decimals = optionalNumber(args.decimals, "decimals");
+  // 0 to 20 is the range that every Intl implementation accepts. Outside it,
+  // Intl throws a RangeError, which would be reported as a failed handler
+  // (or, in formatCurrency, as a bad currency) instead of a bad argument.
+  if (decimals !== undefined && !(decimals >= 0 && decimals <= 20)) {
+    throw new ExpressionError("decimals must be from 0 to 20");
+  }
   return new NumberFormat(locale(), {
     ...options,
     useGrouping: args.grouping !== false,
@@ -541,7 +547,8 @@ export const BASIC_FUNCTIONS: Record<string, BasicFunction> = {
         style: "currency",
         currency: args.currency,
       }).format(parsed);
-    } catch {
+    } catch (error) {
+      if (error instanceof ExpressionError) throw error;
       throw new ExpressionError(`"${args.currency}" is not a currency code`);
     }
   },
