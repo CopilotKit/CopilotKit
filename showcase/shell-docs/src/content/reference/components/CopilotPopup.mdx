@@ -62,6 +62,11 @@ import "@copilotkit/react-core/v2/styles.css";
   Whether clicking outside the popup panel closes it.
 </PropertyReference>
 
+<PropertyReference name="draggable" type="boolean" default="false">
+  Allows users to drag the popup by its header on desktop viewports (768px and
+  wider). Movement stays clamped within the viewport bounds.
+</PropertyReference>
+
 ### Inherited CopilotChat Props
 
 `CopilotPopup` accepts all props from [`CopilotChatProps`](/reference/components/CopilotChat) **except** `chatView`, which is set internally to `CopilotPopupView`. This includes:
@@ -151,5 +156,6 @@ function App() {
 - **Toggle button**: Renders a floating toggle button (typically in the bottom-right corner) that opens and closes the popup. The button uses `CopilotChatToggleButton` internally.
 - **Modal state**: Open/close state is managed via the chat configuration context. The `defaultOpen` prop sets the initial state; after that, state changes come from user interaction (toggle button, close button, clicking outside). Pass `open` and `onOpenChange` to own the state yourself, and to open or close the popup from your own UI.
 - **Click outside**: When `clickOutsideToClose` is `true` (the default), clicking anywhere outside the popup panel closes it.
+- **Dragging**: When `draggable` is `true`, dragging the header moves the popup within the viewport on desktop viewports. Interactive elements inside the header (such as the close button) remain clickable and do not start a drag.
 - **Layout**: The popup uses `CopilotPopupView` internally. `CopilotPopupView` builds on [`CopilotChatView`](/reference/components/CopilotChatView) and provides a popup-specific welcome screen layout with the welcome message centered vertically and suggestions just above the input.
 - **Agent connection**: All agent wiring (messages, running state, suggestions) is handled by the parent `CopilotChat` logic.

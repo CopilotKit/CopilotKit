@@ -29,6 +29,7 @@ type PopupShellProps = {
   height?: CopilotPopupViewProps["height"];
   clickOutsideToClose?: CopilotPopupViewProps["clickOutsideToClose"];
   defaultOpen?: boolean;
+  draggable?: CopilotPopupViewProps["draggable"];
 };
 
 const PopupShellPropsContext = React.createContext<PopupShellProps>({});
@@ -44,6 +45,7 @@ const PopupViewOverride: React.FC<CopilotChatViewProps> = (viewProps) => {
     height: viewHeight,
     clickOutsideToClose: viewClickOutsideToClose,
     defaultOpen: viewDefaultOpen,
+    draggable: viewDraggable,
     ...restProps
   } = viewProps as CopilotPopupViewProps;
 
@@ -58,6 +60,7 @@ const PopupViewOverride: React.FC<CopilotChatViewProps> = (viewProps) => {
       height={shell.height ?? viewHeight}
       clickOutsideToClose={shell.clickOutsideToClose ?? viewClickOutsideToClose}
       defaultOpen={shell.defaultOpen ?? viewDefaultOpen}
+      draggable={shell.draggable ?? viewDraggable}
     />
   );
 };
@@ -91,6 +94,11 @@ export type CopilotPopupProps = Omit<CopilotChatProps, "chatView"> & {
   width?: CopilotPopupViewProps["width"];
   height?: CopilotPopupViewProps["height"];
   clickOutsideToClose?: CopilotPopupViewProps["clickOutsideToClose"];
+  /**
+   * When `true`, users can drag the popup by its header on desktop viewports
+   * (`>= 768px`) within the viewport bounds. Defaults to `false`.
+   */
+  draggable?: CopilotPopupViewProps["draggable"];
 };
 
 export function CopilotPopup({
@@ -102,6 +110,7 @@ export function CopilotPopup({
   width,
   height,
   clickOutsideToClose,
+  draggable,
   ...chatProps
 }: CopilotPopupProps) {
   const { checkFeature } = useLicenseContext();
@@ -123,8 +132,17 @@ export function CopilotPopup({
       height,
       clickOutsideToClose,
       defaultOpen,
+      draggable,
     }),
-    [clickOutsideToClose, header, toggleButton, height, width, defaultOpen],
+    [
+      clickOutsideToClose,
+      header,
+      toggleButton,
+      height,
+      width,
+      defaultOpen,
+      draggable,
+    ],
   );
 
   return (
