@@ -280,7 +280,12 @@ describe("BasicAgent", () => {
       });
     });
 
-    it("should emit null content when a tool returns undefined", async () => {
+    it.each([
+      ["undefined", undefined],
+      ["a function", () => "archived"],
+      ["a symbol", Symbol("archived")],
+      ["an object whose toJSON returns undefined", { toJSON: () => undefined }],
+    ])("should emit null content when a tool returns %s", async (_, result) => {
       const agent = new BasicAgent({
         model: "openai/gpt-4o",
       });
@@ -288,7 +293,7 @@ describe("BasicAgent", () => {
       vi.mocked(streamText).mockReturnValue(
         mockStreamTextResponse([
           toolCall("call-void", "archiveOrder", { id: "A-1" }),
-          toolResult("call-void", "archiveOrder", undefined),
+          toolResult("call-void", "archiveOrder", result),
           finish(),
         ]) as any,
       );
