@@ -845,19 +845,8 @@ describe("e2e-full driver", () => {
     });
   });
 
-  // NSF (not_supported_features) reclassification: when an integration's
-  // manifest declares a feature in `not_supported_features` (framework
-  // primitive gap, not a regression), the driver must NOT count a failing
-  // probe on that feature as red. Instead, the feature is partitioned
-  // out before script resolution and emitted as a green side row with
-  // `errorClass: "skipped-incapable"`. The aggregate carries them in
-  // `skipped[]` AND an explicit `incapable[]` subset.
   describe("NSF (not_supported_features) reclassification", () => {
-    it("reclassifies an NSF feature with no registered script as skipped-incapable (green), NOT red", async () => {
-      // No script registered for `gen-ui-interrupt`. Pre-NSF behaviour:
-      // missingScript red. Post-NSF: feature is in notSupportedFeatures
-      // → emitted as green side row, included in skipped[] + incapable[],
-      // never reaches the failed[] list, aggregate stays green.
+    it("reports unsupported features in the aggregate without writing a feature result", async () => {
       const sideEmits: ProbeResult<unknown>[] = [];
       const writer: ProbeResultWriter = {
         write: async (r) => {
@@ -889,22 +878,11 @@ describe("e2e-full driver", () => {
       expect(aggRow).toBeDefined();
       expect(aggRow!.state).toBe("green");
 
-      // Per-feature side row is green with skipped-incapable class.
-      const ftRow = sideEmits.find(
-        (r) => r.key === "d6:test-slug/gen-ui-interrupt",
-      );
-      expect(ftRow).toBeDefined();
-      expect(ftRow!.state).toBe("green");
-      const ftSignal = ftRow!.signal as E2eFullFeatureSignal;
-      expect(ftSignal.errorClass).toBe("skipped-incapable");
-      expect(ftSignal.note).toContain("not supported");
+      expect(sideEmits.map((row) => row.key)).toEqual(["d6:test-slug"]);
     });
 
-    it("keeps capable features running while NSF feature is skipped", async () => {
-      // agentic-chat (capable) passes, gen-ui-interrupt (NSF) is skipped.
-      // Aggregate stays green; passed=1; skipped=[gen-ui-interrupt];
-      // incapable=[gen-ui-interrupt]; failed=[].
-      registerD5Script(makeScript(["agentic-chat"]));
+    it("writes only the executed feature when others are filtered or unsupported", async () => {
+      registerD5Script(makeScript(["agentic-chat", "tool-rendering"]));
 
       const sideEmits: ProbeResult<unknown>[] = [];
       const writer: ProbeResultWriter = {
@@ -917,18 +895,25 @@ describe("e2e-full driver", () => {
         launcher: async () => makeBrowser(),
         scriptLoader: noopScriptLoader(),
       });
-      const result = await driver.run(makeCtx({ writer }), {
-        key: "d6-all-pills-e2e:showcase-test-slug",
-        backendUrl: "https://test.example.com",
-        features: ["agentic-chat", "gen-ui-interrupt"],
-        notSupportedFeatures: ["gen-ui-interrupt"],
-      });
+      const result = await driver.run(
+        makeCtx({ writer, featureTypes: ["agentic-chat"] }),
+        {
+          key: "d6-all-pills-e2e:showcase-test-slug",
+          backendUrl: "https://test.example.com",
+          features: ["agentic-chat", "tool-rendering", "gen-ui-interrupt"],
+          notSupportedFeatures: ["gen-ui-interrupt"],
+        },
+      );
 
       expect(result.state).toBe("green");
       const signal = result.signal as E2eFullAggregateSignal;
       expect(signal.passed).toBe(1);
       expect(signal.failed).toEqual([]);
-      expect(signal.skipped).toEqual(["gen-ui-interrupt"]);
+      expect(signal.skipped).toEqual(["tool-rendering", "gen-ui-interrupt"]);
+      expect(sideEmits.map((row) => row.key)).toEqual([
+        "d6:test-slug/agentic-chat",
+        "d6:test-slug",
+      ]);
       expect(signal.incapable).toEqual(["gen-ui-interrupt"]);
     });
 
@@ -960,36 +945,35 @@ describe("e2e-full driver", () => {
   });
 
   describe("deploy-churn grace window", () => {
-    it("skips with green when deploy is recent", async () => {
-      registerD5Script(makeScript(["agentic-chat"]));
+    it.each(["d5", "d6"] as const)(
+      "preserves existing %s feature results during deployment",
+      async (rowPrefix) => {
+        const write = vi.fn();
+        const launcher = vi.fn(async () => makeBrowser());
+        const driver = createE2eFullDriver({ launcher });
+        const ctx = makeCtx({ writer: { write } });
+        const result = await driver.run(ctx, {
+          key: "e2e_d6:showcase-test-slug",
+          backendUrl: "https://test.example.com",
+          features: ["agentic-chat", "tool-rendering"],
+          rowPrefix,
+          deployedAt: new Date(ctx.now().getTime() - 30_000).toISOString(),
+        });
 
-      const sideEmits: ProbeResult<unknown>[] = [];
-      const writer: ProbeResultWriter = {
-        write: async (r) => {
-          sideEmits.push(r);
-        },
-      };
-
-      const driver = createE2eFullDriver({
-        launcher: async () => makeBrowser(),
-        scriptLoader: noopScriptLoader(),
-      });
-
-      // Deploy 30 seconds ago (within grace window)
-      const deployedAt = new Date(
-        new Date("2025-01-01T00:00:00Z").getTime() - 30_000,
-      ).toISOString();
-
-      const result = await driver.run(makeCtx({ writer }), {
-        key: "e2e_d6:showcase-test-slug",
-        backendUrl: "https://test.example.com",
-        features: ["agentic-chat"],
-        deployedAt,
-      });
-
-      expect(result.state).toBe("green");
-      expect(result.signal.note).toContain("deploy-churn skip");
-    });
+        expect(launcher).not.toHaveBeenCalled();
+        expect(result.signal.note).toContain("deploy-churn skip");
+        expect(result.signal.passed).toBe(0);
+        expect(result.signal.skipped).toEqual([
+          "agentic-chat",
+          "tool-rendering",
+        ]);
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(write).toHaveBeenCalledWith({
+          ...result,
+          key: `${rowPrefix}:test-slug`,
+        });
+      },
+    );
   });
 
   describe("launcher error", () => {

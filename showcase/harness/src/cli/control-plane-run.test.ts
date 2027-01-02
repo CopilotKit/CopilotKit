@@ -382,6 +382,44 @@ describe("dedupeScopes", () => {
 // runViaControlPlane — error surfacing
 // ---------------------------------------------------------------------------
 describe("runViaControlPlane error surfacing", () => {
+  it.each(["d5", "d6"] as const)(
+    "reports a skipped %s demo without waiting for a new feature row",
+    async (level) => {
+      const aggregate = level === "d5" ? "d5-single-pill-e2e" : "d6";
+      const fetchStatus = vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ token: "test" }))
+        .mockImplementationOnce((url: string) => {
+          expect(new URL(url).searchParams.get("filter")).toContain(
+            `${aggregate}:demo`,
+          );
+          return Response.json({
+            items: [
+              {
+                key: `${aggregate}:demo`,
+                state: "green",
+                updated: new Date().toISOString(),
+                signal: { skipped: ["agentic-chat"] },
+              },
+            ],
+          });
+        });
+      vi.stubGlobal("fetch", fetchStatus);
+      try {
+        await expect(
+          runViaControlPlane(
+            [{ slug: "demo", demo: "agentic-chat", level }],
+            { level, timeoutMs: 0 },
+            STUB_CONFIG,
+            SILENT_LOGGER,
+          ),
+        ).rejects.toThrow(`skipped ${level}:demo/agentic-chat`);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("0 enqueued → throws with the per-demo scope label, not the bare slug", async () => {
     tickResultRef.current = { ...tickResultRef.current, enqueued: 0 };
     const targets: TestTarget[] = [
