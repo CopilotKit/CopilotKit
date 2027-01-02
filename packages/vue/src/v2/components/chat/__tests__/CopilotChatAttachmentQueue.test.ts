@@ -158,10 +158,16 @@ describe("CopilotChatAttachmentQueue", () => {
     ).not.toBeNull();
   });
 
-  it.each(["hello attachment preview", "Café — नमस्ते 👋"])(
-    "previewable base64 text document opens decoded text preview: %s",
-    async (text) => {
-      const base64Text = Buffer.from(text, "utf8").toString("base64");
+  it.each([
+    ["text/plain", "hello attachment preview", "utf8"],
+    ["text/plain", "Café — नमस्ते 👋", "utf8"],
+    ["text/plain;charset=iso-8859-1", "Café", "latin1"],
+    ['text/plain; Charset="windows-1252"', "Café", "latin1"],
+    ["text/plain; charset=unknown-encoding", "Café", "utf8"],
+  ] as const)(
+    "decodes %s document previews as %s",
+    async (mimeType, text, encoding) => {
+      const base64Text = Buffer.from(text, encoding).toString("base64");
       const { getByTestId } = render(CopilotChatAttachmentQueue, {
         props: {
           attachments: [
@@ -172,7 +178,7 @@ describe("CopilotChatAttachmentQueue", () => {
               source: {
                 type: "data",
                 value: base64Text,
-                mimeType: "text/plain",
+                mimeType,
               },
             }),
           ],

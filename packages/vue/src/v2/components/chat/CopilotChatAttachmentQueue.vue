@@ -38,7 +38,9 @@ const decodedTextPreview = computed(() => {
   const mimeType = attachment.source.mimeType;
   if (!isText(mimeType) || attachment.source.type !== "data") return null;
   try {
-    return new TextDecoder().decode(decodeBase64(attachment.source.value));
+    return textDecoderFor(mimeType).decode(
+      decodeBase64(attachment.source.value),
+    );
   } catch {
     return attachment.source.value;
   }
@@ -134,6 +136,18 @@ function isPdf(mimeType: string | undefined): boolean {
 
 function isText(mimeType: string | undefined): boolean {
   return !!mimeType && mimeType.startsWith("text/");
+}
+
+function textDecoderFor(mimeType: string | undefined): TextDecoder {
+  const charset = mimeType?.match(/;\s*charset\s*=\s*"?([^";\s]+)/i)?.[1];
+  if (charset) {
+    try {
+      return new TextDecoder(charset);
+    } catch {
+      // Unsupported labels fall back to the default UTF-8 decoder.
+    }
+  }
+  return new TextDecoder();
 }
 
 function decodeBase64(base64Value: string) {
