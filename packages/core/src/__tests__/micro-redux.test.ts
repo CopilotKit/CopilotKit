@@ -1,5 +1,5 @@
 import { Observable, Subject } from "rxjs";
-import { filter, map, tap } from "rxjs/operators";
+import { filter, finalize, map, tap } from "rxjs/operators";
 import { describe, expect, it } from "vitest";
 import type {
   AnyAction,
@@ -461,6 +461,37 @@ describe("micro-redux", () => {
         "@@micro-redux/init",
         "@@micro-redux/stop",
       ]);
+    });
+
+    it("delivers the stop lifecycle action to effects before tearing them down", async () => {
+      const seen: string[] = [];
+      let tornDown = false;
+      const effect = createEffect<
+        { count: number },
+        AnyAction | StoreLifecycleAction
+      >(
+        (actions$) =>
+          actions$.pipe(
+            tap((action) => seen.push(action.type)),
+            finalize(() => {
+              tornDown = true;
+            }),
+          ),
+        { dispatch: false },
+      );
+
+      const store = createStore({
+        reducer: widenReducer(createReducer({ count: 0 })),
+        effects: [effect],
+      });
+
+      store.init();
+      await flushAsap();
+      store.stop();
+      expect(tornDown).toBe(true);
+      await flushAsap();
+
+      expect(seen).toEqual(["@@micro-redux/init", "@@micro-redux/stop"]);
     });
 
     it("unsubscribes effects on stop", async () => {
