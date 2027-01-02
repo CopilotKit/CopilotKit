@@ -158,33 +158,42 @@ describe("CopilotChatAttachmentQueue", () => {
     ).not.toBeNull();
   });
 
-  it("previewable base64 text document opens decoded text preview", async () => {
-    const base64Text = btoa("hello attachment preview");
-    const { getByTestId } = render(CopilotChatAttachmentQueue, {
-      props: {
-        attachments: [
-          createAttachment({
-            id: "doc-text",
-            type: "document",
-            status: "ready",
-            source: {
-              type: "data",
-              value: base64Text,
-              mimeType: "text/plain",
-            },
-          }),
-        ],
-      },
-    });
+  it.each([
+    ["text/plain", "hello attachment preview", "utf8"],
+    ["text/plain", "Café — नमस्ते 👋", "utf8"],
+    ["text/plain;charset=iso-8859-1", "Café", "latin1"],
+    ['text/plain; Charset="windows-1252"', "Café", "latin1"],
+    ["text/plain; charset=unknown-encoding", "Café", "utf8"],
+  ] as const)(
+    "decodes %s document previews as %s",
+    async (mimeType, text, encoding) => {
+      const base64Text = Buffer.from(text, encoding).toString("base64");
+      const { getByTestId } = render(CopilotChatAttachmentQueue, {
+        props: {
+          attachments: [
+            createAttachment({
+              id: "doc-text",
+              type: "document",
+              status: "ready",
+              source: {
+                type: "data",
+                value: base64Text,
+                mimeType,
+              },
+            }),
+          ],
+        },
+      });
 
-    await fireEvent.click(
-      getByTestId("copilot-chat-attachment-document-button"),
-    );
-    expect(
-      screen.getByTestId("copilot-chat-attachment-lightbox-document-text")
-        .textContent,
-    ).toContain("hello attachment preview");
-  });
+      await fireEvent.click(
+        getByTestId("copilot-chat-attachment-document-button"),
+      );
+      expect(
+        screen.getByTestId("copilot-chat-attachment-lightbox-document-text")
+          .textContent,
+      ).toBe(text);
+    },
+  );
 
   it("non-previewable document remains inert", async () => {
     const { getByTestId, queryByTestId } = render(CopilotChatAttachmentQueue, {

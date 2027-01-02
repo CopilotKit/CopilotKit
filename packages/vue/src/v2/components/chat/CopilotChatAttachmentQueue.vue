@@ -38,7 +38,9 @@ const decodedTextPreview = computed(() => {
   const mimeType = attachment.source.mimeType;
   if (!isText(mimeType) || attachment.source.type !== "data") return null;
   try {
-    return atob(attachment.source.value);
+    return textDecoderFor(mimeType).decode(
+      decodeBase64(attachment.source.value),
+    );
   } catch {
     return attachment.source.value;
   }
@@ -52,7 +54,7 @@ const lightboxDocumentSource = computed(() => {
 
 watch(
   activeLightboxAttachment,
-  (next, previous) => {
+  (next) => {
     if (documentBlobUrl.value) {
       URL.revokeObjectURL(documentBlobUrl.value);
       documentBlobUrl.value = null;
@@ -136,16 +138,33 @@ function isText(mimeType: string | undefined): boolean {
   return !!mimeType && mimeType.startsWith("text/");
 }
 
+function textDecoderFor(mimeType: string | undefined): TextDecoder {
+  const charset = mimeType?.match(/;\s*charset\s*=\s*"?([^";\s]+)/i)?.[1];
+  if (charset) {
+    try {
+      return new TextDecoder(charset);
+    } catch {
+      // Unsupported labels fall back to the default UTF-8 decoder.
+    }
+  }
+  return new TextDecoder();
+}
+
+function decodeBase64(base64Value: string) {
+  const binary = atob(base64Value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 function createBlobUrl(
   base64Value: string,
   mimeType: string | undefined,
 ): string | null {
   try {
-    const binary = atob(base64Value);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
+    const bytes = decodeBase64(base64Value);
     const blob = new Blob([bytes], {
       type: mimeType || "application/octet-stream",
     });
@@ -365,8 +384,7 @@ function createBlobUrl(
               v-if="decodedTextPreview !== null"
               class="cpk:text-sm cpk:whitespace-pre-wrap cpk:wrap-break-word cpk:text-gray-800 cpk:dark:text-gray-200 cpk:font-mono cpk:m-0"
               data-testid="copilot-chat-attachment-lightbox-document-text"
-              >{{ decodedTextPreview }}</pre
-            >
+              >{{ decodedTextPreview }}</pre>
             <iframe
               v-else-if="lightboxDocumentSource"
               :src="lightboxDocumentSource"
